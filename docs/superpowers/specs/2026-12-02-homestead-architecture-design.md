@@ -180,7 +180,7 @@ This is accepted. The consequences and their handling:
 |---|---|
 | A stateless workload is started on both sides. | Tolerated. When the sides rejoin, the scheduler stops the extra copy. |
 | Both sides accept store changes. | When the sides rejoin, the store merges per item with a newest-edit-wins rule. |
-| Two copies of a workload start against one volume. | Each volume carries its own lock, stored with the data. The second copy refuses to start (section 10). |
+| Two copies of a workload start against one shared volume. | Prevented by the workload's failover setting, chosen by the user (section 11). Homestead writes no lock files to storage. |
 | Both sides sign certificates. | Harmless. Both hold the same CA key. |
 
 ## 7. Store
@@ -272,9 +272,13 @@ volume available at the right path before the workload starts.
   use them.
 - **No replication.** If the machine holding a volume is down, workloads that
   need it wait until it returns.
-- **Per-volume lock.** The node using a volume holds a lock stored alongside
-  the data. A second node cannot start a workload against a locked volume.
-  This is required because two leaders can exist during a network split.
+- **No lock files on storage.** Homestead never writes locks or leases onto
+  a volume. Whether two copies of a workload can ever write to the same
+  shared storage is decided by the workload's failover setting (section
+  11).
+- **Node-hosted volumes have a natural gatekeeper.** The daemon on the
+  hosting node exports the volume to one node at a time and keeps that in
+  memory. A second node is refused until the first is released.
 - **Exports use the operating system's NFS server and client,** driven by the
   daemon. The daemon does not contain its own file server.
 - **Exports are restricted** to the specific node that needs them.
@@ -314,8 +318,30 @@ volume available at the right path before the workload starts.
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
   either, both, or neither.
-- **Failover:** when a node dies, its stateless workloads are reassigned.
-  Workloads with local volumes wait for their node.
+- **Failover is a per-workload setting chosen by the user.** It answers two
+  questions together: what a node does with the workload when it cannot
+  reach a leader, and whether the leader may start the workload elsewhere
+  when it cannot reach that node. Three settings:
+
+  | Setting | Cut-off node | Leader | Suits |
+  |---|---|---|---|
+  | **Always move** | Keeps running. | Starts it on another node after a grace period. | Workloads with no shared storage. Two copies can run at once for a while. |
+  | **Stay put** | Keeps running. | Never moves it. It waits for its node, or for the user to move it by hand. | Workloads with shared storage where a brief outage is better than any risk to the data. |
+  | **Move when safe** | Stops the workload after a short time without a leader that can see most of the cluster. | Moves it after a longer time, and only while it can itself see more than half of the cluster's nodes. | Workloads with shared storage that should fail over unattended. |
+
+  - Defaults: *always move* for a workload with no shared volume, *stay
+    put* for one with a shared volume. The user can pick any setting for
+    any workload, including *always move* for one with shared storage, at
+    their own risk.
+  - *Move when safe* is the only place Homestead counts a majority. It is
+    needed because, with no lock on the storage, a leader on the small side
+    of a network split cannot otherwise know that the workload is still
+    running on the other side. It never triggers in a cluster of two nodes.
+    Leadership itself still needs no majority.
+  - In *move when safe*, the node's stop time is shorter than the leader's
+    move time, so the old copy has stopped before the new one starts.
+  - Workloads with local or migrating volumes always wait for their node,
+    whatever the setting.
 
 ## 12. Networking
 
@@ -515,10 +541,10 @@ Five projects, each with its own detailed design, plan, and working result.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
-   stateless failover, shells inside containers, workload names, the web
+   the failover settings, shells inside containers, workload names, the web
    proxy, and ports as a placement rule.
-4. **Storage.** The four volume kinds, mounting and exporting, the volume
-   lock, stop-copy-start migration.
+4. **Storage.** The four volume kinds, mounting and exporting, one-node-at-
+   a-time export of node-hosted volumes, stop-copy-start migration.
 5. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
 
 The core is first because everything else reads and writes the store and
@@ -580,6 +606,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Storage follows workloads; daemons can expose another daemon's storage and
   NFS or SMB shares.
 - Workloads wait when their volume's machine is down.
+- No lock files on remote storage. What happens when a node is cut off is
+  a per-workload failover setting the user chooses.
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
@@ -612,7 +640,6 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - No message bus; direct certificate-secured streams between daemons.
 - Machines with a battery always take the bottom capability tier.
 - The four volume kinds, in particular the migrating kind.
-- The per-volume lock.
 - Driving the operating system's NFS server and client.
 - Unattended start: a node needs only its own private key file, which is
   root-only.
@@ -622,6 +649,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Worker nodes hold no store copy and receive only the secrets they need.
 - Quadlet file plus one extra section as the workload format.
 - The five-project build order.
+- The three failover settings and their defaults, and counting a majority
+  only for *move when safe* (proposed 2026-12-02, awaiting confirmation).
 
 ### Left open for the cluster-core design
 
