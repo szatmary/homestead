@@ -126,6 +126,8 @@ active:
 - **Workload runner:** starts, stops, and watches workloads on this node.
 - **Volume manager:** mounts, exports, and locks volumes on this node.
 - **Secrets:** encrypted values in the store and their delivery to workloads.
+- **Node information:** reports this machine's hardware and its live CPU,
+  memory, disk, and GPU usage (section 15).
 - **Names and proxy:** announces workload and cluster names on the LAN and
   forwards web requests to the node running the workload (section 12).
 - **API:** served by every node; writes are forwarded to the leader. The web
@@ -391,8 +393,8 @@ exist so that a script or an AI agent can be given less than full control.
     password and no period in which the UI is open to whoever finds it.
   - The password is stored as a slow hash in the secrets system.
   - Failed attempts are rate-limited.
-- Shows nodes, the current leader, workloads, volumes, and secret names, and
-  updates live.
+- Shows nodes with their live CPU, memory, disk, and GPU usage, the current
+  leader, workloads, volumes, and secret names, and updates live.
 - Is where nodes are approved, removed, and configured, where workloads are
   edited, and where API tokens are managed.
 - Includes a terminal for the remote shell.
@@ -437,14 +439,34 @@ Remote shell makes the admin login equivalent to shell access on every
 machine in the house. That is the purpose of the feature, and it raises the
 importance of the web UI login design.
 
-## 15. Build order
+## 15. Node information
+
+Every daemon reports basic information about its machine, shown in the web
+UI and available through the API and MCP server.
+
+- **Fixed facts,** gathered at startup: operating system and version, CPU
+  model, core count, architecture, total memory, disks and their sizes, and
+  any GPU. These are the same facts the capability tier is computed from.
+- **Live usage,** sampled every few seconds: CPU, memory, disk space per
+  disk, and GPU usage and GPU memory.
+- **GPU is reported where the platform exposes it.** Support differs by
+  vendor and operating system. A node whose GPU cannot be read reports that
+  GPU usage is unavailable; it does not report zero.
+- **Usage is not kept in the store.** It changes constantly and is not part
+  of the source of truth. Nodes send it with their status, and the node
+  serving the UI holds a short recent history in memory (about an hour) for
+  small trend graphs. It is lost on restart.
+- There is no long-term metrics database.
+
+## 16. Build order
 
 Five projects, each with its own detailed design, plan, and working result.
 
 1. **Cluster core.** First-node setup, master key, CA, minimal secrets store,
    discovery, the join and approve flow, certificate issue and renewal,
    joining by address, the `homestead.local` cluster name, heartbeats,
-   membership, leader rule, replicated store and its merge rule,
+   membership, leader rule, replicated store and its merge rule, node
+   information and live usage,
    the API with setup-code and password login and scoped tokens, a bare web page (nodes, leader,
    approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
@@ -464,7 +486,7 @@ every later project easier to debug across machines. Workloads precede
 storage because a volume cannot be tested without something attached to it.
 Projects 3 to 5 each add their own API calls and MCP tools.
 
-## 16. Future list
+## 17. Future list
 
 - MQTT: an embedded broker and a cluster event feed, possibly serving as the
   household broker for home-automation devices.
@@ -487,9 +509,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Passkey login for the web UI. It needs HTTPS with a certificate the
   browser trusts, so it depends on the cluster CA being installed on the
   user's devices.
+- Resource usage per workload, and long-term usage history (for instance
+  an endpoint a Prometheus server can read).
+- Using live usage in placement decisions.
 - Windows nodes.
 
-## 17. Decisions and who made them
+## 18. Decisions and who made them
 
 ### Decided by the project owner
 
@@ -522,8 +547,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   ports as a placement rule, no outside access, and joining by address.
 - The web UI is embedded in the daemon, built as a browser application on
   the public API, with password login set up through a one-time code.
+- Each node reports CPU, memory, disk, and where possible GPU usage.
 
 ### Proposed by the designer, not yet confirmed
+
+- Node usage is held in memory for about an hour and never stored; there is
+  no long-term metrics database.
 
 - One API with the web UI, command-line tool, and MCP server as its clients.
 - API tokens with read, write, and shell scopes.
