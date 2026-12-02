@@ -28,6 +28,9 @@ chooses the simpler behaviour and documents what can go wrong.
 - Stateless workloads move to another machine when their machine dies.
 - Storage that follows a workload to whichever machine runs it.
 - A single source of truth for cluster state.
+- A shell on any machine from the web UI or command line.
+- A documented API, and an MCP server so an AI assistant can operate the
+  cluster.
 - All daemon-to-daemon traffic secured by certificates from a cluster CA.
 - Works with one, two, or many machines. No minimum cluster size.
 
@@ -110,7 +113,9 @@ active:
 - **Workload runner:** starts, stops, and watches workloads on this node.
 - **Volume manager:** mounts, exports, and locks volumes on this node.
 - **Secrets:** encrypted values in the store and their delivery to workloads.
-- **API and web UI:** served by every node; writes are forwarded to the leader.
+- **API:** served by every node; writes are forwarded to the leader. The web
+  UI, command-line tool, and MCP server are its clients (section 12).
+- **Shell:** starts shells on this node for remote sessions (section 13).
 
 Daemons talk to each other over direct connections that require a cluster
 certificate at both ends. There is no message bus in the design. The leader
@@ -268,38 +273,104 @@ volume available at the right path before the workload starts.
 - **Failover:** when a node dies, its stateless workloads are reassigned.
   Workloads with local volumes wait for their node.
 
-## 12. Web UI and command line
+## 12. API and its clients
 
-- Every node serves the web UI and API. Reads are answered locally where the
-  node has a store copy; writes are forwarded to the leader.
-- The UI shows nodes, the current leader, workloads, volumes, and secret
-  names, and updates live.
-- The UI is where nodes are approved, removed, and configured, and where
-  workloads are edited.
-- A command-line tool covers the same operations for scripting.
+There is one API. The web UI, the command-line tool, and the MCP server are
+all clients of it, and none of them can do anything the API cannot.
 
-## 13. Build order
+### API
 
-Four projects, each with its own detailed design, plan, and working result.
+- Every node serves it. Reads are answered locally where the node has a store
+  copy; writes are forwarded to the leader.
+- It is versioned and documented, and intended for the user's own scripts and
+  tools as well as Homestead's own clients.
+- It offers live streams (state changes, logs, shell sessions) as well as
+  request and response calls.
+- Callers other than the logged-in web UI authenticate with an API token.
+  Tokens are created and revoked in the web UI and stored as secrets.
+- Each token carries a scope:
+  - **read:** see state and logs.
+  - **write:** change workloads, volumes, secrets, and node settings.
+  - **shell:** open shells and run commands on nodes (section 13).
+- Secret values are never returned by the API under any scope.
+
+Scopes are not multi-user access control, which remains a non-goal. They
+exist so that a script or an AI agent can be given less than full control.
+
+### Web UI
+
+- Shows nodes, the current leader, workloads, volumes, and secret names, and
+  updates live.
+- Is where nodes are approved, removed, and configured, where workloads are
+  edited, and where API tokens are managed.
+- Includes a terminal for the remote shell.
+
+### Command-line tool
+
+Covers the same operations for scripting, including opening a shell.
+
+### MCP server
+
+- Built into the daemon and served by every node alongside the API, so an AI
+  assistant can inspect and operate the cluster.
+- It is a thin layer over the API. Each tool maps to an API call, and each
+  project in the build order adds the tools for the features it adds.
+- It authenticates with an API token and is limited by that token's scope. A
+  read-scoped token gives an assistant a look-but-don't-touch view.
+- Running commands on a node is offered as a tool only to shell-scoped
+  tokens.
+- Workload logs and command output are untrusted text. They can contain
+  instructions aimed at the assistant reading them. The MCP server returns
+  them clearly marked as data, and this risk is the main reason scopes exist.
+
+## 13. Remote shell
+
+The user can open a shell on any node from the web UI or the command line
+without setting up SSH.
+
+- The daemon on the target node starts the shell and streams it through the
+  API. The session travels over the same certificate-secured connections as
+  everything else, so the user can reach any node through any other node.
+- Two targets: a shell on the node itself, and a shell inside a running
+  container workload.
+- Each node has a setting for which account node shells run as, and a switch
+  to turn node shells off for that machine.
+- Opening a shell requires the web UI login or a shell-scoped token.
+- Every session is recorded in the store: who, which node, when, how long.
+  Session contents are not recorded.
+- The shell depends on the daemon. It does not replace SSH for repairing a
+  machine whose daemon is down.
+
+Remote shell makes the admin login equivalent to shell access on every
+machine in the house. That is the purpose of the feature, and it raises the
+importance of the web UI login design.
+
+## 14. Build order
+
+Five projects, each with its own detailed design, plan, and working result.
 
 1. **Cluster core.** First-node setup, master key, CA, minimal secrets store,
    discovery, the join and approve flow, certificate issue and renewal,
    heartbeats, membership, leader rule, replicated store and its merge rule,
-   a bare web page (nodes, leader, approve, remove), and a small
-   command-line tool.
+   the API with login and scoped tokens, a bare web page (nodes, leader,
+   approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
    makes another take over with the same state.
-2. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
-   scheduled jobs, stateless failover.
-3. **Storage.** The four volume kinds, mounting and exporting, the volume
+2. **Remote access.** The remote shell on nodes, and the MCP server with
+   tools for everything the core offers.
+3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
+   scheduled jobs, stateless failover, shells inside containers.
+4. **Storage.** The four volume kinds, mounting and exporting, the volume
    lock, stop-copy-start migration.
-4. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
+5. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
 
-The core is first because everything else reads and writes the store.
-Workloads precede storage because a volume cannot be tested without something
-attached to it.
+The core is first because everything else reads and writes the store and
+goes through the API. Remote access is second because it is small and makes
+every later project easier to debug across machines. Workloads precede
+storage because a volume cannot be tested without something attached to it.
+Projects 3 to 5 each add their own API calls and MCP tools.
 
-## 14. Future list
+## 15. Future list
 
 - MQTT: an embedded broker and a cluster event feed, possibly serving as the
   household broker for home-automation devices.
@@ -310,7 +381,7 @@ attached to it.
 - Jobs triggered by events as well as by a clock.
 - Windows nodes.
 
-## 15. Decisions and who made them
+## 16. Decisions and who made them
 
 ### Decided by the project owner
 
@@ -330,8 +401,19 @@ attached to it.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
 - MQTT is deferred to the future list.
+- A way to get a shell on a machine.
+- An API, and an MCP server.
 
 ### Proposed by the designer, not yet confirmed
+
+- One API with the web UI, command-line tool, and MCP server as its clients.
+- API tokens with read, write, and shell scopes.
+- Secret values are never returned by the API.
+- The MCP server is built into the daemon, not a separate program.
+- Node shells run as a per-node configured account and can be switched off
+  per node; sessions are logged but their contents are not.
+- Shells inside containers as well as on nodes.
+- Remote access as its own project, second in the build order.
 
 - Standard Go for the daemon, with TinyGo limited to future device clients.
 - No message bus; direct certificate-secured streams between daemons.
@@ -342,7 +424,7 @@ attached to it.
 - Unattended start with the master key in a root-only file.
 - Worker nodes hold no store copy and receive only the secrets they need.
 - Quadlet file plus one extra section as the workload format.
-- The four-project build order.
+- The five-project build order.
 
 ### Left open for the cluster-core design
 
