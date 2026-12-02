@@ -45,7 +45,9 @@ chooses the simpler behaviour and documents what can go wrong.
 - Exactly one copy of a workload at all times. A network split can briefly
   produce two (section 6).
 - Strict consistency during a network split (see section 6).
-- Multi-site or internet-spanning clusters. One LAN.
+- Multi-site or internet-spanning clusters, and access from outside the
+  house. One LAN.
+- A private overlay network between workloads.
 - Multi-user access control. One household, one admin role.
 - Windows. It may come later and should not be designed out, but nothing is
   built or tested for it.
@@ -124,9 +126,11 @@ active:
 - **Workload runner:** starts, stops, and watches workloads on this node.
 - **Volume manager:** mounts, exports, and locks volumes on this node.
 - **Secrets:** encrypted values in the store and their delivery to workloads.
+- **Names and proxy:** announces workload and cluster names on the LAN and
+  forwards web requests to the node running the workload (section 12).
 - **API:** served by every node; writes are forwarded to the leader. The web
-  UI, command-line tool, and MCP server are its clients (section 12).
-- **Shell:** starts shells on this node for remote sessions (section 13).
+  UI, command-line tool, and MCP server are its clients (section 13).
+- **Shell:** starts shells on this node for remote sessions (section 14).
 
 Daemons talk to each other over direct connections that require a cluster
 certificate at both ends. There is no message bus in the design. The leader
@@ -211,7 +215,8 @@ This is accepted. The consequences and their handling:
 ### Adding a node
 
 1. The user installs and starts the daemon on the new machine.
-2. The daemon discovers the cluster and asks to join. It prints a short code.
+2. The daemon discovers the cluster, or is given the address of an existing
+   node, and asks to join. It prints a short code.
 3. The node appears in the web UI as pending, showing the same short code.
 4. The user checks that the codes match and approves.
 5. The leader signs the node's certificate and adds it to the member list.
@@ -305,7 +310,49 @@ volume available at the right path before the workload starts.
 - **Failover:** when a node dies, its stateless workloads are reassigned.
   Workloads with local volumes wait for their node.
 
-## 12. API and its clients
+## 12. Networking
+
+### Reaching a workload that can move
+
+- **Workload names.** Every workload gets a name on the LAN of the form
+  `<workload>.local`, announced by the daemon on the node currently running
+  it. It uses the same zero-configuration mechanism as discovery, so the
+  router needs no changes. When a workload moves, the new node announces the
+  name and the old one stops.
+- **Cluster name.** The cluster itself has one name, `homestead.local`,
+  announced by the leader. It is the address the user types into a browser
+  and it always leads to a live node.
+- **Built-in web proxy.** Every node runs a proxy for web workloads. Any node
+  accepts a request, identifies the workload from the requested name, and
+  forwards it to the node running that workload. The proxy can serve HTTPS
+  with certificates from the cluster CA, so workloads do not each need their
+  own. Browsers only accept those certificates without a warning on devices
+  where the user has installed the cluster CA certificate.
+- **Limit:** `.local` names do not cross VLANs or routed subnets.
+
+### Workloads talking to each other
+
+- There is no overlay network. Workloads publish ports on their host, as in
+  an ordinary quadlet, and find each other by workload name.
+- **Ports are a placement rule.** A workload declares the host ports it
+  needs, and the scheduler never places two workloads that need the same
+  port on one node.
+- Traffic between workloads on different machines crosses the LAN as the
+  workloads send it. Homestead does not encrypt it.
+
+### Access from outside the house
+
+Out of scope. Homestead exposes nothing to the internet. Remote access is
+left to a VPN the user already runs.
+
+### Discovery across subnets
+
+Automatic discovery does not cross VLANs or routed subnets. A new node can
+instead be given the address of an existing node when it is started. The
+rest of the join flow is unchanged: it still appears as pending and still
+needs approval.
+
+## 13. API and its clients
 
 There is one API. The web UI, the command-line tool, and the MCP server are
 all clients of it, and none of them can do anything the API cannot.
@@ -323,7 +370,7 @@ all clients of it, and none of them can do anything the API cannot.
 - Each token carries a scope:
   - **read:** see state and logs.
   - **write:** change workloads, volumes, secrets, and node settings.
-  - **shell:** open shells and run commands on nodes (section 13).
+  - **shell:** open shells and run commands on nodes (section 14).
 - Secret values are never returned by the API under any scope.
 
 Scopes are not multi-user access control, which remains a non-goal. They
@@ -355,7 +402,7 @@ Covers the same operations for scripting, including opening a shell.
   instructions aimed at the assistant reading them. The MCP server returns
   them clearly marked as data, and this risk is the main reason scopes exist.
 
-## 13. Remote shell
+## 14. Remote shell
 
 The user can open a shell on any node from the web UI or the command line
 without setting up SSH.
@@ -377,13 +424,14 @@ Remote shell makes the admin login equivalent to shell access on every
 machine in the house. That is the purpose of the feature, and it raises the
 importance of the web UI login design.
 
-## 14. Build order
+## 15. Build order
 
 Five projects, each with its own detailed design, plan, and working result.
 
 1. **Cluster core.** First-node setup, master key, CA, minimal secrets store,
    discovery, the join and approve flow, certificate issue and renewal,
-   heartbeats, membership, leader rule, replicated store and its merge rule,
+   joining by address, the `homestead.local` cluster name, heartbeats,
+   membership, leader rule, replicated store and its merge rule,
    the API with login and scoped tokens, a bare web page (nodes, leader,
    approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
@@ -391,7 +439,8 @@ Five projects, each with its own detailed design, plan, and working result.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
-   stateless failover, shells inside containers.
+   stateless failover, shells inside containers, workload names, the web
+   proxy, and ports as a placement rule.
 4. **Storage.** The four volume kinds, mounting and exporting, the volume
    lock, stop-copy-start migration.
 5. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
@@ -402,7 +451,7 @@ every later project easier to debug across machines. Workloads precede
 storage because a volume cannot be tested without something attached to it.
 Projects 3 to 5 each add their own API calls and MCP tools.
 
-## 15. Future list
+## 16. Future list
 
 - MQTT: an embedded broker and a cluster event feed, possibly serving as the
   household broker for home-automation devices.
@@ -418,9 +467,13 @@ Projects 3 to 5 each add their own API calls and MCP tools.
     large stateful disk image and so is pinned to its node, and the daemon
     needs a signed helper program with Apple's virtualization entitlement.
   - Controlling VirtualBox on Linux nodes.
+- A cluster DNS server that the router points to, so names work across
+  VLANs and routed subnets.
+- A private encrypted network between nodes (a WireGuard mesh, for
+  instance) for workload-to-workload traffic.
 - Windows nodes.
 
-## 16. Decisions and who made them
+## 17. Decisions and who made them
 
 ### Decided by the project owner
 
@@ -448,6 +501,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - MQTT is deferred to the future list.
 - A way to get a shell on a machine.
 - An API, and an MCP server.
+- The networking design in section 12: `.local` names for workloads and the
+  cluster, a built-in web proxy, published ports with no overlay network,
+  ports as a placement rule, no outside access, and joining by address.
 
 ### Proposed by the designer, not yet confirmed
 
@@ -476,8 +532,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - How the store is kept on disk and how changes are streamed and replayed.
 - How "newest edit" is decided when machine clocks disagree.
 - The wire protocol between daemons.
-- The discovery mechanism, and what happens on networks that block it.
+- The exact discovery and naming protocol.
+- What happens to the `homestead.local` name when a network split leaves two
+  leaders both announcing it.
 - Heartbeat intervals, failure timeouts, and the probation length.
 - How the web UI login works (password, passkey, or both).
-- Which node the browser should point at, given that any node can serve the
-  UI and nodes come and go.
