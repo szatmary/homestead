@@ -1,0 +1,753 @@
+# Homestead cluster core: design
+
+Date: 2026-12-02
+Status: draft, awaiting approval
+Parent: [architecture design](2026-12-02-homestead-architecture-design.md)
+
+This is project 1 of 5 in the architecture's build order. Read the
+architecture document first; this one does not repeat its reasoning.
+
+## 1. Intent
+
+Build the daemon up to the point where machines form a cluster, agree on a
+leader, share one source of truth, and can be seen and managed from a
+browser. Nothing runs on the cluster yet. Every later project (remote shell,
+workloads, storage, full UI) reads and writes the store and goes through the
+API built here.
+
+**Done when:** three machines find each other, the user approves them from
+the web page, each shows its CPU, memory, disk, and GPU usage, and unplugging
+the leader makes another node take over with the same state.
+
+## 2. Scope
+
+### In
+
+- One binary containing the daemon and the command-line tool.
+- Installing the daemon as a system service on Linux and macOS.
+- Creating a cluster on the first node: master key, CA, setup code.
+- The store: versioned records, on-disk format, merge rule.
+- Secrets: encrypted values in the store.
+- Discovery on the LAN, joining by address, and the join and approve flow.
+- Certificate issue and renewal.
+- Heartbeats, membership, rank, probation, and leader selection.
+- Replication between leader-eligible nodes and merging after a split.
+- The `homestead.local` cluster name.
+- Node information: fixed facts and live usage with an hour of history.
+- The API: setup, login, sessions, scoped tokens, nodes, secrets.
+- A bare web page: setup, login, nodes, approvals, node settings, tokens,
+  CA certificate download.
+- Command-line commands for all of the above.
+
+### Out (later projects)
+
+- Workloads, volumes, the scheduler, the web proxy, workload names.
+- Remote shell and the MCP server. The `shell` token scope exists here but
+  nothing uses it yet.
+- The activity record.
+- The full web UI. The bare page uses the final layout's sidebar so the later
+  project extends it instead of replacing it.
+
+## 3. Approaches considered
+
+| Approach | Outcome |
+|---|---|
+| **A. Purpose-built:** per-item versioned records, full-mesh heartbeats, one schema-defined API on one port. | **Chosen by the owner.** It matches the architecture's deliberate choices (no voting, merge after a split, one certificate system). |
+| **B. HashiCorp `memberlist`** for membership and state gossip, with a separate HTTP API. | Rejected. It brings its own transport and shared-key encryption, has no notion of a leader's ordered stream, and is built for a scale a house never reaches. |
+| **C. An ordered change log** replayed by followers, Raft-style without votes. | Rejected. After a split there are two diverged logs, and merging logs is harder than merging items. |
+| **D. An off-the-shelf replicated database** (etcd, rqlite, embedded NATS). | Rejected. All need a majority of nodes up, which the architecture rules out. |
+
+## 4. Technology
+
+Decided by the owner: Go, approach A.
+
+Designer's calls:
+
+| Area | Choice | Reason |
+|---|---|---|
+| API definition | Protobuf schema served with Connect (`connectrpc.com/connect`), code generated with `buf` | One schema generates the Go node-to-node code, the TypeScript UI client, and the CLI client. The same endpoints accept plain JSON for `curl` and scripts. |
+| Embedded database | bbolt (`go.etcd.io/bbolt`) | Pure Go, one file, atomic writes, small. |
+| Keys and certificates | ECDSA P-256 | Browsers do not accept Ed25519 certificates, and the same certificates are shown to browsers. |
+| Secret encryption | XChaCha20-Poly1305 (`golang.org/x/crypto`) | Random nonces are safe at this nonce size. |
+| Password hashing | Argon2id | Current standard slow hash. |
+| System metrics | gopsutil v4 | Covers Linux and macOS without cgo. |
+| Web UI | Svelte 5, TypeScript, Vite, `@connectrpc/connect-web`, embedded with `go:embed` | Light, and uses the generated client. |
+| mDNS | A pure-Go library chosen by the builder (candidates: `libp2p/zeroconf`, `brutella/dnssd`) | See risk 1 in section 17. |
+
+No cgo anywhere in the core. The binary cross-compiles for linux/arm64,
+linux/amd64, and darwin/arm64.
+
+## 5. The binary and its commands
+
+One binary, `homestead`. The daemon is the `homestead daemon` subcommand, run
+by the system service. Every other subcommand is a client.
+
+**Local commands** talk to the daemon on the same machine over a Unix socket
+that only root can open. They need no login.
+
+| Command | Does |
+|---|---|
+| `homestead install` | Registers and starts the system service (a systemd unit on Linux, a launchd daemon on macOS). Creates the data directory. |
+| `homestead uninstall` | Stops and removes the service. Leaves the data directory. |
+| `homestead init` | Creates a new cluster on this node and prints the setup code. |
+| `homestead join [address]` | Finds a cluster (or uses the address), asks to join, prints the short code, and waits for approval. If more than one cluster is found, lists them and exits; the user re-runs with an address. |
+| `homestead leave` | Takes this node out of its cluster (section 12, "Leaving and removal"). The node returns to the uninitialized state. |
+| `homestead status` | Prints this node's state, role, current leader, and peers. |
+| `homestead reset-password` | On a leader-eligible node only: prints a new setup code that allows setting a new admin password. |
+
+**Remote commands** use the API with a token.
+
+| Command | Does |
+|---|---|
+| `homestead login <url>` | Verifies the cluster (below), asks for the admin password, creates a write-scoped API token named after this machine, and saves it in the user's config directory. |
+| `homestead nodes` | Lists nodes with role, state, and usage. |
+| `homestead node approve <id> [--priority ...]`, `reject`, `remove`, `set` | Manage nodes. |
+| `homestead secret set <name>`, `list`, `rm` | Manage secrets. `set` reads the value from standard input. |
+| `homestead token create <name> --scope ...`, `list`, `revoke` | Manage API tokens. |
+
+**How the command-line tool trusts the cluster.** The cluster's certificates
+are signed by its own CA, which no computer trusts by default. The tool
+never skips verification.
+
+- On `homestead login`, the tool fetches the CA certificate, shows its
+  fingerprint, and asks the user to confirm it. The same fingerprint is
+  shown on the web page's Settings screen and by `homestead status` on any
+  member. Only after confirmation does it ask for the password.
+- `--ca-fingerprint <value>` supplies the fingerprint up front for scripted
+  use and skips the question. A mismatch is an error.
+- The confirmed CA certificate is saved with the token, and every later
+  command verifies the server against it.
+
+### Daemon states
+
+1. **Uninitialized:** has no identity and no cluster. Serves only the local
+   socket.
+2. **Joining:** has asked to join and is waiting for approval.
+3. **Member:** holds a certificate and takes part in the cluster.
+
+## 6. Files on disk
+
+Data directory: `/var/lib/homestead` on Linux, `/Library/Application
+Support/Homestead` on macOS, overridable with `--data-dir`. Owned by root,
+mode 0700.
+
+| File | Held by | Contents |
+|---|---|---|
+| `node.json` | joining nodes and members | UUID, name, and a cached copy of this node's own settings (priority) so the node knows its rank before it reaches anyone. |
+| `node.key` | joining nodes and members | The node's private key. Never leaves the machine. |
+| `node.crt`, `ca.crt` | members | The node's certificate and the cluster CA certificate. |
+| `members.json` | members | A cached copy of the member list and last known peer addresses. |
+| `master.key` | leader-eligible nodes | The cluster master key. |
+| `store.db` | leader-eligible nodes | The store. |
+
+The daemon refuses to start, with an error naming the file, if a key file is
+readable by anyone other than root.
+
+## 7. Store
+
+### Records
+
+The store is a set of records. Each record has:
+
+- `kind` and `id`: together, its identity.
+- `value`: the protobuf-encoded content.
+- `stamp`: its version (below).
+- `deleted`: a flag. A deleted record keeps its identity and stamp and loses
+  its value.
+
+Kinds in the core:
+
+| Kind | One record per | Notes |
+|---|---|---|
+| `node` | node | UUID, name, public key, state (`pending`, `approved`, `removed`), priority, fixed facts. |
+| `secret` | secret | Name in the clear, value encrypted. A `system` flag marks internal ones. |
+| `token` | API token | Name, scope, SHA-256 of the token, created time. |
+| `session` | browser session | SHA-256 of the session id, expiry. |
+| `setting` | cluster setting | Probation length and similar. |
+
+Live status and usage are not records.
+
+### Version stamps
+
+A stamp is a hybrid logical clock value: `(wall-clock milliseconds, counter,
+node UUID)`, compared left to right.
+
+- When a node stamps a write, the stamp is later than both its own wall clock
+  and every stamp it has seen.
+- A node whose clock is behind still produces stamps that order correctly,
+  because it has seen later ones.
+- A node whose clock is far ahead would win every merge forever. So a node
+  refuses any incoming stamp more than 10 minutes ahead of its own wall
+  clock. It rejects the whole merge or stream and treats the peer as
+  skewed (section 12, "Clock skew"). It does not skip the record and
+  continue. Skew is normally caught earlier, from heartbeats; this check is
+  the backstop.
+
+### Merge rule
+
+Given two versions of the same record, keep the one with the later stamp.
+Two exceptions:
+
+- **Removal is permanent.** A `node` record in state `removed` beats any
+  other version of that record regardless of stamps. A removed machine can
+  only come back by joining again as a new node. This stops a merge after a
+  split from restoring access to a machine the user removed.
+- **Deletions are kept.** A deleted record stays in the store as a marker so
+  a merge cannot bring it back. Markers are never purged in the core; the
+  store is small enough that this costs nothing.
+
+The merge must be commutative, associative, and idempotent: any two nodes
+that have seen the same set of records hold identical stores, whatever order
+they arrived in.
+
+### Writes
+
+- Only the leader accepts writes. It stamps the record, writes it to
+  `store.db`, and then answers the caller.
+- The write is acknowledged once it is on the leader's disk. It is not held
+  until other nodes have it. If the leader dies in the instant between
+  writing and replicating, the change reappears when that machine returns
+  and merges. This is accepted.
+- If no leader is known, a write fails with an error saying so.
+
+## 8. Secrets
+
+- Each value is encrypted with the master key. The secret's name is bound in
+  as associated data, so a ciphertext stored under another name fails to
+  decrypt.
+- The master key is 32 random bytes in `master.key`.
+- System secrets in the core: the CA private key, the admin password hash,
+  and the hash of the current setup code.
+- The API can set, delete, and list names. No API call returns a value.
+- Leader-eligible nodes decrypt in memory when they need a value (the leader
+  needs the CA key to sign).
+- There is no way to replace the master key or the CA in the core. Both
+  last for the life of the cluster.
+
+## 9. Identity, certificates, and trust
+
+- **Node identity:** a UUID and a P-256 key pair, created fresh by every
+  `homestead init` and every `homestead join`. A machine that leaves or is
+  removed and later joins again is a new node with a new UUID. An identity
+  is never reused.
+- **Cluster identity:** the SHA-256 fingerprint of the CA certificate.
+- **CA:** a self-signed P-256 root valid for 10 years, created by
+  `homestead init`. Its private key is a system secret.
+- **Node certificates:** signed by the CA, valid 30 days, usable as both
+  server and client certificates. The subject carries the node UUID. The
+  DNS names are the machine's hostname, `<hostname>.local`, and
+  `homestead.local`. No IP addresses.
+- **Renewal:** a node asks the leader for a new certificate when two thirds
+  of the lifetime has passed, and again whenever its hostname changes.
+- **Renewal after expiry:** a machine that was off for more than 30 days
+  holds an expired certificate. The renewal call, and only that call,
+  accepts an expired certificate from a node that is still an approved
+  member and proves it holds the matching key. The member list, not the
+  expiry date, is what decides access.
+- **Clocks at boot:** a machine with no battery-backed clock can start with
+  the wrong time, which makes valid certificates look invalid. The daemon
+  retries, and `homestead status` reports the certificate-time error
+  plainly.
+
+### What a node checks about a peer
+
+For every node-to-node connection, both ends check:
+
+1. The certificate chains to the cluster CA.
+2. The certificate is within its validity period (except on the renewal
+   call).
+3. The UUID in the certificate belongs to a node whose state is `approved`
+   in the member list.
+
+Hostnames and addresses are not checked between nodes. Every member holds
+the member list: leader-eligible nodes have it in the store, and worker
+nodes receive a copy from the leader and cache it in `members.json`.
+
+## 10. Network
+
+### One port
+
+Each daemon listens on one TCP port, 7443 by default, for everything:
+node-to-node calls, the API, and the web page. The web page is at
+`https://homestead.local:7443`. Port 443 is left alone until the web proxy
+is designed in the workloads project.
+
+### Two kinds of client on one port
+
+Browsers have no client certificate; nodes must present one. The server
+tells them apart by the server name in the TLS handshake:
+
+- Nodes connect using the fixed name `node.homestead.internal`. For that
+  name the server demands a client certificate and applies the checks in
+  section 9.
+- Any other name gets an ordinary HTTPS connection with no certificate
+  request, so browsers never show a certificate prompt.
+
+Node-only calls are refused unless they arrived on a connection of the
+first kind.
+
+### Discovery
+
+- Members announce a DNS-SD service, `_homestead._tcp`, carrying the cluster
+  fingerprint, node UUID, and port.
+- Members browse for the same service and connect to any peer with a
+  matching fingerprint. Discovery is only a hint; the checks in section 9
+  decide trust.
+- Every heartbeat reply includes the sender's list of known peers and their
+  addresses. This is how a node on another subnet, which joined by address
+  and cannot see announcements, learns about the rest of the cluster. Nodes
+  cache the list in `members.json` to reconnect after a restart.
+
+### The cluster name
+
+The leader announces `homestead.local` as an address record pointing at
+itself. It is announced as a shared record, meaning more than one machine
+may answer for it. During a network split two leaders both announce it and
+a browser reaches whichever answers first. Each is a live node serving the
+web page, so the name still works. This settles the open question in the
+architecture document.
+
+## 11. Joining
+
+### Steps
+
+1. The user runs `homestead join` on the new machine. The daemon creates a
+   new identity.
+2. The new node finds a member by discovery or uses the given address. If
+   that member is not the leader, it relays the exchange to the leader.
+3. The two sides run the short-code exchange (below). The new node prints a
+   six-digit code.
+4. The leader writes a `node` record in state `pending`, holding the new
+   node's public key, name, fixed facts, and the same code.
+5. The web page shows the pending node with its code. The user compares the
+   codes and approves, choosing the node's priority, or rejects.
+6. On approval the leader signs the node's certificate and sets the record
+   to `approved`. The waiting node receives its certificate and the CA
+   certificate and becomes a member.
+7. On rejection the record is deleted and the new node is told.
+
+A pending record that is neither approved nor rejected within one hour is
+deleted.
+
+### The short-code exchange
+
+The new node has no way to verify the cluster before joining, and the
+cluster has no way to verify the node. The code closes that gap: if someone
+on the network sits between them and substitutes their own keys, the two
+codes differ and the user sees it.
+
+A six-digit code is only safe if neither side can choose its inputs after
+seeing the other's. So the exchange is commit-then-reveal, the same pattern
+as Bluetooth numeric comparison:
+
+1. The new node sends its public key and a commitment: a hash of a random
+   value it has not yet revealed.
+2. The leader replies with the CA certificate and its own random value.
+3. The new node reveals its random value. The leader checks it against the
+   commitment.
+4. Both sides compute the code from a hash of the new node's public key, the
+   CA fingerprint, and both random values.
+
+After the exchange, the new node trusts only the CA certificate it received
+in step 2 for the rest of the join.
+
+### Default priority
+
+The approve dialog offers four priorities: `prefer`, `normal`, `avoid`, and
+`never`. The default is `never` for a machine with a battery, because a
+leader-eligible node holds the full store and master key and a laptop
+leaves the house. Otherwise the default is `normal`.
+
+## 12. Membership and leader selection
+
+### Heartbeats
+
+- Every member opens a connection to every other member and sends a
+  heartbeat every 2 seconds. Two nodes count as connected if heartbeats
+  arrive in at least one direction.
+- A peer is considered down when nothing has arrived from it for 10 seconds.
+- A heartbeat carries: UUID, rank, whether the sender is currently eligible,
+  which node the sender believes is leader, the sender's wall-clock time,
+  the sender's latest usage sample, and the sender's peer list.
+
+### Rank
+
+`(priority, capability tier, UUID)`, lowest first.
+
+- **Priority:** `prefer` = 1, `normal` = 2, `avoid` = 3. A node set to
+  `never` is a worker and has no rank.
+- **Capability tier,** computed at daemon start:
+
+  | Tier | Condition |
+  |---|---|
+  | 4 | The machine has a battery. |
+  | 1 | No battery, at least 8 cores, at least 16 GB memory, and the default route is on a wired interface. |
+  | 2 | No battery, at least 4 cores, and at least 4 GB memory. |
+  | 3 | Everything else. |
+
+  The thresholds are constants in one place and are starting values.
+
+### Eligibility and probation
+
+A node is eligible to lead when all of these hold:
+
+- Its priority is not `never`.
+- The daemon has been running for the probation period (60 seconds by
+  default, a cluster setting).
+- It has completed a store merge with every leader-eligible peer it is
+  connected to, not counting skewed peers.
+- It is not waiting to re-sync after a clock correction ("Clock skew").
+
+One exemption: the node that runs `homestead init` is eligible at once,
+since there is nothing to sync with.
+
+### Choosing the leader
+
+Each node independently picks the lowest-ranked node among itself (if
+eligible) and the connected peers that say they are eligible.
+
+- If that is itself, it acts as leader.
+- Otherwise it sends writes to that node.
+- If there is none, there is no leader, and writes fail with an error
+  saying so. Reads still work on leader-eligible nodes.
+
+A better-ranked node that finishes probation takes over from the current
+leader. The current leader sees a lower-ranked eligible peer in its
+heartbeats and stops acting as leader.
+
+Nodes can disagree during a partial network failure. That is the accepted
+two-leader case, and the merge rule resolves it.
+
+### Clock skew
+
+Two nodes whose clocks differ by more than 10 minutes cannot safely share
+records, and neither can tell which of them is wrong.
+
+- **Detection.** Each node compares the wall-clock time in a peer's
+  heartbeat with its own. A difference of more than 10 minutes marks that
+  pair as skewed. Both sides see it, since both receive heartbeats.
+- **Effect.** A skewed pair behaves as if the network between the two were
+  cut, for store and leader purposes only: neither merges with or
+  replicates to the other, neither counts the other as a leader candidate,
+  and neither waits on the other to become eligible. Heartbeats continue,
+  so the skew is noticed as soon as it ends. The rest of the cluster
+  carries on. A machine that boots with a wrong clock therefore never
+  blocks the others from electing a leader.
+- **Visibility.** The web page and `homestead status` show which pairs are
+  skewed and each node's reported time.
+- **When it ends.** The pair merges as two sides do after a network split.
+- **A clock that was ahead.** A node whose clock ran ahead may have written
+  records stamped in the future. It can tell: its own latest stamp is more
+  than 10 minutes ahead of its own corrected wall clock. Those records
+  would win every merge and be refused by every peer. So when such a node
+  is connected to a leader-eligible peer that is not in that condition, it
+  discards its store, takes a fresh copy from that peer, and restarts
+  probation. Writes it made while its clock was wrong are lost, and the
+  daemon logs each discarded record's kind and id. A node with no such
+  peer keeps its store and carries on, since nobody is there to disagree.
+
+### Role changes
+
+- **Worker to leader-eligible** (priority changed from `never`): the leader
+  sends the node the master key over the certificate-secured connection.
+  The node creates its store, merges with its peers, and starts probation.
+- **Leader-eligible to worker:** the node deletes `store.db` and
+  `master.key`, subject to the two rules below.
+
+Two rules protect the store when a leader-eligible node is demoted, removed,
+or leaves:
+
+- **The last leader-eligible node cannot be demoted or removed.** The call
+  fails with an error saying so. Doing it would destroy the CA key and the
+  whole store.
+- **A leader hands off before it goes.** If the node being demoted or
+  removed is the current leader, it first writes the change, waits until
+  another leader-eligible node confirms it holds every record up to and
+  including that change, and only then stops leading and deletes its
+  files. If no peer confirms within 30 seconds, the call fails and nothing
+  changes.
+
+### Leaving and removal
+
+- **Removal from the web page or API.** The node's record becomes
+  `removed`. Every peer drops its connection to that node at the next
+  heartbeat check and refuses new ones with a specific "removed" error.
+- **How a removed node finds out.** When a peer with a valid member
+  certificate refuses it with the "removed" error, the daemon deletes its
+  certificate, store, master key, and identity, and returns to the
+  uninitialized state.
+- **`homestead leave`.** The node asks the leader to mark it `removed`,
+  under the same two rules as above, then deletes its certificate, store,
+  master key, and identity.
+  - If the cluster cannot be reached, the command fails. `--force` makes it
+    delete the local files anyway and prints a reminder to remove the node
+    from the web page, where it will show as offline until then.
+  - On the last leader-eligible node, the command fails unless given
+    `--destroy-cluster`, which deletes the cluster for good.
+- **What removal does not do.** A machine that was leader-eligible held the
+  master key and the CA key. Removing it stops the cluster talking to it,
+  but cannot take back what it already has: whoever controls that machine
+  can still decrypt an old copy of the store and sign certificates. The
+  remove dialog says this when the node is leader-eligible. Making such a
+  machine harmless needs a new CA and master key, which the core does not
+  provide.
+
+## 13. Replication
+
+Two mechanisms, both between leader-eligible nodes only.
+
+- **Merge on connect.** Whenever two leader-eligible nodes connect, or
+  reconnect, they exchange a digest: the kind, id, and stamp of every record
+  they hold. Each then sends the other every record for which it has the
+  later version. The store is small (hundreds of records), so the whole
+  digest is exchanged each time. This one mechanism covers a new node's
+  first sync, a restarted node catching up, and two sides rejoining after a
+  split.
+- **Live stream.** The leader sends each record it writes to every connected
+  leader-eligible node, which applies the merge rule to it.
+
+Worker nodes receive only the member list and their own node record.
+
+## 14. Node information
+
+- **Fixed facts,** read at daemon start and stored in the node's record:
+  operating system and version, CPU model, core count, architecture, total
+  memory, disks and sizes, GPU model, whether there is a battery, and
+  whether the default route is wired.
+- **Live usage,** sampled every 5 seconds: CPU percent, memory used, space
+  used per disk, GPU percent, and GPU memory used.
+- **GPU sources in the core:**
+
+  | Platform | Source |
+  |---|---|
+  | Linux, Nvidia | `nvidia-smi` |
+  | Linux, AMD | the kernel's sysfs usage files |
+  | macOS, Apple silicon | the graphics driver's performance statistics, read with `ioreg` |
+  | Anything else | reported as unavailable |
+
+  "Unavailable" is a distinct value in the API. It is never zero.
+- **History:** each node keeps the last hour of samples for every peer, in
+  memory, taken from heartbeats. Whichever node serves the web page
+  therefore already has the history. It is lost on restart.
+
+## 15. API
+
+Defined in protobuf, served with Connect on the single port. Every call is
+available as JSON over HTTPS.
+
+### Who can call what
+
+| Caller | Proves it with | Can do |
+|---|---|---|
+| Node | Client certificate (section 10) | Node-only calls. |
+| Browser | Session cookie | Everything the public API offers. |
+| Script or CLI | API token in an `Authorization` header | What the token's scope allows. |
+| Anyone | Nothing | Setup status, completing setup with the code, logging in, and the join exchange. |
+
+### Public services
+
+| Service | Calls |
+|---|---|
+| Setup | Report whether setup is needed. Complete setup with the code and a new password. |
+| Auth | Log in, log out, change password. |
+| Tokens | Create (the token is returned once), list, revoke. |
+| Cluster | Cluster fingerprint, current leader, CA certificate. |
+| Nodes | List, get, approve, reject, remove, change name or priority. Watch: a stream of membership, leader, and usage changes. Usage history for a node. |
+| Secrets | Set, delete, list names. |
+
+Scopes: `read` allows the list, get, and watch calls. `write` adds every
+change. `shell` is defined and unused.
+
+### Node-only services
+
+Join exchange, heartbeat, merge, live replication, certificate renewal,
+master key handover, member list for workers, and forwarding.
+
+### Forwarding
+
+- A leader-eligible node answers reads from its own copy of the store. A
+  read may be slightly behind the leader.
+- A node that is not the leader forwards writes to the leader. A worker
+  node has no store, so it forwards every public call.
+- **A forwarding node passes the caller's own credential along unchanged:**
+  the session cookie, the API token, or the password or setup code being
+  submitted. The node that answers the call checks that credential itself,
+  every time, exactly as if the caller had connected to it directly.
+- No call lets a node state who a caller is or what they may do. A node
+  certificate proves only that the sender is a member, and a member has no
+  admin rights. This keeps the architecture's rule that a node certificate
+  cannot be used to act as the admin, including for a machine the user set
+  to `never` because they trust it less.
+- The forwarding node also passes the caller's network address. It is used
+  only for slowing down failed logins, which the answering node does.
+
+### Setup and login
+
+- `homestead init` generates an eight-character setup code, stores its hash
+  as a system secret, and prints it.
+- The first visit to the web page shows the setup form. Completing it sets
+  the admin password and destroys the code.
+- `homestead reset-password` generates a fresh code the same way.
+- Logging in creates a `session` record and sets a cookie that scripts
+  cannot read, is sent only over HTTPS, and is never sent on cross-site
+  requests. Sessions last 30 days and are stored in the store so they
+  survive a change of leader.
+- Failed logins are slowed down per source address, with an overall limit
+  on attempts per second.
+
+## 16. Web page
+
+Built as described in the architecture document and embedded in the binary.
+The core delivers these screens, in the final layout's frame (header with
+cluster status, sidebar):
+
+- **Setup:** enter the code, choose a password.
+- **Login.**
+- **Overview:** a banner for each pending node with its short code and
+  approve and reject buttons; the node list with role, state, and live
+  usage with a small trend graph. A banner when there is no leader or any
+  pair of nodes is skewed.
+- **Node detail:** fixed facts, usage history, name and priority settings,
+  remove. Removing a leader-eligible node shows the warning from section
+  12.
+- **Settings:** API tokens, change password, the CA fingerprint, download
+  the CA certificate.
+
+The sidebar shows only the areas that exist. It updates live from the watch
+stream.
+
+## 17. Testing
+
+### Seams
+
+Three things are reached only through interfaces so tests can replace them:
+the clock, discovery, and the network dialer. These exist for testing, not
+as fallbacks; the daemon has exactly one real implementation of each.
+
+### Unit tests
+
+- Version stamps: ordering, behaviour with a clock behind and ahead, the
+  10-minute refusal.
+- Merge: property tests that it is commutative, associative, and
+  idempotent, including the removal and deletion rules.
+- Rank ordering and leader choice from a given set of heartbeats.
+- The short-code exchange, including a substituted key producing different
+  codes and a false reveal being rejected.
+- Secret encryption, including a ciphertext moved to another name.
+
+### Cluster tests
+
+Several daemons run in one test process on loopback, with injected
+discovery, a controllable clock, and a dialer that can cut the link between
+any two nodes. Required scenarios:
+
+1. Three nodes form a cluster; the lowest rank leads.
+2. The leader stops; another takes over; the store is identical.
+3. A better-ranked node joins and takes over only after probation.
+4. A split produces two leaders; each side accepts different writes; after
+   healing, all stores are identical and follow the merge rule.
+5. A node removed on one side of a split stays removed after healing.
+6. A removed node's connections are refused.
+7. A join with a tampered exchange shows mismatched codes.
+8. A record stamped far in the future is refused and the peer is marked
+   skewed.
+9. A worker promoted to leader-eligible receives the key, syncs, and can
+   lead.
+10. A node with an expired certificate renews; a removed node cannot.
+11. A member forwards a write with no credential, and with another
+    caller's scope claimed; both are refused.
+12. A node whose clock is 20 minutes off: the pair is marked skewed, the
+    other nodes still elect a leader, and the pair merges once the clock is
+    corrected.
+13. A node that wrote records with a future clock discards its store and
+    re-syncs after correction.
+14. Demoting the leader hands off first; no write is lost. Demoting or
+    removing the last leader-eligible node is refused.
+15. A node that leaves and joins again has a new UUID and is approved as a
+    new node; its old record stays `removed`.
+
+### On real machines
+
+A written checklist run by hand on three machines, at least one Linux and
+one Mac: install, init, setup, join by discovery, join by address, approve,
+see usage, unplug the leader, plug it back in.
+
+## 18. Risks to check first
+
+These are assumptions the design depends on. Each should be tried in
+isolation at the start of the build. If one fails, stop and bring it back
+to the owner; do not work around it.
+
+1. **mDNS on macOS.** A pure-Go mDNS library must work alongside the
+   system's own responder, and must be able to announce `homestead.local`
+   as a shared address record that Macs, Linux machines, and phones
+   resolve.
+2. **Two TLS behaviours on one port.** Selecting the certificate
+   requirement by server name, with Connect streaming over HTTP/2 between
+   nodes, and no certificate prompt in Safari, Chrome, or Firefox.
+3. **Apple GPU usage through `ioreg`** on current macOS without extra
+   privileges.
+4. **Battery and wired-or-wireless detection** on Linux and macOS without
+   cgo.
+
+## 19. Left to the builder
+
+- Package layout and internal interfaces.
+- The exact protobuf messages and field names.
+- bbolt bucket layout.
+- The mDNS library, subject to risk 1.
+- Argon2id parameters, sized so a Raspberry Pi 4 hashes in under a second.
+- Login slow-down curve.
+- The visual styling of the bare web page.
+- Service unit and launchd file contents.
+- Build tooling (`make` or similar) that runs code generation, the UI
+  build, and the Go build. Generated protobuf code is committed; the built
+  UI is not.
+
+**Needs the owner at the start of the build:** the Go module path, which
+depends on where the repository will be hosted.
+
+## 20. Decisions and who made them
+
+### Decided by the owner
+
+- Approach A.
+- Secrets live in the same embedded database as everything else.
+- Everything inherited from the approved architecture document.
+
+### Designer's calls, awaiting approval with this document
+
+- The technology choices in section 4.
+- One binary with subcommands; local commands over a root-only socket.
+- An explicit `homestead join` command instead of joining automatically.
+- Port 7443 for everything; port 443 left for the proxy project.
+- Telling nodes and browsers apart by TLS server name.
+- The commit-then-reveal short-code exchange with a six-digit code.
+- Priority levels `prefer`, `normal`, `avoid`, `never`, with `never` as the
+  default for machines with a battery.
+- The capability tier thresholds.
+- Heartbeat every 2 seconds, down after 10, probation 60 seconds.
+- Removal of a node is permanent and beats later edits in a merge.
+- Deletion markers are never purged.
+- Refusing stamps more than 10 minutes in the future.
+- Clock skew detected from heartbeats and treated as a cut link between
+  that pair only.
+- A node that wrote with a future clock discards its store and re-syncs.
+- A forwarded call carries the caller's own credential; no node can assert
+  a caller's identity.
+- The last leader-eligible node cannot be demoted or removed, and a leader
+  hands off before it is demoted or removed.
+- A new identity on every join; `leave` tells the cluster; `--force` and
+  `--destroy-cluster` for the exceptional cases.
+- The command-line tool confirms the CA fingerprint on first login and
+  verifies against it afterwards.
+- No replacement of the master key or CA in the core. Removing a
+  leader-eligible node warns that it keeps what it already held.
+- Writes are acknowledged once on the leader's disk.
+- Certificates valid 30 days, with renewal allowed after expiry for
+  approved members.
+- All members hold the member list, including workers.
+- `homestead.local` as a shared record, so two leaders may both answer.
+- Browser sessions stored in the store, lasting 30 days.
+- GPU sources: Nvidia and AMD on Linux, Apple silicon on macOS.
+- No activity record in the core.

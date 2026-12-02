@@ -529,6 +529,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - TinyGo microcontroller clients (dependent on MQTT).
 - Join tokens as a scripted alternative to approving in the UI.
 - Sealing the master key in a TPM or the macOS keychain.
+- Re-keying: replacing the CA and master key, re-issuing every certificate,
+  and re-encrypting secrets. Needed to make a removed or stolen
+  leader-eligible machine harmless.
 - Volume replication to a second node.
 - Timed jobs: workloads that run on a clock or in response to an event, then
   exit.
