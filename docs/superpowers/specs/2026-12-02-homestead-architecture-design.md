@@ -285,6 +285,12 @@ volume available at the right path before the workload starts.
     silently dropped. Which settings are supported is settled in the
     Workloads design, against the runtime's real capabilities.
   - *Applications:* plain supervised processes on Linux and macOS.
+- **A third kind, virtual machines, is planned but deferred** (see the
+  future list). The workload layer must therefore treat the kind of a
+  workload as an open set: the store, scheduler, API, and UI handle
+  workloads generically, and only the backend on the node knows how a given
+  kind is run. Adding the VM kind later must not require reshaping those
+  parts.
 - **Architecture is a placement rule.** Every node reports its operating
   system and CPU architecture. The scheduler places a container only on a
   node the image has a build for.
@@ -406,6 +412,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Volume replication to a second node.
 - Timed jobs: workloads that run on a clock or in response to an event, then
   exit.
+- Virtual machines as a third workload kind:
+  - macOS guests on Mac nodes through Apple's virtualization framework.
+    Known limits: two running guests per Mac, arm64 only, each guest is a
+    large stateful disk image and so is pinned to its node, and the daemon
+    needs a signed helper program with Apple's virtualization entitlement.
+  - Controlling VirtualBox on Linux nodes.
 - Windows nodes.
 
 ## 16. Decisions and who made them
@@ -420,6 +432,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Workloads are quadlets and applications. Timed jobs are out of scope.
 - On macOS, Linux containers run through Apple's built-in container runtime,
   arm64 only.
+- Virtual machines will be a workload kind (macOS guests, and VirtualBox on
+  Linux), but all VM work is deferred.
 - No voting. The leader is the lowest-ranked live eligible node.
 - Rank is built from user priority and machine capability, not a random ID,
   and the user can override it.
