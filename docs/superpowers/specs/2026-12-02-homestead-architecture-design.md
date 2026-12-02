@@ -378,6 +378,19 @@ exist so that a script or an AI agent can be given less than full control.
 
 ### Web UI
 
+- **Delivery:** compiled into the daemon binary and served by every node at
+  `homestead.local`. Nothing is installed separately.
+- **Construction:** a browser application (TypeScript with a light
+  framework) built to static files and embedded in the binary. It does
+  everything through the public API and has no private path into the
+  daemon. A JavaScript toolchain is needed to build the daemon, not to run
+  it.
+- **Login:** a single admin password.
+  - Initializing the first node prints a one-time setup code. The user opens
+    the UI, enters the code, and sets the password. There is no default
+    password and no period in which the UI is open to whoever finds it.
+  - The password is stored as a slow hash in the secrets system.
+  - Failed attempts are rate-limited.
 - Shows nodes, the current leader, workloads, volumes, and secret names, and
   updates live.
 - Is where nodes are approved, removed, and configured, where workloads are
@@ -432,7 +445,7 @@ Five projects, each with its own detailed design, plan, and working result.
    discovery, the join and approve flow, certificate issue and renewal,
    joining by address, the `homestead.local` cluster name, heartbeats,
    membership, leader rule, replicated store and its merge rule,
-   the API with login and scoped tokens, a bare web page (nodes, leader,
+   the API with setup-code and password login and scoped tokens, a bare web page (nodes, leader,
    approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
    makes another take over with the same state.
@@ -471,6 +484,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   VLANs and routed subnets.
 - A private encrypted network between nodes (a WireGuard mesh, for
   instance) for workload-to-workload traffic.
+- Passkey login for the web UI. It needs HTTPS with a certificate the
+  browser trusts, so it depends on the cluster CA being installed on the
+  user's devices.
 - Windows nodes.
 
 ## 17. Decisions and who made them
@@ -504,6 +520,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - The networking design in section 12: `.local` names for workloads and the
   cluster, a built-in web proxy, published ports with no overlay network,
   ports as a placement rule, no outside access, and joining by address.
+- The web UI is embedded in the daemon, built as a browser application on
+  the public API, with password login set up through a one-time code.
 
 ### Proposed by the designer, not yet confirmed
 
@@ -536,4 +554,3 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - What happens to the `homestead.local` name when a network split leaves two
   leaders both announcing it.
 - Heartbeat intervals, failure timeouts, and the probation length.
-- How the web UI login works (password, passkey, or both).
