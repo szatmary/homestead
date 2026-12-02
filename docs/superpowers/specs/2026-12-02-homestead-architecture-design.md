@@ -613,6 +613,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - No lock files on remote storage. What happens when a node is cut off is
   a per-workload failover setting the user chooses.
 - The goal is ease of management, not high availability.
+- Two failover settings, *stay put* and *move automatically*, with the
+  defaults in section 11.
+- Automatic leader takeover and automatic data-key rotation stay.
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
@@ -654,8 +657,11 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Worker nodes hold no store copy and receive only the secrets they need.
 - Quadlet file plus one extra section as the workload format.
 - The five-project build order.
-- The two failover settings and their defaults (proposed 2026-12-02,
-  awaiting confirmation).
+
+### Left open for the workloads design
+
+- Whether a workload can carry a self-contained Containerfile that the
+  assigned node builds, or whether only registry images are accepted.
 
 ### Left open for the cluster-core design
 
