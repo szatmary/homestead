@@ -23,7 +23,8 @@ chooses the simpler behaviour and documents what can go wrong.
   Linux and macOS computers.
 - Daemons discover each other on the LAN without configuration.
 - One place to see and control everything: a web UI served by the cluster.
-- Run Podman quadlets on Linux, and run plain processes on Linux and macOS.
+- Run quadlets as containers on Linux (Podman) and on macOS (Apple's built-in
+  container runtime), and run plain processes on both.
 - Workloads belong to the cluster, not to one computer. The cluster decides
   which machine runs each one.
 - Stateless workloads move to another machine when their machine dies.
@@ -66,8 +67,13 @@ These would make the project a failure even if it worked:
   libraries the daemon needs, and a Raspberry Pi runs standard Go without
   trouble. TinyGo remains relevant for microcontroller clients, which are on
   the future list.
-- **Quadlets are Linux-only.** They are systemd units. macOS has no quadlets,
-  so the workload layer must have more than one backend from the start.
+- **Quadlets are a Linux and systemd feature.** macOS has neither, so on a
+  Mac the daemon reads the same quadlet file and runs it through Apple's
+  container runtime itself. The workload layer has more than one backend
+  from the start.
+- **No CPU emulation.** A container runs only on a node whose CPU
+  architecture the image supports. Mac nodes are arm64 only; x86 images are
+  never placed on them.
 - **Privileges:** the daemon needs root (or equivalent) on nodes that mount or
   export storage and on nodes that install system-level quadlets.
 - **Small machines:** memory and CPU use must be modest enough for a Pi that
@@ -268,8 +274,20 @@ volume available at the right path before the workload starts.
   daemon reads and strips that section and hands the rest to Podman on the
   chosen node. Non-container workloads use the same file shape with a command
   in place of an image.
-- **Backends:** quadlets through systemd and Podman on Linux; plain
-  supervised processes on Linux and macOS.
+- **Backends:**
+  - *Linux containers:* the quadlet is handed to systemd and Podman.
+  - *macOS containers:* the daemon translates the quadlet's container
+    settings into a call to Apple's container runtime, which runs each Linux
+    container in its own lightweight virtual machine, and supervises it
+    directly. Only some quadlet settings can be translated. A workload that
+    uses a setting the Mac backend cannot honour is rejected for Mac nodes
+    with an error naming the setting; it is never run with the setting
+    silently dropped. Which settings are supported is settled in the
+    Workloads design, against the runtime's real capabilities.
+  - *Applications:* plain supervised processes on Linux and macOS.
+- **Architecture is a placement rule.** Every node reports its operating
+  system and CPU architecture. The scheduler places a container only on a
+  node the image has a build for.
 - **Kinds:** two, both long-running. A *quadlet* is a container run through
   Podman. An *application* is a program run directly on the node. The cluster
   keeps each one running and restarts it if it stops. There are no timed
@@ -400,6 +418,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   place workloads independently of any one computer, fail them over, and
   back the web UI.
 - Workloads are quadlets and applications. Timed jobs are out of scope.
+- On macOS, Linux containers run through Apple's built-in container runtime,
+  arm64 only.
 - No voting. The leader is the lowest-ranked live eligible node.
 - Rank is built from user priority and machine capability, not a random ID,
   and the user can override it.
