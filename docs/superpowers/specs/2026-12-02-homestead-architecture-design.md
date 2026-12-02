@@ -124,7 +124,7 @@ active:
 - **Scheduler** (leader only): compares desired state with reported state and
   assigns workloads to nodes.
 - **Workload runner:** starts, stops, and watches workloads on this node.
-- **Volume manager:** mounts, exports, and locks volumes on this node.
+- **Volume manager:** mounts and exports volumes on this node.
 - **Secrets:** encrypted values in the store and their delivery to workloads.
 - **Node information:** reports this machine's hardware and its live CPU,
   memory, disk, and GPU usage (section 15).
