@@ -25,7 +25,8 @@ the leader makes another node take over with the same state.
 
 - One binary containing the daemon and the command-line tool.
 - Installing the daemon as a system service on Linux and macOS.
-- Creating a cluster on the first node: master key, CA, setup code.
+- Creating a cluster on the first node: data key, CA, setup code.
+- Wrapping the data key per node, and rotating it.
 - The store: versioned records, on-disk format, merge rule.
 - Secrets: encrypted values in the store.
 - Discovery on the LAN, joining by address, and the join and approve flow.
@@ -69,6 +70,7 @@ Designer's calls:
 | Embedded database | bbolt (`go.etcd.io/bbolt`) | Pure Go, one file, atomic writes, small. |
 | Keys and certificates | ECDSA P-256 | Browsers do not accept Ed25519 certificates, and the same certificates are shown to browsers. |
 | Secret encryption | XChaCha20-Poly1305 (`golang.org/x/crypto`) | Random nonces are safe at this nonce size. |
+| Key wrapping | HPKE (RFC 9180) with X25519, using a separate key pair per node | A standard construction for encrypting to a public key. A separate pair avoids using the certificate key for two purposes. |
 | Password hashing | Argon2id | Current standard slow hash. |
 | System metrics | gopsutil v4 | Covers Linux and macOS without cgo. |
 | Web UI | Svelte 5, TypeScript, Vite, `@connectrpc/connect-web`, embedded with `go:embed` | Light, and uses the generated client. |
@@ -103,6 +105,7 @@ that only root can open. They need no login.
 | `homestead nodes` | Lists nodes with role, state, and usage. |
 | `homestead node approve <id> [--priority ...]`, `reject`, `remove`, `set` | Manage nodes. |
 | `homestead secret set <name>`, `list`, `rm` | Manage secrets. `set` reads the value from standard input. |
+| `homestead rotate-key` | Replaces the data key (section 8). |
 | `homestead token create <name> --scope ...`, `list`, `revoke` | Manage API tokens. |
 
 **How the command-line tool trusts the cluster.** The cluster's certificates
@@ -134,10 +137,9 @@ mode 0700.
 | File | Held by | Contents |
 |---|---|---|
 | `node.json` | joining nodes and members | UUID, name, and a cached copy of this node's own settings (priority) so the node knows its rank before it reaches anyone. |
-| `node.key` | joining nodes and members | The node's private key. Never leaves the machine. |
+| `node.key` | joining nodes and members | The node's two private keys: one for its certificate, one for unwrapping the data key. Never leaves the machine. |
 | `node.crt`, `ca.crt` | members | The node's certificate and the cluster CA certificate. |
 | `members.json` | members | A cached copy of the member list and last known peer addresses. |
-| `master.key` | leader-eligible nodes | The cluster master key. |
 | `store.db` | leader-eligible nodes | The store. |
 
 The daemon refuses to start, with an error naming the file, if a key file is
@@ -160,10 +162,11 @@ Kinds in the core:
 | Kind | One record per | Notes |
 |---|---|---|
 | `node` | node | UUID, name, public key, state (`pending`, `approved`, `removed`), priority, fixed facts. |
-| `secret` | secret | Name in the clear, value encrypted. A `system` flag marks internal ones. |
+| `secret` | secret | Name in the clear, value encrypted, id of the data key used. A `system` flag marks internal ones. |
+| `keywrap` | data key and leader-eligible node | The data key wrapped for that node. |
 | `token` | API token | Name, scope, SHA-256 of the token, created time. |
 | `session` | browser session | SHA-256 of the session id, expiry. |
-| `setting` | cluster setting | Probation length and similar. |
+| `setting` | cluster setting | Probation length, the current data key's id, and similar. |
 
 Live status and usage are not records.
 
@@ -212,17 +215,84 @@ they arrived in.
 
 ## 8. Secrets
 
-- Each value is encrypted with the master key. The secret's name is bound in
-  as associated data, so a ciphertext stored under another name fails to
-  decrypt.
-- The master key is 32 random bytes in `master.key`.
+### Encrypting values
+
+- Each secret value is encrypted with a **data key**: 32 random bytes, used
+  with XChaCha20-Poly1305 and a fresh random nonce per write.
+- The secret's name and the data key's id are bound in as associated data,
+  so a ciphertext stored under another name fails to decrypt.
+- Each secret record names the id of the data key that encrypted it.
 - System secrets in the core: the CA private key, the admin password hash,
   and the hash of the current setup code.
 - The API can set, delete, and list names. No API call returns a value.
 - Leader-eligible nodes decrypt in memory when they need a value (the leader
   needs the CA key to sign).
-- There is no way to replace the master key or the CA in the core. Both
-  last for the life of the cluster.
+
+### Where the data key lives
+
+There is no key file shared between machines. The data key is kept in the
+store, wrapped separately for each leader-eligible node.
+
+- Every node has a second key pair used only for unwrapping (X25519). It is
+  created with the node's identity, its private half lives in `node.key`
+  beside the node's certificate key, and its public half is in the node's
+  record.
+- For each data key and each leader-eligible node there is one `keywrap`
+  record: the data key encrypted to that node's wrapping public key with
+  HPKE (RFC 9180). The cluster fingerprint, the data key's id, and the
+  node's UUID are bound in, so a wrap cannot be replayed for another node,
+  key, or cluster.
+- A node obtains the data key by unwrapping its own record. The only secret
+  file on any machine is its own `node.key`, which is unique to that
+  machine and never copied anywhere.
+- A data key is identified by a random id, not a counter, so two leaders
+  that each create a key during a network split cannot collide.
+- A `setting` record names the current data key. New writes use it.
+
+`homestead init` creates the first data key and wraps it for the first
+node, then creates the CA and stores its key as the first secret.
+
+### Keeping wraps and secrets consistent
+
+The leader runs one repeating housekeeping task. It is the only mechanism;
+promotion, removal, rotation, and healing after a split all rely on it.
+
+1. Every leader-eligible node in the store has a wrap of the current data
+   key. If one is missing, the leader writes it.
+2. Every secret is encrypted under the current data key. Any that is not is
+   decrypted and re-encrypted as an ordinary write.
+3. Any data key that is not current and that no secret refers to has its
+   wraps deleted.
+4. Wraps belonging to nodes that are no longer leader-eligible are deleted.
+
+If the leader does not itself hold a data key that the store refers to
+(possible after a split in which it was promoted on the other side), it
+asks a connected leader-eligible peer that holds the key to wrap it for the
+leader. The peer does so only if its own store says the asking node is
+approved and leader-eligible. If no such peer is connected, the leader
+reports the key as unavailable on the web page and retries; it does not
+skip the affected secrets.
+
+### Rotation
+
+Rotation means: the leader creates a new data key and makes it current.
+Housekeeping does the rest.
+
+It happens:
+
+- automatically, whenever a leader-eligible node is removed, demoted, or
+  leaves;
+- on request, with `homestead rotate-key` or the matching API call.
+
+After rotation, the old data key decrypts nothing in the live store. A
+machine that kept the old key can still read whatever copy of the store it
+already had. So rotation protects every secret written or changed
+afterwards, and every later copy or backup of the store. It does not
+un-reveal values the removed machine could already read; those the user
+must change. The remove dialog says so.
+
+The CA key is not replaced by rotation. See section 9 for why a leaked CA
+key cannot be used to impersonate a node.
 
 ## 9. Identity, certificates, and trust
 
@@ -258,6 +328,12 @@ For every node-to-node connection, both ends check:
    call).
 3. The UUID in the certificate belongs to a node whose state is `approved`
    in the member list.
+4. The public key in the certificate is the one recorded for that UUID in
+   the member list. A node keeps the same key across renewals.
+
+Check 4 means the CA key alone is not enough to pass as a member. Someone
+who obtained the CA key could sign a certificate carrying any UUID, but not
+one carrying a member's public key that they can also prove possession of.
 
 Hostnames and addresses are not checked between nodes. Every member holds
 the member list: leader-eligible nodes have it in the store, and worker
@@ -355,7 +431,7 @@ in step 2 for the rest of the join.
 
 The approve dialog offers four priorities: `prefer`, `normal`, `avoid`, and
 `never`. The default is `never` for a machine with a battery, because a
-leader-eligible node holds the full store and master key and a laptop
+leader-eligible node holds the full store and can decrypt it, and a laptop
 leaves the house. Otherwise the default is `normal`.
 
 ## 12. Membership and leader selection
@@ -448,11 +524,13 @@ records, and neither can tell which of them is wrong.
 
 ### Role changes
 
-- **Worker to leader-eligible** (priority changed from `never`): the leader
-  sends the node the master key over the certificate-secured connection.
-  The node creates its store, merges with its peers, and starts probation.
-- **Leader-eligible to worker:** the node deletes `store.db` and
-  `master.key`, subject to the two rules below.
+- **Worker to leader-eligible** (priority changed from `never`): in the same
+  operation as the priority change, the leader writes a wrap of the current
+  data key for that node. The node creates its store, merges with its
+  peers, unwraps the data key from its own record, and starts probation.
+  No key is sent to it directly.
+- **Leader-eligible to worker:** the node deletes `store.db`, subject to
+  the two rules below, and the leader rotates the data key (section 8).
 
 Two rules protect the store when a leader-eligible node is demoted, removed,
 or leaves:
@@ -474,23 +552,30 @@ or leaves:
   heartbeat check and refuses new ones with a specific "removed" error.
 - **How a removed node finds out.** When a peer with a valid member
   certificate refuses it with the "removed" error, the daemon deletes its
-  certificate, store, master key, and identity, and returns to the
-  uninitialized state.
+  certificate, store, and identity, and returns to the uninitialized
+  state.
 - **`homestead leave`.** The node asks the leader to mark it `removed`,
   under the same two rules as above, then deletes its certificate, store,
-  master key, and identity.
+  and identity.
   - If the cluster cannot be reached, the command fails. `--force` makes it
     delete the local files anyway and prints a reminder to remove the node
     from the web page, where it will show as offline until then.
   - On the last leader-eligible node, the command fails unless given
     `--destroy-cluster`, which deletes the cluster for good.
-- **What removal does not do.** A machine that was leader-eligible held the
-  master key and the CA key. Removing it stops the cluster talking to it,
-  but cannot take back what it already has: whoever controls that machine
-  can still decrypt an old copy of the store and sign certificates. The
-  remove dialog says this when the node is leader-eligible. Making such a
-  machine harmless needs a new CA and master key, which the core does not
-  provide.
+- **What removal does and does not do for a leader-eligible machine.**
+  - The data key is rotated, so the machine cannot read anything written
+    afterwards (section 8).
+  - It cannot rejoin or impersonate another node, even though it knows the
+    CA key, because nodes check each other's public keys against the
+    member list (section 9).
+  - It still knows every secret value it could read before removal. The
+    user should change those.
+  - It still knows the CA key, so it could present a certificate that the
+    user's browsers accept for `homestead.local` and capture the admin
+    password, if it is on the same network. Closing that needs a new CA,
+    which the core does not provide.
+  - The remove dialog states the last two points when the node is
+    leader-eligible.
 
 ## 13. Replication
 
@@ -553,7 +638,7 @@ available as JSON over HTTPS.
 | Tokens | Create (the token is returned once), list, revoke. |
 | Cluster | Cluster fingerprint, current leader, CA certificate. |
 | Nodes | List, get, approve, reject, remove, change name or priority. Watch: a stream of membership, leader, and usage changes. Usage history for a node. |
-| Secrets | Set, delete, list names. |
+| Secrets | Set, delete, list names. Rotate the data key. |
 
 Scopes: `read` allows the list, get, and watch calls. `write` adds every
 change. `shell` is defined and unused.
@@ -561,7 +646,8 @@ change. `shell` is defined and unused.
 ### Node-only services
 
 Join exchange, heartbeat, merge, live replication, certificate renewal,
-master key handover, member list for workers, and forwarding.
+wrapping a data key for the leader (section 8), member list for workers,
+and forwarding.
 
 ### Forwarding
 
@@ -634,6 +720,7 @@ as fallbacks; the daemon has exactly one real implementation of each.
 - The short-code exchange, including a substituted key producing different
   codes and a false reveal being rejected.
 - Secret encryption, including a ciphertext moved to another name.
+- Key wrapping, including a wrap presented for another node or key id.
 
 ### Cluster tests
 
@@ -665,6 +752,15 @@ any two nodes. Required scenarios:
     removing the last leader-eligible node is refused.
 15. A node that leaves and joins again has a new UUID and is approved as a
     new node; its old record stays `removed`.
+16. A promoted worker obtains the data key only by unwrapping its own
+    record.
+17. Removing a leader-eligible node rotates the data key: every secret is
+    re-encrypted, the old wraps are gone, and the old key decrypts nothing
+    in the live store.
+18. Both sides of a split rotate; after healing there is one current key,
+    every secret is under it, and every leader-eligible node can decrypt.
+19. A certificate signed by the CA for a member's UUID but with a different
+    public key is refused.
 
 ### On real machines
 
@@ -713,6 +809,8 @@ depends on where the repository will be hosted.
 
 - Approach A.
 - Secrets live in the same embedded database as everything else.
+- No shared master key file. The data key is wrapped per node in the
+  store.
 - Everything inherited from the approved architecture document.
 
 ### Designer's calls, awaiting approval with this document
@@ -741,8 +839,14 @@ depends on where the repository will be hosted.
   `--destroy-cluster` for the exceptional cases.
 - The command-line tool confirms the CA fingerprint on first login and
   verifies against it afterwards.
-- No replacement of the master key or CA in the core. Removing a
-  leader-eligible node warns that it keeps what it already held.
+- Nodes check a peer's public key against the member list, so the CA key
+  alone cannot impersonate a member.
+- A separate X25519 key pair per node for unwrapping, kept in `node.key`.
+- Data keys identified by random ids; one leader housekeeping task keeps
+  wraps and secrets consistent.
+- Automatic rotation when a leader-eligible node is removed, demoted, or
+  leaves, plus a manual command.
+- No replacement of the CA in the core.
 - Writes are acknowledged once on the leader's disk.
 - Certificates valid 30 days, with renewal allowed after expiry for
   approved members.

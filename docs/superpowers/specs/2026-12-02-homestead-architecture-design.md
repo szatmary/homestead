@@ -88,7 +88,7 @@ These would make the project a failure even if it worked:
 | Node | One machine running the daemon, identified by a UUID created at install. |
 | Cluster | The set of approved nodes sharing one CA and one store. |
 | Leader | The one node that currently accepts writes to the store and runs the scheduler. |
-| Leader-eligible node | A node allowed to become leader. It holds a full copy of the store and the master key. |
+| Leader-eligible node | A node allowed to become leader. It holds a full copy of the store and can decrypt its secrets. |
 | Worker node | A node that is not leader-eligible. It runs workloads and reports status. |
 | Store | The cluster's source of truth: desired state, membership, secrets, volumes. |
 | Workload | Something the cluster keeps running: a quadlet or an application. |
@@ -227,27 +227,32 @@ This is accepted. The consequences and their handling:
 
 The minimum system that the CA key can live in.
 
-- Secrets are named values in the store. Values are encrypted with one
-  cluster master key.
-- The master key is created at first-node initialization. Each
-  leader-eligible node keeps it in a root-only file on its own disk, outside
-  the store. The store itself contains only ciphertext.
+- Secrets are named values in the store. Values are encrypted with a
+  cluster data key. The store itself contains only ciphertext.
+- No key file is shared between machines. The data key is kept in the
+  store, wrapped separately for each leader-eligible node with that node's
+  public key. A node unwraps its own copy with a private key that never
+  leaves it.
+- The data key is replaced automatically when a leader-eligible node is
+  removed or demoted, so that machine cannot read anything written
+  afterwards.
 - Nodes start unattended. No passphrase is needed after a reboot. This
   protects backups and store dumps; it does not protect against root on a
   leader-eligible node.
 - Operations: set, delete, list names, and read (daemons only). In the web
   UI, values are write-only.
-- Worker nodes hold neither the store nor the master key. When a workload is
+- Worker nodes hold neither the store nor a wrapped data key. When a workload is
   assigned, the leader sends the node only the secrets that workload names.
   The daemon keeps them in memory and passes them to the workload as a Podman
   secret or a file on a RAM disk.
 - System secrets, starting with the CA key, are flagged internal. They cannot
   be attached to a workload or sent to a worker node.
-- A node promoted to leader-eligible receives the master key over the
-  certificate-secured connection.
+- A node promoted to leader-eligible is given its own wrapped copy of the
+  data key in the store.
 
-Initialization order on the first node: create the master key, create the CA,
-store the CA key as the first secret, issue the node its own certificate.
+Initialization order on the first node: create the node's keys, create the
+data key and wrap it for this node, create the CA, store the CA key as the
+first secret, issue the node its own certificate.
 
 ## 10. Storage
 
@@ -498,7 +503,7 @@ UI and available through the API and MCP server.
 
 Five projects, each with its own detailed design, plan, and working result.
 
-1. **Cluster core.** First-node setup, master key, CA, minimal secrets store,
+1. **Cluster core.** First-node setup, data key, CA, minimal secrets store,
    discovery, the join and approve flow, certificate issue and renewal,
    joining by address, the `homestead.local` cluster name, heartbeats,
    membership, leader rule, replicated store and its merge rule, node
@@ -528,10 +533,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   household broker for home-automation devices.
 - TinyGo microcontroller clients (dependent on MQTT).
 - Join tokens as a scripted alternative to approving in the UI.
-- Sealing the master key in a TPM or the macOS keychain.
-- Re-keying: replacing the CA and master key, re-issuing every certificate,
-  and re-encrypting secrets. Needed to make a removed or stolen
-  leader-eligible machine harmless.
+- Sealing each node's private keys in a TPM or the macOS keychain.
+- Replacing the CA and re-issuing every certificate. Needed to fully
+  retire a removed or stolen leader-eligible machine, which still knows
+  the CA key.
 - Volume replication to a second node.
 - Timed jobs: workloads that run on a clock or in response to an event, then
   exit.
@@ -609,7 +614,11 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - The four volume kinds, in particular the migrating kind.
 - The per-volume lock.
 - Driving the operating system's NFS server and client.
-- Unattended start with the master key in a root-only file.
+- Unattended start: a node needs only its own private key file, which is
+  root-only.
+- The data key wrapped per node in the store, with no shared key file
+  (chosen by the owner on 2026-12-02, replacing the earlier master key
+  file).
 - Worker nodes hold no store copy and receive only the secrets they need.
 - Quadlet file plus one extra section as the workload format.
 - The five-project build order.
