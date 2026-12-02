@@ -24,7 +24,8 @@ chooses the simpler behaviour and documents what can go wrong.
 - Daemons discover each other on the LAN without configuration.
 - One place to see and control everything: a web UI served by the cluster.
 - Run Podman quadlets on Linux, and run plain processes on Linux and macOS.
-- Scheduled jobs that belong to the cluster, not to one computer.
+- Workloads belong to the cluster, not to one computer. The cluster decides
+  which machine runs each one.
 - Stateless workloads move to another machine when their machine dies.
 - Storage that follows a workload to whichever machine runs it.
 - A single source of truth for cluster state.
@@ -38,7 +39,10 @@ chooses the simpler behaviour and documents what can go wrong.
 
 - High availability for stateful workloads. If the machine holding a volume
   is down, workloads using that volume wait until it returns.
-- Exactly-once job execution. Jobs are at-least-once.
+- Timed (cron-style) jobs. Workloads are long-running quadlets and
+  applications.
+- Exactly one copy of a workload at all times. A network split can briefly
+  produce two (section 6).
 - Strict consistency during a network split (see section 6).
 - Multi-site or internet-spanning clusters. One LAN.
 - Multi-user access control. One household, one admin role.
@@ -79,7 +83,8 @@ These would make the project a failure even if it worked:
 | Leader-eligible node | A node allowed to become leader. It holds a full copy of the store and the master key. |
 | Worker node | A node that is not leader-eligible. It runs workloads and reports status. |
 | Store | The cluster's source of truth: desired state, membership, secrets, volumes. |
-| Workload | Something the cluster runs: a long-running service or a scheduled job. |
+| Workload | Something the cluster keeps running: a quadlet or an application. |
+| Scheduler | The part of the leader that decides which node runs each workload. It has nothing to do with clocks or timed jobs. |
 | Volume | A named piece of storage that workloads attach to. |
 | Secret | A named encrypted value in the store. |
 
@@ -161,14 +166,14 @@ This is accepted. The consequences and their handling:
 
 | Consequence | Handling |
 |---|---|
-| A scheduled job runs on both sides. | Jobs are documented as at-least-once. |
+| A stateless workload is started on both sides. | Tolerated. When the sides rejoin, the scheduler stops the extra copy. |
 | Both sides accept store changes. | When the sides rejoin, the store merges per item with a newest-edit-wins rule. |
 | Two copies of a workload start against one volume. | Each volume carries its own lock, stored with the data. The second copy refuses to start (section 10). |
 | Both sides sign certificates. | Harmless. Both hold the same CA key. |
 
 ## 7. Store
 
-- Holds desired state (workloads, schedules, placement rules), membership and
+- Holds desired state (workloads and their placement rules), membership and
   node settings, volume definitions, and secrets.
 - Only the leader accepts writes. Every leader-eligible node holds a full
   copy, received as an ordered stream of changes from the leader.
@@ -259,13 +264,16 @@ volume available at the right path before the workload starts.
 ## 11. Workloads
 
 - **Definition format:** an ordinary quadlet file plus one extra section
-  holding cluster settings: allowed nodes, schedule, secrets, volumes. The
+  holding cluster settings: allowed nodes, secrets, volumes. The
   daemon reads and strips that section and hands the rest to Podman on the
   chosen node. Non-container workloads use the same file shape with a command
   in place of an image.
 - **Backends:** quadlets through systemd and Podman on Linux; plain
   supervised processes on Linux and macOS.
-- **Kinds:** long-running services, and scheduled jobs triggered by a clock.
+- **Kinds:** two, both long-running. A *quadlet* is a container run through
+  Podman. An *application* is a program run directly on the node. The cluster
+  keeps each one running and restarts it if it stops. There are no timed
+  jobs.
 - **Placement:** workloads may restrict which nodes they run on. Each node
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
@@ -359,7 +367,7 @@ Five projects, each with its own detailed design, plan, and working result.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
-   scheduled jobs, stateless failover, shells inside containers.
+   stateless failover, shells inside containers.
 4. **Storage.** The four volume kinds, mounting and exporting, the volume
    lock, stop-copy-start migration.
 5. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
@@ -378,7 +386,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Join tokens as a scripted alternative to approving in the UI.
 - Sealing the master key in a TPM or the macOS keychain.
 - Volume replication to a second node.
-- Jobs triggered by events as well as by a clock.
+- Timed jobs: workloads that run on a clock or in response to an event, then
+  exit.
 - Windows nodes.
 
 ## 16. Decisions and who made them
@@ -387,8 +396,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 
 - Go daemon; Podman quadlets; plain processes as a second way to run things.
 - Targets: Raspberry Pi, Linux, macOS. Windows is low priority.
-- A leader and a single source of truth are required, for cluster-owned
-  schedules, failover, and the web UI.
+- A leader and a single source of truth are required, so the cluster can
+  place workloads independently of any one computer, fail them over, and
+  back the web UI.
+- Workloads are quadlets and applications. Timed jobs are out of scope.
 - No voting. The leader is the lowest-ranked live eligible node.
 - Rank is built from user priority and machine capability, not a random ID,
   and the user can override it.
