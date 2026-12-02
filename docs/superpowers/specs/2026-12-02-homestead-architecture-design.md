@@ -398,6 +398,42 @@ exist so that a script or an AI agent can be given less than full control.
 - Is where nodes are approved, removed, and configured, where workloads are
   edited, and where API tokens are managed.
 - Includes a terminal for the remote shell.
+- **Layout:** a sidebar and a home page.
+
+  ```
+  ┌───────────┬──────────────────────────────────────────────────────────┐
+  │ Homestead │                                    ● all healthy     ⏻  │
+  ├───────────┼──────────────────────────────────────────────────────────┤
+  │ Overview  │ ⚠ 1 node waiting for approval: "mac-studio"   [Review]  │
+  │ Nodes     │                                                          │
+  │ Workloads │ NODES                                                    │
+  │ Volumes   │  ● nuc-office  leader    CPU 34%  MEM 6.1/16G  DISK 41%  │
+  │ Secrets   │                          GPU 12%  4 workloads      [>_]  │
+  │ Activity  │  ● pi-garage   eligible  CPU  8%  MEM 1.9/8G   DISK 67%  │
+  │ Settings  │                          GPU  —   2 workloads      [>_]  │
+  │           │  ○ pi-attic    offline since 09:14                       │
+  │           │                                                          │
+  │           │ WORKLOADS                                                │
+  │           │  ● whoami        running   nuc-office   whoami.local  ↗  │
+  │           │  ◐ photos        waiting   pi-attic (volume offline)     │
+  │           │  ✕ backup-agent  failed    nuc-office   restarted 3×     │
+  └───────────┴──────────────────────────────────────────────────────────┘
+  ```
+
+  - The home page answers "is anything wrong?". The header carries one
+    status for the whole cluster. Anything needing the user's attention is
+    a banner at the top.
+  - Nodes and workloads both appear on the home page. Each row shows state,
+    role or location, and the one fact that explains a problem. Node rows
+    show live usage with a small trend graph.
+  - `[>_]` opens a shell on that node. `↗` opens the workload's address.
+  - *Nodes, Workloads, Volumes, Secrets:* a list and a detail page for each.
+    A workload's detail page has its quadlet file in an editor, live logs,
+    start, stop, and move, and a shell into the container.
+  - *Activity:* a record of events: leader changes, workloads moved, shell
+    sessions, nodes joining.
+  - *Settings:* API tokens, the admin password, and the cluster CA
+    certificate to download for the user's devices.
 
 ### Command-line tool
 
@@ -548,11 +584,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - The web UI is embedded in the daemon, built as a browser application on
   the public API, with password login set up through a one-time code.
 - Each node reports CPU, memory, disk, and where possible GPU usage.
+- About an hour of usage history, held in memory, is enough for now.
+- The web UI layout in section 13.
 
 ### Proposed by the designer, not yet confirmed
 
-- Node usage is held in memory for about an hour and never stored; there is
-  no long-term metrics database.
+- Node usage is never written to the store.
 
 - One API with the web UI, command-line tool, and MCP server as its clients.
 - API tokens with read, write, and shell scopes.
