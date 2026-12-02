@@ -1,0 +1,356 @@
+# Homestead: architecture and feature design
+
+Date: 2026-12-02
+Status: draft, awaiting approval
+"Homestead" is a working name taken from the project folder.
+
+## 1. Intent
+
+Homestead is a single control point for the computers on a home network. One
+daemon is installed on every machine. The daemons find each other, form a
+cluster, and together run workloads (containers and plain processes), provide
+storage to those workloads, and show the whole network in one web UI.
+
+It is shaped like Kubernetes but is explicitly not mission critical. Where
+strict correctness would cost a lot of complexity or extra hardware, Homestead
+chooses the simpler behaviour and documents what can go wrong.
+
+## 2. Goals, non-goals, anti-goals
+
+### Goals
+
+- One Go daemon binary that runs on small machines (Raspberry Pi) and on full
+  Linux and macOS computers.
+- Daemons discover each other on the LAN without configuration.
+- One place to see and control everything: a web UI served by the cluster.
+- Run Podman quadlets on Linux, and run plain processes on Linux and macOS.
+- Scheduled jobs that belong to the cluster, not to one computer.
+- Stateless workloads move to another machine when their machine dies.
+- Storage that follows a workload to whichever machine runs it.
+- A single source of truth for cluster state.
+- All daemon-to-daemon traffic secured by certificates from a cluster CA.
+- Works with one, two, or many machines. No minimum cluster size.
+
+### Non-goals
+
+- High availability for stateful workloads. If the machine holding a volume
+  is down, workloads using that volume wait until it returns.
+- Exactly-once job execution. Jobs are at-least-once.
+- Strict consistency during a network split (see section 6).
+- Multi-site or internet-spanning clusters. One LAN.
+- Multi-user access control. One household, one admin role.
+- Windows. It may come later and should not be designed out, but nothing is
+  built or tested for it.
+- Running the daemon under TinyGo (see section 3).
+
+### Anti-goals
+
+These would make the project a failure even if it worked:
+
+- Requiring three always-on machines before the cluster is useful.
+- Needing an operator's attention after a reboot or power cut (typing a
+  passphrase, re-joining nodes by hand).
+- Becoming as heavy to run or understand as the system it imitates.
+
+## 3. Constraints
+
+- **Language:** Go, standard toolchain. TinyGo was considered for the daemon
+  and rejected: its networking, TLS, and reflection support rule out the
+  libraries the daemon needs, and a Raspberry Pi runs standard Go without
+  trouble. TinyGo remains relevant for microcontroller clients, which are on
+  the future list.
+- **Quadlets are Linux-only.** They are systemd units. macOS has no quadlets,
+  so the workload layer must have more than one backend from the start.
+- **Privileges:** the daemon needs root (or equivalent) on nodes that mount or
+  export storage and on nodes that install system-level quadlets.
+- **Small machines:** memory and CPU use must be modest enough for a Pi that
+  is also running real workloads.
+
+## 4. Concepts
+
+| Term | Meaning |
+|---|---|
+| Node | One machine running the daemon, identified by a UUID created at install. |
+| Cluster | The set of approved nodes sharing one CA and one store. |
+| Leader | The one node that currently accepts writes to the store and runs the scheduler. |
+| Leader-eligible node | A node allowed to become leader. It holds a full copy of the store and the master key. |
+| Worker node | A node that is not leader-eligible. It runs workloads and reports status. |
+| Store | The cluster's source of truth: desired state, membership, secrets, volumes. |
+| Workload | Something the cluster runs: a long-running service or a scheduled job. |
+| Volume | A named piece of storage that workloads attach to. |
+| Secret | A named encrypted value in the store. |
+
+## 5. Architecture overview
+
+```
+          Browser / CLI
+               |
+        (login, HTTPS)
+               |
+   +-----------v-----------+        +-----------------------+
+   |  Node A  (leader)     | <----> |  Node B (eligible)    |
+   |  store (read/write)   |  mTLS  |  store (full copy)    |
+   |  scheduler            | stream |  workloads            |
+   |  CA signing           |        +-----------------------+
+   |  workloads            |
+   +-----------^-----------+        +-----------------------+
+               |       mTLS stream  |  Node C (worker)      |
+               +------------------> |  workloads only       |
+                                    +-----------------------+
+```
+
+Every daemon contains the same components; a node's role decides which are
+active:
+
+- **Discovery:** announces the daemon on the LAN and finds others.
+- **Membership:** heartbeats, the list of live nodes, and each node's rank.
+- **Store:** the replicated source of truth.
+- **Scheduler** (leader only): compares desired state with reported state and
+  assigns workloads to nodes.
+- **Workload runner:** starts, stops, and watches workloads on this node.
+- **Volume manager:** mounts, exports, and locks volumes on this node.
+- **Secrets:** encrypted values in the store and their delivery to workloads.
+- **API and web UI:** served by every node; writes are forwarded to the leader.
+
+Daemons talk to each other over direct connections that require a cluster
+certificate at both ends. There is no message bus in the design. The leader
+streams store changes to other nodes in order, and nodes stream status back.
+
+## 6. Leader election
+
+### The rule
+
+The leader is the live, leader-eligible node with the lowest rank. There is no
+voting and no quorum.
+
+### Rank
+
+Rank is the tuple **(user priority, capability tier, UUID)**, compared left to
+right, lowest first.
+
+- **User priority:** set by the user per node, defaulting to a neutral middle
+  value. A setting of "never" removes the node from eligibility.
+- **Capability tier:** detected by the daemon at startup from CPU cores,
+  memory, and wired versus wireless networking. It is coarse (three or four
+  tiers) so small differences don't reorder nodes. A machine that has a
+  battery is placed in the bottom tier whether or not it is plugged in, so
+  the tier never changes while the daemon runs.
+- **UUID:** the tiebreaker.
+
+Each node advertises its own rank in its heartbeat. Nodes never estimate
+another node's rank, so all nodes compare the same values.
+
+### Probation
+
+A node becomes eligible only after it has been up and fully synced with the
+store for a set period. This does two jobs: a new leader always has current
+state, and a machine that keeps rebooting does not keep taking leadership.
+
+Uptime is deliberately not part of the rank. It changes continuously and nodes
+would disagree about it.
+
+### What can go wrong
+
+Without a quorum, a network split can produce two leaders, one on each side.
+This is accepted. The consequences and their handling:
+
+| Consequence | Handling |
+|---|---|
+| A scheduled job runs on both sides. | Jobs are documented as at-least-once. |
+| Both sides accept store changes. | When the sides rejoin, the store merges per item with a newest-edit-wins rule. |
+| Two copies of a workload start against one volume. | Each volume carries its own lock, stored with the data. The second copy refuses to start (section 10). |
+| Both sides sign certificates. | Harmless. Both hold the same CA key. |
+
+## 7. Store
+
+- Holds desired state (workloads, schedules, placement rules), membership and
+  node settings, volume definitions, and secrets.
+- Only the leader accepts writes. Every leader-eligible node holds a full
+  copy, received as an ordered stream of changes from the leader.
+- Worker nodes hold no copy. They receive their own assignments.
+- Actual state (what is running where) is reported by nodes and is not
+  desired state. The scheduler reconciles the two.
+- After a split, the two copies merge per item, newest edit wins. Deletions
+  must be recorded so a merge cannot bring a deleted item back.
+
+## 8. Security
+
+- **Cluster CA:** created when the first node is initialized. Every node holds
+  a certificate signed by it. Every daemon-to-daemon connection requires a
+  valid certificate from both ends.
+- **Discovery is untrusted.** It only reports that a daemon exists at an
+  address. Trust comes from certificates alone.
+- **Membership is checked as well as the certificate.** A node must be in the
+  store's member list. Removing a node there locks it out immediately.
+- **Certificates are short-lived** (weeks) and renewed automatically by the
+  leader.
+- **The CA key is stored in the secrets system** (section 9) and is therefore
+  present on every leader-eligible node. Anyone with root on such a node
+  controls the cluster. The "never lead" setting is the tool for machines the
+  user trusts less.
+- **The user is separate from the nodes.** The web UI requires a login. The
+  command-line tool has its own credential. A node certificate cannot be used
+  to act as the admin.
+
+### Adding a node
+
+1. The user installs and starts the daemon on the new machine.
+2. The daemon discovers the cluster and asks to join. It prints a short code.
+3. The node appears in the web UI as pending, showing the same short code.
+4. The user checks that the codes match and approves.
+5. The leader signs the node's certificate and adds it to the member list.
+
+## 9. Secrets
+
+The minimum system that the CA key can live in.
+
+- Secrets are named values in the store. Values are encrypted with one
+  cluster master key.
+- The master key is created at first-node initialization. Each
+  leader-eligible node keeps it in a root-only file on its own disk, outside
+  the store. The store itself contains only ciphertext.
+- Nodes start unattended. No passphrase is needed after a reboot. This
+  protects backups and store dumps; it does not protect against root on a
+  leader-eligible node.
+- Operations: set, delete, list names, and read (daemons only). In the web
+  UI, values are write-only.
+- Worker nodes hold neither the store nor the master key. When a workload is
+  assigned, the leader sends the node only the secrets that workload names.
+  The daemon keeps them in memory and passes them to the workload as a Podman
+  secret or a file on a RAM disk.
+- System secrets, starting with the CA key, are flagged internal. They cannot
+  be attached to a workload or sent to a worker node.
+- A node promoted to leader-eligible receives the master key over the
+  certificate-secured connection.
+
+Initialization order on the first node: create the master key, create the CA,
+store the CA key as the first secret, issue the node its own certificate.
+
+## 10. Storage
+
+Volumes are objects in the store, separate from workloads. A workload names
+the volumes it needs. The daemon on the node running the workload makes each
+volume available at the right path before the workload starts.
+
+| Kind | Where the data lives | Behaviour when the workload moves |
+|---|---|---|
+| Network share | An existing NFS or SMB server, such as a NAS | The new node mounts the share. |
+| Node-hosted | A disk on one node | The hosting node exports it; the new node mounts it. |
+| Local | The node running the workload | It does not move. The workload is pinned to that node. |
+| Migrating | Local disk on the node running the workload | On a planned move, the daemon stops the workload, copies the data to the new node, and starts it there. |
+
+- **Migrating volumes exist because of databases.** SQLite and similar
+  engines are unreliable on NFS and SMB, and most self-hosted applications
+  use them.
+- **No replication.** If the machine holding a volume is down, workloads that
+  need it wait until it returns.
+- **Per-volume lock.** The node using a volume holds a lock stored alongside
+  the data. A second node cannot start a workload against a locked volume.
+  This is required because two leaders can exist during a network split.
+- **Exports use the operating system's NFS server and client,** driven by the
+  daemon. The daemon does not contain its own file server.
+- **Exports are restricted** to the specific node that needs them.
+
+## 11. Workloads
+
+- **Definition format:** an ordinary quadlet file plus one extra section
+  holding cluster settings: allowed nodes, schedule, secrets, volumes. The
+  daemon reads and strips that section and hands the rest to Podman on the
+  chosen node. Non-container workloads use the same file shape with a command
+  in place of an image.
+- **Backends:** quadlets through systemd and Podman on Linux; plain
+  supervised processes on Linux and macOS.
+- **Kinds:** long-running services, and scheduled jobs triggered by a clock.
+- **Placement:** workloads may restrict which nodes they run on. Each node
+  has a setting meaning "run nothing here unless a workload asks for this
+  node by name". This is separate from leader eligibility; a node can have
+  either, both, or neither.
+- **Failover:** when a node dies, its stateless workloads are reassigned.
+  Workloads with local volumes wait for their node.
+
+## 12. Web UI and command line
+
+- Every node serves the web UI and API. Reads are answered locally where the
+  node has a store copy; writes are forwarded to the leader.
+- The UI shows nodes, the current leader, workloads, volumes, and secret
+  names, and updates live.
+- The UI is where nodes are approved, removed, and configured, and where
+  workloads are edited.
+- A command-line tool covers the same operations for scripting.
+
+## 13. Build order
+
+Four projects, each with its own detailed design, plan, and working result.
+
+1. **Cluster core.** First-node setup, master key, CA, minimal secrets store,
+   discovery, the join and approve flow, certificate issue and renewal,
+   heartbeats, membership, leader rule, replicated store and its merge rule,
+   a bare web page (nodes, leader, approve, remove), and a small
+   command-line tool.
+   *Done when:* three machines find each other, and unplugging the leader
+   makes another take over with the same state.
+2. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
+   scheduled jobs, stateless failover.
+3. **Storage.** The four volume kinds, mounting and exporting, the volume
+   lock, stop-copy-start migration.
+4. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
+
+The core is first because everything else reads and writes the store.
+Workloads precede storage because a volume cannot be tested without something
+attached to it.
+
+## 14. Future list
+
+- MQTT: an embedded broker and a cluster event feed, possibly serving as the
+  household broker for home-automation devices.
+- TinyGo microcontroller clients (dependent on MQTT).
+- Join tokens as a scripted alternative to approving in the UI.
+- Sealing the master key in a TPM or the macOS keychain.
+- Volume replication to a second node.
+- Jobs triggered by events as well as by a clock.
+- Windows nodes.
+
+## 15. Decisions and who made them
+
+### Decided by the project owner
+
+- Go daemon; Podman quadlets; plain processes as a second way to run things.
+- Targets: Raspberry Pi, Linux, macOS. Windows is low priority.
+- A leader and a single source of truth are required, for cluster-owned
+  schedules, failover, and the web UI.
+- No voting. The leader is the lowest-ranked live eligible node.
+- Rank is built from user priority and machine capability, not a random ID,
+  and the user can override it.
+- The rank design in section 6, including probation in place of uptime and
+  separate settings for leading and for accepting workloads.
+- Storage follows workloads; daemons can expose another daemon's storage and
+  NFS or SMB shares.
+- Workloads wait when their volume's machine is down.
+- Security by certificate signing; the CA key lives in the secrets system.
+- A minimal secrets system for now.
+- New nodes are approved in the web UI.
+- MQTT is deferred to the future list.
+
+### Proposed by the designer, not yet confirmed
+
+- Standard Go for the daemon, with TinyGo limited to future device clients.
+- No message bus; direct certificate-secured streams between daemons.
+- Machines with a battery always take the bottom capability tier.
+- The four volume kinds, in particular the migrating kind.
+- The per-volume lock.
+- Driving the operating system's NFS server and client.
+- Unattended start with the master key in a root-only file.
+- Worker nodes hold no store copy and receive only the secrets they need.
+- Quadlet file plus one extra section as the workload format.
+- The four-project build order.
+
+### Left open for the cluster-core design
+
+- How the store is kept on disk and how changes are streamed and replayed.
+- How "newest edit" is decided when machine clocks disagree.
+- The wire protocol between daemons.
+- The discovery mechanism, and what happens on networks that block it.
+- Heartbeat intervals, failure timeouts, and the probation length.
+- How the web UI login works (password, passkey, or both).
+- Which node the browser should point at, given that any node can serve the
+  UI and nodes come and go.
