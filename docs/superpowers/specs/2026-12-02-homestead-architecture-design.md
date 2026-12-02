@@ -11,9 +11,13 @@ daemon is installed on every machine. The daemons find each other, form a
 cluster, and together run workloads (containers and plain processes), provide
 storage to those workloads, and show the whole network in one web UI.
 
-It is shaped like Kubernetes but is explicitly not mission critical. Where
-strict correctness would cost a lot of complexity or extra hardware, Homestead
-chooses the simpler behaviour and documents what can go wrong.
+It is shaped like Kubernetes but is explicitly not mission critical. **The
+goal is that a home network is easy to manage, not that it is highly
+available.** When a feature that keeps things running through a failure
+would make the system harder to understand or operate, Homestead leaves it
+out: the workload waits, the web UI says why, and the user decides. Where
+strict correctness would cost a lot of complexity or extra hardware,
+Homestead chooses the simpler behaviour and documents what can go wrong.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -180,7 +184,7 @@ This is accepted. The consequences and their handling:
 |---|---|
 | A stateless workload is started on both sides. | Tolerated. When the sides rejoin, the scheduler stops the extra copy. |
 | Both sides accept store changes. | When the sides rejoin, the store merges per item with a newest-edit-wins rule. |
-| Two copies of a workload start against one shared volume. | Prevented by the workload's failover setting, chosen by the user (section 11). Homestead writes no lock files to storage. |
+| Two copies of a workload start against one shared volume. | Cannot happen with the default failover setting, *stay put*. The user can choose otherwise per workload (section 11). Homestead writes no lock files to storage. |
 | Both sides sign certificates. | Harmless. Both hold the same CA key. |
 
 ## 7. Store
@@ -318,28 +322,28 @@ volume available at the right path before the workload starts.
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
   either, both, or neither.
-- **Failover is a per-workload setting chosen by the user.** It answers two
-  questions together: what a node does with the workload when it cannot
-  reach a leader, and whether the leader may start the workload elsewhere
-  when it cannot reach that node. Three settings:
+- **Failover is a per-workload setting chosen by the user,** with two
+  values:
 
-  | Setting | Cut-off node | Leader | Suits |
-  |---|---|---|---|
-  | **Always move** | Keeps running. | Starts it on another node after a grace period. | Workloads with no shared storage. Two copies can run at once for a while. |
-  | **Stay put** | Keeps running. | Never moves it. It waits for its node, or for the user to move it by hand. | Workloads with shared storage where a brief outage is better than any risk to the data. |
-  | **Move when safe** | Stops the workload after a short time without a leader that can see most of the cluster. | Moves it after a longer time, and only while it can itself see more than half of the cluster's nodes. | Workloads with shared storage that should fail over unattended. |
+  | Setting | When the workload's node is unreachable |
+  |---|---|
+  | **Stay put** | The workload is not moved. It waits for its node, and the user can move it by hand with one action in the web UI. |
+  | **Move automatically** | After a grace period the leader starts it on another suitable node. |
 
-  - Defaults: *always move* for a workload with no shared volume, *stay
-    put* for one with a shared volume. The user can pick any setting for
-    any workload, including *always move* for one with shared storage, at
-    their own risk.
-  - *Move when safe* is the only place Homestead counts a majority. It is
-    needed because, with no lock on the storage, a leader on the small side
-    of a network split cannot otherwise know that the workload is still
-    running on the other side. It never triggers in a cluster of two nodes.
-    Leadership itself still needs no majority.
-  - In *move when safe*, the node's stop time is shorter than the leader's
-    move time, so the old copy has stopped before the new one starts.
+  - Defaults: *move automatically* for a workload with no shared volume,
+    *stay put* for one with a shared volume.
+  - A node that cannot reach a leader keeps running its workloads. It never
+    stops them on its own.
+  - *Move automatically* can therefore leave two copies running if the
+    original node was cut off and not dead. For a workload with no shared
+    storage that is harmless, and the extra copy is stopped when the node
+    reconnects. A user who sets it on a workload with shared storage
+    accepts that two copies may write to it at once; the web UI says so
+    when the setting is chosen.
+  - Homestead does not try to make automatic failover safe for shared
+    storage. That would need lock files on the storage or majority
+    counting, and both add more to understand and operate than the feature
+    is worth here.
   - Workloads with local or migrating volumes always wait for their node,
     whatever the setting.
 
@@ -608,6 +612,7 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Workloads wait when their volume's machine is down.
 - No lock files on remote storage. What happens when a node is cut off is
   a per-workload failover setting the user chooses.
+- The goal is ease of management, not high availability.
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
@@ -649,8 +654,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Worker nodes hold no store copy and receive only the secrets they need.
 - Quadlet file plus one extra section as the workload format.
 - The five-project build order.
-- The three failover settings and their defaults, and counting a majority
-  only for *move when safe* (proposed 2026-12-02, awaiting confirmation).
+- The two failover settings and their defaults (proposed 2026-12-02,
+  awaiting confirmation).
 
 ### Left open for the cluster-core design
 
