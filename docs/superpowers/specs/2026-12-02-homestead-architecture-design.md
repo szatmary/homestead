@@ -1,7 +1,7 @@
 # Homestead: architecture and feature design
 
 Date: 2026-12-02
-Status: draft, awaiting approval
+Status: approved 2026-12-02
 "Homestead" is a working name taken from the project folder.
 
 ## 1. Intent
@@ -587,7 +587,7 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - About an hour of usage history, held in memory, is enough for now.
 - The web UI layout in section 13.
 
-### Proposed by the designer, not yet confirmed
+### Proposed by the designer, accepted with the document's approval
 
 - Node usage is never written to the store.
 
