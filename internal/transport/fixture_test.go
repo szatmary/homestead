@@ -1,0 +1,430 @@
+package transport
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/szatmary/homestead/internal/ca"
+)
+
+const day = 24 * time.Hour
+
+// cluster is a CA and the member list that every node in a test shares.
+type cluster struct {
+	caPEM []byte
+	caKey *ecdsa.PrivateKey
+	// now is when the cluster was made, by the clock PublicClient checks
+	// certificates against: the real one, or a synctest bubble's.
+	// Certificates are issued relative to it.
+	now time.Time
+	// checkedAt is the time the peer checks use. It starts at now.
+	checkedAt atomic.Pointer[time.Time]
+
+	mu      sync.Mutex
+	members map[uuid.UUID][]byte // approved node → its recorded PKIX DER public key
+}
+
+func newCluster(t *testing.T) *cluster {
+	t.Helper()
+	now := time.Now()
+	// Old enough to have issued certificates that have since expired.
+	caPEM, caKey, err := ca.Create(now.Add(-90 * day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cluster{caPEM: caPEM, caKey: caKey, now: now, members: map[uuid.UUID][]byte{}}
+	c.setClock(now)
+	return c
+}
+
+// clock is the time the peer checks use.
+func (c *cluster) clock() time.Time { return *c.checkedAt.Load() }
+
+func (c *cluster) setClock(at time.Time) { c.checkedAt.Store(&at) }
+
+// lookup is the cluster's ca.MemberLookup.
+func (c *cluster) lookup(id uuid.UUID) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, approved := c.members[id]
+	return key, approved
+}
+
+func (c *cluster) remove(id uuid.UUID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.members, id)
+}
+
+// chain is the handshake check, built once as the daemon does at startup.
+func (c *cluster) chain(t *testing.T) ChainVerifier {
+	t.Helper()
+	chain, err := ca.VerifyChain(c.caPEM, c.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chain
+}
+
+// verifier builds both peer checks once, as the daemon does at startup.
+func (c *cluster) verifier(t *testing.T) PeerVerifier {
+	t.Helper()
+	current, err := ca.VerifyPeer(c.caPEM, c.lookup, c.clock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewal, err := ca.VerifyPeer(c.caPEM, c.lookup, c.clock, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(allowExpired bool) func([][]byte, [][]*x509.Certificate) error {
+		if allowExpired {
+			return renewal
+		}
+		return current
+	}
+}
+
+// node is a node identity: its UUID, its key, and its current certificate.
+type node struct {
+	id   uuid.UUID
+	key  *ecdsa.PrivateKey
+	cert atomic.Pointer[tls.Certificate]
+}
+
+// newNode makes an identity for id with a fresh key and no certificate yet.
+func newNode(t *testing.T, id uuid.UUID) *node {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &node{id: id, key: key}
+}
+
+// source is the node's CertSource.
+func (n *node) source() (*tls.Certificate, error) { return n.cert.Load(), nil }
+
+// join makes an approved member whose certificate was issued at issued.
+func (c *cluster) join(t *testing.T, issued time.Time) *node {
+	t.Helper()
+	n := newNode(t, uuid.New())
+	c.issue(t, n, issued)
+	publicKey, err := x509.MarshalPKIXPublicKey(&n.key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.members[n.id] = publicKey
+	return n
+}
+
+// issue gives n a new certificate for its key, issued at issued, as renewal
+// does, and returns it.
+func (c *cluster) issue(t *testing.T, n *node, issued time.Time) *x509.Certificate {
+	t.Helper()
+	certPEM, err := ca.SignNode(c.caPEM, c.caKey, &n.key.PublicKey, n.id, "kitchen", issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.cert.Store(&tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: n.key, Leaf: leaf})
+	return leaf
+}
+
+func (c *cluster) nodeClient(t *testing.T, n *node) *http.Client {
+	t.Helper()
+	return NodeClient(&net.Dialer{}, n.source, c.verifier(t))
+}
+
+func (c *cluster) publicClient(t *testing.T) *http.Client {
+	t.Helper()
+	client, err := PublicClient(&net.Dialer{}, c.caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// everyClient returns one client of each kind, all dialing with d.
+func (c *cluster) everyClient(t *testing.T, d Dialer) map[string]*http.Client {
+	t.Helper()
+	public, err := PublicClient(d, c.caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, _ := BootstrapClient(d)
+	return map[string]*http.Client{
+		"node":      NodeClient(d, c.join(t, c.now).source, c.verifier(t)),
+		"public":    public,
+		"bootstrap": bootstrap,
+	}
+}
+
+// whoIs replies with the node that find reports, or "none".
+func whoIs(find func(*http.Request) (uuid.UUID, bool)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := find(r); ok {
+			fmt.Fprint(w, id)
+			return
+		}
+		fmt.Fprint(w, "none")
+	})
+}
+
+// routes are the test daemon's handlers. /public answers anyone. The others
+// are node-only calls; /renew is the one that accepts an expired certificate.
+func routes(verify PeerVerifier) http.Handler {
+	fromContext := func(r *http.Request) (uuid.UUID, bool) { return NodeFromContext(r.Context()) }
+	mux := http.NewServeMux()
+	mux.Handle("/public", whoIs(NodePeer))
+	mux.Handle("/node", RequireNode(verify, false, whoIs(NodePeer)))
+	mux.Handle("/node-from-context", RequireNode(verify, false, whoIs(fromContext)))
+	mux.Handle("/renew", RequireNode(verify, true, whoIs(NodePeer)))
+	mux.Handle("/proto", RequireNode(verify, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.ProtoMajor)
+	})))
+	mux.Handle("/peer-serial", RequireNode(verify, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.TLS.PeerCertificates[0].SerialNumber)
+	})))
+	return mux
+}
+
+// server is a daemon's port.
+type server struct {
+	url string
+	log *serverLog
+}
+
+// listen opens a loopback port.
+func listen(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ln
+}
+
+// serve runs handler behind config on ln until the test ends.
+func serve(t *testing.T, ln net.Listener, config *tls.Config, handler http.Handler) *server {
+	t.Helper()
+	errorLog := newServerLog()
+	srv := &http.Server{Handler: handler, TLSConfig: config, ErrorLog: log.New(errorLog, "", 0)}
+	done := make(chan error, 1)
+	go func() { done <- srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Errorf("close server: %v", err)
+		}
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	})
+	return &server{url: "https://" + ln.Addr().String(), log: errorLog}
+}
+
+// daemon serves the test routes behind ServerTLS as node n, on loopback.
+func (c *cluster) daemon(t *testing.T, n *node) *server {
+	t.Helper()
+	verify := c.verifier(t)
+	return serve(t, listen(t), ServerTLS(n.source, c.chain(t)), routes(verify))
+}
+
+// serverLog is an http.Server error log that tests can wait on. It also keeps
+// the handshake failures that tests provoke out of the test output.
+type serverLog struct {
+	mu      sync.Mutex
+	lines   []string
+	changed chan struct{} // closed and replaced on every write
+}
+
+func newServerLog() *serverLog { return &serverLog{changed: make(chan struct{})} }
+
+func (l *serverLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, string(p))
+	close(l.changed)
+	l.changed = make(chan struct{})
+	return len(p), nil
+}
+
+// waitFor waits for a line that contains every one of parts, and fails the
+// test if none arrives within ten seconds.
+func (l *serverLog) waitFor(t *testing.T, parts ...string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		l.mu.Lock()
+		lines, changed := slices.Clone(l.lines), l.changed
+		l.mu.Unlock()
+		for _, line := range lines {
+			if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+				return
+			}
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			t.Fatalf("server never logged a line containing all of %q; its log: %q", parts, lines)
+		}
+	}
+}
+
+// fetch requests url and returns the response with its body read.
+func fetch(ctx context.Context, client *http.Client, url string) (*http.Response, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, "", fmt.Errorf("read body: %w", err)
+	}
+	return resp, string(body), nil
+}
+
+// get is fetch for a request that must reach the server.
+func get(t *testing.T, client *http.Client, url string) (*http.Response, string) {
+	t.Helper()
+	resp, body, err := fetch(t.Context(), client, url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	return resp, body
+}
+
+// wantRefusal checks that resp is RequireNode's refusal for reason, and that
+// Refusal reports want for it; a nil want means an error that is none of the
+// errors a node can act on.
+func wantRefusal(t *testing.T, resp *http.Response, body, reason string, want error) {
+	t.Helper()
+	if got := resp.Header.Get(RefusalHeader); resp.StatusCode != http.StatusForbidden || got != reason {
+		t.Errorf("response %d with %s %q (body %q), want 403 with %q", resp.StatusCode, RefusalHeader, got, body, reason)
+	}
+	err := Refusal(resp)
+	if err == nil {
+		t.Fatalf("Refusal = nil, want an error for reason %q", reason)
+	}
+	for _, actionable := range []error{ErrRemoved, ErrKeyMismatch, ErrExpired} {
+		if errors.Is(err, actionable) != (actionable == want) {
+			t.Errorf("Refusal = %v, want %v", err, want)
+		}
+	}
+}
+
+// nodeNameClient returns a client that sends the node server name and
+// presents cert, without checking the server: only the server's verdict on
+// the client is under test.
+func nodeNameClient(cert CertSource) *http.Client {
+	return newClient(&net.Dialer{}, &tls.Config{
+		ServerName:           NodeServerName,
+		InsecureSkipVerify:   true,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert() },
+	})
+}
+
+// certificateRequested handshakes with addr and reports whether the server
+// asked for a client certificate.
+func certificateRequested(t *testing.T, addr, serverName string, version uint16, n *node) bool {
+	t.Helper()
+	asked := false
+	dialer := &tls.Dialer{Config: &tls.Config{
+		ServerName:         serverName,
+		InsecureSkipVerify: true, // only the server's certificate request is under test
+		MinVersion:         version,
+		MaxVersion:         version,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			asked = true
+			return n.source()
+		},
+	}}
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("handshake with server name %q: %v", serverName, err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return asked
+}
+
+// ticketCounter is a client session cache that counts the session tickets it
+// is given.
+type ticketCounter struct {
+	tls.ClientSessionCache
+	tickets atomic.Int32
+}
+
+func newTicketCounter() *ticketCounter {
+	return &ticketCounter{ClientSessionCache: tls.NewLRUClientSessionCache(0)}
+}
+
+func (c *ticketCounter) Put(key string, cs *tls.ClientSessionState) {
+	if cs != nil {
+		c.tickets.Add(1)
+	}
+	c.ClientSessionCache.Put(key, cs)
+}
+
+// resuming returns a client with client's TLS settings that also keeps
+// sessions in cache, so it resumes whenever a server allows it.
+func resuming(client *http.Client, cache tls.ClientSessionCache) *http.Client {
+	config := client.Transport.(*http.Transport).TLSClientConfig.Clone()
+	config.SessionTicketsDisabled = false
+	config.ClientSessionCache = cache
+	return newClient(&net.Dialer{}, config)
+}
+
+// secondConnectionResumes calls url on two connections in turn and reports
+// whether the second resumed the first's TLS session.
+func secondConnectionResumes(t *testing.T, client *http.Client, url string) bool {
+	t.Helper()
+	call := func() *http.Response {
+		resp, body := get(t, client, url)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d %q, want 200", url, resp.StatusCode, body)
+		}
+		return resp
+	}
+	call()
+	client.CloseIdleConnections()
+	return call().TLS.DidResume
+}
+
+// dialerFunc is a Dialer made from a function.
+type dialerFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func (f dialerFunc) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return f(ctx, network, addr)
+}
