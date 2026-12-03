@@ -362,6 +362,79 @@ func TestForgetRemovesPeerAndAddress(t *testing.T) {
 	}
 }
 
+func TestHintRacingForgetIsIgnored(t *testing.T) {
+	// The hint consults the member list, which still holds b; b is removed
+	// and forgotten before the hint takes the table's lock.
+	ways := []struct {
+		name string
+		hint func(t *testing.T, tb *Table, clk *clock.Fake)
+	}{
+		{"Hint", func(t *testing.T, tb *Table, _ *clock.Fake) {
+			mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+		}},
+		{"a peer list", func(_ *testing.T, tb *Table, clk *clock.Fake) {
+			tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+		}},
+	}
+	for _, way := range ways {
+		t.Run(way.name, func(t *testing.T) {
+			clk := clock.NewFake(start)
+			var tb *Table
+			raced := false
+			tb = NewTable(self, clk, func(id uuid.UUID) bool {
+				if id == b && !raced {
+					raced = true
+					tb.Forget(b)
+				}
+				return true
+			})
+			way.hint(t, tb, clk)
+			if !raced {
+				t.Fatal("the hint did not consult the member list")
+			}
+			if got := addrOf(tb, b); got != "" {
+				t.Fatalf("a hint racing Forget brought b back, at %q", got)
+			}
+		})
+	}
+}
+
+func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
+	// b sent its heartbeat, or its reply, before it was removed; it arrives
+	// after the table forgot b.
+	ways := []struct {
+		name    string
+		observe func(tb *Table, hb Heartbeat)
+	}{
+		{"inbound", (*Table).Observe},
+		{"reply", func(tb *Table, hb Heartbeat) { tb.observeReply(hb, "10.0.0.2:7443") }},
+	}
+	for _, way := range ways {
+		t.Run(way.name, func(t *testing.T) {
+			clk := clock.NewFake(start)
+			tb := NewTable(self, clk, everyone)
+			mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+			hb := Heartbeat{From: b, Status: eligible(t, b, prefer, 1), Wall: clk.Now(), Peers: []PeerAddr{{ID: c, Addr: "10.0.0.3:7443"}}}
+			tb.Forget(b)
+			changed := tb.OnChange()
+
+			way.observe(tb, hb)
+			if _, ok := tb.Peer(b); ok {
+				t.Fatal("removed b is in the table again")
+			}
+			if id, ok := tb.Leader(Self{}); ok {
+				t.Fatalf("Leader chose %s after b was removed", id)
+			}
+			if got := tb.KnownAddrs(); len(got) != 0 {
+				t.Fatalf("the heartbeat of removed b left addresses: %v", got)
+			}
+			if closed(changed) {
+				t.Error("an ignored heartbeat fired OnChange")
+			}
+		})
+	}
+}
+
 func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)

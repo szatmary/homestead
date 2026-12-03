@@ -55,7 +55,8 @@ type Self struct {
 // Table is what this node knows about its peers: each one's latest heartbeat,
 // when it arrived, and the address to call it at. A peer may be known only by
 // an address hint, with no heartbeat yet, or only from its inbound
-// heartbeats, with no address. The table never holds this node itself.
+// heartbeats, with no address. The table never holds this node itself, nor
+// a node it has forgotten.
 //
 // A Table is safe for concurrent use.
 type Table struct {
@@ -63,10 +64,11 @@ type Table struct {
 	clock    clock.Clock
 	isMember func(uuid.UUID) bool
 
-	mu      sync.Mutex
-	peers   map[uuid.UUID]*entry
-	changed signal // see OnChange
-	addrs   signal // fires when KnownAddrs changes
+	mu        sync.Mutex
+	peers     map[uuid.UUID]*entry
+	forgotten map[uuid.UUID]bool // every node Forget was called for
+	changed   signal             // see OnChange
+	addrs     signal             // fires when KnownAddrs changes
 }
 
 // entry is one peer in the table.
@@ -99,12 +101,13 @@ func (e *entry) answers(now time.Time) bool {
 // hints for members only.
 func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Table {
 	return &Table{
-		self:     self,
-		clock:    c,
-		isMember: isMember,
-		peers:    map[uuid.UUID]*entry{},
-		changed:  newSignal(),
-		addrs:    newSignal(),
+		self:      self,
+		clock:     c,
+		isMember:  isMember,
+		peers:     map[uuid.UUID]*entry{},
+		forgotten: map[uuid.UUID]bool{},
+		changed:   newSignal(),
+		addrs:     newSignal(),
 	}
 }
 
@@ -113,6 +116,8 @@ func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Tab
 // Each of hb.Peers is then an address hint, as for Hint. Observe takes the
 // sender as the transport proved it, so the member list is not consulted for
 // it. The table keeps hb's slices; the caller must not change them afterwards.
+// A heartbeat from a node the table has forgotten is ignored whole, peer list
+// and all: it was under way when the node was removed.
 //
 // A heartbeat that breaks the rules decoding enforces, or that comes from this
 // node itself, is a programming error, and Observe panics.
@@ -136,6 +141,9 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.forgotten[hb.From] {
+		return
+	}
 	now := t.clock.Now()
 	e := t.peers[hb.From]
 	if e == nil {
@@ -158,8 +166,8 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 
 // Hint records that node p.ID may be reached at p.Addr, as discovery, the
 // cached member list, a join, or a peer's heartbeat says. A hint for this
-// node itself, or for a node that is not a member, is ignored, so gossip
-// cannot bring back a removed node. A known node's address is replaced unless
+// node itself, for a node that is not a member, or for a node the table has
+// forgotten, is ignored, so gossip cannot bring back a removed node. A known node's address is replaced unless
 // this node's own calls to it were answered within DownAfter: a working
 // connection is never disturbed by gossip, and a node that moved gets the
 // fresh hint even while it keeps calling in from its new address.
@@ -196,10 +204,13 @@ func (t *Table) admissible(hints []PeerAddr) []PeerAddr {
 	return kept
 }
 
-// hint applies an admissible address hint. t.mu must be held.
+// hint applies an admissible address hint, unless the table has forgotten
+// the node since admissible consulted the member list. t.mu must be held.
 func (t *Table) hint(p PeerAddr, now time.Time) {
 	e := t.peers[p.ID]
 	switch {
+	case t.forgotten[p.ID]:
+		return
 	case e == nil:
 		t.peers[p.ID] = &entry{addr: p.Addr}
 	case e.addr == p.Addr:
@@ -242,10 +253,12 @@ func (t *Table) Peer(id uuid.UUID) (p Peer, ok bool) {
 }
 
 // Forget removes node id and its address from the table, as when it is
-// removed from the cluster.
+// removed from the cluster, and the table never holds id again: a hint for
+// it, or a heartbeat from it, that was under way at its removal is ignored.
 func (t *Table) Forget(id uuid.UUID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.forgotten[id] = true
 	e := t.peers[id]
 	if e == nil {
 		return
