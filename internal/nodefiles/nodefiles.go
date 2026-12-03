@@ -12,21 +12,32 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/google/uuid"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
+// dataFile is the name of a file the node keeps in its data directory.
+type dataFile string
+
 const (
-	nodeJSONFile     = "node.json"
-	nodeKeyFile      = "node.key"
-	nodeCertFile     = "node.crt"
-	caCertFile       = "ca.crt"
-	membersFile      = "members.json"
-	storeFile        = "store.db"
-	socketFile       = "homestead.sock"
+	nodeJSONFile dataFile = "node.json"
+	nodeKeyFile  dataFile = "node.key"
+	nodeCertFile dataFile = "node.crt"
+	caCertFile   dataFile = "ca.crt"
+	membersFile  dataFile = "members.json"
+	storeFile    dataFile = "store.db"
+	socketFile   dataFile = "homestead.sock"
+)
+
+// in returns the path of f inside the data directory dir.
+func (f dataFile) in(dir string) string { return filepath.Join(dir, string(f)) }
+
+const (
 	pemTypePrivate   = "PRIVATE KEY"
 	keyFileMode      = 0o600
 	publicFileMode   = 0o644
@@ -67,10 +78,10 @@ func (e ErrInsecure) Error() string {
 var ErrNoIdentity = errors.New("nodefiles: no identity")
 
 // StorePath is the location of the store database inside dir.
-func StorePath(dir string) string { return filepath.Join(dir, storeFile) }
+func StorePath(dir string) string { return storeFile.in(dir) }
 
 // SocketPath is the location of the control socket inside dir.
-func SocketPath(dir string) string { return filepath.Join(dir, socketFile) }
+func SocketPath(dir string) string { return socketFile.in(dir) }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {
@@ -86,8 +97,18 @@ func NewIdentity(name string) (*Identity, error) {
 }
 
 // SaveIdentity writes node.json (ID and name, priority unset) and node.key
-// (both private keys, mode 0600).
+// (both private keys, mode 0600). It refuses to replace an identity already
+// in dir; a node that needs a new identity calls WipeCluster first.
 func SaveIdentity(dir string, id *Identity) error {
+	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile} {
+		_, err := os.Lstat(f.in(dir))
+		if err == nil {
+			return fmt.Errorf("nodefiles: %s already holds a node identity (%s exists); wipe the cluster state before saving a new one", dir, f)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("nodefiles: check %s for an existing identity: %w", dir, err)
+		}
+	}
 	keyPEM, err := encodeKeys(id)
 	if err != nil {
 		return err
@@ -99,8 +120,9 @@ func SaveIdentity(dir string, id *Identity) error {
 }
 
 // LoadIdentity reads the identity saved by SaveIdentity. It returns
-// ErrNoIdentity if the directory has none, and ErrInsecure if node.key is
-// readable by anyone other than its owner.
+// ErrNoIdentity if the directory has none, ErrInsecure if node.key is
+// readable by anyone other than its owner, and an error naming node.key if it
+// is not a regular file (a symbolic link included).
 func LoadIdentity(dir string) (*Identity, error) {
 	local, err := LoadLocal(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -109,23 +131,49 @@ func LoadIdentity(dir string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyPath := filepath.Join(dir, nodeKeyFile)
-	info, err := os.Stat(keyPath)
-	if err != nil {
-		return nil, fmt.Errorf("nodefiles: %s exists but its key file is unreadable: %w", filepath.Join(dir, nodeJSONFile), err)
+	keyPath := nodeKeyFile.in(dir)
+	keyPEM, err := readKeyFile(keyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("nodefiles: %s exists but its key file is missing: %w", nodeJSONFile.in(dir), err)
 	}
-	if info.Mode().Perm()&insecureModeMask != 0 {
-		return nil, ErrInsecure{Path: keyPath}
-	}
-	keyPEM, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("nodefiles: read %s: %w", keyPath, err)
+		return nil, err
 	}
 	certKey, wrapKey, err := decodeKeys(keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: %s: %w", keyPath, err)
 	}
 	return &Identity{ID: local.ID, Name: local.Name, CertKey: certKey, WrapKey: wrapKey}, nil
+}
+
+// readKeyFile reads a private key file through a single handle, so the file
+// checked is the file read. It is opened without following a symbolic link
+// or waiting on a FIFO, and must be a regular file that only its owner can
+// read.
+func readKeyFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("nodefiles: key file %s is not a regular file: it is a symbolic link", path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: open key file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: key file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("nodefiles: key file %s is not a regular file: its mode is %s", path, info.Mode())
+	}
+	if info.Mode().Perm()&insecureModeMask != 0 {
+		return nil, ErrInsecure{Path: path}
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: read key file: %w", err)
+	}
+	return data, nil
 }
 
 // SaveLocal writes node.json.
@@ -150,11 +198,11 @@ func SaveCerts(dir string, nodeCertPEM, caCertPEM []byte) error {
 
 // LoadCerts reads the node certificate and the CA certificate.
 func LoadCerts(dir string) (nodeCertPEM, caCertPEM []byte, err error) {
-	nodeCertPEM, err = os.ReadFile(filepath.Join(dir, nodeCertFile))
+	nodeCertPEM, err = os.ReadFile(nodeCertFile.in(dir))
 	if err != nil {
 		return nil, nil, fmt.Errorf("nodefiles: read node certificate: %w", err)
 	}
-	caCertPEM, err = os.ReadFile(filepath.Join(dir, caCertFile))
+	caCertPEM, err = os.ReadFile(caCertFile.in(dir))
 	if err != nil {
 		return nil, nil, fmt.Errorf("nodefiles: read CA certificate: %w", err)
 	}
@@ -178,8 +226,8 @@ func LoadMembers(dir string) ([]Member, error) {
 // WipeCluster removes the node's cluster state: identity, certificates,
 // member list, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {
-	for _, name := range []string{nodeJSONFile, nodeKeyFile, nodeCertFile, caCertFile, membersFile, storeFile} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, caCertFile, membersFile, storeFile} {
+		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("nodefiles: wipe: %w", err)
 		}
 	}
@@ -206,6 +254,11 @@ func decodeKeys(data []byte) (*ecdsa.PrivateKey, *ecdh.PrivateKey, error) {
 	if certBlock == nil || wrapBlock == nil || len(rest) != 0 {
 		return nil, nil, errors.New("expected exactly two PEM private key blocks")
 	}
+	for _, block := range []*pem.Block{certBlock, wrapBlock} {
+		if block.Type != pemTypePrivate {
+			return nil, nil, fmt.Errorf("PEM block is %q, want %q", block.Type, pemTypePrivate)
+		}
+	}
 	certAny, err := x509.ParsePKCS8PrivateKey(certBlock.Bytes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse certificate key: %w", err)
@@ -225,16 +278,16 @@ func decodeKeys(data []byte) (*ecdsa.PrivateKey, *ecdh.PrivateKey, error) {
 	return certKey, wrapKey, nil
 }
 
-func saveJSON(dir, name string, v any) error {
+func saveJSON(dir string, f dataFile, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("nodefiles: encode %s: %w", name, err)
+		return fmt.Errorf("nodefiles: encode %s: %w", f.in(dir), err)
 	}
-	return writeFileAtomic(dir, name, data, publicFileMode)
+	return writeFileAtomic(dir, f, data, publicFileMode)
 }
 
-func loadJSON(dir, name string, v any) error {
-	path := filepath.Join(dir, name)
+func loadJSON(dir string, f dataFile, v any) error {
+	path := f.in(dir)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("nodefiles: read %s: %w", path, err)
@@ -246,22 +299,29 @@ func loadJSON(dir, name string, v any) error {
 }
 
 // writeFileAtomic writes via a temp file in dir, fsync, and rename, so a
-// crash never leaves a half-written file under name.
-func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(dir, name+".tmp-*")
+// crash never leaves a half-written file under f.
+func writeFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) error {
+	path := f.in(dir)
+	tmp, err := os.CreateTemp(dir, string(f)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("nodefiles: write %s: %w", name, err)
+		return fmt.Errorf("nodefiles: write %s: %w", path, err)
 	}
-	tmpPath := tmp.Name()
 	if err := writeAndSync(tmp, data, mode); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("nodefiles: write %s: %w", name, err)
+		return removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", path, err))
 	}
-	if err := os.Rename(tmpPath, filepath.Join(dir, name)); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("nodefiles: write %s: %w", name, err)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", path, err))
 	}
 	return syncDir(dir)
+}
+
+// removeTemp deletes the temp file of a write that failed with err. A failed
+// removal is joined into err: the file left behind may hold a private key.
+func removeTemp(path string, err error) error {
+	if rmErr := os.Remove(path); rmErr != nil {
+		return errors.Join(err, fmt.Errorf("nodefiles: temp file %s was left behind: %w", path, rmErr))
+	}
+	return err
 }
 
 func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {

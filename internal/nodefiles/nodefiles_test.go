@@ -1,17 +1,23 @@
 package nodefiles
 
 import (
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-func TestIdentityRoundTrip(t *testing.T) {
-	dir := t.TempDir()
+// savedIdentity saves a fresh identity in a new directory.
+func savedIdentity(t *testing.T) (dir string, id *Identity) {
+	t.Helper()
+	dir = t.TempDir()
 	id, err := NewIdentity("kitchen")
 	if err != nil {
 		t.Fatal(err)
@@ -19,6 +25,11 @@ func TestIdentityRoundTrip(t *testing.T) {
 	if err := SaveIdentity(dir, id); err != nil {
 		t.Fatal(err)
 	}
+	return dir, id
+}
+
+func TestIdentityRoundTrip(t *testing.T) {
+	dir, id := savedIdentity(t)
 	info, err := os.Stat(filepath.Join(dir, "node.key"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,14 +53,7 @@ func TestIdentityRoundTrip(t *testing.T) {
 }
 
 func TestPrivateKeysNotInNodeJSON(t *testing.T) {
-	dir := t.TempDir()
-	id, err := NewIdentity("kitchen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveIdentity(dir, id); err != nil {
-		t.Fatal(err)
-	}
+	dir, id := savedIdentity(t)
 	data, err := os.ReadFile(filepath.Join(dir, "node.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -61,19 +65,12 @@ func TestPrivateKeysNotInNodeJSON(t *testing.T) {
 
 func TestLoadRefusesInsecureKey(t *testing.T) {
 	for _, mode := range []os.FileMode{0o644, 0o640, 0o604, 0o660} {
-		dir := t.TempDir()
-		id, err := NewIdentity("kitchen")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := SaveIdentity(dir, id); err != nil {
-			t.Fatal(err)
-		}
+		dir, _ := savedIdentity(t)
 		keyPath := filepath.Join(dir, "node.key")
 		if err := os.Chmod(keyPath, mode); err != nil {
 			t.Fatal(err)
 		}
-		_, err = LoadIdentity(dir)
+		_, err := LoadIdentity(dir)
 		var insecure ErrInsecure
 		if !errors.As(err, &insecure) {
 			t.Fatalf("mode %o: err = %v, want ErrInsecure", mode, err)
@@ -85,14 +82,7 @@ func TestLoadRefusesInsecureKey(t *testing.T) {
 }
 
 func TestLoadAcceptsOwnerOnlyKey(t *testing.T) {
-	dir := t.TempDir()
-	id, err := NewIdentity("kitchen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveIdentity(dir, id); err != nil {
-		t.Fatal(err)
-	}
+	dir, _ := savedIdentity(t)
 	if err := os.Chmod(filepath.Join(dir, "node.key"), 0o400); err != nil {
 		t.Fatal(err)
 	}
@@ -108,32 +98,156 @@ func TestLoadNoIdentity(t *testing.T) {
 }
 
 func TestLoadIdentityKeyMissing(t *testing.T) {
-	dir := t.TempDir()
-	id, err := NewIdentity("kitchen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveIdentity(dir, id); err != nil {
-		t.Fatal(err)
-	}
+	dir, _ := savedIdentity(t)
 	if err := os.Remove(filepath.Join(dir, "node.key")); err != nil {
 		t.Fatal(err)
 	}
-	_, err = LoadIdentity(dir)
+	_, err := LoadIdentity(dir)
 	if err == nil || errors.Is(err, ErrNoIdentity) {
 		t.Fatalf("err = %v, want a specific missing-key error", err)
 	}
 }
 
-func TestLoadIdentityCorruptKey(t *testing.T) {
-	dir := t.TempDir()
-	id, err := NewIdentity("kitchen")
+func TestLoadIdentityRejectsNonRegularKeyFile(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, keyPath string){
+		"symlink": func(t *testing.T, keyPath string) {
+			target := filepath.Join(t.TempDir(), "elsewhere.key")
+			if err := os.Rename(keyPath, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, keyPath); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"fifo": func(t *testing.T, keyPath string) {
+			if err := os.Remove(keyPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(keyPath, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"directory": func(t *testing.T, keyPath string) {
+			if err := os.Remove(keyPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(keyPath, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := savedIdentity(t)
+			keyPath := filepath.Join(dir, "node.key")
+			replace(t, keyPath)
+
+			_, err := LoadIdentity(dir)
+			if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), "not a regular file") {
+				t.Fatalf("err = %v, want a not-a-regular-file error naming %s", err, keyPath)
+			}
+		})
+	}
+}
+
+func TestLoadIdentityChecksPEMBlockTypes(t *testing.T) {
+	for i, wrongType := range []string{"EC PRIVATE KEY", "PUBLIC KEY"} {
+		dir, _ := savedIdentity(t)
+		keyPath := filepath.Join(dir, "node.key")
+		data, err := os.ReadFile(keyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blocks []*pem.Block
+		for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+			blocks = append(blocks, block)
+		}
+		blocks[i].Type = wrongType
+		if err := os.WriteFile(keyPath, append(pem.EncodeToMemory(blocks[0]), pem.EncodeToMemory(blocks[1])...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = LoadIdentity(dir)
+		if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), wrongType) {
+			t.Fatalf("block %d typed %q: err = %v, want an error naming %s and the type", i, wrongType, err, keyPath)
+		}
+	}
+}
+
+func TestSaveIdentityRefusesToOverwrite(t *testing.T) {
+	dir, first := savedIdentity(t)
+	second, err := NewIdentity("kitchen")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveIdentity(dir, id); err != nil {
+
+	if err := SaveIdentity(dir, second); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("second SaveIdentity: %v, want an error naming %s", err, dir)
+	}
+	got, err := LoadIdentity(dir)
+	if err != nil || got.ID != first.ID || !got.CertKey.Equal(first.CertKey) {
+		t.Fatalf("identity after refused save = %v, %v; want the first one", got, err)
+	}
+
+	if err := WipeCluster(dir); err != nil {
 		t.Fatal(err)
 	}
+	if err := SaveIdentity(dir, second); err != nil {
+		t.Fatalf("SaveIdentity after WipeCluster: %v", err)
+	}
+}
+
+func TestFailedWriteLeavesNoTempFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "members.json")
+	if err := os.Mkdir(target, 0o700); err != nil { // the rename onto it fails
+		t.Fatal(err)
+	}
+
+	if err := SaveMembers(dir, nil); err == nil || !strings.Contains(err.Error(), target) {
+		t.Fatalf("SaveMembers = %v, want an error naming %s", err, target)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("dir entries = %v, want only the members.json directory", entries)
+	}
+}
+
+func TestRemoveTempReportsLeftoverFile(t *testing.T) {
+	leftover := filepath.Join(t.TempDir(), "node.key.tmp-1")
+	if err := os.Mkdir(leftover, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leftover, "x"), nil, 0o600); err != nil { // a non-empty directory cannot be removed
+		t.Fatal(err)
+	}
+	writeErr := errors.New("disk full")
+
+	err := removeTemp(leftover, writeErr)
+	if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), leftover) {
+		t.Fatalf("removeTemp = %v, want the write error joined with one naming %s", err, leftover)
+	}
+}
+
+func TestRemoveTempDeletesFile(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "node.key.tmp-1")
+	if err := os.WriteFile(tmp, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeErr := errors.New("disk full")
+
+	if err := removeTemp(tmp, writeErr); err != writeErr {
+		t.Fatalf("removeTemp = %v, want exactly the write error", err)
+	}
+	if _, err := os.Lstat(tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temp file still present: %v", err)
+	}
+}
+
+func TestLoadIdentityCorruptKey(t *testing.T) {
+	dir, _ := savedIdentity(t)
 	if err := os.WriteFile(filepath.Join(dir, "node.key"), []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -242,14 +356,7 @@ func TestPaths(t *testing.T) {
 }
 
 func TestWipeClusterRemovesEverything(t *testing.T) {
-	dir := t.TempDir()
-	id, err := NewIdentity("kitchen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveIdentity(dir, id); err != nil {
-		t.Fatal(err)
-	}
+	dir, _ := savedIdentity(t)
 	if err := SaveCerts(dir, []byte("n"), []byte("c")); err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +391,11 @@ func TestWipeClusterOnEmptyDir(t *testing.T) {
 }
 
 func TestDefaultDir(t *testing.T) {
-	if DefaultDir() == "" {
-		t.Fatal("empty default dir")
+	want := map[string]string{
+		"linux":  "/var/lib/homestead",
+		"darwin": "/Library/Application Support/Homestead",
+	}[runtime.GOOS]
+	if got := DefaultDir(); got != want {
+		t.Fatalf("DefaultDir() on %s = %q, want %q", runtime.GOOS, got, want)
 	}
 }
