@@ -259,8 +259,12 @@ func TestVerifyRejectsExpired(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
 	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(31*day)), false)
-	if err := verify([][]byte{m.rawCert}, nil); err == nil {
-		t.Fatal("expired certificate accepted")
+	err := verify([][]byte{m.rawCert}, nil)
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("err = %v, want ErrExpired", err)
+	}
+	if !strings.Contains(err.Error(), m.id.String()) {
+		t.Errorf("error %q does not name the node", err)
 	}
 }
 
@@ -294,8 +298,9 @@ func TestVerifyAllowExpiredStillChecksSignature(t *testing.T) {
 	}
 }
 
-// expiryCases verify at a time within the certificate's life without the
-// expiry excuse, and long after it with the excuse.
+// expiryCases verify at a time within the certificate's life, and long after
+// it both with and without the expiry excuse. Membership is decided before
+// expiry, so an expired certificate gets the membership verdict either way.
 var expiryCases = []struct {
 	name         string
 	now          time.Time
@@ -303,6 +308,7 @@ var expiryCases = []struct {
 }{
 	{"valid", epoch.Add(day), false},
 	{"expired but allowed", epoch.Add(400 * day), true},
+	{"expired", epoch.Add(400 * day), false},
 }
 
 func TestVerifyRejectsNotApproved(t *testing.T) {
@@ -319,6 +325,37 @@ func TestVerifyRejectsNotApproved(t *testing.T) {
 				t.Errorf("error %q does not name the node", err)
 			}
 		})
+	}
+}
+
+func TestVerifyChainIgnoresMembershipAndExpiry(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	m := newMember(t, caPEM, caKey, epoch) // and no member list at all
+	chain, err := VerifyChain(caPEM, at(epoch.Add(400*day)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, leaf, err := chain([][]byte{m.rawCert})
+	if err != nil {
+		t.Fatalf("expired certificate of an unknown node: %v, want it accepted", err)
+	}
+	if id != m.id || !slices.Equal(leaf.Raw, m.rawCert) {
+		t.Errorf("VerifyChain = %v and a different leaf, want %v and the presented one", id, m.id)
+	}
+}
+
+func TestVerifyChainRejectsForeignCA(t *testing.T) {
+	caPEM, _ := newCA(t)
+	otherPEM, otherKey := newCA(t)
+	m := newMember(t, otherPEM, otherKey, epoch)
+	chain, err := VerifyChain(caPEM, at(epoch.Add(day)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = chain([][]byte{m.rawCert})
+	var unknown x509.UnknownAuthorityError
+	if !errors.As(err, &unknown) || !strings.Contains(err.Error(), m.id.String()) {
+		t.Fatalf("err = %v, want an unknown-authority rejection naming the node", err)
 	}
 }
 
@@ -349,8 +386,8 @@ func TestVerifyRejectsWrongPublicKey(t *testing.T) {
 			}
 			verify := mustVerifier(t, caPEM, genuine.lookup(true), at(tc.now), tc.allowExpired)
 			err = verify([][]byte{parsePEM(t, certPEM).Raw}, nil)
-			if err == nil {
-				t.Fatal("certificate with a different public key accepted")
+			if !errors.Is(err, ErrKeyMismatch) {
+				t.Fatalf("err = %v, want ErrKeyMismatch", err)
 			}
 			if errors.Is(err, ErrRemoved) {
 				t.Error("wrong key must be a distinct error from ErrRemoved")
@@ -410,6 +447,14 @@ func certInputs(t *testing.T) map[string]certInput {
 		}},
 		"NeedsRenewal": {"ca: node certificate: ", nodePEM, func(certPEM []byte) error {
 			_, err := NeedsRenewal(certPEM, epoch)
+			return err
+		}},
+		"VerifyChain": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			chain, err := VerifyChain(certPEM, at(epoch.Add(day)))
+			if err != nil {
+				return err
+			}
+			_, _, err = chain([][]byte{m.rawCert})
 			return err
 		}},
 		"VerifyPeer": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
