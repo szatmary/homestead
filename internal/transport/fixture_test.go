@@ -333,7 +333,8 @@ func get(t *testing.T, ctx context.Context, client *http.Client, url string) (*h
 
 // connectionUse is how a call came by its connection.
 type connectionUse struct {
-	// reused is true if the call went over a connection that was already open.
+	// reused is true if the call was handed a connection that was already
+	// open, even if it then went over another.
 	reused bool
 	// handshook is true if the call opened a connection and its TLS
 	// handshake ended, with handshakeErr. A connection whose handshake fails
@@ -353,7 +354,7 @@ func fetchTraced(ctx context.Context, client *http.Client, url string) (*http.Re
 		GotConn: func(info httptrace.GotConnInfo) {
 			mu.Lock()
 			defer mu.Unlock()
-			use.reused = info.Reused
+			use.reused = use.reused || info.Reused
 		},
 		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
 			mu.Lock()
@@ -381,6 +382,9 @@ func fetchOnOpenConnection(t *testing.T, ctx context.Context, client *http.Clien
 // recordingDialer dials over the network and keeps every connection it
 // opens, so a test can see how many there were and whether each was closed.
 type recordingDialer struct {
+	// to, if set, is the address dialled whatever address is asked for.
+	to string
+
 	mu    sync.Mutex
 	conns []*recordedConn
 }
@@ -397,6 +401,9 @@ func (c *recordedConn) Close() error {
 }
 
 func (d *recordingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if d.to != "" {
+		addr = d.to
+	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, err
@@ -413,6 +420,30 @@ func (d *recordingDialer) opened() []*recordedConn {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return slices.Clone(d.conns)
+}
+
+// errNotDialled is the error of every dial through an addressRecorder.
+var errNotDialled = errors.New("test: not dialled")
+
+// addressRecorder is a Dialer that records each address it is asked to dial,
+// and dials none.
+type addressRecorder struct {
+	mu    sync.Mutex
+	addrs []string
+}
+
+func (d *addressRecorder) DialContext(_ context.Context, _, addr string) (net.Conn, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.addrs = append(d.addrs, addr)
+	return nil, errNotDialled
+}
+
+// dialled returns the addresses asked for so far, in order.
+func (d *addressRecorder) dialled() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.addrs)
 }
 
 // closeRecorder is a request body that records whether it was closed.

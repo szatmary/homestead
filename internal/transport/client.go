@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -39,33 +41,47 @@ type Dialer interface {
 // It sends NodeServerName and presents the node's current certificate.
 //
 // Every call names the node it is meant for with WithPeer, and is made over
-// https; a call that does not fails before anything is sent. The client
-// accepts a server only if the server's certificate passes the peer checks,
-// expiry included, when the connection opens and again on every response:
-// connections stay open, so a server removed or re-keyed after its connection
-// opened is refused from its next response. A response must also come from
-// the node the call named, or the call fails with ErrUnexpectedPeer, since an
-// address is only a hint. Hostnames are never checked between nodes.
+// https to an address whose hostname, if it has one, is ASCII; a call that
+// does not fails before anything is sent.
 //
-// The check of a response comes after its request, so one request can still
-// reach a peer removed since the connection opened, before its response is
-// refused; spec section 12 accepts that window. When a response fails these
-// checks, the client closes it and then its idle connections, which closes the
-// connection to that server, so the next call to that server dials again and
-// is refused at the handshake.
+// The client accepts a server only if the server's certificate passes the
+// peer checks, expiry included, when the connection opens and again on every
+// response: connections stay open, so a server removed or re-keyed after its
+// connection opened is refused from its next response. A response must also
+// come from the node the call named, or the call fails with ErrUnexpectedPeer,
+// since an address is only a hint. Hostnames are never checked between nodes.
 //
-// When the server refuses this node, the call fails with ErrRemoved,
-// ErrNotMember, ErrKeyMismatch, or ErrExpired for those reasons, and
-// otherwise with an error that names the reason. Every failure is the error of
-// the call, so errors.Is finds these errors through *url.Error and through
-// Connect's errors. Connect reports all of them with CodeUnavailable, so a
-// caller must decide with errors.Is, never by the code.
+// When a response fails these checks, the client closes it and then every
+// connection it has open to that address, which fails every other call and
+// stream on them, and the next call to that address dials again. A server
+// that fails the peer checks is then refused at the handshake. A server that
+// passes them but is not the node named passes the handshake too, which cannot
+// know whom a call is meant for: every call to that address is delivered to
+// it, and only the response is refused. Likewise, the check of a response
+// comes after its request, so one request can still reach a peer removed
+// since its connection opened, before the response is refused; spec section
+// 12 accepts that window.
+//
+// A call fails with one of two families of errors, which errors.Is finds
+// through *url.Error and through Connect's errors:
+//   - This client refused the server. The error wraps ca.ErrRemoved,
+//     ca.ErrNotMember, ca.ErrKeyMismatch or ca.ErrExpired for the peer check
+//     that the server failed, at the handshake or on a response, or is
+//     ErrUnexpectedPeer.
+//   - The server refused this node. The error is ErrRemoved, ErrNotMember,
+//     ErrKeyMismatch or ErrExpired for the reason the server gave, and
+//     otherwise an error that names the reason.
+//
+// Only ErrRemoved means that this node was removed. Connect reports all of
+// these errors with CodeUnavailable, so a caller must decide with errors.Is,
+// never by the code.
 //
 // The client keeps no TLS sessions, so every connection checks the server
 // afresh.
 func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
+	conns := &connections{dialer: d}
 	return newClient(&nodeTransport{
-		base: newTransport(d, &tls.Config{
+		base: newTransport(conns, &tls.Config{
 			ServerName: NodeServerName,
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 				return cert.current()
@@ -79,6 +95,7 @@ func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 			},
 			SessionTicketsDisabled: true,
 		}),
+		conns:  conns,
 		verify: verify,
 	})
 }
@@ -105,6 +122,7 @@ var ErrUnexpectedPeer = errors.New("transport: a node other than the one the cal
 // that the connection carries, as RequireNode checks every request.
 type nodeTransport struct {
 	base   *http.Transport
+	conns  *connections // base's Dialer
 	verify PeerVerifier
 }
 
@@ -116,20 +134,19 @@ func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !ok || want == uuid.Nil {
 		return nil, unsent(req, fmt.Errorf("transport: the node call to %s names no node: name the node it is meant for with transport.WithPeer", req.URL.Host))
 	}
+	addr, err := dialAddress(req.URL)
+	if err != nil {
+		return nil, unsent(req, err)
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
 	if err := t.checkServer(resp, req.URL.Host, want); err != nil {
-		// Drop the connection to that server, so the next call dials again
-		// and the handshake refuses it. Close the body first: until it
-		// ends the response's stream, the connection is not idle, and
-		// CloseIdleConnections would leave it open. This closes every idle
-		// connection of the client, which only costs a dial to each other
-		// peer it calls next.
-		err = errors.Join(err, resp.Body.Close())
-		t.base.CloseIdleConnections()
-		return nil, err
+		// Close every connection to that address, not just this response:
+		// another stream may hold one open, and every call to the address
+		// would go over it.
+		return nil, errors.Join(err, resp.Body.Close(), t.conns.drop(req.Context(), addr))
 	}
 	// Read only now, so a refusal reported is one that node made.
 	if err := refusalError(resp); err != nil {
@@ -154,6 +171,25 @@ func (t *nodeTransport) checkServer(resp *http.Response, addr string, want uuid.
 // CloseIdleConnections closes the connections that carry no call, for
 // http.Client.CloseIdleConnections.
 func (t *nodeTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
+
+// dialAddress returns the address that the transport dials for u, an https
+// URL, as net/http computes it: the host, with port 443 if u names none.
+// net/http converts a hostname that is not ASCII to punycode, which this
+// package does not repeat, so such a hostname is refused rather than given an
+// address that the transport never dials.
+func dialAddress(u *url.URL) (string, error) {
+	host := u.Hostname()
+	for i := range len(host) {
+		if host[i] >= utf8.RuneSelf {
+			return "", fmt.Errorf("transport: the node call to %s names a hostname that is not ASCII: name the node by its IP address or an ASCII hostname", u.Host)
+		}
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return net.JoinHostPort(host, port), nil
+}
 
 // unsent closes the body of a request that will not be sent, as a
 // RoundTripper must, and returns err.
