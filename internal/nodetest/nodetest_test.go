@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -72,5 +75,35 @@ func TestMembershipChangesReachTheServer(t *testing.T) {
 	c.Approve(caller)
 	if _, err := call(t, client, server, addr); err != nil {
 		t.Fatalf("after Approve: %v", err)
+	}
+}
+
+// fatalRecorder is a testing.TB whose Fatalf records its message and stops
+// the caller by panicking with the recorder itself.
+type fatalRecorder struct {
+	testing.TB
+	msg string
+}
+
+func (f *fatalRecorder) Helper() {}
+
+func (f *fatalRecorder) Fatalf(format string, args ...any) {
+	f.msg = fmt.Sprintf(format, args...)
+	panic(f)
+}
+
+func TestCertDERFailsOnWhatIsNotPEM(t *testing.T) {
+	id := uuid.New()
+	f := &fatalRecorder{}
+	func() {
+		defer func() {
+			if r := recover(); r != f {
+				t.Fatalf("certDER panicked with %v, want a call of Fatalf", r)
+			}
+		}()
+		certDER(f, id, []byte("not PEM"))
+	}()
+	if !strings.Contains(f.msg, id.String()) || !strings.Contains(f.msg, "certificate") {
+		t.Fatalf("Fatalf(%q) does not say which certificate failed to decode", f.msg)
 	}
 }

@@ -108,14 +108,25 @@ func (c *Cluster) AddNode(t testing.TB) *Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block, _ := pem.Decode(certPEM)
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	der := certDER(t, n.ID, certPEM)
+	leaf, err := x509.ParseCertificate(der)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.cert = &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}
+	n.cert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
 	c.Approve(n)
 	return n
+}
+
+// certDER returns the DER of certPEM, the certificate the cluster CA signed
+// for node id.
+func certDER(t testing.TB, id uuid.UUID, certPEM []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatalf("nodetest: the certificate the cluster CA signed for node %s is not PEM: %q", id, certPEM)
+	}
+	return block.Bytes
 }
 
 // Approve records n as an approved member, with its key.
