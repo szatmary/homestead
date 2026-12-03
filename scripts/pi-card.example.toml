@@ -1,0 +1,17 @@
+# Settings for scripts/pi-card.py. Copy to scripts/pi-card.toml (gitignored) and edit.
+
+# Raspberry Pi OS Lite (64-bit), as downloaded: the .img.xz with its .sha256 beside it.
+# https://www.raspberrypi.com/software/operating-systems/
+image = "~/Downloads/2026-10-06-raspios-trixie-arm64-lite.img.xz"
+
+# The one login on every node: SSH with these keys only, passwordless sudo, no password.
+user = "m3u8"
+ssh_key = "~/.ssh/id_ed25519.pub"
+
+timezone = "America/Los_Angeles"
+
+# The Pi Zero 2 W joins 2.4 GHz networks only, WPA2 or WPA2/WPA3 mixed.
+[wifi]
+ssid = "my network"
+password = "its passphrase"
+country = "US" # Wi-Fi regulatory domain: ISO 3166 two-letter code
