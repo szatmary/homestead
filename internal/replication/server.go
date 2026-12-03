@@ -14,6 +14,7 @@ package replication
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"connectrpc.com/connect/v2"
@@ -67,7 +68,7 @@ func (sv *Server) caller(ctx context.Context) (uuid.UUID, error) {
 func (sv *Server) checkReplicator(id uuid.UUID) error {
 	n, ok, err := records.Node(sv.store, id)
 	if err != nil {
-		return connectError(connect.CodeInternal, fmt.Errorf("replication: read the node record of caller %s: %w", id, err))
+		return storeError(fmt.Errorf("replication: read the node record of caller %s: %w", id, err))
 	}
 	if !ok {
 		return connect.Errorf(connect.CodePermissionDenied, "replication: node %s may not replicate: the responding node's store has no node record of it", id)
@@ -83,6 +84,16 @@ func (sv *Server) checkReplicator(id uuid.UUID) error {
 		return connect.Errorf(connect.CodePermissionDenied, "replication: node %s may not replicate: it is a worker (priority %v), and only leader-eligible nodes hold the store", id, n.GetPriority())
 	}
 	return nil
+}
+
+// storeError returns err, from this node's store, with its code: Unavailable
+// once the store has closed, as it does when the daemon stops, and Internal
+// otherwise.
+func storeError(err error) *connect.Error {
+	if errors.Is(err, store.ErrClosed) {
+		return connectError(connect.CodeUnavailable, err)
+	}
+	return connectError(connect.CodeInternal, err)
 }
 
 // connectError returns err with code, as Connect sends it: its text is the

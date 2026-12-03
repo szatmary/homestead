@@ -78,11 +78,11 @@ func (sv *Server) Merge(ctx context.Context, req *pb.MergeRequest) (*pb.MergeRes
 	}
 	ours, err := sv.store.Digest()
 	if err != nil {
-		return nil, connectError(connect.CodeInternal, fmt.Errorf("replication: merge: read the responding node's digest: %w", err))
+		return nil, storeError(fmt.Errorf("replication: merge: read the responding node's digest: %w", err))
 	}
 	newer, err := sv.store.NewerThan(theirs)
 	if err != nil {
-		return nil, connectError(connect.CodeInternal, fmt.Errorf("replication: merge: find the records the caller lacks: %w", err))
+		return nil, storeError(fmt.Errorf("replication: merge: find the records the caller lacks: %w", err))
 	}
 	return &pb.MergeResponse{Records: encodeRecords(newer), Digest: encodeDigest(ours)}, nil
 }
@@ -106,7 +106,7 @@ func (sv *Server) PushRecords(ctx context.Context, req *pb.PushRecordsRequest) (
 			sv.markSkewed(caller)
 			return nil, connectError(connect.CodeFailedPrecondition, err)
 		}
-		return nil, connectError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	return &pb.PushRecordsResponse{}, nil
 }

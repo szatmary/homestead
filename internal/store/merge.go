@@ -51,7 +51,7 @@ func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 // subscribers in order. It returns the records it stored.
 func (s *Store) write(recs []Record) ([]Record, error) {
 	var stored []Record
-	err := s.db.Update(func(tx *bbolt.Tx) error {
+	err := s.update(func(tx *bbolt.Tx) error {
 		for _, r := range recs {
 			won, err := putIfWins(tx, r)
 			if err != nil {

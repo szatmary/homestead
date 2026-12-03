@@ -670,15 +670,48 @@ func TestReplicateEndsWhenFollowerRemoved(t *testing.T) {
 }
 
 func TestReplicateEndsWhenStoreCloses(t *testing.T) {
-	p := newPair(t)
-	f := p.follow(t)
-	first := putSetting(t, p.server, "first", "1")
-	waitUntilHolds(t, p.caller.Store, first)
+	t.Run("while it waits for a record", func(t *testing.T) {
+		p := newPair(t)
+		f := p.follow(t)
+		first := putSetting(t, p.server, "first", "1")
+		waitUntilHolds(t, p.caller.Store, first)
 
-	if err := p.server.Store.Close(); err != nil {
+		closeStore(t, p.server)
+		wantCode(t, f.wait(t), connect.CodeUnavailable, "closed")
+	})
+	t.Run("after it took a record from the subscription", func(t *testing.T) {
+		// The store closes between Replicate taking a record and sending it,
+		// so the checks before the send read a closed store. send is called
+		// directly to make that order certain; the stream is never reached.
+		p := newPair(t)
+		r := putSetting(t, p.server, "taken", "1")
+		closeStore(t, p.server)
+
+		err := p.sv.send(p.caller.ID, pbconnect.PeerServiceReplicateServerStream{}, []store.Record{r})
+		wantCode(t, err, connect.CodeUnavailable, "closed")
+	})
+}
+
+func TestCallsOnClosedStoreAreUnavailable(t *testing.T) {
+	for name, call := range map[string]func(t *testing.T, p *pair) error{
+		"Merge":       func(t *testing.T, p *pair) error { return p.mergeWith(t) },
+		"PushRecords": func(t *testing.T, p *pair) error { return p.push(t, putSetting(t, p.caller, "pushed", "v")) },
+		"Replicate":   func(t *testing.T, p *pair) error { return p.follow(t).wait(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPair(t)
+			closeStore(t, p.server)
+			wantCode(t, call(t, p), connect.CodeUnavailable, "closed")
+		})
+	}
+}
+
+// closeStore closes n's store, as a daemon does when it stops.
+func closeStore(t *testing.T, n testNode) {
+	t.Helper()
+	if err := n.Store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, f.wait(t), connect.CodeUnavailable, "store closed")
 }
 
 func TestWorkerCannotReplicate(t *testing.T) {

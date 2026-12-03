@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 
 	"github.com/szatmary/homestead/internal/hlc"
 )
@@ -33,6 +34,10 @@ var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, Ki
 // ErrSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.
 var ErrSuperseded = errors.New("store: existing record wins")
+
+// ErrClosed is returned by every read and write of a store that has been
+// closed.
+var ErrClosed = errors.New("store: the store is closed")
 
 // openTimeout bounds the wait for bbolt's file lock, so a store held open by
 // another process is an error rather than a hang.
@@ -88,8 +93,24 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// view runs fn in a read transaction. On a closed store it returns ErrClosed.
+func (s *Store) view(fn func(*bbolt.Tx) error) error { return closedAs(s.db.View(fn)) }
+
+// update runs fn in a write transaction. On a closed store it returns
+// ErrClosed.
+func (s *Store) update(fn func(*bbolt.Tx) error) error { return closedAs(s.db.Update(fn)) }
+
+// closedAs returns ErrClosed for bbolt's error for a closed database, and err
+// otherwise.
+func closedAs(err error) error {
+	if errors.Is(err, berrors.ErrDatabaseNotOpen) {
+		return ErrClosed
+	}
+	return err
+}
+
 func (s *Store) ensureBuckets() error {
-	return s.db.Update(func(tx *bbolt.Tx) error {
+	return s.update(func(tx *bbolt.Tx) error {
 		for _, k := range kinds {
 			if _, err := tx.CreateBucketIfNotExists([]byte(k)); err != nil {
 				return fmt.Errorf("create bucket %q: %w", k, err)
@@ -103,7 +124,7 @@ func (s *Store) ensureBuckets() error {
 func (s *Store) Get(k Key) (Record, bool, error) {
 	var rec Record
 	var found bool
-	err := s.db.View(func(tx *bbolt.Tx) error {
+	err := s.view(func(tx *bbolt.Tx) error {
 		b, err := bucket(tx, k.Kind)
 		if err != nil {
 			return err
@@ -127,7 +148,7 @@ func (s *Store) Get(k Key) (Record, bool, error) {
 // List returns the live records of kind.
 func (s *Store) List(kind Kind) ([]Record, error) {
 	var out []Record
-	err := s.db.View(func(tx *bbolt.Tx) error {
+	err := s.view(func(tx *bbolt.Tx) error {
 		return scanKind(tx, kind, func(r Record) error {
 			if !r.Deleted {
 				out = append(out, r)
@@ -184,7 +205,7 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 
 // Wipe deletes every record, markers included, in one transaction.
 func (s *Store) Wipe() error {
-	return s.db.Update(func(tx *bbolt.Tx) error {
+	return s.update(func(tx *bbolt.Tx) error {
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
@@ -198,7 +219,7 @@ func (s *Store) Wipe() error {
 }
 
 func (s *Store) scanAll(fn func(Record) error) error {
-	return s.db.View(func(tx *bbolt.Tx) error {
+	return s.view(func(tx *bbolt.Tx) error {
 		for _, k := range kinds {
 			if err := scanKind(tx, k, fn); err != nil {
 				return err

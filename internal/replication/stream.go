@@ -104,7 +104,7 @@ func (sv *Server) Replicate(ctx context.Context, req *pb.ReplicateRequest, strea
 	sv.afterSubscribe()
 	catchUp, err := sv.store.NewerThan(theirs)
 	if err != nil {
-		return connectError(connect.CodeInternal, fmt.Errorf("replication: replicate: find the records the caller lacks: %w", err))
+		return storeError(fmt.Errorf("replication: replicate: find the records the caller lacks: %w", err))
 	}
 	if err := sv.send(caller, stream, catchUp); err != nil {
 		return err
