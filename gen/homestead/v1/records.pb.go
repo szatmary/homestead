@@ -302,7 +302,7 @@ type NodeRecord struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // canonical UUID text
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	CertPublicKey []byte                 `protobuf:"bytes,3,opt,name=cert_public_key,json=certPublicKey,proto3" json:"cert_public_key,omitempty"`
-	WrapPublicKey []byte                 `protobuf:"bytes,4,opt,name=wrap_public_key,json=wrapPublicKey,proto3" json:"wrap_public_key,omitempty"`
+	WrapPublicKey []byte                 `protobuf:"bytes,4,opt,name=wrap_public_key,json=wrapPublicKey,proto3" json:"wrap_public_key,omitempty"` // hpke.MLKEM768X25519() public key, PublicKey.Bytes()
 	State         NodeState              `protobuf:"varint,5,opt,name=state,proto3,enum=homestead.v1.NodeState" json:"state,omitempty"`
 	Priority      Priority               `protobuf:"varint,6,opt,name=priority,proto3,enum=homestead.v1.Priority" json:"priority,omitempty"`
 	Facts         *Facts                 `protobuf:"bytes,7,opt,name=facts,proto3" json:"facts,omitempty"`

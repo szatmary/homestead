@@ -41,7 +41,7 @@ message NodeRecord {
   string id = 1; // canonical UUID text
   string name = 2;
   bytes cert_public_key = 3;
-  bytes wrap_public_key = 4;
+  bytes wrap_public_key = 4; // hpke.MLKEM768X25519() public key, PublicKey.Bytes()
   NodeState state = 5;
   Priority priority = 6;
   Facts facts = 7;

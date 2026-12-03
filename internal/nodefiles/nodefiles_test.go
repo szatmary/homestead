@@ -1,11 +1,16 @@
 package nodefiles
 
 import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/hpke"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,8 +53,96 @@ func TestIdentityRoundTrip(t *testing.T) {
 	if !got.CertKey.Equal(id.CertKey) {
 		t.Fatal("cert key differs after round trip")
 	}
-	if !got.WrapKey.Equal(id.WrapKey) {
+	if got.WrapKey.KEM().ID() != hpke.MLKEM768X25519().ID() || !bytes.Equal(wrapKeyBytes(t, got.WrapKey), wrapKeyBytes(t, id.WrapKey)) {
 		t.Fatal("wrap key differs after round trip")
+	}
+}
+
+// wrapKeyBytes returns the serialized wrapping key k.
+func wrapKeyBytes(t *testing.T, k hpke.PrivateKey) []byte {
+	t.Helper()
+	b, err := k.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// keyBlocks returns the PEM blocks of node.key in dir, in order.
+func keyBlocks(t *testing.T, dir string) []*pem.Block {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "node.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blocks []*pem.Block
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// writeKeyBlocks replaces node.key in dir with blocks.
+func writeKeyBlocks(t *testing.T, dir string, blocks []*pem.Block) {
+	t.Helper()
+	var data []byte
+	for _, block := range blocks {
+		data = append(data, pem.EncodeToMemory(block)...)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "node.key"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNodeKeyHoldsWrapKeyInItsOwnBlock(t *testing.T) {
+	dir, id := savedIdentity(t)
+	blocks := keyBlocks(t, dir)
+	if len(blocks) != 2 || blocks[0].Type != "PRIVATE KEY" || blocks[1].Type != "HOMESTEAD MLKEM768-X25519 PRIVATE KEY" {
+		t.Fatalf("node.key holds %d blocks %v, want a PRIVATE KEY block and then a HOMESTEAD MLKEM768-X25519 PRIVATE KEY block", len(blocks), blockTypes(blocks))
+	}
+	if !bytes.Equal(blocks[1].Bytes, wrapKeyBytes(t, id.WrapKey)) {
+		t.Fatal("the wrapping key block does not hold the key's Bytes()")
+	}
+}
+
+func blockTypes(blocks []*pem.Block) []string {
+	types := make([]string, len(blocks))
+	for i, block := range blocks {
+		types[i] = block.Type
+	}
+	return types
+}
+
+func TestSaveIdentityRefusesWrapKeyOfAnotherKEM(t *testing.T) {
+	dir := t.TempDir()
+	id, err := NewIdentity("kitchen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dhkem := hpke.DHKEM(ecdh.X25519())
+	if id.WrapKey, err = dhkem.GenerateKey(); err != nil {
+		t.Fatal(err)
+	}
+
+	err = SaveIdentity(dir, id)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("0x%04x", dhkem.ID())) {
+		t.Fatalf("SaveIdentity = %v, want an error naming the wrapping key's KEM, 0x%04x", err, dhkem.ID())
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("dir entries after the refused save = %v, %v; want none", entries, err)
+	}
+}
+
+func TestLoadIdentityRejectsCorruptWrapKey(t *testing.T) {
+	dir, _ := savedIdentity(t)
+	blocks := keyBlocks(t, dir)
+	blocks[1].Bytes = blocks[1].Bytes[1:]
+	writeKeyBlocks(t, dir, blocks)
+
+	keyPath := filepath.Join(dir, "node.key")
+	_, err := LoadIdentity(dir)
+	if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), "wrapping key") {
+		t.Fatalf("err = %v, want an error naming %s and the wrapping key", err, keyPath)
 	}
 }
 
@@ -151,25 +244,24 @@ func TestLoadIdentityRejectsNonRegularKeyFile(t *testing.T) {
 }
 
 func TestLoadIdentityChecksPEMBlockTypes(t *testing.T) {
-	for i, wrongType := range []string{"EC PRIVATE KEY", "PUBLIC KEY"} {
+	for _, tc := range []struct {
+		block     int
+		wrongType string
+	}{
+		{0, "EC PRIVATE KEY"},
+		{0, "HOMESTEAD MLKEM768-X25519 PRIVATE KEY"},
+		{1, "PUBLIC KEY"},
+		{1, "PRIVATE KEY"}, // a PKCS#8 key, as the wrapping key once was
+	} {
 		dir, _ := savedIdentity(t)
 		keyPath := filepath.Join(dir, "node.key")
-		data, err := os.ReadFile(keyPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var blocks []*pem.Block
-		for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
-			blocks = append(blocks, block)
-		}
-		blocks[i].Type = wrongType
-		if err := os.WriteFile(keyPath, append(pem.EncodeToMemory(blocks[0]), pem.EncodeToMemory(blocks[1])...), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		blocks := keyBlocks(t, dir)
+		blocks[tc.block].Type = tc.wrongType
+		writeKeyBlocks(t, dir, blocks)
 
-		_, err = LoadIdentity(dir)
-		if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), wrongType) {
-			t.Fatalf("block %d typed %q: err = %v, want an error naming %s and the type", i, wrongType, err, keyPath)
+		_, err := LoadIdentity(dir)
+		if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), strconv.Quote(tc.wrongType)) {
+			t.Fatalf("block %d typed %q: err = %v, want an error naming %s and the type", tc.block, tc.wrongType, err, keyPath)
 		}
 	}
 }
@@ -395,7 +487,7 @@ func TestNewIdentityIsUnique(t *testing.T) {
 	if a.CertKey.Equal(b.CertKey) {
 		t.Fatal("identical cert keys")
 	}
-	if a.WrapKey.Equal(b.WrapKey) {
+	if bytes.Equal(wrapKeyBytes(t, a.WrapKey), wrapKeyBytes(t, b.WrapKey)) {
 		t.Fatal("identical wrap keys")
 	}
 }

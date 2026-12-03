@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/hpke"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -57,7 +56,7 @@ func mustSeal(t *testing.T, dk DataKey, name, plaintext string) []byte {
 	return sealed
 }
 
-func mustWrap(t *testing.T, dk DataKey, to *ecdh.PublicKey, wc WrapContext) []byte {
+func mustWrap(t *testing.T, dk DataKey, to hpke.PublicKey, wc WrapContext) []byte {
 	t.Helper()
 	wrapped, err := Wrap(dk, to, wc)
 	if err != nil {
@@ -337,6 +336,7 @@ func TestUnwrapFailsForShiftedFieldBoundary(t *testing.T) {
 	}
 }
 
+// A wrap made for one node's public key is useless to every other node.
 func TestUnwrapFailsForOtherPrivateKey(t *testing.T) {
 	wrapped, _, wc := wrappedForNode(t)
 	if _, err := Unwrap(wrapped, mustIdentity(t).WrapKey, wc); err == nil {
@@ -344,40 +344,46 @@ func TestUnwrapFailsForOtherPrivateKey(t *testing.T) {
 	}
 }
 
-func mustP256Key(t *testing.T) *ecdh.PrivateKey {
+// mustClassicalKey returns a key of DHKEM(X25519, HKDF-SHA256), the
+// classical KEM that wraps once used.
+func mustClassicalKey(t *testing.T) hpke.PrivateKey {
 	t.Helper()
-	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	key, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return key
 }
 
-func TestWrapRejectsNonX25519Key(t *testing.T) {
-	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
-	if _, err := Wrap(dk, mustP256Key(t).PublicKey(), wc); err == nil || !strings.Contains(err.Error(), "X25519") {
-		t.Fatalf("Wrap to a P-256 key = %v, want an error requiring X25519", err)
+// wantKEMRefused fails the test unless err refuses a key of the given KEM,
+// naming its KEM ID and the KEM wraps use.
+func wantKEMRefused(t *testing.T, err error, kem hpke.KEM) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("0x%04x", kem.ID())) || !strings.Contains(err.Error(), "MLKEM768-X25519") {
+		t.Fatalf("err = %v, want the key refused, naming its KEM ID 0x%04x and MLKEM768-X25519", err, kem.ID())
 	}
 }
 
-func TestUnwrapRejectsNonX25519Key(t *testing.T) {
+func TestWrapRejectsClassicalKey(t *testing.T) {
 	dk := mustDataKey(t)
 	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
-	priv := mustP256Key(t)
-	// A well-formed wrap to a P-256 key, made directly with HPKE.
-	pub, err := hpke.NewDHKEMPublicKey(priv.PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapped, err := hpke.Seal(pub, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), dk.Key[:])
+	key := mustClassicalKey(t)
+	_, err := Wrap(dk, key.PublicKey(), wc)
+	wantKEMRefused(t, err, key.KEM())
+}
+
+func TestUnwrapRejectsClassicalKey(t *testing.T) {
+	dk := mustDataKey(t)
+	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
+	key := mustClassicalKey(t)
+	// A well-formed wrap to that key, made directly with HPKE.
+	wrapped, err := hpke.Seal(key.PublicKey(), hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), dk.Key[:])
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := Unwrap(wrapped, priv, wc); err == nil || !strings.Contains(err.Error(), "X25519") {
-		t.Fatalf("Unwrap with a P-256 key = %v, want an error requiring X25519", err)
-	}
+	_, err = Unwrap(wrapped, key, wc)
+	wantKEMRefused(t, err, key.KEM())
 }
 
 // fixture adds key-wrap and secret helpers to the shared store fixture.

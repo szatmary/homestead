@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"crypto/ecdh"
 	"crypto/hpke"
 	"encoding/binary"
 	"fmt"
@@ -37,22 +36,33 @@ func (wc WrapContext) info() []byte {
 	return out
 }
 
-// Wrap encrypts dk's key material to the node's X25519 public key using HPKE
-// (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, base mode).
+// wrapKEM is the KEM of every wrap: hybrid ML-KEM-768 with X25519 (X-Wing,
+// draft-ietf-hpke-pq). The wraps are stored and replicated, so they are what
+// an attacker would record now to break later; this KEM stays secure against a
+// quantum computer (spec §4).
+var wrapKEM = hpke.MLKEM768X25519()
+
+// checkKEM returns nil if kem is wrapKEM, and otherwise an error naming kem's
+// ID. role says which of node's keys it belongs to.
+func checkKEM(kem hpke.KEM, role string, node uuid.UUID) error {
+	if kem.ID() != wrapKEM.ID() {
+		return fmt.Errorf("secrets: %s key for node %s is of HPKE KEM 0x%04x, want MLKEM768-X25519 (0x%04x)", role, node, kem.ID(), wrapKEM.ID())
+	}
+	return nil
+}
+
+// Wrap encrypts dk's key material to the node's wrapping public key using
+// HPKE base mode with MLKEM768-X25519, HKDF-SHA256, and ChaCha20-Poly1305.
 // The result is the encapsulated key followed by the ciphertext. wc.KeyID must
-// be dk.ID. A key on any other curve is an error.
-func Wrap(dk DataKey, to *ecdh.PublicKey, wc WrapContext) ([]byte, error) {
+// be dk.ID. A key of any other KEM is an error naming its KEM ID.
+func Wrap(dk DataKey, to hpke.PublicKey, wc WrapContext) ([]byte, error) {
 	if wc.KeyID != dk.ID {
 		return nil, fmt.Errorf("secrets: wrap context names key %s but the data key is %s", wc.KeyID, dk.ID)
 	}
-	if to.Curve() != ecdh.X25519() {
-		return nil, fmt.Errorf("secrets: wrapping key for node %s is %v, want X25519", wc.Node, to.Curve())
+	if err := checkKEM(to.KEM(), "wrapping", wc.Node); err != nil {
+		return nil, err
 	}
-	pk, err := hpke.NewDHKEMPublicKey(to)
-	if err != nil {
-		return nil, fmt.Errorf("secrets: wrapping key for node %s: %w", wc.Node, err)
-	}
-	wrapped, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), dk.Key[:])
+	wrapped, err := hpke.Seal(to, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), dk.Key[:])
 	if err != nil {
 		return nil, fmt.Errorf("secrets: wrap key %s for node %s: %w", dk.ID, wc.Node, err)
 	}
@@ -60,16 +70,13 @@ func Wrap(dk DataKey, to *ecdh.PublicKey, wc WrapContext) ([]byte, error) {
 }
 
 // Unwrap reverses Wrap. It fails unless wc matches the context used to wrap
-// and priv is the X25519 key the wrap was addressed to.
-func Unwrap(wrapped []byte, priv *ecdh.PrivateKey, wc WrapContext) (DataKey, error) {
-	if priv.Curve() != ecdh.X25519() {
-		return DataKey{}, fmt.Errorf("secrets: unwrapping key for node %s is %v, want X25519", wc.Node, priv.Curve())
+// and priv is the key the wrap was addressed to. A key of any other KEM than
+// Wrap's is an error naming its KEM ID.
+func Unwrap(wrapped []byte, priv hpke.PrivateKey, wc WrapContext) (DataKey, error) {
+	if err := checkKEM(priv.KEM(), "unwrapping", wc.Node); err != nil {
+		return DataKey{}, err
 	}
-	sk, err := hpke.NewDHKEMPrivateKey(priv)
-	if err != nil {
-		return DataKey{}, fmt.Errorf("secrets: unwrapping key for node %s: %w", wc.Node, err)
-	}
-	material, err := hpke.Open(sk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), wrapped)
+	material, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), wrapped)
 	if err != nil {
 		return DataKey{}, fmt.Errorf("secrets: unwrap key %s for node %s: %w", wc.KeyID, wc.Node, err)
 	}

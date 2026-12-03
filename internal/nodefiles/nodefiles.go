@@ -3,9 +3,9 @@
 package nodefiles
 
 import (
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
@@ -38,18 +38,27 @@ const (
 func (f dataFile) in(dir string) string { return filepath.Join(dir, string(f)) }
 
 const (
-	pemTypePrivate   = "PRIVATE KEY"
+	// pemTypePrivate is the PEM block type of a PKCS#8 private key.
+	pemTypePrivate = "PRIVATE KEY"
+	// pemTypeWrapKey is the PEM block type of the wrapping key, which holds
+	// the key's hpke.PrivateKey.Bytes(). PKCS#8 has no encoding for it.
+	pemTypeWrapKey   = "HOMESTEAD MLKEM768-X25519 PRIVATE KEY"
 	keyFileMode      = 0o600
 	publicFileMode   = 0o644
 	insecureModeMask = 0o077
 )
+
+// wrapKEM is the KEM of every node's wrapping key: hybrid ML-KEM-768 with
+// X25519 (X-Wing), so that a wrap recorded today cannot be opened by a
+// quantum computer later (spec §4).
+var wrapKEM = hpke.MLKEM768X25519()
 
 // Identity is a node's permanent identity: its ID, name, and both private keys.
 type Identity struct {
 	ID      uuid.UUID
 	Name    string
 	CertKey *ecdsa.PrivateKey // P-256, signs the node certificate
-	WrapKey *ecdh.PrivateKey  // X25519, unwraps the cluster data key
+	WrapKey hpke.PrivateKey   // MLKEM768-X25519, unwraps the cluster data key
 }
 
 // Local is the per-node configuration stored in node.json. It holds no secrets.
@@ -93,7 +102,7 @@ func NewIdentity(name string) (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate certificate key: %w", err)
 	}
-	wrapKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	wrapKey, err := wrapKEM.GenerateKey()
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate wrapping key: %w", err)
 	}
@@ -264,30 +273,39 @@ func WipeCluster(dir string) error {
 	return nil
 }
 
+// encodeKeys returns node.key's contents: the certificate key as a PKCS#8
+// block, then the wrapping key in a block of its own type. A wrapping key of
+// any KEM but wrapKEM is an error, naming its KEM: the block type names the
+// KEM, and decodeKeys reads the key as one of it.
 func encodeKeys(id *Identity) ([]byte, error) {
-	var out []byte
-	for _, key := range []any{id.CertKey, id.WrapKey} {
-		der, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return nil, fmt.Errorf("nodefiles: encode private key: %w", err)
-		}
-		out = append(out, pem.EncodeToMemory(&pem.Block{Type: pemTypePrivate, Bytes: der})...)
+	certDER, err := x509.MarshalPKCS8PrivateKey(id.CertKey)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: encode certificate key: %w", err)
 	}
-	return out, nil
+	if kem := id.WrapKey.KEM().ID(); kem != wrapKEM.ID() {
+		return nil, fmt.Errorf("nodefiles: the wrapping key is of HPKE KEM 0x%04x, want MLKEM768-X25519 (0x%04x)", kem, wrapKEM.ID())
+	}
+	wrapKey, err := id.WrapKey.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: encode wrapping key: %w", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypePrivate, Bytes: certDER})
+	return append(certPEM, pem.EncodeToMemory(&pem.Block{Type: pemTypeWrapKey, Bytes: wrapKey})...), nil
 }
 
-// decodeKeys expects exactly two PKCS#8 blocks: the P-256 certificate key,
-// then the X25519 wrapping key.
-func decodeKeys(data []byte) (*ecdsa.PrivateKey, *ecdh.PrivateKey, error) {
+// decodeKeys expects exactly two PEM blocks: the P-256 certificate key as
+// PKCS#8, then the MLKEM768-X25519 wrapping key in a block of its own type.
+func decodeKeys(data []byte) (*ecdsa.PrivateKey, hpke.PrivateKey, error) {
 	certBlock, rest := pem.Decode(data)
 	wrapBlock, rest := pem.Decode(rest)
 	if certBlock == nil || wrapBlock == nil || len(rest) != 0 {
-		return nil, nil, errors.New("expected exactly two PEM private key blocks")
+		return nil, nil, errors.New("expected exactly two PEM blocks, the certificate key and the wrapping key")
 	}
-	for _, block := range []*pem.Block{certBlock, wrapBlock} {
-		if block.Type != pemTypePrivate {
-			return nil, nil, fmt.Errorf("PEM block is %q, want %q", block.Type, pemTypePrivate)
-		}
+	if certBlock.Type != pemTypePrivate {
+		return nil, nil, fmt.Errorf("the certificate key's PEM block is %q, want %q", certBlock.Type, pemTypePrivate)
+	}
+	if wrapBlock.Type != pemTypeWrapKey {
+		return nil, nil, fmt.Errorf("the wrapping key's PEM block is %q, want %q", wrapBlock.Type, pemTypeWrapKey)
 	}
 	certAny, err := x509.ParsePKCS8PrivateKey(certBlock.Bytes)
 	if err != nil {
@@ -295,15 +313,11 @@ func decodeKeys(data []byte) (*ecdsa.PrivateKey, *ecdh.PrivateKey, error) {
 	}
 	certKey, ok := certAny.(*ecdsa.PrivateKey)
 	if !ok || certKey.Curve != elliptic.P256() {
-		return nil, nil, errors.New("first key is not an ECDSA P-256 key")
+		return nil, nil, errors.New("the certificate key is not an ECDSA P-256 key")
 	}
-	wrapAny, err := x509.ParsePKCS8PrivateKey(wrapBlock.Bytes)
+	wrapKey, err := wrapKEM.NewPrivateKey(wrapBlock.Bytes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse wrapping key: %w", err)
-	}
-	wrapKey, ok := wrapAny.(*ecdh.PrivateKey)
-	if !ok || wrapKey.Curve() != ecdh.X25519() {
-		return nil, nil, errors.New("second key is not an X25519 key")
 	}
 	return certKey, wrapKey, nil
 }

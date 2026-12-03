@@ -120,6 +120,8 @@ export type NodeRecord = Message<"homestead.v1.NodeRecord"> & {
   certPublicKey: Uint8Array;
 
   /**
+   * hpke.MLKEM768X25519() public key, PublicKey.Bytes()
+   *
    * @generated from field: bytes wrap_public_key = 4;
    */
   wrapPublicKey: Uint8Array;
