@@ -77,6 +77,10 @@ func (e ErrInsecure) Error() string {
 // ErrNoIdentity reports that the directory holds no node identity yet.
 var ErrNoIdentity = errors.New("nodefiles: no identity")
 
+// identityExists formats SaveIdentity's refusal from the directory and the
+// identity file found in it.
+const identityExists = "nodefiles: %s already holds a node identity (%s exists); wipe the cluster state before saving a new one"
+
 // StorePath is the location of the store database inside dir.
 func StorePath(dir string) string { return storeFile.in(dir) }
 
@@ -96,37 +100,49 @@ func NewIdentity(name string) (*Identity, error) {
 	return &Identity{ID: uuid.New(), Name: name, CertKey: certKey, WrapKey: wrapKey}, nil
 }
 
-// SaveIdentity writes node.json (ID and name, priority unset) and node.key
-// (both private keys, mode 0600). It refuses to replace an identity already
-// in dir; a node that needs a new identity calls WipeCluster first.
+// SaveIdentity writes node.key (both private keys, mode 0600) and then
+// node.json (ID and name, priority unset). It refuses to replace an identity
+// in dir, whole or half-saved: it fails if either file exists, and a node that
+// needs a new identity calls WipeCluster first.
+//
+// node.key is created with a hard link, which fails if the file exists, so
+// node.key is never replaced and of concurrent saves only one succeeds. A
+// crash after node.key and before node.json leaves a half-saved identity,
+// which LoadIdentity reports.
 func SaveIdentity(dir string, id *Identity) error {
-	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile} {
-		_, err := os.Lstat(f.in(dir))
-		if err == nil {
-			return fmt.Errorf("nodefiles: %s already holds a node identity (%s exists); wipe the cluster state before saving a new one", dir, f)
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("nodefiles: check %s for an existing identity: %w", dir, err)
-		}
+	// Checked first so that node.json left over from an old identity, whose
+	// node.key was removed, is not paired with a new node.key.
+	_, err := os.Lstat(nodeJSONFile.in(dir))
+	if err == nil {
+		return fmt.Errorf(identityExists, dir, nodeJSONFile)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("nodefiles: check %s for an existing identity: %w", dir, err)
 	}
 	keyPEM, err := encodeKeys(id)
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(dir, nodeKeyFile, keyPEM, keyFileMode); err != nil {
+	err = createFileAtomic(dir, nodeKeyFile, keyPEM, keyFileMode)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf(identityExists+": %w", dir, nodeKeyFile, err)
+	}
+	if err != nil {
 		return err
 	}
 	return SaveLocal(dir, Local{ID: id.ID, Name: id.Name})
 }
 
 // LoadIdentity reads the identity saved by SaveIdentity. It returns
-// ErrNoIdentity if the directory has none, ErrInsecure if node.key is
-// readable by anyone other than its owner, and an error naming node.key if it
-// is not a regular file (a symbolic link included).
+// ErrNoIdentity if neither node.json nor node.key exists, which is exactly
+// when SaveIdentity would save. It returns an error naming both files if only
+// one exists, ErrInsecure if node.key is readable by anyone other than its
+// owner, and an error naming node.key if it is not a regular file (a symbolic
+// link included).
 func LoadIdentity(dir string) (*Identity, error) {
 	local, err := LoadLocal(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrNoIdentity
+		return nil, missingLocal(dir)
 	}
 	if err != nil {
 		return nil, err
@@ -134,7 +150,7 @@ func LoadIdentity(dir string) (*Identity, error) {
 	keyPath := nodeKeyFile.in(dir)
 	keyPEM, err := readKeyFile(keyPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("nodefiles: %s exists but its key file is missing: %w", nodeJSONFile.in(dir), err)
+		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing; wipe the cluster state and set the node up again: %w", nodeJSONFile.in(dir), keyPath, err)
 	}
 	if err != nil {
 		return nil, err
@@ -144,6 +160,20 @@ func LoadIdentity(dir string) (*Identity, error) {
 		return nil, fmt.Errorf("nodefiles: %s: %w", keyPath, err)
 	}
 	return &Identity{ID: local.ID, Name: local.Name, CertKey: certKey, WrapKey: wrapKey}, nil
+}
+
+// missingLocal explains a missing node.json: with no node.key either, dir holds
+// no identity; with one, a save stopped between writing node.key and node.json.
+func missingLocal(dir string) error {
+	keyPath, jsonPath := nodeKeyFile.in(dir), nodeJSONFile.in(dir)
+	_, err := os.Lstat(keyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNoIdentity
+	}
+	if err != nil {
+		return fmt.Errorf("nodefiles: check %s for a half-saved identity: %w", dir, err)
+	}
+	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; wipe the cluster state and set the node up again", keyPath, jsonPath)
 }
 
 // readKeyFile reads a private key file through a single handle, so the file
@@ -298,21 +328,49 @@ func loadJSON(dir string, f dataFile, v any) error {
 	return nil
 }
 
-// writeFileAtomic writes via a temp file in dir, fsync, and rename, so a
-// crash never leaves a half-written file under f.
+// writeFileAtomic writes f via a temp file in dir, fsync, and rename, so a
+// crash never leaves a half-written file under f. It replaces f if it exists.
 func writeFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) error {
-	path := f.in(dir)
-	tmp, err := os.CreateTemp(dir, string(f)+".tmp-*")
+	tmp, err := writeTemp(dir, f, data, mode)
 	if err != nil {
-		return fmt.Errorf("nodefiles: write %s: %w", path, err)
+		return err
 	}
-	if err := writeAndSync(tmp, data, mode); err != nil {
-		return removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", path, err))
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", path, err))
+	if err := os.Rename(tmp, f.in(dir)); err != nil {
+		return removeTemp(tmp, fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err))
 	}
 	return syncDir(dir)
+}
+
+// createFileAtomic is writeFileAtomic for a file that must not exist yet. It
+// installs the temp file with a hard link, which fails if anything, even a
+// dangling symbolic link, already has f's name, so f is never replaced. If f
+// exists the error satisfies errors.Is(err, os.ErrExist).
+func createFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) error {
+	tmp, err := writeTemp(dir, f, data, mode)
+	if err != nil {
+		return err
+	}
+	path := f.in(dir)
+	if err := os.Link(tmp, path); err != nil {
+		return removeTemp(tmp, fmt.Errorf("nodefiles: create %s: %w", path, err))
+	}
+	if err := os.Remove(tmp); err != nil {
+		return fmt.Errorf("nodefiles: created %s, but its temp file %s, a second name for it, was left behind: %w", path, tmp, err)
+	}
+	return syncDir(dir)
+}
+
+// writeTemp writes data with mode to a new temp file in dir named after f,
+// syncs it, and returns its path.
+func writeTemp(dir string, f dataFile, data []byte, mode os.FileMode) (string, error) {
+	tmp, err := os.CreateTemp(dir, string(f)+".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err)
+	}
+	if err := writeAndSync(tmp, data, mode); err != nil {
+		return "", removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err))
+	}
+	return tmp.Name(), nil
 }
 
 // removeTemp deletes the temp file of a write that failed with err. A failed

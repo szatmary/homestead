@@ -72,7 +72,7 @@ type Rank struct {
 func New(p pb.Priority, tier int, id uuid.UUID) (r Rank, ranked bool, err error) {
 	priority, ranked, err := PriorityValue(p)
 	if err != nil {
-		return Rank{}, false, err
+		return Rank{}, false, fmt.Errorf("%w for node %s", err, id)
 	}
 	if tier < tierStrong || tier > tierBattery {
 		return Rank{}, false, fmt.Errorf("rank: invalid capability tier %d for node %s, want %d to %d", tier, id, tierStrong, tierBattery)

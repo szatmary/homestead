@@ -5,9 +5,12 @@ import (
 	"crypto/ecdh"
 	"crypto/hpke"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,19 +74,86 @@ func TestNewDataKeyIDIsHexOf16Bytes(t *testing.T) {
 	}
 }
 
-func TestDataKeyFormatsAsItsIDOnly(t *testing.T) {
-	dk := mustDataKey(t)
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
-		for name, value := range map[string]any{"value": dk, "pointer": &dk} {
-			if got := fmt.Sprintf(verb, value); got != dk.ID {
-				t.Errorf("Sprintf(%q, %s) = %q, want only the ID %q", verb, name, got, dk.ID)
+// formatVerbs are the fmt verbs a key-holding value is printed with in the
+// formatting tests.
+var formatVerbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%X"}
+
+// assertNoKeyBytes fails if out contains any key of keys in a common text
+// encoding: raw bytes, hex, base64, or a decimal or Go-syntax byte list.
+func assertNoKeyBytes(t *testing.T, desc, out string, keys ...DataKey) {
+	t.Helper()
+	for _, dk := range keys {
+		key := dk.Key[:]
+		decimal := make([]string, len(key))
+		goHex := make([]string, len(key))
+		for i, b := range key {
+			decimal[i] = strconv.Itoa(int(b))
+			goHex[i] = fmt.Sprintf("%#x", b)
+		}
+		encodings := map[string]string{
+			"raw bytes":             string(key),
+			"hex":                   hex.EncodeToString(key),
+			"upper-case hex":        strings.ToUpper(hex.EncodeToString(key)),
+			"base64":                base64.RawStdEncoding.EncodeToString(key),
+			"URL base64":            base64.RawURLEncoding.EncodeToString(key),
+			"decimal byte list":     strings.Join(decimal, " "),
+			"comma decimal list":    strings.Join(decimal, ","),
+			"Go-syntax byte list":   strings.Join(goHex, ", "),
+			"comma-space byte list": strings.Join(decimal, ", "),
+		}
+		for encoding, s := range encodings {
+			if strings.Contains(out, s) {
+				t.Errorf("%s = %q contains data key %s as %s", desc, out, dk.ID, encoding)
 			}
 		}
 	}
-	nested := fmt.Sprintf("%+v", struct{ Key DataKey }{dk})
-	if nested != "{Key:"+dk.ID+"}" {
-		t.Errorf("nested %%+v = %q, want only the ID", nested)
+}
+
+func TestDataKeyFormatsAsItsIDOnly(t *testing.T) {
+	dk := mustDataKey(t)
+	for _, verb := range formatVerbs {
+		for name, value := range map[string]any{"value": dk, "pointer": &dk} {
+			got := fmt.Sprintf(verb, value)
+			if got != dk.ID {
+				t.Errorf("Sprintf(%q, %s) = %q, want only the ID %q", verb, name, got, dk.ID)
+			}
+			assertNoKeyBytes(t, fmt.Sprintf("Sprintf(%q, %s)", verb, name), got, dk)
+		}
+		for name, value := range map[string]any{"exported field": struct{ Key DataKey }{dk}, "slice": []DataKey{dk}, "map": map[string]DataKey{"k": dk}} {
+			got := fmt.Sprintf(verb, value)
+			if !strings.Contains(got, dk.ID) {
+				t.Errorf("Sprintf(%q, %s) = %q, want it to name the ID %q", verb, name, got, dk.ID)
+			}
+			assertNoKeyBytes(t, fmt.Sprintf("Sprintf(%q, %s)", verb, name), got, dk)
+		}
 	}
+}
+
+func TestKeyringFormatsAsHeldKeyIDsOnly(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	a, b := mustDataKey(t), mustDataKey(t)
+	f.wrapFor(t, a, me)
+	f.wrapFor(t, b, me)
+	k := NewKeyring(me, cluster)
+	mustRefresh(t, k, f.Store)
+
+	ids := []string{a.ID, b.ID}
+	slices.Sort(ids)
+	want := "[" + strings.Join(ids, " ") + "]"
+	for _, verb := range formatVerbs {
+		for name, value := range map[string]any{"pointer": k, "value": *k} {
+			got := fmt.Sprintf(verb, value)
+			if got != want {
+				t.Errorf("Sprintf(%q, %s) = %q, want only the sorted held key IDs %q", verb, name, got, want)
+			}
+			assertNoKeyBytes(t, fmt.Sprintf("Sprintf(%q, %s)", verb, name), got, a, b)
+		}
+	}
+	// %p is invalid for a Keyring value and makes fmt print its fields
+	// without calling Format; none of them holds a key.
+	pointerVerb := "%p"
+	assertNoKeyBytes(t, `Sprintf("%p", value)`, fmt.Sprintf(pointerVerb, *k), a, b)
 }
 
 func TestSealOpenRoundTrip(t *testing.T) {

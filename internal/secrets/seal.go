@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -22,18 +23,21 @@ const (
 )
 
 // DataKey is a 32-byte XChaCha20-Poly1305 key and the identifier records use
-// to refer to it. It formats as its ID alone, so printing one with any fmt
-// verb never reveals the key.
+// to refer to it.
+//
+// fmt prints a DataKey, or a pointer to one, as its ID alone for every verb
+// except %T, which prints the type name, and %p, which is invalid for a
+// non-pointer and makes fmt print the fields, key included. fmt also prints
+// the key when a DataKey is reached through an unexported struct field,
+// because it cannot call methods there. Encoders that read exported fields,
+// such as encoding/json, see Key.
 type DataKey struct {
 	ID  string
 	Key [chacha20poly1305.KeySize]byte
 }
 
-// String returns the key's ID only.
-func (dk DataKey) String() string { return dk.ID }
-
-// GoString returns the key's ID only, so %#v hides the key too.
-func (dk DataKey) GoString() string { return dk.ID }
+// Format writes the key's ID only, whatever the verb and flags.
+func (dk DataKey) Format(f fmt.State, _ rune) { io.WriteString(f, dk.ID) }
 
 // NewDataKey generates a data key with a random 16-byte, hex-encoded ID. The
 // error is always nil: crypto/rand.Read never returns one (a failing system

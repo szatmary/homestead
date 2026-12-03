@@ -122,22 +122,24 @@ func TestNew(t *testing.T) {
 }
 
 func TestNewRejectsInvalidInput(t *testing.T) {
+	id := uuid.UUID{7}
 	tests := []struct {
 		name string
 		p    pb.Priority
 		tier int
+		want string
 	}{
-		{"unspecified priority", pb.Priority_PRIORITY_UNSPECIFIED, 2},
-		{"unknown priority", pb.Priority(99), 2},
-		{"tier zero", pb.Priority_PRIORITY_NORMAL, 0},
-		{"tier five", pb.Priority_PRIORITY_NORMAL, 5},
-		{"negative tier", pb.Priority_PRIORITY_PREFER, -1},
-		{"never with a bad tier", pb.Priority_PRIORITY_NEVER, 9},
+		{"unspecified priority", pb.Priority_PRIORITY_UNSPECIFIED, 2, "rank: invalid priority PRIORITY_UNSPECIFIED for node " + id.String()},
+		{"unknown priority", pb.Priority(99), 2, "rank: invalid priority 99 for node " + id.String()},
+		{"tier zero", pb.Priority_PRIORITY_NORMAL, 0, "rank: invalid capability tier 0 for node " + id.String() + ", want 1 to 4"},
+		{"tier five", pb.Priority_PRIORITY_NORMAL, 5, "rank: invalid capability tier 5 for node " + id.String() + ", want 1 to 4"},
+		{"negative tier", pb.Priority_PRIORITY_PREFER, -1, "rank: invalid capability tier -1 for node " + id.String() + ", want 1 to 4"},
+		{"never with a bad tier", pb.Priority_PRIORITY_NEVER, 9, "rank: invalid capability tier 9 for node " + id.String() + ", want 1 to 4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if r, ranked, err := New(tt.p, tt.tier, uuid.UUID{7}); err == nil {
-				t.Fatalf("New(%v, %d) = (%+v, %v, nil), want an error", tt.p, tt.tier, r, ranked)
+			if r, ranked, err := New(tt.p, tt.tier, id); err == nil || err.Error() != tt.want {
+				t.Fatalf("New(%v, %d) = (%+v, %v, %v), want the error %q", tt.p, tt.tier, r, ranked, err, tt.want)
 			}
 		})
 	}

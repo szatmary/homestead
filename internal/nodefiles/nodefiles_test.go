@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -193,6 +194,129 @@ func TestSaveIdentityRefusesToOverwrite(t *testing.T) {
 	}
 	if err := SaveIdentity(dir, second); err != nil {
 		t.Fatalf("SaveIdentity after WipeCluster: %v", err)
+	}
+}
+
+func TestConcurrentSaveIdentityHasOneWinner(t *testing.T) {
+	dir := t.TempDir()
+	const saves = 16
+	ids := make([]*Identity, saves)
+	for i := range ids {
+		id, err := NewIdentity("kitchen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+
+	errs := make([]error, saves)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			<-start
+			errs[i] = SaveIdentity(dir, id)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	var winners []int
+	for i, err := range errs {
+		if err == nil {
+			winners = append(winners, i)
+		}
+	}
+	if len(winners) != 1 {
+		t.Fatalf("%d of %d concurrent saves succeeded (%v), want exactly one", len(winners), saves, winners)
+	}
+	got, err := LoadIdentity(dir)
+	if want := ids[winners[0]]; err != nil || got.ID != want.ID || !got.CertKey.Equal(want.CertKey) {
+		t.Fatalf("LoadIdentity = %v, %v; want the winning identity %v", got, err, want.ID)
+	}
+}
+
+func TestCreateFileAtomicNeverReplaces(t *testing.T) {
+	for name, plant := range map[string]func(t *testing.T, path string){
+		"regular file": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"dangling symbolic link": func(t *testing.T, path string) {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "target"), path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "node.key")
+			plant(t, path)
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = createFileAtomic(dir, nodeKeyFile, []byte("new"), 0o600)
+			if !errors.Is(err, os.ErrExist) || !strings.Contains(err.Error(), path) {
+				t.Fatalf("createFileAtomic = %v, want an os.ErrExist error naming %s", err, path)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) || after.ModTime() != before.ModTime() {
+				t.Fatalf("%s changed: before %v, after %v, %v", path, before, after, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("dir entries = %v, want only node.key", entries)
+			}
+		})
+	}
+}
+
+// TestSaveIdentityAndLoadIdentityAgree checks every combination of the two
+// identity files: LoadIdentity reports ErrNoIdentity exactly when SaveIdentity
+// would save.
+func TestSaveIdentityAndLoadIdentityAgree(t *testing.T) {
+	for name, removed := range map[string][]string{
+		"neither file":   {"node.json", "node.key"},
+		"node.json only": {"node.key"},
+		"node.key only":  {"node.json"},
+		"both files":     nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := savedIdentity(t)
+			for _, f := range removed {
+				if err := os.Remove(filepath.Join(dir, f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, loadErr := LoadIdentity(dir)
+			next, err := NewIdentity("kitchen")
+			if err != nil {
+				t.Fatal(err)
+			}
+			saveErr := SaveIdentity(dir, next)
+			if errors.Is(loadErr, ErrNoIdentity) != (saveErr == nil) {
+				t.Fatalf("LoadIdentity = %v but SaveIdentity = %v; want ErrNoIdentity exactly when the save succeeds", loadErr, saveErr)
+			}
+		})
+	}
+}
+
+func TestLoadIdentityReportsHalfSavedIdentity(t *testing.T) {
+	dir, _ := savedIdentity(t)
+	jsonPath, keyPath := filepath.Join(dir, "node.json"), filepath.Join(dir, "node.key")
+	if err := os.Remove(jsonPath); err != nil { // as if a save stopped between the two files
+		t.Fatal(err)
+	}
+
+	_, err := LoadIdentity(dir)
+	if err == nil || errors.Is(err, ErrNoIdentity) || !strings.Contains(err.Error(), jsonPath) || !strings.Contains(err.Error(), keyPath) {
+		t.Fatalf("LoadIdentity = %v, want a half-saved identity error naming %s and %s", err, keyPath, jsonPath)
 	}
 }
 

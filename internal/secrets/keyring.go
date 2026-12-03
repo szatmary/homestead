@@ -3,6 +3,8 @@ package secrets
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -15,11 +17,20 @@ import (
 // ErrNoKey reports a data key this node holds no wrap for.
 var ErrNoKey = errors.New("secrets: data key not held")
 
-// Keyring holds the data keys this node can unwrap.
+// Keyring holds the data keys this node can unwrap. fmt prints a Keyring, or
+// a pointer to one, as the sorted IDs of the keys it holds for every verb
+// except %T and %p, and never prints the keys themselves.
 type Keyring struct {
 	id      *nodefiles.Identity
 	cluster string
+	held    *heldKeys
+}
 
+// heldKeys is a Keyring's mutable state. It sits behind a pointer so a
+// Keyring value holds no lock and no key: Format can then take a value
+// receiver, which puts it in the method set of both Keyring and *Keyring, and
+// even %p on a Keyring value, which makes fmt print the fields, shows no key.
+type heldKeys struct {
 	refresh sync.Mutex // serializes Refresh, so an older listing never replaces a newer one
 
 	mu   sync.RWMutex
@@ -30,7 +41,16 @@ type Keyring struct {
 // cluster is the cluster's identity, the CA certificate fingerprint, which
 // every wrap is bound to.
 func NewKeyring(id *nodefiles.Identity, cluster string) *Keyring {
-	return &Keyring{id: id, cluster: cluster, keys: map[string]DataKey{}}
+	return &Keyring{id: id, cluster: cluster, held: &heldKeys{keys: map[string]DataKey{}}}
+}
+
+// Format writes the sorted IDs of the held keys, as fmt prints a []string,
+// whatever the verb and flags.
+func (k Keyring) Format(f fmt.State, _ rune) {
+	k.held.mu.RLock()
+	ids := slices.Sorted(maps.Keys(k.held.keys))
+	k.held.mu.RUnlock()
+	fmt.Fprint(f, ids)
 }
 
 // Refresh replaces the held keys with those of every key-wrap record
@@ -39,8 +59,8 @@ func NewKeyring(id *nodefiles.Identity, cluster string) *Keyring {
 // that does not unwrap means corruption or tampering, and is an error naming
 // the key. Wraps for other nodes are ignored.
 func (k *Keyring) Refresh(s *store.Store) error {
-	k.refresh.Lock()
-	defer k.refresh.Unlock()
+	k.held.refresh.Lock()
+	defer k.held.refresh.Unlock()
 	wraps, err := records.KeyWraps(s)
 	if err != nil {
 		return err
@@ -60,17 +80,17 @@ func (k *Keyring) Refresh(s *store.Store) error {
 		}
 		held[dk.ID] = dk
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.keys = held
+	k.held.mu.Lock()
+	defer k.held.mu.Unlock()
+	k.held.keys = held
 	return nil
 }
 
 // Get returns the held data key with the given ID, or ErrNoKey.
 func (k *Keyring) Get(keyID string) (DataKey, error) {
-	k.mu.RLock()
-	defer k.mu.RUnlock()
-	dk, ok := k.keys[keyID]
+	k.held.mu.RLock()
+	defer k.held.mu.RUnlock()
+	dk, ok := k.held.keys[keyID]
 	if !ok {
 		return DataKey{}, fmt.Errorf("%w: %s", ErrNoKey, keyID)
 	}

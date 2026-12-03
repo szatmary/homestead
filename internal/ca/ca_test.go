@@ -352,10 +352,8 @@ func TestVerifyPeerRejectsUnusableCAAtConstruction(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	other := newMember(t, caPEM, caKey, epoch)
 	for name, input := range map[string][]byte{
-		"not PEM":        []byte("junk"),
-		"bad DER":        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}),
-		"trailing block": append(slices.Clone(caPEM), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.rawCert})...),
-		"trailing junk":  append(slices.Clone(caPEM), "junk"...),
+		"not PEM": []byte("junk"),
+		"bad DER": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			verify, err := VerifyPeer(input, other.lookup(true), at(epoch), false)
@@ -366,12 +364,73 @@ func TestVerifyPeerRejectsUnusableCAAtConstruction(t *testing.T) {
 	}
 }
 
-func TestVerifyPeerAcceptsCAWithTrailingNewline(t *testing.T) {
+// certInput is one exported function that parses a PEM certificate.
+type certInput struct {
+	prefix string                     // how its errors begin
+	valid  []byte                     // a certificate it accepts
+	parse  func(certPEM []byte) error // calls it with certPEM in place of valid
+}
+
+// certInputs returns every exported function that parses a PEM certificate.
+func certInputs(t *testing.T) map[string]certInput {
+	t.Helper()
 	caPEM, caKey := newCA(t)
-	m := newMember(t, caPEM, caKey, epoch)
-	verify := mustVerifier(t, append(slices.Clone(caPEM), '\n'), m.lookup(true), at(epoch.Add(day)), false)
-	if err := verify([][]byte{m.rawCert}, nil); err != nil {
+	key := newKey(t)
+	nodePEM, err := SignNode(caPEM, caKey, &key.PublicKey, uuid.New(), "kitchen", epoch)
+	if err != nil {
 		t.Fatal(err)
+	}
+	m := newMember(t, caPEM, caKey, epoch)
+	return map[string]certInput{
+		"Fingerprint": {"ca: fingerprint: ", caPEM, func(certPEM []byte) error {
+			_, err := Fingerprint(certPEM)
+			return err
+		}},
+		"SignNode": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			_, err := SignNode(certPEM, caKey, &key.PublicKey, uuid.New(), "kitchen", epoch)
+			return err
+		}},
+		"NeedsRenewal": {"ca: node certificate: ", nodePEM, func(certPEM []byte) error {
+			_, err := NeedsRenewal(certPEM, epoch)
+			return err
+		}},
+		"VerifyPeer": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			verify, err := VerifyPeer(certPEM, m.lookup(true), at(epoch.Add(day)), false)
+			if err != nil {
+				return err
+			}
+			return verify([][]byte{m.rawCert}, nil)
+		}},
+	}
+}
+
+func TestCertificateInputRejectsSurroundingData(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	otherBlock := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: newMember(t, caPEM, caKey, epoch).rawCert})
+	// pem.Decode skips a block it cannot parse, such as one that is not base64.
+	unparsableBlock := []byte("-----BEGIN CERTIFICATE-----\n%%%%\n-----END CERTIFICATE-----\n")
+	for name, in := range certInputs(t) {
+		for surrounding, input := range map[string][]byte{
+			"leading junk":             append([]byte("junk\n"), in.valid...),
+			"leading unparsable block": append(slices.Clone(unparsableBlock), in.valid...),
+			"trailing junk":            append(slices.Clone(in.valid), "junk"...),
+			"trailing block":           append(slices.Clone(in.valid), otherBlock...),
+		} {
+			t.Run(name+"/"+surrounding, func(t *testing.T) {
+				err := in.parse(input)
+				if err == nil || !strings.HasPrefix(err.Error(), in.prefix) || !strings.Contains(err.Error(), "unexpected data") {
+					t.Fatalf("%s = %v, want an error beginning %q about unexpected data", name, err, in.prefix)
+				}
+			})
+		}
+	}
+}
+
+func TestCertificateInputAllowsSurroundingWhitespace(t *testing.T) {
+	for name, in := range certInputs(t) {
+		if err := in.parse(append(append([]byte(" \t\n"), in.valid...), "\n\n"...)); err != nil {
+			t.Errorf("%s with surrounding whitespace: %v", name, err)
+		}
 	}
 }
 
@@ -429,10 +488,20 @@ func TestVerifyRequiresServerAndClientAuth(t *testing.T) {
 func TestSignNodeRejectsEmptyHostname(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	key := newKey(t)
-	for _, hostname := range []string{"", ".", ".local", ".local."} {
-		if _, err := SignNode(caPEM, caKey, &key.PublicKey, uuid.New(), hostname, epoch); err == nil {
-			t.Errorf("SignNode(%q) succeeded, want an empty-hostname error", hostname)
+	id := uuid.New()
+	for _, hostname := range []string{"", ".", ".local", ".LOCAL", ".local."} {
+		_, err := SignNode(caPEM, caKey, &key.PublicKey, id, hostname, epoch)
+		want := `ca: certificate for node ` + id.String() + `: hostname "` + hostname + `" is empty after removing any trailing dot and ".local" suffix`
+		if err == nil || err.Error() != want {
+			t.Errorf("SignNode(%q) = %v, want %q", hostname, err, want)
 		}
+	}
+	certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, id, "x.local", epoch)
+	if err != nil {
+		t.Fatalf("SignNode(%q): %v", "x.local", err)
+	}
+	if got, want := parsePEM(t, certPEM).DNSNames, []string{"x", "x.local", "homestead.local"}; !slices.Equal(got, want) {
+		t.Errorf("SignNode(%q) DNS names = %v, want %v", "x.local", got, want)
 	}
 }
 

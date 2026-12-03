@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 )
@@ -78,7 +79,7 @@ func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 	id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
 	name := bareHostname(hostname)
 	if name == "" {
-		return nil, fmt.Errorf("ca: certificate for node %s: hostname %q is empty", id, hostname)
+		return nil, fmt.Errorf("ca: certificate for node %s: hostname %q is empty after removing any trailing dot and %q suffix", id, hostname, mdnsSuffix)
 	}
 	caCert, err := parseCertPEM(caCertPEM)
 	if err != nil {
@@ -148,13 +149,23 @@ func encodePEM(der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
+// pemBegin starts the first line of every PEM block.
+var pemBegin = []byte("-----BEGIN ")
+
 // parseCertPEM parses input holding exactly one PEM certificate; anything but
-// whitespace after it is an error. Callers prefix errors with which
+// whitespace before or after it is an error. Callers prefix errors with which
 // certificate it is.
 func parseCertPEM(certPEM []byte) (*x509.Certificate, error) {
-	block, rest := pem.Decode(certPEM)
+	input := bytes.TrimLeftFunc(certPEM, unicode.IsSpace)
+	block, rest := pem.Decode(input)
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, errors.New("input is not a PEM certificate")
+	}
+	// pem.Decode skips whatever precedes the block it returns, blocks it
+	// cannot parse included, so the input must begin with the block's BEGIN
+	// line and hold no other before the block ends.
+	if bytes.LastIndex(input[:len(input)-len(rest)], pemBegin) != 0 {
+		return nil, errors.New("unexpected data before the PEM certificate")
 	}
 	if len(bytes.TrimSpace(rest)) != 0 {
 		return nil, errors.New("unexpected data after the PEM certificate")
