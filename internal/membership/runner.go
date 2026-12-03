@@ -203,6 +203,12 @@ func (r *Runner) ServeHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, "membership: the heartbeat handler has no proven caller: PeerService must be served behind transport.RequireNode")
 	}
+	return r.serve(caller, req)
+}
+
+// serve answers req, which node caller sent: it decodes the heartbeat,
+// answers it, and encodes the reply.
+func (r *Runner) serve(caller uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
 	hb, err := decodeHeartbeat(req.GetHeartbeat())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())

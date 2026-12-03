@@ -191,19 +191,11 @@ func (f clientFunc) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*p
 	return f(ctx, req)
 }
 
-// serve answers as r does, with the caller that the network names, as
+// handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names.
-func serve(r *Runner) handler {
+func handlerOf(r *Runner) handler {
 	return func(_ context.Context, from uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		hb, err := decodeHeartbeat(req.GetHeartbeat())
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
-		reply, err := r.answer(from, hb)
-		if err != nil {
-			return nil, err
-		}
-		return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
+		return r.serve(from, req)
 	}
 }
 
@@ -228,7 +220,7 @@ func newNode(net *network, clk clock.Clock, id uuid.UUID, addr string, s Status)
 	log := newLogRecorder()
 	r := NewRunner(tb, clk, net.clients(id), func() Status { return s }, slog.New(log))
 	if addr != "" {
-		net.listen(addr, serve(r))
+		net.listen(addr, handlerOf(r))
 	}
 	return &testNode{id: id, table: tb, runner: r, log: log}
 }
