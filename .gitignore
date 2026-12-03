@@ -4,3 +4,4 @@ web/dist/*
 !web/dist/.gitkeep
 web/node_modules/
 scripts/pi-card.toml
+spikes/
