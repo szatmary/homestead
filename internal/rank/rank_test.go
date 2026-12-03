@@ -23,6 +23,8 @@ func TestTierTable(t *testing.T) {
 		{"little memory", TierInput{Cores: 8, MemBytes: 2 * gib}, 3},
 		{"just under tier 1 memory", TierInput{Cores: 8, MemBytes: 16*gib - 1, Wired: true}, 2},
 		{"just under tier 2 memory", TierInput{Cores: 4, MemBytes: 4*gib - 1}, 3},
+		{"just under tier 1 cores", TierInput{Cores: 7, MemBytes: 16 * gib, Wired: true}, 2},
+		{"just under tier 2 cores", TierInput{Cores: 3, MemBytes: 4 * gib}, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,5 +94,51 @@ func TestPriorityValue(t *testing.T) {
 		if _, _, err := PriorityValue(bad); err == nil {
 			t.Errorf("PriorityValue(%v) returned no error", bad)
 		}
+	}
+}
+
+func TestNew(t *testing.T) {
+	id := uuid.UUID{7}
+	tests := []struct {
+		p    pb.Priority
+		tier int
+		want Rank
+	}{
+		{pb.Priority_PRIORITY_PREFER, 1, Rank{1, 1, id}},
+		{pb.Priority_PRIORITY_NORMAL, 3, Rank{2, 3, id}},
+		{pb.Priority_PRIORITY_AVOID, 4, Rank{3, 4, id}},
+	}
+	for _, tt := range tests {
+		r, ranked, err := New(tt.p, tt.tier, id)
+		if err != nil || !ranked || r != tt.want {
+			t.Errorf("New(%v, %d) = (%+v, %v, %v), want (%+v, true, nil)", tt.p, tt.tier, r, ranked, err, tt.want)
+		}
+	}
+
+	r, ranked, err := New(pb.Priority_PRIORITY_NEVER, 2, id)
+	if err != nil || ranked || r != (Rank{}) {
+		t.Errorf("New(NEVER) = (%+v, %v, %v), want (Rank{}, false, nil)", r, ranked, err)
+	}
+}
+
+func TestNewRejectsInvalidInput(t *testing.T) {
+	tests := []struct {
+		name string
+		p    pb.Priority
+		tier int
+	}{
+		{"unspecified priority", pb.Priority_PRIORITY_UNSPECIFIED, 2},
+		{"unknown priority", pb.Priority(99), 2},
+		{"tier zero", pb.Priority_PRIORITY_NORMAL, 0},
+		{"tier five", pb.Priority_PRIORITY_NORMAL, 5},
+		{"negative tier", pb.Priority_PRIORITY_PREFER, -1},
+		{"never with a bad tier", pb.Priority_PRIORITY_NEVER, 9},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if r, ranked, err := New(tt.p, tt.tier, uuid.UUID{7}); err == nil {
+				t.Fatalf("New(%v, %d) = (%+v, %v, nil), want an error", tt.p, tt.tier, r, ranked)
+			}
+		})
 	}
 }

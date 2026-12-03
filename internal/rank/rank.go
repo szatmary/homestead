@@ -10,7 +10,8 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// Capability tier thresholds. These are starting values.
+// Capability tier thresholds from the design spec, section 12. They are
+// starting values. Memory thresholds are in GiB (n << 30 bytes is n GiB).
 const (
 	tier1MinCores    = 8
 	tier1MinMemBytes = 16 << 30
@@ -55,11 +56,31 @@ func Tier(in TierInput) int {
 	}
 }
 
-// Rank is a node's position in leader selection; lower is better.
+// Rank is a node's position in leader selection; lower is better. Build Rank
+// values with New, which checks the priority and tier; the fields are exported
+// for reading.
 type Rank struct {
 	Priority int // see PriorityValue
 	Tier     int // see Tier
 	ID       uuid.UUID
+}
+
+// New returns the rank of node id with user priority p and capability tier
+// tier. A NEVER node is a worker with no rank: ranked is false and r is the
+// zero Rank. An unspecified or unknown priority, or a tier outside 1 to 4, is
+// an error.
+func New(p pb.Priority, tier int, id uuid.UUID) (r Rank, ranked bool, err error) {
+	priority, ranked, err := PriorityValue(p)
+	if err != nil {
+		return Rank{}, false, err
+	}
+	if tier < tierStrong || tier > tierBattery {
+		return Rank{}, false, fmt.Errorf("rank: invalid capability tier %d for node %s, want %d to %d", tier, id, tierStrong, tierBattery)
+	}
+	if !ranked {
+		return Rank{}, false, nil
+	}
+	return Rank{Priority: priority, Tier: tier, ID: id}, true, nil
 }
 
 // Less reports whether a outranks b: priority first, then tier, then the
