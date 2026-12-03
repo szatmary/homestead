@@ -356,6 +356,45 @@ func TestRunnerGivesUpOnAStalledCall(t *testing.T) {
 	}
 }
 
+func TestRunnerRefusesMalformedReply(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	const malformed = 3
+	calls := make(chan int, 1)
+	var made atomic.Int32
+	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		i := int(made.Add(1)) - 1
+		calls <- i
+		if i >= malformed {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		resp := reply(clk, b, worker)
+		resp.Heartbeat.Wall = nil
+		return resp, nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	for range malformed {
+		receive(t, calls, "the next heartbeat to b")
+		clk.Advance(Interval)
+	}
+	receive(t, calls, "the heartbeat after the malformed replies")
+
+	if _, ok := n.table.Peer(b); ok {
+		t.Fatal("b is in the table after replies that did not decode")
+	}
+	got := n.log.all()
+	if len(got) != 1 || got[0].level != slog.LevelWarn || got[0].kind() != "bad-reply" {
+		t.Fatalf("logged %v, want one warning of kind bad-reply", got)
+	}
+	if err := got[0].attrs["err"].String(); !strings.Contains(err, "field wall") {
+		t.Errorf("the logged error %q does not name the field that failed to decode", err)
+	}
+}
+
 func TestRunnerRefusesReplyFromAnotherNode(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()
