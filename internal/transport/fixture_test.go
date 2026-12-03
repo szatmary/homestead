@@ -96,7 +96,7 @@ func (c *cluster) verifier(t *testing.T) PeerVerifier {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func(allowExpired bool) func([][]byte, [][]*x509.Certificate) error {
+	return func(allowExpired bool) func([][]byte) error {
 		if allowExpired {
 			return renewal
 		}

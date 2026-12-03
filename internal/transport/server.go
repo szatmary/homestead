@@ -35,11 +35,11 @@ type ChainVerifier func(rawCerts [][]byte) (uuid.UUID, *x509.Certificate, error)
 // PeerVerifier returns the peer checks of ca.VerifyPeer, built with the given
 // allowExpired. Build both closures once at startup, where an unusable CA is a
 // startup error, and have the PeerVerifier select one.
-type PeerVerifier func(allowExpired bool) func(rawCerts [][]byte, _ [][]*x509.Certificate) error
+type PeerVerifier func(allowExpired bool) func(rawCerts [][]byte) error
 
 // check applies the peer checks to the certificates a peer presented.
 func (verify PeerVerifier) check(certs []*x509.Certificate, allowExpired bool) error {
-	return verify(allowExpired)(rawCertificates(certs), nil)
+	return verify(allowExpired)(rawCertificates(certs))
 }
 
 // rawCertificates returns the DER encoding of each certificate.

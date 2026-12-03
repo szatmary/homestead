@@ -92,17 +92,16 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 // A CA certificate that does not parse, or is followed by anything but
 // whitespace, is an error here rather than at each call.
 //
-// The function has the shape of tls.Config.VerifyPeerCertificate, but that
-// hook is not called on resumed TLS sessions, so a resumed session would skip
-// every check. Callers must instead call it from tls.Config.VerifyConnection,
-// passing the raw bytes of ConnectionState.PeerCertificates, and must disable
-// session tickets.
-func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, allowExpired bool) (func(rawCerts [][]byte, _ [][]*x509.Certificate) error, error) {
+// Call the function from tls.Config.VerifyConnection, passing the raw bytes of
+// ConnectionState.PeerCertificates, and disable session tickets. Never call
+// it from tls.Config.VerifyPeerCertificate: that hook is not called on resumed
+// TLS sessions, so a resumed session would skip every check.
+func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, allowExpired bool) (func(rawCerts [][]byte) error, error) {
 	chain, err := VerifyChain(caCertPEM, now)
 	if err != nil {
 		return nil, err
 	}
-	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+	return func(rawCerts [][]byte) error {
 		id, leaf, err := chain(rawCerts)
 		if err != nil {
 			return err
