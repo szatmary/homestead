@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -25,6 +26,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
 )
 
 const day = 24 * time.Hour
@@ -223,8 +225,9 @@ func routes(verify PeerVerifier) http.Handler {
 
 // server is a daemon's port.
 type server struct {
-	url string
-	log *serverLog
+	addr string // host:port
+	url  string // https://addr
+	log  *serverLog
 }
 
 // listen opens a loopback port.
@@ -252,14 +255,65 @@ func serve(t *testing.T, ln net.Listener, config *tls.Config, handler http.Handl
 			t.Errorf("serve: %v", err)
 		}
 	})
-	return &server{url: "https://" + ln.Addr().String(), log: errorLog}
+	addr := ln.Addr().String()
+	return &server{addr: addr, url: "https://" + addr, log: errorLog}
 }
 
 // daemon serves the test routes behind ServerTLS as node n, on loopback.
 func (c *cluster) daemon(t *testing.T, n *node) *server {
 	t.Helper()
-	verify := c.verifier(t)
-	return serve(t, listen(t), ServerTLS(n.source, c.chain(t)), routes(verify))
+	srv, _, _ := c.loggingDaemon(t, n)
+	return srv
+}
+
+// loggingDaemon is daemon, and also returns what ServerTLS logs and the clock
+// it logs by.
+func (c *cluster) loggingDaemon(t *testing.T, n *node) (*server, *logRecorder, *clock.Fake) {
+	t.Helper()
+	logged, clk := &logRecorder{}, clock.NewFake(c.now)
+	return serve(t, listen(t), ServerTLS(n.source, c.chain(t), slog.New(logged), clk), routes(c.verifier(t))), logged, clk
+}
+
+// logRecorder is a slog.Handler that keeps every record.
+type logRecorder struct {
+	mu      sync.Mutex
+	records []logged
+}
+
+// logged is one record: its level, message, and attributes as text.
+type logged struct {
+	level   slog.Level
+	message string
+	attrs   map[string]string
+}
+
+func (l *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *logRecorder) Handle(_ context.Context, r slog.Record) error {
+	attrs := map[string]string{}
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records = append(l.records, logged{level: r.Level, message: r.Message, attrs: attrs})
+	return nil
+}
+
+func (l *logRecorder) WithAttrs([]slog.Attr) slog.Handler {
+	panic("logRecorder: WithAttrs is not supported; log the attributes with each record")
+}
+
+func (l *logRecorder) WithGroup(string) slog.Handler {
+	panic("logRecorder: WithGroup is not supported")
+}
+
+// all returns the records so far, in order.
+func (l *logRecorder) all() []logged {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.records)
 }
 
 // serverLog is an http.Server error log that tests can wait on. It also keeps
@@ -490,27 +544,35 @@ func nodeNameClient(cert CertSource) *http.Client {
 	}))
 }
 
+// handshake makes a TLS connection to addr with config, closes it, and
+// returns the handshake's error.
+func handshake(t *testing.T, addr string, config *tls.Config) error {
+	t.Helper()
+	conn, err := (&tls.Dialer{Config: config}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		return err
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return nil
+}
+
 // certificateRequested handshakes with addr and reports whether the server
 // asked for a client certificate.
-func certificateRequested(t *testing.T, addr, serverName string, version uint16, n *node) bool {
+func certificateRequested(t *testing.T, addr, serverName string, n *node) bool {
 	t.Helper()
 	asked := false
-	dialer := &tls.Dialer{Config: &tls.Config{
+	err := handshake(t, addr, &tls.Config{
 		ServerName:         serverName,
 		InsecureSkipVerify: true, // only the server's certificate request is under test
-		MinVersion:         version,
-		MaxVersion:         version,
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 			asked = true
 			return n.source()
 		},
-	}}
-	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+	})
 	if err != nil {
 		t.Fatalf("handshake with server name %q: %v", serverName, err)
-	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
 	}
 	return asked
 }

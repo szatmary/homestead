@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -148,7 +150,7 @@ func (n *Node) source() (*tls.Certificate, error) { return n.cert, nil }
 // Serve runs handler as node n's port on a loopback address, until the test
 // ends: transport.ServerTLS, with handler behind transport.RequireNode, which
 // refuses an expired certificate. It returns the address, host and port.
-// The server's error log goes to the test log.
+// The server's error log, and what ServerTLS logs, go to the test log.
 func (n *Node) Serve(t testing.TB, handler http.Handler) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -158,7 +160,7 @@ func (n *Node) Serve(t testing.TB, handler http.Handler) string {
 	errorLog := &serverLog{t: t}
 	srv := &http.Server{
 		Handler:   transport.RequireNode(n.cluster.verify, false, handler),
-		TLSConfig: transport.ServerTLS(n.source, n.cluster.chain),
+		TLSConfig: transport.ServerTLS(n.source, n.cluster.chain, slog.New(slog.NewTextHandler(errorLog, nil)), clock.Real()),
 		ErrorLog:  log.New(errorLog, "", 0),
 	}
 	done := make(chan error, 1)

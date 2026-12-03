@@ -2,7 +2,8 @@
 // that call it. The server name a client sends decides what kind of client it
 // is: NodeServerName means a cluster node, which must present a certificate
 // from the cluster CA; any other name gets ordinary HTTPS with no certificate
-// request, as browsers and scripts expect.
+// request, as browsers and scripts expect. Every connection, of either kind,
+// is TLS 1.3 with a hybrid ML-KEM key exchange.
 package transport
 
 import (
@@ -10,11 +11,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
 )
 
 // NodeServerName is the TLS server name that nodes use for every connection
@@ -87,6 +90,13 @@ var nextProtos = []string{"h2", "http/1.1"}
 
 // ServerTLS returns the TLS configuration for a daemon's port.
 //
+// Every connection is TLS 1.3 with a hybrid ML-KEM key exchange (spec §4),
+// whatever the server name. A client that offers no TLS 1.3, or none of the
+// hybrid ML-KEM key exchanges, is refused as its handshake begins. It sees
+// only a failed handshake, since a TLS alert carries no text, so the server
+// logs the client's IP address and the reason at Warn on log, at most once per
+// address per hour by c.
+//
 // A client that sends NodeServerName must present a certificate from the
 // cluster CA, and the connection is refused unless chain accepts it. The
 // handshake does not consult the member list: a refused handshake cannot say
@@ -98,9 +108,9 @@ var nextProtos = []string{"h2", "http/1.1"}
 //
 // Any other server name, or none, gets ordinary HTTPS with no certificate
 // request, so browsers never show a certificate prompt.
-func ServerTLS(cert CertSource, chain ChainVerifier) *tls.Config {
+func ServerTLS(cert CertSource, chain ChainVerifier, log *slog.Logger, c clock.Clock) *tls.Config {
 	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.current() }
-	node := &tls.Config{
+	node := postQuantum(&tls.Config{
 		GetCertificate: getCertificate,
 		// Go must not judge the chain itself: VerifyConnection applies the
 		// chain check, and it runs on every handshake.
@@ -111,20 +121,25 @@ func ServerTLS(cert CertSource, chain ChainVerifier) *tls.Config {
 		},
 		SessionTicketsDisabled: true,
 		NextProtos:             nextProtos,
-	}
-	public := &tls.Config{
+	})
+	public := postQuantum(&tls.Config{
 		GetCertificate: getCertificate,
 		ClientAuth:     tls.NoClientCert,
 		NextProtos:     nextProtos,
-	}
-	return &tls.Config{
+	})
+	refusals := newRefusalLog(log, c)
+	return postQuantum(&tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if err := checkKeyExchange(hello); err != nil {
+				refusals.refused(clientIP(hello.Conn), err)
+				return nil, err
+			}
 			if hello.ServerName == NodeServerName {
 				return node, nil
 			}
 			return public, nil
 		},
-	}
+	})
 }
 
 // nodePeerKey is the request context key under which RequireNode records the

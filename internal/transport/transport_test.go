@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
 )
 
 func TestNodeClientReachesNodeHandler(t *testing.T) {
@@ -178,17 +180,14 @@ func TestPublicConnectionSendsNoCertificateRequest(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
 	member := c.join(t, c.now)
-	addr := strings.TrimPrefix(srv.url, "https://")
-	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
-		for serverName, want := range map[string]bool{
-			ca.ClusterDNSName: false,
-			"kitchen.local":   false,
-			"":                false, // a client that dials an IP address sends no server name
-			NodeServerName:    true,  // shows that the probe sees a request when there is one
-		} {
-			if got := certificateRequested(t, addr, serverName, version, member); got != want {
-				t.Errorf("%s, server name %q: certificate requested = %v, want %v", tls.VersionName(version), serverName, got, want)
-			}
+	for serverName, want := range map[string]bool{
+		ca.ClusterDNSName: false,
+		"kitchen.local":   false,
+		"":                false, // a client that dials an IP address sends no server name
+		NodeServerName:    true,  // shows that the probe sees a request when there is one
+	} {
+		if got := certificateRequested(t, srv.addr, serverName, member); got != want {
+			t.Errorf("server name %q: certificate requested = %v, want %v", serverName, got, want)
 		}
 	}
 }
@@ -422,8 +421,7 @@ func TestNodeCallToWrongPeerFails(t *testing.T) {
 	if !errors.Is(err, ErrUnexpectedPeer) {
 		t.Fatalf("err = %v, want %v", err, ErrUnexpectedPeer)
 	}
-	addr := strings.TrimPrefix(srv.url, "https://")
-	for what, part := range map[string]string{"address": addr, "expected node": a.id.String(), "node that answered": b.id.String()} {
+	for what, part := range map[string]string{"address": srv.addr, "expected node": a.id.String(), "node that answered": b.id.String()} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error %q does not name the %s, %s", err, what, part)
 		}
@@ -459,7 +457,7 @@ func TestServerRemovedAfterConnectRefusedOnOpenConnection(t *testing.T) {
 			srv := c.daemon(t, serverNode)
 			dialer, base := &recordingDialer{}, srv.url
 			if tc.byName {
-				dialer.to, base = strings.TrimPrefix(srv.url, "https://"), "https://Node.LAN:07443"
+				dialer.to, base = srv.addr, "https://Node.LAN:07443"
 			}
 			client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
 			ctx := WithPeer(t.Context(), serverNode.id)
@@ -835,7 +833,7 @@ func TestNodeClientFailsStreamToSilentPeer(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		serverNode := c.join(t, c.now)
-		srv := serve(t, network, ServerTLS(serverNode.source, c.chain(t)), stream)
+		srv := serve(t, network, ServerTLS(serverNode.source, c.chain(t), slog.New(slog.DiscardHandler), clock.NewFake(c.now)), stream)
 		client := NodeClient(network, c.join(t, c.now).source, c.verifier(t))
 		req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodGet, srv.url+"/stream", nil)
 		if err != nil {

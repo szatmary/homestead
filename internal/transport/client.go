@@ -257,13 +257,16 @@ func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 func (t httpsOnly) CloseIdleConnections() { t.next.CloseIdleConnections() }
 
 // newTransport returns a transport that dials with d and secures each
-// connection with config, which it takes over. It speaks only HTTP/2. Every
+// connection with config, which it takes over and limits to TLS 1.3 with the
+// hybrid ML-KEM key exchanges, so it offers no other and a server that
+// accepts none of them fails the handshake. It speaks only HTTP/2. Every
 // server the clients call is a daemon, which always offers HTTP/2, so a
 // connection on which the server did not choose it is refused; Go's HTTP
 // client would otherwise fall back to HTTP/1.1 without a word. A peer that
 // does not answer fails the call within the timeouts above, including a
 // stream that is already open when the peer goes silent.
 func newTransport(d Dialer, config *tls.Config) *http.Transport {
+	postQuantum(config)
 	verify := config.VerifyConnection
 	config.VerifyConnection = func(cs tls.ConnectionState) error {
 		if verify != nil {
