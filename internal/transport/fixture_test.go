@@ -384,11 +384,11 @@ func wantRefusal(t *testing.T, resp *http.Response, body, reason string, want er
 // presents cert, without checking the server, and returns every response as
 // it came: only the server's verdict on the client is under test.
 func nodeNameClient(cert CertSource) *http.Client {
-	return newClient(&net.Dialer{}, &tls.Config{
+	return newClient(newTransport(&net.Dialer{}, &tls.Config{
 		ServerName:           NodeServerName,
 		InsecureSkipVerify:   true,
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert() },
-	})
+	}))
 }
 
 // certificateRequested handshakes with addr and reports whether the server
@@ -439,19 +439,23 @@ func (c *ticketCounter) Put(key string, cs *tls.ClientSessionState) {
 // the server only in the handshake.
 func resuming(t *testing.T, client *http.Client, cache tls.ClientSessionCache) *http.Client {
 	t.Helper()
+	outer, ok := client.Transport.(httpsOnly)
+	if !ok {
+		t.Fatalf("resuming: a client whose transport is %T, not one newClient made", client.Transport)
+	}
 	var base *http.Transport
-	switch rt := client.Transport.(type) {
+	switch rt := outer.next.(type) {
 	case *http.Transport:
 		base = rt
 	case *nodeTransport:
 		base = rt.base
 	default:
-		t.Fatalf("resuming: a client whose transport is %T", rt)
+		t.Fatalf("resuming: a client that sends through %T", rt)
 	}
 	config := base.TLSClientConfig.Clone()
 	config.SessionTicketsDisabled = false
 	config.ClientSessionCache = cache
-	return newClient(&net.Dialer{}, config)
+	return newClient(newTransport(&net.Dialer{}, config))
 }
 
 // secondConnectionResumes calls url on two connections in turn and reports

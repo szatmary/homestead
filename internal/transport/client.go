@@ -56,7 +56,7 @@ type Dialer interface {
 // The client keeps no TLS sessions, so every connection checks the server
 // afresh.
 func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
-	return &http.Client{Transport: &nodeTransport{
+	return newClient(&nodeTransport{
 		base: newTransport(d, &tls.Config{
 			ServerName: NodeServerName,
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
@@ -72,7 +72,7 @@ func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 			SessionTicketsDisabled: true,
 		}),
 		verify: verify,
-	}}
+	})
 }
 
 // expectedPeerKey is the context key under which WithPeer names the node a
@@ -100,15 +100,12 @@ type nodeTransport struct {
 	verify PeerVerifier
 }
 
-// RoundTrip sends req only if it names the node it is meant for and goes over
-// TLS, and returns the response only if accept does.
+// RoundTrip sends req only if it names the node it is meant for, and returns
+// the response only if accept does.
 func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	want, ok := req.Context().Value(expectedPeerKey{}).(uuid.UUID)
 	if !ok {
 		return nil, unsent(req, fmt.Errorf("transport: the node call to %s names no node: name the node it is meant for with transport.WithPeer", req.URL.Host))
-	}
-	if req.URL.Scheme != "https" {
-		return nil, unsent(req, fmt.Errorf("transport: the node call to %s uses %s: node calls use https", req.URL.Host, req.URL.Scheme))
 	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
@@ -152,7 +149,8 @@ func unsent(req *http.Request, err error) error {
 // call the public API of any node, over HTTP/2. It accepts a server only with a
 // certificate from the pinned cluster CA that is valid for ca.ClusterDNSName,
 // which every node certificate carries, whatever address it dials. It never
-// presents a client certificate.
+// presents a client certificate. A call whose URL is not https fails before
+// anything is sent.
 func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
 	caCert, err := ca.ParseCACert(caCertPEM)
 	if err != nil {
@@ -160,26 +158,53 @@ func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
-	return newClient(d, &tls.Config{RootCAs: roots, ServerName: ca.ClusterDNSName}), nil
+	return newClient(newTransport(d, &tls.Config{RootCAs: roots, ServerName: ca.ClusterDNSName})), nil
 }
 
 // BootstrapClient returns a client that verifies nothing about the server: it
 // will talk to anyone who answers, including an attacker in the middle. It
 // exists only for the join exchange, which a node runs before it has the
 // cluster CA and which proves who it was talking to afterwards, by the short
-// code the user compares. Nothing else may use it.
+// code the user compares. Nothing else may use it. A call whose URL is not
+// https fails before anything is sent.
 //
 // The certificates the server presented come with each response, from the
 // connection that carried it: resp.TLS.PeerCertificates, or with Connect, the
 // TLS state of connecthttp.ClientInfoForContext.
 func BootstrapClient(d Dialer) *http.Client {
-	return newClient(d, &tls.Config{InsecureSkipVerify: true})
+	return newClient(newTransport(d, &tls.Config{InsecureSkipVerify: true}))
 }
 
-// newClient returns a client that sends its calls through newTransport.
-func newClient(d Dialer, config *tls.Config) *http.Client {
-	return &http.Client{Transport: newTransport(d, config)}
+// newClient returns a client that sends its calls through transport, and
+// only over https: a call to any other URL scheme fails before anything is
+// sent. Go's HTTP client would otherwise send an http URL as plaintext
+// HTTP/1.1, even with only HTTP/2 allowed, and whatever the call carries, an
+// API token or the join exchange, would cross the network in the clear.
+// Every client in this package is made here.
+func newClient(transport idleCloser) *http.Client {
+	return &http.Client{Transport: httpsOnly{next: transport}}
 }
+
+// idleCloser is a RoundTripper that can close its idle connections.
+type idleCloser interface {
+	http.RoundTripper
+	CloseIdleConnections()
+}
+
+// httpsOnly is the RoundTripper of every client: it refuses a call whose URL
+// is not https, and passes the others to next.
+type httpsOnly struct{ next idleCloser }
+
+func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, unsent(req, fmt.Errorf("transport: the call to %s uses the URL scheme %q: only https is allowed", req.URL.Host, req.URL.Scheme))
+	}
+	return t.next.RoundTrip(req)
+}
+
+// CloseIdleConnections closes next's idle connections, for
+// http.Client.CloseIdleConnections.
+func (t httpsOnly) CloseIdleConnections() { t.next.CloseIdleConnections() }
 
 // newTransport returns a transport that dials with d and secures each
 // connection with config, which it takes over. It speaks only HTTP/2. Every

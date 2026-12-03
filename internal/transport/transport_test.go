@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,6 +73,42 @@ func TestClientsRefuseServerWithoutHTTP2(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not HTTP/2") {
 			t.Errorf("%s client: err = %v, want the connection refused for not using HTTP/2", name, err)
 		}
+	}
+}
+
+func TestClientsRefuseNonHTTPS(t *testing.T) {
+	for _, name := range []string{"node", "public", "bootstrap"} {
+		t.Run(name, func(t *testing.T) {
+			// A plain HTTP listener, which would answer a call made in the clear.
+			var reached atomic.Int32
+			plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+			t.Cleanup(plain.Close)
+			dialer := &countingDialer{}
+			client := newCluster(t).everyClient(t, dialer)[name]
+			body := &closeRecorder{Reader: strings.NewReader("an API token or the join exchange")}
+			// The peer is named so that the node client refuses for the scheme alone.
+			req, err := http.NewRequestWithContext(WithPeer(t.Context(), uuid.New()), http.MethodPost, plain.URL+"/public", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				resp.Body.Close()
+				t.Fatalf("POST %s = %d, want the call refused for not using https", req.URL, resp.StatusCode)
+			}
+			if !strings.Contains(err.Error(), `scheme "http"`) || !strings.Contains(err.Error(), "only https") {
+				t.Errorf("err = %v, want it to name the scheme %q and say that only https is allowed", err, "http")
+			}
+			if n := reached.Load(); n != 0 {
+				t.Errorf("%d requests reached the listener, want none", n)
+			}
+			if n := dialer.dials.Load(); n != 0 {
+				t.Errorf("the client opened %d connections, want none", n)
+			}
+			if !body.closed.Load() {
+				t.Error("the request body was not closed")
+			}
+		})
 	}
 }
 
@@ -358,29 +395,6 @@ func TestNodeCallWithoutPeerFails(t *testing.T) {
 	}
 	if n := dialer.dials.Load(); n != 0 {
 		t.Errorf("the client opened %d connections; a call that names no peer must send nothing", n)
-	}
-	if !body.closed.Load() {
-		t.Error("the request body was not closed")
-	}
-}
-
-func TestNodeCallOverPlainHTTPFails(t *testing.T) {
-	c := newCluster(t)
-	serverNode := c.join(t, c.now)
-	srv := c.daemon(t, serverNode)
-	dialer := &countingDialer{}
-	client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
-	url := "http://" + strings.TrimPrefix(srv.url, "https://") + "/node"
-	body := &closeRecorder{Reader: strings.NewReader("hello")}
-	req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodPost, url, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "https") {
-		t.Fatalf("POST %s = %v, %v; want an error saying node calls use https", url, resp, err)
-	}
-	if n := dialer.dials.Load(); n != 0 {
-		t.Errorf("the client opened %d connections; a node call without TLS must send nothing", n)
 	}
 	if !body.closed.Load() {
 		t.Error("the request body was not closed")
