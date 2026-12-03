@@ -322,6 +322,25 @@ volume available at the right path before the workload starts.
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
   either, both, or neither.
+- **Health checks.** Running is not the same as working: a container can be
+  up while the program inside it is hung. A workload may declare a health
+  check, which is a command or a web request that must succeed, with an
+  interval and a number of allowed failures.
+  - A quadlet declares it with Podman's own health-check settings, so
+    existing quadlet files work unchanged. An application declares the same
+    thing in the cluster section of its file.
+  - On Linux containers, Podman runs the check and the daemon reads the
+    result. On macOS containers and for applications, the daemon runs the
+    check itself. The result means the same thing everywhere.
+  - Each workload reports one of: *healthy*, *unhealthy*, *starting*, or
+    *no check declared*. This is part of actual state and is not stored.
+  - The web UI shows it on the workload's row and detail page, and an
+    unhealthy workload counts as something wrong in the cluster-wide
+    status.
+  - By default an unhealthy workload is only reported. Restarting it
+    automatically is a per-workload option the user turns on.
+  - An unhealthy workload is never moved to another node because of its
+    health. Moving is governed only by the failover setting.
 - **Failover is a per-workload setting chosen by the user,** with two
   values:
 
@@ -545,7 +564,7 @@ Five projects, each with its own detailed design, plan, and working result.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
-   the failover settings, shells inside containers, workload names, the web
+   health checks, the failover settings, shells inside containers, workload names, the web
    proxy, and ports as a placement rule.
 4. **Storage.** The four volume kinds, mounting and exporting, one-node-at-
    a-time export of node-hosted volumes, stop-copy-start migration.
@@ -615,6 +634,7 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - The goal is ease of management, not high availability.
 - Two failover settings, *stay put* and *move automatically*, with the
   defaults in section 11.
+- Workloads have health checks.
 - Automatic leader takeover and automatic data-key rotation stay.
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
@@ -660,6 +680,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 
 ### Left open for the workloads design
 
+- Health checks are reported by default, restart on failure is opt-in, and
+  health never causes a move. These are the designer's proposals.
 - Whether a workload can carry a self-contained Containerfile that the
   assigned node builds, or whether only registry images are accepted.
 
