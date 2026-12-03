@@ -89,7 +89,7 @@ type expectedPeerKey struct{}
 
 // WithPeer names the node that the NodeClient calls made with the returned
 // context are meant for. A NodeClient call needs it, because the client
-// accepts a response only from that node.
+// accepts a response only from that node. The nil UUID names no node.
 func WithPeer(ctx context.Context, id uuid.UUID) context.Context {
 	return context.WithValue(ctx, expectedPeerKey{}, id)
 }
@@ -113,7 +113,7 @@ type nodeTransport struct {
 // refusal of the call.
 func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	want, ok := req.Context().Value(expectedPeerKey{}).(uuid.UUID)
-	if !ok {
+	if !ok || want == uuid.Nil {
 		return nil, unsent(req, fmt.Errorf("transport: the node call to %s names no node: name the node it is meant for with transport.WithPeer", req.URL.Host))
 	}
 	resp, err := t.base.RoundTrip(req)

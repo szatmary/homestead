@@ -381,23 +381,31 @@ func TestNodeClientChecksServer(t *testing.T) {
 }
 
 func TestNodeCallWithoutPeerFails(t *testing.T) {
-	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
-	dialer := &recordingDialer{}
-	client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
-	body := &closeRecorder{Reader: strings.NewReader("hello")}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.url+"/node", body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "transport.WithPeer") {
-		t.Fatalf("POST /node without a peer named = %v, %v; want an error saying to use transport.WithPeer", resp, err)
-	}
-	if n := len(dialer.opened()); n != 0 {
-		t.Errorf("the client opened %d connections; a call that names no peer must send nothing", n)
-	}
-	if !body.closed.Load() {
-		t.Error("the request body was not closed")
+	// The nil UUID names no node, so it fails as a missing WithPeer does.
+	for name, ctx := range map[string]context.Context{
+		"no WithPeer":        t.Context(),
+		"WithPeer(uuid.Nil)": WithPeer(t.Context(), uuid.Nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			srv := c.daemon(t, c.join(t, c.now))
+			dialer := &recordingDialer{}
+			client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
+			body := &closeRecorder{Reader: strings.NewReader("hello")}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.url+"/node", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "transport.WithPeer") {
+				t.Fatalf("POST /node without a peer named = %v, %v; want an error saying to use transport.WithPeer", resp, err)
+			}
+			if n := len(dialer.opened()); n != 0 {
+				t.Errorf("the client opened %d connections; a call that names no peer must send nothing", n)
+			}
+			if !body.closed.Load() {
+				t.Error("the request body was not closed")
+			}
+		})
 	}
 }
 
