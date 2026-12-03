@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -195,24 +194,39 @@ func unsent(req *http.Request, err error) error {
 	return errors.Join(err, req.Body.Close())
 }
 
-// PublicClient returns the client that scripts and the command line use to
-// call the public API of any node, over HTTP/2. It accepts a server only with a
-// certificate from the pinned cluster CA that is valid for ca.ClusterDNSName,
-// which every node certificate carries, whatever address it dials. It never
-// presents a client certificate. A call whose URL is not https fails before
-// anything is sent.
+// PublicClient returns the client that the command-line tool uses to call
+// the public API of any node, over HTTP/2. It sends ToolServerName, so the
+// node shows its node certificate, and accepts the server only if that
+// certificate passes ca.VerifyServer against caCertPEM, the pinned cluster CA:
+// a node certificate from the cluster CA, with an ML-DSA-65 key and
+// signature, within its validity period by the system clock. Any node's
+// certificate passes, whatever address the client dials; hostnames are not
+// checked. The check runs on every handshake, and the client keeps no TLS
+// sessions. It never presents a client certificate. A call whose URL is not
+// https fails before anything is sent.
+//
+// A server that fails the check fails the call with ca.VerifyServer's error,
+// which errors.Is finds through *url.Error: ca.ErrNotNodeKey for a web
+// certificate, for example, or ca.ErrExpired.
 //
 // caCertPEM must be the cluster CA, which ca.ParseClusterCA accepts, not the
-// web CA: so a web certificate, which only browsers are shown, never verifies,
-// and the client always sees the node's ML-DSA certificate.
+// web CA, which signs only what browsers are shown.
 func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
-	caCert, err := ca.ParseClusterCA(caCertPEM)
+	verify, err := ca.VerifyServer(caCertPEM, time.Now)
 	if err != nil {
 		return nil, fmt.Errorf("transport: public client: %w", err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(caCert)
-	return newClient(newTransport(d, &tls.Config{RootCAs: roots, ServerName: ca.ClusterDNSName})), nil
+	return newClient(newTransport(d, &tls.Config{
+		ServerName: ToolServerName,
+		// Go's own check would demand a certificate for ToolServerName,
+		// which no certificate carries; VerifyConnection applies
+		// ca.VerifyServer instead, on every handshake.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			return verify(rawCertificates(cs.PeerCertificates))
+		},
+		SessionTicketsDisabled: true,
+	})), nil
 }
 
 // BootstrapClient returns a client that verifies nothing about the server: it
@@ -222,11 +236,12 @@ func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
 // code the user compares. Nothing else may use it. A call whose URL is not
 // https fails before anything is sent.
 //
-// The certificates the server presented come with each response, from the
-// connection that carried it: resp.TLS.PeerCertificates, or with Connect, the
-// TLS state of connecthttp.ClientInfoForContext.
+// It sends ToolServerName, so a node shows it the node certificate, whatever
+// address it dials. The certificates the server presented come with each
+// response, from the connection that carried it: resp.TLS.PeerCertificates,
+// or with Connect, the TLS state of connecthttp.ClientInfoForContext.
 func BootstrapClient(d Dialer) *http.Client {
-	return newClient(newTransport(d, &tls.Config{InsecureSkipVerify: true}))
+	return newClient(newTransport(d, &tls.Config{ServerName: ToolServerName, InsecureSkipVerify: true}))
 }
 
 // newClient returns a client that sends its calls through transport, and

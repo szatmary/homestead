@@ -1,11 +1,16 @@
 // Package transport is the TLS layer of a daemon's one port, and the clients
 // that call it. The server name a client sends decides what kind of client it
-// is: NodeServerName means a cluster node, which must present a certificate
-// from the cluster CA; any other name gets ordinary HTTPS with no certificate
-// request, as browsers and scripts expect. A node always presents its ML-DSA
-// node certificate, except to a client that cannot verify ML-DSA, such as a
-// browser, which is shown the node's ECDSA web certificate instead. Every
-// connection, of either kind, is TLS 1.3 with a hybrid ML-KEM key exchange.
+// is, and which of the node's certificates it is shown (spec §10):
+//   - NodeServerName means a cluster node. It must present a certificate from
+//     the cluster CA, and is shown the node's ML-DSA node certificate.
+//   - ToolServerName means one of Homestead's own programs that is not acting
+//     as a node, such as the command-line tool. It presents no certificate,
+//     and is shown the node certificate.
+//   - Any other name, or none, gets ordinary HTTPS with no certificate
+//     request, as browsers and scripts expect, and is shown the node's ECDSA
+//     web certificate.
+//
+// Every connection, of any kind, is TLS 1.3 with a hybrid ML-KEM key exchange.
 package transport
 
 import (
@@ -25,6 +30,12 @@ import (
 // NodeServerName is the TLS server name that nodes use for every connection
 // to each other.
 const NodeServerName = "node.homestead.internal"
+
+// ToolServerName is the TLS server name that Homestead's own programs use
+// when they are not acting as a node: the command-line tool, and a machine
+// running the join exchange. For this name a daemon shows its ML-DSA node
+// certificate and asks for no client certificate.
+const ToolServerName = "tool.homestead.internal"
 
 // DefaultPort is the one TCP port a daemon listens on.
 const DefaultPort = 7443
@@ -114,18 +125,23 @@ var nextProtos = []string{"h2", "http/1.1"}
 // session would carry the certificate from the first handshake without
 // checking it again.
 //
-// Any other server name, or none, gets ordinary HTTPS with no certificate
-// request, so browsers never show a certificate prompt. Such a client is
-// shown the node certificate if it can verify it, and the web certificate
-// otherwise: see publicCertificate.
+// A client that sends ToolServerName is shown the node certificate, and is
+// asked for no certificate.
 //
-// node is the source of the node's ML-DSA node certificate, which a node
-// connection always presents; web is the source of its ECDSA web certificate.
+// Any other server name, or none, gets ordinary HTTPS with no certificate
+// request, so browsers never show a certificate prompt, and is shown the web
+// certificate, whatever signature algorithms the client offers: a browser or
+// script that learns to verify ML-DSA keeps seeing the certificate its user
+// trusts.
+//
+// node is the source of the node's ML-DSA node certificate; web is the
+// source of its ECDSA web certificate.
 func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c clock.Clock) *tls.Config {
+	showNode := func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return node.current(errNoNodeCertificate)
+	}
 	nodeConfig := postQuantum(&tls.Config{
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return node.current(errNoNodeCertificate)
-		},
+		GetCertificate: showNode,
 		// Go must not judge the chain itself: VerifyConnection applies the
 		// chain check, and it runs on every handshake.
 		ClientAuth: tls.RequireAnyClientCert,
@@ -136,9 +152,14 @@ func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c cl
 		SessionTicketsDisabled: true,
 		NextProtos:             nextProtos,
 	})
-	publicConfig := postQuantum(&tls.Config{
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return publicCertificate(hello, node, web)
+	toolConfig := postQuantum(&tls.Config{
+		GetCertificate: showNode,
+		ClientAuth:     tls.NoClientCert,
+		NextProtos:     nextProtos,
+	})
+	webConfig := postQuantum(&tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return web.current(errNoWebCertificate)
 		},
 		ClientAuth: tls.NoClientCert,
 		NextProtos: nextProtos,
@@ -150,35 +171,15 @@ func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c cl
 				refusals.refused(clientIP(hello.Conn), err)
 				return nil, err
 			}
-			if hello.ServerName == NodeServerName {
+			switch hello.ServerName {
+			case NodeServerName:
 				return nodeConfig, nil
+			case ToolServerName:
+				return toolConfig, nil
 			}
-			return publicConfig, nil
+			return webConfig, nil
 		},
 	})
-}
-
-// publicCertificate returns the certificate to show a client that sent hello
-// with a server name other than NodeServerName: the node certificate if
-// hello.SupportsCertificate accepts it, and otherwise the web certificate.
-// The command-line tool and any Go client offer ML-DSA signatures and are
-// shown the node certificate; every browser today offers none and is shown the
-// web certificate (spec §10).
-//
-// SupportsCertificate also requires that a server name the client sends be one
-// of the node certificate's names. A client that sends another is shown the
-// web certificate, which carries the same names, so it could verify neither.
-func publicCertificate(hello *tls.ClientHelloInfo, node, web CertSource) (*tls.Certificate, error) {
-	nodeCert, err := node.current(errNoNodeCertificate)
-	if err != nil {
-		return nil, err
-	}
-	// Its error says why the client cannot take the node certificate. That
-	// is the answer to the question asked, not a failure to report.
-	if hello.SupportsCertificate(nodeCert) == nil {
-		return nodeCert, nil
-	}
-	return web.current(errNoWebCertificate)
 }
 
 // nodePeerKey is the request context key under which RequireNode records the

@@ -52,10 +52,11 @@ func TestPublicConnectionUsesHybridMLKEM(t *testing.T) {
 // the tests do not share the package's definition.
 var hybridMLKEM = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 
-// serverNames are a node connection's server name and one a browser sends.
-// The key exchange check comes before the server name is looked at, so a
-// daemon refuses a classical client whichever it sends.
-var serverNames = []string{NodeServerName, ca.ClusterDNSName}
+// serverNames are the server names of a node connection and of Homestead's
+// other programs, and one a browser sends. The key exchange check comes
+// before the server name is looked at, so a daemon refuses a classical client
+// whichever it sends.
+var serverNames = []string{NodeServerName, ToolServerName, ca.ClusterDNSName}
 
 func TestClassicalClientRefused(t *testing.T) {
 	for _, serverName := range serverNames {
