@@ -24,7 +24,9 @@ const (
 // Nonce is a random value one side contributes to the exchange.
 type Nonce [32]byte
 
-// NewNonce returns a fresh random nonce.
+// NewNonce returns a fresh random nonce. The error is always nil:
+// crypto/rand.Read never returns one (a failing system random source crashes
+// the program instead).
 func NewNonce() (Nonce, error) {
 	var n Nonce
 	rand.Read(n[:])

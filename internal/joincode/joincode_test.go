@@ -2,7 +2,9 @@ package joincode
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -20,10 +22,41 @@ func mustNonce(t *testing.T) Nonce {
 func randomBytes(t *testing.T, size int) []byte {
 	t.Helper()
 	b := make([]byte, size)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatalf("rand.Read: %v", err)
+	rand.Read(b)
+	return b
+}
+
+// sequence returns n bytes counting up from first.
+func sequence(first byte, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = first + byte(i)
 	}
 	return b
+}
+
+// The expected values below were computed once by an independent
+// implementation of the documented encodings. A change to a label, the field
+// order, or the length prefixes changes them.
+var (
+	katNodeNonce   = Nonce(sequence(0, 32))
+	katLeaderNonce = Nonce(sequence(32, 32))
+	katCertPub     = append([]byte{4}, sequence(1, 64)...)
+	katWrapPub     = sequence(100, 32)
+	katFingerprint = strings.Repeat("0123456789abcdef", 4)
+)
+
+func TestCommitKnownAnswer(t *testing.T) {
+	commit := Commit(katNodeNonce)
+	if got, want := hex.EncodeToString(commit[:]), "ef38f9f6d4238eed1ad7e5f1b340a9aa0af4aa46e8d56bebdc8a04376ba6e0d4"; got != want {
+		t.Fatalf("Commit = %s, want %s", got, want)
+	}
+}
+
+func TestCodeKnownAnswer(t *testing.T) {
+	if got := Code(katCertPub, katWrapPub, katFingerprint, katNodeNonce, katLeaderNonce); got != "248889" {
+		t.Fatalf("Code = %s, want 248889", got)
+	}
 }
 
 func TestCodeIsSixDigits(t *testing.T) {
