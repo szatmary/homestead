@@ -1,0 +1,20 @@
+BUF = github.com/bufbuild/buf/cmd/buf@v1.75.0
+
+.PHONY: gen web build test cross
+
+gen:
+	go run $(BUF) generate
+
+web:
+	cd web && npm ci && npm run build
+
+build: gen web
+	CGO_ENABLED=0 go build -o bin/homestead ./cmd/homestead
+
+test:
+	go test ./...
+
+cross:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/homestead-linux-arm64 ./cmd/homestead
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/homestead-linux-amd64 ./cmd/homestead
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/homestead-darwin-arm64 ./cmd/homestead
