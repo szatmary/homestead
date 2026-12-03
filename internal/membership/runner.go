@@ -19,8 +19,9 @@ import (
 
 // Runner exchanges heartbeats for a Table: it calls every peer whose address
 // the table knows, and answers the peers that call it. Each heartbeat it sends
-// or answers with is this node's Status, from the table's node, with its
-// clock's time and the table's KnownAddrs.
+// or answers with is the Report of this node's Status, from the table's node,
+// with its clock's time and the table's KnownAddrs. It never sends the
+// Status's Priority.
 type Runner struct {
 	table   *Table
 	clock   clock.Clock
@@ -233,12 +234,16 @@ func (r *Runner) answer(caller uuid.UUID, hb Heartbeat) (Heartbeat, error) {
 	return r.heartbeat(), nil
 }
 
-// heartbeat returns this node's heartbeat now. An invalid Status is a
-// programming error, and heartbeat panics.
+// heartbeat returns this node's heartbeat now: its Status's Report, never its
+// Priority. An invalid Status is a programming error, and heartbeat panics.
 func (r *Runner) heartbeat() Heartbeat {
-	hb := Heartbeat{From: r.table.self, Status: r.status(), Wall: r.clock.Now(), Peers: r.table.KnownAddrs()}
-	if err := hb.check(); err != nil {
+	s := r.status()
+	if _, _, err := s.rank(r.table.self); err != nil {
 		panic("membership: this node's own status is invalid: " + err.Error())
+	}
+	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs()}
+	if err := hb.check(); err != nil {
+		panic("membership: this node's own heartbeat is invalid: " + err.Error())
 	}
 	return hb
 }

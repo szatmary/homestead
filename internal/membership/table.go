@@ -9,12 +9,15 @@ import (
 
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Peer is what this node knows about a peer from its latest heartbeat.
+// Peer is what this node knows about a peer: its latest heartbeat, and its
+// rank as this node's member view gave it during the call that returned the
+// Peer.
 type Peer struct {
 	Heartbeat
 	// LastSeen is this node's wall-clock time when the heartbeat arrived.
@@ -23,33 +26,26 @@ type Peer struct {
 	// the heartbeat says the peer is Resyncing, its Wall was more than
 	// SkewLimit from LastSeen, or MarkSkewed marked the peer since.
 	Skewed bool
+	// Rank is the peer's rank when Ranked, and the zero Rank otherwise:
+	// rank.New of the priority that the member view records for the peer,
+	// the Tier of its heartbeat, and its UUID. A peer that the member view
+	// does not approve, or records as a worker (NEVER), is not ranked, and
+	// what its heartbeat says of Eligible counts for nothing.
+	Rank   rank.Rank
+	Ranked bool
 }
 
-// state is what OnChange reports changes of for a connected peer.
+// storePeer reports whether p, a connected peer, is one this node keeps its
+// store in step with: ranked and not skewed.
+func (p Peer) storePeer() bool { return p.Ranked && !p.Skewed }
+
+// state is what OnChange reports changes of for a connected peer: the parts
+// of its heartbeat that leader choice uses.
 type state struct {
-	rank     rank.Rank
-	ranked   bool
+	tier     int
 	eligible bool
 	leader   uuid.UUID
 	skewed   bool
-}
-
-func (p Peer) state() state {
-	return state{rank: p.Rank, ranked: p.Ranked, eligible: p.Eligible, leader: p.Leader, skewed: p.Skewed}
-}
-
-// clone returns p with slices of its own.
-func (p Peer) clone() Peer {
-	p.Peers = slices.Clone(p.Peers)
-	p.Usage.Disks = slices.Clone(p.Usage.Disks)
-	return p
-}
-
-// Self is this node's part in leader choice.
-type Self struct {
-	Rank     rank.Rank
-	Ranked   bool
-	Eligible bool
 }
 
 // Table is what this node knows about its peers: each one's latest heartbeat,
@@ -60,9 +56,9 @@ type Self struct {
 //
 // A Table is safe for concurrent use.
 type Table struct {
-	self     uuid.UUID
-	clock    clock.Clock
-	isMember func(uuid.UUID) bool
+	self   uuid.UUID
+	clock  clock.Clock
+	member func(uuid.UUID) (pb.Priority, bool)
 
 	mu        sync.Mutex
 	peers     map[uuid.UUID]*entry
@@ -77,8 +73,12 @@ type entry struct {
 	// answered is when a reply last came from this node's own call to addr;
 	// zero if none has since addr was set.
 	answered time.Time
-	seen     bool // a heartbeat has arrived, and peer holds the latest
-	peer     Peer
+	// seen says a heartbeat has arrived. hb is the latest, lastSeen is when
+	// it arrived, and skewed is as Peer.Skewed.
+	seen     bool
+	hb       Heartbeat
+	lastSeen time.Time
+	skewed   bool
 	// up says OnChange last reported the peer connected: Observe sets it,
 	// and sweep clears it, firing OnChange, once the peer is down.
 	up bool
@@ -87,13 +87,7 @@ type entry struct {
 // connected reports whether the peer was heard from within DownAfter of now,
 // in either direction.
 func (e *entry) connected(now time.Time) bool {
-	return e.seen && now.Sub(e.peer.LastSeen) <= DownAfter
-}
-
-// storePeer reports whether the peer is one this node keeps its store in
-// step with now: connected, ranked, and not skewed.
-func (e *entry) storePeer(now time.Time) bool {
-	return e.connected(now) && e.peer.Ranked && !e.peer.Skewed
+	return e.seen && now.Sub(e.lastSeen) <= DownAfter
 }
 
 // answers reports whether this node's own calls to the peer's address were
@@ -102,14 +96,32 @@ func (e *entry) answers(now time.Time) bool {
 	return !e.answered.IsZero() && now.Sub(e.answered) <= DownAfter
 }
 
-// NewTable returns an empty table for node self, whose clock is c. isMember
-// reports whether the member list approves a node; the table keeps address
-// hints for members only.
-func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Table {
+// state returns what OnChange watches of e's peer.
+func (e *entry) state() state {
+	return state{tier: e.hb.Tier, eligible: e.hb.Eligible, leader: e.hb.Leader, skewed: e.skewed}
+}
+
+// peer returns what e knows of its peer, with slices of its own and with no
+// rank: withRank adds it.
+func (e *entry) peer() Peer {
+	hb := e.hb
+	hb.Peers = slices.Clone(hb.Peers)
+	hb.Usage.Disks = slices.Clone(hb.Usage.Disks)
+	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed}
+}
+
+// NewTable returns an empty table for node self, whose clock is c. member is
+// this node's member view: for node id, it returns the priority recorded for
+// id, and ok true, if and only if id is an approved member. The table keeps
+// address hints for members only, and ranks a peer by member's answer each
+// time it is asked (Leader, StorePeers, Connected, Peer), never by what the
+// peer says. member is called from several goroutines at once, never while
+// the table holds its lock.
+func NewTable(self uuid.UUID, c clock.Clock, member func(id uuid.UUID) (p pb.Priority, ok bool)) *Table {
 	return &Table{
 		self:      self,
 		clock:     c,
-		isMember:  isMember,
+		member:    member,
 		peers:     map[uuid.UUID]*entry{},
 		forgotten: map[uuid.UUID]bool{},
 		changed:   newSignal(),
@@ -121,8 +133,9 @@ func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Tab
 // now, and the peer is Skewed if hb says it is Resyncing, or if hb.Wall is
 // more than SkewLimit from now.
 // Each of hb.Peers is then an address hint, as for Hint. Observe takes the
-// sender as the transport proved it, so the member list is not consulted for
-// it. The table keeps hb's slices; the caller must not change them afterwards.
+// sender as the transport proved it, so the member view is not consulted for
+// it here; it decides the sender's rank whenever the table is asked. The
+// table keeps hb's slices; the caller must not change them afterwards.
 // A heartbeat from a node the table has forgotten is ignored whole, peer list
 // and all: it was under way when the node was removed.
 //
@@ -157,13 +170,14 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 		e = &entry{}
 		t.peers[hb.From] = e
 	}
-	wasConnected, before := e.connected(now), e.peer.state()
-	e.peer = Peer{Heartbeat: hb, LastSeen: now, Skewed: hb.Resyncing || hb.Wall.Sub(now).Abs() > SkewLimit}
+	wasConnected, before := e.connected(now), e.state()
+	e.hb, e.lastSeen = hb, now
+	e.skewed = hb.Resyncing || hb.Wall.Sub(now).Abs() > SkewLimit
 	e.seen, e.up = true, true
 	if calledAddr != "" && calledAddr == e.addr {
 		e.answered = now
 	}
-	if !wasConnected || e.peer.state() != before {
+	if !wasConnected || e.state() != before {
 		t.changed.fire()
 	}
 	for _, p := range hints {
@@ -174,10 +188,11 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 // Hint records that node p.ID may be reached at p.Addr, as discovery, the
 // cached member list, a join, or a peer's heartbeat says. A hint for this
 // node itself, for a node that is not a member, or for a node the table has
-// forgotten, is ignored, so gossip cannot bring back a removed node. A known node's address is replaced unless
-// this node's own calls to it were answered within DownAfter: a working
-// connection is never disturbed by gossip, and a node that moved gets the
-// fresh hint even while it keeps calling in from its new address.
+// forgotten, is ignored, so gossip cannot bring back a removed node. A known
+// node's address is replaced unless this node's own calls to it were
+// answered within DownAfter: a working connection is never disturbed by
+// gossip, and a node that moved gets the fresh hint even while it keeps
+// calling in from its new address.
 // The table keeps the address in canonical form. An address that is not a
 // node address, as transport.ParseNodeAddr defines it, is an error, and the
 // hint is not kept.
@@ -199,12 +214,15 @@ func (t *Table) Hint(p PeerAddr) error {
 }
 
 // admissible returns the hints the table may keep: those for members other
-// than this node. It consults the member list without holding the table's
+// than this node. It consults the member view without holding the table's
 // lock.
 func (t *Table) admissible(hints []PeerAddr) []PeerAddr {
 	var kept []PeerAddr
 	for _, p := range hints {
-		if p.ID != t.self && t.isMember(p.ID) {
+		if p.ID == t.self {
+			continue
+		}
+		if _, ok := t.member(p.ID); ok {
 			kept = append(kept, p)
 		}
 	}
@@ -212,7 +230,7 @@ func (t *Table) admissible(hints []PeerAddr) []PeerAddr {
 }
 
 // hint applies an admissible address hint, unless the table has forgotten
-// the node since admissible consulted the member list. t.mu must be held.
+// the node since admissible consulted the member view. t.mu must be held.
 func (t *Table) hint(p PeerAddr, now time.Time) {
 	e := t.peers[p.ID]
 	switch {
@@ -230,16 +248,42 @@ func (t *Table) hint(p PeerAddr, now time.Time) {
 	t.addrs.fire()
 }
 
+// withRank returns p with the Rank and Ranked that the member view gives it
+// now. A recorded priority that rank.New refuses is a hard error, and
+// withRank panics, naming the node: the member view must hold none. It
+// consults the member view, so t.mu must not be held.
+func (t *Table) withRank(p Peer) Peer {
+	priority, ok := t.member(p.From)
+	if !ok {
+		return p
+	}
+	var err error
+	if p.Rank, p.Ranked, err = rank.New(priority, p.Tier, p.From); err != nil {
+		panic("membership: the member view records an invalid priority: " + err.Error())
+	}
+	return p
+}
+
 // Connected returns the peers heard from within DownAfter, inclusive, in
-// order of UUID.
+// order of UUID, each ranked by the member view as it is now.
 func (t *Table) Connected() []Peer {
+	out := t.connected()
+	for i, p := range out {
+		out[i] = t.withRank(p)
+	}
+	return out
+}
+
+// connected returns the peers heard from within DownAfter, in order of UUID,
+// with no rank.
+func (t *Table) connected() []Peer {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.clock.Now()
 	var out []Peer
 	for _, e := range t.peers {
 		if e.connected(now) {
-			out = append(out, e.peer.clone())
+			out = append(out, e.peer())
 		}
 	}
 	slices.SortFunc(out, func(x, y Peer) int { return bytes.Compare(x.From[:], y.From[:]) })
@@ -247,16 +291,26 @@ func (t *Table) Connected() []Peer {
 }
 
 // Peer returns what the table knows about node id from its latest heartbeat,
-// whether or not it is still connected. ok is false for a node that the table
-// has no heartbeat from.
+// whether or not it is still connected, ranked by the member view as it is
+// now. ok is false for a node that the table has no heartbeat from.
 func (t *Table) Peer(id uuid.UUID) (p Peer, ok bool) {
+	if p, ok = t.heard(id); !ok {
+		return Peer{}, false
+	}
+	return t.withRank(p), true
+}
+
+// heard returns what the table knows about node id from its latest
+// heartbeat, with no rank. ok is false for a node that the table has no
+// heartbeat from.
+func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.peers[id]
 	if e == nil || !e.seen {
 		return Peer{}, false
 	}
-	return e.peer.clone(), true
+	return e.peer(), true
 }
 
 // Forget removes node id and its address from the table, as when it is
@@ -286,10 +340,10 @@ func (t *Table) MarkSkewed(id uuid.UUID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.peers[id]
-	if e == nil || !e.seen || e.peer.Skewed {
+	if e == nil || !e.seen || e.skewed {
 		return
 	}
-	e.peer.Skewed = true
+	e.skewed = true
 	t.changed.fire()
 }
 
@@ -310,8 +364,10 @@ func (t *Table) KnownAddrs() []PeerAddr {
 
 // OnChange returns a channel that is closed at the table's next change. A
 // change is anything that alters which peers are connected, or a connected
-// peer's Rank, Ranked, Eligible, Leader, or Skewed, and Forget and MarkSkewed.
+// peer's Tier, Eligible, Leader, or Skewed, and Forget and MarkSkewed.
 // A heartbeat that changes only Wall, Usage, LastSeen, or Peers is no change.
+// Nor is a change of the member view, which the table only consults: the
+// view's owner knows of it, and asks Leader and StorePeers again.
 //
 // A peer goes down by the passing of time, which nothing announces: the
 // Runner sweeps the table every Interval, and a peer down by then fires
@@ -348,43 +404,38 @@ func (t *Table) sweep() {
 }
 
 // StorePeers returns the peers this node keeps its store in step with, in
-// order of UUID: the connected peers that are ranked and not skewed. These
-// are the storePeers of Eligibility.Eligible.
+// order of UUID: the connected peers that the member view ranks now and that
+// are not skewed. These are the storePeers of Eligibility.Eligible.
 func (t *Table) StorePeers() []uuid.UUID {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.clock.Now()
 	var out []uuid.UUID
-	for id, e := range t.peers {
-		if e.storePeer(now) {
-			out = append(out, id)
+	for _, p := range t.Connected() {
+		if p.storePeer() {
+			out = append(out, p.From)
 		}
 	}
-	slices.SortFunc(out, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
 	return out
 }
 
 // Leader returns the node that should lead: the lowest Rank among this node,
-// if it is ranked and eligible, and the connected peers that are ranked, say
-// they are eligible, and are not skewed. ok is false when there is none.
-// A self whose rank is another node's is a programming error, and Leader
-// panics.
-func (t *Table) Leader(self Self) (id uuid.UUID, ok bool) {
-	if self.Ranked && self.Rank.ID != t.self {
-		panic(fmt.Sprintf("membership: Leader: this node is %s, but its rank is node %s's", t.self, self.Rank.ID))
+// if it is ranked and eligible, and the store peers that say they are
+// eligible. ok is false when there is none. self is this node's Status, of
+// which only Priority, Tier, and Eligible play a part: its rank is built from
+// them as its peers' ranks are. A self that breaks a rule of Status is a
+// programming error, and Leader panics.
+func (t *Table) Leader(self Status) (id uuid.UUID, ok bool) {
+	r, ranked, err := self.rank(t.self)
+	if err != nil {
+		panic("membership: Leader: this node's own status is invalid: " + err.Error())
 	}
 	var candidates []rank.Rank
-	if self.Ranked && self.Eligible {
-		candidates = append(candidates, self.Rank)
+	if ranked && self.Eligible {
+		candidates = append(candidates, r)
 	}
-	t.mu.Lock()
-	now := t.clock.Now()
-	for _, e := range t.peers {
-		if e.storePeer(now) && e.peer.Eligible {
-			candidates = append(candidates, e.peer.Rank)
+	for _, p := range t.Connected() {
+		if p.storePeer() && p.Eligible {
+			candidates = append(candidates, p.Rank)
 		}
 	}
-	t.mu.Unlock()
 	if len(candidates) == 0 {
 		return uuid.Nil, false
 	}

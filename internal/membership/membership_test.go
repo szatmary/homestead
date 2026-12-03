@@ -34,33 +34,51 @@ var (
 	d    = uuid.UUID{0x40}
 )
 
-// everyone is the isMember of a cluster in which every node is a member.
-func everyone(uuid.UUID) bool { return true }
+// The user priorities, for short.
+const (
+	prefer = pb.Priority_PRIORITY_PREFER
+	normal = pb.Priority_PRIORITY_NORMAL
+	avoid  = pb.Priority_PRIORITY_AVOID
+	never  = pb.Priority_PRIORITY_NEVER
+)
 
-// memberSet is a member list that a test changes.
-type memberSet struct {
-	mu  sync.Mutex
-	ids map[uuid.UUID]bool
+// everyone is the member func of a cluster in which every node is an
+// approved member with priority NORMAL.
+func everyone(uuid.UUID) (pb.Priority, bool) { return normal, true }
+
+// view is a member view that a test sets and changes: the recorded priority
+// of each approved member.
+type view struct {
+	mu         sync.Mutex
+	priorities map[uuid.UUID]pb.Priority
 }
 
-func members(ids ...uuid.UUID) *memberSet {
-	s := &memberSet{ids: map[uuid.UUID]bool{}}
-	for _, id := range ids {
-		s.ids[id] = true
-	}
-	return s
+// members returns a view in which each node of priorities is an approved
+// member with its priority.
+func members(priorities map[uuid.UUID]pb.Priority) *view {
+	return &view{priorities: maps.Clone(priorities)}
 }
 
-func (s *memberSet) isMember(id uuid.UUID) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ids[id]
+// member is the view as a Table's member func.
+func (v *view) member(id uuid.UUID) (pb.Priority, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	p, ok := v.priorities[id]
+	return p, ok
 }
 
-func (s *memberSet) remove(id uuid.UUID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ids, id)
+// set records priority p for node id, an approved member from now on.
+func (v *view) set(id uuid.UUID, p pb.Priority) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.priorities[id] = p
+}
+
+// remove makes node id no longer an approved member.
+func (v *view) remove(id uuid.UUID) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.priorities, id)
 }
 
 // sample is a usage sample with every field set.
@@ -72,32 +90,41 @@ var sample = nodeinfo.Usage{
 	GPU:        nodeinfo.GPUUsage{Available: true, Percent: 7.25, MemUsed: 512 << 20},
 }
 
-// ranked is the status of node id with priority p and tier, as rank.New
-// gives it.
-func ranked(t testing.TB, id uuid.UUID, p pb.Priority, tier int, eligible bool) Status {
-	t.Helper()
-	r, isRanked, err := rank.New(p, tier, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !isRanked {
-		t.Fatalf("priority %v has no rank; use worker", p)
-	}
-	return Status{Rank: r, Ranked: true, Eligible: eligible, Usage: sample}
+// report is the report of a node of capability tier tier that says it is
+// eligible or not, with the usage sample.
+func report(tier int, eligible bool) Report {
+	return Report{Tier: tier, Eligible: eligible, Usage: sample}
+}
+
+// idle is the report of a node that does not say it is eligible.
+var idle = report(3, false)
+
+// status is this node's status with priority p and the report of tier and
+// eligible.
+func status(p pb.Priority, tier int, eligible bool) Status {
+	return Status{Priority: p, Report: report(tier, eligible)}
 }
 
 // worker is the status of a node with priority NEVER.
-var worker = Status{Usage: sample}
+var worker = status(never, 3, false)
 
-// eligible is ranked for an eligible node.
-func eligible(t testing.TB, id uuid.UUID, p pb.Priority, tier int) Status {
+// rankOf is the rank of node id with priority p and tier, as rank.New gives
+// it.
+func rankOf(t testing.TB, id uuid.UUID, p pb.Priority, tier int) rank.Rank {
 	t.Helper()
-	return ranked(t, id, p, tier, true)
+	r, ranked, err := rank.New(p, tier, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ranked {
+		t.Fatalf("priority %v has no rank", p)
+	}
+	return r
 }
 
-// heartbeat is a heartbeat from id with status s, sent at wall.
-func heartbeat(id uuid.UUID, s Status, wall time.Time) Heartbeat {
-	return Heartbeat{From: id, Status: s, Wall: wall}
+// heartbeat is a heartbeat from id with report r, sent at wall.
+func heartbeat(id uuid.UUID, r Report, wall time.Time) Heartbeat {
+	return Heartbeat{From: id, Report: r, Wall: wall}
 }
 
 // mustHint gives tb the address hint p, which must be a node address.
@@ -212,10 +239,10 @@ func handlerOf(r *Runner) handler {
 	}
 }
 
-// reply answers every heartbeat with one from id with status s, sent at
+// reply answers every heartbeat with one from id with report r, sent at
 // clk's time.
-func reply(clk clock.Clock, id uuid.UUID, s Status) *pb.HeartbeatResponse {
-	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(heartbeat(id, s, clk.Now()))}
+func reply(clk clock.Clock, id uuid.UUID, r Report) *pb.HeartbeatResponse {
+	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(heartbeat(id, r, clk.Now()))}
 }
 
 // testNode is a node's table and Runner, its log kept for the test.

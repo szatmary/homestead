@@ -1,6 +1,7 @@
 package rank
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -97,35 +98,18 @@ func TestPriorityValue(t *testing.T) {
 	}
 }
 
-func TestUserPriorityInvertsPriorityValue(t *testing.T) {
-	for _, p := range []pb.Priority{pb.Priority_PRIORITY_PREFER, pb.Priority_PRIORITY_NORMAL, pb.Priority_PRIORITY_AVOID} {
-		v, _, err := PriorityValue(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := (Rank{Priority: v}).UserPriority(); got != p {
-			t.Errorf("the rank of priority %v has UserPriority %v", p, got)
-		}
-	}
-	for _, v := range []int{1, 2, 3} {
-		got, ranked, err := PriorityValue(Rank{Priority: v}.UserPriority())
-		if err != nil || !ranked || got != v {
-			t.Errorf("PriorityValue(UserPriority of value %d) = (%d, %v, %v), want (%d, true, nil)", v, got, ranked, err, v)
-		}
-	}
-}
-
-func TestUserPriorityPanicsWithoutPriorityValue(t *testing.T) {
+func TestCheckTier(t *testing.T) {
 	id := uuid.UUID{7}
-	for _, r := range []Rank{{}, {Priority: 4, Tier: 2, ID: id}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%+v.UserPriority() did not panic", r)
-				}
-			}()
-			r.UserPriority()
-		}()
+	for tier := 1; tier <= 4; tier++ {
+		if err := CheckTier(tier, id); err != nil {
+			t.Errorf("CheckTier(%d) = %v, want nil", tier, err)
+		}
+	}
+	for _, tier := range []int{-1, 0, 5} {
+		want := fmt.Sprintf("rank: invalid capability tier %d for node %s, want 1 to 4", tier, id)
+		if err := CheckTier(tier, id); err == nil || err.Error() != want {
+			t.Errorf("CheckTier(%d) = %v, want the error %q", tier, err, want)
+		}
 	}
 }
 

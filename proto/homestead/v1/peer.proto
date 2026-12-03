@@ -3,7 +3,6 @@ syntax = "proto3";
 package homestead.v1;
 
 import "google/protobuf/timestamp.proto";
-import "homestead/v1/records.proto";
 
 // PeerService is called by cluster nodes only. It is served behind
 // transport.RequireNode, which names the calling node from its certificate:
@@ -98,11 +97,13 @@ message HeartbeatResponse {
   Heartbeat heartbeat = 1;
 }
 
-// Heartbeat is what a node says about itself every two seconds.
+// Heartbeat is what a node says about itself every two seconds. It never
+// carries the sender's priority: each node reads a peer's priority, and so
+// whether the peer is ranked at all, from its own member list.
 message Heartbeat {
   string from = 1; // the sender's UUID, canonical text; it must be the caller or responder
-  Rank rank = 2; // absent for a worker (priority NEVER), which has no rank
-  bool eligible = 3; // the sender is eligible to lead; only a ranked node can be
+  uint32 tier = 2; // the sender's capability tier, 1 to 4, computed at daemon start; every node sends it, workers included
+  bool eligible = 3; // the sender says it is eligible to lead; it counts only if the receiver's member list ranks the sender
   string leader = 4; // the UUID of the node the sender believes leads; empty for no leader
   google.protobuf.Timestamp wall = 5; // the sender's wall-clock time when it sent this
   Usage usage = 6; // the sender's latest usage sample
@@ -111,13 +112,6 @@ message Heartbeat {
   // limit, and it is re-syncing: its peers treat it as skewed until it no
   // longer says so.
   bool resyncing = 8;
-}
-
-// Rank is a ranked node's place in leader choice: its user priority, never
-// NEVER, and its capability tier, 1 to 4. The node's UUID completes it.
-message Rank {
-  Priority priority = 1;
-  uint32 tier = 2;
 }
 
 message PeerAddr {

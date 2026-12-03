@@ -8,25 +8,28 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
 func TestHeartbeatSurvivesTheWire(t *testing.T) {
-	leading := eligible(t, a, prefer, 3)
+	leading := report(3, true)
 	leading.Leader = b
+	resyncing := report(1, false)
+	resyncing.Resyncing = true
 	tests := []struct {
 		name string
 		hb   Heartbeat
 	}{
-		{"ranked, with a leader and peers", Heartbeat{
-			From: a, Status: leading, Wall: start,
+		{"eligible, with a leader and peers", Heartbeat{
+			From: a, Report: leading, Wall: start,
 			Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}, {ID: c, Addr: "kitchen.local:7443"}},
 		}},
-		{"ranked, not eligible", heartbeat(a, ranked(t, a, avoid, 4, false), start)},
-		{"resyncing", heartbeat(a, Status{Rank: leading.Rank, Ranked: true, Resyncing: true, Usage: leading.Usage}, start)},
-		{"worker", heartbeat(a, worker, start)},
+		{"not eligible", heartbeat(a, report(4, false), start)},
+		{"resyncing", heartbeat(a, resyncing, start)},
+		{"tier 2", heartbeat(a, report(2, true), start)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,19 +44,40 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 	}
 }
 
-func TestEncodeWorkerSendsNoRank(t *testing.T) {
-	if m := encodeHeartbeat(heartbeat(a, worker, start)); m.GetRank() != nil {
-		t.Fatalf("a worker's heartbeat carries rank %v", m.GetRank())
-	}
-	if m := encodeHeartbeat(heartbeat(a, worker, start)); m.GetLeader() != "" {
+func TestEncodeNoLeaderIsEmpty(t *testing.T) {
+	if m := encodeHeartbeat(heartbeat(a, idle, start)); m.GetLeader() != "" {
 		t.Fatalf("a heartbeat with no leader carries leader %q", m.GetLeader())
 	}
+}
+
+func TestHeartbeatCannotCarryAPriority(t *testing.T) {
+	// Every node reads its peers' priorities from its own member view, so no
+	// field of a heartbeat, at any depth, may hold one.
+	priority := pb.Priority(0).Descriptor().FullName()
+	seen := map[protoreflect.FullName]bool{}
+	var walk func(m protoreflect.MessageDescriptor)
+	walk = func(m protoreflect.MessageDescriptor) {
+		if seen[m.FullName()] {
+			return
+		}
+		seen[m.FullName()] = true
+		for i := range m.Fields().Len() {
+			f := m.Fields().Get(i)
+			if e := f.Enum(); e != nil && e.FullName() == priority {
+				t.Errorf("field %s holds a %s", f.FullName(), priority)
+			}
+			if sub := f.Message(); sub != nil {
+				walk(sub)
+			}
+		}
+	}
+	walk((&pb.Heartbeat{}).ProtoReflect().Descriptor())
 }
 
 func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 	for _, addr := range []string{"a/b:7443", "user@evil:7443", "host:abc", "10.0.0.1:99999", "ünï.local:7443"} {
 		t.Run(addr, func(t *testing.T) {
-			m := encodeHeartbeat(heartbeat(a, worker, start))
+			m := encodeHeartbeat(heartbeat(a, idle, start))
 			m.Peers = []*pb.PeerAddr{{Id: c.String(), Addr: "10.0.0.3:7443"}, {Id: b.String(), Addr: addr}}
 			_, err := decodeHeartbeat(m)
 			if err == nil || !strings.Contains(err.Error(), "field peers[1].addr") || !strings.Contains(err.Error(), strconv.Quote(addr)) {
@@ -64,7 +88,7 @@ func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 }
 
 func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
-	m := encodeHeartbeat(heartbeat(a, worker, start))
+	m := encodeHeartbeat(heartbeat(a, idle, start))
 	m.Peers = []*pb.PeerAddr{{Id: b.String(), Addr: "Kitchen.Local:07443"}}
 	hb, err := decodeHeartbeat(m)
 	if err != nil {
@@ -77,7 +101,7 @@ func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
 
 func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 	valid := func() *pb.Heartbeat {
-		return encodeHeartbeat(Heartbeat{From: a, Status: eligible(t, a, normal, 2), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
 	}
 	tests := []struct {
 		name   string
@@ -89,15 +113,9 @@ func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 		{"sender not a UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.From = "kitchen"; return m }, "field from"},
 		{"sender the nil UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.From = uuid.Nil.String(); return m }, "field from"},
 		{"sender not canonical", func(m *pb.Heartbeat) *pb.Heartbeat { m.From = strings.ReplaceAll(a.String(), "-", ""); return m }, "field from"},
-		{"rank with priority NEVER", func(m *pb.Heartbeat) *pb.Heartbeat {
-			m.Eligible = false
-			m.Rank.Priority = pb.Priority_PRIORITY_NEVER
-			return m
-		}, "field rank"},
-		{"rank with no priority", func(m *pb.Heartbeat) *pb.Heartbeat { m.Rank.Priority = pb.Priority_PRIORITY_UNSPECIFIED; return m }, "field rank"},
-		{"rank with tier 0", func(m *pb.Heartbeat) *pb.Heartbeat { m.Rank.Tier = 0; return m }, "field rank"},
-		{"rank with tier 5", func(m *pb.Heartbeat) *pb.Heartbeat { m.Rank.Tier = 5; return m }, "field rank"},
-		{"eligible without a rank", func(m *pb.Heartbeat) *pb.Heartbeat { m.Rank = nil; return m }, "field eligible"},
+		{"tier 0", func(m *pb.Heartbeat) *pb.Heartbeat { m.Tier = 0; return m }, "field tier: rank: invalid capability tier 0"},
+		{"tier 5", func(m *pb.Heartbeat) *pb.Heartbeat { m.Tier = 5; return m }, "field tier: rank: invalid capability tier 5"},
+		{"the largest tier the wire holds", func(m *pb.Heartbeat) *pb.Heartbeat { m.Tier = 1<<32 - 1; return m }, "field tier: rank: invalid capability tier 4294967295"},
 		{"leader not a UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.Leader = "kitchen"; return m }, "field leader"},
 		{"leader the nil UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.Leader = uuid.Nil.String(); return m }, "field leader"},
 		{"no wall time", func(m *pb.Heartbeat) *pb.Heartbeat { m.Wall = nil; return m }, "field wall"},

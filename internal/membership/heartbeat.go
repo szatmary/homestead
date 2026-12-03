@@ -1,10 +1,12 @@
 // Package membership tracks which peers this node is connected to, by
 // heartbeats, and chooses the leader (spec section 12). Each node sends every
 // peer whose address it knows a heartbeat every Interval; a peer heard from
-// within DownAfter, in either direction, is connected. A peer whose wall clock
-// differs from this node's by more than SkewLimit, or that says it is
-// resyncing, is skewed, and counts for nothing in leader choice. The leader is the lowest-ranked eligible node
-// among this node and its connected, non-skewed peers.
+// within DownAfter, in either direction, is connected. A peer whose wall
+// clock differs from this node's by more than SkewLimit, or that says it is
+// resyncing, is skewed, and counts for nothing in leader choice. A peer's
+// rank comes from the priority that this node's own member view records for
+// it, never from the peer itself. The leader is the lowest-ranked eligible
+// node among this node and its connected, non-skewed peers.
 package membership
 
 import (
@@ -38,13 +40,15 @@ type PeerAddr struct {
 	Addr string
 }
 
-// Status is what a node says about itself in its heartbeats.
-type Status struct {
-	// Rank is the node's rank when Ranked, and the zero Rank otherwise, as
-	// rank.New gives them.
-	Rank   rank.Rank
-	Ranked bool
-	// Eligible says the node may lead now. Only a ranked node can be.
+// Report is what a node says about itself in its heartbeats. It never holds
+// the node's priority: each node reads its peers' priorities from its own
+// member view (spec section 12, "Rank").
+type Report struct {
+	// Tier is the node's capability tier, 1 to 4, as rank.Tier computed it
+	// at daemon start. Every node reports one, workers included.
+	Tier int
+	// Eligible says the node may lead now. Only a ranked node can be, and a
+	// peer that says it is counts only if this node's member view ranks it.
 	Eligible bool
 	// Leader is the node the sender believes leads, or uuid.Nil for none.
 	Leader uuid.UUID
@@ -57,11 +61,35 @@ type Status struct {
 	Resyncing bool
 }
 
-// Heartbeat is one heartbeat: a node's Status, from that node, with the
+// Status is this node's own status: its Report, which its heartbeats carry,
+// and its Priority, which they never do.
+type Status struct {
+	// Priority is this node's recorded priority, from its own member view:
+	// the source the Table reads its peers' priorities from.
+	Priority pb.Priority
+	Report
+}
+
+// rank returns the rank of node id with status s, built by rank.New as the
+// Table builds its peers' ranks: ranked is false for a worker (NEVER). The
+// error names the field of s that breaks a rule: a priority or tier that
+// rank.New refuses, or Eligible without a rank.
+func (s Status) rank(id uuid.UUID) (r rank.Rank, ranked bool, err error) {
+	r, ranked, err = rank.New(s.Priority, s.Tier, id)
+	if err != nil {
+		return rank.Rank{}, false, fmt.Errorf("status: %w", err)
+	}
+	if s.Eligible && !ranked {
+		return rank.Rank{}, false, fmt.Errorf("status field eligible: node %s is eligible, but its priority %v has no rank, and only a ranked node can be", id, s.Priority)
+	}
+	return r, ranked, nil
+}
+
+// Heartbeat is one heartbeat: a node's Report, from that node, with the
 // sender's wall-clock time and the addresses it knows.
 type Heartbeat struct {
 	From uuid.UUID
-	Status
+	Report
 	// Wall is the sender's wall-clock time when it sent the heartbeat.
 	Wall time.Time
 	// Peers are the sender's known addresses, its Table's KnownAddrs.
@@ -74,35 +102,22 @@ func (hb Heartbeat) check() error {
 	if hb.From == uuid.Nil {
 		return errors.New("heartbeat field from: the nil UUID names no node")
 	}
-	return hb.Status.check(hb.From)
-}
-
-// check returns an error naming the first field of s that breaks a rule
-// for the status of node id.
-func (s Status) check(id uuid.UUID) error {
-	switch {
-	case s.Ranked && s.Rank.ID != id:
-		return fmt.Errorf("heartbeat field rank: it is the rank of node %s, not of node %s", s.Rank.ID, id)
-	case !s.Ranked && s.Rank != (rank.Rank{}):
-		return fmt.Errorf("heartbeat field rank: node %s has no rank but carries %+v", id, s.Rank)
-	case s.Eligible && !s.Ranked:
-		return fmt.Errorf("heartbeat field eligible: node %s says it is eligible, but only a ranked node can be", id)
+	if err := rank.CheckTier(hb.Tier, hb.From); err != nil {
+		return fieldError("tier", err)
 	}
 	return nil
 }
 
-// encodeHeartbeat returns the wire form of hb, which must pass check. A
-// worker sends no rank, and no leader is the empty string.
+// encodeHeartbeat returns the wire form of hb, which must pass check. No
+// leader is the empty string.
 func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 	m := &pb.Heartbeat{
 		From:      hb.From.String(),
+		Tier:      uint32(hb.Tier),
 		Eligible:  hb.Eligible,
 		Wall:      timestamppb.New(hb.Wall),
 		Usage:     encodeUsage(hb.Usage),
 		Resyncing: hb.Resyncing,
-	}
-	if hb.Ranked {
-		m.Rank = &pb.Rank{Priority: hb.Rank.UserPriority(), Tier: uint32(hb.Rank.Tier)}
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -127,8 +142,8 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 }
 
 // decodeHeartbeat returns the heartbeat that m carries, or an error that names
-// the first field that is missing or malformed. The rank is rebuilt with
-// rank.New, so Rank and Ranked cannot disagree, and the result passes check.
+// a field that is missing or malformed. The result passes check, which
+// refuses a tier outside 1 to 4.
 func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	if m == nil {
 		return Heartbeat{}, errors.New("heartbeat: missing")
@@ -137,16 +152,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	if err != nil {
 		return Heartbeat{}, fieldError("from", err)
 	}
-	hb := Heartbeat{From: from, Status: Status{Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
-	if r := m.GetRank(); r != nil {
-		hb.Rank, hb.Ranked, err = rank.New(r.GetPriority(), int(r.GetTier()), from)
-		if err != nil {
-			return Heartbeat{}, fieldError("rank", err)
-		}
-		if !hb.Ranked {
-			return Heartbeat{}, fieldError("rank", fmt.Errorf("priority %v has no rank: a worker sends no rank", r.GetPriority()))
-		}
-	}
+	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = parseNodeID(l); err != nil {
 			return Heartbeat{}, fieldError("leader", err)

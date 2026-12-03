@@ -28,8 +28,7 @@ const (
 )
 
 // priorityValues maps each ranked user priority to its rank value, best
-// first. PriorityValue and UserPriority both read it, so the mapping lives in
-// one place.
+// first, for PriorityValue.
 var priorityValues = []struct {
 	priority pb.Priority
 	value    int
@@ -79,13 +78,22 @@ func New(p pb.Priority, tier int, id uuid.UUID) (r Rank, ranked bool, err error)
 	if err != nil {
 		return Rank{}, false, fmt.Errorf("%w for node %s", err, id)
 	}
-	if tier < tierStrong || tier > tierBattery {
-		return Rank{}, false, fmt.Errorf("rank: invalid capability tier %d for node %s, want %d to %d", tier, id, tierStrong, tierBattery)
+	if err := CheckTier(tier, id); err != nil {
+		return Rank{}, false, err
 	}
 	if !ranked {
 		return Rank{}, false, nil
 	}
 	return Rank{Priority: priority, Tier: tier, ID: id}, true, nil
+}
+
+// CheckTier returns an error, naming node id, unless tier is a capability
+// tier, 1 to 4, as Tier gives them.
+func CheckTier(tier int, id uuid.UUID) error {
+	if tier < tierStrong || tier > tierBattery {
+		return fmt.Errorf("rank: invalid capability tier %d for node %s, want %d to %d", tier, id, tierStrong, tierBattery)
+	}
+	return nil
 }
 
 // Less reports whether a outranks b: priority first, then tier, then the
@@ -113,19 +121,6 @@ func PriorityValue(p pb.Priority) (value int, ranked bool, err error) {
 		}
 	}
 	return 0, false, fmt.Errorf("rank: invalid priority %v", p)
-}
-
-// UserPriority returns the user priority whose rank value r carries: PREFER,
-// NORMAL, or AVOID, the inverse of PriorityValue. A Rank that New did not
-// make, such as the zero Rank of a worker, carries none, and UserPriority
-// panics.
-func (r Rank) UserPriority() pb.Priority {
-	for _, pv := range priorityValues {
-		if pv.value == r.Priority {
-			return pv.priority
-		}
-	}
-	panic(fmt.Sprintf("rank: the rank of node %s carries priority value %d, which no user priority has", r.ID, r.Priority))
 }
 
 // DefaultPriority is the priority a new node starts with: NEVER on battery,

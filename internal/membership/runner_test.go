@@ -26,26 +26,26 @@ const (
 
 func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
 	clk := clock.NewFake(start)
-	me := eligible(t, self, normal, 2)
+	me := status(prefer, 2, true)
 	n := newNode(newNetwork(), clk, self, "", me)
-	caller := ranked(t, a, avoid, 4, false)
+	caller := report(4, false)
 
-	got, err := n.runner.answer(a, Heartbeat{From: a, Status: caller, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}})
+	got, err := n.runner.answer(a, Heartbeat{From: a, Report: caller, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Heartbeat{From: self, Status: me, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}}
+	want := Heartbeat{From: self, Report: me.Report, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("answer replied\n%+v\nwant\n%+v", got, want)
 	}
-	if p, ok := n.table.Peer(a); !ok || p.Status.Rank != caller.Rank || !p.LastSeen.Equal(clk.Now()) {
+	if p, ok := n.table.Peer(a); !ok || !reflect.DeepEqual(p.Report, caller) || !p.LastSeen.Equal(clk.Now()) {
 		t.Fatalf("the caller's heartbeat was not observed: (%+v, %v)", p, ok)
 	}
 }
 
 func TestAnswerRefusesForgedSender(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
-	_, err := n.runner.answer(a, heartbeat(b, worker, start))
+	_, err := n.runner.answer(a, heartbeat(b, idle, start))
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("err = %v, want PermissionDenied", err)
 	}
@@ -62,7 +62,7 @@ func TestAnswerRefusesForgedSender(t *testing.T) {
 func TestAnswerRefusesOwnHeartbeat(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
 	for _, caller := range []uuid.UUID{self, a} {
-		_, err := n.runner.answer(caller, heartbeat(self, worker, start))
+		_, err := n.runner.answer(caller, heartbeat(self, idle, start))
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("caller %s: err = %v, want InvalidArgument", caller, err)
 		}
@@ -71,7 +71,7 @@ func TestAnswerRefusesOwnHeartbeat(t *testing.T) {
 
 func TestServeHeartbeatNeedsCaller(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
-	req := &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(heartbeat(a, worker, start))}
+	req := &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(heartbeat(a, idle, start))}
 	_, err := n.runner.ServeHeartbeat(t.Context(), req)
 	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "RequireNode") {
 		t.Fatalf("err = %v, want Internal, naming RequireNode", err)
@@ -92,13 +92,26 @@ func TestNewRunnerNeedsTheTablesClock(t *testing.T) {
 }
 
 func TestSelfStatusMustBeValid(t *testing.T) {
-	n := newNode(newNetwork(), clock.NewFake(start), self, "", Status{Eligible: true})
-	defer func() {
-		if recover() == nil {
-			t.Fatal("answering with an eligible status that has no rank did not panic")
-		}
-	}()
-	n.runner.answer(a, heartbeat(a, worker, start))
+	tests := []struct {
+		name string
+		s    Status
+	}{
+		{"an eligible worker", status(never, 2, true)},
+		{"no priority", status(pb.Priority_PRIORITY_UNSPECIFIED, 2, false)},
+		{"tier 0", status(normal, 0, false)},
+		{"tier 5", status(normal, 5, false)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := newNode(newNetwork(), clock.NewFake(start), self, "", tt.s)
+			defer func() {
+				if recover() == nil {
+					t.Fatal("answering with the status did not panic")
+				}
+			}()
+			n.runner.answer(a, heartbeat(a, idle, start))
+		})
+	}
 }
 
 func TestRunnerLearnsPeersFromPeerList(t *testing.T) {
@@ -132,7 +145,7 @@ func TestRunnerSweepFiresOnChangeWhenPeerGoesQuiet(t *testing.T) {
 		if !answering.Load() {
 			return nil, connect.NewError(connect.CodeUnavailable, "b is gone")
 		}
-		return reply(clk, b, worker), nil
+		return reply(clk, b, idle), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
@@ -195,7 +208,7 @@ func TestRunnerKeepsAnAddressThatAnswers(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()
 	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		return reply(clk, b, worker), nil
+		return reply(clk, b, idle), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
@@ -220,7 +233,7 @@ func TestRunnerHealsTheAddressOfAPeerThatOnlyCallsIn(t *testing.T) {
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 	n.log.waitForRecord(t, func(r logged) bool { return r.kind() == "call-failed-unavailable" }, "the call to b's old address to fail")
-	if _, err := n.runner.answer(b, heartbeat(b, worker, clk.Now())); err != nil {
+	if _, err := n.runner.answer(b, heartbeat(b, idle, clk.Now())); err != nil {
 		t.Fatal(err)
 	}
 
@@ -276,7 +289,7 @@ func TestRunnerLogsTransitionsOnly(t *testing.T) {
 		if results[i] != nil {
 			return nil, results[i]
 		}
-		return reply(clk, b, worker), nil
+		return reply(clk, b, idle), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
@@ -322,7 +335,7 @@ func TestRunnerGivesUpOnAStalledCall(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
-		return reply(clk, b, worker), nil
+		return reply(clk, b, idle), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
@@ -369,7 +382,7 @@ func TestRunnerRefusesMalformedReply(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
-		resp := reply(clk, b, worker)
+		resp := reply(clk, b, idle)
 		resp.Heartbeat.Wall = nil
 		return resp, nil
 	})
@@ -399,7 +412,7 @@ func TestRunnerRefusesReplyFromAnotherNode(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()
 	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		return reply(clk, c, worker), nil
+		return reply(clk, c, idle), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})

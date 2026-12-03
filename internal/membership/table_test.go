@@ -1,6 +1,7 @@
 package membership
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,12 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
-)
-
-const (
-	prefer = pb.Priority_PRIORITY_PREFER
-	normal = pb.Priority_PRIORITY_NORMAL
-	avoid  = pb.Priority_PRIORITY_AVOID
+	"github.com/szatmary/homestead/internal/rank"
 )
 
 // isConnected reports whether id is among t's connected peers.
@@ -34,15 +30,9 @@ func addrOf(tb *Table, id uuid.UUID) string {
 	return ""
 }
 
-// leader returns t's choice of leader for self with status s.
-func leader(t *testing.T, tb *Table, s Status) (uuid.UUID, bool) {
+func wantLeader(t *testing.T, tb *Table, self Status, want uuid.UUID) {
 	t.Helper()
-	return tb.Leader(Self{Rank: s.Rank, Ranked: s.Ranked, Eligible: s.Eligible})
-}
-
-func wantLeader(t *testing.T, tb *Table, s Status, want uuid.UUID) {
-	t.Helper()
-	got, ok := leader(t, tb, s)
+	got, ok := tb.Leader(self)
 	if !ok || got != want {
 		t.Fatalf("Leader = (%v, %v), want (%v, true)", got, ok, want)
 	}
@@ -51,7 +41,7 @@ func wantLeader(t *testing.T, tb *Table, s Status, want uuid.UUID) {
 func TestPeerDownAfterTenSeconds(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	clk.Advance(DownAfter)
 	if !isConnected(tb, a) {
 		t.Fatal("peer not connected exactly DownAfter after its heartbeat")
@@ -68,39 +58,138 @@ func TestPeerDownAfterTenSeconds(t *testing.T) {
 
 func TestLeaderIsLowestRankedEligible(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	me := eligible(t, self, normal, 2)
-	tb.Observe(heartbeat(a, eligible(t, a, avoid, 1), clk.Now()))
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: normal, c: prefer, d: prefer}).member)
+	me := status(normal, 2, true)
+	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, self)
-	tb.Observe(heartbeat(b, eligible(t, b, normal, 1), clk.Now()))
+	tb.Observe(heartbeat(b, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, b)
-	tb.Observe(heartbeat(d, eligible(t, d, prefer, 4), clk.Now()))
+	tb.Observe(heartbeat(d, report(4, true), clk.Now()))
 	wantLeader(t, tb, me, d)
-	tb.Observe(heartbeat(c, eligible(t, c, prefer, 4), clk.Now()))
+	tb.Observe(heartbeat(c, report(4, true), clk.Now()))
 	wantLeader(t, tb, me, c) // the lower UUID breaks the tie with d
-	wantLeader(t, tb, eligible(t, self, prefer, 1), self)
+	wantLeader(t, tb, status(prefer, 1, true), self)
 }
 
 func TestLeaderSkipsIneligibleAndUnranked(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, ranked(t, a, prefer, 1, false), clk.Now()))
-	tb.Observe(heartbeat(b, worker, clk.Now()))
-	wantLeader(t, tb, eligible(t, self, avoid, 4), self)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never, d: avoid}).member)
+	tb.Observe(heartbeat(a, report(1, false), clk.Now()))
+	tb.Observe(heartbeat(b, report(1, false), clk.Now()))
+	wantLeader(t, tb, status(avoid, 4, true), self)
 
-	tb.Observe(heartbeat(d, eligible(t, d, avoid, 4), clk.Now()))
-	wantLeader(t, tb, ranked(t, self, prefer, 1, false), d)
+	tb.Observe(heartbeat(d, report(4, true), clk.Now()))
+	wantLeader(t, tb, status(prefer, 1, false), d)
 	wantLeader(t, tb, worker, d)
+}
+
+func TestWorkerClaimingPriorityIsNeitherLeaderNorStorePeer(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: never}).member)
+	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
+
+	if id, ok := tb.Leader(worker); ok {
+		t.Fatalf("Leader = (%v, true), want no leader: a is a worker, whatever it says", id)
+	}
+	wantLeader(t, tb, status(avoid, 4, true), self)
+	if got := tb.StorePeers(); len(got) != 0 {
+		t.Fatalf("StorePeers = %v, want none: a is a worker", got)
+	}
+	if p, ok := tb.Peer(a); !ok || p.Ranked || p.Rank != (rank.Rank{}) {
+		t.Fatalf("Peer(a) = (Rank %+v, Ranked %v, %v), want a with no rank", p.Rank, p.Ranked, ok)
+	}
+}
+
+func TestRecordedPriorityDecidesRank(t *testing.T) {
+	// a's lower UUID would win a tie, so only b's recorded priority can put
+	// it first.
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: prefer}).member)
+	tb.Observe(heartbeat(a, report(2, true), clk.Now()))
+	tb.Observe(heartbeat(b, report(2, true), clk.Now()))
+
+	wantLeader(t, tb, worker, b)
+	for id, p := range map[uuid.UUID]pb.Priority{a: avoid, b: prefer} {
+		got, _ := tb.Peer(id)
+		if want := rankOf(t, id, p, 2); !got.Ranked || got.Rank != want {
+			t.Errorf("Peer(%v) = (Rank %+v, Ranked %v), want rank %+v", id, got.Rank, got.Ranked, want)
+		}
+	}
+}
+
+func TestPriorityChangeReRanks(t *testing.T) {
+	clk := clock.NewFake(start)
+	v := members(map[uuid.UUID]pb.Priority{a: avoid, b: prefer})
+	tb := NewTable(self, clk, v.member)
+	tb.Observe(heartbeat(a, report(2, true), clk.Now()))
+	tb.Observe(heartbeat(b, report(2, true), clk.Now()))
+	wantLeader(t, tb, worker, b)
+
+	v.set(b, never)
+	wantLeader(t, tb, worker, a)
+	if got, want := tb.StorePeers(), []uuid.UUID{a}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v once b is a worker", got, want)
+	}
+	if p, _ := tb.Peer(b); p.Ranked {
+		t.Fatal("Peer(b) is ranked after b became a worker")
+	}
+
+	v.set(b, normal)
+	wantLeader(t, tb, worker, b)
+	v.set(a, prefer)
+	wantLeader(t, tb, worker, a)
+	if got, want := tb.StorePeers(), []uuid.UUID{a, b}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v once b is ranked again", got, want)
+	}
+}
+
+func TestNonMemberStillIgnored(t *testing.T) {
+	clk := clock.NewFake(start)
+	v := members(map[uuid.UUID]pb.Priority{a: normal, b: normal})
+	tb := NewTable(self, clk, v.member)
+
+	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	mustHint(t, tb, PeerAddr{ID: d, Addr: "10.0.0.4:7443"})
+	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{{ID: c, Addr: "10.0.0.3:7443"}}})
+	if got, want := tb.KnownAddrs(), []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}; !slices.Equal(got, want) {
+		t.Fatalf("KnownAddrs = %v, want %v: hints for non-members c and d are ignored", got, want)
+	}
+
+	// The transport proved d, so its heartbeat is observed; but no member
+	// list ranks d, whatever it says.
+	tb.Observe(heartbeat(d, report(1, true), clk.Now()))
+	if !isConnected(tb, d) {
+		t.Fatal("the heartbeat of non-member d was not observed")
+	}
+	if p, _ := tb.Peer(d); p.Ranked {
+		t.Fatal("non-member d is ranked")
+	}
+	if id, ok := tb.Leader(worker); ok {
+		t.Fatalf("Leader = (%v, true), want no leader: d is not a member", id)
+	}
+	if got, want := tb.StorePeers(), []uuid.UUID{a}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v: d is not a member", got, want)
+	}
+
+	v.remove(b)
+	tb.Forget(b)
+	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+	if got := addrOf(tb, b); got != "" {
+		t.Fatalf("forgotten peer b returned through a's peer list, at %q", got)
+	}
+	if _, ok := tb.Peer(b); ok {
+		t.Fatal("forgotten peer b is in the table again")
+	}
 }
 
 func TestLeaderSkipsSkewedPeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	me := eligible(t, self, avoid, 4)
-	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now().Add(SkewLimit+time.Second)))
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: prefer}).member)
+	me := status(avoid, 4, true)
+	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(SkewLimit+time.Second)))
 	wantLeader(t, tb, me, self)
 
-	tb.Observe(heartbeat(b, eligible(t, b, prefer, 1), clk.Now()))
+	tb.Observe(heartbeat(b, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, b)
 	tb.MarkSkewed(b)
 	wantLeader(t, tb, me, self)
@@ -108,9 +197,9 @@ func TestLeaderSkipsSkewedPeer(t *testing.T) {
 
 func TestLeaderSkipsDownPeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	me := eligible(t, self, avoid, 4)
-	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now()))
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer}).member)
+	me := status(avoid, 4, true)
+	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, a)
 	clk.Advance(DownAfter + time.Millisecond)
 	wantLeader(t, tb, me, self)
@@ -118,30 +207,59 @@ func TestLeaderSkipsDownPeer(t *testing.T) {
 
 func TestNoLeaderWhenNobodyEligible(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, ranked(t, a, prefer, 1, false), clk.Now()))
-	tb.Observe(heartbeat(b, worker, clk.Now()))
-	if id, ok := leader(t, tb, ranked(t, self, normal, 2, false)); ok {
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never}).member)
+	tb.Observe(heartbeat(a, report(1, false), clk.Now()))
+	tb.Observe(heartbeat(b, report(1, false), clk.Now()))
+	if id, ok := tb.Leader(status(normal, 2, false)); ok {
 		t.Fatalf("Leader = (%v, true), want no leader", id)
 	}
-	if id, ok := leader(t, tb, worker); ok {
+	if id, ok := tb.Leader(worker); ok {
 		t.Fatalf("Leader for a worker = (%v, true), want no leader", id)
 	}
 }
 
 func TestSelfLeadsWhenAlone(t *testing.T) {
 	tb := NewTable(self, clock.NewFake(start), everyone)
-	wantLeader(t, tb, eligible(t, self, avoid, 4), self)
+	wantLeader(t, tb, status(avoid, 4, true), self)
 }
 
-func TestLeaderRefusesSelfRankOfAnotherNode(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+func TestLeaderRefusesInvalidSelf(t *testing.T) {
+	tests := []struct {
+		name string
+		s    Status
+	}{
+		{"no priority", status(pb.Priority_PRIORITY_UNSPECIFIED, 2, false)},
+		{"tier 0", status(normal, 0, false)},
+		{"tier 5", status(normal, 5, false)},
+		{"an eligible worker", status(never, 2, true)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tb := NewTable(self, clock.NewFake(start), everyone)
+			defer func() {
+				if recover() == nil {
+					t.Fatal("Leader accepted the status")
+				}
+			}()
+			tb.Leader(tt.s)
+		})
+	}
+}
+
+func TestInvalidRecordedPriorityIsAHardError(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: pb.Priority_PRIORITY_UNSPECIFIED}).member)
+	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	defer func() {
-		if recover() == nil {
-			t.Fatal("Leader accepted a Self whose rank names another node")
+		r := recover()
+		if r == nil {
+			t.Fatal("StorePeers ranked a peer whose recorded priority is UNSPECIFIED")
+		}
+		if msg := fmt.Sprint(r); !strings.Contains(msg, a.String()) || !strings.Contains(msg, "PRIORITY_UNSPECIFIED") {
+			t.Fatalf("panic %q does not name node a and its priority", msg)
 		}
 	}()
-	leader(t, tb, eligible(t, a, prefer, 1))
+	tb.StorePeers()
 }
 
 func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
@@ -159,7 +277,7 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			clk := clock.NewFake(start)
 			tb := NewTable(self, clk, everyone)
-			tb.Observe(heartbeat(a, worker, clk.Now().Add(tt.offset)))
+			tb.Observe(heartbeat(a, idle, clk.Now().Add(tt.offset)))
 			p, ok := tb.Peer(a)
 			if !ok || p.Skewed != tt.want {
 				t.Fatalf("Peer = (Skewed %v, %v), want Skewed %v", p.Skewed, ok, tt.want)
@@ -171,14 +289,14 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 func TestResyncingPeerIsSkewed(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	resyncing := eligible(t, a, prefer, 1)
+	resyncing := report(1, true)
 	resyncing.Resyncing = true
 	tb.Observe(heartbeat(a, resyncing, clk.Now()))
-	tb.Observe(heartbeat(b, eligible(t, b, avoid, 4), clk.Now()))
+	tb.Observe(heartbeat(b, report(4, true), clk.Now()))
 	if p, _ := tb.Peer(a); !p.Skewed {
 		t.Fatal("a peer that says it is resyncing is not skewed")
 	}
-	if id, ok := tb.Leader(Self{}); !ok || id != b {
+	if id, ok := tb.Leader(worker); !ok || id != b {
 		t.Fatalf("Leader = (%v, %v), want b: a is resyncing", id, ok)
 	}
 	if got, want := tb.StorePeers(), []uuid.UUID{b}; !slices.Equal(got, want) {
@@ -186,21 +304,21 @@ func TestResyncingPeerIsSkewed(t *testing.T) {
 	}
 
 	changed := tb.OnChange()
-	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now()))
+	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	if !closed(changed) {
 		t.Error("the end of a's resync did not fire OnChange")
 	}
 	if p, _ := tb.Peer(a); p.Skewed {
 		t.Fatal("a is still skewed after its heartbeat stopped saying it is resyncing")
 	}
-	if id, ok := tb.Leader(Self{}); !ok || id != a {
+	if id, ok := tb.Leader(worker); !ok || id != a {
 		t.Fatalf("Leader = (%v, %v), want a once it has resynced", id, ok)
 	}
 	if got, want := tb.StorePeers(), []uuid.UUID{a, b}; !slices.Equal(got, want) {
 		t.Fatalf("StorePeers = %v, want %v once a has resynced", got, want)
 	}
 
-	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(SkewLimit+time.Second)))
 	if p, _ := tb.Peer(a); !p.Skewed {
 		t.Fatal("once a no longer says it is resyncing, its wall time does not decide skew")
 	}
@@ -208,12 +326,12 @@ func TestResyncingPeerIsSkewed(t *testing.T) {
 
 func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(d, ranked(t, d, normal, 2, false), clk.Now()))
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: normal, b: never, c: normal, d: normal}).member)
+	tb.Observe(heartbeat(d, report(2, false), clk.Now()))
 	clk.Advance(DownAfter + time.Millisecond)
-	tb.Observe(heartbeat(a, ranked(t, a, normal, 2, false), clk.Now()))
-	tb.Observe(heartbeat(b, worker, clk.Now()))
-	tb.Observe(heartbeat(c, ranked(t, c, normal, 2, false), clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(a, report(2, false), clk.Now()))
+	tb.Observe(heartbeat(b, report(2, false), clk.Now()))
+	tb.Observe(heartbeat(c, report(2, false), clk.Now().Add(SkewLimit+time.Second)))
 	if got, want := tb.StorePeers(), []uuid.UUID{a}; !slices.Equal(got, want) {
 		t.Fatalf("StorePeers = %v, want %v: b is a worker, c is skewed, and d is down", got, want)
 	}
@@ -222,13 +340,13 @@ func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
 func TestMarkSkewedHoldsUntilNextHeartbeat(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	tb.MarkSkewed(a)
 	if p, _ := tb.Peer(a); !p.Skewed {
 		t.Fatal("not skewed after MarkSkewed")
 	}
 	clk.Advance(Interval)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	if p, _ := tb.Peer(a); p.Skewed {
 		t.Fatal("still skewed after a heartbeat whose wall time is within the limit")
 	}
@@ -250,27 +368,6 @@ func TestMarkSkewedOnUnseenPeerChangesNothing(t *testing.T) {
 	}
 }
 
-func TestHintIgnoresNonMembers(t *testing.T) {
-	clk := clock.NewFake(start)
-	m := members(a, b)
-	tb := NewTable(self, clk, m.isMember)
-	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
-	mustHint(t, tb, PeerAddr{ID: d, Addr: "10.0.0.4:7443"})
-	if got := addrOf(tb, d); got != "" {
-		t.Fatalf("a hint for non-member d was kept: %q", got)
-	}
-
-	m.remove(b)
-	tb.Forget(b)
-	tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
-	if got := addrOf(tb, b); got != "" {
-		t.Fatalf("forgotten peer b returned through a's peer list, at %q", got)
-	}
-	if _, ok := tb.Peer(b); ok {
-		t.Fatal("forgotten peer b is in the table again")
-	}
-}
-
 func TestHintRules(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
@@ -288,7 +385,7 @@ func TestHintRules(t *testing.T) {
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a new address for a peer that is not connected did not replace the old one: %q", got)
 	}
-	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.11:7443")
+	tb.observeReply(heartbeat(a, idle, clk.Now()), "10.0.0.11:7443")
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a hint replaced an address that answers: %q", got)
@@ -300,7 +397,7 @@ func TestHintRules(t *testing.T) {
 	}
 
 	// b is known only from its inbound heartbeats: connected, no address.
-	tb.Observe(heartbeat(b, worker, clk.Now()))
+	tb.Observe(heartbeat(b, idle, clk.Now()))
 	if got := addrOf(tb, b); got != "" {
 		t.Fatalf("a peer known only from inbound heartbeats has address %q", got)
 	}
@@ -316,7 +413,7 @@ func TestStaleAddressHealsWhileThePeerCallsIn(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a peer connected only by its own calls kept the address that never answered: %q", got)
@@ -327,15 +424,15 @@ func TestFreshRepliesKeepTheAddress(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
-	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.1:7443")
+	tb.observeReply(heartbeat(a, idle, clk.Now()), "10.0.0.1:7443")
 	clk.Advance(DownAfter)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.1:7443" {
 		t.Fatalf("a hint replaced an address that answered DownAfter ago: %q", got)
 	}
 	clk.Advance(time.Millisecond)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a hint did not replace an address whose last reply is stale: %q", got)
@@ -349,7 +446,7 @@ func TestReplyFromReplacedAddressDoesNotCount(t *testing.T) {
 	tb := NewTable(self, clk, everyone)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
-	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.1:7443")
+	tb.observeReply(heartbeat(a, idle, clk.Now()), "10.0.0.1:7443")
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.21:7443" {
 		t.Fatalf("a reply from the old address kept a new address that never answered: %q", got)
@@ -360,8 +457,8 @@ func TestPeerListIsAddressHints(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
-	tb.observeReply(heartbeat(b, worker, clk.Now()), "10.0.0.2:7443")
-	tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{
+	tb.observeReply(heartbeat(b, idle, clk.Now()), "10.0.0.2:7443")
+	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{
 		{ID: self, Addr: "10.0.0.5:7443"},
 		{ID: b, Addr: "10.0.0.22:7443"},
 		{ID: c, Addr: "10.0.0.3:7443"},
@@ -397,7 +494,7 @@ func TestForgetRemovesPeerAndAddress(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	changed := tb.OnChange()
 	tb.Forget(a)
 	if !closed(changed) {
@@ -424,7 +521,7 @@ func TestHintRacingForgetIsIgnored(t *testing.T) {
 			mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 		}},
 		{"a peer list", func(_ *testing.T, tb *Table, clk *clock.Fake) {
-			tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+			tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
 		}},
 	}
 	for _, way := range ways {
@@ -432,12 +529,12 @@ func TestHintRacingForgetIsIgnored(t *testing.T) {
 			clk := clock.NewFake(start)
 			var tb *Table
 			raced := false
-			tb = NewTable(self, clk, func(id uuid.UUID) bool {
+			tb = NewTable(self, clk, func(id uuid.UUID) (pb.Priority, bool) {
 				if id == b && !raced {
 					raced = true
 					tb.Forget(b)
 				}
-				return true
+				return normal, true
 			})
 			way.hint(t, tb, clk)
 			if !raced {
@@ -465,7 +562,7 @@ func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
 			clk := clock.NewFake(start)
 			tb := NewTable(self, clk, everyone)
 			mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
-			hb := Heartbeat{From: b, Status: eligible(t, b, prefer, 1), Wall: clk.Now(), Peers: []PeerAddr{{ID: c, Addr: "10.0.0.3:7443"}}}
+			hb := Heartbeat{From: b, Report: report(1, true), Wall: clk.Now(), Peers: []PeerAddr{{ID: c, Addr: "10.0.0.3:7443"}}}
 			tb.Forget(b)
 			changed := tb.OnChange()
 
@@ -473,7 +570,7 @@ func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
 			if _, ok := tb.Peer(b); ok {
 				t.Fatal("removed b is in the table again")
 			}
-			if id, ok := tb.Leader(Self{}); ok {
+			if id, ok := tb.Leader(worker); ok {
 				t.Fatalf("Leader chose %s after b was removed", id)
 			}
 			if got := tb.KnownAddrs(); len(got) != 0 {
@@ -489,7 +586,7 @@ func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
 func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	base := ranked(t, a, normal, 2, false)
+	base := report(2, false)
 
 	changed := tb.OnChange()
 	if tb.OnChange() != changed {
@@ -509,22 +606,22 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 		t.Fatal("a heartbeat that changed only Wall, Usage and LastSeen fired OnChange")
 	}
 
+	leading := func(r Report) Report { r.Leader = a; return r }
 	steps := []struct {
 		name string
-		s    Status
+		r    Report
 		wall time.Duration // offset of the heartbeat's wall time from now
 	}{
-		{"eligible", ranked(t, a, normal, 2, true), 0},
-		{"leader", func() Status { s := ranked(t, a, normal, 2, true); s.Leader = a; return s }(), 0},
-		{"rank", func() Status { s := ranked(t, a, prefer, 2, true); s.Leader = a; return s }(), 0},
-		{"ranked", worker, 0},
-		{"skewed", worker, SkewLimit + time.Second},
-		{"no longer skewed", worker, 0},
+		{"eligible", report(2, true), 0},
+		{"leader", leading(report(2, true)), 0},
+		{"tier", leading(report(1, true)), 0},
+		{"skewed", leading(report(1, true)), SkewLimit + time.Second},
+		{"no longer skewed", leading(report(1, true)), 0},
 	}
 	for _, step := range steps {
 		changed = tb.OnChange()
 		clk.Advance(Interval)
-		tb.Observe(heartbeat(a, step.s, clk.Now().Add(step.wall)))
+		tb.Observe(heartbeat(a, step.r, clk.Now().Add(step.wall)))
 		if !closed(changed) {
 			t.Fatalf("a change of %s did not fire OnChange", step.name)
 		}
@@ -551,7 +648,7 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 func TestSweepFiresOnChangeWhenPeerGoesDown(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 
 	clk.Advance(DownAfter)
 	changed := tb.OnChange()
@@ -569,7 +666,7 @@ func TestSweepFiresOnChangeWhenPeerGoesDown(t *testing.T) {
 	if closed(changed) {
 		t.Fatal("a second sweep fired OnChange for the same peer")
 	}
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	if !closed(changed) {
 		t.Fatal("a peer that came back did not fire OnChange")
 	}
@@ -578,10 +675,10 @@ func TestSweepFiresOnChangeWhenPeerGoesDown(t *testing.T) {
 func TestReturnWithoutSweepFiresOnChange(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	clk.Advance(DownAfter + time.Millisecond)
 	changed := tb.OnChange()
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
 	if !closed(changed) {
 		t.Fatal("a peer that went down and came back between sweeps did not fire OnChange")
 	}
@@ -590,7 +687,7 @@ func TestReturnWithoutSweepFiresOnChange(t *testing.T) {
 func TestPeersAreCopies(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
 	p, _ := tb.Peer(a)
 	p.Peers[0].Addr = "changed"
 	p.Usage.Disks[0].Mount = "changed"
@@ -607,10 +704,10 @@ func TestObserveRefusesInvalidHeartbeats(t *testing.T) {
 		name string
 		hb   Heartbeat
 	}{
-		{"from this node", heartbeat(self, worker, start)},
-		{"from no node", heartbeat(uuid.Nil, worker, start)},
-		{"eligible without a rank", heartbeat(a, Status{Eligible: true}, start)},
-		{"rank of another node", heartbeat(a, eligible(t, b, prefer, 1), start)},
+		{"from this node", heartbeat(self, idle, start)},
+		{"from no node", heartbeat(uuid.Nil, idle, start)},
+		{"tier 0", heartbeat(a, report(0, false), start)},
+		{"tier 5", heartbeat(a, report(5, false), start)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
