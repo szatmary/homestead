@@ -69,9 +69,24 @@ func Fingerprint(certPEM []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// ParseCACert parses the cluster CA certificate: input holding exactly one PEM
+// certificate and nothing else but whitespace.
+func ParseCACert(caCertPEM []byte) (*x509.Certificate, error) {
+	cert, err := parseCertPEM(caCertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
+	}
+	return cert, nil
+}
+
+// ClusterDNSName is the cluster's name on the local network. Every node
+// certificate carries it, so a client that reaches any node by this name can
+// verify that node against the cluster CA.
+const ClusterDNSName = "homestead" + mdnsSuffix
+
 // SignNode issues a server-and-client certificate for a node, with the node
 // UUID as the subject common name. Its DNS names are the hostname, the
-// hostname under .local, and homestead.local. One trailing ".local" (in any
+// hostname under .local, and ClusterDNSName. One trailing ".local" (in any
 // case) and a trailing dot are removed from hostname first, so "kitchen.local"
 // and "kitchen" give the same names. A hostname that is empty once they are
 // removed is an error.
@@ -81,9 +96,9 @@ func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 	if name == "" {
 		return nil, fmt.Errorf("ca: certificate for node %s: hostname %q is empty after removing any trailing dot and %q suffix", id, hostname, mdnsSuffix)
 	}
-	caCert, err := parseCertPEM(caCertPEM)
+	caCert, err := ParseCACert(caCertPEM)
 	if err != nil {
-		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
+		return nil, err
 	}
 	serial, err := newSerial()
 	if err != nil {
@@ -96,7 +111,7 @@ func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 		NotAfter:     now.Add(NodeCertLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		DNSNames:     []string{name, name + mdnsSuffix, "homestead" + mdnsSuffix},
+		DNSNames:     []string{name, name + mdnsSuffix, ClusterDNSName},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, caCert, pub, caKey)
 	if err != nil {

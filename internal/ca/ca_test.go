@@ -178,6 +178,20 @@ func TestSignNodeNamesAndLifetime(t *testing.T) {
 	}
 }
 
+func TestParseCACert(t *testing.T) {
+	caPEM, _ := newCA(t)
+	cert, err := ParseCACert(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cert.Raw, parsePEM(t, caPEM).Raw) {
+		t.Error("parsed certificate differs from the CA certificate")
+	}
+	if _, err := ParseCACert([]byte("junk")); err == nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") {
+		t.Errorf("ParseCACert(junk) = %v, want an error about the cluster CA certificate", err)
+	}
+}
+
 func TestPeerIDRejectsNonUUIDSubject(t *testing.T) {
 	caPEM, _ := newCA(t)
 	if _, err := PeerID(parsePEM(t, caPEM)); err == nil {
@@ -384,6 +398,10 @@ func certInputs(t *testing.T) map[string]certInput {
 	return map[string]certInput{
 		"Fingerprint": {"ca: fingerprint: ", caPEM, func(certPEM []byte) error {
 			_, err := Fingerprint(certPEM)
+			return err
+		}},
+		"ParseCACert": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			_, err := ParseCACert(certPEM)
 			return err
 		}},
 		"SignNode": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {

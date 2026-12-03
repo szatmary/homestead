@@ -39,9 +39,9 @@ var ErrRemoved = errors.New("ca: node is not an approved member")
 // passing the raw bytes of ConnectionState.PeerCertificates, and must disable
 // session tickets.
 func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, allowExpired bool) (func(rawCerts [][]byte, _ [][]*x509.Certificate) error, error) {
-	caCert, err := parseCertPEM(caCertPEM)
+	caCert, err := ParseCACert(caCertPEM)
 	if err != nil {
-		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
+		return nil, err
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
