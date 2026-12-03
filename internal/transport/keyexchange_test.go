@@ -2,6 +2,7 @@ package transport
 
 import (
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
@@ -213,6 +214,83 @@ func TestRefusalLogLimitsEachAddressToOncePerHour(t *testing.T) {
 	if got := len(refusals.logged); got != 1 {
 		t.Errorf("the record holds %d addresses after the hours of all but one passed, want 1: %v", got, refusals.logged)
 	}
+}
+
+// refusedAddr returns the i-th of a run of distinct IPv6 addresses, as a
+// flood of clients from one IPv6 network could send.
+func refusedAddr(i int) netip.Addr {
+	var a [16]byte
+	copy(a[:], []byte{0x20, 0x01, 0x0d, 0xb8})
+	binary.BigEndian.PutUint32(a[12:], uint32(i))
+	return netip.AddrFrom16(a)
+}
+
+// fullMessage begins the Warn a refusalLog gives when it is full.
+const fullMessage = "refused clients at the TLS handshake from more addresses than are logged one by one"
+
+// wantWarnings fails the test unless logged holds exactly perAddress Warns
+// that each name one client, and full Warns that the record is full, each
+// naming its limit of 1024 addresses within an hour.
+func wantWarnings(t *testing.T, logged *logRecorder, perAddress, full int) {
+	t.Helper()
+	var gotPerAddress, gotFull int
+	for _, r := range logged.all() {
+		switch {
+		case r.level != slog.LevelWarn:
+			t.Fatalf("the refusal log logged %v, want only Warns", r)
+		case strings.HasPrefix(r.message, fullMessage):
+			if r.attrs["limit"] != "1024" || r.attrs["interval"] != "1h0m0s" {
+				t.Fatalf("the full record's Warn %v does not name its limit of 1024 addresses within 1h0m0s", r)
+			}
+			gotFull++
+		case r.attrs["client"] != "":
+			gotPerAddress++
+		default:
+			t.Fatalf("the refusal log logged %v, which is neither kind of Warn", r)
+		}
+	}
+	if gotPerAddress != perAddress || gotFull != full {
+		t.Fatalf("the refusal log gave %d Warns naming a client and %d saying it is full, want %d and %d", gotPerAddress, gotFull, perAddress, full)
+	}
+}
+
+func TestRefusalLogKeepsAtMost1024Addresses(t *testing.T) {
+	logged, clk := &logRecorder{}, clock.NewFake(time.Now())
+	refusals := newRefusalLog(slog.New(logged), clk)
+	next := 0
+	refuse := func(n int) {
+		for range n {
+			refusals.refused(refusedAddr(next), errNoHybridMLKEM)
+			next++
+		}
+	}
+
+	refuse(1024)
+	wantWarnings(t, logged, 1024, 0)
+	// A full record refuses further addresses without a Warn for each: one
+	// Warn says that it is full.
+	refuse(2)
+	wantWarnings(t, logged, 1024, 1)
+	clk.Advance(time.Hour - time.Second)
+	refuse(1) // the first 1024 entries are not an hour old yet
+	wantWarnings(t, logged, 1024, 1)
+	if got := len(refusals.logged); got != 1024 {
+		t.Fatalf("the record holds %d addresses, want at most 1024", got)
+	}
+
+	// An hour after they arrived, the first 1024 entries expire and make room.
+	clk.Advance(time.Second)
+	refuse(1)
+	wantWarnings(t, logged, 1025, 1)
+	if got := len(refusals.logged); got != 1 {
+		t.Fatalf("the record holds %d addresses after the first 1024 expired and one more arrived, want 1", got)
+	}
+
+	// Full again, an hour after it last said so: it says so again, once.
+	refuse(1023)
+	wantWarnings(t, logged, 2048, 1)
+	refuse(2)
+	wantWarnings(t, logged, 2048, 2)
 }
 
 func TestClientsOfferOnlyHybridMLKEMOverTLS13(t *testing.T) {

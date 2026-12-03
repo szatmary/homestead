@@ -50,59 +50,119 @@ func checkKeyExchange(hello *tls.ClientHelloInfo) error {
 }
 
 // clientIP returns the IP address, without the port, of the client at the
-// other end of conn. A daemon's port is a TCP port, so a connection from any
+// other end of conn, which ServerTLS refused. A daemon listens only on TCP.
+// The package's tests also serve ServerTLS over net.Pipe, whose addresses are
+// not TCP, but no client there sends a hello that ServerTLS refuses, and
+// clientIP is called only for one it refuses. So a refused connection from any
 // other kind of address is a programming error, and clientIP panics.
 func clientIP(conn net.Conn) netip.Addr {
 	tcp, ok := conn.RemoteAddr().(*net.TCPAddr)
 	if !ok {
-		panic(fmt.Sprintf("transport: a client connected from %v, a %T, not a TCP address: ServerTLS serves a daemon's TCP port", conn.RemoteAddr(), conn.RemoteAddr()))
+		panic(fmt.Sprintf("transport: a refused client connected from %v, a %T, not a TCP address: a daemon listens only on TCP", conn.RemoteAddr(), conn.RemoteAddr()))
 	}
 	return tcp.AddrPort().Addr().Unmap()
 }
 
-// refusalLogInterval is how long a refusalLog waits, after logging a refusal
-// of an address, before it logs another refusal of that address.
-const refusalLogInterval = time.Hour
+const (
+	// refusalLogInterval is how long a refusalLog waits, after logging a
+	// refusal of an address, before it logs another refusal of that address.
+	refusalLogInterval = time.Hour
+	// refusalLogCapacity is the most addresses a refusalLog holds, so that a
+	// flood of addresses, as one IPv6 network can send, takes bounded memory
+	// and log space. A home never comes near it.
+	refusalLogCapacity = 1024
+)
 
 // refusalLog logs the clients that a server refuses at the handshake, at most
 // once per IP address per refusalLogInterval, so that a client that keeps
-// trying does not flood the log.
+// trying does not flood the log. It holds at most refusalLogCapacity
+// addresses. While it is full, a refusal of an address it does not hold is
+// not logged; instead, at most once per refusalLogInterval, it logs that it
+// is full.
 type refusalLog struct {
 	log   *slog.Logger
 	clock clock.Clock
 
-	mu     sync.Mutex
-	logged map[netip.Addr]time.Time // when each address was last logged, if within refusalLogInterval
+	mu sync.Mutex
+	// logged holds each address logged within the last refusalLogInterval,
+	// and arrivals the same addresses with when each was logged, oldest
+	// first.
+	logged   map[netip.Addr]struct{}
+	arrivals []loggedRefusal
+	// fullAt is when the log last said that it was full; zero if never.
+	fullAt time.Time
+}
+
+// loggedRefusal is an address whose refusal was logged, and when.
+type loggedRefusal struct {
+	addr netip.Addr
+	at   time.Time
 }
 
 func newRefusalLog(log *slog.Logger, c clock.Clock) *refusalLog {
-	return &refusalLog{log: log, clock: c, logged: map[netip.Addr]time.Time{}}
+	return &refusalLog{log: log, clock: c, logged: map[netip.Addr]struct{}{}}
 }
 
-// refused logs at Warn that the client at addr was refused for reason, unless
-// a refusal of addr was logged within the last refusalLogInterval.
+// refusalEntry is what a refusal logs.
+type refusalEntry int
+
+const (
+	logNothing refusalEntry = iota
+	logClient               // a Warn naming the client and the reason
+	logFull                 // a Warn that further clients go unnamed
+)
+
+// refused logs at Warn that the client at addr was refused for reason, or
+// that the log is full, as record decides.
 func (l *refusalLog) refused(addr netip.Addr, reason error) {
-	if l.due(addr) {
+	switch l.record(addr) {
+	case logClient:
 		l.log.Warn("refused a client at the TLS handshake", "client", addr, "reason", reason)
+	case logFull:
+		l.log.Warn("refused clients at the TLS handshake from more addresses than are logged one by one; until older ones expire, further addresses are refused without being logged",
+			"limit", refusalLogCapacity, "interval", refusalLogInterval)
 	}
 }
 
-// due reports whether a refusal of addr is to be logged now, and if so,
-// records that it is. First it forgets every address whose interval has
-// passed, so the record never holds more than the addresses logged within the
-// last interval.
-func (l *refusalLog) due(addr netip.Addr) bool {
+// record decides what a refusal of addr logs now, and records it:
+//   - nothing if a refusal of addr was logged within the last
+//     refusalLogInterval;
+//   - otherwise, if the log holds refusalLogCapacity addresses, that it is
+//     full, unless it said so within the last refusalLogInterval;
+//   - otherwise the refusal, and the log holds addr from now on.
+//
+// First it forgets the addresses whose interval has passed.
+func (l *refusalLog) record(addr netip.Addr) refusalEntry {
 	now := l.clock.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for a, at := range l.logged {
-		if now.Sub(at) >= refusalLogInterval {
-			delete(l.logged, a)
-		}
-	}
+	l.expire(now)
 	if _, ok := l.logged[addr]; ok {
-		return false
+		return logNothing
 	}
-	l.logged[addr] = now
-	return true
+	if len(l.arrivals) == refusalLogCapacity {
+		if !l.fullAt.IsZero() && now.Sub(l.fullAt) < refusalLogInterval {
+			return logNothing
+		}
+		l.fullAt = now
+		return logFull
+	}
+	l.logged[addr] = struct{}{}
+	l.arrivals = append(l.arrivals, loggedRefusal{addr: addr, at: now})
+	return logClient
+}
+
+// expire forgets the addresses logged refusalLogInterval or more before now.
+// Addresses arrive in time order, so it takes them from the front and stops
+// at the first that is younger: a refusal does not look at every address.
+// Taking from the front of arrivals and appending at its end reuses its array
+// until append needs room; the array append then makes holds only the
+// addresses kept, so memory stays bounded by refusalLogCapacity.
+func (l *refusalLog) expire(now time.Time) {
+	expired := 0
+	for expired < len(l.arrivals) && now.Sub(l.arrivals[expired].at) >= refusalLogInterval {
+		delete(l.logged, l.arrivals[expired].addr)
+		expired++
+	}
+	l.arrivals = l.arrivals[expired:]
 }
