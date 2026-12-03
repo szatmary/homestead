@@ -1,7 +1,7 @@
 # Homestead cluster core: design
 
 Date: 2026-12-02
-Status: draft, awaiting approval
+Status: approved 2026-12-03
 Parent: [architecture design](2026-12-02-homestead-architecture-design.md)
 
 This is project 1 of 5 in the architecture's build order. Read the
@@ -804,8 +804,7 @@ to the owner; do not work around it.
   build, and the Go build. Generated protobuf code is committed; the built
   UI is not.
 
-**Needs the owner at the start of the build:** the Go module path, which
-depends on where the repository will be hosted.
+**Go module path:** `github.com/szatmary/homestead` (given by the owner).
 
 ## 20. Decisions and who made them
 
@@ -817,7 +816,7 @@ depends on where the repository will be hosted.
   store.
 - Everything inherited from the approved architecture document.
 
-### Designer's calls, awaiting approval with this document
+### Designer's calls, accepted with this document's approval
 
 - The technology choices in section 4.
 - One binary with subcommands; local commands over a root-only socket.
