@@ -523,9 +523,12 @@ leaves the house. Otherwise the default is `normal`.
   heartbeat every 2 seconds. Two nodes count as connected if heartbeats
   arrive in at least one direction.
 - A peer is considered down when nothing has arrived from it for 10 seconds.
-- A heartbeat carries: UUID, rank, whether the sender is currently eligible,
-  which node the sender believes is leader, the sender's wall-clock time,
-  the sender's latest usage sample, and the sender's peer list.
+- A heartbeat carries: UUID, capability tier, whether the sender is
+  currently eligible, which node the sender believes is leader, the
+  sender's wall-clock time, the sender's latest usage sample, and the
+  sender's peer list.
+- A heartbeat never carries the sender's priority. Each node reads a peer's
+  priority from its own member list (see "Rank").
 
 ### Rank
 
@@ -533,6 +536,14 @@ leaves the house. Otherwise the default is `normal`.
 
 - **Priority:** `prefer` = 1, `normal` = 2, `avoid` = 3. A node set to
   `never` is a worker and has no rank.
+  - The user chooses each node's priority, and it is kept in the node's
+    record.
+  - Every node takes a peer's priority, and so whether the peer is ranked at
+    all, from its own member list: the store on a leader-eligible node, the
+    cached copy on a worker.
+  - A node never takes a peer's priority from what the peer says about
+    itself. Otherwise a worker could claim a priority and be chosen as
+    leader, or be sent the store. (Designer's call, 2026-12-03.)
 - **Capability tier,** computed at daemon start:
 
   | Tier | Condition |
@@ -673,6 +684,17 @@ Two mechanisms, both between leader-eligible nodes only.
   leader-eligible node, which applies the merge rule to it.
 
 Worker nodes receive only the member list and their own node record.
+
+Both ends check the other.
+- A node sends store records to a peer, or applies records from one, only
+  if its own store shows that peer as an approved member whose priority is
+  not `never`.
+- It checks this before every batch, so a follower stops by itself once
+  its store says its leader was removed.
+- A node whose store does not yet hold a peer's record cannot merge with
+  it. So a newly approved leader-eligible node first receives the node
+  records with its approval, then merges.
+- A batch from a peer is applied all or nothing.
 
 ## 14. Node information
 
