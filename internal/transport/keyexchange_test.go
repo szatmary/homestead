@@ -47,6 +47,10 @@ func TestPublicConnectionUsesHybridMLKEM(t *testing.T) {
 	}
 }
 
+// hybridMLKEM are the hybrid ML-KEM key exchanges, written out here so that
+// the tests do not share the package's definition.
+var hybridMLKEM = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+
 // serverNames are a node connection's server name and one a browser sends.
 // The key exchange check comes before the server name is looked at, so a
 // daemon refuses a classical client whichever it sends.
@@ -71,6 +75,31 @@ func TestClassicalClientRefused(t *testing.T) {
 			clk.Advance(time.Second)
 			wantHandshakeRefused(t, srv.addr, classical)
 			wantRefusalsLogged(t, logged, 2, reasonNoHybridMLKEM)
+		})
+	}
+}
+
+func TestEveryConfigHasItsOwnKeyExchangeList(t *testing.T) {
+	a, b := postQuantum(&tls.Config{}), postQuantum(&tls.Config{})
+	a.CurvePreferences[0] = tls.X25519
+	if !slices.Equal(b.CurvePreferences, hybridMLKEM) || !slices.Equal(keyExchanges, hybridMLKEM) {
+		t.Fatalf("after a write to one config's key exchanges, another config has %v and the package's are %v, want both %v", b.CurvePreferences, keyExchanges, hybridMLKEM)
+	}
+}
+
+func TestWriteToServerTLSConfigAdmitsNoClassicalClient(t *testing.T) {
+	c := newCluster(t)
+	config := c.serverTLS(t, c.join(t, c.now))
+	config.CurvePreferences[0] = tls.X25519 // what any holder of the config could do
+
+	srv := serve(t, listen(t), config, routes(c.verifier(t)))
+	for _, serverName := range serverNames {
+		t.Run(serverName, func(t *testing.T) {
+			wantHandshakeRefused(t, srv.addr, &tls.Config{ServerName: serverName, InsecureSkipVerify: true, CurvePreferences: []tls.CurveID{tls.X25519}})
+			srv.log.waitFor(t, "TLS handshake error", reasonNoHybridMLKEM)
+			if forClient := configFor(t, config, helloFrom(serverName, mldsaSignatureSchemes)); !slices.Equal(forClient.CurvePreferences, hybridMLKEM) {
+				t.Errorf("the config for server name %q has key exchanges %v, want %v", serverName, forClient.CurvePreferences, hybridMLKEM)
+			}
 		})
 	}
 }

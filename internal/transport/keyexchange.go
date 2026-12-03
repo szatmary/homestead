@@ -21,10 +21,12 @@ import (
 var keyExchanges = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 
 // postQuantum limits config to TLS 1.3 and keyExchanges, as every TLS config
-// this package builds must be, and returns it.
+// this package builds must be, and returns it. The config gets its own copy of
+// keyExchanges, so a write to one config's list, by anyone who holds it,
+// changes no other config and not the check that refuses classical clients.
 func postQuantum(config *tls.Config) *tls.Config {
 	config.MinVersion = tls.VersionTLS13
-	config.CurvePreferences = keyExchanges
+	config.CurvePreferences = slices.Clone(keyExchanges)
 	return config
 }
 

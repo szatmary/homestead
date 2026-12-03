@@ -199,10 +199,6 @@ func TestPublicClientRejectsWebCert(t *testing.T) {
 	}
 }
 
-// hybridMLKEM are the hybrid ML-KEM key exchanges, written out here so that
-// the test does not share the package's definition.
-var hybridMLKEM = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
-
 func TestServerTLSConfigsArePostQuantum(t *testing.T) {
 	c := newCluster(t)
 	config := c.serverTLS(t, c.join(t, c.now))
