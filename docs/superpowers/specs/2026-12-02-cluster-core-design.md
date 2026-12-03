@@ -46,6 +46,10 @@ the leader makes another node take over with the same state.
 - Remote shell and the MCP server. The `shell` token scope exists here but
   nothing uses it yet.
 - The activity record.
+- Trusted HTTPS on a domain the user owns. It is the fast follow built
+  straight after this project. The core must not prevent it: which
+  certificate the server presents is already chosen by the name the client
+  asks for (section 10), so a third case can be added there.
 - The full web UI. The bare page uses the final layout's sidebar so the later
   project extends it instead of replacing it.
 

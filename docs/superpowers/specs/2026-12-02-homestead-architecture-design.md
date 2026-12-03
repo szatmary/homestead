@@ -408,6 +408,41 @@ instead be given the address of an existing node when it is started. The
 rest of the join flow is unchanged: it still appears as pending and still
 needs approval.
 
+### Trusted HTTPS on a domain the user owns (optional)
+
+A user who owns a domain can have certificates that every browser already
+trusts, with nothing installed on their devices and nothing exposed to the
+internet. It is off by default; a cluster works with no domain at all, and
+the `.local` names keep working beside it.
+
+- **Setup:** in Settings, the user enters a domain or subdomain (for
+  example `home.example.com`) and an API token for their DNS provider. The
+  token is stored as a secret.
+- **Certificate:** the leader obtains one wildcard certificate for that
+  domain from Let's Encrypt, proving control through a DNS record created
+  with the provider's API (the DNS-01 challenge). No machine in the house
+  needs to be reachable from outside.
+- **Names:** the leader maintains a wildcard DNS record at the provider
+  pointing at the local addresses of live nodes, and updates it when nodes
+  come and go. The cluster is `homestead.<domain>` and each workload is
+  `<workload>.<domain>`. Because any node forwards a request to the right
+  one, the record does not change when a workload moves.
+- **Serving:** every node serves the certificate for names under the
+  domain. The certificate and its private key are a system secret,
+  delivered to worker nodes the way workload secrets are.
+- **Renewal:** automatic, by the leader. It needs internet access. If
+  renewal keeps failing, the web UI says so well before expiry.
+- **What it changes for security:** browsers no longer need to trust the
+  cluster CA, which is then used only between nodes. A removed machine that
+  knows the CA key can no longer impersonate the web UI to a browser that
+  uses the domain name.
+- **Limits:**
+  - The DNS provider must have an API.
+  - Some routers refuse public names that resolve to private addresses and
+    need an exception for the domain.
+  - The wildcard certificate is recorded in public certificate logs. The
+    individual workload names are not.
+
 ## 13. API and its clients
 
 There is one API. The web UI, the command-line tool, and the MCP server are
@@ -561,6 +596,9 @@ Five projects, each with its own detailed design, plan, and working result.
    approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
    makes another take over with the same state.
+   **Fast follow, straight after the core:** trusted HTTPS on a domain the
+   user owns (section 12). The web UI and API use it first; the web proxy
+   uses the same certificate when it arrives with workloads.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
@@ -600,8 +638,7 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - A private encrypted network between nodes (a WireGuard mesh, for
   instance) for workload-to-workload traffic.
 - Passkey login for the web UI. It needs HTTPS with a certificate the
-  browser trusts, so it depends on the cluster CA being installed on the
-  user's devices.
+  browser trusts, which the owned-domain feature provides.
 - Resource usage per workload, and long-term usage history (for instance
   an endpoint a Prometheus server can read).
 - Using live usage in placement decisions.
@@ -635,6 +672,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Two failover settings, *stay put* and *move automatically*, with the
   defaults in section 11.
 - Workloads have health checks.
+- Optional trusted HTTPS through Let's Encrypt on a domain the user owns,
+  built as a fast follow to the cluster core.
 - Automatic leader takeover and automatic data-key rotation stay.
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
