@@ -47,11 +47,19 @@ type Dialer interface {
 // the node the call named, or the call fails with ErrUnexpectedPeer, since an
 // address is only a hint. Hostnames are never checked between nodes.
 //
+// The check of a response comes after its request, so one request can still
+// reach a peer removed since the connection opened, before its response is
+// refused; spec section 12 accepts that window. When a response fails these
+// checks, the client closes it and then its idle connections, which closes the
+// connection to that server, so the next call to that server dials again and
+// is refused at the handshake.
+//
 // When the server refuses this node, the call fails with ErrRemoved,
 // ErrNotMember, ErrKeyMismatch, or ErrExpired for those reasons, and
 // otherwise with an error that names the reason. Every failure is the error of
 // the call, so errors.Is finds these errors through *url.Error and through
-// Connect's errors.
+// Connect's errors. Connect reports all of them with CodeUnavailable, so a
+// caller must decide with errors.Is, never by the code.
 //
 // The client keeps no TLS sessions, so every connection checks the server
 // afresh.
@@ -101,7 +109,8 @@ type nodeTransport struct {
 }
 
 // RoundTrip sends req only if it names the node it is meant for, and returns
-// the response only if accept does.
+// the response only if checkServer accepts it and it is not RequireNode's
+// refusal of the call.
 func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	want, ok := req.Context().Value(expectedPeerKey{}).(uuid.UUID)
 	if !ok {
@@ -111,17 +120,27 @@ func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := t.accept(resp, req.URL.Host, want); err != nil {
+	if err := t.checkServer(resp, req.URL.Host, want); err != nil {
+		// Drop the connection to that server, so the next call dials again
+		// and the handshake refuses it. Close the body first: until it
+		// ends the response's stream, the connection is not idle, and
+		// CloseIdleConnections would leave it open. This closes every idle
+		// connection of the client, which only costs a dial to each other
+		// peer it calls next.
+		err = errors.Join(err, resp.Body.Close())
+		t.base.CloseIdleConnections()
+		return nil, err
+	}
+	// Read only now, so a refusal reported is one that node made.
+	if err := refusalError(resp); err != nil {
 		return nil, errors.Join(err, resp.Body.Close())
 	}
 	return resp, nil
 }
 
-// accept returns nil if resp, from the server at addr, was sent by node want,
-// which passes every peer check now, and is not RequireNode's refusal of the
-// call. A refusal is read only after the other two checks, so the refusal that
-// accept reports was made by that member.
-func (t *nodeTransport) accept(resp *http.Response, addr string, want uuid.UUID) error {
+// checkServer returns nil if resp, from the server at addr, was sent by node
+// want, and that node passes every peer check now.
+func (t *nodeTransport) checkServer(resp *http.Response, addr string, want uuid.UUID) error {
 	got, err := t.verify.check(resp.TLS.PeerCertificates, false)
 	if err != nil {
 		return fmt.Errorf("transport: the server at %s: %w", addr, err)
@@ -129,7 +148,7 @@ func (t *nodeTransport) accept(resp *http.Response, addr string, want uuid.UUID)
 	if got != want {
 		return fmt.Errorf("%w: the call to %s was meant for node %s, but node %s answered", ErrUnexpectedPeer, addr, want, got)
 	}
-	return refusalError(resp)
+	return nil
 }
 
 // CloseIdleConnections closes the connections that carry no call, for

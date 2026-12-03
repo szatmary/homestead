@@ -197,7 +197,9 @@ func whoIs(find func(*http.Request) (uuid.UUID, bool)) http.Handler {
 }
 
 // routes are the test daemon's handlers. /public answers anyone. The others
-// are node-only calls; /renew is the one that accepts an expired certificate.
+// are node-only calls; /renew is the one that accepts an expired certificate,
+// and /stream sends its response headers and then holds the stream open until
+// the caller ends it, as a streaming call does.
 func routes(verify PeerVerifier) http.Handler {
 	fromContext := func(r *http.Request) (uuid.UUID, bool) { return NodeFromContext(r.Context()) }
 	mux := http.NewServeMux()
@@ -210,6 +212,11 @@ func routes(verify PeerVerifier) http.Handler {
 	})))
 	mux.Handle("/peer-serial", RequireNode(verify, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, r.TLS.PeerCertificates[0].SerialNumber)
+	})))
+	mux.Handle("/stream", RequireNode(verify, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
 	})))
 	return mux
 }
@@ -324,27 +331,88 @@ func get(t *testing.T, ctx context.Context, client *http.Client, url string) (*h
 	return resp, body
 }
 
+// connectionUse is how a call came by its connection.
+type connectionUse struct {
+	// reused is true if the call went over a connection that was already open.
+	reused bool
+	// handshook is true if the call opened a connection and its TLS
+	// handshake ended, with handshakeErr. A connection whose handshake fails
+	// is never handed to the call, so reused alone cannot show it.
+	handshook    bool
+	handshakeErr error
+}
+
+// fetchTraced is fetch, and also reports how the call came by its connection.
+// Go's HTTP client runs the trace hooks before the call returns.
+func fetchTraced(ctx context.Context, client *http.Client, url string) (*http.Response, string, connectionUse, error) {
+	var (
+		mu  sync.Mutex
+		use connectionUse
+	)
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			mu.Lock()
+			defer mu.Unlock()
+			use.reused = info.Reused
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			use.handshook, use.handshakeErr = true, err
+		},
+	})
+	resp, body, err := fetch(ctx, client, url)
+	mu.Lock()
+	defer mu.Unlock()
+	return resp, body, use, err
+}
+
 // fetchOnOpenConnection is fetch, and fails the test unless the call went over
 // a connection that was already open.
 func fetchOnOpenConnection(t *testing.T, ctx context.Context, client *http.Client, url string) (*http.Response, string, error) {
 	t.Helper()
-	var reused atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
-	})
-	resp, body, err := fetch(ctx, client, url)
-	if !reused.Load() {
+	resp, body, use, err := fetchTraced(ctx, client, url)
+	if !use.reused {
 		t.Fatalf("GET %s opened a new connection; it must use the one already open", url)
 	}
 	return resp, body, err
 }
 
-// countingDialer dials over the network and counts the connections it opens.
-type countingDialer struct{ dials atomic.Int32 }
+// recordingDialer dials over the network and keeps every connection it
+// opens, so a test can see how many there were and whether each was closed.
+type recordingDialer struct {
+	mu    sync.Mutex
+	conns []*recordedConn
+}
 
-func (d *countingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	d.dials.Add(1)
-	return (&net.Dialer{}).DialContext(ctx, network, addr)
+// recordedConn is a connection that records whether it was closed.
+type recordedConn struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *recordedConn) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+func (d *recordingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	recorded := &recordedConn{Conn: conn}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.conns = append(d.conns, recorded)
+	return recorded, nil
+}
+
+// opened returns the connections dialed so far, in order.
+func (d *recordingDialer) opened() []*recordedConn {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.conns)
 }
 
 // closeRecorder is a request body that records whether it was closed.

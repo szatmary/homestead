@@ -83,7 +83,7 @@ func TestClientsRefuseNonHTTPS(t *testing.T) {
 			var reached atomic.Int32
 			plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
 			t.Cleanup(plain.Close)
-			dialer := &countingDialer{}
+			dialer := &recordingDialer{}
 			client := newCluster(t).everyClient(t, dialer)[name]
 			body := &closeRecorder{Reader: strings.NewReader("an API token or the join exchange")}
 			// The peer is named so that the node client refuses for the scheme alone.
@@ -102,7 +102,7 @@ func TestClientsRefuseNonHTTPS(t *testing.T) {
 			if n := reached.Load(); n != 0 {
 				t.Errorf("%d requests reached the listener, want none", n)
 			}
-			if n := dialer.dials.Load(); n != 0 {
+			if n := len(dialer.opened()); n != 0 {
 				t.Errorf("the client opened %d connections, want none", n)
 			}
 			if !body.closed.Load() {
@@ -383,7 +383,7 @@ func TestNodeClientChecksServer(t *testing.T) {
 func TestNodeCallWithoutPeerFails(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
-	dialer := &countingDialer{}
+	dialer := &recordingDialer{}
 	client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
 	body := &closeRecorder{Reader: strings.NewReader("hello")}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.url+"/node", body)
@@ -393,7 +393,7 @@ func TestNodeCallWithoutPeerFails(t *testing.T) {
 	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "transport.WithPeer") {
 		t.Fatalf("POST /node without a peer named = %v, %v; want an error saying to use transport.WithPeer", resp, err)
 	}
-	if n := dialer.dials.Load(); n != 0 {
+	if n := len(dialer.opened()); n != 0 {
 		t.Errorf("the client opened %d connections; a call that names no peer must send nothing", n)
 	}
 	if !body.closed.Load() {
@@ -406,7 +406,9 @@ func TestNodeCallToWrongPeerFails(t *testing.T) {
 	a, b := c.join(t, c.now), c.join(t, c.now)
 	srv := c.daemon(t, b)
 	// The address was a stale hint: it now reaches member B, not A.
-	_, _, err := fetch(WithPeer(t.Context(), a.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/node")
+	client := c.nodeClient(t, c.join(t, c.now))
+	toA := WithPeer(t.Context(), a.id)
+	_, _, err := fetch(toA, client, srv.url+"/node")
 	if !errors.Is(err, ErrUnexpectedPeer) {
 		t.Fatalf("err = %v, want %v", err, ErrUnexpectedPeer)
 	}
@@ -416,24 +418,53 @@ func TestNodeCallToWrongPeerFails(t *testing.T) {
 			t.Errorf("error %q does not name the %s, %s", err, what, part)
 		}
 	}
+
+	// The client dropped the connection to B rather than keep it for A.
+	_, _, use, err := fetchTraced(toA, client, srv.url+"/node")
+	if use.reused || !errors.Is(err, ErrUnexpectedPeer) {
+		t.Errorf("next call: reused a connection = %v, err = %v; want a new connection, and %v again", use.reused, err, ErrUnexpectedPeer)
+	}
 }
 
 func TestServerRemovedAfterConnectRefusedOnOpenConnection(t *testing.T) {
-	c := newCluster(t)
-	serverNode := c.join(t, c.now)
-	srv := c.daemon(t, serverNode)
-	client := c.nodeClient(t, c.join(t, c.now))
-	ctx := WithPeer(t.Context(), serverNode.id)
-	if resp, _ := get(t, ctx, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /node before the server's removal = %d, want 200", resp.StatusCode)
-	}
+	// The refused response may be complete, or its stream may still be open,
+	// as a streaming call's is; a connection that carries a stream is not
+	// idle, so the client can drop it only once it has ended that stream.
+	for _, tc := range []struct{ name, path string }{
+		{"complete response", "/node"},
+		{"stream still open", "/stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCluster(t)
+			serverNode := c.join(t, c.now)
+			srv := c.daemon(t, serverNode)
+			dialer := &recordingDialer{}
+			client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
+			ctx := WithPeer(t.Context(), serverNode.id)
+			if resp, _ := get(t, ctx, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET /node before the server's removal = %d, want 200", resp.StatusCode)
+			}
 
-	c.remove(serverNode.id)
-	_, _, err := fetchOnOpenConnection(t, ctx, client, srv.url+"/node")
-	// The server was removed, not this node: nothing here may tell this node
-	// that it was removed.
-	if !errors.Is(err, ca.ErrRemoved) || errors.Is(err, ErrRemoved) {
-		t.Fatalf("err = %v, want the server refused with %v", err, ca.ErrRemoved)
+			c.remove(serverNode.id)
+			_, _, err := fetchOnOpenConnection(t, ctx, client, srv.url+tc.path)
+			// The server was removed, not this node: nothing here may tell
+			// this node that it was removed.
+			if !errors.Is(err, ca.ErrRemoved) || errors.Is(err, ErrRemoved) {
+				t.Fatalf("err = %v, want the server refused with %v", err, ca.ErrRemoved)
+			}
+
+			// The client dropped the connection: it is closed, not merely
+			// left out of the pool, so the next call dials again and the
+			// handshake refuses the server.
+			if conns := dialer.opened(); len(conns) != 1 || !conns[0].closed.Load() {
+				t.Fatalf("after the refusal: %d connections opened, the first closed = %v; want the one connection closed", len(conns), len(conns) > 0 && conns[0].closed.Load())
+			}
+			_, _, use, err := fetchTraced(ctx, client, srv.url+"/node")
+			if use.reused || !use.handshook || !errors.Is(use.handshakeErr, ca.ErrRemoved) || !errors.Is(err, ca.ErrRemoved) {
+				t.Fatalf("next call: reused a connection = %v, opened one = %v with handshake error %v, err = %v; want a new connection refused at the handshake with %v",
+					use.reused, use.handshook, use.handshakeErr, err, ca.ErrRemoved)
+			}
+		})
 	}
 }
 
