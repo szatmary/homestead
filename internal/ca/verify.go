@@ -62,11 +62,22 @@ var ErrKeyMismatch = errors.New("ca: certificate public key is not the one recor
 // ErrExpired means the certificate's validity period has ended.
 var ErrExpired = errors.New("ca: node certificate has expired")
 
+// ErrNotNodeKey means the certificate's public key is not an ML-DSA-65 key,
+// so it is no node identity, even if it chains to the cluster CA. A web
+// certificate is one.
+var ErrNotNodeKey = errors.New("ca: the certificate's public key is not ML-DSA-65, the key of every node certificate")
+
+// ErrNotNodeSignature means the certificate is not signed with ML-DSA-65, as
+// the cluster CA signs every node certificate.
+var ErrNotNodeSignature = errors.New("ca: the certificate is not signed with ML-DSA-65, as the cluster CA signs every node certificate")
+
 // VerifyChain returns a function that checks that the certificates a peer
 // presents are a node certificate from the cluster CA: the leaf names a node
-// UUID, chains to the CA, has reached its NotBefore, and allows both server
-// and client authentication. The function returns that UUID and the leaf.
-// Hostnames are not checked, and neither is membership: VerifyPeer adds that.
+// UUID, carries an ML-DSA-65 key (ErrNotNodeKey), is signed with ML-DSA-65
+// (ErrNotNodeSignature), chains to the CA, has reached its NotBefore, and
+// allows both server and client authentication. The function returns that
+// UUID and the leaf. Hostnames are not checked, and neither is membership:
+// VerifyPeer adds that.
 //
 // The leaf's expiry is excused: once its NotAfter has passed, the leaf is
 // judged as of its NotAfter, so its signature, chain, NotBefore, and key
@@ -74,10 +85,11 @@ var ErrExpired = errors.New("ca: node certificate has expired")
 // still rejected. A not-yet-valid leaf is never accepted. VerifyPeer decides
 // whether an expired leaf is acceptable.
 //
-// A CA certificate that does not parse, or is followed by anything but
+// A CA certificate that ParseClusterCA refuses, one that does not parse, is
+// not a CA, holds a key other than ML-DSA-65, or is followed by anything but
 // whitespace, is an error here rather than at each call.
 func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte) (uuid.UUID, *x509.Certificate, error), error) {
-	caCert, err := ParseCACert(caCertPEM)
+	caCert, err := ParseClusterCA(caCertPEM)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +106,12 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 		id, err := PeerID(leaf)
 		if err != nil {
 			return uuid.Nil, nil, err
+		}
+		if !isNodeKey(leaf) {
+			return uuid.Nil, nil, fmt.Errorf("node %s: %w: its key is %s", id, ErrNotNodeKey, keyName(leaf))
+		}
+		if leaf.SignatureAlgorithm != x509.MLDSA65 {
+			return uuid.Nil, nil, fmt.Errorf("node %s: %w: it is signed with %v", id, ErrNotNodeSignature, leaf.SignatureAlgorithm)
 		}
 
 		at := now()
@@ -127,8 +145,8 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 // access: a removed node is told it is removed even when its certificate has
 // also expired.
 //
-// A CA certificate that does not parse, or is followed by anything but
-// whitespace, is an error here rather than at each call.
+// A CA certificate that VerifyChain refuses is an error here rather than at
+// each call.
 //
 // Call the function from tls.Config.VerifyConnection, passing the raw bytes of
 // ConnectionState.PeerCertificates, and disable session tickets. Never call

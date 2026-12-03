@@ -1,8 +1,10 @@
 package ca
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -23,22 +25,67 @@ var epoch = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
-func newKey(t *testing.T) *ecdsa.PrivateKey {
+// newMLDSAKey returns a fresh ML-DSA key of the given parameter set.
+func newMLDSAKey(t *testing.T, params mldsa.Parameters) *mldsa.PrivateKey {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(params)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return key
 }
 
-func newCA(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
+// newNodeKey returns a fresh ML-DSA-65 key, the kind of key every node
+// certificate carries.
+func newNodeKey(t *testing.T) *mldsa.PrivateKey { return newMLDSAKey(t, mldsa.MLDSA65()) }
+
+// newECDSAKey returns a fresh ECDSA key on curve, the kind of key every web
+// certificate carries when curve is P-256.
+func newECDSAKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func newCA(t *testing.T) ([]byte, *mldsa.PrivateKey) {
 	t.Helper()
 	certPEM, key, err := Create(epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return certPEM, key
+}
+
+func newWebCA(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
+	t.Helper()
+	certPEM, key, err := CreateWebCA(epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certPEM, key
+}
+
+// selfSignedCA returns the PEM of a CA certificate for key, which may be of
+// a kind that neither Create nor CreateWebCA makes.
+func selfSignedCA(t *testing.T, key crypto.Signer) []byte {
+	t.Helper()
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "another CA"},
+		NotBefore:             epoch.Add(-backdate),
+		NotAfter:              epoch.AddDate(caLifetimeYears, 0, 0),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encodePEM(der)
 }
 
 func parsePEM(t *testing.T, certPEM []byte) *x509.Certificate {
@@ -54,7 +101,7 @@ func parsePEM(t *testing.T, certPEM []byte) *x509.Certificate {
 	return cert
 }
 
-func publicKeyDER(t *testing.T, pub *ecdsa.PublicKey) []byte {
+func publicKeyDER(t *testing.T, pub any) []byte {
 	t.Helper()
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
@@ -70,15 +117,15 @@ type member struct {
 	pubDER  []byte
 }
 
-func newMember(t *testing.T, caPEM []byte, caKey *ecdsa.PrivateKey, now time.Time) member {
+func newMember(t *testing.T, caPEM []byte, caKey *mldsa.PrivateKey, now time.Time) member {
 	t.Helper()
-	key := newKey(t)
+	key := newNodeKey(t)
 	id := uuid.New()
-	certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, id, "kitchen", now)
+	certPEM, err := SignNode(caPEM, caKey, key.PublicKey(), id, "kitchen", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return member{id: id, rawCert: parsePEM(t, certPEM).Raw, pubDER: publicKeyDER(t, &key.PublicKey)}
+	return member{id: id, rawCert: parsePEM(t, certPEM).Raw, pubDER: publicKeyDER(t, key.PublicKey())}
 }
 
 // lookup is a member list that gives m the membership given and has no record
@@ -106,9 +153,31 @@ func mustVerifier(t *testing.T, caPEM []byte, lookup MemberLookup, now func() ti
 	return verify
 }
 
-func TestCreateIsTenYearSelfSignedCA(t *testing.T) {
-	caPEM, key := newCA(t)
-	cert := parsePEM(t, caPEM)
+// verifiers returns both checks of a peer's certificates against the CA,
+// VerifyChain's and VerifyPeer's, each reduced to its error.
+func verifiers(t *testing.T, caPEM []byte, lookup MemberLookup, now func() time.Time) map[string]func([][]byte) error {
+	t.Helper()
+	chain, err := VerifyChain(caPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]func([][]byte) error{
+		"VerifyChain": func(rawCerts [][]byte) error {
+			_, _, err := chain(rawCerts)
+			return err
+		},
+		"VerifyPeer": mustVerifier(t, caPEM, lookup, now, false),
+	}
+}
+
+// wantCA fails the test unless cert is a self-signed CA certificate named
+// commonName, valid for ten years from epoch, that signs certificates directly
+// and no other CA's.
+func wantCA(t *testing.T, cert *x509.Certificate, commonName string) {
+	t.Helper()
+	if cert.Subject.CommonName != commonName {
+		t.Errorf("subject CN = %q, want %q", cert.Subject.CommonName, commonName)
+	}
 	if !cert.IsCA || !cert.BasicConstraintsValid || cert.MaxPathLen != 0 || !cert.MaxPathLenZero {
 		t.Errorf("not a path-length-zero CA: %+v", cert)
 	}
@@ -124,31 +193,82 @@ func TestCreateIsTenYearSelfSignedCA(t *testing.T) {
 	if err := cert.CheckSignatureFrom(cert); err != nil {
 		t.Errorf("not self-signed: %v", err)
 	}
-	if !key.PublicKey.Equal(cert.PublicKey) {
-		t.Error("returned key does not match certificate")
+}
+
+func TestCreateIsTenYearSelfSignedMLDSA65CA(t *testing.T) {
+	caPEM, key := newCA(t)
+	cert := parsePEM(t, caPEM)
+	wantCA(t, cert, "Homestead cluster CA")
+	if pub, ok := cert.PublicKey.(*mldsa.PublicKey); !ok || pub.Parameters() != mldsa.MLDSA65() || !key.PublicKey().Equal(pub) {
+		t.Errorf("certificate key %T does not match the returned ML-DSA-65 key", cert.PublicKey)
+	}
+	if key.PublicKey().Parameters() != mldsa.MLDSA65() {
+		t.Errorf("returned key is %v, want ML-DSA-65", key.PublicKey().Parameters())
+	}
+	if cert.SignatureAlgorithm != x509.MLDSA65 {
+		t.Errorf("signature algorithm = %v, want ML-DSA-65", cert.SignatureAlgorithm)
+	}
+}
+
+func TestCreateWebCAIsTenYearSelfSignedP256CA(t *testing.T) {
+	caPEM, key := newWebCA(t)
+	cert := parsePEM(t, caPEM)
+	wantCA(t, cert, "Homestead cluster web CA")
+	if key.Curve != elliptic.P256() || !key.PublicKey.Equal(cert.PublicKey) {
+		t.Errorf("certificate key %T does not match the returned ECDSA P-256 key", cert.PublicKey)
+	}
+	if cert.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+		t.Errorf("signature algorithm = %v, want ECDSA-SHA256", cert.SignatureAlgorithm)
 	}
 }
 
 func TestFingerprintIsHexSHA256OfDER(t *testing.T) {
-	caPEM, _ := newCA(t)
-	fp, err := Fingerprint(caPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(parsePEM(t, caPEM).Raw)
-	if want := hex.EncodeToString(sum[:]); fp != want {
-		t.Fatalf("fingerprint = %q, want %q", fp, want)
+	clusterPEM, _ := newCA(t)
+	webPEM, _ := newWebCA(t)
+	for name, caPEM := range map[string][]byte{"cluster CA": clusterPEM, "web CA": webPEM} {
+		fp, err := Fingerprint(caPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(parsePEM(t, caPEM).Raw)
+		if want := hex.EncodeToString(sum[:]); fp != want {
+			t.Errorf("%s fingerprint = %q, want %q", name, fp, want)
+		}
 	}
 	if _, err := Fingerprint([]byte("junk")); err == nil {
 		t.Error("expected error for non-PEM input")
 	}
 }
 
+// signer is SignNode or SignWeb, with a CA and a key of the kind it takes.
+type signer struct {
+	what  string // how its errors name the certificate it signs
+	caPEM []byte
+	sign  func(id uuid.UUID, hostname string, now time.Time) ([]byte, error)
+}
+
+// signers returns SignNode and SignWeb, each with its own CA and key.
+func signers(t *testing.T) map[string]signer {
+	t.Helper()
+	caPEM, caKey := newCA(t)
+	nodeKey := newNodeKey(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	webKey := newECDSAKey(t, elliptic.P256())
+	return map[string]signer{
+		"SignNode": {"certificate", caPEM, func(id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
+			return SignNode(caPEM, caKey, nodeKey.PublicKey(), id, hostname, now)
+		}},
+		"SignWeb": {"web certificate", webCAPEM, func(id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
+			return SignWeb(webCAPEM, webCAKey, &webKey.PublicKey, id, hostname, now)
+		}},
+	}
+}
+
 func TestSignNodeNamesAndLifetime(t *testing.T) {
 	caPEM, caKey := newCA(t)
-	key := newKey(t)
+	key := newNodeKey(t)
 	id := uuid.New()
-	certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, id, "kitchen", epoch)
+	certPEM, err := SignNode(caPEM, caKey, key.PublicKey(), id, "kitchen", epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,13 +283,13 @@ func TestSignNodeNamesAndLifetime(t *testing.T) {
 	if len(cert.IPAddresses) != 0 {
 		t.Errorf("unexpected IP addresses %v", cert.IPAddresses)
 	}
-	if !slices.Contains(cert.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || !slices.Contains(cert.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
+	if want := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}; !slices.Equal(cert.ExtKeyUsage, want) {
 		t.Errorf("ext key usage = %v, want server and client", cert.ExtKeyUsage)
 	}
 	if !cert.NotBefore.Equal(epoch.Add(-5 * time.Minute)) {
 		t.Errorf("NotBefore = %v", cert.NotBefore)
 	}
-	if !cert.NotAfter.Equal(epoch.Add(NodeCertLifetime)) {
+	if !cert.NotAfter.Equal(epoch.Add(CertLifetime)) {
 		t.Errorf("NotAfter = %v", cert.NotAfter)
 	}
 	if cert.SerialNumber.BitLen() < 100 {
@@ -178,22 +298,157 @@ func TestSignNodeNamesAndLifetime(t *testing.T) {
 	if got, err := PeerID(cert); err != nil || got != id {
 		t.Errorf("PeerID = %v, %v; want %v", got, err, id)
 	}
-	if !key.PublicKey.Equal(cert.PublicKey) {
+	if !key.PublicKey().Equal(cert.PublicKey) {
 		t.Error("certificate carries a different public key")
+	}
+	if cert.SignatureAlgorithm != x509.MLDSA65 {
+		t.Errorf("signature algorithm = %v, want ML-DSA-65", cert.SignatureAlgorithm)
+	}
+	if err := cert.CheckSignatureFrom(parsePEM(t, caPEM)); err != nil {
+		t.Errorf("not signed by the cluster CA: %v", err)
 	}
 }
 
-func TestParseCACert(t *testing.T) {
-	caPEM, _ := newCA(t)
-	cert, err := ParseCACert(caPEM)
+func TestSignWebNamesAndLifetime(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	key := newECDSAKey(t, elliptic.P256())
+	id := uuid.New()
+	certPEM, err := SignWeb(webCAPEM, webCAKey, &key.PublicKey, id, "kitchen", epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(cert.Raw, parsePEM(t, caPEM).Raw) {
-		t.Error("parsed certificate differs from the CA certificate")
+	cert := parsePEM(t, certPEM)
+	if want := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}; !slices.Equal(cert.ExtKeyUsage, want) {
+		t.Errorf("ext key usage = %v, want server authentication only", cert.ExtKeyUsage)
 	}
-	if _, err := ParseCACert([]byte("junk")); err == nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") {
-		t.Errorf("ParseCACert(junk) = %v, want an error about the cluster CA certificate", err)
+	if cert.KeyUsage != x509.KeyUsageDigitalSignature || cert.IsCA {
+		t.Errorf("key usage %v, CA %v; want a digital-signature leaf", cert.KeyUsage, cert.IsCA)
+	}
+	if cert.SerialNumber.BitLen() < 100 {
+		t.Errorf("serial %v is not a random 128-bit number", cert.SerialNumber)
+	}
+	if !key.PublicKey.Equal(cert.PublicKey) {
+		t.Error("certificate carries a different public key")
+	}
+	if cert.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+		t.Errorf("signature algorithm = %v, want ECDSA-SHA256", cert.SignatureAlgorithm)
+	}
+	if err := cert.CheckSignatureFrom(parsePEM(t, webCAPEM)); err != nil {
+		t.Errorf("not signed by the web CA: %v", err)
+	}
+
+	// The same subject, names, and lifetime as the node's certificate.
+	nodePEM, err := SignNode(caPEM, caKey, newNodeKey(t).PublicKey(), id, "kitchen", epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := parsePEM(t, nodePEM)
+	if cert.Subject.CommonName != id.String() || cert.Subject.String() != node.Subject.String() {
+		t.Errorf("subject %q, want the node certificate's %q, the node UUID", cert.Subject, node.Subject)
+	}
+	if !slices.Equal(cert.DNSNames, node.DNSNames) || len(cert.IPAddresses) != 0 {
+		t.Errorf("DNS names %v and IP addresses %v, want the node certificate's %v and none", cert.DNSNames, cert.IPAddresses, node.DNSNames)
+	}
+	if !cert.NotBefore.Equal(node.NotBefore) || !cert.NotAfter.Equal(node.NotAfter) || !cert.NotAfter.Equal(epoch.Add(CertLifetime)) {
+		t.Errorf("valid %v to %v, want the node certificate's %v to %v", cert.NotBefore, cert.NotAfter, node.NotBefore, node.NotAfter)
+	}
+}
+
+func TestSignNodeRefusesKeyNotMLDSA65(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	id := uuid.New()
+	for _, params := range []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA87()} {
+		_, err := SignNode(caPEM, caKey, newMLDSAKey(t, params).PublicKey(), id, "kitchen", epoch)
+		want := "ca: certificate for node " + id.String() + ": its key is " + params.String() + ", want ML-DSA-65"
+		if err == nil || err.Error() != want {
+			t.Errorf("SignNode with an %v key = %v, want %q", params, err, want)
+		}
+	}
+}
+
+func TestSignWebRefusesKeyNotP256(t *testing.T) {
+	webCAPEM, webCAKey := newWebCA(t)
+	id := uuid.New()
+	_, err := SignWeb(webCAPEM, webCAKey, &newECDSAKey(t, elliptic.P384()).PublicKey, id, "kitchen", epoch)
+	want := "ca: web certificate for node " + id.String() + ": its key is ECDSA P-384, want ECDSA P-256"
+	if err == nil || err.Error() != want {
+		t.Errorf("SignWeb with a P-384 key = %v, want %q", err, want)
+	}
+}
+
+func TestEachCASignsOnlyItsOwnCertificates(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	id := uuid.New()
+	_, err := SignNode(webCAPEM, caKey, newNodeKey(t).PublicKey(), id, "kitchen", epoch)
+	if err == nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") || !strings.Contains(err.Error(), "ECDSA") {
+		t.Errorf("SignNode with the web CA = %v, want it refused as a cluster CA with an ECDSA key", err)
+	}
+	_, err = SignWeb(caPEM, webCAKey, &newECDSAKey(t, elliptic.P256()).PublicKey, id, "kitchen", epoch)
+	if err == nil || !strings.HasPrefix(err.Error(), "ca: sign web certificate for node "+id.String()+": ") {
+		t.Errorf("SignWeb with the cluster CA = %v, want the signature refused", err)
+	}
+}
+
+func TestParseCACertTakesEitherCA(t *testing.T) {
+	clusterPEM, _ := newCA(t)
+	webPEM, _ := newWebCA(t)
+	for name, caPEM := range map[string][]byte{"cluster CA": clusterPEM, "web CA": webPEM} {
+		cert, err := ParseCACert(caPEM)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(cert.Raw, parsePEM(t, caPEM).Raw) {
+			t.Errorf("%s: parsed certificate differs from the CA certificate", name)
+		}
+	}
+	if _, err := ParseCACert([]byte("junk")); err == nil || !strings.HasPrefix(err.Error(), "ca: CA certificate: ") {
+		t.Errorf("ParseCACert(junk) = %v, want an error about the CA certificate", err)
+	}
+}
+
+func TestParseCACertRejectsLeaf(t *testing.T) {
+	for name, s := range signers(t) {
+		leafPEM, err := s.sign(uuid.New(), "kitchen", epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseCACert(leafPEM); err == nil || !strings.HasPrefix(err.Error(), "ca: CA certificate: ") || !strings.Contains(err.Error(), "not a CA") {
+			t.Errorf("ParseCACert(a certificate from %s) = %v, want it refused as not a CA", name, err)
+		}
+	}
+}
+
+// otherCAs are CA certificates that are not a cluster CA, each with the name
+// of its key.
+func otherCAs(t *testing.T) map[string]struct {
+	pem     []byte
+	keyName string
+} {
+	t.Helper()
+	webCAPEM, _ := newWebCA(t)
+	return map[string]struct {
+		pem     []byte
+		keyName string
+	}{
+		"web CA":       {webCAPEM, "ECDSA"},
+		"ML-DSA-44 CA": {selfSignedCA(t, newMLDSAKey(t, mldsa.MLDSA44())), "ML-DSA-44"},
+		"ML-DSA-87 CA": {selfSignedCA(t, newMLDSAKey(t, mldsa.MLDSA87())), "ML-DSA-87"},
+	}
+}
+
+func TestParseClusterCARequiresMLDSA65(t *testing.T) {
+	caPEM, _ := newCA(t)
+	cert, err := ParseClusterCA(caPEM)
+	if err != nil || !slices.Equal(cert.Raw, parsePEM(t, caPEM).Raw) {
+		t.Fatalf("ParseClusterCA(cluster CA) = %v; want the CA certificate", err)
+	}
+	for name, other := range otherCAs(t) {
+		_, err := ParseClusterCA(other.pem)
+		if err == nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") || !strings.Contains(err.Error(), other.keyName) || !strings.Contains(err.Error(), "ML-DSA-65") {
+			t.Errorf("ParseClusterCA(%s) = %v, want a cluster CA error naming its %s key and ML-DSA-65", name, err, other.keyName)
+		}
 	}
 }
 
@@ -205,22 +460,22 @@ func TestPeerIDRejectsNonUUIDSubject(t *testing.T) {
 }
 
 func TestNeedsRenewalAtTwoThirds(t *testing.T) {
-	caPEM, caKey := newCA(t)
-	key := newKey(t)
-	certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, uuid.New(), "kitchen", epoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		days int
-		want bool
-	}{{19, false}, {21, true}} {
-		got, err := NeedsRenewal(certPEM, epoch.Add(time.Duration(tc.days)*day))
+	for name, s := range signers(t) {
+		certPEM, err := s.sign(uuid.New(), "kitchen", epoch)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != tc.want {
-			t.Errorf("day %d: NeedsRenewal = %v, want %v", tc.days, got, tc.want)
+		for _, tc := range []struct {
+			days int
+			want bool
+		}{{19, false}, {21, true}} {
+			got, err := NeedsRenewal(certPEM, epoch.Add(time.Duration(tc.days)*day))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("%s, day %d: NeedsRenewal = %v, want %v", name, tc.days, got, tc.want)
+			}
 		}
 	}
 }
@@ -316,9 +571,23 @@ var expiryCases = []struct {
 	{"expired", epoch.Add(400 * day), false},
 }
 
-// peerCheckErrors are the errors VerifyPeer reports for a certificate from the
-// cluster CA.
-var peerCheckErrors = []error{ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired}
+// peerCheckErrors are the errors with which VerifyChain and VerifyPeer reject
+// a certificate.
+var peerCheckErrors = []error{ErrNotNodeKey, ErrNotNodeSignature, ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired}
+
+// wantOnlyPeerCheckError fails the test unless err is want, and no other of
+// peerCheckErrors, and names node id.
+func wantOnlyPeerCheckError(t *testing.T, err, want error, id uuid.UUID) {
+	t.Helper()
+	for _, sentinel := range peerCheckErrors {
+		if errors.Is(err, sentinel) != (sentinel == want) {
+			t.Fatalf("err = %v, want %v and no other peer-check error", err, want)
+		}
+	}
+	if !strings.Contains(err.Error(), id.String()) {
+		t.Errorf("error %q does not name the node", err)
+	}
+}
 
 func TestVerifyRejectsNodesNotApproved(t *testing.T) {
 	// Only a removed record means removed: a peer may have no record of a node
@@ -337,15 +606,7 @@ func TestVerifyRejectsNodesNotApproved(t *testing.T) {
 				caPEM, caKey := newCA(t)
 				m := newMember(t, caPEM, caKey, epoch)
 				verify := mustVerifier(t, caPEM, record.lookup(m), at(tc.now), tc.allowExpired)
-				err := verify([][]byte{m.rawCert})
-				for _, sentinel := range peerCheckErrors {
-					if errors.Is(err, sentinel) != (sentinel == record.want) {
-						t.Fatalf("err = %v, want %v and no other peer-check error", err, record.want)
-					}
-				}
-				if err == nil || !strings.Contains(err.Error(), m.id.String()) {
-					t.Errorf("error %v does not name the node", err)
-				}
+				wantOnlyPeerCheckError(t, verify([][]byte{m.rawCert}), record.want, m.id)
 			})
 		}
 	}
@@ -388,37 +649,168 @@ func TestVerifyRejectsWrongPublicKey(t *testing.T) {
 			caPEM, caKey := newCA(t)
 			genuine := newMember(t, caPEM, caKey, epoch)
 			// A genuine CA signature over the member's UUID, but someone else's key.
-			impostorKey := newKey(t)
-			certPEM, err := SignNode(caPEM, caKey, &impostorKey.PublicKey, genuine.id, "kitchen", epoch)
+			certPEM, err := SignNode(caPEM, caKey, newNodeKey(t).PublicKey(), genuine.id, "kitchen", epoch)
 			if err != nil {
 				t.Fatal(err)
 			}
 			verify := mustVerifier(t, caPEM, genuine.approved(), at(tc.now), tc.allowExpired)
-			err = verify([][]byte{parsePEM(t, certPEM).Raw})
-			for _, sentinel := range peerCheckErrors {
-				if errors.Is(err, sentinel) != (sentinel == ErrKeyMismatch) {
-					t.Fatalf("err = %v, want ErrKeyMismatch and no other peer-check error", err)
-				}
-			}
-			if !strings.Contains(err.Error(), genuine.id.String()) {
-				t.Errorf("error %q does not name the node", err)
-			}
+			wantOnlyPeerCheckError(t, verify([][]byte{parsePEM(t, certPEM).Raw}), ErrKeyMismatch, genuine.id)
 		})
 	}
 }
 
-func TestVerifyPeerRejectsUnusableCAAtConstruction(t *testing.T) {
+func TestVerifyRejectsWebCertificateOfApprovedMember(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	m := newMember(t, caPEM, caKey, epoch)
+	webKey := newECDSAKey(t, elliptic.P256())
+	webPEM, err := SignWeb(webCAPEM, webCAKey, &webKey.PublicKey, m.id, "kitchen", epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := parsePEM(t, webPEM).Raw
+	// Not even a member list that records the web key for the node makes the
+	// web certificate a node identity.
+	for name, lookup := range map[string]MemberLookup{
+		"node key recorded": m.approved(),
+		"web key recorded":  m.lookup(Approved(publicKeyDER(t, &webKey.PublicKey))),
+	} {
+		for verifier, verify := range verifiers(t, caPEM, lookup, at(epoch.Add(day))) {
+			t.Run(name+"/"+verifier, func(t *testing.T) {
+				err := verify([][]byte{web})
+				wantOnlyPeerCheckError(t, err, ErrNotNodeKey, m.id)
+				if !strings.Contains(err.Error(), "ECDSA") {
+					t.Errorf("error %q does not name the certificate's ECDSA key", err)
+				}
+			})
+		}
+	}
+}
+
+// bothUsages are the extended key usages of a node certificate.
+var bothUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+
+// issueLeaf issues a certificate for id, carrying pub and the given extended
+// key usages, signed by the CA certificate parentPEM with parentKey. It
+// bypasses SignNode and SignWeb, which allow only what they are for.
+func issueLeaf(t *testing.T, parentPEM []byte, parentKey crypto.Signer, pub any, id uuid.UUID, usages []x509.ExtKeyUsage) []byte {
+	t.Helper()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: id.String()},
+		NotBefore:    epoch,
+		NotAfter:     epoch.Add(CertLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  usages,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parsePEM(t, parentPEM), pub, parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
+func TestVerifyRejectsLeafWithoutMLDSA65Key(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	for _, tc := range []struct {
+		name      string
+		parentPEM []byte
+		parentKey crypto.Signer
+		pub       any
+		keyName   string
+	}{
+		// The cluster CA's own signature chains, but an ECDSA key is no node identity.
+		{"ECDSA from the cluster CA", caPEM, caKey, &newECDSAKey(t, elliptic.P256()).PublicKey, "ECDSA"},
+		{"ECDSA from an ECDSA CA", webCAPEM, webCAKey, &newECDSAKey(t, elliptic.P256()).PublicKey, "ECDSA"},
+		{"ML-DSA-44 from the cluster CA", caPEM, caKey, newMLDSAKey(t, mldsa.MLDSA44()).PublicKey(), "ML-DSA-44"},
+		{"ML-DSA-87 from the cluster CA", caPEM, caKey, newMLDSAKey(t, mldsa.MLDSA87()).PublicKey(), "ML-DSA-87"},
+	} {
+		id := uuid.New()
+		raw := issueLeaf(t, tc.parentPEM, tc.parentKey, tc.pub, id, bothUsages)
+		// The member list records the leaf's own key, so only its kind is wrong.
+		approve := func(uuid.UUID) Membership { return Approved(publicKeyDER(t, tc.pub)) }
+		for verifier, verify := range verifiers(t, caPEM, approve, at(epoch.Add(day))) {
+			t.Run(tc.name+"/"+verifier, func(t *testing.T) {
+				err := verify([][]byte{raw})
+				wantOnlyPeerCheckError(t, err, ErrNotNodeKey, id)
+				if !strings.Contains(err.Error(), "its key is "+tc.keyName) {
+					t.Errorf("error %q does not name the certificate's %s key", err, tc.keyName)
+				}
+			})
+		}
+	}
+}
+
+func TestVerifyRejectsLeafNotSignedWithMLDSA65(t *testing.T) {
+	caPEM, _ := newCA(t)
+	webCAPEM, webCAKey := newWebCA(t)
+	ca44Key := newMLDSAKey(t, mldsa.MLDSA44())
+	for _, tc := range []struct {
+		name          string
+		parentPEM     []byte
+		parentKey     crypto.Signer
+		signatureName string
+	}{
+		{"ECDSA CA", webCAPEM, webCAKey, "ECDSA-SHA256"},
+		{"ML-DSA-44 CA", selfSignedCA(t, ca44Key), ca44Key, "ML-DSA-44"},
+	} {
+		id := uuid.New()
+		key := newNodeKey(t)
+		raw := issueLeaf(t, tc.parentPEM, tc.parentKey, key.PublicKey(), id, bothUsages)
+		approve := func(uuid.UUID) Membership { return Approved(publicKeyDER(t, key.PublicKey())) }
+		for verifier, verify := range verifiers(t, caPEM, approve, at(epoch.Add(day))) {
+			t.Run(tc.name+"/"+verifier, func(t *testing.T) {
+				err := verify([][]byte{raw})
+				wantOnlyPeerCheckError(t, err, ErrNotNodeSignature, id)
+				if !strings.Contains(err.Error(), "signed with "+tc.signatureName) {
+					t.Errorf("error %q does not name the %s signature", err, tc.signatureName)
+				}
+			})
+		}
+	}
+}
+
+func TestVerifyRejectsUnusableCAAtConstruction(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	other := newMember(t, caPEM, caKey, epoch)
-	for name, input := range map[string][]byte{
-		"not PEM": []byte("junk"),
-		"bad DER": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}),
-	} {
+	inputs := map[string]struct {
+		pem  []byte
+		says []string // what the error must say besides naming the cluster CA
+	}{
+		"not PEM":  {[]byte("junk"), nil},
+		"bad DER":  {pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}), nil},
+		"not a CA": {pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.rawCert}), []string{"not a CA"}},
+	}
+	for name, ca := range otherCAs(t) {
+		inputs[name] = struct {
+			pem  []byte
+			says []string
+		}{ca.pem, []string{ca.keyName, "ML-DSA-65"}}
+	}
+	for name, input := range inputs {
 		t.Run(name, func(t *testing.T) {
-			verify, err := VerifyPeer(input, other.approved(), at(epoch), false)
-			if err == nil || verify != nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") {
-				t.Fatalf("VerifyPeer = %v; want a construction error about the cluster CA certificate", err)
+			wantRefused := func(constructor string, err error) {
+				t.Helper()
+				if err == nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") {
+					t.Fatalf("%s = %v; want a construction error about the cluster CA certificate", constructor, err)
+				}
+				for _, part := range input.says {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("%s = %v; want it to say %q", constructor, err, part)
+					}
+				}
 			}
+			chain, err := VerifyChain(input.pem, at(epoch))
+			if chain != nil {
+				t.Error("VerifyChain returned a check")
+			}
+			wantRefused("VerifyChain", err)
+			verify, err := VerifyPeer(input.pem, other.approved(), at(epoch), false)
+			if verify != nil {
+				t.Error("VerifyPeer returned a check")
+			}
+			wantRefused("VerifyPeer", err)
 		})
 	}
 }
@@ -434,8 +826,10 @@ type certInput struct {
 func certInputs(t *testing.T) map[string]certInput {
 	t.Helper()
 	caPEM, caKey := newCA(t)
-	key := newKey(t)
-	nodePEM, err := SignNode(caPEM, caKey, &key.PublicKey, uuid.New(), "kitchen", epoch)
+	webCAPEM, webCAKey := newWebCA(t)
+	key := newNodeKey(t)
+	webKey := newECDSAKey(t, elliptic.P256())
+	nodePEM, err := SignNode(caPEM, caKey, key.PublicKey(), uuid.New(), "kitchen", epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,15 +839,23 @@ func certInputs(t *testing.T) map[string]certInput {
 			_, err := Fingerprint(certPEM)
 			return err
 		}},
-		"ParseCACert": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+		"ParseCACert": {"ca: CA certificate: ", caPEM, func(certPEM []byte) error {
 			_, err := ParseCACert(certPEM)
 			return err
 		}},
-		"SignNode": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
-			_, err := SignNode(certPEM, caKey, &key.PublicKey, uuid.New(), "kitchen", epoch)
+		"ParseClusterCA": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			_, err := ParseClusterCA(certPEM)
 			return err
 		}},
-		"NeedsRenewal": {"ca: node certificate: ", nodePEM, func(certPEM []byte) error {
+		"SignNode": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			_, err := SignNode(certPEM, caKey, key.PublicKey(), uuid.New(), "kitchen", epoch)
+			return err
+		}},
+		"SignWeb": {"ca: web CA certificate: ", webCAPEM, func(certPEM []byte) error {
+			_, err := SignWeb(certPEM, webCAKey, &webKey.PublicKey, uuid.New(), "kitchen", epoch)
+			return err
+		}},
+		"NeedsRenewal": {"ca: certificate: ", nodePEM, func(certPEM []byte) error {
 			_, err := NeedsRenewal(certPEM, epoch)
 			return err
 		}},
@@ -516,26 +918,6 @@ func TestVerifyAllowExpiredStillRejectsExpiredCA(t *testing.T) {
 	}
 }
 
-// signLeaf issues a certificate for id with the given extended key usages,
-// bypassing SignNode, which always sets both.
-func signLeaf(t *testing.T, caPEM []byte, caKey *ecdsa.PrivateKey, id uuid.UUID, usages []x509.ExtKeyUsage) []byte {
-	t.Helper()
-	key := newKey(t)
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: id.String()},
-		NotBefore:    epoch,
-		NotAfter:     epoch.Add(NodeCertLifetime),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  usages,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, parsePEM(t, caPEM), &key.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return der
-}
-
 func TestVerifyRequiresServerAndClientAuth(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	id := uuid.New()
@@ -548,7 +930,7 @@ func TestVerifyRequiresServerAndClientAuth(t *testing.T) {
 		"none":        nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := verify([][]byte{signLeaf(t, caPEM, caKey, id, usages)})
+			err := verify([][]byte{issueLeaf(t, caPEM, caKey, newNodeKey(t).PublicKey(), id, usages)})
 			if err == nil || !strings.Contains(err.Error(), id.String()) || !strings.Contains(err.Error(), "key usage") {
 				t.Fatalf("err = %v, want a key-usage rejection naming %s", err, id)
 			}
@@ -556,43 +938,37 @@ func TestVerifyRequiresServerAndClientAuth(t *testing.T) {
 	}
 }
 
-func TestSignNodeRejectsEmptyHostname(t *testing.T) {
-	caPEM, caKey := newCA(t)
-	key := newKey(t)
+func TestSignRejectsEmptyHostname(t *testing.T) {
 	id := uuid.New()
-	for _, hostname := range []string{"", ".", ".local", ".LOCAL", ".local."} {
-		_, err := SignNode(caPEM, caKey, &key.PublicKey, id, hostname, epoch)
-		want := `ca: certificate for node ` + id.String() + `: hostname "` + hostname + `" is empty after removing any trailing dot and ".local" suffix`
-		if err == nil || err.Error() != want {
-			t.Errorf("SignNode(%q) = %v, want %q", hostname, err, want)
+	for name, s := range signers(t) {
+		for _, hostname := range []string{"", ".", ".local", ".LOCAL", ".local."} {
+			_, err := s.sign(id, hostname, epoch)
+			want := `ca: ` + s.what + ` for node ` + id.String() + `: hostname "` + hostname + `" is empty after removing any trailing dot and ".local" suffix`
+			if err == nil || err.Error() != want {
+				t.Errorf("%s(%q) = %v, want %q", name, hostname, err, want)
+			}
 		}
-	}
-	certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, id, "x.local", epoch)
-	if err != nil {
-		t.Fatalf("SignNode(%q): %v", "x.local", err)
-	}
-	if got, want := parsePEM(t, certPEM).DNSNames, []string{"x", "x.local", "homestead.local"}; !slices.Equal(got, want) {
-		t.Errorf("SignNode(%q) DNS names = %v, want %v", "x.local", got, want)
 	}
 }
 
-func TestSignNodeStripsOneLocalSuffix(t *testing.T) {
-	caPEM, caKey := newCA(t)
-	key := newKey(t)
-	for hostname, want := range map[string][]string{
-		"kitchen":             {"kitchen", "kitchen.local", "homestead.local"},
-		"kitchen.":            {"kitchen", "kitchen.local", "homestead.local"},
-		"kitchen.local":       {"kitchen", "kitchen.local", "homestead.local"},
-		"kitchen.local.":      {"kitchen", "kitchen.local", "homestead.local"},
-		"Kitchen.LOCAL":       {"Kitchen", "Kitchen.local", "homestead.local"},
-		"kitchen.local.local": {"kitchen.local", "kitchen.local.local", "homestead.local"},
-	} {
-		certPEM, err := SignNode(caPEM, caKey, &key.PublicKey, uuid.New(), hostname, epoch)
-		if err != nil {
-			t.Fatalf("SignNode(%q): %v", hostname, err)
-		}
-		if got := parsePEM(t, certPEM).DNSNames; !slices.Equal(got, want) {
-			t.Errorf("SignNode(%q) DNS names = %v, want %v", hostname, got, want)
+func TestSignStripsOneLocalSuffix(t *testing.T) {
+	for name, s := range signers(t) {
+		for hostname, want := range map[string][]string{
+			"kitchen":             {"kitchen", "kitchen.local", "homestead.local"},
+			"kitchen.":            {"kitchen", "kitchen.local", "homestead.local"},
+			"kitchen.local":       {"kitchen", "kitchen.local", "homestead.local"},
+			"kitchen.local.":      {"kitchen", "kitchen.local", "homestead.local"},
+			"Kitchen.LOCAL":       {"Kitchen", "Kitchen.local", "homestead.local"},
+			"kitchen.local.local": {"kitchen.local", "kitchen.local.local", "homestead.local"},
+			"x.local":             {"x", "x.local", "homestead.local"},
+		} {
+			certPEM, err := s.sign(uuid.New(), hostname, epoch)
+			if err != nil {
+				t.Fatalf("%s(%q): %v", name, hostname, err)
+			}
+			if got := parsePEM(t, certPEM).DNSNames; !slices.Equal(got, want) {
+				t.Errorf("%s(%q) DNS names = %v, want %v", name, hostname, got, want)
+			}
 		}
 	}
 }

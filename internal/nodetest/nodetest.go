@@ -6,9 +6,7 @@
 package nodetest
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -33,7 +31,7 @@ import (
 // shares. Certificates and the peer checks use the real clock.
 type Cluster struct {
 	caPEM  []byte
-	caKey  *ecdsa.PrivateKey
+	caKey  *mldsa.PrivateKey
 	chain  transport.ChainVerifier
 	verify transport.PeerVerifier
 
@@ -84,8 +82,8 @@ func (c *Cluster) set(id uuid.UUID, m ca.Membership) {
 	c.members[id] = m
 }
 
-// Node is a member's identity: its UUID, its key, and a certificate from the
-// cluster CA.
+// Node is a member's identity: its UUID, its ML-DSA-65 key, and a certificate
+// from the cluster CA.
 type Node struct {
 	ID        uuid.UUID
 	cluster   *Cluster
@@ -93,20 +91,20 @@ type Node struct {
 	cert      *tls.Certificate
 }
 
-// AddNode makes a node with a new UUID, its own key, and a certificate from
-// the cluster CA, and records it as an approved member.
+// AddNode makes a node with a new UUID, its own ML-DSA-65 key, and a
+// certificate from the cluster CA, and records it as an approved member.
 func (c *Cluster) AddNode(t testing.TB) *Node {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	publicKey, err := x509.MarshalPKIXPublicKey(key.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := &Node{ID: uuid.New(), cluster: c, publicKey: publicKey}
-	certPEM, err := ca.SignNode(c.caPEM, c.caKey, &key.PublicKey, n.ID, "nodetest", time.Now())
+	certPEM, err := ca.SignNode(c.caPEM, c.caKey, key.PublicKey(), n.ID, "nodetest", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -201,8 +201,12 @@ func unsent(req *http.Request, err error) error {
 // which every node certificate carries, whatever address it dials. It never
 // presents a client certificate. A call whose URL is not https fails before
 // anything is sent.
+//
+// caCertPEM must be the cluster CA, which ca.ParseClusterCA accepts, not the
+// web CA: so a web certificate, which only browsers are shown, never verifies,
+// and the client always sees the node's ML-DSA certificate.
 func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
-	caCert, err := ca.ParseCACert(caCertPEM)
+	caCert, err := ca.ParseClusterCA(caCertPEM)
 	if err != nil {
 		return nil, fmt.Errorf("transport: public client: %w", err)
 	}

@@ -758,9 +758,22 @@ func TestPublicClientRejectsOtherCA(t *testing.T) {
 }
 
 func TestPublicClientRejectsUnusableCA(t *testing.T) {
-	client, err := PublicClient(&net.Dialer{}, []byte("junk"))
-	if client != nil || err == nil || !strings.Contains(err.Error(), "cluster CA certificate") {
-		t.Fatalf("PublicClient(junk) = %v, %v; want an error about the cluster CA certificate", client, err)
+	webCAPEM, _, err := ca.CreateWebCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, input := range map[string]struct {
+		pem  []byte
+		says string
+	}{
+		"junk": {[]byte("junk"), "not a PEM certificate"},
+		// Pinning the web CA would trust what only browsers are shown.
+		"web CA": {webCAPEM, "its key is ECDSA, want ML-DSA-65"},
+	} {
+		client, err := PublicClient(&net.Dialer{}, input.pem)
+		if client != nil || err == nil || !strings.Contains(err.Error(), "cluster CA certificate") || !strings.Contains(err.Error(), input.says) {
+			t.Errorf("PublicClient(%s) = %v, %v; want an error about the cluster CA certificate saying %q", name, client, err, input.says)
+		}
 	}
 }
 

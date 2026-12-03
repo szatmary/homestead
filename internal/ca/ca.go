@@ -1,11 +1,20 @@
-// Package ca creates the cluster certificate authority, signs node
-// certificates, and decides whether a peer's certificate is acceptable.
+// Package ca creates the cluster's two certificate authorities, signs the
+// certificates they issue, and decides whether a peer's certificate is
+// acceptable.
+//
+// The cluster CA is ML-DSA-65 (spec §4, §9). It signs node certificates,
+// which carry a node's ML-DSA-65 key and are its identity. The web CA is
+// ECDSA P-256. It signs only the web certificates that browsers are shown,
+// because browsers cannot verify ML-DSA. Nothing trusts the web CA, or any
+// ECDSA certificate, for node identity.
 package ca
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -23,27 +32,53 @@ import (
 )
 
 const (
-	// NodeCertLifetime is how long a node certificate is valid.
-	NodeCertLifetime = 30 * 24 * time.Hour
+	// CertLifetime is how long a node certificate, and a web certificate, is
+	// valid.
+	CertLifetime = 30 * 24 * time.Hour
 
 	caLifetimeYears = 10
 	// backdate tolerates small clock differences between machines.
 	backdate = 5 * time.Minute
 )
 
-// Create makes a self-signed cluster CA valid for ten years.
-func Create(now time.Time) (certPEM []byte, key *ecdsa.PrivateKey, err error) {
-	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// Create makes the cluster CA: a self-signed ML-DSA-65 certificate, valid for
+// ten years, that signs node certificates.
+func Create(now time.Time) (certPEM []byte, key *mldsa.PrivateKey, err error) {
+	key, err = mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
-		return nil, nil, fmt.Errorf("ca: generate CA key: %w", err)
+		return nil, nil, fmt.Errorf("ca: generate the cluster CA key: %w", err)
 	}
-	serial, err := newSerial()
+	certPEM, err = selfSign(key, "Homestead cluster CA", now)
 	if err != nil {
 		return nil, nil, err
 	}
+	return certPEM, key, nil
+}
+
+// CreateWebCA makes the web CA: a self-signed ECDSA P-256 certificate, valid
+// for ten years, that signs web certificates and nothing else.
+func CreateWebCA(now time.Time) (certPEM []byte, key *ecdsa.PrivateKey, err error) {
+	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ca: generate the web CA key: %w", err)
+	}
+	certPEM, err = selfSign(key, "Homestead cluster web CA", now)
+	if err != nil {
+		return nil, nil, err
+	}
+	return certPEM, key, nil
+}
+
+// selfSign makes a self-signed CA certificate for key with the common name
+// name, valid for ten years, that signs leaf certificates and no other CA's.
+func selfSign(key crypto.Signer, name string, now time.Time) ([]byte, error) {
+	serial, err := newSerial()
+	if err != nil {
+		return nil, err
+	}
 	template := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "Homestead cluster CA"},
+		Subject:               pkix.Name{CommonName: name},
 		NotBefore:             now.Add(-backdate),
 		NotAfter:              now.AddDate(caLifetimeYears, 0, 0),
 		IsCA:                  true,
@@ -51,15 +86,15 @@ func Create(now time.Time) (certPEM []byte, key *ecdsa.PrivateKey, err error) {
 		MaxPathLenZero:        true,
 		KeyUsage:              x509.KeyUsageCertSign,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ca: sign CA certificate: %w", err)
+		return nil, fmt.Errorf("ca: sign the %s certificate: %w", name, err)
 	}
-	return encodePEM(der), key, nil
+	return encodePEM(der), nil
 }
 
-// Fingerprint is the hex SHA-256 of the certificate's DER encoding; it is
-// the cluster's identity.
+// Fingerprint is the hex SHA-256 of the certificate's DER encoding. The
+// cluster CA's is the cluster's identity.
 func Fingerprint(certPEM []byte) (string, error) {
 	cert, err := parseCertPEM(certPEM)
 	if err != nil {
@@ -69,53 +104,139 @@ func Fingerprint(certPEM []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// ParseCACert parses the cluster CA certificate: input holding exactly one PEM
-// certificate and nothing else but whitespace.
+// ParseCACert parses a CA certificate, the cluster CA's or the web CA's: input
+// holding exactly one PEM certificate and nothing else but whitespace, which
+// must be a CA certificate. It does not look at the key; ParseClusterCA adds
+// the cluster CA's rule.
 func ParseCACert(caCertPEM []byte) (*x509.Certificate, error) {
-	cert, err := parseCertPEM(caCertPEM)
+	return parseCA(caCertPEM, "CA")
+}
+
+// ParseClusterCA parses the cluster CA certificate as ParseCACert does, and
+// also requires its ML-DSA-65 key, so that the web CA, or a CA with any other
+// key, is never taken for it. Whatever trusts the cluster CA reads it with
+// ParseClusterCA: VerifyChain, VerifyPeer, SignNode, and a client that pins it.
+func ParseClusterCA(caCertPEM []byte) (*x509.Certificate, error) {
+	cert, err := parseCA(caCertPEM, "cluster CA")
 	if err != nil {
-		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
+		return nil, err
+	}
+	if !isNodeKey(cert) {
+		return nil, fmt.Errorf("ca: cluster CA certificate: its key is %s, want ML-DSA-65", keyName(cert))
 	}
 	return cert, nil
 }
 
+// parseCA parses input holding exactly one PEM certificate, which must be a
+// CA certificate. which names the CA in errors.
+func parseCA(certPEM []byte, which string) (*x509.Certificate, error) {
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return nil, fmt.Errorf("ca: %s certificate: %w", which, err)
+	}
+	if !cert.IsCA {
+		return nil, fmt.Errorf("ca: %s certificate: %q is not a CA certificate", which, cert.Subject.CommonName)
+	}
+	return cert, nil
+}
+
+// isNodeKey reports whether cert's public key is ML-DSA-65, the key of the
+// cluster CA and of every node certificate.
+func isNodeKey(cert *x509.Certificate) bool {
+	pub, ok := cert.PublicKey.(*mldsa.PublicKey)
+	return ok && pub.Parameters() == mldsa.MLDSA65()
+}
+
+// keyName names cert's public key: its ML-DSA parameter set, or for any other
+// key its algorithm.
+func keyName(cert *x509.Certificate) string {
+	if pub, ok := cert.PublicKey.(*mldsa.PublicKey); ok {
+		return pub.Parameters().String()
+	}
+	return cert.PublicKeyAlgorithm.String()
+}
+
 // ClusterDNSName is the cluster's name on the local network. Every node
-// certificate carries it, so a client that reaches any node by this name can
-// verify that node against the cluster CA.
+// certificate and web certificate carries it, so a client that reaches any
+// node by this name can verify that node.
 const ClusterDNSName = "homestead" + mdnsSuffix
 
-// SignNode issues a server-and-client certificate for a node, with the node
-// UUID as the subject common name. Its DNS names are the hostname, the
-// hostname under .local, and ClusterDNSName. One trailing ".local" (in any
+// SignNode issues a node certificate, signed by the cluster CA: a
+// server-and-client certificate for pub, which must be an ML-DSA-65 key, with
+// the node UUID as the subject common name. Its DNS names are the hostname,
+// the hostname under .local, and ClusterDNSName. One trailing ".local" (in any
 // case) and a trailing dot are removed from hostname first, so "kitchen.local"
 // and "kitchen" give the same names. A hostname that is empty once they are
 // removed is an error.
-func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
+func SignNode(caCertPEM []byte, caKey *mldsa.PrivateKey, pub *mldsa.PublicKey,
 	id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
-	name := bareHostname(hostname)
-	if name == "" {
-		return nil, fmt.Errorf("ca: certificate for node %s: hostname %q is empty after removing any trailing dot and %q suffix", id, hostname, mdnsSuffix)
+	const what = "certificate"
+	if params := pub.Parameters(); params != mldsa.MLDSA65() {
+		return nil, fmt.Errorf("ca: %s for node %s: its key is %v, want ML-DSA-65", what, id, params)
 	}
-	caCert, err := ParseCACert(caCertPEM)
+	template, err := leafTemplate(what, id, hostname, now, x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth)
 	if err != nil {
 		return nil, err
+	}
+	caCert, err := ParseClusterCA(caCertPEM)
+	if err != nil {
+		return nil, err
+	}
+	return issue(what, id, template, caCert, pub, caKey)
+}
+
+// SignWeb issues a node's web certificate, the one browsers are shown, signed
+// by the web CA: a server certificate for pub, which must be an ECDSA P-256
+// key, with the same subject, DNS names, and lifetime as the node certificate
+// SignNode issues for id, hostname, and now.
+func SignWeb(webCACertPEM []byte, webCAKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
+	id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
+	const what = "web certificate"
+	if pub.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("ca: %s for node %s: its key is ECDSA %s, want ECDSA P-256", what, id, pub.Curve.Params().Name)
+	}
+	template, err := leafTemplate(what, id, hostname, now, x509.ExtKeyUsageServerAuth)
+	if err != nil {
+		return nil, err
+	}
+	webCACert, err := parseCA(webCACertPEM, "web CA")
+	if err != nil {
+		return nil, err
+	}
+	return issue(what, id, template, webCACert, pub, webCAKey)
+}
+
+// leafTemplate returns the template of a certificate for node id: the UUID as
+// the subject common name, the DNS names SignNode describes for hostname,
+// valid for CertLifetime from now, for digital signatures with the given
+// extended key usages. what names the certificate in errors.
+func leafTemplate(what string, id uuid.UUID, hostname string, now time.Time, usages ...x509.ExtKeyUsage) (*x509.Certificate, error) {
+	name := bareHostname(hostname)
+	if name == "" {
+		return nil, fmt.Errorf("ca: %s for node %s: hostname %q is empty after removing any trailing dot and %q suffix", what, id, hostname, mdnsSuffix)
 	}
 	serial, err := newSerial()
 	if err != nil {
 		return nil, err
 	}
-	template := &x509.Certificate{
+	return &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: id.String()},
 		NotBefore:    now.Add(-backdate),
-		NotAfter:     now.Add(NodeCertLifetime),
+		NotAfter:     now.Add(CertLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		ExtKeyUsage:  usages,
 		DNSNames:     []string{name, name + mdnsSuffix, ClusterDNSName},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, caCert, pub, caKey)
+	}, nil
+}
+
+// issue signs the certificate that template describes, for pub, with the CA
+// certificate parent and its key parentKey. what names the certificate, and
+// id its node, in errors.
+func issue(what string, id uuid.UUID, template, parent *x509.Certificate, pub crypto.PublicKey, parentKey crypto.Signer) ([]byte, error) {
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, pub, parentKey)
 	if err != nil {
-		return nil, fmt.Errorf("ca: sign certificate for node %s: %w", id, err)
+		return nil, fmt.Errorf("ca: sign %s for node %s: %w", what, id, err)
 	}
 	return encodePEM(der), nil
 }
@@ -137,7 +258,7 @@ func bareHostname(hostname string) string {
 func NeedsRenewal(certPEM []byte, now time.Time) (bool, error) {
 	cert, err := parseCertPEM(certPEM)
 	if err != nil {
-		return false, fmt.Errorf("ca: node certificate: %w", err)
+		return false, fmt.Errorf("ca: certificate: %w", err)
 	}
 	renewAt := cert.NotBefore.Add(cert.NotAfter.Sub(cert.NotBefore) * 2 / 3)
 	return !now.Before(renewAt), nil

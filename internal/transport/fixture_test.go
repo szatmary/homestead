@@ -2,9 +2,7 @@ package transport
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -34,7 +32,7 @@ const day = 24 * time.Hour
 // cluster is a CA and the member list that every node in a test shares.
 type cluster struct {
 	caPEM []byte
-	caKey *ecdsa.PrivateKey
+	caKey *mldsa.PrivateKey
 	// now is when the cluster was made, by the clock PublicClient checks
 	// certificates against: the real one, or a synctest bubble's.
 	// Certificates are issued relative to it.
@@ -110,14 +108,14 @@ func (c *cluster) verifier(t *testing.T) PeerVerifier {
 // node is a node identity: its UUID, its key, and its current certificate.
 type node struct {
 	id   uuid.UUID
-	key  *ecdsa.PrivateKey
+	key  *mldsa.PrivateKey
 	cert atomic.Pointer[tls.Certificate]
 }
 
 // newNode makes an identity for id with a fresh key and no certificate yet.
 func newNode(t *testing.T, id uuid.UUID) *node {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +130,7 @@ func (c *cluster) join(t *testing.T, issued time.Time) *node {
 	t.Helper()
 	n := newNode(t, uuid.New())
 	c.issue(t, n, issued)
-	publicKey, err := x509.MarshalPKIXPublicKey(&n.key.PublicKey)
+	publicKey, err := x509.MarshalPKIXPublicKey(n.key.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +144,7 @@ func (c *cluster) join(t *testing.T, issued time.Time) *node {
 // does, and returns it.
 func (c *cluster) issue(t *testing.T, n *node, issued time.Time) *x509.Certificate {
 	t.Helper()
-	certPEM, err := ca.SignNode(c.caPEM, c.caKey, &n.key.PublicKey, n.id, "kitchen", issued)
+	certPEM, err := ca.SignNode(c.caPEM, c.caKey, n.key.PublicKey(), n.id, "kitchen", issued)
 	if err != nil {
 		t.Fatal(err)
 	}
