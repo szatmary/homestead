@@ -12,14 +12,23 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Follow keeps this node's store, s with clock c, in step with the leader's
-// (spec section 13, "Live stream"). It sends this node's digest, applies the
-// catch-up batch the leader answers with, and then applies each record the
-// leader sends, until the stream ends or ctx is done. Each message is a batch
-// applied whole or not at all.
+// Follow keeps this node's store, s with clock c, in step with the store of
+// node leader, which client calls (spec section 13, "Live stream"). It checks
+// that leader may replicate (records.CheckReplicator), sends this node's
+// digest, and applies the catch-up batch the leader answers with; then it
+// applies each record the leader sends, until the stream ends or ctx is done.
+// Each message is a batch applied whole or not at all (store.ApplyBatch).
+// Before applying each one it checks leader again, so a follower stops by
+// itself once its own store says its leader was removed or made a worker:
+// the error then satisfies errors.Is(err, records.ErrNotReplicator), and
+// nothing more is applied. Follow names leader on its call
+// (transport.WithPeer), so the node the transport verifies is the node the
+// check approved.
 //
 // Follow returns nil only when ctx is done. Every other ending is an error:
 // the leader's, which carries its code (FailedPrecondition once it no longer
@@ -28,25 +37,37 @@ import (
 // than hlc.MaxDrift ahead of c ends Follow with an error that satisfies
 // errors.Is(err, hlc.ErrFuture); the records applied before it stay, since
 // each was valid when it arrived.
-func Follow(ctx context.Context, s *store.Store, c *hlc.Clock, leader pbconnect.PeerServiceClient) error {
+func Follow(ctx context.Context, s *store.Store, c *hlc.Clock, leader uuid.UUID, client pbconnect.PeerServiceClient) error {
+	err := follow(transport.WithPeer(ctx, leader), s, c, leader, client)
+	if ctx.Err() != nil {
+		return nil // Follow was asked to stop
+	}
+	return fmt.Errorf("replication: follow node %s: %w", leader, err)
+}
+
+// follow runs Follow until the stream ends. It always returns an error.
+func follow(ctx context.Context, s *store.Store, c *hlc.Clock, leader uuid.UUID, client pbconnect.PeerServiceClient) error {
+	if err := records.CheckReplicator(s, leader); err != nil {
+		return err
+	}
 	digest, err := s.Digest()
 	if err != nil {
-		return fmt.Errorf("replication: follow: read this node's digest: %w", err)
+		return fmt.Errorf("read this node's digest: %w", err)
 	}
-	stream, err := leader.Replicate(ctx, &pb.ReplicateRequest{Digest: encodeDigest(digest)})
+	stream, err := client.Replicate(ctx, &pb.ReplicateRequest{Digest: encodeDigest(digest)})
 	if err != nil {
-		return followEnded(ctx, err)
+		return err
 	}
-	err = applyStream(s, c, stream)
+	err = applyStream(s, c, leader, stream)
 	if closeErr := stream.Close(); closeErr != nil {
 		err = errors.Join(err, fmt.Errorf("close the stream: %w", closeErr))
 	}
-	return followEnded(ctx, err)
+	return err
 }
 
-// applyStream applies each batch that stream carries, until receiving or
-// applying one fails. It always returns an error.
-func applyStream(s *store.Store, c *hlc.Clock, stream pbconnect.PeerServiceReplicateClientStream) error {
+// applyStream applies each batch that stream from leader carries, until
+// receiving, checking or applying one fails. It always returns an error.
+func applyStream(s *store.Store, c *hlc.Clock, leader uuid.UUID, stream pbconnect.PeerServiceReplicateClientStream) error {
 	for {
 		res, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
@@ -59,19 +80,13 @@ func applyStream(s *store.Store, c *hlc.Clock, stream pbconnect.PeerServiceRepli
 		if err != nil {
 			return fmt.Errorf("the leader's records: %w", err)
 		}
+		if err := records.CheckReplicator(s, leader); err != nil {
+			return err
+		}
 		if err := s.ApplyBatch(c, recs); err != nil {
 			return fmt.Errorf("the leader's records: %w", err)
 		}
 	}
-}
-
-// followEnded returns what Follow returns when its stream ends with err: nil
-// if ctx is done, since Follow was asked to stop, and otherwise err.
-func followEnded(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return nil
-	}
-	return fmt.Errorf("replication: follow: %w", err)
 }
 
 // Replicate streams this node's records to a follower, while this node leads.

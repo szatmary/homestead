@@ -22,6 +22,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodetest"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 	"github.com/szatmary/homestead/internal/transport"
@@ -54,8 +55,8 @@ func newTestNode(t *testing.T, c *nodetest.Cluster) testNode {
 
 // pair is two members of one test cluster: server serves this package's
 // Server on loopback, behind transport.RequireNode, and caller calls it.
-// The server's store holds an approved, leader-eligible node record of the
-// caller.
+// Each one's store holds an approved, leader-eligible node record of the
+// other, so each end's check of the other passes.
 type pair struct {
 	cluster        *nodetest.Cluster
 	server, caller testNode
@@ -75,6 +76,7 @@ func newPair(t *testing.T, configure ...func(*pair)) *pair {
 	p.leading.Store(true)
 	p.sv = NewServer(p.server.Store, p.server.Clock, p.leading.Load, p.skewed.mark)
 	putNode(t, p.server, p.caller.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	for _, c := range configure {
 		c(p)
 	}
@@ -88,14 +90,20 @@ func newPair(t *testing.T, configure ...func(*pair)) *pair {
 	return p
 }
 
-// ctx is the context for the caller's calls to the server.
+// ctx is the context for the caller's own calls to the server, outside
+// MergeWith and Follow, which name the peer themselves.
 func (p *pair) ctx(t *testing.T) context.Context {
 	return transport.WithPeer(t.Context(), p.server.ID)
 }
 
 // mergeWith merges the caller's store with the server's, as the caller.
 func (p *pair) mergeWith(t *testing.T) error {
-	return MergeWith(p.ctx(t), p.caller.Store, p.caller.Clock, p.client)
+	return p.mergeVia(t, p.client)
+}
+
+// mergeVia is mergeWith through client.
+func (p *pair) mergeVia(t *testing.T, client pbconnect.PeerServiceClient) error {
+	return MergeWith(t.Context(), p.caller.Store, p.caller.Clock, p.server.ID, client)
 }
 
 // push sends recs to the server with PushRecords, as the caller.
@@ -165,11 +173,11 @@ type following struct {
 // follow starts the caller following the server. The test's cleanup ends it.
 func (p *pair) follow(t *testing.T) *following {
 	t.Helper()
-	ctx, cancel := context.WithCancel(p.ctx(t))
+	ctx, cancel := context.WithCancel(t.Context())
 	f := &following{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(f.done)
-		f.err = Follow(ctx, p.caller.Store, p.caller.Clock, p.client)
+		f.err = Follow(ctx, p.caller.Store, p.caller.Clock, p.server.ID, p.client)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -307,6 +315,15 @@ func waitUntilHolds(t *testing.T, s *store.Store, want ...store.Record) {
 	}
 }
 
+// wantUnchanged fails the test unless s, whose store it is, still holds
+// exactly before.
+func wantUnchanged(t *testing.T, whose string, s *store.Store, before []store.Record) {
+	t.Helper()
+	if got := all(t, s); !reflect.DeepEqual(got, before) {
+		t.Errorf("the %s's store changed: %+v, want %+v", whose, got, before)
+	}
+}
+
 // wantCode fails the test unless err carries code and contains each of words.
 func wantCode(t *testing.T, err error, code connect.Code, words ...string) {
 	t.Helper()
@@ -379,7 +396,11 @@ func TestMergeWithIsNoOpWhenEqual(t *testing.T) {
 	putSetting(t, p.server, "a", "1")
 	deleteRecord(t, p.server, settingKey("a"))
 	putSetting(t, p.server, "b", "2")
-	if err := p.caller.Store.ApplyBatch(p.caller.Clock, all(t, p.server.Store)); err != nil {
+	serverRecs, callerRecs := all(t, p.server.Store), all(t, p.caller.Store)
+	if err := p.caller.Store.ApplyBatch(p.caller.Clock, serverRecs); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.server.Store.ApplyBatch(p.server.Clock, callerRecs); err != nil {
 		t.Fatal(err)
 	}
 	before := digest(t, p.server.Store)
@@ -441,6 +462,100 @@ func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
 	}
+}
+
+// mayNotReplicate are the ways the caller's store can record the server as a
+// node it may not exchange store records with.
+var mayNotReplicate = map[string]func(t *testing.T, p *pair){
+	"with no node record": func(t *testing.T, p *pair) { deleteRecord(t, p.caller, nodeKey(p.server.ID)) },
+	"pending": func(t *testing.T, p *pair) {
+		putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL)
+	},
+	"removed": func(t *testing.T, p *pair) {
+		putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+	},
+	"a worker (NEVER)": func(t *testing.T, p *pair) {
+		putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
+	},
+}
+
+// wantNotReplicator fails the test unless err says that the server may not
+// replicate, naming it.
+func wantNotReplicator(t *testing.T, p *pair, err error) {
+	t.Helper()
+	if !errors.Is(err, records.ErrNotReplicator) || !strings.Contains(err.Error(), p.server.ID.String()) {
+		t.Fatalf("err = %v, want records.ErrNotReplicator naming the server %s", err, p.server.ID)
+	}
+}
+
+func TestMergeWithRefusesPeerThatMayNotReplicate(t *testing.T) {
+	for name, set := range mayNotReplicate {
+		t.Run(name, func(t *testing.T) {
+			p := newPair(t)
+			set(t, p)
+			putSetting(t, p.caller, "caller-only", "c")
+			putSetting(t, p.server, "server-only", "s")
+			callerBefore, serverBefore := all(t, p.caller.Store), all(t, p.server.Store)
+
+			wantNotReplicator(t, p, p.mergeWith(t))
+			wantUnchanged(t, "caller", p.caller.Store, callerBefore)
+			wantUnchanged(t, "server", p.server.Store, serverBefore)
+			if got := p.calls.all(); len(got) != 0 {
+				t.Errorf("MergeWith called %v, want no call", got)
+			}
+		})
+	}
+}
+
+// afterMerge is a client that runs hook once a Merge response has arrived,
+// before MergeWith sees it.
+type afterMerge struct {
+	pbconnect.PeerServiceClient
+	hook func()
+}
+
+func (c afterMerge) Merge(ctx context.Context, req *pb.MergeRequest) (*pb.MergeResponse, error) {
+	res, err := c.PeerServiceClient.Merge(ctx, req)
+	c.hook()
+	return res, err
+}
+
+func TestMergeWithRechecksPeer(t *testing.T) {
+	t.Run("before applying the response", func(t *testing.T) {
+		p := newPair(t)
+		fromServer := putSetting(t, p.server, "server-only", "s")
+		putSetting(t, p.caller, "caller-only", "c")
+		serverBefore := all(t, p.server.Store)
+		removeServer := func() {
+			putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+		}
+
+		wantNotReplicator(t, p, p.mergeVia(t, afterMerge{PeerServiceClient: p.client, hook: removeServer}))
+		if holds(t, p.caller.Store, fromServer) {
+			t.Error("the caller applied the response of a peer it no longer replicates with")
+		}
+		wantUnchanged(t, "server", p.server.Store, serverBefore)
+		if got, want := p.calls.all(), []string{pbconnect.PeerServiceMergeProcedure}; !slices.Equal(got, want) {
+			t.Errorf("MergeWith called %v, want only %v", got, want)
+		}
+	})
+	t.Run("before pushing", func(t *testing.T) {
+		// The server's own records say it was removed. Once the caller has
+		// applied them, it must push nothing to the server.
+		p := newPair(t)
+		removed := putNode(t, p.server, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+		putSetting(t, p.caller, "caller-only", "c")
+		serverBefore := all(t, p.server.Store)
+
+		wantNotReplicator(t, p, p.mergeWith(t))
+		if !holds(t, p.caller.Store, removed) {
+			t.Error("the caller did not apply the response")
+		}
+		wantUnchanged(t, "server", p.server.Store, serverBefore)
+		if got, want := p.calls.all(), []string{pbconnect.PeerServiceMergeProcedure}; !slices.Equal(got, want) {
+			t.Errorf("MergeWith called %v, want only %v", got, want)
+		}
+	})
 }
 
 func TestPushRecordsFutureStampRejectsBatch(t *testing.T) {
@@ -518,13 +633,12 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 			if err := p.server.Store.ApplyBatch(p.server.Clock, []store.Record{stamped(p, r)}); err != nil {
 				t.Fatal(err)
 			}
+			before := all(t, p.caller.Store)
 
 			if err := p.follow(t).wait(t); !refusedAsSticky(err, r) {
 				t.Fatalf("Follow = %v, want an error naming %s and its stickiness", err, r.Key.ID)
 			}
-			if got := all(t, p.caller.Store); len(got) != 0 {
-				t.Errorf("the caller applied %+v from a refused batch", got)
-			}
+			wantUnchanged(t, "caller", p.caller.Store, before)
 		})
 	}
 }
@@ -539,8 +653,8 @@ func TestFollowAppliesLeaderWrites(t *testing.T) {
 	deleted := deleteRecord(t, p.server, before.Key)
 	waitUntilHolds(t, p.caller.Store, during, deleted)
 
-	if got, want := all(t, p.caller.Store), all(t, p.server.Store); !reflect.DeepEqual(got, want) {
-		t.Errorf("the follower holds %+v, want the leader's %+v", got, want)
+	if leader := all(t, p.server.Store); !holds(t, p.caller.Store, leader...) {
+		t.Errorf("the follower holds %+v, want every record of the leader's %+v", all(t, p.caller.Store), leader)
 	}
 	f.cancel()
 	if err := f.wait(t); err != nil {
@@ -554,14 +668,13 @@ func TestFollowFutureStampFails(t *testing.T) {
 		putSetting(t, p.server, "valid", "v")
 		p.server.wall.Advance(beyondDrift)
 		putSetting(t, p.server, "skewed-write", "f")
+		before := all(t, p.caller.Store)
 
 		err := p.follow(t).wait(t)
 		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
-		if got := all(t, p.caller.Store); len(got) != 0 {
-			t.Errorf("the follower applied %+v from a refused batch", got)
-		}
+		wantUnchanged(t, "follower", p.caller.Store, before)
 	})
 	t.Run("on the live stream, after which earlier records stay", func(t *testing.T) {
 		p := newPair(t)
@@ -586,15 +699,46 @@ func TestFollowFutureStampFails(t *testing.T) {
 	})
 }
 
+func TestFollowRefusesLeaderThatMayNotReplicate(t *testing.T) {
+	for name, set := range mayNotReplicate {
+		t.Run(name, func(t *testing.T) {
+			p := newPair(t)
+			set(t, p)
+			putSetting(t, p.server, "server-only", "s")
+			before := all(t, p.caller.Store)
+
+			wantNotReplicator(t, p, p.follow(t).wait(t))
+			wantUnchanged(t, "caller", p.caller.Store, before)
+			if got := p.calls.all(); len(got) != 0 {
+				t.Errorf("Follow called %v, want no call", got)
+			}
+		})
+	}
+}
+
+func TestFollowEndsWhenLeaderRemovedLocally(t *testing.T) {
+	p := newPair(t)
+	f := p.follow(t)
+	first := putSetting(t, p.server, "first", "1")
+	waitUntilHolds(t, p.caller.Store, first)
+
+	putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+	second := putSetting(t, p.server, "second", "2")
+
+	wantNotReplicator(t, p, f.wait(t))
+	if holds(t, p.caller.Store, second) {
+		t.Error("the follower applied a record from a leader its store records as removed")
+	}
+}
+
 func TestReplicateRefusedWhenNotLeader(t *testing.T) {
 	p := newPair(t)
 	p.leading.Store(false)
 	putSetting(t, p.server, "s", "v")
+	before := all(t, p.caller.Store)
 
 	wantCode(t, p.follow(t).wait(t), connect.CodeFailedPrecondition, "not the leader")
-	if got := all(t, p.caller.Store); len(got) != 0 {
-		t.Errorf("the caller received %+v", got)
-	}
+	wantUnchanged(t, "caller", p.caller.Store, before)
 }
 
 func TestReplicateHasNoGap(t *testing.T) {
@@ -721,22 +865,18 @@ func TestWorkerCannotReplicate(t *testing.T) {
 	serverBefore := all(t, p.server.Store)
 
 	t.Run("Merge", func(t *testing.T) {
+		before := all(t, p.caller.Store)
 		wantCode(t, p.mergeWith(t), connect.CodePermissionDenied, p.caller.ID.String(), "NEVER")
-		if got := all(t, p.caller.Store); len(got) != 0 {
-			t.Errorf("the worker received %+v", got)
-		}
+		wantUnchanged(t, "worker", p.caller.Store, before)
 	})
 	t.Run("PushRecords", func(t *testing.T) {
 		wantCode(t, p.push(t, putSetting(t, p.caller, "pushed", "v")), connect.CodePermissionDenied, p.caller.ID.String(), "NEVER")
-		if got := all(t, p.server.Store); !reflect.DeepEqual(got, serverBefore) {
-			t.Errorf("the server's store changed: %+v, want %+v", got, serverBefore)
-		}
+		wantUnchanged(t, "server", p.server.Store, serverBefore)
 	})
 	t.Run("Replicate", func(t *testing.T) {
+		before := all(t, p.caller.Store)
 		wantCode(t, p.follow(t).wait(t), connect.CodePermissionDenied, p.caller.ID.String(), "NEVER")
-		if got := all(t, p.caller.Store); len(got) != 1 || got[0].Key.ID != "pushed" {
-			t.Errorf("the worker holds %+v, want only its own record", got)
-		}
+		wantUnchanged(t, "worker", p.caller.Store, before)
 	})
 }
 
@@ -778,10 +918,9 @@ func TestCallerMustBeApprovedMember(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPair(t)
 			tc.set(t, p)
+			before := all(t, p.caller.Store)
 			wantCode(t, p.mergeWith(t), tc.code, p.caller.ID.String(), tc.word)
-			if got := all(t, p.caller.Store); len(got) != 0 {
-				t.Errorf("the caller received %+v", got)
-			}
+			wantUnchanged(t, "caller", p.caller.Store, before)
 		})
 	}
 }

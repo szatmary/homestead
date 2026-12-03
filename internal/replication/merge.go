@@ -6,19 +6,30 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
-// MergeWith merges this node's store, s with clock c, with peer's (spec
-// section 13, "Merge on connect"):
-//  1. It sends this node's digest.
-//  2. It applies the records peer holds that win against it.
-//  3. It pushes to peer the records this node holds that win against peer's
-//     digest, if there are any.
+// MergeWith merges this node's store, s with clock c, with the store of node
+// peer, which client calls (spec section 13, "Merge on connect"):
+//  1. It checks that peer may replicate (records.CheckReplicator), and sends
+//     this node's digest.
+//  2. It checks again, and applies the records peer holds that win against
+//     that digest, whole or not at all (store.ApplyBatch).
+//  3. If this node holds records that win against peer's digest, it checks
+//     again, and pushes them to peer.
+//
+// A failed check is an error that satisfies errors.Is(err,
+// records.ErrNotReplicator), and nothing more is applied or sent. This node's
+// own store decides: a node whose store does not yet hold peer's record cannot
+// merge with it. MergeWith names peer on each call (transport.WithPeer), so
+// the node the transport verifies is the node the check approved.
 //
 // After it succeeds both stores hold the same records, unless either was
 // written to meanwhile. A crash midway leaves a partial merge, which the next
@@ -29,39 +40,55 @@ import (
 // peer is skewed. If peer refuses this node's records as stamped too far
 // ahead of its own clock, the error says so; this node's own clock is then
 // the one ahead, which hlc.Clock.AheadOfWall reports.
-func MergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer pbconnect.PeerServiceClient) error {
+func MergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer uuid.UUID, client pbconnect.PeerServiceClient) error {
+	if err := mergeWith(transport.WithPeer(ctx, peer), s, c, peer, client); err != nil {
+		return fmt.Errorf("replication: merge with node %s: %w", peer, err)
+	}
+	return nil
+}
+
+func mergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer uuid.UUID, client pbconnect.PeerServiceClient) error {
+	if err := records.CheckReplicator(s, peer); err != nil {
+		return err
+	}
 	digest, err := s.Digest()
 	if err != nil {
-		return fmt.Errorf("replication: merge: read this node's digest: %w", err)
+		return fmt.Errorf("read this node's digest: %w", err)
 	}
-	res, err := peer.Merge(ctx, &pb.MergeRequest{Digest: encodeDigest(digest)})
+	res, err := client.Merge(ctx, &pb.MergeRequest{Digest: encodeDigest(digest)})
 	if err != nil {
-		return fmt.Errorf("replication: merge: %w", err)
+		return err
 	}
 	theirs, err := decodeRecords(res.GetRecords())
 	if err != nil {
-		return fmt.Errorf("replication: merge: the peer's records: %w", err)
+		return fmt.Errorf("the peer's records: %w", err)
 	}
 	theirDigest, err := decodeDigest(res.GetDigest())
 	if err != nil {
-		return fmt.Errorf("replication: merge: the peer's digest: %w", err)
+		return fmt.Errorf("the peer's digest: %w", err)
+	}
+	if err := records.CheckReplicator(s, peer); err != nil {
+		return err
 	}
 	if err := s.ApplyBatch(c, theirs); err != nil {
-		return fmt.Errorf("replication: merge: the peer's records: %w", err)
+		return fmt.Errorf("the peer's records: %w", err)
 	}
 
 	ours, err := s.NewerThan(theirDigest)
 	if err != nil {
-		return fmt.Errorf("replication: merge: find the records the peer lacks: %w", err)
+		return fmt.Errorf("find the records the peer lacks: %w", err)
 	}
 	if len(ours) == 0 {
 		return nil
 	}
-	if _, err := peer.PushRecords(ctx, &pb.PushRecordsRequest{Records: encodeRecords(ours)}); err != nil {
+	if err := records.CheckReplicator(s, peer); err != nil {
+		return err
+	}
+	if _, err := client.PushRecords(ctx, &pb.PushRecordsRequest{Records: encodeRecords(ours)}); err != nil {
 		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
-			return fmt.Errorf("replication: merge: the peer refused this node's records as too far ahead of its clock: %w", err)
+			return fmt.Errorf("the peer refused this node's records as too far ahead of its clock: %w", err)
 		}
-		return fmt.Errorf("replication: merge: push records: %w", err)
+		return fmt.Errorf("push records: %w", err)
 	}
 	return nil
 }

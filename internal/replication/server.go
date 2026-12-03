@@ -6,9 +6,11 @@
 //   - The live stream: the leader sends each record it stores to every
 //     follower (Follow, Server.Replicate).
 //
-// Records go only to approved, leader-eligible members. Every record
-// received is checked at the boundary (FromProto), and a batch is applied
-// whole or not at all: one malformed record, or one stamp too far ahead of
+// Both ends check the other: a node sends store records to a peer, or applies
+// records from one, only if its own store records that peer as an approved,
+// leader-eligible member (records.CheckReplicator). Every record received is
+// checked at the boundary (FromProto), and a batch is applied whole or not at
+// all (store.ApplyBatch): one malformed record, or one stamp too far ahead of
 // the receiving clock, refuses the whole batch.
 package replication
 
@@ -20,9 +22,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 
-	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/hlc"
-	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -60,30 +60,21 @@ func (sv *Server) caller(ctx context.Context) (uuid.UUID, error) {
 	return id, sv.checkReplicator(id)
 }
 
-// checkReplicator returns nil if node id may receive and send store records:
-// this node's store holds a node record of it that is approved, with a
-// priority other than NEVER. Otherwise it returns PermissionDenied, naming
-// the node and why; a worker never receives store records, since sealed
-// secrets and key wraps are among them.
+// checkReplicator returns nil if node id may receive and send store records,
+// as records.CheckReplicator decides from this node's store. A node that may
+// not gets PermissionDenied, naming it and why: a worker never receives store
+// records, since sealed secrets and key wraps are among them. Any other
+// failure is the store's (storeError).
 func (sv *Server) checkReplicator(id uuid.UUID) error {
-	n, ok, err := records.Node(sv.store, id)
-	if err != nil {
-		return storeError(fmt.Errorf("replication: read the node record of caller %s: %w", id, err))
+	err := records.CheckReplicator(sv.store, id)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, records.ErrNotReplicator):
+		return connectError(connect.CodePermissionDenied, fmt.Errorf("replication: the responding node refuses node %s: %w", id, err))
+	default:
+		return storeError(fmt.Errorf("replication: check caller %s: %w", id, err))
 	}
-	if !ok {
-		return connect.Errorf(connect.CodePermissionDenied, "replication: node %s may not replicate: the responding node's store has no node record of it", id)
-	}
-	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		return connect.Errorf(connect.CodePermissionDenied, "replication: node %s may not replicate: its node record is %v, not APPROVED", id, n.GetState())
-	}
-	_, ranked, err := rank.PriorityValue(n.GetPriority())
-	if err != nil {
-		return connectError(connect.CodeInternal, fmt.Errorf("replication: the node record of caller %s: %w", id, err))
-	}
-	if !ranked {
-		return connect.Errorf(connect.CodePermissionDenied, "replication: node %s may not replicate: it is a worker (priority %v), and only leader-eligible nodes hold the store", id, n.GetPriority())
-	}
-	return nil
 }
 
 // storeError returns err, from this node's store, with its code: Unavailable
