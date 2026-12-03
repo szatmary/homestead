@@ -1,0 +1,138 @@
+// Package ca creates the cluster certificate authority, signs node
+// certificates, and decides whether a peer's certificate is acceptable.
+package ca
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	// NodeCertLifetime is how long a node certificate is valid.
+	NodeCertLifetime = 30 * 24 * time.Hour
+
+	caLifetimeYears = 10
+	// backdate tolerates small clock differences between machines.
+	backdate = 5 * time.Minute
+)
+
+// Create makes a self-signed cluster CA valid for ten years.
+func Create(now time.Time) (certPEM []byte, key *ecdsa.PrivateKey, err error) {
+	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ca: generate CA key: %w", err)
+	}
+	serial, err := newSerial()
+	if err != nil {
+		return nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "Homestead cluster CA"},
+		NotBefore:             now.Add(-backdate),
+		NotAfter:              now.AddDate(caLifetimeYears, 0, 0),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ca: sign CA certificate: %w", err)
+	}
+	return encodePEM(der), key, nil
+}
+
+// Fingerprint is the hex SHA-256 of the certificate's DER encoding; it is
+// the cluster's identity.
+func Fingerprint(certPEM []byte) (string, error) {
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// SignNode issues a server-and-client certificate for a node, with the node
+// UUID as the subject common name.
+func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
+	id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
+	caCert, err := parseCertPEM(caCertPEM)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := newSerial()
+	if err != nil {
+		return nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: id.String()},
+		NotBefore:    now.Add(-backdate),
+		NotAfter:     now.Add(NodeCertLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		DNSNames:     []string{hostname, hostname + ".local", "homestead.local"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, caCert, pub, caKey)
+	if err != nil {
+		return nil, fmt.Errorf("ca: sign certificate for node %s: %w", id, err)
+	}
+	return encodePEM(der), nil
+}
+
+// NeedsRenewal reports whether two thirds of the certificate's lifetime has
+// passed.
+func NeedsRenewal(certPEM []byte, now time.Time) (bool, error) {
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return false, err
+	}
+	renewAt := cert.NotBefore.Add(cert.NotAfter.Sub(cert.NotBefore) * 2 / 3)
+	return !now.Before(renewAt), nil
+}
+
+// PeerID returns the node UUID carried in the certificate's subject.
+func PeerID(cert *x509.Certificate) (uuid.UUID, error) {
+	id, err := uuid.Parse(cert.Subject.CommonName)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("ca: certificate subject %q is not a node UUID: %w", cert.Subject.CommonName, err)
+	}
+	return id, nil
+}
+
+func newSerial() (*big.Int, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, fmt.Errorf("ca: generate serial number: %w", err)
+	}
+	return serial, nil
+}
+
+func encodePEM(der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func parseCertPEM(certPEM []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(certPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("ca: input is not a PEM certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("ca: parse certificate: %w", err)
+	}
+	return cert, nil
+}
