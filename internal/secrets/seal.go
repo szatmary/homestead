@@ -22,22 +22,27 @@ const (
 )
 
 // DataKey is a 32-byte XChaCha20-Poly1305 key and the identifier records use
-// to refer to it.
+// to refer to it. It formats as its ID alone, so printing one with any fmt
+// verb never reveals the key.
 type DataKey struct {
 	ID  string
 	Key [chacha20poly1305.KeySize]byte
 }
 
-// NewDataKey generates a data key with a random 16-byte, hex-encoded ID.
+// String returns the key's ID only.
+func (dk DataKey) String() string { return dk.ID }
+
+// GoString returns the key's ID only, so %#v hides the key too.
+func (dk DataKey) GoString() string { return dk.ID }
+
+// NewDataKey generates a data key with a random 16-byte, hex-encoded ID. The
+// error is always nil: crypto/rand.Read never returns one (a failing system
+// random source crashes the program instead).
 func NewDataKey() (DataKey, error) {
 	var dk DataKey
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return DataKey{}, fmt.Errorf("secrets: generate data key id: %w", err)
-	}
-	if _, err := rand.Read(dk.Key[:]); err != nil {
-		return DataKey{}, fmt.Errorf("secrets: generate data key: %w", err)
-	}
+	rand.Read(id[:])
+	rand.Read(dk.Key[:])
 	dk.ID = hex.EncodeToString(id[:])
 	return dk, nil
 }
@@ -54,9 +59,7 @@ func Seal(dk DataKey, name string, plaintext []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: create cipher: %w", err)
 	}
 	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
-	if _, err := rand.Read(out); err != nil {
-		return nil, fmt.Errorf("secrets: generate nonce: %w", err)
-	}
+	rand.Read(out) // never fails; see NewDataKey
 	return aead.Seal(out, out, plaintext, aad), nil
 }
 

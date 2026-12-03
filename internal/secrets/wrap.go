@@ -12,9 +12,15 @@ import (
 // WrapContext names what a wrapped data key is for. It is bound into the HPKE
 // info, so a wrap unwraps only for the cluster, key, and node it was made for.
 type WrapContext struct {
-	Cluster string
+	Cluster string // the cluster's identity: the CA certificate fingerprint
 	KeyID   string
 	Node    uuid.UUID
+}
+
+// WrapID is the store ID of the key-wrap record holding the data key
+// dataKeyID wrapped for node: "<data_key_id>/<node_id>".
+func WrapID(dataKeyID string, node uuid.UUID) string {
+	return dataKeyID + "/" + node.String()
 }
 
 // wrapLabel separates these wraps from any other use of the same keys.
@@ -34,10 +40,13 @@ func (wc WrapContext) info() []byte {
 // Wrap encrypts dk's key material to the node's X25519 public key using HPKE
 // (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, base mode).
 // The result is the encapsulated key followed by the ciphertext. wc.KeyID must
-// be dk.ID.
+// be dk.ID. A key on any other curve is an error.
 func Wrap(dk DataKey, to *ecdh.PublicKey, wc WrapContext) ([]byte, error) {
 	if wc.KeyID != dk.ID {
 		return nil, fmt.Errorf("secrets: wrap context names key %s but the data key is %s", wc.KeyID, dk.ID)
+	}
+	if to.Curve() != ecdh.X25519() {
+		return nil, fmt.Errorf("secrets: wrapping key for node %s is %v, want X25519", wc.Node, to.Curve())
 	}
 	pk, err := hpke.NewDHKEMPublicKey(to)
 	if err != nil {
@@ -51,8 +60,11 @@ func Wrap(dk DataKey, to *ecdh.PublicKey, wc WrapContext) ([]byte, error) {
 }
 
 // Unwrap reverses Wrap. It fails unless wc matches the context used to wrap
-// and priv is the key the wrap was addressed to.
+// and priv is the X25519 key the wrap was addressed to.
 func Unwrap(wrapped []byte, priv *ecdh.PrivateKey, wc WrapContext) (DataKey, error) {
+	if priv.Curve() != ecdh.X25519() {
+		return DataKey{}, fmt.Errorf("secrets: unwrapping key for node %s is %v, want X25519", wc.Node, priv.Curve())
+	}
 	sk, err := hpke.NewDHKEMPrivateKey(priv)
 	if err != nil {
 		return DataKey{}, fmt.Errorf("secrets: unwrapping key for node %s: %w", wc.Node, err)

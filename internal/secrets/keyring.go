@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
@@ -18,26 +20,38 @@ type Keyring struct {
 	id      *nodefiles.Identity
 	cluster string
 
+	refresh sync.Mutex // serializes Refresh, so an older listing never replaces a newer one
+
 	mu   sync.RWMutex
 	keys map[string]DataKey
 }
 
 // NewKeyring returns an empty keyring for the node; call Refresh to fill it.
+// cluster is the cluster's identity, the CA certificate fingerprint, which
+// every wrap is bound to.
 func NewKeyring(id *nodefiles.Identity, cluster string) *Keyring {
 	return &Keyring{id: id, cluster: cluster, keys: map[string]DataKey{}}
 }
 
-// Refresh unwraps every key-wrap record addressed to this node. A wrap for
-// this node that does not unwrap means corruption or tampering, and is an
-// error naming the key. Wraps for other nodes are ignored.
+// Refresh replaces the held keys with those of every key-wrap record
+// addressed to this node; on error the held keys are unchanged. A wrap whose
+// node ID is not a UUID is an error naming the record. A wrap for this node
+// that does not unwrap means corruption or tampering, and is an error naming
+// the key. Wraps for other nodes are ignored.
 func (k *Keyring) Refresh(s *store.Store) error {
+	k.refresh.Lock()
+	defer k.refresh.Unlock()
 	wraps, err := records.KeyWraps(s)
 	if err != nil {
 		return err
 	}
 	held := map[string]DataKey{}
 	for _, w := range wraps {
-		if w.GetNodeId() != k.id.ID.String() {
+		node, err := uuid.Parse(w.GetNodeId())
+		if err != nil {
+			return fmt.Errorf("secrets: key wrap for data key %s names node %q, which is not a UUID: %w", w.GetDataKeyId(), w.GetNodeId(), err)
+		}
+		if node != k.id.ID {
 			continue
 		}
 		dk, err := Unwrap(w.GetWrapped(), k.id.WrapKey, WrapContext{Cluster: k.cluster, KeyID: w.GetDataKeyId(), Node: k.id.ID})
@@ -64,7 +78,8 @@ func (k *Keyring) Get(keyID string) (DataKey, error) {
 }
 
 // Current returns the data key the cluster settings name as current. It is an
-// error if the setting is unset, and ErrNoKey if this node does not hold it.
+// error if the setting is unset or empty, and ErrNoKey if this node does not
+// hold the key.
 func (k *Keyring) Current(s *store.Store) (DataKey, error) {
 	keyID, ok, err := records.Setting(s, records.SettingCurrentDataKey)
 	if err != nil {
@@ -72,6 +87,9 @@ func (k *Keyring) Current(s *store.Store) (DataKey, error) {
 	}
 	if !ok {
 		return DataKey{}, fmt.Errorf("secrets: setting %q is unset", records.SettingCurrentDataKey)
+	}
+	if keyID == "" {
+		return DataKey{}, fmt.Errorf("secrets: setting %q is empty", records.SettingCurrentDataKey)
 	}
 	return k.Get(keyID)
 }
