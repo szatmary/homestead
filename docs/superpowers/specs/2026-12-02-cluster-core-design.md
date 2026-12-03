@@ -81,7 +81,9 @@ Designer's calls:
 | mDNS | A pure-Go library chosen by the builder (candidates: `libp2p/zeroconf`, `brutella/dnssd`) | See risk 1 in section 17. |
 
 No cgo anywhere in the core. The binary cross-compiles for linux/arm64,
-linux/amd64, and darwin/arm64.
+linux/amd64, and darwin/arm64. (Designer's call, confirmed by the owner on
+2026-12-03 for the core. Later projects decide it again when a feature needs
+a C library.)
 
 ## 5. The binary and its commands
 
