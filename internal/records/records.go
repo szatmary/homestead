@@ -1,9 +1,11 @@
 // Package records decodes the typed records the cluster keeps in the store,
-// and checks the rules their contents must follow (CheckSticky). It only
-// reads; writers go through the store with the same encodings.
+// and checks the rules their contents must follow (CheckSticky,
+// CheckReplicator). It only reads; writers go through the store with the same
+// encodings.
 package records
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -89,6 +92,40 @@ func Probation(s *store.Store) (time.Duration, error) {
 		return 0, fmt.Errorf("records: setting %q is %d seconds; want 1 to %d", SettingProbationSeconds, seconds, maxProbationSeconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+// ErrNotReplicator means a node may not send or receive store records: the
+// member list has no node record of it, or records it as other than
+// APPROVED, or as a worker (priority NEVER). Sealed secrets and key wraps are
+// among the records, so only approved, leader-eligible members hold the
+// store (spec section 13).
+var ErrNotReplicator = errors.New("records: may not replicate the store")
+
+// CheckReplicator returns nil if and only if s holds a node record of node id
+// that is APPROVED, with a priority of PREFER, NORMAL or AVOID: an approved,
+// leader-eligible member, with which this node may exchange store records.
+// For a node that may not, the error satisfies errors.Is(err,
+// ErrNotReplicator) and names the node and why. Any other error, from reading
+// s or from a node record with no valid priority, does not.
+func CheckReplicator(s *store.Store, id uuid.UUID) error {
+	n, ok, err := Node(s, id)
+	if err != nil {
+		return fmt.Errorf("records: read the node record of %s: %w", id, err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: the member list has no node record of %s", ErrNotReplicator, id)
+	}
+	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		return fmt.Errorf("%w: the member list records %s as %v, not APPROVED", ErrNotReplicator, id, n.GetState())
+	}
+	_, ranked, err := rank.PriorityValue(n.GetPriority())
+	if err != nil {
+		return fmt.Errorf("records: the node record of %s: %w", id, err)
+	}
+	if !ranked {
+		return fmt.Errorf("%w: the member list records %s as a worker (priority %v)", ErrNotReplicator, id, n.GetPriority())
+	}
+	return nil
 }
 
 // CheckSticky returns an error, naming the record, unless r is sticky exactly

@@ -1,6 +1,7 @@
 package records
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,89 @@ func TestCheckSticky(t *testing.T) {
 				t.Fatalf("CheckSticky = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestCheckReplicator(t *testing.T) {
+	node := func(state pb.NodeState, priority pb.Priority) func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
+		return func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
+			m := &pb.NodeRecord{Id: id.String(), State: state, Priority: priority}
+			b, err := proto.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Store.Put(f.Clock, store.Key{Kind: store.KindNode, ID: id.String()}, b, state == pb.NodeState_NODE_STATE_REMOVED); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	approved := pb.NodeState_NODE_STATE_APPROVED
+	for name, tc := range map[string]struct {
+		set     func(t *testing.T, f storetest.Fixture, id uuid.UUID) // writes the store's record of the node
+		verdict string                                                // "ok", "not replicator" or "other error"
+		word    string                                                // the error must contain it
+	}{
+		"approved, PREFER": {set: node(approved, pb.Priority_PRIORITY_PREFER), verdict: "ok"},
+		"approved, NORMAL": {set: node(approved, pb.Priority_PRIORITY_NORMAL), verdict: "ok"},
+		"approved, AVOID":  {set: node(approved, pb.Priority_PRIORITY_AVOID), verdict: "ok"},
+		"with no record":   {set: func(*testing.T, storetest.Fixture, uuid.UUID) {}, verdict: "not replicator", word: "no node record"},
+		"deleted": {
+			set: func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
+				node(approved, pb.Priority_PRIORITY_NORMAL)(t, f, id)
+				if _, err := f.Store.Delete(f.Clock, store.Key{Kind: store.KindNode, ID: id.String()}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			verdict: "not replicator", word: "no node record",
+		},
+		"pending":          {set: node(pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL), verdict: "not replicator", word: "PENDING"},
+		"removed":          {set: node(pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL), verdict: "not replicator", word: "REMOVED"},
+		"a worker (NEVER)": {set: node(approved, pb.Priority_PRIORITY_NEVER), verdict: "not replicator", word: "NEVER"},
+		"approved with no priority": {
+			set: node(approved, pb.Priority_PRIORITY_UNSPECIFIED), verdict: "other error", word: "invalid priority",
+		},
+		"a record that does not decode": {
+			set: func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
+				f.PutRaw(t, store.Key{Kind: store.KindNode, ID: id.String()}, []byte{0xff, 0xff, 0xff})
+			},
+			verdict: "other error", word: "decode node record",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := uuid.New()
+			tc.set(t, f, id)
+			err := CheckReplicator(f.Store, id)
+			switch tc.verdict {
+			case "ok":
+				if err != nil {
+					t.Fatalf("CheckReplicator = %v, want nil", err)
+				}
+				return
+			case "not replicator":
+				if !errors.Is(err, ErrNotReplicator) {
+					t.Fatalf("CheckReplicator = %v, want ErrNotReplicator", err)
+				}
+			case "other error":
+				if err == nil || errors.Is(err, ErrNotReplicator) {
+					t.Fatalf("CheckReplicator = %v, want an error other than ErrNotReplicator", err)
+				}
+			}
+			if !strings.Contains(err.Error(), id.String()) || !strings.Contains(err.Error(), tc.word) {
+				t.Fatalf("CheckReplicator = %v, want an error naming %s and saying %q", err, id, tc.word)
+			}
+		})
+	}
+}
+
+func TestCheckReplicatorOnClosedStore(t *testing.T) {
+	f := storetest.New(t)
+	if err := f.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckReplicator(f.Store, uuid.New())
+	if !errors.Is(err, store.ErrClosed) || errors.Is(err, ErrNotReplicator) {
+		t.Fatalf("CheckReplicator = %v, want store.ErrClosed and not ErrNotReplicator", err)
 	}
 }
 
