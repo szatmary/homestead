@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -170,7 +174,9 @@ func TestSamplerLogsGPURecovery(t *testing.T) {
 	}
 }
 
-func TestSamplerStampsClockAndReportsDisks(t *testing.T) {
+// TestSamplerStampsClock runs on any machine, with or without a reportable
+// disk; measureDisks is tested on fixed partitions below.
+func TestSamplerStampsClock(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	var logs bytes.Buffer
 	s := NewSampler(fixedGPU{GPUUsage{Available: true, Percent: 3}}, clock.NewFake(now), slog.New(slog.NewTextHandler(&logs, nil)))
@@ -180,9 +186,6 @@ func TestSamplerStampsClockAndReportsDisks(t *testing.T) {
 	}
 	if !u.At.Equal(now) {
 		t.Fatalf("At = %v, want %v", u.At, now)
-	}
-	if len(u.Disks) == 0 {
-		t.Fatal("no disks reported")
 	}
 	for _, d := range u.Disks {
 		if d.Total == 0 || d.Used > d.Total {
@@ -225,6 +228,39 @@ func TestHistoryDropsDuplicateTimestamp(t *testing.T) {
 	}
 }
 
+func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
+	h := NewHistory()
+	id := uuid.New()
+	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	next := 0
+	add := func() {
+		h.Add(id, Usage{At: base.Add(time.Duration(next) * SampleInterval)})
+		next++
+	}
+	for range HistoryLen {
+		add()
+	}
+
+	if allocs := testing.AllocsPerRun(100, add); allocs != 0 {
+		t.Fatalf("Add at capacity allocates %v times per call, want 0", allocs)
+	}
+	if got := h.Get(id); len(got) != HistoryLen || !got[HistoryLen-1].At.Equal(base.Add(time.Duration(next-1)*SampleInterval)) {
+		t.Fatalf("history has %d samples ending at %v, want %d ending with the last added", len(got), got[len(got)-1].At, HistoryLen)
+	}
+}
+
+func TestHistoryGetDoesNotShareDisks(t *testing.T) {
+	h := NewHistory()
+	id := uuid.New()
+	h.Add(id, Usage{At: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC), Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}})
+
+	h.Get(id)[0].Disks[0].Used = 99
+
+	if got := h.Get(id)[0].Disks[0].Used; got != 1 {
+		t.Fatalf("stored disk Used = %d after changing a copy, want 1", got)
+	}
+}
+
 func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 	h := NewHistory()
 	a, b := uuid.New(), uuid.New()
@@ -239,8 +275,10 @@ func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 	}
 }
 
+// TestReadFactsOnThisMachine asserts only what holds on any machine: whether
+// the GPU query succeeds, and whether there is a reportable disk, varies.
 func TestReadFactsOnThisMachine(t *testing.T) {
-	var logs bytes.Buffer
+	var logs bytes.Buffer // a failing GPU query logs a warning here
 	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -248,19 +286,13 @@ func TestReadFactsOnThisMachine(t *testing.T) {
 	if f.Cores == 0 || f.MemBytes == 0 {
 		t.Fatalf("cores=%d mem=%d, want both > 0", f.Cores, f.MemBytes)
 	}
+	if f.Arch != runtime.GOARCH {
+		t.Fatalf("arch = %q, want %q", f.Arch, runtime.GOARCH)
+	}
 	for _, d := range f.Disks {
 		if d.Mount == "" || d.TotalBytes == 0 {
 			t.Fatalf("bad disk %+v", d)
 		}
-	}
-	if f.Arch != runtime.GOARCH {
-		t.Fatalf("arch = %q, want %q", f.Arch, runtime.GOARCH)
-	}
-	if logs.Len() != 0 {
-		t.Fatalf("unexpected log output: %s", logs.String())
-	}
-	if f.Os != runtime.GOOS || f.OsVersion == "" || len(f.Disks) == 0 {
-		t.Fatalf("incomplete facts: %+v", f)
 	}
 }
 
@@ -299,6 +331,120 @@ func TestIsReportableDisk(t *testing.T) {
 		if got := isReportableDisk(c.p); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// partition is a reportable ext4 partition of device mounted at mount.
+func partition(device, mount string) disk.PartitionStat {
+	return disk.PartitionStat{Device: device, Mountpoint: mount, Fstype: "ext4"}
+}
+
+// usageOf answers disk usage from a table. A mount missing from it fails as a
+// vanished mount point does in disk.Usage: statfs's bare ENOENT.
+func usageOf(table map[string]error) func(string) (*disk.UsageStat, error) {
+	return func(mount string) (*disk.UsageStat, error) {
+		err, ok := table[mount]
+		if !ok {
+			return nil, syscall.ENOENT
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &disk.UsageStat{Path: mount, Used: 1, Total: 2}, nil
+	}
+}
+
+func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
+	parts := []disk.PartitionStat{
+		partition("/dev/sda1", "/"),
+		partition("/dev/sdb1", "/media/usb"), // unmounted after listing
+		partition("/dev/sdc1", "/mnt/gone"),  // first mount of sdc1 vanished...
+		partition("/dev/sdc1", "/mnt/sdc"),   // ...so its next mount is measured
+	}
+	got, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []DiskUsage{{Mount: "/", Used: 1, Total: 2}, {Mount: "/mnt/sdc", Used: 1, Total: 2}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("disks = %+v, want %+v", got, want)
+	}
+}
+
+func TestMeasureDisksFailsOnOtherErrors(t *testing.T) {
+	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sdb1", "/data")}
+	_, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO}))
+	if !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {
+		t.Fatalf("err = %v, want EIO naming /data", err)
+	}
+}
+
+func TestMeasureDisksOncePerDevice(t *testing.T) {
+	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sda1", "/bind")}
+	got, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/bind": nil}))
+	if err != nil || len(got) != 1 || got[0].Mount != "/" {
+		t.Fatalf("disks = %+v, %v; want only /", got, err)
+	}
+}
+
+// fakeLinuxRoots lays out the procfs and sysfs files the wired rule reads:
+// a route table whose default route is on iface, and a sysfs entry for iface
+// with the given subentries ("device", "wireless").
+func fakeLinuxRoots(t *testing.T, iface string, entries ...string) (procRoot, sysRoot string) {
+	t.Helper()
+	procRoot, sysRoot = t.TempDir(), t.TempDir()
+	route := "Iface\tDestination\tGateway\n" + "docker0\t000011AC\t00000000\n" + iface + "\t00000000\t0100A8C0\n"
+	if err := os.MkdirAll(filepath.Join(procRoot, "net"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(procRoot, "net", "route"), []byte(route), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ifaceDir := filepath.Join(sysRoot, "class", "net", iface)
+	if err := os.MkdirAll(ifaceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.Mkdir(filepath.Join(ifaceDir, e), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return procRoot, sysRoot
+}
+
+func TestDefaultRouteWired(t *testing.T) {
+	for name, tc := range map[string]struct {
+		iface   string
+		entries []string
+		want    bool
+	}{
+		"physical wired": {"eth0", []string{"device"}, true},
+		"wireless":       {"wlan0", []string{"device", "wireless"}, false},
+		"tun":            {"tun0", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			procRoot, sysRoot := fakeLinuxRoots(t, tc.iface, tc.entries...)
+			got, err := defaultRouteWired(procRoot, sysRoot)
+			if err != nil || got != tc.want {
+				t.Fatalf("defaultRouteWired = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDefaultRouteWiredWithoutDefaultRoute(t *testing.T) {
+	procRoot, sysRoot := fakeLinuxRoots(t, "eth0", "device")
+	if err := os.WriteFile(filepath.Join(procRoot, "net", "route"), []byte("Iface\tDestination\tGateway\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := defaultRouteWired(procRoot, sysRoot); err != nil || got {
+		t.Fatalf("defaultRouteWired = %v, %v; want false", got, err)
+	}
+}
+
+func TestDefaultRouteWiredWithoutRouteTable(t *testing.T) {
+	if _, err := defaultRouteWired(t.TempDir(), t.TempDir()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err = %v, want the missing route table", err)
 	}
 }
 

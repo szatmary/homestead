@@ -3,14 +3,25 @@ package nodeinfo
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 )
 
+// nvidiaSMI is NVIDIA's management tool, the source of NVIDIA GPU facts and
+// usage.
+const nvidiaSMI = "nvidia-smi"
+
+// hasNvidiaSMI reports whether nvidia-smi is on PATH.
+func hasNvidiaSMI() bool {
+	_, err := exec.LookPath(nvidiaSMI)
+	return err == nil
+}
+
 type nvidiaSource struct{}
 
 func (nvidiaSource) Read(ctx context.Context) (GPUUsage, error) {
-	out, err := runCommand(ctx, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits")
+	out, err := runCommand(ctx, nvidiaSMI, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits")
 	if err != nil {
 		return GPUUsage{}, err
 	}
@@ -19,7 +30,7 @@ func (nvidiaSource) Read(ctx context.Context) (GPUUsage, error) {
 
 // nvidiaModel returns the name of the first NVIDIA GPU.
 func nvidiaModel(ctx context.Context) (string, error) {
-	out, err := runCommand(ctx, "nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
+	out, err := runCommand(ctx, nvidiaSMI, "--query-gpu=name", "--format=csv,noheader")
 	if err != nil {
 		return "", err
 	}

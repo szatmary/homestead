@@ -2,7 +2,6 @@ package nodeinfo
 
 import (
 	"context"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 )
@@ -24,7 +23,7 @@ type GPUSource interface {
 // PATH, the AMD sysfs counters when they exist, Apple's accelerator on
 // darwin/arm64, otherwise a source that reports no GPU.
 func DetectGPU() GPUSource {
-	if _, err := exec.LookPath("nvidia-smi"); err == nil {
+	if hasNvidiaSMI() {
 		return nvidiaSource{}
 	}
 	if len(amdBusyFiles()) > 0 {

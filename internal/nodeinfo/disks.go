@@ -1,7 +1,9 @@
 package nodeinfo
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -50,17 +52,27 @@ func listDisks() ([]DiskUsage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing partitions: %w", err)
 	}
+	return measureDisks(parts, disk.Usage)
+}
+
+// measureDisks reads, with usage, the space on each reportable partition in
+// parts, once per backing device. A mount point that no longer exists was
+// unmounted after parts was listed and is left out; any other error fails.
+func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) ([]DiskUsage, error) {
 	seen := map[string]bool{}
 	var disks []DiskUsage
 	for _, p := range parts {
 		if !isReportableDisk(p) || seen[p.Device] {
 			continue
 		}
-		seen[p.Device] = true
-		u, err := disk.Usage(p.Mountpoint)
+		u, err := usage(p.Mountpoint)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
 		}
+		seen[p.Device] = true
 		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Used: u.Used, Total: u.Total})
 	}
 	return disks, nil
