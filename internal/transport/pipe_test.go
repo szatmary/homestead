@@ -77,7 +77,7 @@ func (n *pipeNetwork) silenceServer() {
 type pipeAddr struct{}
 
 func (pipeAddr) Network() string { return "pipe" }
-func (pipeAddr) String() string  { return "pipe" }
+func (pipeAddr) String() string  { return "pipe:7443" }
 
 // peerConn is a client's end of a pipeNetwork connection. Once silent,
 // nothing more arrives on it and whatever the client sends is lost.

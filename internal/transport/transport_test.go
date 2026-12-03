@@ -443,23 +443,23 @@ func TestNodeCallToWrongPeerFails(t *testing.T) {
 func TestServerRemovedAfterConnectRefusedOnOpenConnection(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
-		portless   bool // call https://node.lan, which the dialer takes to the server
+		byName     bool // call https://Node.LAN:07443, which the dialer takes to the server
 	}{
 		// The refused response may be complete, or its stream may still
 		// be open, as a streaming call's is.
 		{"complete response", "/node", false},
 		{"stream still open", "/stream", false},
 		// The client finds the connections to drop by the address that it
-		// dialled, which a URL without a port does not spell out.
-		{"URL without a port", "/node", true},
+		// dialled, which is not the address in canonical form.
+		{"URL in other than canonical form", "/node", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCluster(t)
 			serverNode := c.join(t, c.now)
 			srv := c.daemon(t, serverNode)
 			dialer, base := &recordingDialer{}, srv.url
-			if tc.portless {
-				dialer.to, base = strings.TrimPrefix(srv.url, "https://"), "https://node.lan"
+			if tc.byName {
+				dialer.to, base = strings.TrimPrefix(srv.url, "https://"), "https://Node.LAN:07443"
 			}
 			client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
 			ctx := WithPeer(t.Context(), serverNode.id)
@@ -525,7 +525,7 @@ func TestRefusalDropsOnlyThatServersConnections(t *testing.T) {
 func TestNodeCallDialsTheAddressItWouldDrop(t *testing.T) {
 	// The client drops connections by the address it works out for a URL, so
 	// that must be the address the transport dials.
-	for _, host := range []string{"10.0.0.7:7443", "node.lan", "node.lan:7443", "[fe80::1]:7443", "[::1]"} {
+	for _, host := range []string{"10.0.0.7:7443", "node.lan:7443", "Node.LAN:07443", "[fe80::1]:7443", "[::1]:7443"} {
 		t.Run(host, func(t *testing.T) {
 			c := newCluster(t)
 			dialer := &addressRecorder{}
@@ -543,18 +543,25 @@ func TestNodeCallDialsTheAddressItWouldDrop(t *testing.T) {
 			}
 		})
 	}
-	t.Run("hostname not ASCII", func(t *testing.T) {
-		c := newCluster(t)
-		dialer := &addressRecorder{}
-		client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
-		_, _, err := fetch(WithPeer(t.Context(), uuid.New()), client, "https://nöde.lan/node")
-		if err == nil || !strings.Contains(err.Error(), "not ASCII") {
-			t.Fatalf("err = %v, want the hostname refused for not being ASCII", err)
-		}
-		if got := dialer.dialled(); len(got) != 0 {
-			t.Errorf("dialled %q; a refused call must send nothing", got)
-		}
-	})
+}
+
+func TestNodeCallRefusesWhatIsNotANodeAddress(t *testing.T) {
+	// Each is refused before anything is dialled. net/http would dial the
+	// first two at port 443, the third at evil, and the fourth in punycode.
+	for _, host := range []string{"node.lan", "[::1]", "user@evil:7443", "nöde.lan:7443", "node.lan:0", "node.lan:99999"} {
+		t.Run(host, func(t *testing.T) {
+			c := newCluster(t)
+			dialer := &addressRecorder{}
+			client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
+			_, _, err := fetch(WithPeer(t.Context(), uuid.New()), client, "https://"+host+"/node")
+			if err == nil || !strings.Contains(err.Error(), "node address") {
+				t.Fatalf("err = %v, want the call refused for not naming a node address", err)
+			}
+			if got := dialer.dialled(); len(got) != 0 {
+				t.Errorf("dialled %q; a refused call must send nothing", got)
+			}
+		})
+	}
 }
 
 // refusedOnOpenConnection makes a call, over the connection already open, to
@@ -789,7 +796,7 @@ func TestClientsTimeOutDialing(t *testing.T) {
 		ctx := WithPeer(t.Context(), uuid.New())
 		for name, client := range newCluster(t).everyClient(t, unanswered) {
 			start := time.Now()
-			_, _, err := fetch(ctx, client, "https://pipe/public")
+			_, _, err := fetch(ctx, client, "https://pipe:7443/public")
 			if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != dialTimeout {
 				t.Errorf("%s client: err = %v after %v, want the dial abandoned after %v", name, err, waited, dialTimeout)
 			}
@@ -808,7 +815,7 @@ func TestClientsTimeOutHandshaking(t *testing.T) {
 		ctx := WithPeer(t.Context(), uuid.New())
 		for name, client := range newCluster(t).everyClient(t, mute) {
 			start := time.Now()
-			_, _, err := fetch(ctx, client, "https://pipe/public")
+			_, _, err := fetch(ctx, client, "https://pipe:7443/public")
 			if waited := time.Since(start); err == nil || !strings.Contains(err.Error(), "TLS handshake timeout") || waited != handshakeTimeout {
 				t.Errorf("%s client: err = %v after %v, want the handshake abandoned after %v", name, err, waited, handshakeTimeout)
 			}

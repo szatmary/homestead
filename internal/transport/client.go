@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -41,8 +40,8 @@ type Dialer interface {
 // It sends NodeServerName and presents the node's current certificate.
 //
 // Every call names the node it is meant for with WithPeer, and is made over
-// https to an address whose hostname, if it has one, is ASCII; a call that
-// does not fails before anything is sent.
+// https to a node address, as ParseNodeAddr defines it, with no user
+// information; a call that does not fails before anything is sent.
 //
 // The client accepts a server only if the server's certificate passes the
 // peer checks, expiry included, when the connection opens and again on every
@@ -173,22 +172,18 @@ func (t *nodeTransport) checkServer(resp *http.Response, addr string, want uuid.
 func (t *nodeTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
 
 // dialAddress returns the address that the transport dials for u, an https
-// URL, as net/http computes it: the host, with port 443 if u names none.
-// net/http converts a hostname that is not ASCII to punycode, which this
-// package does not repeat, so such a hostname is refused rather than given an
-// address that the transport never dials.
+// URL whose host must be a node address, as ParseNodeAddr defines it. The
+// address is the one net/http computes, the host as u spells it and the port,
+// which ParseNodeAddr's canonical form may not be: a node address names its
+// port and has an ASCII host, which net/http dials as it is.
 func dialAddress(u *url.URL) (string, error) {
-	host := u.Hostname()
-	for i := range len(host) {
-		if host[i] >= utf8.RuneSelf {
-			return "", fmt.Errorf("transport: the node call to %s names a hostname that is not ASCII: name the node by its IP address or an ASCII hostname", u.Host)
-		}
+	if u.User != nil {
+		return "", fmt.Errorf("transport: the node call to %s carries user information, which a node address may not", u.Redacted())
 	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
+	if _, err := ParseNodeAddr(u.Host); err != nil {
+		return "", err
 	}
-	return net.JoinHostPort(host, port), nil
+	return net.JoinHostPort(u.Hostname(), u.Port()), nil
 }
 
 // unsent closes the body of a request that will not be sent, as a
