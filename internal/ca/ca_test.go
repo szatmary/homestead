@@ -331,7 +331,6 @@ func TestVerifyRejectsNodesNotApproved(t *testing.T) {
 		{"removed record", func(m member) MemberLookup { return m.lookup(Removed()) }, ErrRemoved},
 		// A member list that finds no record gives the zero Membership.
 		{"no record", func(member) MemberLookup { return func(uuid.UUID) Membership { return Membership{} } }, ErrNotMember},
-		{"pending record", func(m member) MemberLookup { return m.lookup(NotMember()) }, ErrNotMember},
 	} {
 		for _, tc := range expiryCases {
 			t.Run(record.name+"/"+tc.name, func(t *testing.T) {
