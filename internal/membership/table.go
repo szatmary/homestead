@@ -20,8 +20,8 @@ type Peer struct {
 	// LastSeen is this node's wall-clock time when the heartbeat arrived.
 	LastSeen time.Time
 	// Skewed says the pair's clocks are too far apart to share records:
-	// the heartbeat's Wall was more than SkewLimit from LastSeen, or
-	// MarkSkewed marked the peer since.
+	// the heartbeat says the peer is Resyncing, its Wall was more than
+	// SkewLimit from LastSeen, or MarkSkewed marked the peer since.
 	Skewed bool
 }
 
@@ -90,6 +90,12 @@ func (e *entry) connected(now time.Time) bool {
 	return e.seen && now.Sub(e.peer.LastSeen) <= DownAfter
 }
 
+// storePeer reports whether the peer is one this node keeps its store in
+// step with now: connected, ranked, and not skewed.
+func (e *entry) storePeer(now time.Time) bool {
+	return e.connected(now) && e.peer.Ranked && !e.peer.Skewed
+}
+
 // answers reports whether this node's own calls to the peer's address were
 // answered within DownAfter of now.
 func (e *entry) answers(now time.Time) bool {
@@ -112,7 +118,8 @@ func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Tab
 }
 
 // Observe records a heartbeat that arrived from its sender now: LastSeen is
-// now, and the peer is Skewed if hb.Wall is more than SkewLimit from now.
+// now, and the peer is Skewed if hb says it is Resyncing, or if hb.Wall is
+// more than SkewLimit from now.
 // Each of hb.Peers is then an address hint, as for Hint. Observe takes the
 // sender as the transport proved it, so the member list is not consulted for
 // it. The table keeps hb's slices; the caller must not change them afterwards.
@@ -151,7 +158,7 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 		t.peers[hb.From] = e
 	}
 	wasConnected, before := e.connected(now), e.peer.state()
-	e.peer = Peer{Heartbeat: hb, LastSeen: now, Skewed: hb.Wall.Sub(now).Abs() > SkewLimit}
+	e.peer = Peer{Heartbeat: hb, LastSeen: now, Skewed: hb.Resyncing || hb.Wall.Sub(now).Abs() > SkewLimit}
 	e.seen, e.up = true, true
 	if calledAddr != "" && calledAddr == e.addr {
 		e.answered = now
@@ -271,9 +278,10 @@ func (t *Table) Forget(id uuid.UUID) {
 }
 
 // MarkSkewed marks node id skewed, as when a stamp from it is too far in the
-// future (hlc.ErrFuture). The mark holds until its next heartbeat, which
-// decides skew from its wall time again. A node the table has no heartbeat
-// from is left alone: its first heartbeat decides.
+// future (hlc.ErrFuture). It is the backstop for a node that does not yet say
+// it is Resyncing: the mark holds until its next heartbeat, which decides skew
+// again, as Observe does. A node the table has no heartbeat from is left
+// alone: its first heartbeat decides.
 func (t *Table) MarkSkewed(id uuid.UUID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -339,6 +347,23 @@ func (t *Table) sweep() {
 	}
 }
 
+// StorePeers returns the peers this node keeps its store in step with, in
+// order of UUID: the connected peers that are ranked and not skewed. These
+// are the storePeers of Eligibility.Eligible.
+func (t *Table) StorePeers() []uuid.UUID {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	var out []uuid.UUID
+	for id, e := range t.peers {
+		if e.storePeer(now) {
+			out = append(out, id)
+		}
+	}
+	slices.SortFunc(out, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return out
+}
+
 // Leader returns the node that should lead: the lowest Rank among this node,
 // if it is ranked and eligible, and the connected peers that are ranked, say
 // they are eligible, and are not skewed. ok is false when there is none.
@@ -355,8 +380,8 @@ func (t *Table) Leader(self Self) (id uuid.UUID, ok bool) {
 	t.mu.Lock()
 	now := t.clock.Now()
 	for _, e := range t.peers {
-		if p := e.peer; e.connected(now) && p.Ranked && p.Eligible && !p.Skewed {
-			candidates = append(candidates, p.Rank)
+		if e.storePeer(now) && e.peer.Eligible {
+			candidates = append(candidates, e.peer.Rank)
 		}
 	}
 	t.mu.Unlock()

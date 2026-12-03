@@ -72,8 +72,8 @@ func (e *Eligibility) Restart() {
 
 // Eligible reports whether this node may lead. ranked is whether its priority
 // is other than NEVER, and probation is the cluster's probation period.
-// storePeers are the connected, ranked, non-skewed peers: this node must have
-// merged with every one of them.
+// storePeers are the connected, ranked, non-skewed peers, as Table.StorePeers
+// gives them: this node must have merged with every one of them.
 func (e *Eligibility) Eligible(ranked bool, probation time.Duration, storePeers []uuid.UUID) bool {
 	if !ranked {
 		return false

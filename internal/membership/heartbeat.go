@@ -2,8 +2,8 @@
 // heartbeats, and chooses the leader (spec section 12). Each node sends every
 // peer whose address it knows a heartbeat every Interval; a peer heard from
 // within DownAfter, in either direction, is connected. A peer whose wall clock
-// differs from this node's by more than SkewLimit is skewed, and counts for
-// nothing in leader choice. The leader is the lowest-ranked eligible node
+// differs from this node's by more than SkewLimit, or that says it is
+// resyncing, is skewed, and counts for nothing in leader choice. The leader is the lowest-ranked eligible node
 // among this node and its connected, non-skewed peers.
 package membership
 
@@ -50,6 +50,11 @@ type Status struct {
 	Leader uuid.UUID
 	// Usage is the node's latest usage sample.
 	Usage nodeinfo.Usage
+	// Resyncing says the node's own latest stamp is more than SkewLimit
+	// ahead of its wall clock, and it is re-syncing its store (spec section
+	// 12, "A clock that was ahead"). Its peers treat it as skewed until a
+	// heartbeat no longer says so.
+	Resyncing bool
 }
 
 // Heartbeat is one heartbeat: a node's Status, from that node, with the
@@ -90,10 +95,11 @@ func (s Status) check(id uuid.UUID) error {
 // worker sends no rank, and no leader is the empty string.
 func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 	m := &pb.Heartbeat{
-		From:     hb.From.String(),
-		Eligible: hb.Eligible,
-		Wall:     timestamppb.New(hb.Wall),
-		Usage:    encodeUsage(hb.Usage),
+		From:      hb.From.String(),
+		Eligible:  hb.Eligible,
+		Wall:      timestamppb.New(hb.Wall),
+		Usage:     encodeUsage(hb.Usage),
+		Resyncing: hb.Resyncing,
 	}
 	if hb.Ranked {
 		m.Rank = &pb.Rank{Priority: hb.Rank.UserPriority(), Tier: uint32(hb.Rank.Tier)}
@@ -131,7 +137,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	if err != nil {
 		return Heartbeat{}, fieldError("from", err)
 	}
-	hb := Heartbeat{From: from, Status: Status{Eligible: m.GetEligible()}}
+	hb := Heartbeat{From: from, Status: Status{Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
 	if r := m.GetRank(); r != nil {
 		hb.Rank, hb.Ranked, err = rank.New(r.GetPriority(), int(r.GetTier()), from)
 		if err != nil {

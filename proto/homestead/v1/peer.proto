@@ -31,6 +31,10 @@ message Heartbeat {
   google.protobuf.Timestamp wall = 5; // the sender's wall-clock time when it sent this
   Usage usage = 6; // the sender's latest usage sample
   repeated PeerAddr peers = 7; // the peers whose addresses the sender knows
+  // The sender's store is ahead of its wall clock by more than the skew
+  // limit, and it is re-syncing: its peers treat it as skewed until it no
+  // longer says so.
+  bool resyncing = 8;
 }
 
 // Rank is a ranked node's place in leader choice: its user priority, never

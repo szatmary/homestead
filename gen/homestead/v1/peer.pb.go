@@ -112,14 +112,18 @@ func (x *HeartbeatResponse) GetHeartbeat() *Heartbeat {
 
 // Heartbeat is what a node says about itself every two seconds.
 type Heartbeat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`          // the sender's UUID, canonical text; it must be the caller or responder
-	Rank          *Rank                  `protobuf:"bytes,2,opt,name=rank,proto3" json:"rank,omitempty"`          // absent for a worker (priority NEVER), which has no rank
-	Eligible      bool                   `protobuf:"varint,3,opt,name=eligible,proto3" json:"eligible,omitempty"` // the sender is eligible to lead; only a ranked node can be
-	Leader        string                 `protobuf:"bytes,4,opt,name=leader,proto3" json:"leader,omitempty"`      // the UUID of the node the sender believes leads; empty for no leader
-	Wall          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=wall,proto3" json:"wall,omitempty"`          // the sender's wall-clock time when it sent this
-	Usage         *Usage                 `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`        // the sender's latest usage sample
-	Peers         []*PeerAddr            `protobuf:"bytes,7,rep,name=peers,proto3" json:"peers,omitempty"`        // the peers whose addresses the sender knows
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	From     string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`          // the sender's UUID, canonical text; it must be the caller or responder
+	Rank     *Rank                  `protobuf:"bytes,2,opt,name=rank,proto3" json:"rank,omitempty"`          // absent for a worker (priority NEVER), which has no rank
+	Eligible bool                   `protobuf:"varint,3,opt,name=eligible,proto3" json:"eligible,omitempty"` // the sender is eligible to lead; only a ranked node can be
+	Leader   string                 `protobuf:"bytes,4,opt,name=leader,proto3" json:"leader,omitempty"`      // the UUID of the node the sender believes leads; empty for no leader
+	Wall     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=wall,proto3" json:"wall,omitempty"`          // the sender's wall-clock time when it sent this
+	Usage    *Usage                 `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`        // the sender's latest usage sample
+	Peers    []*PeerAddr            `protobuf:"bytes,7,rep,name=peers,proto3" json:"peers,omitempty"`        // the peers whose addresses the sender knows
+	// The sender's store is ahead of its wall clock by more than the skew
+	// limit, and it is re-syncing: its peers treat it as skewed until it no
+	// longer says so.
+	Resyncing     bool `protobuf:"varint,8,opt,name=resyncing,proto3" json:"resyncing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,6 +205,13 @@ func (x *Heartbeat) GetPeers() []*PeerAddr {
 		return x.Peers
 	}
 	return nil
+}
+
+func (x *Heartbeat) GetResyncing() bool {
+	if x != nil {
+		return x.Resyncing
+	}
+	return false
 }
 
 // Rank is a ranked node's place in leader choice: its user priority, never
@@ -513,7 +524,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\x84\x02\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xa2\x02\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12&\n" +
 	"\x04rank\x18\x02 \x01(\v2\x12.homestead.v1.RankR\x04rank\x12\x1a\n" +
@@ -521,7 +532,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x06leader\x18\x04 \x01(\tR\x06leader\x12.\n" +
 	"\x04wall\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04wall\x12)\n" +
 	"\x05usage\x18\x06 \x01(\v2\x13.homestead.v1.UsageR\x05usage\x12,\n" +
-	"\x05peers\x18\a \x03(\v2\x16.homestead.v1.PeerAddrR\x05peers\"N\n" +
+	"\x05peers\x18\a \x03(\v2\x16.homestead.v1.PeerAddrR\x05peers\x12\x1c\n" +
+	"\tresyncing\x18\b \x01(\bR\tresyncing\"N\n" +
 	"\x04Rank\x122\n" +
 	"\bpriority\x18\x01 \x01(\x0e2\x16.homestead.v1.PriorityR\bpriority\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\".\n" +

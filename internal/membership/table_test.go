@@ -168,6 +168,57 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 	}
 }
 
+func TestResyncingPeerIsSkewed(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	resyncing := eligible(t, a, prefer, 1)
+	resyncing.Resyncing = true
+	tb.Observe(heartbeat(a, resyncing, clk.Now()))
+	tb.Observe(heartbeat(b, eligible(t, b, avoid, 4), clk.Now()))
+	if p, _ := tb.Peer(a); !p.Skewed {
+		t.Fatal("a peer that says it is resyncing is not skewed")
+	}
+	if id, ok := tb.Leader(Self{}); !ok || id != b {
+		t.Fatalf("Leader = (%v, %v), want b: a is resyncing", id, ok)
+	}
+	if got, want := tb.StorePeers(), []uuid.UUID{b}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v: a is resyncing", got, want)
+	}
+
+	changed := tb.OnChange()
+	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now()))
+	if !closed(changed) {
+		t.Error("the end of a's resync did not fire OnChange")
+	}
+	if p, _ := tb.Peer(a); p.Skewed {
+		t.Fatal("a is still skewed after its heartbeat stopped saying it is resyncing")
+	}
+	if id, ok := tb.Leader(Self{}); !ok || id != a {
+		t.Fatalf("Leader = (%v, %v), want a once it has resynced", id, ok)
+	}
+	if got, want := tb.StorePeers(), []uuid.UUID{a, b}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v once a has resynced", got, want)
+	}
+
+	tb.Observe(heartbeat(a, eligible(t, a, prefer, 1), clk.Now().Add(SkewLimit+time.Second)))
+	if p, _ := tb.Peer(a); !p.Skewed {
+		t.Fatal("once a no longer says it is resyncing, its wall time does not decide skew")
+	}
+}
+
+func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(heartbeat(d, ranked(t, d, normal, 2, false), clk.Now()))
+	clk.Advance(DownAfter + time.Millisecond)
+	tb.Observe(heartbeat(a, ranked(t, a, normal, 2, false), clk.Now()))
+	tb.Observe(heartbeat(b, worker, clk.Now()))
+	tb.Observe(heartbeat(c, ranked(t, c, normal, 2, false), clk.Now().Add(SkewLimit+time.Second)))
+	if got, want := tb.StorePeers(), []uuid.UUID{a}; !slices.Equal(got, want) {
+		t.Fatalf("StorePeers = %v, want %v: b is a worker, c is skewed, and d is down", got, want)
+	}
+}
+
 func TestMarkSkewedHoldsUntilNextHeartbeat(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)

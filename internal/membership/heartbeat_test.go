@@ -25,6 +25,7 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 			Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}, {ID: c, Addr: "kitchen.local:7443"}},
 		}},
 		{"ranked, not eligible", heartbeat(a, ranked(t, a, avoid, 4, false), start)},
+		{"resyncing", heartbeat(a, Status{Rank: leading.Rank, Ranked: true, Resyncing: true, Usage: leading.Usage}, start)},
 		{"worker", heartbeat(a, worker, start)},
 	}
 	for _, tt := range tests {
