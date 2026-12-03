@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/timestamp.proto";
+import "homestead/v1/records.proto";
+
+// PeerService is called by cluster nodes only. It is served behind
+// transport.RequireNode, which names the calling node from its certificate:
+// no message field says who the caller is.
+service PeerService {
+  // Heartbeat sends the caller's heartbeat. The response is the responder's
+  // own heartbeat, so one call updates both nodes' tables.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+message HeartbeatRequest {
+  Heartbeat heartbeat = 1;
+}
+
+message HeartbeatResponse {
+  Heartbeat heartbeat = 1;
+}
+
+// Heartbeat is what a node says about itself every two seconds.
+message Heartbeat {
+  string from = 1; // the sender's UUID, canonical text; it must be the caller or responder
+  Rank rank = 2; // absent for a worker (priority NEVER), which has no rank
+  bool eligible = 3; // the sender is eligible to lead; only a ranked node can be
+  string leader = 4; // the UUID of the node the sender believes leads; empty for no leader
+  google.protobuf.Timestamp wall = 5; // the sender's wall-clock time when it sent this
+  Usage usage = 6; // the sender's latest usage sample
+  repeated PeerAddr peers = 7; // the peers whose addresses the sender knows
+}
+
+// Rank is a ranked node's place in leader choice: its user priority, never
+// NEVER, and its capability tier, 1 to 4. The node's UUID completes it.
+message Rank {
+  Priority priority = 1;
+  uint32 tier = 2;
+}
+
+message PeerAddr {
+  string id = 1; // canonical UUID text
+  string addr = 2; // host:port
+}
+
+message Usage {
+  google.protobuf.Timestamp at = 1;
+  double cpu_percent = 2;
+  uint64 mem_used = 3;
+  repeated DiskUsage disks = 4;
+  GPUUsage gpu = 5;
+}
+
+message DiskUsage {
+  string mount = 1;
+  uint64 used = 2;
+  uint64 total = 3;
+}
+
+message GPUUsage {
+  bool available = 1;
+  double percent = 2;
+  uint64 mem_used = 3;
+}

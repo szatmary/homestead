@@ -1,0 +1,248 @@
+package membership
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// Runner exchanges heartbeats for a Table: it calls every peer whose address
+// the table knows, and answers the peers that call it. Each heartbeat it sends
+// or answers with is this node's Status, from the table's node, with its
+// clock's time and the table's KnownAddrs.
+type Runner struct {
+	table   *Table
+	clock   clock.Clock
+	clients func(addr string) pbconnect.PeerServiceClient
+	status  func() Status
+	log     *slog.Logger
+}
+
+// NewRunner returns a Runner for table t. clients returns the client for a
+// peer's address, host:port; the daemon builds it on transport.NodeClient.
+// status returns this node's Status for each heartbeat, and is called from
+// several goroutines at once. c must be the table's clock, or NewRunner
+// panics: a heartbeat's Wall and the table's LastSeen are compared.
+func NewRunner(t *Table, c clock.Clock, clients func(addr string) pbconnect.PeerServiceClient, status func() Status, log *slog.Logger) *Runner {
+	if c != t.clock {
+		panic("membership: NewRunner: the Runner's clock is not its table's")
+	}
+	return &Runner{table: t, clock: c, clients: clients, status: status, log: log}
+}
+
+// Run sends heartbeats until ctx ends. It runs one goroutine for each address
+// the table knows, which calls that peer at once and then every Interval; the
+// goroutine stops when the table forgets the peer, and starts again at the new
+// address when the address changes. Every Interval it also sweeps the table,
+// so that a peer that has gone down fires OnChange.
+//
+// A failed call is logged when a peer starts failing, fails in a new way, or
+// recovers, never on every call, and the peer is not observed. The exception
+// is a peer refusing this node as removed: Run then stops every goroutine and
+// returns an error wrapping transport.ErrRemoved. Otherwise Run returns
+// ctx.Err() once ctx ends and every goroutine has exited.
+func (r *Runner) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+
+	sweep := r.clock.NewTicker(Interval)
+	defer sweep.Stop()
+	removed := make(chan error, 1)
+	callers := map[uuid.UUID]*caller{}
+	for {
+		addrsChanged := r.table.addrsChanged()
+		r.reconcile(ctx, callers, &wg, removed)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-removed:
+			return err
+		case <-sweep.C():
+			r.table.sweep()
+		case <-addrsChanged:
+		}
+	}
+}
+
+// caller is the goroutine that heartbeats one peer at one address.
+type caller struct {
+	addr string
+	stop context.CancelFunc
+}
+
+// reconcile stops the callers of peers that the table no longer knows at the
+// same address, and starts one for every known address that has none.
+func (r *Runner) reconcile(ctx context.Context, callers map[uuid.UUID]*caller, wg *sync.WaitGroup, removed chan<- error) {
+	known := r.table.KnownAddrs()
+	want := make(map[uuid.UUID]string, len(known))
+	for _, p := range known {
+		want[p.ID] = p.Addr
+	}
+	for id, c := range callers {
+		if want[id] != c.addr {
+			c.stop()
+			delete(callers, id)
+		}
+	}
+	for _, p := range known {
+		if callers[p.ID] != nil {
+			continue
+		}
+		peerCtx, stop := context.WithCancel(ctx)
+		callers[p.ID] = &caller{addr: p.Addr, stop: stop}
+		wg.Go(func() { r.heartbeats(peerCtx, p, removed) })
+	}
+}
+
+// heartbeats calls peer p at once and then every Interval until ctx ends, or
+// until p refuses this node as removed, which it reports on removed.
+func (r *Runner) heartbeats(ctx context.Context, p PeerAddr, removed chan<- error) {
+	client := r.clients(p.Addr)
+	tick := r.clock.NewTicker(Interval)
+	defer tick.Stop()
+	failing := "" // the kind of the failure under way, if any
+	for {
+		err := r.call(ctx, p.ID, client)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, transport.ErrRemoved) {
+			select {
+			case removed <- fmt.Errorf("membership: node %s at %s refused this node: %w", p.ID, p.Addr, err):
+			default: // another peer has reported it already
+			}
+			return
+		}
+		failing = r.logTransition(p, failing, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C():
+		}
+	}
+}
+
+// errBadReply means a peer's reply was not a valid heartbeat of its own.
+var errBadReply = errors.New("membership: bad heartbeat reply")
+
+// call sends this node's heartbeat to peer, and observes the reply. Only a
+// reply from peer is observed: the node client refuses a response from any
+// other node, and the heartbeat in it must be peer's.
+func (r *Runner) call(ctx context.Context, peer uuid.UUID, client pbconnect.PeerServiceClient) error {
+	resp, err := client.Heartbeat(transport.WithPeer(ctx, peer), &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(r.heartbeat())})
+	if err != nil {
+		return err
+	}
+	hb, err := decodeHeartbeat(resp.GetHeartbeat())
+	if err != nil {
+		return fmt.Errorf("%w from node %s: %w", errBadReply, peer, err)
+	}
+	if hb.From != peer {
+		return fmt.Errorf("%w: node %s answered with a heartbeat from node %s", errBadReply, peer, hb.From)
+	}
+	r.table.Observe(hb)
+	return nil
+}
+
+// ServeHeartbeat is PeerService's Heartbeat: it observes the caller's
+// heartbeat and replies with this node's own. The caller is the node that
+// transport.RequireNode proved, never one the message names: a heartbeat from
+// any other node is refused with PermissionDenied, and a malformed one with
+// InvalidArgument, naming the field.
+func (r *Runner) ServeHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+	caller, ok := transport.NodeFromContext(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "membership: the heartbeat handler has no proven caller: PeerService must be served behind transport.RequireNode")
+	}
+	hb, err := decodeHeartbeat(req.GetHeartbeat())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	reply, err := r.answer(caller, hb)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
+}
+
+// answer observes hb, which node caller sent, and returns this node's
+// heartbeat in reply.
+func (r *Runner) answer(caller uuid.UUID, hb Heartbeat) (Heartbeat, error) {
+	if hb.From == r.table.self {
+		return Heartbeat{}, connect.Errorf(connect.CodeInvalidArgument, "membership: the heartbeat is from this node, %s, itself", hb.From)
+	}
+	if hb.From != caller {
+		return Heartbeat{}, connect.Errorf(connect.CodePermissionDenied, "membership: node %s sent a heartbeat from node %s; a node sends only its own", caller, hb.From)
+	}
+	r.table.Observe(hb)
+	return r.heartbeat(), nil
+}
+
+// heartbeat returns this node's heartbeat now. An invalid Status is a
+// programming error, and heartbeat panics.
+func (r *Runner) heartbeat() Heartbeat {
+	hb := Heartbeat{From: r.table.self, Status: r.status(), Wall: r.clock.Now(), Peers: r.table.KnownAddrs()}
+	if err := hb.check(); err != nil {
+		panic("membership: this node's own status is invalid: " + err.Error())
+	}
+	return hb
+}
+
+// failureKinds name the ways a call can fail that a peer's log distinguishes,
+// tried in order.
+var failureKinds = []struct {
+	err  error
+	kind string
+}{
+	// The peer refused this node.
+	{transport.ErrNotMember, "refused-not-member"},
+	{transport.ErrKeyMismatch, "refused-key-mismatch"},
+	{transport.ErrExpired, "refused-expired"},
+	// This node refused the peer.
+	{transport.ErrUnexpectedPeer, "unexpected-peer"},
+	{ca.ErrRemoved, "peer-removed"},
+	{ca.ErrNotMember, "peer-not-member"},
+	{ca.ErrKeyMismatch, "peer-key-mismatch"},
+	{ca.ErrExpired, "peer-expired"},
+	{errBadReply, "bad-reply"},
+}
+
+// failureKind names the way err failed a call. An error of no listed kind is
+// named by its Connect code: unreachable peers fail as unavailable.
+func failureKind(err error) string {
+	for _, k := range failureKinds {
+		if errors.Is(err, k.err) {
+			return k.kind
+		}
+	}
+	return "call-failed-" + connect.CodeOf(err).String()
+}
+
+// logTransition logs the outcome of a call to p if it changes how calls to p
+// are going, and returns the kind of failure now under way, or "".
+func (r *Runner) logTransition(p PeerAddr, failing string, err error) string {
+	if err == nil {
+		if failing != "" {
+			r.log.Info("heartbeats to peer recovered", "peer", p.ID, "addr", p.Addr)
+		}
+		return ""
+	}
+	kind := failureKind(err)
+	if kind != failing {
+		r.log.Warn("heartbeat to peer failed", "peer", p.ID, "addr", p.Addr, "kind", kind, "err", err)
+	}
+	return kind
+}

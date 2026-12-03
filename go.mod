@@ -3,6 +3,7 @@ module github.com/szatmary/homestead
 go 1.27
 
 require (
+	connectrpc.com/connect/v2 v2.0.2
 	github.com/google/uuid v1.6.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	go.etcd.io/bbolt v1.5.0

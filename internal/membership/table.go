@@ -1,0 +1,350 @@
+package membership
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/rank"
+)
+
+// Peer is what this node knows about a peer from its latest heartbeat.
+type Peer struct {
+	Heartbeat
+	// LastSeen is this node's wall-clock time when the heartbeat arrived.
+	LastSeen time.Time
+	// Skewed says the pair's clocks are too far apart to share records:
+	// the heartbeat's Wall was more than SkewLimit from LastSeen, or
+	// MarkSkewed marked the peer since.
+	Skewed bool
+}
+
+// state is what OnChange reports changes of for a connected peer.
+type state struct {
+	rank     rank.Rank
+	ranked   bool
+	eligible bool
+	leader   uuid.UUID
+	skewed   bool
+}
+
+func (p Peer) state() state {
+	return state{rank: p.Rank, ranked: p.Ranked, eligible: p.Eligible, leader: p.Leader, skewed: p.Skewed}
+}
+
+// clone returns p with slices of its own.
+func (p Peer) clone() Peer {
+	p.Peers = slices.Clone(p.Peers)
+	p.Usage.Disks = slices.Clone(p.Usage.Disks)
+	return p
+}
+
+// Self is this node's part in leader choice.
+type Self struct {
+	Rank     rank.Rank
+	Ranked   bool
+	Eligible bool
+}
+
+// Table is what this node knows about its peers: each one's latest heartbeat,
+// when it arrived, and the address to call it at. A peer may be known only by
+// an address hint, with no heartbeat yet, or only from its inbound
+// heartbeats, with no address. The table never holds this node itself.
+//
+// A Table is safe for concurrent use.
+type Table struct {
+	self     uuid.UUID
+	clock    clock.Clock
+	isMember func(uuid.UUID) bool
+
+	mu      sync.Mutex
+	peers   map[uuid.UUID]*entry
+	changed signal // see OnChange
+	addrs   signal // fires when KnownAddrs changes
+}
+
+// entry is one peer in the table.
+type entry struct {
+	addr string // "" while no address is known
+	seen bool   // a heartbeat has arrived, and peer holds the latest
+	peer Peer
+	// up says OnChange last reported the peer connected: Observe sets it,
+	// and sweep clears it, firing OnChange, once the peer is down.
+	up bool
+}
+
+// connected reports whether the peer was heard from within DownAfter of now.
+func (e *entry) connected(now time.Time) bool {
+	return e.seen && now.Sub(e.peer.LastSeen) <= DownAfter
+}
+
+// NewTable returns an empty table for node self, whose clock is c. isMember
+// reports whether the member list approves a node; the table keeps address
+// hints for members only.
+func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Table {
+	return &Table{
+		self:     self,
+		clock:    c,
+		isMember: isMember,
+		peers:    map[uuid.UUID]*entry{},
+		changed:  newSignal(),
+		addrs:    newSignal(),
+	}
+}
+
+// Observe records a heartbeat that arrived from its sender now: LastSeen is
+// now, and the peer is Skewed if hb.Wall is more than SkewLimit from now.
+// Each of hb.Peers is then an address hint, as for Hint. Observe takes the
+// sender as the transport proved it, so the member list is not consulted for
+// it. The table keeps hb's slices; the caller must not change them afterwards.
+//
+// A heartbeat that breaks the rules decoding enforces, or that comes from this
+// node itself, is a programming error, and Observe panics.
+func (t *Table) Observe(hb Heartbeat) {
+	if err := hb.check(); err != nil {
+		panic("membership: Observe: " + err.Error())
+	}
+	if hb.From == t.self {
+		panic("membership: Observe: a heartbeat from this node itself, " + t.self.String())
+	}
+	hints := t.admissible(hb.Peers)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	e := t.peers[hb.From]
+	if e == nil {
+		e = &entry{}
+		t.peers[hb.From] = e
+	}
+	wasConnected, before := e.connected(now), e.peer.state()
+	e.peer = Peer{Heartbeat: hb, LastSeen: now, Skewed: hb.Wall.Sub(now).Abs() > SkewLimit}
+	e.seen, e.up = true, true
+	if !wasConnected || e.peer.state() != before {
+		t.changed.fire()
+	}
+	for _, p := range hints {
+		t.hint(p, now)
+	}
+}
+
+// Hint records that node p.ID may be reached at p.Addr, as discovery, the
+// cached member list, a join, or a peer's heartbeat says. A hint for this
+// node itself, or for a node that is not a member, is ignored, so gossip
+// cannot bring back a removed node. A known node's address is replaced only
+// while the node is not connected or has no address: a working connection is
+// never disturbed by gossip, and a node that went quiet gets the fresh hint.
+// An address that is not host:port is a programming error, and Hint panics.
+func (t *Table) Hint(p PeerAddr) {
+	if err := checkAddr(p.Addr); err != nil {
+		panic(fmt.Sprintf("membership: Hint for node %s: %v", p.ID, err))
+	}
+	hints := t.admissible([]PeerAddr{p})
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	for _, p := range hints {
+		t.hint(p, now)
+	}
+}
+
+// admissible returns the hints the table may keep: those for members other
+// than this node. It consults the member list without holding the table's
+// lock.
+func (t *Table) admissible(hints []PeerAddr) []PeerAddr {
+	var kept []PeerAddr
+	for _, p := range hints {
+		if p.ID != t.self && t.isMember(p.ID) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
+
+// hint applies an admissible address hint. t.mu must be held.
+func (t *Table) hint(p PeerAddr, now time.Time) {
+	e := t.peers[p.ID]
+	switch {
+	case e == nil:
+		t.peers[p.ID] = &entry{addr: p.Addr}
+	case e.addr == p.Addr:
+		return
+	case e.addr != "" && e.connected(now):
+		return
+	default:
+		e.addr = p.Addr
+	}
+	t.addrs.fire()
+}
+
+// Connected returns the peers heard from within DownAfter, inclusive, in
+// order of UUID.
+func (t *Table) Connected() []Peer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	var out []Peer
+	for _, e := range t.peers {
+		if e.connected(now) {
+			out = append(out, e.peer.clone())
+		}
+	}
+	slices.SortFunc(out, func(x, y Peer) int { return bytes.Compare(x.From[:], y.From[:]) })
+	return out
+}
+
+// Peer returns what the table knows about node id from its latest heartbeat,
+// whether or not it is still connected. ok is false for a node that the table
+// has no heartbeat from.
+func (t *Table) Peer(id uuid.UUID) (p Peer, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.peers[id]
+	if e == nil || !e.seen {
+		return Peer{}, false
+	}
+	return e.peer.clone(), true
+}
+
+// Forget removes node id and its address from the table, as when it is
+// removed from the cluster.
+func (t *Table) Forget(id uuid.UUID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.peers[id]
+	if e == nil {
+		return
+	}
+	delete(t.peers, id)
+	t.changed.fire()
+	if e.addr != "" {
+		t.addrs.fire()
+	}
+}
+
+// MarkSkewed marks node id skewed, as when a stamp from it is too far in the
+// future (hlc.ErrFuture). The mark holds until its next heartbeat, which
+// decides skew from its wall time again. A node the table has no heartbeat
+// from is left alone: its first heartbeat decides.
+func (t *Table) MarkSkewed(id uuid.UUID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.peers[id]
+	if e == nil || !e.seen || e.peer.Skewed {
+		return
+	}
+	e.peer.Skewed = true
+	t.changed.fire()
+}
+
+// KnownAddrs returns the address of every peer that has one, in order of
+// UUID.
+func (t *Table) KnownAddrs() []PeerAddr {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []PeerAddr
+	for id, e := range t.peers {
+		if e.addr != "" {
+			out = append(out, PeerAddr{ID: id, Addr: e.addr})
+		}
+	}
+	slices.SortFunc(out, func(x, y PeerAddr) int { return bytes.Compare(x.ID[:], y.ID[:]) })
+	return out
+}
+
+// OnChange returns a channel that is closed at the table's next change. A
+// change is anything that alters which peers are connected, or a connected
+// peer's Rank, Ranked, Eligible, Leader, or Skewed, and Forget and MarkSkewed.
+// A heartbeat that changes only Wall, Usage, LastSeen, or Peers is no change.
+//
+// A peer goes down by the passing of time, which nothing announces: the
+// Runner sweeps the table every Interval, and a peer down by then fires
+// OnChange. Connected is exact at any moment.
+func (t *Table) OnChange() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.changed.wait()
+}
+
+// addrsChanged returns a channel that is closed when KnownAddrs next changes.
+func (t *Table) addrsChanged() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.addrs.wait()
+}
+
+// sweep fires OnChange if a peer has gone down since OnChange last reported
+// it connected.
+func (t *Table) sweep() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	down := false
+	for _, e := range t.peers {
+		if e.up && !e.connected(now) {
+			e.up = false
+			down = true
+		}
+	}
+	if down {
+		t.changed.fire()
+	}
+}
+
+// Leader returns the node that should lead: the lowest Rank among this node,
+// if it is ranked and eligible, and the connected peers that are ranked, say
+// they are eligible, and are not skewed. ok is false when there is none.
+// A self whose rank is another node's is a programming error, and Leader
+// panics.
+func (t *Table) Leader(self Self) (id uuid.UUID, ok bool) {
+	if self.Ranked && self.Rank.ID != t.self {
+		panic(fmt.Sprintf("membership: Leader: this node is %s, but its rank is node %s's", t.self, self.Rank.ID))
+	}
+	var candidates []rank.Rank
+	if self.Ranked && self.Eligible {
+		candidates = append(candidates, self.Rank)
+	}
+	t.mu.Lock()
+	now := t.clock.Now()
+	for _, e := range t.peers {
+		if p := e.peer; e.connected(now) && p.Ranked && p.Eligible && !p.Skewed {
+			candidates = append(candidates, p.Rank)
+		}
+	}
+	t.mu.Unlock()
+	if len(candidates) == 0 {
+		return uuid.Nil, false
+	}
+	return slices.MinFunc(candidates, compareRanks).ID, true
+}
+
+// compareRanks orders ranks best first.
+func compareRanks(x, y rank.Rank) int {
+	switch {
+	case x.Less(y):
+		return -1
+	case y.Less(x):
+		return 1
+	}
+	return 0
+}
+
+// signal is a broadcast to any number of waiters: the channel that wait
+// returns is closed at the next fire, and replaced. The owner serializes
+// calls.
+type signal struct{ ch chan struct{} }
+
+func newSignal() signal { return signal{ch: make(chan struct{})} }
+
+func (s *signal) wait() <-chan struct{} { return s.ch }
+
+func (s *signal) fire() {
+	close(s.ch)
+	s.ch = make(chan struct{})
+}

@@ -1,0 +1,293 @@
+package membership
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+const (
+	addrA = "10.0.0.1:7443"
+	addrB = "10.0.0.2:7443"
+	addrC = "10.0.0.3:7443"
+)
+
+func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
+	clk := clock.NewFake(start)
+	me := eligible(t, self, normal, 2)
+	n := newNode(newNetwork(), clk, self, "", me)
+	caller := ranked(t, a, avoid, 4, false)
+
+	got, err := n.runner.answer(a, Heartbeat{From: a, Status: caller, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Heartbeat{From: self, Status: me, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("answer replied\n%+v\nwant\n%+v", got, want)
+	}
+	if p, ok := n.table.Peer(a); !ok || p.Status.Rank != caller.Rank || !p.LastSeen.Equal(clk.Now()) {
+		t.Fatalf("the caller's heartbeat was not observed: (%+v, %v)", p, ok)
+	}
+}
+
+func TestAnswerRefusesForgedSender(t *testing.T) {
+	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
+	_, err := n.runner.answer(a, heartbeat(b, worker, start))
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("err = %v, want PermissionDenied", err)
+	}
+	for _, id := range []uuid.UUID{a, b} {
+		if !strings.Contains(err.Error(), id.String()) {
+			t.Errorf("error %q does not name node %s", err, id)
+		}
+		if _, ok := n.table.Peer(id); ok {
+			t.Errorf("node %s is in the table after a refused heartbeat", id)
+		}
+	}
+}
+
+func TestAnswerRefusesOwnHeartbeat(t *testing.T) {
+	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
+	for _, caller := range []uuid.UUID{self, a} {
+		_, err := n.runner.answer(caller, heartbeat(self, worker, start))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("caller %s: err = %v, want InvalidArgument", caller, err)
+		}
+	}
+}
+
+func TestServeHeartbeatNeedsCaller(t *testing.T) {
+	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
+	req := &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(heartbeat(a, worker, start))}
+	_, err := n.runner.ServeHeartbeat(t.Context(), req)
+	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "RequireNode") {
+		t.Fatalf("err = %v, want Internal, naming RequireNode", err)
+	}
+	if _, ok := n.table.Peer(a); ok {
+		t.Fatal("a heartbeat with no proven caller was observed")
+	}
+}
+
+func TestNewRunnerNeedsTheTablesClock(t *testing.T) {
+	tb := NewTable(self, clock.NewFake(start), everyone)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewRunner accepted a clock other than its table's")
+		}
+	}()
+	NewRunner(tb, clock.NewFake(start), newNetwork().clients(self), func() Status { return worker }, slog.New(newLogRecorder()))
+}
+
+func TestSelfStatusMustBeValid(t *testing.T) {
+	n := newNode(newNetwork(), clock.NewFake(start), self, "", Status{Eligible: true})
+	defer func() {
+		if recover() == nil {
+			t.Fatal("answering with an eligible status that has no rank did not panic")
+		}
+	}()
+	n.runner.answer(a, heartbeat(a, worker, start))
+}
+
+func TestRunnerLearnsPeersFromPeerList(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	nodeC := newNode(net, clk, c, addrC, worker)
+	nodeB := newNode(net, clk, b, addrB, worker)
+	nodeA := newNode(net, clk, a, addrA, worker)
+	nodeB.table.Hint(PeerAddr{ID: c, Addr: addrC})
+	nodeA.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	for _, n := range []*testNode{nodeA, nodeB, nodeC} {
+		n.run(t)
+	}
+
+	waitFor(t, nodeA.table.OnChange, func() bool { return isConnected(nodeA.table, c) },
+		"a to reach c, whose address only b's peer list gave it")
+	if got := addrOf(nodeA.table, c); got != addrC {
+		t.Fatalf("a knows c at %q, want %q", got, addrC)
+	}
+	if !isConnected(nodeC.table, a) {
+		t.Fatal("c's table does not hold a, which called it")
+	}
+}
+
+func TestRunnerSweepFiresOnChangeWhenPeerGoesQuiet(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	var answering atomic.Bool
+	answering.Store(true)
+	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		if !answering.Load() {
+			return nil, connect.NewError(connect.CodeUnavailable, "b is gone")
+		}
+		return reply(clk, b, worker), nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+	waitFor(t, n.table.OnChange, func() bool { return isConnected(n.table, b) }, "a to reach b")
+
+	changed := n.table.OnChange()
+	answering.Store(false)
+	clk.Advance(DownAfter + time.Millisecond)
+	receive(t, changed, "OnChange once b has gone quiet past DownAfter")
+	if isConnected(n.table, b) {
+		t.Fatal("b is still connected")
+	}
+}
+
+// blocking is a handler that holds every call until the caller gives up,
+// reporting when a call arrives and when it ends.
+func blocking() (h handler, entered, ended <-chan struct{}) {
+	in, out := make(chan struct{}, 1), make(chan struct{}, 1)
+	return func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		in <- struct{}{}
+		<-ctx.Done()
+		out <- struct{}{}
+		return nil, ctx.Err()
+	}, in, out
+}
+
+func TestRunnerStopsCallingForgottenPeer(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	h, entered, ended := blocking()
+	net.listen(addrB, h)
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	receive(t, entered, "a heartbeat to b")
+	n.table.Forget(b)
+	receive(t, ended, "the heartbeat to forgotten b to be cancelled")
+}
+
+func TestRunnerFollowsNewAddress(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	old, oldEntered, oldEnded := blocking()
+	fresh, freshEntered, _ := blocking()
+	net.listen(addrB, old)
+	net.listen("10.0.0.22:7443", fresh)
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	receive(t, oldEntered, "a heartbeat to b's old address")
+	n.table.Hint(PeerAddr{ID: b, Addr: "10.0.0.22:7443"})
+	receive(t, oldEnded, "the heartbeat to b's old address to be cancelled")
+	receive(t, freshEntered, "a heartbeat to b's new address")
+}
+
+func TestRunReturnsWhenThisNodeIsRemoved(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	h, cEntered, cEnded := blocking()
+	net.listen(addrC, h)
+	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		select {
+		case <-cEntered: // refuse only once the call to c is under way
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, "refused").WithCause(transport.ErrRemoved)
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.table.Hint(PeerAddr{ID: c, Addr: addrC})
+	result, cancel := n.start()
+	defer cancel()
+
+	err := receive(t, result, "Run to return once b refuses this node as removed")
+	if !errors.Is(err, transport.ErrRemoved) {
+		t.Fatalf("Run returned %v, want an error wrapping transport.ErrRemoved", err)
+	}
+	select {
+	case <-cEnded:
+	default:
+		t.Fatal("Run returned before its call to c had ended")
+	}
+}
+
+func TestRunnerLogsTransitionsOnly(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	unreachable := connect.NewError(connect.CodeUnavailable, "connection refused")
+	notMember := connect.NewError(connect.CodeUnavailable, "refused").WithCause(transport.ErrNotMember)
+	results := []error{unreachable, unreachable, notMember, nil, nil}
+	calls := make(chan int, 1)
+	var made atomic.Int32
+	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		i := int(made.Add(1)) - 1
+		calls <- i
+		if i >= len(results) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if results[i] != nil {
+			return nil, results[i]
+		}
+		return reply(clk, b, worker), nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	for range results {
+		receive(t, calls, "the next heartbeat to b")
+		clk.Advance(Interval)
+	}
+	receive(t, calls, "the heartbeat after the last scripted one")
+
+	got := n.log.all()
+	want := []struct {
+		level   slog.Level
+		message string
+		kind    string
+	}{
+		{slog.LevelWarn, "heartbeat to peer failed", "call-failed-unavailable"},
+		{slog.LevelWarn, "heartbeat to peer failed", "refused-not-member"},
+		{slog.LevelInfo, "heartbeats to peer recovered", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("logged %d records, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].level != w.level || got[i].message != w.message || got[i].kind() != w.kind {
+			t.Errorf("record %d = %+v, want %+v", i, got[i], w)
+		}
+		if got[i].attrs["peer"].String() != b.String() || got[i].attrs["addr"].String() != addrB {
+			t.Errorf("record %d does not name peer %s at %s: %+v", i, b, addrB, got[i])
+		}
+	}
+}
+
+func TestRunnerRefusesReplyFromAnotherNode(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		return reply(clk, c, worker), nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	n.log.waitForRecord(t, func(r logged) bool { return r.kind() == "bad-reply" }, "the bad reply to be logged")
+	for _, id := range []uuid.UUID{b, c} {
+		if _, ok := n.table.Peer(id); ok {
+			t.Errorf("node %s is in the table after a reply from the wrong node", id)
+		}
+	}
+}
