@@ -36,3 +36,6 @@ func gpuModel(ctx context.Context) (string, error) {
 	}
 	return parseIoregModel(out), nil
 }
+
+// boardModel has no source on macOS: the CPU brand string is always present.
+func boardModel() (string, error) { return "", nil }

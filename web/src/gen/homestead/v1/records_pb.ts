@@ -12,7 +12,29 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/records.proto.
  */
 export const file_homestead_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIqwBCgVGYWN0cxIKCgJvcxgBIAEoCRISCgpvc192ZXJzaW9uGAIgASgJEhEKCWNwdV9tb2RlbBgDIAEoCRINCgVjb3JlcxgEIAEoDRIMCgRhcmNoGAUgASgJEhEKCW1lbV9ieXRlcxgGIAEoBBINCgVkaXNrcxgHIAMoCRIRCglncHVfbW9kZWwYCCABKAkSDwoHYmF0dGVyeRgJIAEoCBINCgV3aXJlZBgKIAEoCCKUAgoKTm9kZVJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhcKD2NlcnRfcHVibGljX2tleRgDIAEoDBIXCg93cmFwX3B1YmxpY19rZXkYBCABKAwSJgoFc3RhdGUYBSABKA4yFy5ob21lc3RlYWQudjEuTm9kZVN0YXRlEigKCHByaW9yaXR5GAYgASgOMhYuaG9tZXN0ZWFkLnYxLlByaW9yaXR5EiIKBWZhY3RzGAcgASgLMhMuaG9tZXN0ZWFkLnYxLkZhY3RzEhEKCWpvaW5fY29kZRgIIAEoCRIxCg1wZW5kaW5nX3NpbmNlGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJRCgxTZWNyZXRSZWNvcmQSDAoEbmFtZRgBIAEoCRIOCgZzZWFsZWQYAiABKAwSEwoLZGF0YV9rZXlfaWQYAyABKAkSDgoGc3lzdGVtGAQgASgIIkYKDUtleVdyYXBSZWNvcmQSEwoLZGF0YV9rZXlfaWQYASABKAkSDwoHbm9kZV9pZBgCIAEoCRIPCgd3cmFwcGVkGAMgASgMInMKC1Rva2VuUmVjb3JkEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFc2NvcGUYAyABKAkSDgoGc2hhMjU2GAQgASgMEisKB2NyZWF0ZWQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIkwKDVNlc3Npb25SZWNvcmQSDgoGc2hhMjU2GAEgASgMEisKB2V4cGlyZXMYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKDVNldHRpbmdSZWNvcmQSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCSpwCglOb2RlU3RhdGUSGgoWTk9ERV9TVEFURV9VTlNQRUNJRklFRBAAEhYKEk5PREVfU1RBVEVfUEVORElORxABEhcKE05PREVfU1RBVEVfQVBQUk9WRUQQAhIWChJOT0RFX1NUQVRFX1JFTU9WRUQQAyp2CghQcmlvcml0eRIYChRQUklPUklUWV9VTlNQRUNJRklFRBAAEhIKDlBSSU9SSVRZX05FVkVSEAESEwoPUFJJT1JJVFlfUFJFRkVSEAISEwoPUFJJT1JJVFlfTk9STUFMEAMSEgoOUFJJT1JJVFlfQVZPSUQQBEKtAQoQY29tLmhvbWVzdGVhZC52MUIMUmVjb3Jkc1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQiwAEKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgilAIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEARCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+
+/**
+ * @generated from message homestead.v1.Disk
+ */
+export type Disk = Message<"homestead.v1.Disk"> & {
+  /**
+   * @generated from field: string mount = 1;
+   */
+  mount: string;
+
+  /**
+   * @generated from field: uint64 total_bytes = 2;
+   */
+  totalBytes: bigint;
+};
+
+/**
+ * Describes the message homestead.v1.Disk.
+ * Use `create(DiskSchema)` to create a new message.
+ */
+export const DiskSchema: GenMessage<Disk> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 0);
 
 /**
  * @generated from message homestead.v1.Facts
@@ -49,9 +71,9 @@ export type Facts = Message<"homestead.v1.Facts"> & {
   memBytes: bigint;
 
   /**
-   * @generated from field: repeated string disks = 7;
+   * @generated from field: repeated homestead.v1.Disk disks = 7;
    */
-  disks: string[];
+  disks: Disk[];
 
   /**
    * @generated from field: string gpu_model = 8;
@@ -74,7 +96,7 @@ export type Facts = Message<"homestead.v1.Facts"> & {
  * Use `create(FactsSchema)` to create a new message.
  */
 export const FactsSchema: GenMessage<Facts> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 0);
+  messageDesc(file_homestead_v1_records, 1);
 
 /**
  * @generated from message homestead.v1.NodeRecord
@@ -133,7 +155,7 @@ export type NodeRecord = Message<"homestead.v1.NodeRecord"> & {
  * Use `create(NodeRecordSchema)` to create a new message.
  */
 export const NodeRecordSchema: GenMessage<NodeRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 1);
+  messageDesc(file_homestead_v1_records, 2);
 
 /**
  * @generated from message homestead.v1.SecretRecord
@@ -165,7 +187,7 @@ export type SecretRecord = Message<"homestead.v1.SecretRecord"> & {
  * Use `create(SecretRecordSchema)` to create a new message.
  */
 export const SecretRecordSchema: GenMessage<SecretRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 2);
+  messageDesc(file_homestead_v1_records, 3);
 
 /**
  * @generated from message homestead.v1.KeyWrapRecord
@@ -192,7 +214,7 @@ export type KeyWrapRecord = Message<"homestead.v1.KeyWrapRecord"> & {
  * Use `create(KeyWrapRecordSchema)` to create a new message.
  */
 export const KeyWrapRecordSchema: GenMessage<KeyWrapRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 3);
+  messageDesc(file_homestead_v1_records, 4);
 
 /**
  * @generated from message homestead.v1.TokenRecord
@@ -229,7 +251,7 @@ export type TokenRecord = Message<"homestead.v1.TokenRecord"> & {
  * Use `create(TokenRecordSchema)` to create a new message.
  */
 export const TokenRecordSchema: GenMessage<TokenRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 4);
+  messageDesc(file_homestead_v1_records, 5);
 
 /**
  * @generated from message homestead.v1.SessionRecord
@@ -251,7 +273,7 @@ export type SessionRecord = Message<"homestead.v1.SessionRecord"> & {
  * Use `create(SessionRecordSchema)` to create a new message.
  */
 export const SessionRecordSchema: GenMessage<SessionRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 5);
+  messageDesc(file_homestead_v1_records, 6);
 
 /**
  * @generated from message homestead.v1.SettingRecord
@@ -273,7 +295,7 @@ export type SettingRecord = Message<"homestead.v1.SettingRecord"> & {
  * Use `create(SettingRecordSchema)` to create a new message.
  */
 export const SettingRecordSchema: GenMessage<SettingRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 6);
+  messageDesc(file_homestead_v1_records, 7);
 
 /**
  * @generated from enum homestead.v1.NodeState

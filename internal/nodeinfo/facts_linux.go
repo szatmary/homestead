@@ -69,3 +69,13 @@ func gpuModel(ctx context.Context) (string, error) {
 	}
 	return drmModel(strings.TrimSpace(string(vendor)), strings.TrimSpace(string(device))), nil
 }
+
+// boardModel names the board when the CPU reports no model name: the "Model"
+// line of /proc/cpuinfo, or "" when absent.
+func boardModel() (string, error) {
+	content, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return "", err
+	}
+	return parseCPUInfoModel(content), nil
+}

@@ -246,10 +246,15 @@ func TestReadFactsOnThisMachine(t *testing.T) {
 	if f.Cores == 0 || f.MemBytes == 0 {
 		t.Fatalf("cores=%d mem=%d, want both > 0", f.Cores, f.MemBytes)
 	}
+	for _, d := range f.Disks {
+		if d.Mount == "" || d.TotalBytes == 0 {
+			t.Fatalf("bad disk %+v", d)
+		}
+	}
 	if f.Arch != runtime.GOARCH {
 		t.Fatalf("arch = %q, want %q", f.Arch, runtime.GOARCH)
 	}
-	if f.Os != runtime.GOOS || f.OsVersion == "" || f.CpuModel == "" || len(f.Disks) == 0 {
+	if f.Os != runtime.GOOS || f.OsVersion == "" || len(f.Disks) == 0 {
 		t.Fatalf("incomplete facts: %+v", f)
 	}
 }
@@ -361,5 +366,15 @@ func TestDRMModel(t *testing.T) {
 func TestParseNvidiaName(t *testing.T) {
 	if got := parseNvidiaName([]byte("NVIDIA GeForce RTX 4090\nNVIDIA T4\n")); got != "NVIDIA GeForce RTX 4090" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseCPUInfoModel(t *testing.T) {
+	pi := "processor\t: 0\nBogoMIPS\t: 108.00\nCPU part\t: 0xd08\n\nHardware\t: BCM2711\nRevision\t: c03112\nSerial\t\t: 10000000abcdef\nModel\t\t: Raspberry Pi 4 Model B Rev 1.2\n"
+	if got := parseCPUInfoModel([]byte(pi)); got != "Raspberry Pi 4 Model B Rev 1.2" {
+		t.Fatalf("got %q", got)
+	}
+	if got := parseCPUInfoModel([]byte("processor\t: 0\nmodel name\t: Intel\n")); got != "" {
+		t.Fatalf("got %q, want empty when there is no Model line", got)
 	}
 }

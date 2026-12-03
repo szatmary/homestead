@@ -14,10 +14,9 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-const gib = 1 << 30
-
-// ReadFacts reads this machine's fixed facts. Disks are listed as
-// "<mount> <size> GiB" for each reportable filesystem (see isReportableDisk).
+// ReadFacts reads this machine's fixed facts. CpuModel is empty when the
+// platform reports none (some ARM boards). Disks are the reportable
+// filesystems (see isReportableDisk).
 func ReadFacts() (*pb.Facts, error) {
 	ctx := context.Background()
 	h, err := host.InfoWithContext(ctx)
@@ -28,24 +27,36 @@ func ReadFacts() (*pb.Facts, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading cpu info: %w", err)
 	}
-	if len(cpus) == 0 || cpus[0].ModelName == "" {
-		return nil, fmt.Errorf("cpu info reports no model name on %s/%s", runtime.GOOS, runtime.GOARCH)
+	cpuModel := ""
+	if len(cpus) > 0 {
+		cpuModel = cpus[0].ModelName
+	}
+	if cpuModel == "" {
+		if cpuModel, err = boardModel(); err != nil {
+			return nil, fmt.Errorf("reading board model: %w", err)
+		}
 	}
 	cores, err := cpu.CountsWithContext(ctx, true)
 	if err != nil {
 		return nil, fmt.Errorf("counting cpu cores: %w", err)
 	}
+	if cores == 0 {
+		return nil, fmt.Errorf("cpu core count is zero")
+	}
 	vm, err := mem.VirtualMemoryWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading memory: %w", err)
+	}
+	if vm.Total == 0 {
+		return nil, fmt.Errorf("total memory is zero")
 	}
 	disks, err := listDisks()
 	if err != nil {
 		return nil, err
 	}
-	diskNames := make([]string, len(disks))
+	factDisks := make([]*pb.Disk, len(disks))
 	for i, d := range disks {
-		diskNames[i] = fmt.Sprintf("%s %.1f GiB", d.Mount, float64(d.Total)/gib)
+		factDisks[i] = &pb.Disk{Mount: d.Mount, TotalBytes: d.Total}
 	}
 	gpu, err := gpuModel(ctx)
 	if err != nil {
@@ -62,11 +73,11 @@ func ReadFacts() (*pb.Facts, error) {
 	return &pb.Facts{
 		Os:        runtime.GOOS,
 		OsVersion: h.PlatformVersion,
-		CpuModel:  cpus[0].ModelName,
+		CpuModel:  cpuModel,
 		Cores:     uint32(cores),
 		Arch:      runtime.GOARCH,
 		MemBytes:  vm.Total,
-		Disks:     diskNames,
+		Disks:     factDisks,
 		GpuModel:  gpu,
 		Battery:   battery,
 		Wired:     wired,

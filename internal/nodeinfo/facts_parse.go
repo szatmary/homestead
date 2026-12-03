@@ -68,3 +68,14 @@ func macDeviceIsWireless(out []byte, device string) (bool, error) {
 func pmsetHasBattery(out []byte) bool {
 	return bytes.Contains(out, []byte("InternalBattery"))
 }
+
+// parseCPUInfoModel returns the "Model" line of /proc/cpuinfo (the board name
+// on a Raspberry Pi), or "" when there is none.
+func parseCPUInfoModel(content []byte) string {
+	for _, line := range strings.Split(string(content), "\n") {
+		if key, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "Model" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}

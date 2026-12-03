@@ -129,6 +129,58 @@ func (Priority) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{1}
 }
 
+type Disk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
+	TotalBytes    uint64                 `protobuf:"varint,2,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Disk) Reset() {
+	*x = Disk{}
+	mi := &file_homestead_v1_records_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Disk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Disk) ProtoMessage() {}
+
+func (x *Disk) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Disk.ProtoReflect.Descriptor instead.
+func (*Disk) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *Disk) GetMount() string {
+	if x != nil {
+		return x.Mount
+	}
+	return ""
+}
+
+func (x *Disk) GetTotalBytes() uint64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
 type Facts struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
@@ -137,7 +189,7 @@ type Facts struct {
 	Cores         uint32                 `protobuf:"varint,4,opt,name=cores,proto3" json:"cores,omitempty"`
 	Arch          string                 `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
 	MemBytes      uint64                 `protobuf:"varint,6,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
-	Disks         []string               `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`
+	Disks         []*Disk                `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`
 	GpuModel      string                 `protobuf:"bytes,8,opt,name=gpu_model,json=gpuModel,proto3" json:"gpu_model,omitempty"`
 	Battery       bool                   `protobuf:"varint,9,opt,name=battery,proto3" json:"battery,omitempty"`
 	Wired         bool                   `protobuf:"varint,10,opt,name=wired,proto3" json:"wired,omitempty"`
@@ -147,7 +199,7 @@ type Facts struct {
 
 func (x *Facts) Reset() {
 	*x = Facts{}
-	mi := &file_homestead_v1_records_proto_msgTypes[0]
+	mi := &file_homestead_v1_records_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -159,7 +211,7 @@ func (x *Facts) String() string {
 func (*Facts) ProtoMessage() {}
 
 func (x *Facts) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[0]
+	mi := &file_homestead_v1_records_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -172,7 +224,7 @@ func (x *Facts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Facts.ProtoReflect.Descriptor instead.
 func (*Facts) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{0}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Facts) GetOs() string {
@@ -217,7 +269,7 @@ func (x *Facts) GetMemBytes() uint64 {
 	return 0
 }
 
-func (x *Facts) GetDisks() []string {
+func (x *Facts) GetDisks() []*Disk {
 	if x != nil {
 		return x.Disks
 	}
@@ -262,7 +314,7 @@ type NodeRecord struct {
 
 func (x *NodeRecord) Reset() {
 	*x = NodeRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[1]
+	mi := &file_homestead_v1_records_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -274,7 +326,7 @@ func (x *NodeRecord) String() string {
 func (*NodeRecord) ProtoMessage() {}
 
 func (x *NodeRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[1]
+	mi := &file_homestead_v1_records_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -287,7 +339,7 @@ func (x *NodeRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeRecord.ProtoReflect.Descriptor instead.
 func (*NodeRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{1}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *NodeRecord) GetId() string {
@@ -365,7 +417,7 @@ type SecretRecord struct {
 
 func (x *SecretRecord) Reset() {
 	*x = SecretRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[2]
+	mi := &file_homestead_v1_records_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -377,7 +429,7 @@ func (x *SecretRecord) String() string {
 func (*SecretRecord) ProtoMessage() {}
 
 func (x *SecretRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[2]
+	mi := &file_homestead_v1_records_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -390,7 +442,7 @@ func (x *SecretRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretRecord.ProtoReflect.Descriptor instead.
 func (*SecretRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SecretRecord) GetName() string {
@@ -432,7 +484,7 @@ type KeyWrapRecord struct {
 
 func (x *KeyWrapRecord) Reset() {
 	*x = KeyWrapRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[3]
+	mi := &file_homestead_v1_records_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -444,7 +496,7 @@ func (x *KeyWrapRecord) String() string {
 func (*KeyWrapRecord) ProtoMessage() {}
 
 func (x *KeyWrapRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[3]
+	mi := &file_homestead_v1_records_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -457,7 +509,7 @@ func (x *KeyWrapRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyWrapRecord.ProtoReflect.Descriptor instead.
 func (*KeyWrapRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *KeyWrapRecord) GetDataKeyId() string {
@@ -494,7 +546,7 @@ type TokenRecord struct {
 
 func (x *TokenRecord) Reset() {
 	*x = TokenRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[4]
+	mi := &file_homestead_v1_records_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +558,7 @@ func (x *TokenRecord) String() string {
 func (*TokenRecord) ProtoMessage() {}
 
 func (x *TokenRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[4]
+	mi := &file_homestead_v1_records_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +571,7 @@ func (x *TokenRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenRecord.ProtoReflect.Descriptor instead.
 func (*TokenRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{4}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TokenRecord) GetId() string {
@@ -567,7 +619,7 @@ type SessionRecord struct {
 
 func (x *SessionRecord) Reset() {
 	*x = SessionRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[5]
+	mi := &file_homestead_v1_records_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -579,7 +631,7 @@ func (x *SessionRecord) String() string {
 func (*SessionRecord) ProtoMessage() {}
 
 func (x *SessionRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[5]
+	mi := &file_homestead_v1_records_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -592,7 +644,7 @@ func (x *SessionRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRecord.ProtoReflect.Descriptor instead.
 func (*SessionRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{5}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SessionRecord) GetSha256() []byte {
@@ -619,7 +671,7 @@ type SettingRecord struct {
 
 func (x *SettingRecord) Reset() {
 	*x = SettingRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[6]
+	mi := &file_homestead_v1_records_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -631,7 +683,7 @@ func (x *SettingRecord) String() string {
 func (*SettingRecord) ProtoMessage() {}
 
 func (x *SettingRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[6]
+	mi := &file_homestead_v1_records_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -644,7 +696,7 @@ func (x *SettingRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingRecord.ProtoReflect.Descriptor instead.
 func (*SettingRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{6}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SettingRecord) GetName() string {
@@ -665,7 +717,11 @@ var File_homestead_v1_records_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_records_proto_rawDesc = "" +
 	"\n" +
-	"\x1ahomestead/v1/records.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfd\x01\n" +
+	"\x1ahomestead/v1/records.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"=\n" +
+	"\x04Disk\x12\x14\n" +
+	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x1f\n" +
+	"\vtotal_bytes\x18\x02 \x01(\x04R\n" +
+	"totalBytes\"\x91\x02\n" +
 	"\x05Facts\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x1d\n" +
 	"\n" +
@@ -673,8 +729,8 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\tcpu_model\x18\x03 \x01(\tR\bcpuModel\x12\x14\n" +
 	"\x05cores\x18\x04 \x01(\rR\x05cores\x12\x12\n" +
 	"\x04arch\x18\x05 \x01(\tR\x04arch\x12\x1b\n" +
-	"\tmem_bytes\x18\x06 \x01(\x04R\bmemBytes\x12\x14\n" +
-	"\x05disks\x18\a \x03(\tR\x05disks\x12\x1b\n" +
+	"\tmem_bytes\x18\x06 \x01(\x04R\bmemBytes\x12(\n" +
+	"\x05disks\x18\a \x03(\v2\x12.homestead.v1.DiskR\x05disks\x12\x1b\n" +
 	"\tgpu_model\x18\b \x01(\tR\bgpuModel\x12\x18\n" +
 	"\abattery\x18\t \x01(\bR\abattery\x12\x14\n" +
 	"\x05wired\x18\n" +
@@ -737,31 +793,33 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
-	(*Facts)(nil),                 // 2: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 3: homestead.v1.NodeRecord
-	(*SecretRecord)(nil),          // 4: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 5: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 6: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 7: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 8: homestead.v1.SettingRecord
-	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
+	(*Disk)(nil),                  // 2: homestead.v1.Disk
+	(*Facts)(nil),                 // 3: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 4: homestead.v1.NodeRecord
+	(*SecretRecord)(nil),          // 5: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 6: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 7: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 8: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 9: homestead.v1.SettingRecord
+	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	0, // 0: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
-	1, // 1: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	2, // 2: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	9, // 3: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	9, // 4: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	9, // 5: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	2,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	0,  // 1: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
+	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
+	3,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	10, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	10, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	10, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -775,7 +833,7 @@ func file_homestead_v1_records_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
