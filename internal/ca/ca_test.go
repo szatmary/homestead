@@ -153,8 +153,18 @@ func mustVerifier(t *testing.T, caPEM []byte, lookup MemberLookup, now func() ti
 	return verify
 }
 
-// verifiers returns both checks of a peer's certificates against the CA,
-// VerifyChain's and VerifyPeer's, each reduced to its error.
+func mustServerVerifier(t *testing.T, caPEM []byte, now func() time.Time) func([][]byte) error {
+	t.Helper()
+	verify, err := VerifyServer(caPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verify
+}
+
+// verifiers returns every check of a node's certificates against the CA,
+// VerifyChain's, VerifyPeer's and VerifyServer's, each reduced to its error.
+// VerifyServer consults no member list, so lookup is VerifyPeer's alone.
 func verifiers(t *testing.T, caPEM []byte, lookup MemberLookup, now func() time.Time) map[string]func([][]byte) error {
 	t.Helper()
 	chain, err := VerifyChain(caPEM, now)
@@ -166,7 +176,8 @@ func verifiers(t *testing.T, caPEM []byte, lookup MemberLookup, now func() time.
 			_, _, err := chain(rawCerts)
 			return err
 		},
-		"VerifyPeer": mustVerifier(t, caPEM, lookup, now, false),
+		"VerifyPeer":   mustVerifier(t, caPEM, lookup, now, false),
+		"VerifyServer": mustServerVerifier(t, caPEM, now),
 	}
 }
 
@@ -628,6 +639,47 @@ func TestVerifyChainIgnoresMembershipAndExpiry(t *testing.T) {
 	}
 }
 
+// VerifyServer is VerifyChain's checks and expiry, with no member list: what
+// a client that is not a node can check of a node it calls.
+func TestVerifyServer(t *testing.T) {
+	caPEM, caKey := newCA(t)
+	otherPEM, otherKey := newCA(t)
+	for _, tc := range []struct {
+		name   string
+		issuer []byte
+		key    *mldsa.PrivateKey
+		issued time.Time
+		now    time.Time
+		want   func(t *testing.T, err error, m member)
+	}{
+		{"valid, of a node no member list knows", caPEM, caKey, epoch, epoch.Add(day), func(t *testing.T, err error, _ member) {
+			if err != nil {
+				t.Fatalf("err = %v, want it accepted", err)
+			}
+		}},
+		{"expired", caPEM, caKey, epoch, epoch.Add(31 * day), func(t *testing.T, err error, m member) {
+			wantOnlyPeerCheckError(t, err, ErrExpired, m.id)
+		}},
+		{"not yet valid", caPEM, caKey, epoch.Add(2 * day), epoch.Add(day), func(t *testing.T, err error, m member) {
+			var invalid x509.CertificateInvalidError
+			if !errors.As(err, &invalid) || invalid.Reason != x509.Expired || !strings.Contains(err.Error(), m.id.String()) {
+				t.Fatalf("err = %v, want the leaf rejected as outside its validity period", err)
+			}
+		}},
+		{"of another cluster", otherPEM, otherKey, epoch, epoch.Add(day), func(t *testing.T, err error, m member) {
+			var unknown x509.UnknownAuthorityError
+			if !errors.As(err, &unknown) || !strings.Contains(err.Error(), m.id.String()) {
+				t.Fatalf("err = %v, want an unknown-authority rejection naming the node", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMember(t, tc.issuer, tc.key, tc.issued)
+			tc.want(t, mustServerVerifier(t, caPEM, at(tc.now))([][]byte{m.rawCert}), m)
+		})
+	}
+}
+
 func TestVerifyChainRejectsForeignCA(t *testing.T) {
 	caPEM, _ := newCA(t)
 	otherPEM, otherKey := newCA(t)
@@ -811,6 +863,11 @@ func TestVerifyRejectsUnusableCAAtConstruction(t *testing.T) {
 				t.Error("VerifyPeer returned a check")
 			}
 			wantRefused("VerifyPeer", err)
+			verify, err = VerifyServer(input.pem, at(epoch))
+			if verify != nil {
+				t.Error("VerifyServer returned a check")
+			}
+			wantRefused("VerifyServer", err)
 		})
 	}
 }
@@ -869,6 +926,13 @@ func certInputs(t *testing.T) map[string]certInput {
 		}},
 		"VerifyPeer": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
 			verify, err := VerifyPeer(certPEM, m.approved(), at(epoch.Add(day)), false)
+			if err != nil {
+				return err
+			}
+			return verify([][]byte{m.rawCert})
+		}},
+		"VerifyServer": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
+			verify, err := VerifyServer(certPEM, at(epoch.Add(day)))
 			if err != nil {
 				return err
 			}

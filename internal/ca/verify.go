@@ -77,7 +77,7 @@ var ErrNotNodeSignature = errors.New("ca: the certificate is not signed with ML-
 // (ErrNotNodeSignature), chains to the CA, has reached its NotBefore, and
 // allows both server and client authentication. The function returns that
 // UUID and the leaf. Hostnames are not checked, and neither is membership:
-// VerifyPeer adds that.
+// VerifyPeer adds that, and VerifyServer adds expiry alone.
 //
 // The leaf's expiry is excused: once its NotAfter has passed, the leaf is
 // judged as of its NotAfter, so its signature, chain, NotBefore, and key
@@ -172,9 +172,43 @@ func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, all
 		if !bytes.Equal(member.certPublicKey, leaf.RawSubjectPublicKeyInfo) {
 			return fmt.Errorf("node %s: %w", id, ErrKeyMismatch)
 		}
-		if !allowExpired && now().After(leaf.NotAfter) {
-			return fmt.Errorf("node %s: %w (its NotAfter is %v)", id, ErrExpired, leaf.NotAfter)
+		if allowExpired {
+			return nil
 		}
-		return nil
+		return checkNotExpired(id, leaf, now())
 	}, nil
+}
+
+// VerifyServer returns a function that checks the certificates a node shows a
+// client that is not a node, such as the command-line tool: those of
+// VerifyChain, and that the leaf has not expired (ErrExpired). Such a client
+// has no member list, so membership is not checked: any node certificate from
+// the cluster CA is accepted.
+//
+// A CA certificate that VerifyChain refuses is an error here rather than at
+// each call.
+//
+// Call the function from tls.Config.VerifyConnection, for the reason
+// VerifyPeer gives.
+func VerifyServer(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte) error, error) {
+	chain, err := VerifyChain(caCertPEM, now)
+	if err != nil {
+		return nil, err
+	}
+	return func(rawCerts [][]byte) error {
+		id, leaf, err := chain(rawCerts)
+		if err != nil {
+			return err
+		}
+		return checkNotExpired(id, leaf, now())
+	}, nil
+}
+
+// checkNotExpired returns ErrExpired, naming node id, if at is after the
+// NotAfter of leaf, the node's certificate.
+func checkNotExpired(id uuid.UUID, leaf *x509.Certificate, at time.Time) error {
+	if at.After(leaf.NotAfter) {
+		return fmt.Errorf("node %s: %w (its NotAfter is %v)", id, ErrExpired, leaf.NotAfter)
+	}
+	return nil
 }
