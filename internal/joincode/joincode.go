@@ -48,12 +48,22 @@ func VerifyReveal(commit [32]byte, n Nonce) bool {
 	return subtle.ConstantTimeCompare(commit[:], expected[:]) == 1
 }
 
-// Code returns the six-digit comparison code. It hashes the label, then each
-// input with a 4-byte big-endian length prefix, in the order given.
-func Code(nodeCertPub, nodeWrapPub []byte, caFingerprint string, nodeNonce, leaderNonce Nonce) string {
+// Code returns the six-digit comparison code. It covers all three of the new
+// node's public keys and both CA fingerprints (spec §11, step 4), each as
+// both sides hold it:
+//   - nodeCertPub, nodeWrapPub and nodeWebPub are the new node's certificate,
+//     wrapping and web public keys, encoded as its node record holds them:
+//     the PKIX DER of its ML-DSA-65 key, its MLKEM768-X25519 key's Bytes(),
+//     and the PKIX DER of its ECDSA P-256 key;
+//   - caFingerprint and webCAFingerprint are ca.Fingerprint of the cluster CA
+//     and web CA certificates.
+//
+// It hashes the label, then each input with a 4-byte big-endian length
+// prefix, in the order of the parameters.
+func Code(nodeCertPub, nodeWrapPub, nodeWebPub []byte, caFingerprint, webCAFingerprint string, nodeNonce, leaderNonce Nonce) string {
 	h := sha256.New()
 	h.Write([]byte(codeLabel))
-	for _, input := range [][]byte{nodeCertPub, nodeWrapPub, []byte(caFingerprint), nodeNonce[:], leaderNonce[:]} {
+	for _, input := range [][]byte{nodeCertPub, nodeWrapPub, nodeWebPub, []byte(caFingerprint), []byte(webCAFingerprint), nodeNonce[:], leaderNonce[:]} {
 		var length [4]byte
 		binary.BigEndian.PutUint32(length[:], uint32(len(input)))
 		h.Write(length[:])
