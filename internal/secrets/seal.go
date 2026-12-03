@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -25,12 +26,13 @@ const (
 // DataKey is a 32-byte XChaCha20-Poly1305 key and the identifier records use
 // to refer to it.
 //
-// fmt prints a DataKey, or a pointer to one, as its ID alone for every verb
-// except %T, which prints the type name, and %p, which is invalid for a
-// non-pointer and makes fmt print the fields, key included. fmt also prints
-// the key when a DataKey is reached through an unexported struct field,
-// because it cannot call methods there. Encoders that read exported fields,
-// such as encoding/json, see Key.
+// A DataKey, or a pointer to one, shows as its ID alone when printed with fmt
+// (whose %T prints the type name), logged with log/slog, or encoded with
+// encoding/json or another encoder that uses encoding.TextMarshaler. Exactly
+// two cases show the key, both because fmt cannot call a method there:
+//   - %p on a DataKey value, which is invalid, so fmt prints the fields;
+//   - a DataKey reached through an unexported struct field, including in a
+//     struct that slog's text handler formats with fmt.
 type DataKey struct {
 	ID  string
 	Key [chacha20poly1305.KeySize]byte
@@ -38,6 +40,13 @@ type DataKey struct {
 
 // Format writes the key's ID only, whatever the verb and flags.
 func (dk DataKey) Format(f fmt.State, _ rune) { io.WriteString(f, dk.ID) }
+
+// MarshalText returns the key's ID only, so encoding/json and other text
+// encoders never see Key. There is no UnmarshalText: an ID alone is not a key.
+func (dk DataKey) MarshalText() ([]byte, error) { return []byte(dk.ID), nil }
+
+// LogValue is the key's ID only.
+func (dk DataKey) LogValue() slog.Value { return slog.StringValue(dk.ID) }
 
 // NewDataKey generates a data key with a random 16-byte, hex-encoded ID. The
 // error is always nil: crypto/rand.Read never returns one (a failing system

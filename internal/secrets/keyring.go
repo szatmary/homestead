@@ -3,6 +3,7 @@ package secrets
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -17,9 +18,10 @@ import (
 // ErrNoKey reports a data key this node holds no wrap for.
 var ErrNoKey = errors.New("secrets: data key not held")
 
-// Keyring holds the data keys this node can unwrap. fmt prints a Keyring, or
-// a pointer to one, as the sorted IDs of the keys it holds for every verb
-// except %T and %p, and never prints the keys themselves.
+// Keyring holds the data keys this node can unwrap. A Keyring, or a pointer
+// to one, shows as the sorted IDs of the keys it holds when printed with fmt
+// (every verb but %T and %p) or logged with log/slog, and never shows the keys
+// themselves.
 type Keyring struct {
 	id      *nodefiles.Identity
 	cluster string
@@ -27,9 +29,10 @@ type Keyring struct {
 }
 
 // heldKeys is a Keyring's mutable state. It sits behind a pointer so a
-// Keyring value holds no lock and no key: Format can then take a value
-// receiver, which puts it in the method set of both Keyring and *Keyring, and
-// even %p on a Keyring value, which makes fmt print the fields, shows no key.
+// Keyring value holds no lock and no key: Format and LogValue can then take
+// value receivers, which puts them in the method sets of both Keyring and
+// *Keyring, and even %p on a Keyring value, which makes fmt print the fields,
+// shows no key.
 type heldKeys struct {
 	refresh sync.Mutex // serializes Refresh, so an older listing never replaces a newer one
 
@@ -46,11 +49,16 @@ func NewKeyring(id *nodefiles.Identity, cluster string) *Keyring {
 
 // Format writes the sorted IDs of the held keys, as fmt prints a []string,
 // whatever the verb and flags.
-func (k Keyring) Format(f fmt.State, _ rune) {
+func (k Keyring) Format(f fmt.State, _ rune) { fmt.Fprint(f, k.heldIDs()) }
+
+// LogValue is the sorted IDs of the held keys, as a []string.
+func (k Keyring) LogValue() slog.Value { return slog.AnyValue(k.heldIDs()) }
+
+// heldIDs returns the sorted IDs of the held keys.
+func (k Keyring) heldIDs() []string {
 	k.held.mu.RLock()
-	ids := slices.Sorted(maps.Keys(k.held.keys))
-	k.held.mu.RUnlock()
-	fmt.Fprint(f, ids)
+	defer k.held.mu.RUnlock()
+	return slices.Sorted(maps.Keys(k.held.keys))
 }
 
 // Refresh replaces the held keys with those of every key-wrap record

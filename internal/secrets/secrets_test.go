@@ -7,8 +7,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,14 +133,7 @@ func TestDataKeyFormatsAsItsIDOnly(t *testing.T) {
 }
 
 func TestKeyringFormatsAsHeldKeyIDsOnly(t *testing.T) {
-	f := newFixture(t)
-	me := mustIdentity(t)
-	a, b := mustDataKey(t), mustDataKey(t)
-	f.wrapFor(t, a, me)
-	f.wrapFor(t, b, me)
-	k := NewKeyring(me, cluster)
-	mustRefresh(t, k, f.Store)
-
+	k, a, b := heldKeyring(t)
 	ids := []string{a.ID, b.ID}
 	slices.Sort(ids)
 	want := "[" + strings.Join(ids, " ") + "]"
@@ -154,6 +150,78 @@ func TestKeyringFormatsAsHeldKeyIDsOnly(t *testing.T) {
 	// without calling Format; none of them holds a key.
 	pointerVerb := "%p"
 	assertNoKeyBytes(t, `Sprintf("%p", value)`, fmt.Sprintf(pointerVerb, *k), a, b)
+}
+
+func TestDataKeyMarshalsAsItsIDOnly(t *testing.T) {
+	dk := mustDataKey(t)
+	quotedID := strconv.Quote(dk.ID)
+	for name, tc := range map[string]struct {
+		value any
+		want  string
+	}{
+		"value":          {dk, quotedID},
+		"pointer":        {&dk, quotedID},
+		"exported field": {struct{ Key DataKey }{dk}, `{"Key":` + quotedID + `}`},
+		"slice":          {[]DataKey{dk}, `[` + quotedID + `]`},
+	} {
+		got, err := json.Marshal(tc.value)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("json.Marshal(%s) = %s, %v; want %s", name, got, err, tc.want)
+		}
+		assertNoKeyBytes(t, "json.Marshal("+name+")", string(got), dk)
+	}
+}
+
+// heldKeyring returns a keyring holding two fresh data keys, and the keys.
+func heldKeyring(t *testing.T) (k *Keyring, a, b DataKey) {
+	t.Helper()
+	f := newFixture(t)
+	me := mustIdentity(t)
+	a, b = mustDataKey(t), mustDataKey(t)
+	f.wrapFor(t, a, me)
+	f.wrapFor(t, b, me)
+	k = NewKeyring(me, cluster)
+	mustRefresh(t, k, f.Store)
+	return k, a, b
+}
+
+func TestLogValuesAreKeyIDs(t *testing.T) {
+	k, a, b := heldKeyring(t)
+	ids := []string{a.ID, b.ID}
+	slices.Sort(ids)
+
+	for name, dk := range map[string]any{"DataKey": a, "*DataKey": &a} {
+		if v := slog.AnyValue(dk).Resolve(); v.Kind() != slog.KindString || v.String() != a.ID {
+			t.Errorf("%s resolves to a %v value of type %T, want the string %q", name, v.Kind(), v.Any(), a.ID)
+		}
+	}
+	for name, kr := range map[string]any{"Keyring": *k, "*Keyring": k} {
+		v := slog.AnyValue(kr).Resolve()
+		if got, ok := v.Any().([]string); !ok || !slices.Equal(got, ids) {
+			t.Errorf("%s resolves to a value of type %T, want the []string of sorted held key IDs %q", name, v.Any(), ids)
+		}
+	}
+}
+
+func TestSlogHandlersShowKeyIDsOnly(t *testing.T) {
+	k, a, b := heldKeyring(t)
+	for name, newHandler := range map[string]func(io.Writer) slog.Handler{
+		"text": func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, nil) },
+		"JSON": func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			slog.New(newHandler(&out)).Info("keys",
+				"value", a, "pointer", &a, "field", struct{ Key DataKey }{a},
+				"keyring", k, "keyringValue", *k)
+			for _, id := range []string{a.ID, b.ID} { // b appears only through the keyring
+				if !strings.Contains(out.String(), id) {
+					t.Errorf("%s handler output %q does not name data key %s", name, out.String(), id)
+				}
+			}
+			assertNoKeyBytes(t, name+" handler output", out.String(), a, b)
+		})
+	}
 }
 
 func TestSealOpenRoundTrip(t *testing.T) {
