@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.etcd.io/bbolt"
+
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/hlc"
 )
@@ -234,10 +236,10 @@ func TestSlowSubscriberDoesNotBlockWrites(t *testing.T) {
 	ch, cancel := s.Subscribe()
 	defer cancel()
 	const n = 200
-	for i := 0; i < n; i++ {
+	for range n {
 		mustPut(t, s, c, Key{KindSetting, "k"}, "v", false)
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		<-ch
 	}
 }
@@ -290,6 +292,103 @@ func TestWipe(t *testing.T) {
 	mustPut(t, s, c, Key{KindSetting, "a"}, "2", false)
 	if got, ok, _ := s.Get(Key{KindSetting, "a"}); !ok || string(got.Value) != "2" {
 		t.Fatalf("store unusable after Wipe: %+v %v", got, ok)
+	}
+}
+
+// committedWrites returns the ID of the newest committed write transaction.
+func committedWrites(t *testing.T, s *Store) int {
+	t.Helper()
+	tx, err := s.db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	return tx.ID()
+}
+
+func TestWipeIsOneTransaction(t *testing.T) {
+	s := newStore(t)
+	mustPut(t, s, newClock(clock.NewFake(epoch)), Key{KindSetting, "a"}, "1", false)
+	before := committedWrites(t, s)
+
+	if err := s.Wipe(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := committedWrites(t, s) - before; got != 1 {
+		t.Fatalf("Wipe committed %d write transactions, want 1", got)
+	}
+}
+
+func TestApplyUnknownKindLeavesClockAlone(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	before := c.Latest()
+	bogus := Record{Key: Key{Kind("bogus"), "x"}, Value: []byte("v"), Stamp: hlc.Stamp{Wall: epoch.Add(time.Minute).UnixMilli(), Node: testNode}}
+
+	if _, err := s.Apply(c, bogus); err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Fatalf("Apply with unknown kind: %v; want an error naming the kind", err)
+	}
+	if got := c.Latest(); got != before {
+		t.Fatalf("clock advanced to %+v by a record of unknown kind", got)
+	}
+}
+
+func TestSubscribeAfterClose(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ch, cancel := s.Subscribe()
+
+	select {
+	case _, open := <-ch:
+		if open {
+			t.Fatal("channel from a closed store delivered a record")
+		}
+	default:
+		t.Fatal("channel from a closed store is not closed")
+	}
+	if n := len(s.subs.subs); n != 0 {
+		t.Fatalf("closed store registered %d subscriptions", n)
+	}
+	cancel()
+	cancel()
+}
+
+func TestOpenLockedFileTimesOut(t *testing.T) {
+	t.Parallel() // waits out openTimeout on the real clock
+	path := filepath.Join(t.TempDir(), "store.db")
+	openStore(t, path)
+
+	start := time.Now()
+	_, err := Open(path)
+	elapsed := time.Since(start)
+
+	if err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("Open of a locked store: %v; want an error naming %s", err, path)
+	}
+	if limit := openTimeout + time.Second; elapsed > limit {
+		t.Fatalf("Open of a locked store took %v, want at most %v", elapsed, limit)
+	}
+}
+
+func TestShortRecordIsErrorNamingKey(t *testing.T) {
+	s := newStore(t)
+	k := Key{KindSetting, "short"}
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket([]byte(k.Kind)).Put([]byte(k.ID), make([]byte, headerSize-1))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.Get(k); err == nil || !strings.Contains(err.Error(), "setting/short") {
+		t.Fatalf("Get of a short record: %v; want an error naming setting/short", err)
 	}
 }
 

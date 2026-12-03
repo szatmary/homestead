@@ -1,127 +1,131 @@
 package records
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/store/storetest"
 )
 
-var self = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
-type fixture struct {
-	store *store.Store
-	clock *hlc.Clock
-}
-
-func newFixture(t *testing.T) fixture {
-	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	fake := clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC))
-	return fixture{s, hlc.New(self, fake, hlc.Stamp{})}
-}
-
-func (f fixture) put(t *testing.T, k store.Key, m proto.Message) {
-	t.Helper()
-	b, err := proto.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.Put(f.clock, k, b, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestNodesAndNode(t *testing.T) {
-	f := newFixture(t)
+	f := storetest.New(t)
 	a, b := uuid.New(), uuid.New()
-	f.put(t, store.Key{Kind: store.KindNode, ID: a.String()}, &pb.NodeRecord{Id: a.String(), Name: "alpha", State: pb.NodeState_NODE_STATE_APPROVED})
-	f.put(t, store.Key{Kind: store.KindNode, ID: b.String()}, &pb.NodeRecord{Id: b.String(), Name: "beta"})
+	f.Put(t, store.Key{Kind: store.KindNode, ID: a.String()}, &pb.NodeRecord{Id: a.String(), Name: "alpha", State: pb.NodeState_NODE_STATE_APPROVED})
+	f.Put(t, store.Key{Kind: store.KindNode, ID: b.String()}, &pb.NodeRecord{Id: b.String(), Name: "beta"})
 
-	nodes, err := Nodes(f.store)
+	nodes, err := Nodes(f.Store)
 	if err != nil || len(nodes) != 2 {
 		t.Fatalf("Nodes = %v, %v", nodes, err)
 	}
-	got, ok, err := Node(f.store, a)
+	got, ok, err := Node(f.Store, a)
 	if err != nil || !ok || got.GetName() != "alpha" || got.GetState() != pb.NodeState_NODE_STATE_APPROVED {
 		t.Fatalf("Node = %v, %v, %v", got, ok, err)
 	}
-	if _, ok, err := Node(f.store, uuid.New()); ok || err != nil {
+	if _, ok, err := Node(f.Store, uuid.New()); ok || err != nil {
 		t.Fatalf("Node(unknown) = %v, %v", ok, err)
 	}
 }
 
 func TestNodesUndecodableRecordIsHardError(t *testing.T) {
-	f := newFixture(t)
+	f := storetest.New(t)
 	id := uuid.New()
 	key := store.Key{Kind: store.KindNode, ID: id.String()}
-	if _, err := f.store.Put(f.clock, key, []byte{0xff, 0xff, 0xff}, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Nodes(f.store); err == nil || !strings.Contains(err.Error(), id.String()) {
+	f.PutRaw(t, key, []byte{0xff, 0xff, 0xff})
+	if _, err := Nodes(f.Store); err == nil || !strings.Contains(err.Error(), id.String()) {
 		t.Fatalf("Nodes = %v; want error naming %s", err, id)
 	}
-	if _, _, err := Node(f.store, id); err == nil || !strings.Contains(err.Error(), id.String()) {
+	if _, _, err := Node(f.Store, id); err == nil || !strings.Contains(err.Error(), id.String()) {
 		t.Fatalf("Node = %v; want error naming %s", err, id)
 	}
 }
 
 func TestSetting(t *testing.T) {
-	f := newFixture(t)
-	f.put(t, store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, &pb.SettingRecord{Name: SettingProbationSeconds, Value: "90"})
+	f := storetest.New(t)
+	f.Put(t, store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, &pb.SettingRecord{Name: SettingProbationSeconds, Value: "90"})
 
-	got, ok, err := Setting(f.store, SettingProbationSeconds)
+	got, ok, err := Setting(f.Store, SettingProbationSeconds)
 	if err != nil || !ok || got != "90" {
 		t.Fatalf("Setting = %q, %v, %v", got, ok, err)
 	}
-	if _, ok, err := Setting(f.store, SettingCurrentDataKey); ok || err != nil {
+	if _, ok, err := Setting(f.Store, SettingCurrentDataKey); ok || err != nil {
 		t.Fatalf("Setting(unset) = %v, %v", ok, err)
 	}
 }
 
 func TestKeyWraps(t *testing.T) {
-	f := newFixture(t)
-	f.put(t, store.Key{Kind: store.KindKeyWrap, ID: "k/n1"}, &pb.KeyWrapRecord{DataKeyId: "k", NodeId: "n1", Wrapped: []byte("w")})
+	f := storetest.New(t)
+	f.Put(t, store.Key{Kind: store.KindKeyWrap, ID: "k/n1"}, &pb.KeyWrapRecord{DataKeyId: "k", NodeId: "n1", Wrapped: []byte("w")})
 
-	wraps, err := KeyWraps(f.store)
+	wraps, err := KeyWraps(f.Store)
 	if err != nil || len(wraps) != 1 || wraps[0].GetNodeId() != "n1" || string(wraps[0].GetWrapped()) != "w" {
 		t.Fatalf("KeyWraps = %v, %v", wraps, err)
 	}
-	if _, err := f.store.Put(f.clock, store.Key{Kind: store.KindKeyWrap, ID: "k/bad"}, []byte{0xff, 0xff, 0xff}, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := KeyWraps(f.store); err == nil || !strings.Contains(err.Error(), "k/bad") {
+	f.PutRaw(t, store.Key{Kind: store.KindKeyWrap, ID: "k/bad"}, []byte{0xff, 0xff, 0xff})
+	if _, err := KeyWraps(f.Store); err == nil || !strings.Contains(err.Error(), "k/bad") {
 		t.Fatalf("KeyWraps = %v; want error naming k/bad", err)
 	}
 }
 
 func TestSecret(t *testing.T) {
-	f := newFixture(t)
-	f.put(t, store.Key{Kind: store.KindSecret, ID: "s"}, &pb.SecretRecord{Name: "s", DataKeyId: "k", Sealed: []byte("x")})
+	f := storetest.New(t)
+	f.Put(t, store.Key{Kind: store.KindSecret, ID: "s"}, &pb.SecretRecord{Name: "s", DataKeyId: "k", Sealed: []byte("x")})
 
-	got, ok, err := Secret(f.store, "s")
+	got, ok, err := Secret(f.Store, "s")
 	if err != nil || !ok || got.GetDataKeyId() != "k" {
 		t.Fatalf("Secret = %v, %v, %v", got, ok, err)
 	}
-	if _, ok, err := Secret(f.store, "missing"); ok || err != nil {
+	if _, ok, err := Secret(f.Store, "missing"); ok || err != nil {
 		t.Fatalf("Secret(missing) = %v, %v", ok, err)
 	}
-	if _, err := f.store.Put(f.clock, store.Key{Kind: store.KindSecret, ID: "bad"}, []byte{0xff, 0xff, 0xff}, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := Secret(f.store, "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
+	f.PutRaw(t, store.Key{Kind: store.KindSecret, ID: "bad"}, []byte{0xff, 0xff, 0xff})
+	if _, _, err := Secret(f.Store, "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
 		t.Fatalf("Secret(bad) = %v; want error naming bad", err)
+	}
+}
+
+func TestSettingUndecodableValueIsErrorNamingSetting(t *testing.T) {
+	f := storetest.New(t)
+	f.PutRaw(t, store.Key{Kind: store.KindSetting, ID: "broken"}, []byte{0xff, 0xff, 0xff})
+
+	if _, _, err := Setting(f.Store, "broken"); err == nil || !strings.Contains(err.Error(), `"broken"`) {
+		t.Fatalf("Setting = %v; want an error naming the setting", err)
+	}
+}
+
+func TestProbation(t *testing.T) {
+	f := storetest.New(t)
+	got, err := Probation(f.Store)
+	if err != nil || got != 60*time.Second {
+		t.Fatalf("Probation when unset = %v, %v; want 60s", got, err)
+	}
+
+	f.Put(t, store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, &pb.SettingRecord{Name: SettingProbationSeconds, Value: "90"})
+	got, err = Probation(f.Store)
+	if err != nil || got != 90*time.Second {
+		t.Fatalf("Probation = %v, %v; want 90s", got, err)
+	}
+}
+
+func TestProbationRejectsBadValue(t *testing.T) {
+	for name, value := range map[string]string{
+		"empty":            "",
+		"not a number":     "abc",
+		"fraction":         "1.5",
+		"zero":             "0",
+		"negative":         "-5",
+		"overflows a time": "9223372036854775807",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := storetest.New(t)
+			f.Put(t, store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, &pb.SettingRecord{Name: SettingProbationSeconds, Value: value})
+			if got, err := Probation(f.Store); err == nil || !strings.Contains(err.Error(), SettingProbationSeconds) {
+				t.Fatalf("Probation = %v, %v; want an error naming %s", got, err, SettingProbationSeconds)
+			}
+		})
 	}
 }

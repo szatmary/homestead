@@ -4,8 +4,9 @@ import "sync"
 
 // subscribers fans written records out to subscriptions.
 type subscribers struct {
-	mu   sync.Mutex
-	subs map[*subscription]struct{}
+	mu     sync.Mutex
+	subs   map[*subscription]struct{}
+	closed bool // the store is closed; no subscription is added again
 }
 
 // subscription queues records without bound so a slow reader never blocks a
@@ -21,21 +22,38 @@ type subscription struct {
 }
 
 // Subscribe returns a channel of every record written or applied after the
-// call, in commit order per writer. cancel stops delivery and closes the
-// channel; it is safe to call more than once.
+// call. cancel stops delivery and closes the channel; it is safe to call more
+// than once. On a closed store the channel is already closed and cancel does
+// nothing.
+//
+// Records from one writer arrive in that writer's commit order, but records
+// from concurrent writers may arrive in a different order from the order they
+// committed in. A subscriber must therefore merge what it receives with Wins
+// rather than assume the latest arrival is the latest version.
 func (s *Store) Subscribe() (ch <-chan Record, cancel func()) {
 	sub := &subscription{out: make(chan Record), done: make(chan struct{})}
 	sub.wake = sync.NewCond(&sub.mu)
 
-	s.subs.mu.Lock()
-	if s.subs.subs == nil {
-		s.subs.subs = make(map[*subscription]struct{})
+	if !s.subs.add(sub) {
+		close(sub.out)
+		return sub.out, func() {}
 	}
-	s.subs.subs[sub] = struct{}{}
-	s.subs.mu.Unlock()
-
 	go sub.pump()
 	return sub.out, func() { s.subs.remove(sub) }
+}
+
+// add registers sub, reporting false if the store is already closed.
+func (b *subscribers) add(sub *subscription) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return false
+	}
+	if b.subs == nil {
+		b.subs = make(map[*subscription]struct{})
+	}
+	b.subs[sub] = struct{}{}
+	return true
 }
 
 func (b *subscribers) publish(r Record) {
@@ -57,6 +75,7 @@ func (b *subscribers) cancelAll() {
 	b.mu.Lock()
 	subs := b.subs
 	b.subs = nil
+	b.closed = true
 	b.mu.Unlock()
 	for sub := range subs {
 		sub.close()

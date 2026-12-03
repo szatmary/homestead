@@ -4,6 +4,9 @@ package records
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -12,11 +15,17 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// Setting names. Probation is a cluster setting in seconds and is 60 when unset.
+// Setting names. Read probation-seconds with Probation, which owns its default.
 const (
 	SettingProbationSeconds = "probation-seconds"
 	SettingCurrentDataKey   = "current-data-key"
 )
+
+// defaultProbation is the probation period when probation-seconds is unset.
+const defaultProbation = 60 * time.Second
+
+// maxProbationSeconds is the largest number of seconds a time.Duration holds.
+const maxProbationSeconds = math.MaxInt64 / int64(time.Second)
 
 // Nodes returns every live node record. A record that does not decode is an
 // error naming its key.
@@ -58,6 +67,27 @@ func Setting(s *store.Store, name string) (string, bool, error) {
 		return "", false, fmt.Errorf("decode setting record %q: %w", name, err)
 	}
 	return rec.GetValue(), true, nil
+}
+
+// Probation returns how long a node must run before it may lead: the
+// probation-seconds setting, a positive whole number of seconds, or 60 seconds
+// when the setting is unset. Any other value is an error naming the setting.
+func Probation(s *store.Store) (time.Duration, error) {
+	value, ok, err := Setting(s, SettingProbationSeconds)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return defaultProbation, nil
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("records: setting %q is not a whole number of seconds: %w", SettingProbationSeconds, err)
+	}
+	if seconds <= 0 || seconds > maxProbationSeconds {
+		return 0, fmt.Errorf("records: setting %q is %d seconds; want 1 to %d", SettingProbationSeconds, seconds, maxProbationSeconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 func decodeNode(r store.Record) (*pb.NodeRecord, error) {

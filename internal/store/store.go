@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -181,20 +182,19 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 	return latest, err
 }
 
-// Wipe deletes every record, markers included.
+// Wipe deletes every record, markers included, in one transaction.
 func (s *Store) Wipe() error {
-	err := s.db.Update(func(tx *bbolt.Tx) error {
+	return s.db.Update(func(tx *bbolt.Tx) error {
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
 			}
+			if _, err := tx.CreateBucket([]byte(k)); err != nil {
+				return fmt.Errorf("create bucket %q: %w", k, err)
+			}
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return s.ensureBuckets()
 }
 
 func (s *Store) scanAll(fn func(Record) error) error {
@@ -222,10 +222,22 @@ func scanKind(tx *bbolt.Tx, kind Kind, fn func(Record) error) error {
 	})
 }
 
+// checkKind returns an error naming kind unless it is one of the store's kinds.
+func checkKind(kind Kind) error {
+	if !slices.Contains(kinds, kind) {
+		return fmt.Errorf("store: unknown record kind %q", kind)
+	}
+	return nil
+}
+
+// bucket returns kind's bucket, which Open creates for every known kind.
 func bucket(tx *bbolt.Tx, kind Kind) (*bbolt.Bucket, error) {
+	if err := checkKind(kind); err != nil {
+		return nil, err
+	}
 	b := tx.Bucket([]byte(kind))
 	if b == nil {
-		return nil, fmt.Errorf("store: unknown record kind %q", kind)
+		return nil, fmt.Errorf("store: bucket for record kind %q is missing from the file", kind)
 	}
 	return b, nil
 }

@@ -3,20 +3,16 @@ package secrets
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/store/storetest"
 )
 
 func mustDataKey(t *testing.T) DataKey {
@@ -107,7 +103,7 @@ func TestSealUsesFreshNonce(t *testing.T) {
 func TestWrapUnwrapRoundTrip(t *testing.T) {
 	id := mustIdentity(t)
 	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: "home", KeyID: dk.ID, Node: id.ID}
+	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
 	wrapped, err := Wrap(dk, id.WrapKey.PublicKey(), wc)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +117,7 @@ func TestWrapUnwrapRoundTrip(t *testing.T) {
 func TestUnwrapFailsForOtherContext(t *testing.T) {
 	id := mustIdentity(t)
 	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: "home", KeyID: dk.ID, Node: id.ID}
+	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
 	wrapped, err := Wrap(dk, id.WrapKey.PublicKey(), wc)
 	if err != nil {
 		t.Fatal(err)
@@ -144,49 +140,29 @@ func TestUnwrapFailsForOtherContext(t *testing.T) {
 func TestUnwrapFailsForOtherPrivateKey(t *testing.T) {
 	id, other := mustIdentity(t), mustIdentity(t)
 	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: "home", KeyID: dk.ID, Node: id.ID}
+	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
 	wrapped, _ := Wrap(dk, id.WrapKey.PublicKey(), wc)
 	if _, err := Unwrap(wrapped, other.WrapKey, wc); err == nil {
 		t.Fatal("Unwrap succeeded with another node's key")
 	}
 }
 
-type fixture struct {
-	store   *store.Store
-	clock   *hlc.Clock
-	cluster string
-}
+// cluster stands in for the CA certificate fingerprint wraps are bound to.
+const cluster = "home"
 
-func newFixture(t *testing.T) fixture {
-	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	fake := clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC))
-	return fixture{s, hlc.New(uuid.New(), fake, hlc.Stamp{}), "home"}
-}
+// fixture adds key-wrap and secret helpers to the shared store fixture.
+type fixture struct{ storetest.Fixture }
 
-func (f fixture) put(t *testing.T, kind store.Kind, id string, m proto.Message) {
-	t.Helper()
-	b, err := proto.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.Put(f.clock, store.Key{Kind: kind, ID: id}, b, false); err != nil {
-		t.Fatal(err)
-	}
-}
+func newFixture(t *testing.T) fixture { return fixture{storetest.New(t)} }
 
 func (f fixture) setCurrent(t *testing.T, keyID string) {
 	t.Helper()
-	f.put(t, store.KindSetting, records.SettingCurrentDataKey, &pb.SettingRecord{Value: keyID})
+	f.Put(t, store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, &pb.SettingRecord{Value: keyID})
 }
 
 func (f fixture) wrapFor(t *testing.T, dk DataKey, id *nodefiles.Identity) {
 	t.Helper()
-	wrapped, err := Wrap(dk, id.WrapKey.PublicKey(), WrapContext{f.cluster, dk.ID, id.ID})
+	wrapped, err := Wrap(dk, id.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, id.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +171,7 @@ func (f fixture) wrapFor(t *testing.T, dk DataKey, id *nodefiles.Identity) {
 
 func (f fixture) putWrap(t *testing.T, keyID, nodeID string, wrapped []byte) {
 	t.Helper()
-	f.put(t, store.KindKeyWrap, keyID+"/"+nodeID, &pb.KeyWrapRecord{DataKeyId: keyID, NodeId: nodeID, Wrapped: wrapped})
+	f.Put(t, store.Key{Kind: store.KindKeyWrap, ID: keyID + "/" + nodeID}, &pb.KeyWrapRecord{DataKeyId: keyID, NodeId: nodeID, Wrapped: wrapped})
 }
 
 func (f fixture) putSecret(t *testing.T, dk DataKey, name, value string) {
@@ -204,7 +180,7 @@ func (f fixture) putSecret(t *testing.T, dk DataKey, name, value string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.put(t, store.KindSecret, name, &pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, SystemPrefix)})
+	f.Put(t, store.Key{Kind: store.KindSecret, ID: name}, &pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, SystemPrefix)})
 }
 
 func TestKeyringRefreshFindsOwnWrapsOnly(t *testing.T) {
@@ -214,8 +190,8 @@ func TestKeyringRefreshFindsOwnWrapsOnly(t *testing.T) {
 	f.wrapFor(t, mine, me)
 	f.wrapFor(t, theirs, other)
 
-	k := NewKeyring(me, f.cluster)
-	if err := k.Refresh(f.store); err != nil {
+	k := NewKeyring(me, cluster)
+	if err := k.Refresh(f.Store); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := k.Get(mine.ID); err != nil || got != mine {
@@ -230,17 +206,17 @@ func TestKeyringRefreshFailsOnTamperedOwnWrap(t *testing.T) {
 	f := newFixture(t)
 	me, other := mustIdentity(t), mustIdentity(t)
 	dk := mustDataKey(t)
-	wrapped, _ := Wrap(dk, other.WrapKey.PublicKey(), WrapContext{f.cluster, dk.ID, me.ID})
+	wrapped, _ := Wrap(dk, other.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
 	f.putWrap(t, dk.ID, me.ID.String(), wrapped)
 
-	err := NewKeyring(me, f.cluster).Refresh(f.store)
+	err := NewKeyring(me, cluster).Refresh(f.Store)
 	if err == nil || !strings.Contains(err.Error(), dk.ID) {
 		t.Fatalf("Refresh = %v, want error naming %s", err, dk.ID)
 	}
 }
 
 func TestKeyringGetUnknownKey(t *testing.T) {
-	if _, err := NewKeyring(mustIdentity(t), "home").Get("nope"); !errors.Is(err, ErrNoKey) {
+	if _, err := NewKeyring(mustIdentity(t), cluster).Get("nope"); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("Get = %v, want ErrNoKey", err)
 	}
 }
@@ -249,20 +225,20 @@ func TestKeyringCurrent(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
 	dk := mustDataKey(t)
-	k := NewKeyring(me, f.cluster)
+	k := NewKeyring(me, cluster)
 
-	if _, err := k.Current(f.store); err == nil || errors.Is(err, ErrNoKey) {
+	if _, err := k.Current(f.Store); err == nil || errors.Is(err, ErrNoKey) {
 		t.Fatalf("Current with unset setting = %v, want a non-ErrNoKey error", err)
 	}
 	f.setCurrent(t, dk.ID)
-	if _, err := k.Current(f.store); !errors.Is(err, ErrNoKey) {
+	if _, err := k.Current(f.Store); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("Current when not held = %v, want ErrNoKey", err)
 	}
 	f.wrapFor(t, dk, me)
-	if err := k.Refresh(f.store); err != nil {
+	if err := k.Refresh(f.Store); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := k.Current(f.store); err != nil || got != dk {
+	if got, err := k.Current(f.Store); err != nil || got != dk {
 		t.Fatalf("Current = %+v, %v", got, err)
 	}
 }
@@ -275,17 +251,17 @@ func TestKeyringOpenSecret(t *testing.T) {
 	f.wrapFor(t, cur, me)
 	f.putSecret(t, old, SecretCAKey, "ca")
 	f.putSecret(t, cur, SecretAdminPassword, "pw")
-	k := NewKeyring(me, f.cluster)
-	if err := k.Refresh(f.store); err != nil {
+	k := NewKeyring(me, cluster)
+	if err := k.Refresh(f.Store); err != nil {
 		t.Fatal(err)
 	}
 
 	for name, want := range map[string]string{SecretCAKey: "ca", SecretAdminPassword: "pw"} {
-		if got, err := k.OpenSecret(f.store, name); err != nil || string(got) != want {
+		if got, err := k.OpenSecret(f.Store, name); err != nil || string(got) != want {
 			t.Fatalf("OpenSecret(%s) = %q, %v", name, got, err)
 		}
 	}
-	if _, err := k.OpenSecret(f.store, "missing"); err == nil || !strings.Contains(err.Error(), "missing") {
+	if _, err := k.OpenSecret(f.Store, "missing"); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("OpenSecret(missing) = %v", err)
 	}
 }
@@ -293,7 +269,7 @@ func TestKeyringOpenSecret(t *testing.T) {
 func TestKeyringOpenSecretWithUnheldKey(t *testing.T) {
 	f := newFixture(t)
 	f.putSecret(t, mustDataKey(t), "s", "v")
-	if _, err := NewKeyring(mustIdentity(t), f.cluster).OpenSecret(f.store, "s"); !errors.Is(err, ErrNoKey) {
+	if _, err := NewKeyring(mustIdentity(t), cluster).OpenSecret(f.Store, "s"); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("OpenSecret = %v, want ErrNoKey", err)
 	}
 }

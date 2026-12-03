@@ -19,8 +19,13 @@ func Wins(a, b Record) bool {
 
 // Apply merges a record received from another node: it observes the stamp on c
 // (returning hlc.ErrFuture, storing nothing, if it is too far ahead) and
-// stores r if it wins against the current record. It reports whether r was stored.
+// stores r if it wins against the current record. It reports whether r was
+// stored. A record of unknown kind is an error before its stamp is observed,
+// so it never advances c.
 func (s *Store) Apply(c *hlc.Clock, r Record) (bool, error) {
+	if err := checkKind(r.Key.Kind); err != nil {
+		return false, fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	}
 	if err := c.Observe(r.Stamp); err != nil {
 		return false, fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
 	}

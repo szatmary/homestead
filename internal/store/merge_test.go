@@ -1,13 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand"
 	"reflect"
 	"slices"
 	"testing"
 	"testing/quick"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/szatmary/homestead/internal/clock"
@@ -64,29 +64,21 @@ func mergeStore(t *testing.T, records ...[]Record) (*Store, *hlc.Clock) {
 	return s, c
 }
 
-func sortedDigest(t *testing.T, s *Store) []DigestEntry {
+// state returns every record in s, markers included, in key order: the full
+// state two converged replicas must agree on, values and deleted flags too.
+func state(t *testing.T, s *Store) []Record {
 	t.Helper()
-	d, err := s.Digest()
-	if err != nil {
+	var out []Record
+	if err := s.scanAll(func(r Record) error {
+		out = append(out, r)
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	slices.SortFunc(d, func(a, b DigestEntry) int {
-		if a.Key.Kind != b.Key.Kind {
-			return compareStrings(string(a.Key.Kind), string(b.Key.Kind))
-		}
-		return compareStrings(a.Key.ID, b.Key.ID)
+	slices.SortFunc(out, func(a, b Record) int {
+		return cmp.Or(cmp.Compare(a.Key.Kind, b.Key.Kind), cmp.Compare(a.Key.ID, b.Key.ID))
 	})
-	return d
-}
-
-func compareStrings(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
+	return out
 }
 
 func TestMergeCommutative(t *testing.T) {
@@ -97,7 +89,7 @@ func TestMergeCommutative(t *testing.T) {
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 		a, _ := mergeStore(t, records)
 		b, _ := mergeStore(t, shuffled)
-		return reflect.DeepEqual(sortedDigest(t, a), sortedDigest(t, b))
+		return reflect.DeepEqual(state(t, a), state(t, b))
 	}
 	if err := quick.Check(prop, &quick.Config{MaxCount: 50}); err != nil {
 		t.Fatal(err)
@@ -109,7 +101,7 @@ func TestMergeIdempotent(t *testing.T) {
 		records := genRecords(rand.New(rand.NewSource(seed)), 20)
 		once, _ := mergeStore(t, records)
 		twice, _ := mergeStore(t, records, records)
-		return reflect.DeepEqual(sortedDigest(t, once), sortedDigest(t, twice))
+		return reflect.DeepEqual(state(t, once), state(t, twice))
 	}
 	if err := quick.Check(prop, &quick.Config{MaxCount: 50}); err != nil {
 		t.Fatal(err)
@@ -138,7 +130,7 @@ func TestMergeAssociative(t *testing.T) {
 		}
 		applyAll(t, right, rightClock, merged)
 
-		return reflect.DeepEqual(sortedDigest(t, left), sortedDigest(t, right))
+		return reflect.DeepEqual(state(t, left), state(t, right))
 	}
 	if err := quick.Check(prop, &quick.Config{MaxCount: 50}); err != nil {
 		t.Fatal(err)
@@ -149,9 +141,6 @@ func TestStickyBeatsLaterStamp(t *testing.T) {
 	k := Key{KindNode, "n"}
 	sticky := Record{Key: k, Value: []byte("removed"), Sticky: true, Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 3600_000, Node: testNode}}
 	later := Record{Key: k, Value: []byte("revived"), Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 1000, Node: testNode}}
-	if later.Stamp.Wall-sticky.Stamp.Wall < int64(time.Hour/time.Millisecond)-2000 {
-		t.Fatal("test setup: non-sticky record must be about an hour later")
-	}
 	if !Wins(sticky, later) || Wins(later, sticky) {
 		t.Fatal("Wins must prefer the sticky record")
 	}
@@ -172,8 +161,7 @@ func TestDeletedMarkerBlocksOlderWrite(t *testing.T) {
 	if _, ok, err := s.Get(k); ok || err != nil {
 		t.Fatalf("Get = %v, %v; want not found", ok, err)
 	}
-	digest := sortedDigest(t, s)
-	if len(digest) != 1 || digest[0].Key != k || digest[0].Stamp != marker.Stamp {
-		t.Fatalf("Digest = %+v; want the marker", digest)
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{marker}) {
+		t.Fatalf("state = %+v; want only the marker", got)
 	}
 }
