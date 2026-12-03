@@ -2,8 +2,10 @@
 // that call it. The server name a client sends decides what kind of client it
 // is: NodeServerName means a cluster node, which must present a certificate
 // from the cluster CA; any other name gets ordinary HTTPS with no certificate
-// request, as browsers and scripts expect. Every connection, of either kind,
-// is TLS 1.3 with a hybrid ML-KEM key exchange.
+// request, as browsers and scripts expect. A node always presents its ML-DSA
+// node certificate, except to a client that cannot verify ML-DSA, such as a
+// browser, which is shown the node's ECDSA web certificate instead. Every
+// connection, of either kind, is TLS 1.3 with a hybrid ML-KEM key exchange.
 package transport
 
 import (
@@ -27,26 +29,32 @@ const NodeServerName = "node.homestead.internal"
 // DefaultPort is the one TCP port a daemon listens on.
 const DefaultPort = 7443
 
-// CertSource returns this node's current certificate. It is called for every
-// handshake, so a renewed certificate is used from the next connection on. It
-// returns a certificate or an error: a nil certificate with a nil error is an
-// error, and fails the handshake.
+// CertSource returns one of this node's current certificates: its ML-DSA node
+// certificate, or its ECDSA web certificate. It is called for every handshake,
+// so a renewed certificate is used from the next connection on. It returns a
+// certificate or an error: a nil certificate with a nil error is an error, and
+// fails the handshake.
 type CertSource func() (*tls.Certificate, error)
 
-// errNoCertificate is the handshake error for a CertSource that returned
-// neither a certificate nor an error.
-var errNoCertificate = errors.New("transport: the node's CertSource returned neither a certificate nor an error")
+// The handshake errors for a CertSource that returned neither a certificate
+// nor an error, by the certificate it is the source of.
+var (
+	errNoNodeCertificate = errors.New("transport: the node certificate's CertSource returned neither a certificate nor an error")
+	errNoWebCertificate  = errors.New("transport: the web certificate's CertSource returned neither a certificate nor an error")
+)
 
-// current returns the certificate to present in a handshake. crypto/tls must
-// never see a nil certificate without an error: a server would report that it
-// has no certificates configured, and a client would crash.
-func (cert CertSource) current() (*tls.Certificate, error) {
-	certificate, err := cert()
+// current returns the certificate to present in a handshake, or none, the
+// error for a source that returns neither a certificate nor an error.
+// crypto/tls must never see a nil certificate without an error: a server
+// would report that it has no certificates configured, and a client would
+// crash.
+func (source CertSource) current(none error) (*tls.Certificate, error) {
+	certificate, err := source()
 	if err != nil {
 		return nil, err
 	}
 	if certificate == nil {
-		return nil, errNoCertificate
+		return nil, none
 	}
 	return certificate, nil
 }
@@ -107,11 +115,17 @@ var nextProtos = []string{"h2", "http/1.1"}
 // checking it again.
 //
 // Any other server name, or none, gets ordinary HTTPS with no certificate
-// request, so browsers never show a certificate prompt.
-func ServerTLS(cert CertSource, chain ChainVerifier, log *slog.Logger, c clock.Clock) *tls.Config {
-	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.current() }
-	node := postQuantum(&tls.Config{
-		GetCertificate: getCertificate,
+// request, so browsers never show a certificate prompt. Such a client is
+// shown the node certificate if it can verify it, and the web certificate
+// otherwise: see publicCertificate.
+//
+// node is the source of the node's ML-DSA node certificate, which a node
+// connection always presents; web is the source of its ECDSA web certificate.
+func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c clock.Clock) *tls.Config {
+	nodeConfig := postQuantum(&tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return node.current(errNoNodeCertificate)
+		},
 		// Go must not judge the chain itself: VerifyConnection applies the
 		// chain check, and it runs on every handshake.
 		ClientAuth: tls.RequireAnyClientCert,
@@ -122,10 +136,12 @@ func ServerTLS(cert CertSource, chain ChainVerifier, log *slog.Logger, c clock.C
 		SessionTicketsDisabled: true,
 		NextProtos:             nextProtos,
 	})
-	public := postQuantum(&tls.Config{
-		GetCertificate: getCertificate,
-		ClientAuth:     tls.NoClientCert,
-		NextProtos:     nextProtos,
+	publicConfig := postQuantum(&tls.Config{
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return publicCertificate(hello, node, web)
+		},
+		ClientAuth: tls.NoClientCert,
+		NextProtos: nextProtos,
 	})
 	refusals := newRefusalLog(log, c)
 	return postQuantum(&tls.Config{
@@ -135,11 +151,34 @@ func ServerTLS(cert CertSource, chain ChainVerifier, log *slog.Logger, c clock.C
 				return nil, err
 			}
 			if hello.ServerName == NodeServerName {
-				return node, nil
+				return nodeConfig, nil
 			}
-			return public, nil
+			return publicConfig, nil
 		},
 	})
+}
+
+// publicCertificate returns the certificate to show a client that sent hello
+// with a server name other than NodeServerName: the node certificate if
+// hello.SupportsCertificate accepts it, and otherwise the web certificate.
+// The command-line tool and any Go client offer ML-DSA signatures and are
+// shown the node certificate; every browser today offers none and is shown the
+// web certificate (spec §10).
+//
+// SupportsCertificate also requires that a server name the client sends be one
+// of the node certificate's names. A client that sends another is shown the
+// web certificate, which carries the same names, so it could verify neither.
+func publicCertificate(hello *tls.ClientHelloInfo, node, web CertSource) (*tls.Certificate, error) {
+	nodeCert, err := node.current(errNoNodeCertificate)
+	if err != nil {
+		return nil, err
+	}
+	// Its error says why the client cannot take the node certificate. That
+	// is the answer to the question asked, not a failure to report.
+	if hello.SupportsCertificate(nodeCert) == nil {
+		return nodeCert, nil
+	}
+	return web.current(errNoWebCertificate)
 }
 
 // nodePeerKey is the request context key under which RequireNode records the

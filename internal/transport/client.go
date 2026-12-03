@@ -83,7 +83,7 @@ func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 		base: newTransport(conns, &tls.Config{
 			ServerName: NodeServerName,
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				return cert.current()
+				return cert.current(errNoNodeCertificate)
 			},
 			// Go's own check would demand a hostname; VerifyConnection
 			// applies the peer checks instead.

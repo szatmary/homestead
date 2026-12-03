@@ -1,12 +1,16 @@
 // Package nodetest gives tests real node connections over loopback: one test
-// CA, member nodes with their own keys and certificates, a member list the
-// test can change, and servers and clients from package transport, so the
-// peer checks and the caller's identity are exercised for real. Only tests
-// import it.
+// cluster CA and web CA, member nodes with their own keys and certificates, a
+// member list the test can change, and servers and clients from package
+// transport, so the peer checks and the caller's identity are exercised for
+// real. Only tests import it.
 package nodetest
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -27,26 +31,33 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Cluster is a test CA and the member list that every node made from it
-// shares. Certificates and the peer checks use the real clock.
+// Cluster is a test cluster CA and web CA, and the member list that every
+// node made from them shares. Certificates and the peer checks use the real
+// clock.
 type Cluster struct {
-	caPEM  []byte
-	caKey  *mldsa.PrivateKey
-	chain  transport.ChainVerifier
-	verify transport.PeerVerifier
+	caPEM    []byte
+	caKey    *mldsa.PrivateKey
+	webCAPEM []byte
+	webCAKey *ecdsa.PrivateKey
+	chain    transport.ChainVerifier
+	verify   transport.PeerVerifier
 
 	mu      sync.Mutex
 	members map[uuid.UUID]ca.Membership // a node with no entry has no record
 }
 
-// New makes a cluster with a fresh CA and an empty member list.
+// New makes a cluster with fresh CAs and an empty member list.
 func New(t testing.TB) *Cluster {
 	t.Helper()
 	caPEM, caKey, err := ca.Create(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &Cluster{caPEM: caPEM, caKey: caKey, members: map[uuid.UUID]ca.Membership{}}
+	webCAPEM, webCAKey, err := ca.CreateWebCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Cluster{caPEM: caPEM, caKey: caKey, webCAPEM: webCAPEM, webCAKey: webCAKey, members: map[uuid.UUID]ca.Membership{}}
 	// Built once, as the daemon builds them at startup.
 	c.chain, err = ca.VerifyChain(caPEM, time.Now)
 	if err != nil {
@@ -82,20 +93,26 @@ func (c *Cluster) set(id uuid.UUID, m ca.Membership) {
 	c.members[id] = m
 }
 
-// Node is a member's identity: its UUID, its ML-DSA-65 key, and a certificate
-// from the cluster CA.
+// Node is a member's identity: its UUID, its ML-DSA-65 key with a node
+// certificate from the cluster CA, and its ECDSA P-256 web key with a web
+// certificate from the web CA.
 type Node struct {
 	ID        uuid.UUID
 	cluster   *Cluster
-	publicKey []byte // PKIX DER, as a node record holds it
+	publicKey []byte // PKIX DER of the ML-DSA-65 key, as a node record holds it
 	cert      *tls.Certificate
+	webCert   *tls.Certificate
 }
 
-// AddNode makes a node with a new UUID, its own ML-DSA-65 key, and a
-// certificate from the cluster CA, and records it as an approved member.
+// AddNode makes a node with a new UUID, its own keys, and its node and web
+// certificates, and records it as an approved member.
 func (c *Cluster) AddNode(t testing.TB) *Node {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	webKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,29 +121,34 @@ func (c *Cluster) AddNode(t testing.TB) *Node {
 		t.Fatal(err)
 	}
 	n := &Node{ID: uuid.New(), cluster: c, publicKey: publicKey}
-	certPEM, err := ca.SignNode(c.caPEM, c.caKey, key.PublicKey(), n.ID, "nodetest", time.Now())
+	now := time.Now()
+	certPEM, err := ca.SignNode(c.caPEM, c.caKey, key.PublicKey(), n.ID, "nodetest", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	der := certDER(t, n.ID, certPEM)
-	leaf, err := x509.ParseCertificate(der)
+	webPEM, err := ca.SignWeb(c.webCAPEM, c.webCAKey, &webKey.PublicKey, n.ID, "nodetest", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.cert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
+	n.cert = tlsCertificate(t, n.ID, "node certificate", certPEM, key)
+	n.webCert = tlsCertificate(t, n.ID, "web certificate", webPEM, webKey)
 	c.Approve(n)
 	return n
 }
 
-// certDER returns the DER of certPEM, the certificate the cluster CA signed
-// for node id.
-func certDER(t testing.TB, id uuid.UUID, certPEM []byte) []byte {
+// tlsCertificate returns the TLS certificate of certPEM, the certificate of
+// the kind what that a CA signed for node id, and its key.
+func tlsCertificate(t testing.TB, id uuid.UUID, what string, certPEM []byte, key crypto.Signer) *tls.Certificate {
 	t.Helper()
 	block, _ := pem.Decode(certPEM)
 	if block == nil {
-		t.Fatalf("nodetest: the certificate the cluster CA signed for node %s is not PEM: %q", id, certPEM)
+		t.Fatalf("nodetest: the %s signed for node %s is not PEM: %q", what, id, certPEM)
 	}
-	return block.Bytes
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}
 }
 
 // Approve records n as an approved member, with its key.
@@ -142,8 +164,11 @@ func (c *Cluster) Forget(n *Node) {
 	delete(c.members, n.ID)
 }
 
-// source is the node's transport.CertSource.
+// source is the transport.CertSource of the node's node certificate.
 func (n *Node) source() (*tls.Certificate, error) { return n.cert, nil }
+
+// webSource is the transport.CertSource of the node's web certificate.
+func (n *Node) webSource() (*tls.Certificate, error) { return n.webCert, nil }
 
 // Serve runs handler as node n's port on a loopback address, until the test
 // ends: transport.ServerTLS, with handler behind transport.RequireNode, which
@@ -158,7 +183,7 @@ func (n *Node) Serve(t testing.TB, handler http.Handler) string {
 	errorLog := &serverLog{t: t}
 	srv := &http.Server{
 		Handler:   transport.RequireNode(n.cluster.verify, false, handler),
-		TLSConfig: transport.ServerTLS(n.source, n.cluster.chain, slog.New(slog.NewTextHandler(errorLog, nil)), clock.Real()),
+		TLSConfig: transport.ServerTLS(n.source, n.webSource, n.cluster.chain, slog.New(slog.NewTextHandler(errorLog, nil)), clock.Real()),
 		ErrorLog:  log.New(errorLog, "", 0),
 	}
 	done := make(chan error, 1)

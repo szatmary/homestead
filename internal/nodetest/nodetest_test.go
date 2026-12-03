@@ -1,6 +1,8 @@
 package nodetest
 
 import (
+	"crypto/ecdsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -92,18 +95,55 @@ func (f *fatalRecorder) Fatalf(format string, args ...any) {
 	panic(f)
 }
 
-func TestCertDERFailsOnWhatIsNotPEM(t *testing.T) {
+func TestTLSCertificateFailsOnWhatIsNotPEM(t *testing.T) {
 	id := uuid.New()
 	f := &fatalRecorder{}
 	func() {
 		defer func() {
 			if r := recover(); r != f {
-				t.Fatalf("certDER panicked with %v, want a call of Fatalf", r)
+				t.Fatalf("tlsCertificate panicked with %v, want a call of Fatalf", r)
 			}
 		}()
-		certDER(f, id, []byte("not PEM"))
+		tlsCertificate(f, id, "web certificate", []byte("not PEM"), nil)
 	}()
-	if !strings.Contains(f.msg, id.String()) || !strings.Contains(f.msg, "certificate") {
+	if !strings.Contains(f.msg, id.String()) || !strings.Contains(f.msg, "web certificate") {
 		t.Fatalf("Fatalf(%q) does not say which certificate failed to decode", f.msg)
+	}
+}
+
+func TestAddNodeIssuesNodeAndWebCertificates(t *testing.T) {
+	c := New(t)
+	n := c.AddNode(t)
+	nodeCert, err := n.source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	webCert, err := n.webSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.verify(false)(nodeCert.Certificate); err != nil {
+		t.Errorf("the node certificate fails the peer checks: %v", err)
+	}
+	// The web certificate is the same node's, from the web CA, and is no node
+	// identity.
+	webCA, err := ca.ParseCACert(c.webCAPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(webCA)
+	if _, err := webCert.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: ca.ClusterDNSName}); err != nil {
+		t.Errorf("the web certificate does not verify against the web CA: %v", err)
+	}
+	if id, err := ca.PeerID(webCert.Leaf); err != nil || id != n.ID {
+		t.Errorf("the web certificate names node %v (%v), want %s", id, err, n.ID)
+	}
+	if _, ok := webCert.PrivateKey.(*ecdsa.PrivateKey); !ok {
+		t.Errorf("the web certificate's key is a %T, want ECDSA", webCert.PrivateKey)
+	}
+	if err := c.verify(false)(webCert.Certificate); !errors.Is(err, ca.ErrNotNodeKey) {
+		t.Errorf("the peer checks of the web certificate: %v, want %v", err, ca.ErrNotNodeKey)
 	}
 }

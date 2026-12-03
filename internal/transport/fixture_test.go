@@ -2,7 +2,11 @@ package transport
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -29,10 +33,13 @@ import (
 
 const day = 24 * time.Hour
 
-// cluster is a CA and the member list that every node in a test shares.
+// cluster is the two CAs and the member list that every node in a test
+// shares.
 type cluster struct {
-	caPEM []byte
-	caKey *mldsa.PrivateKey
+	caPEM    []byte
+	caKey    *mldsa.PrivateKey
+	webCAPEM []byte
+	webCAKey *ecdsa.PrivateKey
 	// now is when the cluster was made, by the clock PublicClient checks
 	// certificates against: the real one, or a synctest bubble's.
 	// Certificates are issued relative to it.
@@ -52,7 +59,11 @@ func newCluster(t *testing.T) *cluster {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{caPEM: caPEM, caKey: caKey, now: now, members: map[uuid.UUID]ca.Membership{}}
+	webCAPEM, webCAKey, err := ca.CreateWebCA(now.Add(-90 * day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cluster{caPEM: caPEM, caKey: caKey, webCAPEM: webCAPEM, webCAKey: webCAKey, now: now, members: map[uuid.UUID]ca.Membership{}}
 	c.setClock(now)
 	return c
 }
@@ -105,25 +116,36 @@ func (c *cluster) verifier(t *testing.T) PeerVerifier {
 	}
 }
 
-// node is a node identity: its UUID, its key, and its current certificate.
+// node is a node identity: its UUID, its two keys, and its current
+// certificates: the ML-DSA-65 node certificate and the ECDSA P-256 web
+// certificate.
 type node struct {
-	id   uuid.UUID
-	key  *mldsa.PrivateKey
-	cert atomic.Pointer[tls.Certificate]
+	id      uuid.UUID
+	key     *mldsa.PrivateKey
+	webKey  *ecdsa.PrivateKey
+	cert    atomic.Pointer[tls.Certificate]
+	webCert atomic.Pointer[tls.Certificate]
 }
 
-// newNode makes an identity for id with a fresh key and no certificate yet.
+// newNode makes an identity for id with fresh keys and no certificates yet.
 func newNode(t *testing.T, id uuid.UUID) *node {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &node{id: id, key: key}
+	webKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &node{id: id, key: key, webKey: webKey}
 }
 
-// source is the node's CertSource.
+// source is the CertSource of the node's node certificate.
 func (n *node) source() (*tls.Certificate, error) { return n.cert.Load(), nil }
+
+// webSource is the CertSource of the node's web certificate.
+func (n *node) webSource() (*tls.Certificate, error) { return n.webCert.Load(), nil }
 
 // join makes an approved member whose certificate was issued at issued.
 func (c *cluster) join(t *testing.T, issued time.Time) *node {
@@ -140,21 +162,34 @@ func (c *cluster) join(t *testing.T, issued time.Time) *node {
 	return n
 }
 
-// issue gives n a new certificate for its key, issued at issued, as renewal
-// does, and returns it.
+// issue gives n a new node certificate and a new web certificate for its
+// keys, both issued at issued, as renewal does, and returns the node
+// certificate.
 func (c *cluster) issue(t *testing.T, n *node, issued time.Time) *x509.Certificate {
 	t.Helper()
 	certPEM, err := ca.SignNode(c.caPEM, c.caKey, n.key.PublicKey(), n.id, "kitchen", issued)
 	if err != nil {
 		t.Fatal(err)
 	}
+	webPEM, err := ca.SignWeb(c.webCAPEM, c.webCAKey, &n.webKey.PublicKey, n.id, "kitchen", issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := tlsCertificate(t, certPEM, n.key)
+	n.cert.Store(cert)
+	n.webCert.Store(tlsCertificate(t, webPEM, n.webKey))
+	return cert.Leaf
+}
+
+// tlsCertificate returns the TLS certificate of certPEM and its key.
+func tlsCertificate(t *testing.T, certPEM []byte, key crypto.Signer) *tls.Certificate {
+	t.Helper()
 	block, _ := pem.Decode(certPEM)
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.cert.Store(&tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: n.key, Leaf: leaf})
-	return leaf
+	return &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}
 }
 
 func (c *cluster) nodeClient(t *testing.T, n *node) *http.Client {
@@ -269,7 +304,7 @@ func (c *cluster) daemon(t *testing.T, n *node) *server {
 func (c *cluster) loggingDaemon(t *testing.T, n *node) (*server, *logRecorder, *clock.Fake) {
 	t.Helper()
 	logged, clk := &logRecorder{}, clock.NewFake(c.now)
-	return serve(t, listen(t), ServerTLS(n.source, c.chain(t), slog.New(logged), clk), routes(c.verifier(t))), logged, clk
+	return serve(t, listen(t), ServerTLS(n.source, n.webSource, c.chain(t), slog.New(logged), clk), routes(c.verifier(t))), logged, clk
 }
 
 // logRecorder is a slog.Handler that keeps every record.

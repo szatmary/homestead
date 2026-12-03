@@ -713,12 +713,12 @@ func TestServerWithoutCertificateFailsHandshake(t *testing.T) {
 		"public connection": c.publicClient(t),
 	} {
 		t.Run(name, func(t *testing.T) {
-			// A node with no certificate yet: its CertSource returns none and no error.
+			// A node with no certificates yet: its CertSources return none and no error.
 			srv := c.daemon(t, newNode(t, uuid.New()))
 			if _, _, err := fetch(t.Context(), client, srv.url+"/public"); err == nil {
 				t.Fatal("GET from a server without a certificate succeeded")
 			}
-			srv.log.waitFor(t, "TLS handshake error", errNoCertificate.Error())
+			srv.log.waitFor(t, "TLS handshake error", errNoNodeCertificate.Error())
 		})
 	}
 }
@@ -730,8 +730,8 @@ func TestNodeClientWithoutCertificateFailsCall(t *testing.T) {
 	// A node with no certificate yet: its CertSource returns none and no error.
 	client := c.nodeClient(t, newNode(t, uuid.New()))
 	_, _, err := fetch(WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
-	if !errors.Is(err, errNoCertificate) {
-		t.Fatalf("err = %v, want %v", err, errNoCertificate)
+	if !errors.Is(err, errNoNodeCertificate) {
+		t.Fatalf("err = %v, want %v", err, errNoNodeCertificate)
 	}
 }
 
@@ -846,7 +846,7 @@ func TestNodeClientFailsStreamToSilentPeer(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		serverNode := c.join(t, c.now)
-		srv := serve(t, network, ServerTLS(serverNode.source, c.chain(t), slog.New(slog.DiscardHandler), clock.NewFake(c.now)), stream)
+		srv := serve(t, network, ServerTLS(serverNode.source, serverNode.webSource, c.chain(t), slog.New(slog.DiscardHandler), clock.NewFake(c.now)), stream)
 		client := NodeClient(network, c.join(t, c.now).source, c.verifier(t))
 		req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodGet, srv.url+"/stream", nil)
 		if err != nil {
