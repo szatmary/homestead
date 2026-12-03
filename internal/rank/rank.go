@@ -27,12 +27,17 @@ const (
 	tierBattery = 4
 )
 
-// Priority values for ranked nodes, best first.
-const (
-	priorityPrefer = 1
-	priorityNormal = 2
-	priorityAvoid  = 3
-)
+// priorityValues maps each ranked user priority to its rank value, best
+// first. PriorityValue and UserPriority both read it, so the mapping lives in
+// one place.
+var priorityValues = []struct {
+	priority pb.Priority
+	value    int
+}{
+	{pb.Priority_PRIORITY_PREFER, 1},
+	{pb.Priority_PRIORITY_NORMAL, 2},
+	{pb.Priority_PRIORITY_AVOID, 3},
+}
 
 // TierInput describes the machine facts that determine its capability tier.
 type TierInput struct {
@@ -99,18 +104,28 @@ func (a Rank) Less(b Rank) bool {
 // worker with no rank and returns (0, false, nil). An unspecified or unknown
 // priority is an error.
 func PriorityValue(p pb.Priority) (value int, ranked bool, err error) {
-	switch p {
-	case pb.Priority_PRIORITY_PREFER:
-		return priorityPrefer, true, nil
-	case pb.Priority_PRIORITY_NORMAL:
-		return priorityNormal, true, nil
-	case pb.Priority_PRIORITY_AVOID:
-		return priorityAvoid, true, nil
-	case pb.Priority_PRIORITY_NEVER:
+	if p == pb.Priority_PRIORITY_NEVER {
 		return 0, false, nil
-	default:
-		return 0, false, fmt.Errorf("rank: invalid priority %v", p)
 	}
+	for _, pv := range priorityValues {
+		if pv.priority == p {
+			return pv.value, true, nil
+		}
+	}
+	return 0, false, fmt.Errorf("rank: invalid priority %v", p)
+}
+
+// UserPriority returns the user priority whose rank value r carries: PREFER,
+// NORMAL, or AVOID, the inverse of PriorityValue. A Rank that New did not
+// make, such as the zero Rank of a worker, carries none, and UserPriority
+// panics.
+func (r Rank) UserPriority() pb.Priority {
+	for _, pv := range priorityValues {
+		if pv.value == r.Priority {
+			return pv.priority
+		}
+	}
+	panic(fmt.Sprintf("rank: the rank of node %s carries priority value %d, which no user priority has", r.ID, r.Priority))
 }
 
 // DefaultPriority is the priority a new node starts with: NEVER on battery,
