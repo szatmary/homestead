@@ -70,7 +70,7 @@ Designer's calls:
 
 | Area | Choice | Reason |
 |---|---|---|
-| API definition | Protobuf schema served with Connect (`connectrpc.com/connect`), code generated with `buf` | One schema generates the Go node-to-node code, the TypeScript UI client, and the CLI client. The same endpoints accept plain JSON for `curl` and scripts. |
+| API definition | Protobuf schema served with Connect (`connectrpc.com/connect/v2`), code generated with `buf` | One schema generates the Go node-to-node code, the TypeScript UI client, and the CLI client. The same endpoints accept plain JSON for `curl` and scripts. |
 | Embedded database | bbolt (`go.etcd.io/bbolt`) | Pure Go, one file, atomic writes, small. |
 | Keys and certificates | ECDSA P-256 | Browsers do not accept Ed25519 certificates, and the same certificates are shown to browsers. |
 | Secret encryption | XChaCha20-Poly1305 (`golang.org/x/crypto`) | Random nonces are safe at this nonce size. |
