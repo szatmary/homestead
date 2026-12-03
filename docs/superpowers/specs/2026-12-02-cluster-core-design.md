@@ -164,8 +164,9 @@ mode 0700.
 | File | Held by | Contents |
 |---|---|---|
 | `node.json` | joining nodes and members | UUID, name, and a cached copy of this node's own settings (priority) so the node knows its rank before it reaches anyone. |
-| `node.key` | joining nodes and members | The node's two private keys: one for its certificate, one for unwrapping the data key. Never leaves the machine. |
+| `node.key` | joining nodes and members | The node's three private keys: one for its node certificate, one for its web certificate, and one for unwrapping the data key. Never leaves the machine. |
 | `node.crt`, `ca.crt` | members | The node's certificate and the cluster CA certificate. |
+| `web.crt`, `web-ca.crt` | members | The node's web certificate and the web CA certificate. |
 | `members.json` | members | A cached copy of the member list and last known peer addresses. |
 | `store.db` | leader-eligible nodes | The store. |
 
@@ -397,14 +398,22 @@ tells them apart by the server name in the TLS handshake:
 - Nodes connect using the fixed name `node.homestead.internal`. For that
   name the server demands a client certificate and applies the checks in
   section 9.
+- Homestead's own programs that are not acting as a node connect using
+  the fixed name `tool.homestead.internal`. Those programs are the
+  command-line tool and a machine running the join exchange. For that
+  name the server shows the node's ML-DSA certificate and requests no
+  client certificate. The command-line tool accepts only a node
+  certificate from the cluster CA.
 - Any other name gets an ordinary HTTPS connection with no certificate
-  request, so browsers never show a certificate prompt.
-  - A client that accepts ML-DSA certificates is shown the node's ML-DSA
-    certificate. That includes the command-line tool and any Go client.
-  - Any other client, which today means every browser, is shown the node's
-    ECDSA web certificate.
-  - The server decides by the signature algorithms the client offers in
-    its handshake.
+  request, so browsers never show a certificate prompt. The server shows
+  the node's ECDSA web certificate. That covers browsers, `curl`, and any
+  other HTTPS client; they trust the web CA.
+- The server decides by the name, not by the signature algorithms a
+  client offers. A browser or `curl` that learns to verify ML-DSA must
+  keep seeing the certificate its user already trusts. OpenSSL 4.1's
+  `curl` already offers ML-DSA, and choosing by algorithm would have shown
+  it a certificate from a CA it does not trust. (Designer's call,
+  2026-12-03, after the PQ2 build showed this.)
 
 Both kinds of connection are TLS 1.3 with a hybrid ML-KEM key exchange
 only (section 4).
@@ -864,7 +873,8 @@ to the owner; do not work around it.
      ML-DSA certificate and an ECDSA web certificate, completes a handshake
      with current Safari, Chrome, and Firefox, each shown the ECDSA
      certificate.
-   - Go's client is shown the ML-DSA certificate.
+   - Homestead's own client, using `tool.homestead.internal`, is shown the
+     ML-DSA certificate.
    - A client limited to classical groups is refused.
 
 ## 19. Left to the builder
@@ -924,8 +934,9 @@ to the owner; do not work around it.
 - A separate hybrid ML-KEM-768 + X25519 key pair per node for unwrapping,
   kept in `node.key` (post-quantum, owner's requirement).
 - Two CAs: an ML-DSA cluster CA for node identity and an ECDSA web CA
-  only for what browsers see; the public port picks the certificate by
-  what the client accepts.
+  only for what browsers see. The public port picks the certificate by the
+  server name: `tool.homestead.internal` (Homestead's own programs) gets
+  ML-DSA, and every other name gets the web certificate.
 - Data keys identified by random ids; one leader housekeeping task keeps
   wraps and secrets consistent.
 - Automatic rotation when a leader-eligible node is removed, demoted, or
