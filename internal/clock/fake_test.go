@@ -2,6 +2,7 @@ package clock
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -68,6 +69,64 @@ func TestAfterFiresOnceWhenDue(t *testing.T) {
 	default:
 		t.Fatal("timer did not fire")
 	}
+}
+
+func TestAfterHasRoomForOneValue(t *testing.T) {
+	if got := cap(NewFake(start).After(time.Second)); got != 1 {
+		t.Fatalf("After channel capacity = %d, want 1", got)
+	}
+}
+
+func TestAfterNonPositiveDeliversImmediately(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		f := NewFake(start)
+		select {
+		case got := <-f.After(d):
+			if !got.Equal(start) {
+				t.Fatalf("After(%v) delivered %v, want %v", d, got, start)
+			}
+		default:
+			t.Fatalf("After(%v) did not deliver before any Advance", d)
+		}
+	}
+}
+
+// TestSimultaneousTimersFireInCreationOrder parks a receiver on two timers due
+// at the same instant: the send that reaches it first is the one fired first.
+func TestSimultaneousTimersFireInCreationOrder(t *testing.T) {
+	for range 20 {
+		synctest.Test(t, func(t *testing.T) {
+			f := NewFake(start)
+			first, second := f.After(time.Second), f.After(time.Second)
+			winner := make(chan string, 1)
+			go func() {
+				select {
+				case <-first:
+					winner <- "first"
+				case <-second:
+					winner <- "second"
+				}
+			}()
+			synctest.Wait() // the receiver is parked on both channels
+
+			f.Advance(time.Second)
+
+			if got := <-winner; got != "first" {
+				t.Fatalf("the %s timer fired first, want the first one created", got)
+			}
+		})
+	}
+}
+
+func TestAdvanceNegativePanics(t *testing.T) {
+	f := NewFake(start)
+	defer func() {
+		msg, _ := recover().(string)
+		if msg != "clock: negative duration for Advance; use Set to move the wall time backwards" {
+			t.Fatalf("panic = %q, want the negative-Advance message", msg)
+		}
+	}()
+	f.Advance(-time.Second)
 }
 
 func TestSetBackwards(t *testing.T) {

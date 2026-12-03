@@ -3,6 +3,7 @@ package hlc
 import (
 	"errors"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ func TestNowIsMonotonicWhenWallClockStalls(t *testing.T) {
 	c := New(node, clock.NewFake(t0), Stamp{})
 
 	prev := c.Now()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		next := c.Now()
 		if next.Compare(prev) <= 0 {
 			t.Fatalf("stamp %v is not later than %v", next, prev)
@@ -110,6 +111,56 @@ func TestNowPanicsWhenCounterIsExhausted(t *testing.T) {
 		}
 	}()
 	c.Now()
+}
+
+func TestConcurrentUseIssuesDistinctStamps(t *testing.T) {
+	fake := clock.NewFake(t0)
+	c := New(node, fake, Stamp{})
+	peer := uuid.MustParse("00000000-0000-0000-0000-00000000000b")
+	const (
+		issuers   = 4
+		observers = 2
+		perWorker = 500
+	)
+
+	issued := make([][]Stamp, issuers)
+	var wg sync.WaitGroup
+	for i := range issued {
+		wg.Go(func() {
+			for range perWorker {
+				issued[i] = append(issued[i], c.Now())
+			}
+		})
+	}
+	for i := range observers {
+		wg.Go(func() {
+			for j := range perWorker {
+				if err := c.Observe(Stamp{Wall: t0.UnixMilli() + int64(j), Counter: uint32(i), Node: peer}); err != nil {
+					t.Errorf("Observe: %v", err)
+					return
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for range perWorker {
+			fake.Advance(time.Millisecond)
+		}
+	})
+	wg.Wait()
+
+	seen := make(map[Stamp]bool, issuers*perWorker)
+	for i, stamps := range issued {
+		for j, s := range stamps {
+			if seen[s] {
+				t.Fatalf("stamp %+v issued twice", s)
+			}
+			seen[s] = true
+			if j > 0 && s.Compare(stamps[j-1]) <= 0 {
+				t.Fatalf("issuer %d: stamp %+v is not later than its previous %+v", i, s, stamps[j-1])
+			}
+		}
+	}
 }
 
 func TestCompareOrder(t *testing.T) {

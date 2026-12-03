@@ -5,6 +5,7 @@ package hlc
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -30,20 +31,13 @@ type Stamp struct {
 
 // Compare returns -1, 0, or 1 as a is earlier than, equal to, or later than b.
 func (a Stamp) Compare(b Stamp) int {
-	switch {
-	case a.Wall != b.Wall:
-		return compareInt(a.Wall > b.Wall)
-	case a.Counter != b.Counter:
-		return compareInt(a.Counter > b.Counter)
+	if c := cmp.Compare(a.Wall, b.Wall); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Counter, b.Counter); c != 0 {
+		return c
 	}
 	return bytes.Compare(a.Node[:], b.Node[:])
-}
-
-func compareInt(greater bool) int {
-	if greater {
-		return 1
-	}
-	return -1
 }
 
 // IsZero reports whether s is the zero stamp, which precedes every issued stamp.

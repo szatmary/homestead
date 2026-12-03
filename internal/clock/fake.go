@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// fakeChannelCapacity bounds how many undelivered ticks a fake timer holds.
+// tickerChannelCapacity bounds how many undelivered ticks a fake ticker holds.
 // Overflowing it means a test advanced far past a reader that never drains.
-const fakeChannelCapacity = 1024
+const tickerChannelCapacity = 1024
 
 // Fake is a Clock driven by hand. Its wall time can jump (Set) independently
 // of elapsed time (Advance), as a real wall clock can; timers and tickers
@@ -17,10 +17,12 @@ type Fake struct {
 	wall    time.Time
 	elapsed time.Duration
 	timers  map[*fakeTimer]struct{}
+	created uint64 // timers created so far; numbers each new timer
 }
 
 type fakeTimer struct {
 	fake   *Fake
+	seq    uint64        // creation order, which breaks ties between timers due together
 	due    time.Duration // elapsed time at which it next fires
 	period time.Duration // zero for a one-shot timer
 	ch     chan time.Time
@@ -41,24 +43,37 @@ func (f *Fake) NewTicker(d time.Duration) Ticker {
 	if d <= 0 {
 		panic("clock: non-positive interval for NewTicker")
 	}
-	return f.addTimer(d, d)
+	return f.addTimer(d, d, tickerChannelCapacity)
 }
 
+// After delivers the wall time once d has elapsed. Like time.After, a
+// non-positive d delivers at once.
 func (f *Fake) After(d time.Duration) <-chan time.Time {
-	return f.addTimer(d, 0).ch
+	if d <= 0 {
+		ch := make(chan time.Time, 1)
+		ch <- f.Now()
+		return ch
+	}
+	return f.addTimer(d, 0, 1).ch
 }
 
-func (f *Fake) addTimer(d, period time.Duration) *fakeTimer {
+func (f *Fake) addTimer(d, period time.Duration, capacity int) *fakeTimer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	t := &fakeTimer{fake: f, due: f.elapsed + d, period: period, ch: make(chan time.Time, fakeChannelCapacity)}
+	t := &fakeTimer{fake: f, seq: f.created, due: f.elapsed + d, period: period, ch: make(chan time.Time, capacity)}
+	f.created++
 	f.timers[t] = struct{}{}
 	return t
 }
 
 // Advance moves both wall time and elapsed time forward by d, firing every
-// timer and ticker that falls due, in order.
+// timer and ticker that falls due, in order of due time and, for timers due
+// together, in order of creation. A negative d panics: Set moves the wall
+// time backwards, and elapsed time never goes back.
 func (f *Fake) Advance(d time.Duration) {
+	if d < 0 {
+		panic("clock: negative duration for Advance; use Set to move the wall time backwards")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	target := f.elapsed + d
@@ -91,11 +106,15 @@ func (f *Fake) step(d time.Duration) {
 	f.wall = f.wall.Add(d)
 }
 
-// earliestDue returns the timer due soonest at or before target, or nil.
+// earliestDue returns the timer due soonest at or before target, the first
+// created among those due together, or nil.
 func (f *Fake) earliestDue(target time.Duration) *fakeTimer {
 	var best *fakeTimer
 	for t := range f.timers {
-		if t.due <= target && (best == nil || t.due < best.due) {
+		if t.due > target {
+			continue
+		}
+		if best == nil || t.due < best.due || (t.due == best.due && t.seq < best.seq) {
 			best = t
 		}
 	}
