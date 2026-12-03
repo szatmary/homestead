@@ -19,7 +19,7 @@ cross:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/homestead-linux-amd64 ./cmd/homestead
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/homestead-darwin-arm64 ./cmd/homestead
 
-# Run the test suite on a Linux machine over SSH: make remote-test HOST=wallboard [ARCH=amd64]
+# Run the test suite on a Linux machine over SSH: make remote-test HOST=hs1 [ARCH=amd64]
 remote-test:
 	@test -n "$(HOST)" || { echo "usage: make remote-test HOST=<ssh host> [ARCH=arm64|amd64]" >&2; exit 2; }
 	scripts/remote-test.sh $(HOST) $(or $(ARCH),arm64)
