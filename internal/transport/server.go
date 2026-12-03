@@ -58,9 +58,17 @@ type ChainVerifier func(rawCerts [][]byte) (uuid.UUID, *x509.Certificate, error)
 // startup error, and have the PeerVerifier select one.
 type PeerVerifier func(allowExpired bool) func(rawCerts [][]byte) error
 
-// check applies the peer checks to the certificates a peer presented.
-func (verify PeerVerifier) check(certs []*x509.Certificate, allowExpired bool) error {
-	return verify(allowExpired)(rawCertificates(certs))
+// check applies the peer checks to the certificates a peer presented, and
+// returns the node they name.
+func (verify PeerVerifier) check(certs []*x509.Certificate, allowExpired bool) (uuid.UUID, error) {
+	if err := verify(allowExpired)(rawCertificates(certs)); err != nil {
+		return uuid.Nil, err
+	}
+	id, err := ca.PeerID(certs[0])
+	if err != nil {
+		panic("transport: the peer checks accepted a certificate that names no node: " + err.Error())
+	}
+	return id, nil
 }
 
 // rawCertificates returns the DER encoding of each certificate.
@@ -129,22 +137,18 @@ type nodePeerKey struct{}
 // only the handshake, because a node connection stays open: a node removed
 // while connected is refused from its next call.
 //
-// A refusal is 403 Forbidden with the reason in RefusalHeader, which Refusal
-// turns back into an error on the calling side, and a message in the body.
+// A refusal is 403 Forbidden with the reason in RefusalHeader, which a
+// NodeClient call turns back into an error, and a message in the body.
 func RequireNode(verify PeerVerifier, allowExpired bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || r.TLS.ServerName != NodeServerName {
 			refuse(w, reasonNotNodeConnection, "the request did not arrive on a node connection (TLS server name "+NodeServerName+")")
 			return
 		}
-		certs := r.TLS.PeerCertificates
-		if err := verify.check(certs, allowExpired); err != nil {
+		id, err := verify.check(r.TLS.PeerCertificates, allowExpired)
+		if err != nil {
 			refuse(w, refusalReason(err), err.Error())
 			return
-		}
-		id, err := ca.PeerID(certs[0])
-		if err != nil {
-			panic("transport: the peer checks accepted a certificate that names no node: " + err.Error())
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), nodePeerKey{}, id)))
 	})

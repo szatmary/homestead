@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strings"
 	"sync"
@@ -314,40 +315,74 @@ func fetch(ctx context.Context, client *http.Client, url string) (*http.Response
 }
 
 // get is fetch for a request that must reach the server.
-func get(t *testing.T, client *http.Client, url string) (*http.Response, string) {
+func get(t *testing.T, ctx context.Context, client *http.Client, url string) (*http.Response, string) {
 	t.Helper()
-	resp, body, err := fetch(t.Context(), client, url)
+	resp, body, err := fetch(ctx, client, url)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
 	return resp, body
 }
 
+// fetchOnOpenConnection is fetch, and fails the test unless the call went over
+// a connection that was already open.
+func fetchOnOpenConnection(t *testing.T, ctx context.Context, client *http.Client, url string) (*http.Response, string, error) {
+	t.Helper()
+	var reused atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
+	})
+	resp, body, err := fetch(ctx, client, url)
+	if !reused.Load() {
+		t.Fatalf("GET %s opened a new connection; it must use the one already open", url)
+	}
+	return resp, body, err
+}
+
+// countingDialer dials over the network and counts the connections it opens.
+type countingDialer struct{ dials atomic.Int32 }
+
+func (d *countingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d.dials.Add(1)
+	return (&net.Dialer{}).DialContext(ctx, network, addr)
+}
+
+// closeRecorder is a request body that records whether it was closed.
+type closeRecorder struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (b *closeRecorder) Close() error {
+	b.closed.Store(true)
+	return nil
+}
+
 // refusalErrors are the errors that name a refusal's reason.
 var refusalErrors = []error{ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired}
 
 // wantRefusal checks that resp is RequireNode's refusal for reason, and that
-// Refusal reports want for it; a nil want means an error that is none of
+// refusalError reports want for it; a nil want means an error that is none of
 // refusalErrors.
 func wantRefusal(t *testing.T, resp *http.Response, body, reason string, want error) {
 	t.Helper()
 	if got := resp.Header.Get(RefusalHeader); resp.StatusCode != http.StatusForbidden || got != reason {
 		t.Errorf("response %d with %s %q (body %q), want 403 with %q", resp.StatusCode, RefusalHeader, got, body, reason)
 	}
-	err := Refusal(resp)
+	err := refusalError(resp)
 	if err == nil {
-		t.Fatalf("Refusal = nil, want an error for reason %q", reason)
+		t.Fatalf("refusalError = nil, want an error for reason %q", reason)
 	}
 	for _, sentinel := range refusalErrors {
 		if errors.Is(err, sentinel) != (sentinel == want) {
-			t.Fatalf("Refusal = %v, want %v", err, want)
+			t.Fatalf("refusalError = %v, want %v", err, want)
 		}
 	}
 }
 
 // nodeNameClient returns a client that sends the node server name and
-// presents cert, without checking the server: only the server's verdict on
-// the client is under test.
+// presents cert, without checking the server, and returns every response as
+// it came: only the server's verdict on the client is under test.
 func nodeNameClient(cert CertSource) *http.Client {
 	return newClient(&net.Dialer{}, &tls.Config{
 		ServerName:           NodeServerName,
@@ -400,9 +435,20 @@ func (c *ticketCounter) Put(key string, cs *tls.ClientSessionState) {
 }
 
 // resuming returns a client with client's TLS settings that also keeps
-// sessions in cache, so it resumes whenever a server allows it.
-func resuming(client *http.Client, cache tls.ClientSessionCache) *http.Client {
-	config := client.Transport.(*http.Transport).TLSClientConfig.Clone()
+// sessions in cache, so it resumes whenever a server allows it. It checks
+// the server only in the handshake.
+func resuming(t *testing.T, client *http.Client, cache tls.ClientSessionCache) *http.Client {
+	t.Helper()
+	var base *http.Transport
+	switch rt := client.Transport.(type) {
+	case *http.Transport:
+		base = rt
+	case *nodeTransport:
+		base = rt.base
+	default:
+		t.Fatalf("resuming: a client whose transport is %T", rt)
+	}
+	config := base.TLSClientConfig.Clone()
 	config.SessionTicketsDisabled = false
 	config.ClientSessionCache = cache
 	return newClient(&net.Dialer{}, config)
@@ -410,10 +456,10 @@ func resuming(client *http.Client, cache tls.ClientSessionCache) *http.Client {
 
 // secondConnectionResumes calls url on two connections in turn and reports
 // whether the second resumed the first's TLS session.
-func secondConnectionResumes(t *testing.T, client *http.Client, url string) bool {
+func secondConnectionResumes(t *testing.T, ctx context.Context, client *http.Client, url string) bool {
 	t.Helper()
 	call := func() *http.Response {
-		resp, body := get(t, client, url)
+		resp, body := get(t, ctx, client, url)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s = %d %q, want 200", url, resp.StatusCode, body)
 		}

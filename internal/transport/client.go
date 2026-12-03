@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/ca"
 )
@@ -33,24 +36,116 @@ type Dialer interface {
 }
 
 // NodeClient returns the client a node uses to call other nodes, over HTTP/2.
-// It sends NodeServerName and presents the node's current certificate. It
+// It sends NodeServerName and presents the node's current certificate.
+//
+// Every call names the node it is meant for with WithPeer, and is made over
+// https; a call that does not fails before anything is sent. The client
 // accepts a server only if the server's certificate passes the peer checks,
-// expiry included; hostnames are never checked between nodes. It keeps no TLS
-// sessions, so every connection checks the server afresh.
+// expiry included, when the connection opens and again on every response:
+// connections stay open, so a server removed or re-keyed after its connection
+// opened is refused from its next response. A response must also come from
+// the node the call named, or the call fails with ErrUnexpectedPeer, since an
+// address is only a hint. Hostnames are never checked between nodes.
+//
+// When the server refuses this node, the call fails with ErrRemoved,
+// ErrNotMember, ErrKeyMismatch, or ErrExpired for those reasons, and
+// otherwise with an error that names the reason. Every failure is the error of
+// the call, so errors.Is finds these errors through *url.Error and through
+// Connect's errors.
+//
+// The client keeps no TLS sessions, so every connection checks the server
+// afresh.
 func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
-	return newClient(d, &tls.Config{
-		ServerName: NodeServerName,
-		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			return cert.current()
-		},
-		// Go's own check would demand a hostname; VerifyConnection applies
-		// the peer checks instead.
-		InsecureSkipVerify: true,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			return verify.check(cs.PeerCertificates, false)
-		},
-		SessionTicketsDisabled: true,
-	})
+	return &http.Client{Transport: &nodeTransport{
+		base: newTransport(d, &tls.Config{
+			ServerName: NodeServerName,
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				return cert.current()
+			},
+			// Go's own check would demand a hostname; VerifyConnection
+			// applies the peer checks instead.
+			InsecureSkipVerify: true,
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				_, err := verify.check(cs.PeerCertificates, false)
+				return err
+			},
+			SessionTicketsDisabled: true,
+		}),
+		verify: verify,
+	}}
+}
+
+// expectedPeerKey is the context key under which WithPeer names the node a
+// call is meant for.
+type expectedPeerKey struct{}
+
+// WithPeer names the node that the NodeClient calls made with the returned
+// context are meant for. A NodeClient call needs it, because the client
+// accepts a response only from that node.
+func WithPeer(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, expectedPeerKey{}, id)
+}
+
+// ErrUnexpectedPeer means that a NodeClient call was answered by a member
+// other than the node it named with WithPeer: the address it called was a
+// stale hint, such as one that DHCP has since given to another machine, or
+// the member that answered is misbehaving.
+var ErrUnexpectedPeer = errors.New("transport: a node other than the one the call was meant for answered")
+
+// nodeTransport is NodeClient's RoundTripper. The handshake checks the server
+// when a connection opens; nodeTransport checks it again on every response
+// that the connection carries, as RequireNode checks every request.
+type nodeTransport struct {
+	base   *http.Transport
+	verify PeerVerifier
+}
+
+// RoundTrip sends req only if it names the node it is meant for and goes over
+// TLS, and returns the response only if accept does.
+func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	want, ok := req.Context().Value(expectedPeerKey{}).(uuid.UUID)
+	if !ok {
+		return nil, unsent(req, fmt.Errorf("transport: the node call to %s names no node: name the node it is meant for with transport.WithPeer", req.URL.Host))
+	}
+	if req.URL.Scheme != "https" {
+		return nil, unsent(req, fmt.Errorf("transport: the node call to %s uses %s: node calls use https", req.URL.Host, req.URL.Scheme))
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.accept(resp, req.URL.Host, want); err != nil {
+		return nil, errors.Join(err, resp.Body.Close())
+	}
+	return resp, nil
+}
+
+// accept returns nil if resp, from the server at addr, was sent by node want,
+// which passes every peer check now, and is not RequireNode's refusal of the
+// call. A refusal is read only after the other two checks, so the refusal that
+// accept reports was made by that member.
+func (t *nodeTransport) accept(resp *http.Response, addr string, want uuid.UUID) error {
+	got, err := t.verify.check(resp.TLS.PeerCertificates, false)
+	if err != nil {
+		return fmt.Errorf("transport: the server at %s: %w", addr, err)
+	}
+	if got != want {
+		return fmt.Errorf("%w: the call to %s was meant for node %s, but node %s answered", ErrUnexpectedPeer, addr, want, got)
+	}
+	return refusalError(resp)
+}
+
+// CloseIdleConnections closes the connections that carry no call, for
+// http.Client.CloseIdleConnections.
+func (t *nodeTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
+
+// unsent closes the body of a request that will not be sent, as a
+// RoundTripper must, and returns err.
+func unsent(req *http.Request, err error) error {
+	if req.Body == nil {
+		return err
+	}
+	return errors.Join(err, req.Body.Close())
 }
 
 // PublicClient returns the client that scripts and the command line use to
@@ -81,14 +176,19 @@ func BootstrapClient(d Dialer) *http.Client {
 	return newClient(d, &tls.Config{InsecureSkipVerify: true})
 }
 
-// newClient returns a client that dials with d and secures each connection
-// with config, which it takes over. It speaks only HTTP/2. Every server these
-// clients call is a daemon, which always offers HTTP/2, so a connection on
-// which the server did not choose it is refused; Go's HTTP client would
-// otherwise fall back to HTTP/1.1 without a word. A peer that does not answer
-// fails the call within the timeouts above, including a stream that is
-// already open when the peer goes silent.
+// newClient returns a client that sends its calls through newTransport.
 func newClient(d Dialer, config *tls.Config) *http.Client {
+	return &http.Client{Transport: newTransport(d, config)}
+}
+
+// newTransport returns a transport that dials with d and secures each
+// connection with config, which it takes over. It speaks only HTTP/2. Every
+// server the clients call is a daemon, which always offers HTTP/2, so a
+// connection on which the server did not choose it is refused; Go's HTTP
+// client would otherwise fall back to HTTP/1.1 without a word. A peer that
+// does not answer fails the call within the timeouts above, including a
+// stream that is already open when the peer goes silent.
+func newTransport(d Dialer, config *tls.Config) *http.Transport {
 	verify := config.VerifyConnection
 	config.VerifyConnection = func(cs tls.ConnectionState) error {
 		if verify != nil {
@@ -103,7 +203,7 @@ func newClient(d Dialer, config *tls.Config) *http.Client {
 	}
 	var protocols http.Protocols
 	protocols.SetHTTP2(true)
-	return &http.Client{Transport: &http.Transport{
+	return &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel() // once connected, the connection outlives the context
@@ -116,5 +216,5 @@ func newClient(d Dialer, config *tls.Config) *http.Client {
 			SendPingTimeout: silenceBeforePing,
 			PingTimeout:     pingTimeout,
 		},
-	}}
+	}
 }

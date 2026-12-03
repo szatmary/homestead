@@ -10,9 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,22 +22,21 @@ import (
 
 func TestNodeClientReachesNodeHandler(t *testing.T) {
 	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
 	member := c.join(t, c.now)
-	resp, body := get(t, c.nodeClient(t, member), srv.url+"/node")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), c.nodeClient(t, member), srv.url+"/node")
 	if resp.StatusCode != http.StatusOK || body != member.id.String() {
 		t.Fatalf("GET /node = %d %q, want 200 and the caller's UUID %s", resp.StatusCode, body, member.id)
-	}
-	if err := Refusal(resp); err != nil {
-		t.Errorf("Refusal of a successful call = %v, want nil", err)
 	}
 }
 
 func TestNodeFromContext(t *testing.T) {
 	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
 	member := c.join(t, c.now)
-	resp, body := get(t, c.nodeClient(t, member), srv.url+"/node-from-context")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), c.nodeClient(t, member), srv.url+"/node-from-context")
 	if resp.StatusCode != http.StatusOK || body != member.id.String() {
 		t.Fatalf("GET /node-from-context = %d %q, want 200 and the caller's UUID %s", resp.StatusCode, body, member.id)
 	}
@@ -50,8 +47,9 @@ func TestNodeFromContext(t *testing.T) {
 
 func TestNodeCallUsesHTTP2(t *testing.T) {
 	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
-	resp, body := get(t, c.nodeClient(t, c.join(t, c.now)), srv.url+"/proto")
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/proto")
 	if resp.StatusCode != http.StatusOK || body != "2" || resp.ProtoMajor != 2 {
 		t.Fatalf("GET /proto = %d, server saw HTTP major version %q, client saw %s; want 200 and HTTP/2 on both sides", resp.StatusCode, body, resp.Proto)
 	}
@@ -70,7 +68,7 @@ func TestClientsRefuseServerWithoutHTTP2(t *testing.T) {
 		},
 	}, routes(c.verifier(t)))
 	for name, client := range c.everyClient(t, &net.Dialer{}) {
-		_, _, err := fetch(t.Context(), client, srv.url+"/public")
+		_, _, err := fetch(WithPeer(t.Context(), serverNode.id), client, srv.url+"/public")
 		if err == nil || !strings.Contains(err.Error(), "not HTTP/2") {
 			t.Errorf("%s client: err = %v, want the connection refused for not using HTTP/2", name, err)
 		}
@@ -82,7 +80,7 @@ func TestNodeHandlerRefusesPublicConnection(t *testing.T) {
 	srv := c.daemon(t, c.join(t, c.now))
 	client := c.publicClient(t)
 	for _, path := range []string{"/node", "/renew"} {
-		resp, body := get(t, client, srv.url+path)
+		resp, body := get(t, t.Context(), client, srv.url+path)
 		wantRefusal(t, resp, body, "not-node-connection", nil)
 	}
 }
@@ -101,10 +99,11 @@ func TestRequireNodeRefusesRequestWithoutTLS(t *testing.T) {
 
 func TestNodePeerOnlyBehindRequireNode(t *testing.T) {
 	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
 	// A node connection, but /public is not wrapped by RequireNode, so its
 	// peer was never checked for this request.
-	resp, body := get(t, c.nodeClient(t, c.join(t, c.now)), srv.url+"/public")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/public")
 	if resp.StatusCode != http.StatusOK || body != "none" {
 		t.Fatalf("GET /public from a node = %d %q, want 200 and no node", resp.StatusCode, body)
 	}
@@ -155,16 +154,21 @@ func TestPublicConnectionSendsNoCertificateRequest(t *testing.T) {
 	}
 }
 
+// The tests from here to TestCertificateFailingCAChecksRefusedOnOpenConnection
+// check the answer RequireNode sends, so they call it with nodeNameClient,
+// which returns that answer as it came. TestRefusalIsTypedError checks what a
+// NodeClient caller sees.
+
 func TestExpiredCertOnlyOnAllowExpiredHandler(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
 	member := c.join(t, c.now.Add(-40*day)) // expired ten days ago
-	client := c.nodeClient(t, member)
+	client := nodeNameClient(member.source)
 
-	if resp, body := get(t, client, srv.url+"/renew"); resp.StatusCode != http.StatusOK || body != member.id.String() {
+	if resp, body := get(t, t.Context(), client, srv.url+"/renew"); resp.StatusCode != http.StatusOK || body != member.id.String() {
 		t.Errorf("expired certificate, GET /renew = %d %q, want 200 and the caller's UUID", resp.StatusCode, body)
 	}
-	resp, body := get(t, client, srv.url+"/node")
+	resp, body := get(t, t.Context(), client, srv.url+"/node")
 	wantRefusal(t, resp, body, "expired", ErrExpired)
 	if !strings.Contains(body, member.id.String()) {
 		t.Errorf("refusal body %q does not name the node", body)
@@ -175,22 +179,15 @@ func TestRemovedMemberRefusedOnOpenConnection(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
 	member := c.join(t, c.now)
-	client := c.nodeClient(t, member)
-	if resp, _ := get(t, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+	client := nodeNameClient(member.source)
+	if resp, _ := get(t, t.Context(), client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /node before removal = %d, want 200", resp.StatusCode)
 	}
 
 	c.remove(member.id)
-	var reused atomic.Bool
-	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
-	})
-	resp, body, err := fetch(ctx, client, srv.url+"/node")
+	resp, body, err := fetchOnOpenConnection(t, t.Context(), client, srv.url+"/node")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !reused.Load() {
-		t.Fatal("the call after removal opened a new connection; it must use the one already open")
 	}
 	wantRefusal(t, resp, body, "removed", ErrRemoved)
 	if !strings.Contains(body, member.id.String()) {
@@ -209,7 +206,7 @@ func TestRemovedMemberGetsRemovedReasonOnNewConnection(t *testing.T) {
 			srv := c.daemon(t, c.join(t, c.now))
 			member := c.join(t, c.now.Add(-issued))
 			c.remove(member.id)
-			resp, body := get(t, c.nodeClient(t, member), srv.url+"/node")
+			resp, body := get(t, t.Context(), nodeNameClient(member.source), srv.url+"/node")
 			wantRefusal(t, resp, body, "removed", ErrRemoved)
 		})
 	}
@@ -222,7 +219,7 @@ func TestWrongKeyRefusedWithKeyMismatch(t *testing.T) {
 	// Whoever holds the CA key can certify a member's UUID with another key.
 	impostor := newNode(t, member.id)
 	c.issue(t, impostor, c.now)
-	resp, body := get(t, c.nodeClient(t, impostor), srv.url+"/node")
+	resp, body := get(t, t.Context(), nodeNameClient(impostor.source), srv.url+"/node")
 	wantRefusal(t, resp, body, "key-mismatch", ErrKeyMismatch)
 }
 
@@ -233,15 +230,15 @@ func TestCallerUnknownToServerRefusedAsNotMember(t *testing.T) {
 	// is behind. Only a removed record may make the caller wipe itself.
 	stranger := newNode(t, uuid.New())
 	c.issue(t, stranger, c.now)
-	resp, body := get(t, nodeNameClient(stranger.source), srv.url+"/node")
+	resp, body := get(t, t.Context(), nodeNameClient(stranger.source), srv.url+"/node")
 	wantRefusal(t, resp, body, "not-member", ErrNotMember)
 }
 
 func TestCertificateFailingCAChecksRefusedOnOpenConnection(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
-	client := c.nodeClient(t, c.join(t, c.now))
-	if resp, _ := get(t, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+	client := nodeNameClient(c.join(t, c.now).source)
+	if resp, _ := get(t, t.Context(), client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /node = %d, want 200", resp.StatusCode)
 	}
 	caCert, err := ca.ParseCACert(c.caPEM)
@@ -249,7 +246,10 @@ func TestCertificateFailingCAChecksRefusedOnOpenConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.setClock(caCert.NotAfter.Add(day))
-	resp, body := get(t, client, srv.url+"/node") // on the open connection
+	resp, body, err := fetchOnOpenConnection(t, t.Context(), client, srv.url+"/node")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantRefusal(t, resp, body, "invalid-certificate", nil)
 	if !strings.Contains(body, "cluster CA certificate expired") {
 		t.Errorf("refusal body %q does not say that the cluster CA expired", body)
@@ -257,19 +257,65 @@ func TestCertificateFailingCAChecksRefusedOnOpenConnection(t *testing.T) {
 }
 
 func TestRefusalOfUnknownReason(t *testing.T) {
-	if err := Refusal(&http.Response{StatusCode: http.StatusOK, Header: http.Header{}}); err != nil {
-		t.Errorf("Refusal without the header = %v, want nil", err)
+	if err := refusalError(&http.Response{StatusCode: http.StatusOK, Header: http.Header{}}); err != nil {
+		t.Errorf("refusalError without the header = %v, want nil", err)
 	}
 	header := http.Header{}
 	header.Set(RefusalHeader, "something-new")
-	err := Refusal(&http.Response{StatusCode: http.StatusForbidden, Header: header})
+	err := refusalError(&http.Response{StatusCode: http.StatusForbidden, Header: header})
 	if err == nil || !strings.Contains(err.Error(), "something-new") {
-		t.Fatalf("Refusal = %v, want an error naming the reason", err)
+		t.Fatalf("refusalError = %v, want an error naming the reason", err)
 	}
 	for _, sentinel := range refusalErrors {
 		if errors.Is(err, sentinel) {
-			t.Errorf("Refusal of an unknown reason = %v, which is %v", err, sentinel)
+			t.Errorf("refusalError of an unknown reason = %v, which is %v", err, sentinel)
 		}
+	}
+}
+
+func TestRefusalIsTypedError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		caller func(t *testing.T, c *cluster) *node
+		want   error
+	}{
+		"removed": {func(t *testing.T, c *cluster) *node {
+			member := c.join(t, c.now)
+			c.remove(member.id)
+			return member
+		}, ErrRemoved},
+		"key mismatch": {func(t *testing.T, c *cluster) *node {
+			impostor := newNode(t, c.join(t, c.now).id)
+			c.issue(t, impostor, c.now)
+			return impostor
+		}, ErrKeyMismatch},
+		"expired on a handler without allowExpired": {func(t *testing.T, c *cluster) *node {
+			return c.join(t, c.now.Add(-40*day))
+		}, ErrExpired},
+		"not a member": {func(t *testing.T, c *cluster) *node {
+			stranger := newNode(t, uuid.New())
+			c.issue(t, stranger, c.now)
+			return stranger
+		}, ErrNotMember},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			serverNode := c.join(t, c.now)
+			srv := c.daemon(t, serverNode)
+			req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodGet, srv.url+"/node", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := c.nodeClient(t, tc.caller(t, c)).Do(req)
+			if err == nil {
+				resp.Body.Close()
+				t.Fatalf("GET /node = %d, want the refusal as an error", resp.StatusCode)
+			}
+			for _, sentinel := range refusalErrors {
+				if errors.Is(err, sentinel) != (sentinel == tc.want) {
+					t.Fatalf("err = %v, want %v and no other refusal error", err, tc.want)
+				}
+			}
+		})
 	}
 }
 
@@ -289,11 +335,141 @@ func TestNodeClientChecksServer(t *testing.T) {
 				c.remove(serverNode.id)
 			}
 			srv := c.daemon(t, serverNode)
-			_, _, err := fetch(t.Context(), c.nodeClient(t, c.join(t, c.now)), srv.url+"/public")
+			_, _, err := fetch(WithPeer(t.Context(), serverNode.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/public")
 			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), serverNode.id.String()) {
 				t.Fatalf("err = %v, want the server's certificate refused with %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestNodeCallWithoutPeerFails(t *testing.T) {
+	c := newCluster(t)
+	srv := c.daemon(t, c.join(t, c.now))
+	dialer := &countingDialer{}
+	client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
+	body := &closeRecorder{Reader: strings.NewReader("hello")}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.url+"/node", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "transport.WithPeer") {
+		t.Fatalf("POST /node without a peer named = %v, %v; want an error saying to use transport.WithPeer", resp, err)
+	}
+	if n := dialer.dials.Load(); n != 0 {
+		t.Errorf("the client opened %d connections; a call that names no peer must send nothing", n)
+	}
+	if !body.closed.Load() {
+		t.Error("the request body was not closed")
+	}
+}
+
+func TestNodeCallOverPlainHTTPFails(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
+	dialer := &countingDialer{}
+	client := NodeClient(dialer, c.join(t, c.now).source, c.verifier(t))
+	url := "http://" + strings.TrimPrefix(srv.url, "https://") + "/node"
+	body := &closeRecorder{Reader: strings.NewReader("hello")}
+	req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("POST %s = %v, %v; want an error saying node calls use https", url, resp, err)
+	}
+	if n := dialer.dials.Load(); n != 0 {
+		t.Errorf("the client opened %d connections; a node call without TLS must send nothing", n)
+	}
+	if !body.closed.Load() {
+		t.Error("the request body was not closed")
+	}
+}
+
+func TestNodeCallToWrongPeerFails(t *testing.T) {
+	c := newCluster(t)
+	a, b := c.join(t, c.now), c.join(t, c.now)
+	srv := c.daemon(t, b)
+	// The address was a stale hint: it now reaches member B, not A.
+	_, _, err := fetch(WithPeer(t.Context(), a.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/node")
+	if !errors.Is(err, ErrUnexpectedPeer) {
+		t.Fatalf("err = %v, want %v", err, ErrUnexpectedPeer)
+	}
+	addr := strings.TrimPrefix(srv.url, "https://")
+	for what, part := range map[string]string{"address": addr, "expected node": a.id.String(), "node that answered": b.id.String()} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error %q does not name the %s, %s", err, what, part)
+		}
+	}
+}
+
+func TestServerRemovedAfterConnectRefusedOnOpenConnection(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
+	client := c.nodeClient(t, c.join(t, c.now))
+	ctx := WithPeer(t.Context(), serverNode.id)
+	if resp, _ := get(t, ctx, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /node before the server's removal = %d, want 200", resp.StatusCode)
+	}
+
+	c.remove(serverNode.id)
+	_, _, err := fetchOnOpenConnection(t, ctx, client, srv.url+"/node")
+	// The server was removed, not this node: nothing here may tell this node
+	// that it was removed.
+	if !errors.Is(err, ca.ErrRemoved) || errors.Is(err, ErrRemoved) {
+		t.Fatalf("err = %v, want the server refused with %v", err, ca.ErrRemoved)
+	}
+}
+
+func TestRefusalReportedOnlyFromCheckedPeer(t *testing.T) {
+	// Each server refuses the caller as removed. Neither may be believed, or
+	// the caller would wipe itself on its word.
+	t.Run("server no longer passes the peer checks", func(t *testing.T) {
+		c := newCluster(t)
+		serverNode := c.join(t, c.now)
+		srv := c.daemon(t, serverNode)
+		caller := c.join(t, c.now)
+		client := c.nodeClient(t, caller)
+		ctx := WithPeer(t.Context(), serverNode.id)
+		if resp, _ := get(t, ctx, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /node before the removals = %d, want 200", resp.StatusCode)
+		}
+		c.remove(serverNode.id)
+		c.remove(caller.id)
+		_, _, err := fetchOnOpenConnection(t, ctx, client, srv.url+"/node")
+		if !errors.Is(err, ca.ErrRemoved) || errors.Is(err, ErrRemoved) {
+			t.Fatalf("err = %v, want the server refused with %v", err, ca.ErrRemoved)
+		}
+	})
+	t.Run("another node answered", func(t *testing.T) {
+		c := newCluster(t)
+		a, b := c.join(t, c.now), c.join(t, c.now)
+		srv := c.daemon(t, b)
+		caller := c.join(t, c.now)
+		c.remove(caller.id)
+		_, _, err := fetch(WithPeer(t.Context(), a.id), c.nodeClient(t, caller), srv.url+"/node")
+		if !errors.Is(err, ErrUnexpectedPeer) || errors.Is(err, ErrRemoved) {
+			t.Fatalf("err = %v, want %v", err, ErrUnexpectedPeer)
+		}
+	})
+}
+
+func TestServerCertificateExpiredAfterConnectRefusedOnOpenConnection(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now.Add(-25*day)) // expires in five days
+	srv := c.daemon(t, serverNode)
+	client := c.nodeClient(t, c.join(t, c.now))
+	ctx := WithPeer(t.Context(), serverNode.id)
+	if resp, _ := get(t, ctx, client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /node while the server's certificate is valid = %d, want 200", resp.StatusCode)
+	}
+
+	c.setClock(c.now.Add(6 * day)) // the caller's certificate is still valid
+	_, _, err := fetchOnOpenConnection(t, ctx, client, srv.url+"/node")
+	if !errors.Is(err, ca.ErrExpired) || errors.Is(err, ErrExpired) {
+		t.Fatalf("err = %v, want the server refused with %v", err, ca.ErrExpired)
 	}
 }
 
@@ -302,10 +478,11 @@ func TestNoSessionResumption(t *testing.T) {
 	serverNode := c.join(t, c.now)
 	srv := c.daemon(t, serverNode)
 	member := c.join(t, c.now)
+	toServer := WithPeer(t.Context(), serverNode.id)
 
 	t.Run("server issues no ticket on node connections", func(t *testing.T) {
 		cache := newTicketCounter()
-		if secondConnectionResumes(t, resuming(c.nodeClient(t, member), cache), srv.url+"/node") {
+		if secondConnectionResumes(t, toServer, resuming(t, c.nodeClient(t, member), cache), srv.url+"/node") {
 			t.Error("the second node connection resumed the first's session")
 		}
 		if n := cache.tickets.Load(); n != 0 {
@@ -315,7 +492,7 @@ func TestNoSessionResumption(t *testing.T) {
 
 	t.Run("public connections resume, so the probe can see it", func(t *testing.T) {
 		cache := newTicketCounter()
-		if !secondConnectionResumes(t, resuming(c.publicClient(t), cache), srv.url+"/public") {
+		if !secondConnectionResumes(t, t.Context(), resuming(t, c.publicClient(t), cache), srv.url+"/public") {
 			t.Error("the second public connection did not resume")
 		}
 		if cache.tickets.Load() == 0 {
@@ -330,10 +507,10 @@ func TestNoSessionResumption(t *testing.T) {
 			ClientAuth:     tls.RequireAnyClientCert,
 		}, routes(c.verifier(t)))
 		client := c.nodeClient(t, member)
-		if secondConnectionResumes(t, client, ticketing.url+"/public") {
+		if secondConnectionResumes(t, toServer, client, ticketing.url+"/public") {
 			t.Error("the node client resumed a session")
 		}
-		if !secondConnectionResumes(t, resuming(client, newTicketCounter()), ticketing.url+"/public") {
+		if !secondConnectionResumes(t, toServer, resuming(t, client, newTicketCounter()), ticketing.url+"/public") {
 			t.Error("the ticketing server did not resume for a client that kept its session")
 		}
 	})
@@ -345,14 +522,15 @@ func TestRenewedCertificatesUsedOnNextConnection(t *testing.T) {
 	srv := c.daemon(t, serverNode)
 	member := c.join(t, c.now)
 	client := c.nodeClient(t, member)
-	if resp, _ := get(t, client, srv.url+"/peer-serial"); resp.StatusCode != http.StatusOK {
+	toServer := WithPeer(t.Context(), serverNode.id)
+	if resp, _ := get(t, toServer, client, srv.url+"/peer-serial"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /peer-serial before renewal = %d, want 200", resp.StatusCode)
 	}
 
 	serverCert := c.issue(t, serverNode, c.now)
 	memberCert := c.issue(t, member, c.now)
 	client.CloseIdleConnections()
-	resp, body := get(t, client, srv.url+"/peer-serial")
+	resp, body := get(t, toServer, client, srv.url+"/peer-serial")
 	if got := resp.TLS.PeerCertificates[0]; !got.Equal(serverCert) {
 		t.Errorf("server presented serial %v, want its renewed certificate's %v", got.SerialNumber, serverCert.SerialNumber)
 	}
@@ -380,9 +558,11 @@ func TestServerWithoutCertificateFailsHandshake(t *testing.T) {
 
 func TestNodeClientWithoutCertificateFailsCall(t *testing.T) {
 	c := newCluster(t)
-	srv := c.daemon(t, c.join(t, c.now))
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
 	// A node with no certificate yet: its CertSource returns none and no error.
-	_, _, err := fetch(t.Context(), c.nodeClient(t, newNode(t, uuid.New())), srv.url+"/node")
+	client := c.nodeClient(t, newNode(t, uuid.New()))
+	_, _, err := fetch(WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
 	if !errors.Is(err, errNoCertificate) {
 		t.Fatalf("err = %v, want %v", err, errNoCertificate)
 	}
@@ -391,7 +571,7 @@ func TestNodeClientWithoutCertificateFailsCall(t *testing.T) {
 func TestPublicClientAcceptsPinnedCA(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
-	resp, body := get(t, c.publicClient(t), srv.url+"/public")
+	resp, body := get(t, t.Context(), c.publicClient(t), srv.url+"/public")
 	if resp.StatusCode != http.StatusOK || body != "none" {
 		t.Fatalf("GET /public = %d %q, want 200 and no node", resp.StatusCode, body)
 	}
@@ -423,7 +603,7 @@ func TestBootstrapClientLeavesServerChainToCaller(t *testing.T) {
 	srv := c.daemon(t, serverNode)
 	// The client knows no CA, so it reaches the server without verifying
 	// it; the caller judges the chain that the response carries.
-	resp, body := get(t, BootstrapClient(&net.Dialer{}), srv.url+"/public")
+	resp, body := get(t, t.Context(), BootstrapClient(&net.Dialer{}), srv.url+"/public")
 	if resp.StatusCode != http.StatusOK || body != "none" {
 		t.Fatalf("GET /public = %d %q, want 200 and no node", resp.StatusCode, body)
 	}
@@ -443,9 +623,11 @@ func TestClientsTimeOutDialing(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
+		// No node answers; the node client sends nothing unless one is named.
+		ctx := WithPeer(t.Context(), uuid.New())
 		for name, client := range newCluster(t).everyClient(t, unanswered) {
 			start := time.Now()
-			_, _, err := fetch(t.Context(), client, "https://pipe/public")
+			_, _, err := fetch(ctx, client, "https://pipe/public")
 			if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != dialTimeout {
 				t.Errorf("%s client: err = %v after %v, want the dial abandoned after %v", name, err, waited, dialTimeout)
 			}
@@ -460,9 +642,11 @@ func TestClientsTimeOutHandshaking(t *testing.T) {
 			conn, _ := net.Pipe()
 			return conn, nil
 		})
+		// No node answers; the node client sends nothing unless one is named.
+		ctx := WithPeer(t.Context(), uuid.New())
 		for name, client := range newCluster(t).everyClient(t, mute) {
 			start := time.Now()
-			_, _, err := fetch(t.Context(), client, "https://pipe/public")
+			_, _, err := fetch(ctx, client, "https://pipe/public")
 			if waited := time.Since(start); err == nil || !strings.Contains(err.Error(), "TLS handshake timeout") || waited != handshakeTimeout {
 				t.Errorf("%s client: err = %v after %v, want the handshake abandoned after %v", name, err, waited, handshakeTimeout)
 			}
@@ -481,9 +665,10 @@ func TestNodeClientFailsStreamToSilentPeer(t *testing.T) {
 			}
 			<-r.Context().Done()
 		}))
-		srv := serve(t, network, ServerTLS(c.join(t, c.now).source, c.chain(t)), stream)
+		serverNode := c.join(t, c.now)
+		srv := serve(t, network, ServerTLS(serverNode.source, c.chain(t)), stream)
 		client := NodeClient(network, c.join(t, c.now).source, c.verifier(t))
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.url+"/stream", nil)
+		req, err := http.NewRequestWithContext(WithPeer(t.Context(), serverNode.id), http.MethodGet, srv.url+"/stream", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -13,7 +13,8 @@ import (
 // the message in the body.
 const RefusalHeader = "Homestead-Refusal"
 
-// The errors Refusal reports for the reasons RequireNode gives.
+// The errors a NodeClient call fails with when RequireNode refuses it, by the
+// reason it gives.
 var (
 	// ErrRemoved means a peer refused this node because the peer's member
 	// list records it as removed: it has been removed from the cluster.
@@ -34,11 +35,11 @@ var (
 )
 
 // refusal ties a reason RequireNode gives to the peer-check error it stands
-// for and to the error Refusal reports for it.
+// for and to the error refusalError reports for it.
 type refusal struct {
 	reason string
 	cause  error // from the peer checks
-	err    error // reported by Refusal
+	err    error // reported by refusalError
 }
 
 var refusals = []refusal{
@@ -48,7 +49,7 @@ var refusals = []refusal{
 	{"expired", ca.ErrExpired, ErrExpired},
 }
 
-// The reasons RequireNode gives that have no error of their own: Refusal
+// The reasons RequireNode gives that have no error of their own: refusalError
 // reports them as an error that names the reason.
 const (
 	// reasonNotNodeConnection means the call did not arrive on a node
@@ -76,14 +77,17 @@ func refuse(w http.ResponseWriter, reason, message string) {
 	http.Error(w, "transport: node-only call refused: "+message, http.StatusForbidden)
 }
 
-// Refusal returns nil unless resp is RequireNode's refusal of a call. Then it
-// returns ErrRemoved, ErrKeyMismatch, or ErrExpired when the refusal was for
-// that reason, and otherwise an error that names the reason. It neither reads
-// nor closes the body.
+// refusalError returns nil unless resp is RequireNode's refusal of a call.
+// Then it returns ErrRemoved, ErrNotMember, ErrKeyMismatch, or ErrExpired when
+// the refusal was for that reason, and otherwise an error that names the
+// reason. It neither reads nor closes the body.
 //
-// Only a refusal received over a NodeClient connection says anything about
-// this node: that client checked the peer as a member before sending.
-func Refusal(resp *http.Response) error {
+// The header proves nothing by itself: any server can send it. A node acts on
+// a refusal only as NodeClient reports it, which is after the certificate of
+// the server that sent this response has passed every peer check and named
+// the node the call was meant for. So the refusal comes from a node that this
+// node's member list approves, at the moment the response arrived.
+func refusalError(resp *http.Response) error {
 	reason := resp.Header.Get(RefusalHeader)
 	if reason == "" {
 		return nil
