@@ -379,10 +379,8 @@ func TestMergeWithIsNoOpWhenEqual(t *testing.T) {
 	putSetting(t, p.server, "a", "1")
 	deleteRecord(t, p.server, settingKey("a"))
 	putSetting(t, p.server, "b", "2")
-	for _, r := range all(t, p.server.Store) {
-		if _, err := p.caller.Store.Apply(p.caller.Clock, r); err != nil {
-			t.Fatal(err)
-		}
+	if err := p.caller.Store.ApplyBatch(p.caller.Clock, all(t, p.server.Store)); err != nil {
+		t.Fatal(err)
 	}
 	before := digest(t, p.server.Store)
 	if got := digest(t, p.caller.Store); !slices.Equal(got, before) {
@@ -415,7 +413,7 @@ func TestMergeWithFutureStampFails(t *testing.T) {
 	if !errors.Is(err, hlc.ErrFuture) {
 		t.Fatalf("MergeWith = %v, want an error wrapping hlc.ErrFuture", err)
 	}
-	if !strings.Contains(err.Error(), `"skewed-write"`) {
+	if !strings.Contains(err.Error(), "setting/skewed-write") {
 		t.Errorf("error %q does not name the record", err)
 	}
 	if got := all(t, p.caller.Store); !reflect.DeepEqual(got, before) {
@@ -436,7 +434,7 @@ func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 	before := all(t, p.server.Store)
 
 	err := p.mergeWith(t)
-	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", `"skewed-write"`)
+	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "setting/skewed-write")
 	if got := all(t, p.server.Store); !reflect.DeepEqual(got, before) {
 		t.Errorf("the server's store changed: %+v, want %+v", got, before)
 	}
@@ -457,7 +455,7 @@ func TestPushRecordsFutureStampRejectsBatch(t *testing.T) {
 	before := all(t, p.server.Store)
 
 	err := p.push(t, first, future, last)
-	wantCode(t, err, connect.CodeFailedPrecondition, `"skewed-write"`, p.caller.ID.String())
+	wantCode(t, err, connect.CodeFailedPrecondition, "setting/skewed-write", p.caller.ID.String())
 	if got := all(t, p.server.Store); !reflect.DeepEqual(got, before) {
 		t.Errorf("the server's store changed: %+v, want %+v", got, before)
 	}
@@ -503,7 +501,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 		t.Run("MergeWith refuses "+name, func(t *testing.T) {
 			p := newPair(t)
 			putSetting(t, p.server, "valid", "v")
-			if _, err := p.server.Store.Apply(p.server.Clock, stamped(p, r)); err != nil {
+			if err := p.server.Store.ApplyBatch(p.server.Clock, []store.Record{stamped(p, r)}); err != nil {
 				t.Fatal(err)
 			}
 			before := all(t, p.caller.Store)
@@ -517,7 +515,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 		})
 		t.Run("Follow refuses "+name, func(t *testing.T) {
 			p := newPair(t)
-			if _, err := p.server.Store.Apply(p.server.Clock, stamped(p, r)); err != nil {
+			if err := p.server.Store.ApplyBatch(p.server.Clock, []store.Record{stamped(p, r)}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -558,7 +556,7 @@ func TestFollowFutureStampFails(t *testing.T) {
 		putSetting(t, p.server, "skewed-write", "f")
 
 		err := p.follow(t).wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), `"skewed-write"`) {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		if got := all(t, p.caller.Store); len(got) != 0 {
@@ -576,7 +574,7 @@ func TestFollowFutureStampFails(t *testing.T) {
 		future := putSetting(t, p.server, "skewed-write", "f")
 
 		err := f.wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), `"skewed-write"`) {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		if !holds(t, p.caller.Store, first) || holds(t, p.caller.Store, future) {

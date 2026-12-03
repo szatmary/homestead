@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"connectrpc.com/connect/v2"
 
@@ -47,7 +46,7 @@ func MergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer pbconnect
 	if err != nil {
 		return fmt.Errorf("replication: merge: the peer's digest: %w", err)
 	}
-	if err := applyBatch(s, c, theirs); err != nil {
+	if err := s.ApplyBatch(c, theirs); err != nil {
 		return fmt.Errorf("replication: merge: the peer's records: %w", err)
 	}
 
@@ -101,7 +100,7 @@ func (sv *Server) PushRecords(ctx context.Context, req *pb.PushRecordsRequest) (
 	if err != nil {
 		return nil, connectError(connect.CodeInvalidArgument, fmt.Errorf("replication: push records: %w", err))
 	}
-	if err := applyBatch(sv.store, sv.clock, recs); err != nil {
+	if err := sv.store.ApplyBatch(sv.clock, recs); err != nil {
 		err = fmt.Errorf("replication: push records from node %s: %w", caller, err)
 		if errors.Is(err, hlc.ErrFuture) {
 			sv.markSkewed(caller)
@@ -110,26 +109,4 @@ func (sv *Server) PushRecords(ctx context.Context, req *pb.PushRecordsRequest) (
 		return nil, connectError(connect.CodeInternal, err)
 	}
 	return &pb.PushRecordsResponse{}, nil
-}
-
-// applyBatch applies recs to s by the merge rule, all or none: if any is
-// stamped more than hlc.MaxDrift ahead of c, it applies none, leaves c as it
-// was, and returns an error naming that record that satisfies
-// errors.Is(err, hlc.ErrFuture). It observes the latest stamp first: that
-// stamp is the furthest ahead, so if c accepts it, c accepts every stamp of
-// the batch.
-func applyBatch(s *store.Store, c *hlc.Clock, recs []store.Record) error {
-	if len(recs) == 0 {
-		return nil
-	}
-	latest := slices.MaxFunc(recs, func(a, b store.Record) int { return a.Stamp.Compare(b.Stamp) })
-	if err := c.Observe(latest.Stamp); err != nil {
-		return fmt.Errorf("%s: %w", describe(latest.Key), err)
-	}
-	for _, r := range recs {
-		if _, err := s.Apply(c, r); err != nil {
-			return err
-		}
-	}
-	return nil
 }

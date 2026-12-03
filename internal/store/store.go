@@ -150,11 +150,11 @@ func (s *Store) Delete(c *hlc.Clock, k Key) (Record, error) {
 }
 
 func (s *Store) writeLocal(r Record) (Record, error) {
-	applied, err := s.write(r)
+	stored, err := s.write([]Record{r})
 	if err != nil {
 		return Record{}, err
 	}
-	if !applied {
+	if len(stored) == 0 {
 		return Record{}, fmt.Errorf("%w: %s/%s", ErrSuperseded, r.Key.Kind, r.Key.ID)
 	}
 	return r, nil

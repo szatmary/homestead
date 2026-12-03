@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 
 	"go.etcd.io/bbolt"
 
@@ -17,46 +18,79 @@ func Wins(a, b Record) bool {
 	return a.Stamp.Compare(b.Stamp) > 0
 }
 
-// Apply merges a record received from another node: it observes the stamp on c
-// (returning hlc.ErrFuture, storing nothing, if it is too far ahead) and
-// stores r if it wins against the current record. It reports whether r was
-// stored. A record of unknown kind is an error before its stamp is observed,
-// so it never advances c.
-func (s *Store) Apply(c *hlc.Clock, r Record) (bool, error) {
-	if err := CheckKind(r.Key.Kind); err != nil {
-		return false, fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+// ApplyBatch merges a batch of records received from another node, whole or
+// not at all:
+//  1. It checks each record's kind, and observes the batch's latest stamp on
+//     c. A record of unknown kind, or a latest stamp more than hlc.MaxDrift
+//     ahead of c (hlc.ErrFuture), refuses the whole batch before anything is
+//     written, and leaves c as it was. The latest stamp is the furthest
+//     ahead, so if c accepts it, c accepts every stamp of the batch.
+//  2. It stores, in one transaction, each record that wins against the
+//     record it would replace, which may be an earlier record of the batch.
+//  3. Once that transaction commits, it announces the stored records to
+//     subscribers, in batch order.
+func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
+	if len(recs) == 0 {
+		return nil
 	}
-	if err := c.Observe(r.Stamp); err != nil {
-		return false, fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	for _, r := range recs {
+		if err := CheckKind(r.Key.Kind); err != nil {
+			return fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+		}
 	}
-	return s.write(r)
+	latest := slices.MaxFunc(recs, func(a, b Record) int { return a.Stamp.Compare(b.Stamp) })
+	if err := c.Observe(latest.Stamp); err != nil {
+		return fmt.Errorf("apply %s/%s: %w", latest.Key.Kind, latest.Key.ID, err)
+	}
+	_, err := s.write(recs)
+	return err
 }
 
-// write stores r if it wins against the current record and, once committed,
-// announces it to subscribers.
-func (s *Store) write(r Record) (bool, error) {
-	var applied bool
+// write stores, in one transaction, each of recs that wins against the record
+// it would replace, and once that commits announces the stored records to
+// subscribers in order. It returns the records it stored.
+func (s *Store) write(recs []Record) ([]Record, error) {
+	var stored []Record
 	err := s.db.Update(func(tx *bbolt.Tx) error {
-		b, err := bucket(tx, r.Key.Kind)
-		if err != nil {
-			return err
-		}
-		if raw := b.Get([]byte(r.Key.ID)); raw != nil {
-			current, err := decode(r.Key, raw)
+		for _, r := range recs {
+			won, err := putIfWins(tx, r)
 			if err != nil {
 				return err
 			}
-			if !Wins(r, current) {
-				return nil
+			if won {
+				stored = append(stored, r)
 			}
 		}
-		applied = true
-		return b.Put([]byte(r.Key.ID), encode(r))
+		return nil
 	})
-	if err != nil || !applied {
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range stored {
+		s.subs.publish(r)
+	}
+	return stored, nil
+}
+
+// putIfWins puts r in tx if it wins against the record at its key, and
+// reports whether it did.
+func putIfWins(tx *bbolt.Tx, r Record) (bool, error) {
+	b, err := bucket(tx, r.Key.Kind)
+	if err != nil {
 		return false, err
 	}
-	s.subs.publish(r)
+	if raw := b.Get([]byte(r.Key.ID)); raw != nil {
+		current, err := decode(r.Key, raw)
+		if err != nil {
+			return false, err
+		}
+		if !Wins(r, current) {
+			return false, nil
+		}
+	}
+	if err := b.Put([]byte(r.Key.ID), encode(r)); err != nil {
+		return false, fmt.Errorf("store %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	}
 	return true, nil
 }
 

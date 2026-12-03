@@ -59,7 +59,7 @@ func applyStream(s *store.Store, c *hlc.Clock, stream pbconnect.PeerServiceRepli
 		if err != nil {
 			return fmt.Errorf("the leader's records: %w", err)
 		}
-		if err := applyBatch(s, c, recs); err != nil {
+		if err := s.ApplyBatch(c, recs); err != nil {
 			return fmt.Errorf("the leader's records: %w", err)
 		}
 	}

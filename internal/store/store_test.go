@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -108,36 +109,125 @@ func TestPutAgainstStickyRecordIsSuperseded(t *testing.T) {
 	}
 }
 
-func TestApplyRefusesFutureStamp(t *testing.T) {
-	s := newStore(t)
-	fake := clock.NewFake(epoch)
-	c := newClock(fake)
-	k := Key{KindSetting, "x"}
-	future := Record{Key: k, Value: []byte("v"), Stamp: hlc.Stamp{Wall: epoch.Add(11 * time.Minute).UnixMilli(), Node: testNode}}
-	applied, err := s.Apply(c, future)
-	if !errors.Is(err, hlc.ErrFuture) || applied {
-		t.Fatalf("Apply = %v, %v; want ErrFuture", applied, err)
-	}
-	digest, err := s.Digest()
-	if err != nil || len(digest) != 0 {
-		t.Fatalf("Digest = %+v, %v; want empty", digest, err)
+// stampAt returns testNode's stamp at offset from epoch.
+func stampAt(offset time.Duration) hlc.Stamp {
+	return hlc.Stamp{Wall: epoch.Add(offset).UnixMilli(), Node: testNode}
+}
+
+// setting returns a setting record with id and value, stamped at offset.
+func setting(id, value string, offset time.Duration) Record {
+	return Record{Key: Key{KindSetting, id}, Value: []byte(value), Stamp: stampAt(offset)}
+}
+
+func mustApplyBatch(t *testing.T, s *Store, c *hlc.Clock, recs ...Record) {
+	t.Helper()
+	if err := s.ApplyBatch(c, recs); err != nil {
+		t.Fatalf("ApplyBatch: %v", err)
 	}
 }
 
-func TestApplyReportsWhetherApplied(t *testing.T) {
+// receive returns the next record ch delivers.
+func receive(t *testing.T, ch <-chan Record) Record {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("gave up waiting for a record from the subscription")
+		panic("unreachable")
+	}
+}
+
+func TestApplyBatchRefusesFutureStamp(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))
-	k := Key{KindSetting, "x"}
-	newer := Record{Key: k, Value: []byte("new"), Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 1000, Node: testNode}}
-	older := Record{Key: k, Value: []byte("old"), Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 2000, Node: testNode}}
-	if ok, err := s.Apply(c, newer); !ok || err != nil {
-		t.Fatalf("Apply newer = %v, %v", ok, err)
+	before := c.Latest()
+
+	err := s.ApplyBatch(c, []Record{setting("valid", "v", -time.Second), setting("future", "f", 11*time.Minute)})
+	if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/future") {
+		t.Fatalf("ApplyBatch = %v; want an error wrapping hlc.ErrFuture naming setting/future", err)
 	}
-	if ok, err := s.Apply(c, older); ok || err != nil {
-		t.Fatalf("Apply older = %v, %v", ok, err)
+	if digest, err := s.Digest(); err != nil || len(digest) != 0 {
+		t.Fatalf("Digest = %+v, %v; want empty: a refused batch writes nothing", digest, err)
 	}
-	if ok, err := s.Apply(c, newer); ok || err != nil {
-		t.Fatalf("Apply same stamp again = %v, %v", ok, err)
+	if got := c.Latest(); got != before {
+		t.Fatalf("Latest = %+v, want %+v: a refused batch leaves the clock alone", got, before)
+	}
+}
+
+func TestApplyBatchStoresAndAnnouncesOnlyWinners(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	held := setting("x", "held", -3*time.Second)
+	mustApplyBatch(t, s, c, held)
+	ch, cancel := s.Subscribe()
+	defer cancel()
+
+	older := setting("x", "older", -4*time.Second)
+	fresh := setting("fresh", "fresh", -2*time.Second)
+	newer := setting("x", "newer", -time.Second)
+	// older loses to held, and held does not replace itself; newer wins, and
+	// then older loses again, to newer, within the same batch.
+	mustApplyBatch(t, s, c, older, held, fresh, newer, older)
+
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{fresh, newer}) {
+		t.Fatalf("state = %+v, want only the winners %+v", got, []Record{fresh, newer})
+	}
+	sentinel := mustPut(t, s, c, Key{KindSetting, "sentinel"}, "s", false)
+	for i, want := range []Record{fresh, newer, sentinel} {
+		if got := receive(t, ch); !reflect.DeepEqual(got, want) {
+			t.Fatalf("announcement %d = %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+func TestApplyBatchIsOneTransaction(t *testing.T) {
+	s := newStore(t)
+	before := committedWrites(t, s)
+
+	mustApplyBatch(t, s, newClock(clock.NewFake(epoch)),
+		setting("a", "1", -3*time.Second),
+		Record{Key: Key{KindToken, "t"}, Value: []byte("2"), Stamp: stampAt(-2 * time.Second)},
+		Record{Key: Key{KindSecret, "s"}, Deleted: true, Stamp: stampAt(-time.Second)},
+	)
+
+	if got := committedWrites(t, s) - before; got != 1 {
+		t.Fatalf("ApplyBatch committed %d write transactions, want 1", got)
+	}
+}
+
+func TestApplyBatchAnnouncesOnlyAfterCommit(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	ch, cancel := s.Subscribe()
+	defer cancel()
+
+	// bbolt refuses the second record's empty id after the first record is
+	// put in the same transaction, so the transaction fails: nothing is
+	// stored, and nothing may be announced.
+	first := setting("first", "1", -2*time.Second)
+	if err := s.ApplyBatch(c, []Record{first, setting("", "2", -time.Second)}); err == nil {
+		t.Fatal("ApplyBatch of a record with an empty id succeeded")
+	}
+	if got := state(t, s); len(got) != 0 {
+		t.Fatalf("state = %+v after a failed transaction, want empty", got)
+	}
+	sentinel := mustPut(t, s, c, Key{KindSetting, "sentinel"}, "s", false)
+	if got := receive(t, ch); !reflect.DeepEqual(got, sentinel) {
+		t.Fatalf("first announcement = %+v, want the sentinel %+v: a record of a failed transaction was announced", got, sentinel)
+	}
+
+	// When the transaction commits, a subscriber that hears of the batch's
+	// first record already finds every record of it stored.
+	batch := []Record{setting("a", "1", -3*time.Second), setting("b", "2", -2*time.Second), setting("c", "3", -time.Second)}
+	mustApplyBatch(t, s, c, batch...)
+	if got := receive(t, ch); !reflect.DeepEqual(got, batch[0]) {
+		t.Fatalf("announcement = %+v, want %+v", got, batch[0])
+	}
+	for _, r := range batch {
+		if got, ok, err := s.Get(r.Key); err != nil || !ok || !reflect.DeepEqual(got, r) {
+			t.Fatalf("Get(%v) = %+v, %v, %v when the batch's first record was announced", r.Key, got, ok, err)
+		}
 	}
 }
 
@@ -149,9 +239,7 @@ func TestNewerThan(t *testing.T) {
 	}
 	apply := func(k Key, offset int64, sticky bool) {
 		t.Helper()
-		if _, err := local.Apply(c, Record{Key: k, Value: []byte("v"), Stamp: at(offset), Sticky: sticky}); err != nil {
-			t.Fatal(err)
-		}
+		mustApplyBatch(t, local, c, Record{Key: k, Value: []byte("v"), Stamp: at(offset), Sticky: sticky})
 	}
 	same := Key{KindSetting, "same"}
 	ours := Key{KindSetting, "ours-newer"}
@@ -190,7 +278,7 @@ func TestNewerThan(t *testing.T) {
 	}
 }
 
-func TestSubscribeSeesPutAndApply(t *testing.T) {
+func TestSubscribeSeesPutApplyBatchAndDelete(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))
 	ch, cancel := s.Subscribe()
@@ -198,13 +286,9 @@ func TestSubscribeSeesPutAndApply(t *testing.T) {
 
 	put := mustPut(t, s, c, Key{KindSetting, "p"}, "put", false)
 	applied := Record{Key: Key{KindSetting, "a"}, Value: []byte("applied"), Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 1000, Node: testNode}}
-	if ok, err := s.Apply(c, applied); !ok || err != nil {
-		t.Fatalf("Apply = %v, %v", ok, err)
-	}
-	// An Apply that loses must not be announced.
-	if ok, _ := s.Apply(c, Record{Key: applied.Key, Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 2000, Node: testNode}}); ok {
-		t.Fatal("older record applied")
-	}
+	mustApplyBatch(t, s, c, applied)
+	// A record that loses must not be announced.
+	mustApplyBatch(t, s, c, Record{Key: applied.Key, Stamp: hlc.Stamp{Wall: epoch.UnixMilli() - 2000, Node: testNode}})
 	del, err := s.Delete(c, put.Key)
 	if err != nil {
 		t.Fatal(err)
@@ -320,17 +404,20 @@ func TestWipeIsOneTransaction(t *testing.T) {
 	}
 }
 
-func TestApplyUnknownKindLeavesClockAlone(t *testing.T) {
+func TestApplyBatchUnknownKindLeavesClockAndStoreAlone(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))
 	before := c.Latest()
 	bogus := Record{Key: Key{Kind("bogus"), "x"}, Value: []byte("v"), Stamp: hlc.Stamp{Wall: epoch.Add(time.Minute).UnixMilli(), Node: testNode}}
 
-	if _, err := s.Apply(c, bogus); err == nil || !strings.Contains(err.Error(), "bogus") {
-		t.Fatalf("Apply with unknown kind: %v; want an error naming the kind", err)
+	if err := s.ApplyBatch(c, []Record{setting("valid", "v", -time.Second), bogus}); err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Fatalf("ApplyBatch with unknown kind: %v; want an error naming the kind", err)
 	}
 	if got := c.Latest(); got != before {
-		t.Fatalf("clock advanced to %+v by a record of unknown kind", got)
+		t.Fatalf("clock advanced to %+v by a batch with a record of unknown kind", got)
+	}
+	if got := state(t, s); len(got) != 0 {
+		t.Fatalf("state = %+v, want empty: the batch is refused whole", got)
 	}
 }
 

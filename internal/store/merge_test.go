@@ -45,12 +45,11 @@ func genRecords(rng *rand.Rand, n int) []Record {
 	return records
 }
 
+// applyAll applies records to s as one batch, in order.
 func applyAll(t *testing.T, s *Store, c *hlc.Clock, records []Record) {
 	t.Helper()
-	for _, r := range records {
-		if _, err := s.Apply(c, r); err != nil {
-			t.Fatalf("Apply %+v: %v", r, err)
-		}
+	if err := s.ApplyBatch(c, records); err != nil {
+		t.Fatalf("ApplyBatch %+v: %v", records, err)
 	}
 }
 
