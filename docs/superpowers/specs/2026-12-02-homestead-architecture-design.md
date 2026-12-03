@@ -295,7 +295,15 @@ volume available at the right path before the workload starts.
   chosen node. Non-container workloads use the same file shape with a command
   in place of an image.
 - **Backends:**
-  - *Linux containers:* the quadlet is handed to systemd and Podman.
+  - *Linux containers:* the quadlet is handed to systemd and Podman. The
+    daemon does not link Podman's Go packages (owner, 2026-12-03). The
+    designer's recommendation for the Workloads design:
+    - write the quadlet into the system quadlet directory, then reload and
+      start the unit through systemd's D-Bus interface;
+    - read container state and health from Podman's REST API on its local
+      socket;
+    - read logs from the journal;
+    - run the `podman` command only where no interface exists.
   - *macOS containers:* the daemon translates the quadlet's container
     settings into a call to Apple's container runtime, which runs each Linux
     container in its own lightweight virtual machine, and supervises it
@@ -650,6 +658,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 ### Decided by the project owner
 
 - Go daemon; Podman quadlets; plain processes as a second way to run things.
+- Podman is driven through systemd and its own interfaces; its Go packages
+  are not pulled in (2026-12-03). cgo is allowed.
 - Targets: Raspberry Pi, Linux, macOS. Windows is low priority.
 - A leader and a single source of truth are required, so the cluster can
   place workloads independently of any one computer, fail them over, and

@@ -80,10 +80,13 @@ Designer's calls:
 | Web UI | Svelte 5, TypeScript, Vite, `@connectrpc/connect-web`, embedded with `go:embed` | Light, and uses the generated client. |
 | mDNS | A pure-Go library chosen by the builder (candidates: `libp2p/zeroconf`, `brutella/dnssd`) | See risk 1 in section 17. |
 
-No cgo anywhere in the core. The binary cross-compiles for linux/arm64,
-linux/amd64, and darwin/arm64. (Designer's call, confirmed by the owner on
-2026-12-03 for the core. Later projects decide it again when a feature needs
-a C library.)
+cgo is allowed (owner, 2026-12-03). The designer's first draft forbade it;
+the owner never made that call and lifted it. The core as designed needs no
+C library, so the binary still cross-compiles from one machine for
+linux/arm64, linux/amd64, and darwin/arm64 with `CGO_ENABLED=0`. A
+dependency that needs cgo is welcome when it is the better choice, but it
+changes how the binary is cross-built and tested on the Linux boards, so
+adding one is a visible decision, never a silent one.
 
 ## 5. The binary and its commands
 

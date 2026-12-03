@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Module path: `github.com/szatmary/homestead`.
-- No cgo anywhere. `CGO_ENABLED=0 go build ./...` must pass for `linux/arm64`, `linux/amd64`, `darwin/arm64`.
+- cgo is allowed (owner, 2026-12-03). The core needs none, so `CGO_ENABLED=0 go build ./...` still passes for `linux/arm64`, `linux/amd64`, `darwin/arm64`. Adding a dependency that needs cgo changes how the binary is cross-built and tested on the Pi boards: raise it as a concern in your report, never add one silently.
 - One binary, `homestead`. The daemon is `homestead daemon`.
 - One listening TCP port, default `7443`. Node connections use TLS server name `node.homestead.internal`.
 - Data directory: `/var/lib/homestead` (Linux), `/Library/Application Support/Homestead` (macOS), `--data-dir` overrides. Mode `0700`, key files `0600`, owner root. The daemon refuses to start if a key file is readable by anyone else, naming the file.
