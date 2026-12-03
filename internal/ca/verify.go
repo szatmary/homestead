@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,17 +18,34 @@ type MemberLookup func(id uuid.UUID) (certPublicKey []byte, approved bool)
 // ErrRemoved means the certificate names a node that is not an approved member.
 var ErrRemoved = errors.New("ca: node is not an approved member")
 
-// VerifyPeer returns a tls.Config.VerifyPeerCertificate function that applies
-// the four peer checks: the certificate chains to the cluster CA, is within
-// its validity period, names an approved member, and carries that member's
-// recorded public key. Hostnames are not checked. When allowExpired is true an
-// expired certificate passes the validity check; a not-yet-valid one never does.
-func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, allowExpired bool) func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-	caCert, caErr := parseCertPEM(caCertPEM)
+// VerifyPeer returns a function that applies the peer checks to the
+// certificates a peer presents: the leaf chains to the cluster CA, is within
+// its validity period, allows both server and client authentication, names an
+// approved member, and carries that member's recorded public key. Hostnames
+// are not checked.
+//
+// When allowExpired is true, the one thing excused is that the leaf's NotAfter
+// has passed: the leaf is then judged as of its NotAfter, so its signature,
+// chain, NotBefore, and key usages are still checked, and a cluster CA whose
+// own NotAfter has passed is still rejected. A not-yet-valid leaf is never
+// accepted.
+//
+// A CA certificate that does not parse, or is followed by anything but
+// whitespace, is an error here rather than at each handshake.
+//
+// The function has the shape of tls.Config.VerifyPeerCertificate, but that
+// hook is not called on resumed TLS sessions, so a resumed session would skip
+// every check. Callers must instead call it from tls.Config.VerifyConnection,
+// passing the raw bytes of ConnectionState.PeerCertificates, and must disable
+// session tickets.
+func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, allowExpired bool) (func(rawCerts [][]byte, _ [][]*x509.Certificate) error, error) {
+	caCert, err := parseCertPEM(caCertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(caCert)
 	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-		if caErr != nil {
-			return caErr
-		}
 		if len(rawCerts) == 0 {
 			return errors.New("ca: peer presented no certificate")
 		}
@@ -40,21 +58,23 @@ func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, all
 			return err
 		}
 
-		roots := x509.NewCertPool()
-		roots.AddCert(caCert)
 		at := now()
 		if allowExpired && at.After(leaf.NotAfter) {
-			// Judge the certificate as of its last valid moment so that only
-			// expiry is excused; the signature and chain are still verified.
+			if at.After(caCert.NotAfter) {
+				return fmt.Errorf("ca: certificate for node %s rejected: the cluster CA certificate expired at %v", id, caCert.NotAfter)
+			}
 			at = leaf.NotAfter
 		}
 		_, err = leaf.Verify(x509.VerifyOptions{
 			Roots:       roots,
-			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, // checked exactly below
 			CurrentTime: at,
 		})
 		if err != nil {
 			return fmt.Errorf("ca: certificate for node %s rejected: %w", id, err)
+		}
+		if !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
+			return fmt.Errorf("ca: certificate for node %s rejected: its extended key usage must include both server and client authentication", id)
 		}
 
 		recordedKey, approved := lookup(id)
@@ -65,5 +85,5 @@ func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, all
 			return fmt.Errorf("ca: node %s certificate public key does not match the key recorded for that node", id)
 		}
 		return nil
-	}
+	}, nil
 }

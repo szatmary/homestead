@@ -3,6 +3,7 @@
 package ca
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,8 +12,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,19 +62,27 @@ func Create(now time.Time) (certPEM []byte, key *ecdsa.PrivateKey, err error) {
 func Fingerprint(certPEM []byte) (string, error) {
 	cert, err := parseCertPEM(certPEM)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("ca: fingerprint: %w", err)
 	}
 	sum := sha256.Sum256(cert.Raw)
 	return hex.EncodeToString(sum[:]), nil
 }
 
 // SignNode issues a server-and-client certificate for a node, with the node
-// UUID as the subject common name.
+// UUID as the subject common name. Its DNS names are the hostname, the
+// hostname under .local, and homestead.local. One trailing ".local" (in any
+// case) and a trailing dot are removed from hostname first, so "kitchen.local"
+// and "kitchen" give the same names. A hostname that is empty once they are
+// removed is an error.
 func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 	id uuid.UUID, hostname string, now time.Time) ([]byte, error) {
+	name := bareHostname(hostname)
+	if name == "" {
+		return nil, fmt.Errorf("ca: certificate for node %s: hostname %q is empty", id, hostname)
+	}
 	caCert, err := parseCertPEM(caCertPEM)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ca: cluster CA certificate: %w", err)
 	}
 	serial, err := newSerial()
 	if err != nil {
@@ -84,7 +95,7 @@ func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 		NotAfter:     now.Add(NodeCertLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		DNSNames:     []string{hostname, hostname + ".local", "homestead.local"},
+		DNSNames:     []string{name, name + mdnsSuffix, "homestead" + mdnsSuffix},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, caCert, pub, caKey)
 	if err != nil {
@@ -93,12 +104,24 @@ func SignNode(caCertPEM []byte, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey,
 	return encodePEM(der), nil
 }
 
+// mdnsSuffix is the multicast DNS domain.
+const mdnsSuffix = ".local"
+
+// bareHostname removes a trailing dot, then one trailing ".local" in any case.
+func bareHostname(hostname string) string {
+	name := strings.TrimSuffix(hostname, ".")
+	if len(name) >= len(mdnsSuffix) && strings.EqualFold(name[len(name)-len(mdnsSuffix):], mdnsSuffix) {
+		name = name[:len(name)-len(mdnsSuffix)]
+	}
+	return name
+}
+
 // NeedsRenewal reports whether two thirds of the certificate's lifetime has
 // passed.
 func NeedsRenewal(certPEM []byte, now time.Time) (bool, error) {
 	cert, err := parseCertPEM(certPEM)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("ca: node certificate: %w", err)
 	}
 	renewAt := cert.NotBefore.Add(cert.NotAfter.Sub(cert.NotBefore) * 2 / 3)
 	return !now.Before(renewAt), nil
@@ -125,14 +148,20 @@ func encodePEM(der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
+// parseCertPEM parses input holding exactly one PEM certificate; anything but
+// whitespace after it is an error. Callers prefix errors with which
+// certificate it is.
 func parseCertPEM(certPEM []byte) (*x509.Certificate, error) {
-	block, _ := pem.Decode(certPEM)
+	block, rest := pem.Decode(certPEM)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, fmt.Errorf("ca: input is not a PEM certificate")
+		return nil, errors.New("input is not a PEM certificate")
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("unexpected data after the PEM certificate")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("ca: parse certificate: %w", err)
+		return nil, fmt.Errorf("parse certificate: %w", err)
 	}
 	return cert, nil
 }
