@@ -40,7 +40,7 @@ type cluster struct {
 	checkedAt atomic.Pointer[time.Time]
 
 	mu      sync.Mutex
-	members map[uuid.UUID][]byte // approved node → its recorded PKIX DER public key
+	members map[uuid.UUID]ca.Membership // a node with no entry has no record
 }
 
 func newCluster(t *testing.T) *cluster {
@@ -51,7 +51,7 @@ func newCluster(t *testing.T) *cluster {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{caPEM: caPEM, caKey: caKey, now: now, members: map[uuid.UUID][]byte{}}
+	c := &cluster{caPEM: caPEM, caKey: caKey, now: now, members: map[uuid.UUID]ca.Membership{}}
 	c.setClock(now)
 	return c
 }
@@ -62,17 +62,17 @@ func (c *cluster) clock() time.Time { return *c.checkedAt.Load() }
 func (c *cluster) setClock(at time.Time) { c.checkedAt.Store(&at) }
 
 // lookup is the cluster's ca.MemberLookup.
-func (c *cluster) lookup(id uuid.UUID) ([]byte, bool) {
+func (c *cluster) lookup(id uuid.UUID) ca.Membership {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key, approved := c.members[id]
-	return key, approved
+	return c.members[id] // the zero Membership, ca.NotMember, for no record
 }
 
+// remove records id as removed. As in the store, the record stays.
 func (c *cluster) remove(id uuid.UUID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.members, id)
+	c.members[id] = ca.Removed()
 }
 
 // chain is the handshake check, built once as the daemon does at startup.
@@ -135,7 +135,7 @@ func (c *cluster) join(t *testing.T, issued time.Time) *node {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.members[n.id] = publicKey
+	c.members[n.id] = ca.Approved(publicKey)
 	return n
 }
 
@@ -323,9 +323,12 @@ func get(t *testing.T, client *http.Client, url string) (*http.Response, string)
 	return resp, body
 }
 
+// refusalErrors are the errors that name a refusal's reason.
+var refusalErrors = []error{ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired}
+
 // wantRefusal checks that resp is RequireNode's refusal for reason, and that
-// Refusal reports want for it; a nil want means an error that is none of the
-// errors a node can act on.
+// Refusal reports want for it; a nil want means an error that is none of
+// refusalErrors.
 func wantRefusal(t *testing.T, resp *http.Response, body, reason string, want error) {
 	t.Helper()
 	if got := resp.Header.Get(RefusalHeader); resp.StatusCode != http.StatusForbidden || got != reason {
@@ -335,9 +338,9 @@ func wantRefusal(t *testing.T, resp *http.Response, body, reason string, want er
 	if err == nil {
 		t.Fatalf("Refusal = nil, want an error for reason %q", reason)
 	}
-	for _, actionable := range []error{ErrRemoved, ErrKeyMismatch, ErrExpired} {
-		if errors.Is(err, actionable) != (actionable == want) {
-			t.Errorf("Refusal = %v, want %v", err, want)
+	for _, sentinel := range refusalErrors {
+		if errors.Is(err, sentinel) != (sentinel == want) {
+			t.Fatalf("Refusal = %v, want %v", err, want)
 		}
 	}
 }

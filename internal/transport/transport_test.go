@@ -226,6 +226,17 @@ func TestWrongKeyRefusedWithKeyMismatch(t *testing.T) {
 	wantRefusal(t, resp, body, "key-mismatch", ErrKeyMismatch)
 }
 
+func TestCallerUnknownToServerRefusedAsNotMember(t *testing.T) {
+	c := newCluster(t)
+	srv := c.daemon(t, c.join(t, c.now))
+	// A node the server has no record of, as when the server's member list
+	// is behind. Only a removed record may make the caller wipe itself.
+	stranger := newNode(t, uuid.New())
+	c.issue(t, stranger, c.now)
+	resp, body := get(t, nodeNameClient(stranger.source), srv.url+"/node")
+	wantRefusal(t, resp, body, "not-member", ErrNotMember)
+}
+
 func TestCertificateFailingCAChecksRefusedOnOpenConnection(t *testing.T) {
 	c := newCluster(t)
 	srv := c.daemon(t, c.join(t, c.now))
@@ -255,9 +266,9 @@ func TestRefusalOfUnknownReason(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "something-new") {
 		t.Fatalf("Refusal = %v, want an error naming the reason", err)
 	}
-	for _, actionable := range []error{ErrRemoved, ErrKeyMismatch, ErrExpired} {
-		if errors.Is(err, actionable) {
-			t.Errorf("Refusal of an unknown reason = %v, which is %v", err, actionable)
+	for _, sentinel := range refusalErrors {
+		if errors.Is(err, sentinel) {
+			t.Errorf("Refusal of an unknown reason = %v, which is %v", err, sentinel)
 		}
 	}
 }
@@ -268,7 +279,7 @@ func TestNodeClientChecksServer(t *testing.T) {
 		removed bool
 		want    error
 	}{
-		"server not a member":        {removed: true, want: ca.ErrRemoved},
+		"server removed":             {removed: true, want: ca.ErrRemoved},
 		"server certificate expired": {issued: 40 * day, want: ca.ErrExpired},
 	} {
 		t.Run(name, func(t *testing.T) {

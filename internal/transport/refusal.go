@@ -13,11 +13,18 @@ import (
 // the message in the body.
 const RefusalHeader = "Homestead-Refusal"
 
-// The errors Refusal reports for the refusals a node acts on.
+// The errors Refusal reports for the reasons RequireNode gives.
 var (
-	// ErrRemoved means a peer refused this node because it is not an
-	// approved member: it has been removed from the cluster.
-	ErrRemoved = errors.New("transport: a peer refused this node: it is not an approved member")
+	// ErrRemoved means a peer refused this node because the peer's member
+	// list records it as removed: it has been removed from the cluster.
+	ErrRemoved = errors.New("transport: a peer refused this node: the peer's member list records it as removed")
+	// ErrNotMember means a peer refused this node because the peer's member
+	// list has no approved or removed record of it. A node takes no action
+	// on it: the refusing peer may simply be behind, such as a worker whose
+	// copy of the list predates this node's approval, or a node that has
+	// wiped its store. Removed records are never deleted, so a peer that
+	// knows of a removal refuses with ErrRemoved.
+	ErrNotMember = errors.New("transport: a peer refused this node: the peer's member list has no approved or removed record of it")
 	// ErrKeyMismatch means a peer refused this node because its
 	// certificate's public key is not the one recorded for it.
 	ErrKeyMismatch = errors.New("transport: a peer refused this node: its certificate key is not the one recorded for it")
@@ -36,11 +43,13 @@ type refusal struct {
 
 var refusals = []refusal{
 	{"removed", ca.ErrRemoved, ErrRemoved},
+	{"not-member", ca.ErrNotMember, ErrNotMember},
 	{"key-mismatch", ca.ErrKeyMismatch, ErrKeyMismatch},
 	{"expired", ca.ErrExpired, ErrExpired},
 }
 
-// The reasons RequireNode gives for refusals a node cannot act on.
+// The reasons RequireNode gives that have no error of their own: Refusal
+// reports them as an error that names the reason.
 const (
 	// reasonNotNodeConnection means the call did not arrive on a node
 	// connection.

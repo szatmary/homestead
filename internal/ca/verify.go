@@ -11,12 +11,49 @@ import (
 	"github.com/google/uuid"
 )
 
-// MemberLookup returns the PKIX DER public key recorded for a node and
-// whether that node is an approved member. An unknown node is not approved.
-type MemberLookup func(id uuid.UUID) (certPublicKey []byte, approved bool)
+// Membership is what a member list says about a node: Approved, with the
+// public key recorded for it; Removed; or NotMember. The zero Membership is
+// NotMember.
+type Membership struct {
+	state         membershipState
+	certPublicKey []byte // PKIX DER; only an approved member has one
+}
 
-// ErrRemoved means the certificate names a node that is not an approved member.
-var ErrRemoved = errors.New("ca: node is not an approved member")
+type membershipState int
+
+const (
+	notMember membershipState = iota
+	approved
+	removed
+)
+
+// Approved is the membership of an approved member whose certificates must
+// carry certPublicKey, the PKIX DER public key recorded for it.
+func Approved(certPublicKey []byte) Membership {
+	return Membership{state: approved, certPublicKey: certPublicKey}
+}
+
+// Removed is the membership of a node whose record says it was removed.
+// Removed records are never deleted, so a member list that knows of a removal
+// always says so.
+func Removed() Membership { return Membership{state: removed} }
+
+// NotMember is the membership of a node with no record, or with a record that
+// is neither approved nor removed, such as a pending one.
+func NotMember() Membership { return Membership{} }
+
+// MemberLookup returns what the member list says about a node.
+type MemberLookup func(id uuid.UUID) Membership
+
+// ErrRemoved means the member list records the node as removed. It is the
+// only proof of removal: see ErrNotMember.
+var ErrRemoved = errors.New("ca: the member list records the node as removed")
+
+// ErrNotMember means the member list has no approved or removed record of
+// the node. The node may be pending approval, or the list may be behind: one
+// copied before the node was approved, or a store that was wiped. It is not
+// proof that the node was removed.
+var ErrNotMember = errors.New("ca: the member list has no approved or removed record of the node")
 
 // ErrKeyMismatch means the certificate carries a public key other than the
 // one recorded for its node.
@@ -83,11 +120,12 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 
 // VerifyPeer returns a function that applies every peer check to the
 // certificates a peer presents: those of VerifyChain, then that the leaf names
-// an approved member (ErrRemoved), carries that member's recorded public key
-// (ErrKeyMismatch), and, unless allowExpired is true, has not expired
-// (ErrExpired). Membership is decided before expiry because the member list,
-// not the expiry date, decides access: a removed node is told it is removed
-// even when its certificate has also expired.
+// an approved member (ErrRemoved for a removed record, ErrNotMember for any
+// other), carries that member's recorded public key (ErrKeyMismatch), and,
+// unless allowExpired is true, has not expired (ErrExpired). Membership is
+// decided before expiry because the member list, not the expiry date, decides
+// access: a removed node is told it is removed even when its certificate has
+// also expired.
 //
 // A CA certificate that does not parse, or is followed by anything but
 // whitespace, is an error here rather than at each call.
@@ -106,11 +144,14 @@ func VerifyPeer(caCertPEM []byte, lookup MemberLookup, now func() time.Time, all
 		if err != nil {
 			return err
 		}
-		recordedKey, approved := lookup(id)
-		if !approved {
+		member := lookup(id)
+		switch member.state {
+		case removed:
 			return fmt.Errorf("node %s: %w", id, ErrRemoved)
+		case notMember:
+			return fmt.Errorf("node %s: %w", id, ErrNotMember)
 		}
-		if !bytes.Equal(recordedKey, leaf.RawSubjectPublicKeyInfo) {
+		if !bytes.Equal(member.certPublicKey, leaf.RawSubjectPublicKeyInfo) {
 			return fmt.Errorf("node %s: %w", id, ErrKeyMismatch)
 		}
 		if !allowExpired && now().After(leaf.NotAfter) {

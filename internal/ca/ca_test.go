@@ -81,14 +81,19 @@ func newMember(t *testing.T, caPEM []byte, caKey *ecdsa.PrivateKey, now time.Tim
 	return member{id: id, rawCert: parsePEM(t, certPEM).Raw, pubDER: publicKeyDER(t, &key.PublicKey)}
 }
 
-func (m member) lookup(approved bool) MemberLookup {
-	return func(id uuid.UUID) ([]byte, bool) {
+// lookup is a member list that gives m the membership given and has no record
+// of any other node.
+func (m member) lookup(membership Membership) MemberLookup {
+	return func(id uuid.UUID) Membership {
 		if id != m.id {
-			return nil, false
+			return NotMember()
 		}
-		return m.pubDER, approved
+		return membership
 	}
 }
+
+// approved is a member list in which m is an approved member with its key.
+func (m member) approved() MemberLookup { return m.lookup(Approved(m.pubDER)) }
 
 func at(t time.Time) func() time.Time { return func() time.Time { return t } }
 
@@ -223,7 +228,7 @@ func TestNeedsRenewalAtTwoThirds(t *testing.T) {
 func TestVerifyAcceptsApprovedMember(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(day)), false)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(day)), false)
 	if err := verify([][]byte{m.rawCert}); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +238,7 @@ func TestVerifyRejectsForeignCA(t *testing.T) {
 	caPEM, _ := newCA(t)
 	otherPEM, otherKey := newCA(t)
 	m := newMember(t, otherPEM, otherKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(day)), false)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(day)), false)
 	err := verify([][]byte{m.rawCert})
 	if err == nil {
 		t.Fatal("certificate from another CA accepted")
@@ -246,7 +251,7 @@ func TestVerifyRejectsForeignCA(t *testing.T) {
 func TestVerifyRejectsEmptyAndGarbageInput(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch), false)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch), false)
 	if err := verify(nil); err == nil {
 		t.Error("no certificate accepted")
 	}
@@ -258,7 +263,7 @@ func TestVerifyRejectsEmptyAndGarbageInput(t *testing.T) {
 func TestVerifyRejectsExpired(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(31*day)), false)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(31*day)), false)
 	err := verify([][]byte{m.rawCert})
 	if !errors.Is(err, ErrExpired) {
 		t.Fatalf("err = %v, want ErrExpired", err)
@@ -271,7 +276,7 @@ func TestVerifyRejectsExpired(t *testing.T) {
 func TestVerifyAllowsExpiredWhenAllowed(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(400*day)), true)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(400*day)), true)
 	if err := verify([][]byte{m.rawCert}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +285,7 @@ func TestVerifyAllowsExpiredWhenAllowed(t *testing.T) {
 func TestVerifyRejectsNotYetValidEvenWhenExpiryAllowed(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch.Add(2*day)) // the CA is valid throughout
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(day)), true)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(day)), true)
 	err := verify([][]byte{m.rawCert})
 	var invalid x509.CertificateInvalidError
 	if !errors.As(err, &invalid) || invalid.Reason != x509.Expired || invalid.Cert.Subject.CommonName != m.id.String() {
@@ -292,7 +297,7 @@ func TestVerifyAllowExpiredStillChecksSignature(t *testing.T) {
 	caPEM, _ := newCA(t)
 	otherPEM, otherKey := newCA(t)
 	m := newMember(t, otherPEM, otherKey, epoch)
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(epoch.Add(400*day)), true)
+	verify := mustVerifier(t, caPEM, m.approved(), at(epoch.Add(400*day)), true)
 	if err := verify([][]byte{m.rawCert}); err == nil {
 		t.Fatal("expired certificate from foreign CA accepted")
 	}
@@ -311,20 +316,39 @@ var expiryCases = []struct {
 	{"expired", epoch.Add(400 * day), false},
 }
 
-func TestVerifyRejectsNotApproved(t *testing.T) {
-	for _, tc := range expiryCases {
-		t.Run(tc.name, func(t *testing.T) {
-			caPEM, caKey := newCA(t)
-			m := newMember(t, caPEM, caKey, epoch)
-			verify := mustVerifier(t, caPEM, m.lookup(false), at(tc.now), tc.allowExpired)
-			err := verify([][]byte{m.rawCert})
-			if !errors.Is(err, ErrRemoved) {
-				t.Fatalf("err = %v, want ErrRemoved", err)
-			}
-			if !strings.Contains(err.Error(), m.id.String()) {
-				t.Errorf("error %q does not name the node", err)
-			}
-		})
+// peerCheckErrors are the errors VerifyPeer reports for a certificate from the
+// cluster CA.
+var peerCheckErrors = []error{ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired}
+
+func TestVerifyRejectsNodesNotApproved(t *testing.T) {
+	// Only a removed record means removed: a peer may have no record of a node
+	// that is a member, because its member list is behind.
+	for _, record := range []struct {
+		name   string
+		lookup func(member) MemberLookup
+		want   error
+	}{
+		{"removed record", func(m member) MemberLookup { return m.lookup(Removed()) }, ErrRemoved},
+		// A member list that finds no record gives the zero Membership.
+		{"no record", func(member) MemberLookup { return func(uuid.UUID) Membership { return Membership{} } }, ErrNotMember},
+		{"pending record", func(m member) MemberLookup { return m.lookup(NotMember()) }, ErrNotMember},
+	} {
+		for _, tc := range expiryCases {
+			t.Run(record.name+"/"+tc.name, func(t *testing.T) {
+				caPEM, caKey := newCA(t)
+				m := newMember(t, caPEM, caKey, epoch)
+				verify := mustVerifier(t, caPEM, record.lookup(m), at(tc.now), tc.allowExpired)
+				err := verify([][]byte{m.rawCert})
+				for _, sentinel := range peerCheckErrors {
+					if errors.Is(err, sentinel) != (sentinel == record.want) {
+						t.Fatalf("err = %v, want %v and no other peer-check error", err, record.want)
+					}
+				}
+				if err == nil || !strings.Contains(err.Error(), m.id.String()) {
+					t.Errorf("error %v does not name the node", err)
+				}
+			})
+		}
 	}
 }
 
@@ -359,20 +383,6 @@ func TestVerifyChainRejectsForeignCA(t *testing.T) {
 	}
 }
 
-func TestVerifyRejectsUnknownNode(t *testing.T) {
-	caPEM, caKey := newCA(t)
-	m := newMember(t, caPEM, caKey, epoch)
-	nobody := func(uuid.UUID) ([]byte, bool) { return nil, false }
-	verify := mustVerifier(t, caPEM, nobody, at(epoch.Add(day)), false)
-	err := verify([][]byte{m.rawCert})
-	if !errors.Is(err, ErrRemoved) {
-		t.Fatalf("err = %v, want ErrRemoved", err)
-	}
-	if !strings.Contains(err.Error(), m.id.String()) {
-		t.Errorf("error %q does not name the node", err)
-	}
-}
-
 func TestVerifyRejectsWrongPublicKey(t *testing.T) {
 	for _, tc := range expiryCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,13 +394,12 @@ func TestVerifyRejectsWrongPublicKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			verify := mustVerifier(t, caPEM, genuine.lookup(true), at(tc.now), tc.allowExpired)
+			verify := mustVerifier(t, caPEM, genuine.approved(), at(tc.now), tc.allowExpired)
 			err = verify([][]byte{parsePEM(t, certPEM).Raw})
-			if !errors.Is(err, ErrKeyMismatch) {
-				t.Fatalf("err = %v, want ErrKeyMismatch", err)
-			}
-			if errors.Is(err, ErrRemoved) {
-				t.Error("wrong key must be a distinct error from ErrRemoved")
+			for _, sentinel := range peerCheckErrors {
+				if errors.Is(err, sentinel) != (sentinel == ErrKeyMismatch) {
+					t.Fatalf("err = %v, want ErrKeyMismatch and no other peer-check error", err)
+				}
 			}
 			if !strings.Contains(err.Error(), genuine.id.String()) {
 				t.Errorf("error %q does not name the node", err)
@@ -407,7 +416,7 @@ func TestVerifyPeerRejectsUnusableCAAtConstruction(t *testing.T) {
 		"bad DER": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			verify, err := VerifyPeer(input, other.lookup(true), at(epoch), false)
+			verify, err := VerifyPeer(input, other.approved(), at(epoch), false)
 			if err == nil || verify != nil || !strings.HasPrefix(err.Error(), "ca: cluster CA certificate: ") {
 				t.Fatalf("VerifyPeer = %v; want a construction error about the cluster CA certificate", err)
 			}
@@ -458,7 +467,7 @@ func certInputs(t *testing.T) map[string]certInput {
 			return err
 		}},
 		"VerifyPeer": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {
-			verify, err := VerifyPeer(certPEM, m.lookup(true), at(epoch.Add(day)), false)
+			verify, err := VerifyPeer(certPEM, m.approved(), at(epoch.Add(day)), false)
 			if err != nil {
 				return err
 			}
@@ -501,7 +510,7 @@ func TestVerifyAllowExpiredStillRejectsExpiredCA(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
 	caExpiry := parsePEM(t, caPEM).NotAfter
-	verify := mustVerifier(t, caPEM, m.lookup(true), at(caExpiry.Add(day)), true)
+	verify := mustVerifier(t, caPEM, m.approved(), at(caExpiry.Add(day)), true)
 	err := verify([][]byte{m.rawCert})
 	if err == nil || !strings.Contains(err.Error(), "cluster CA certificate expired") || !strings.Contains(err.Error(), m.id.String()) {
 		t.Fatalf("err = %v, want a rejection naming the node because the cluster CA has expired", err)
@@ -531,7 +540,7 @@ func signLeaf(t *testing.T, caPEM []byte, caKey *ecdsa.PrivateKey, id uuid.UUID,
 func TestVerifyRequiresServerAndClientAuth(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	id := uuid.New()
-	approve := func(uuid.UUID) ([]byte, bool) { return nil, true } // usage is checked before membership
+	approve := func(uuid.UUID) Membership { return Approved(nil) } // usage is checked before membership
 	verify := mustVerifier(t, caPEM, approve, at(epoch.Add(day)), false)
 	for name, usages := range map[string][]x509.ExtKeyUsage{
 		"server only": {x509.ExtKeyUsageServerAuth},
