@@ -1,8 +1,8 @@
 // Package transport is the TLS layer of a daemon's one port, and the clients
 // that call it. The server name a client sends decides what kind of client it
-// is: NodeServerName means a cluster node, which must present a member
-// certificate; any other name gets ordinary HTTPS with no certificate request,
-// as browsers and scripts expect.
+// is: NodeServerName means a cluster node, which must present a certificate
+// from the cluster CA; any other name gets ordinary HTTPS with no certificate
+// request, as browsers and scripts expect.
 package transport
 
 import (
@@ -27,6 +27,11 @@ const DefaultPort = 7443
 // handshake, so a renewed certificate is used from the next connection on.
 type CertSource func() (*tls.Certificate, error)
 
+// ChainVerifier is the check that ca.VerifyChain returns: the certificates
+// are a node certificate from the cluster CA, expiry excused, whatever the
+// member list says.
+type ChainVerifier func(rawCerts [][]byte) (uuid.UUID, *x509.Certificate, error)
+
 // PeerVerifier returns the peer checks of ca.VerifyPeer, built with the given
 // allowExpired. Build both closures once at startup, where an unusable CA is a
 // startup error, and have the PeerVerifier select one.
@@ -34,11 +39,16 @@ type PeerVerifier func(allowExpired bool) func(rawCerts [][]byte, _ [][]*x509.Ce
 
 // check applies the peer checks to the certificates a peer presented.
 func (verify PeerVerifier) check(certs []*x509.Certificate, allowExpired bool) error {
+	return verify(allowExpired)(rawCertificates(certs), nil)
+}
+
+// rawCertificates returns the DER encoding of each certificate.
+func rawCertificates(certs []*x509.Certificate) [][]byte {
 	raw := make([][]byte, len(certs))
 	for i, cert := range certs {
 		raw[i] = cert.Raw
 	}
-	return verify(allowExpired)(raw, nil)
+	return raw
 }
 
 // nextProtos offers HTTP/2 first. A config that GetConfigForClient returns
@@ -48,24 +58,27 @@ var nextProtos = []string{"h2", "http/1.1"}
 
 // ServerTLS returns the TLS configuration for a daemon's port.
 //
-// A client that sends NodeServerName must present a certificate, and the
-// connection is refused unless the certificate passes the peer checks. An
-// expired certificate passes here, because the renewal call must accept one;
-// RequireNode checks expiry, and everything else, again for each request.
-// Node connections never resume a TLS session: a resumed session would carry
-// the certificate from the first handshake without checking it again.
+// A client that sends NodeServerName must present a certificate from the
+// cluster CA, and the connection is refused unless chain accepts it. The
+// handshake does not consult the member list: a refused handshake cannot say
+// why, and a removed node must be told that it was removed. RequireNode applies
+// every peer check, membership and expiry included, to each request, and says
+// why it refuses. Node connections never resume a TLS session: a resumed
+// session would carry the certificate from the first handshake without
+// checking it again.
 //
 // Any other server name, or none, gets ordinary HTTPS with no certificate
 // request, so browsers never show a certificate prompt.
-func ServerTLS(cert CertSource, verify PeerVerifier) *tls.Config {
+func ServerTLS(cert CertSource, chain ChainVerifier) *tls.Config {
 	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert() }
 	node := &tls.Config{
 		GetCertificate: getCertificate,
 		// Go must not judge the chain itself: VerifyConnection applies the
-		// peer checks, and it runs on every handshake.
+		// chain check, and it runs on every handshake.
 		ClientAuth: tls.RequireAnyClientCert,
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			return verify.check(cs.PeerCertificates, true)
+			_, _, err := chain(rawCertificates(cs.PeerCertificates))
+			return err
 		},
 		SessionTicketsDisabled: true,
 		NextProtos:             nextProtos,
@@ -90,20 +103,22 @@ func ServerTLS(cert CertSource, verify PeerVerifier) *tls.Config {
 type nodePeerKey struct{}
 
 // RequireNode admits a request only if it arrived on a node connection and the
-// certificate that the connection presented passes the peer checks now, with
+// certificate that the connection presented passes every peer check now, with
 // expiry excused only when allowExpired is true. It checks every request, not
 // only the handshake, because a node connection stays open: a node removed
-// while connected is refused from its next call. A refusal is 403 Forbidden
-// with a body that gives the reason.
+// while connected is refused from its next call.
+//
+// A refusal is 403 Forbidden with the reason in RefusalHeader, which Refusal
+// turns back into an error on the calling side, and a message in the body.
 func RequireNode(verify PeerVerifier, allowExpired bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || r.TLS.ServerName != NodeServerName {
-			http.Error(w, "transport: node-only call refused: the request did not arrive on a node connection (TLS server name "+NodeServerName+")", http.StatusForbidden)
+			refuse(w, reasonNotNodeConnection, "the request did not arrive on a node connection (TLS server name "+NodeServerName+")")
 			return
 		}
 		certs := r.TLS.PeerCertificates
 		if err := verify.check(certs, allowExpired); err != nil {
-			http.Error(w, "transport: node-only call refused: "+err.Error(), http.StatusForbidden)
+			refuse(w, refusalReason(err), err.Error())
 			return
 		}
 		id, err := ca.PeerID(certs[0])
@@ -114,10 +129,17 @@ func RequireNode(verify PeerVerifier, allowExpired bool, next http.Handler) http
 	})
 }
 
-// NodePeer returns the UUID of the node that sent r. ok is true only inside a
-// handler wrapped by RequireNode, so a handler can never learn a caller's
-// identity without the caller passing the peer checks for that request.
-func NodePeer(r *http.Request) (id uuid.UUID, ok bool) {
-	id, ok = r.Context().Value(nodePeerKey{}).(uuid.UUID)
+// NodeFromContext returns the UUID of the node that made the request whose
+// context ctx is, for handlers such as Connect's that see the context but not
+// the *http.Request. ok is true only inside a handler wrapped by RequireNode,
+// so a handler can never learn a caller's identity without the caller passing
+// the peer checks for that request.
+func NodeFromContext(ctx context.Context) (id uuid.UUID, ok bool) {
+	id, ok = ctx.Value(nodePeerKey{}).(uuid.UUID)
 	return id, ok
+}
+
+// NodePeer is NodeFromContext for the request's context.
+func NodePeer(r *http.Request) (id uuid.UUID, ok bool) {
+	return NodeFromContext(r.Context())
 }

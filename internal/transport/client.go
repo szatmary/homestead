@@ -8,8 +8,23 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/szatmary/homestead/internal/ca"
+)
+
+// Clients give up on a peer that does not answer rather than wait on it.
+const (
+	// dialTimeout bounds opening a connection.
+	dialTimeout = 5 * time.Second
+	// handshakeTimeout bounds the TLS handshake.
+	handshakeTimeout = 5 * time.Second
+	// silenceBeforePing is how long an HTTP/2 connection may go without a
+	// frame from the peer before the client pings it.
+	silenceBeforePing = 10 * time.Second
+	// pingTimeout is how long the client waits for the answer to that ping
+	// before it closes the connection, failing every call and stream on it.
+	pingTimeout = 5 * time.Second
 )
 
 // Dialer opens the network connections that clients use. Production passes a
@@ -87,7 +102,9 @@ func BootstrapClient(d Dialer) (*http.Client, func() []*x509.Certificate) {
 // with config, which it takes over. It speaks only HTTP/2. Every server these
 // clients call is a daemon, which always offers HTTP/2, so a connection on
 // which the server did not choose it is refused; Go's HTTP client would
-// otherwise fall back to HTTP/1.1 without a word.
+// otherwise fall back to HTTP/1.1 without a word. A peer that does not answer
+// fails the call within the timeouts above, including a stream that is
+// already open when the peer goes silent.
 func newClient(d Dialer, config *tls.Config) *http.Client {
 	verify := config.VerifyConnection
 	config.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -104,8 +121,17 @@ func newClient(d Dialer, config *tls.Config) *http.Client {
 	var protocols http.Protocols
 	protocols.SetHTTP2(true)
 	return &http.Client{Transport: &http.Transport{
-		DialContext:     d.DialContext,
-		TLSClientConfig: config,
-		Protocols:       &protocols,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+			defer cancel() // once connected, the connection outlives the context
+			return d.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig:     config,
+		TLSHandshakeTimeout: handshakeTimeout,
+		Protocols:           &protocols,
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout: silenceBeforePing,
+			PingTimeout:     pingTimeout,
+		},
 	}}
 }
