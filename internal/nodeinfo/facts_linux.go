@@ -26,21 +26,33 @@ func detectBattery(context.Context) (bool, error) {
 	return false, nil
 }
 
+// detectWired reports whether the default route is on a physical wired
+// interface: one with a /sys/class/net/<if>/device entry and no wireless entry.
+// No default route, or a virtual interface (tun, wg, bridge), is not wired.
 func detectWired(context.Context) (bool, error) {
 	route, err := os.ReadFile("/proc/net/route")
 	if err != nil {
 		return false, err
 	}
-	iface, err := parseProcNetRoute(route)
-	if err != nil {
-		return false, err
-	}
-	_, err = os.Stat(filepath.Join("/sys/class/net", iface, "wireless"))
-	if err == nil {
+	iface := parseProcNetRoute(route)
+	if iface == "" {
 		return false, nil
 	}
-	if os.IsNotExist(err) {
+	physical, err := pathExists(filepath.Join("/sys/class/net", iface, "device"))
+	if err != nil || !physical {
+		return false, err
+	}
+	wireless, err := pathExists(filepath.Join("/sys/class/net", iface, "wireless"))
+	return !wireless, err
+}
+
+func pathExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
 		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
 	}
 	return false, err
 }

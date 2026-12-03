@@ -1,7 +1,9 @@
 package nodeinfo
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -19,11 +21,17 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	cmd := exec.CommandContext(ctx, name, args...)
 	out, err := cmd.Output()
 	if err != nil {
-		detail := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			detail = ": " + strings.TrimSpace(string(ee.Stderr))
+		call := name + " " + strings.Join(args, " ")
+		if ctxErr := ctx.Err(); errors.Is(ctxErr, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("running %s: timed out after %s: %w", call, commandTimeout, ctxErr)
+		} else if ctxErr != nil {
+			return nil, fmt.Errorf("running %s: %w", call, ctxErr)
 		}
-		return nil, fmt.Errorf("running %s %s: %w%s", name, strings.Join(args, " "), err, detail)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			return nil, fmt.Errorf("running %s: %w: %s", call, err, bytes.TrimSpace(exit.Stderr))
+		}
+		return nil, fmt.Errorf("running %s: %w", call, err)
 	}
 	return out, nil
 }

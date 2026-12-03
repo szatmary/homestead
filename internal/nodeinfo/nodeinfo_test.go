@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -239,7 +240,8 @@ func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 }
 
 func TestReadFactsOnThisMachine(t *testing.T) {
-	f, err := ReadFacts()
+	var logs bytes.Buffer
+	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +255,9 @@ func TestReadFactsOnThisMachine(t *testing.T) {
 	}
 	if f.Arch != runtime.GOARCH {
 		t.Fatalf("arch = %q, want %q", f.Arch, runtime.GOARCH)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("unexpected log output: %s", logs.String())
 	}
 	if f.Os != runtime.GOOS || f.OsVersion == "" || len(f.Disks) == 0 {
 		t.Fatalf("incomplete facts: %+v", f)
@@ -301,44 +306,59 @@ func TestParseProcNetRouteDefaultInterface(t *testing.T) {
 	route := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
 		"docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n" +
 		"wlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
-	got, err := parseProcNetRoute([]byte(route))
-	if err != nil || got != "wlan0" {
-		t.Fatalf("got %q, %v; want wlan0", got, err)
+	if got := parseProcNetRoute([]byte(route)); got != "wlan0" {
+		t.Fatalf("got %q, want wlan0", got)
 	}
-	if _, err := parseProcNetRoute([]byte("Iface\tDestination\tGateway\n" + "eth0\t0000A8C0\t00000000\n")); err == nil {
-		t.Fatal("expected an error when there is no default route")
+	tun := "Iface\tDestination\tGateway\n" + "tun0\t00000000\t0100000A\n"
+	if got := parseProcNetRoute([]byte(tun)); got != "tun0" {
+		t.Fatalf("got %q, want tun0", got)
+	}
+}
+
+func TestParseProcNetRouteNoDefaultRoute(t *testing.T) {
+	if got := parseProcNetRoute([]byte("Iface\tDestination\tGateway\n" + "eth0\t0000A8C0\t00000000\n")); got != "" {
+		t.Fatalf("got %q, want no interface", got)
+	}
+	if got := parseProcNetRoute(nil); got != "" {
+		t.Fatalf("got %q for empty content", got)
 	}
 }
 
 func TestParseRouteGetDefault(t *testing.T) {
 	out := "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.0.1\n  interface: en0\n      flags: <UP,GATEWAY>\n"
-	got, err := parseRouteGetDefault([]byte(out))
-	if err != nil || got != "en0" {
-		t.Fatalf("got %q, %v; want en0", got, err)
+	if got := parseRouteGetDefault([]byte(out)); got != "en0" {
+		t.Fatalf("got %q, want en0", got)
 	}
-	if _, err := parseRouteGetDefault([]byte("route: writing to routing socket: not in table\n")); err == nil {
-		t.Fatal("expected an error when there is no default route")
+	if got := parseRouteGetDefault([]byte("route to: default\n")); got != "" {
+		t.Fatalf("got %q, want none", got)
 	}
 }
 
-func TestPortKindForDevice(t *testing.T) {
+func TestRouteStderrMeansNoDefault(t *testing.T) {
+	if !routeStderrMeansNoDefault([]byte("route: writing to routing socket: not in table\n")) {
+		t.Fatal("no-default-route stderr not recognised")
+	}
+	if routeStderrMeansNoDefault([]byte("route: permission denied\n")) {
+		t.Fatal("unrelated stderr taken for no default route")
+	}
+}
+
+func TestMacDeviceIsWired(t *testing.T) {
 	out := "\nHardware Port: Ethernet Adapter (en3)\nDevice: en3\nEthernet Address: 5e:ca\n\n" +
 		"Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: aa:bb\n\n" +
 		"Hardware Port: Thunderbolt Bridge\nDevice: bridge0\nEthernet Address: cc\n"
-	wireless, err := macDeviceIsWireless([]byte(out), "en0")
-	if err != nil || !wireless {
-		t.Fatalf("en0: wireless=%v err=%v, want wireless", wireless, err)
+	for device, want := range map[string]bool{
+		"en3":     true,  // Ethernet
+		"en0":     false, // Wi-Fi
+		"utun4":   false, // VPN tunnel: no hardware port
+		"bridge0": true,
+	} {
+		if got := macDeviceIsWired([]byte(out), device); got != want {
+			t.Errorf("%s: wired = %v, want %v", device, got, want)
+		}
 	}
-	wireless, err = macDeviceIsWireless([]byte(out), "en3")
-	if err != nil || wireless {
-		t.Fatalf("en3: wireless=%v err=%v, want wired", wireless, err)
-	}
-	wireless, err = macDeviceIsWireless([]byte("Hardware Port: AirPort\nDevice: en1\n"), "en1")
-	if err != nil || !wireless {
-		t.Fatalf("AirPort: wireless=%v err=%v, want wireless", wireless, err)
-	}
-	if _, err := macDeviceIsWireless([]byte(out), "en9"); err == nil {
-		t.Fatal("expected an error for a device with no hardware port")
+	if macDeviceIsWired([]byte("Hardware Port: AirPort\nDevice: en1\n"), "en1") {
+		t.Fatal("AirPort port reported wired")
 	}
 }
 
@@ -376,5 +396,39 @@ func TestParseCPUInfoModel(t *testing.T) {
 	}
 	if got := parseCPUInfoModel([]byte("processor\t: 0\nmodel name\t: Intel\n")); got != "" {
 		t.Fatalf("got %q, want empty when there is no Model line", got)
+	}
+}
+
+func TestReadFactsSurvivesFailingGPUModelQuery(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	f, err := readFacts(context.Background(), log, func(context.Context) (string, error) {
+		return "", errors.New("driver mismatch")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.GpuModel != "" {
+		t.Fatalf("GpuModel = %q, want empty", f.GpuModel)
+	}
+	if n := bytes.Count(logs.Bytes(), []byte("\n")); n != 1 || !bytes.Contains(logs.Bytes(), []byte("driver mismatch")) || !bytes.Contains(logs.Bytes(), []byte("level=WARN")) {
+		t.Fatalf("want exactly one warn record naming the error, got:\n%s", logs.String())
+	}
+}
+
+func TestRunCommandErrors(t *testing.T) {
+	ctx := context.Background()
+	_, err := runCommand(ctx, "sh", "-c", "exit 3")
+	if err == nil || strings.HasSuffix(err.Error(), ": ") {
+		t.Fatalf("got %v, want an error without a dangling separator", err)
+	}
+	_, err = runCommand(ctx, "sh", "-c", "echo boom >&2; exit 3")
+	if err == nil || !strings.HasSuffix(err.Error(), ": boom") {
+		t.Fatalf("got %v, want stderr appended", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = runCommand(ctx, "sleep", "5"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want the context error", err)
 	}
 }

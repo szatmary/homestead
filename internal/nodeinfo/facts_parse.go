@@ -1,9 +1,7 @@
 package nodeinfo
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
 	"strings"
 )
 
@@ -17,35 +15,40 @@ func isBatteryType(content []byte) bool {
 }
 
 // parseProcNetRoute returns the default-route interface from /proc/net/route
-// (the entry whose destination is 00000000).
-func parseProcNetRoute(content []byte) (string, error) {
-	sc := bufio.NewScanner(bytes.NewReader(content))
-	sc.Scan() // header
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
+// (the entry whose destination is 00000000), or "" when there is no default
+// route.
+func parseProcNetRoute(content []byte) string {
+	lines := strings.Split(string(content), "\n")
+	for _, line := range lines[1:] { // skip the header
+		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == "00000000" {
-			return fields[0], nil
+			return fields[0]
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("no default route in /proc/net/route: cannot tell whether the node is wired")
+	return ""
 }
 
-// parseRouteGetDefault returns the interface from `route -n get default`.
-func parseRouteGetDefault(out []byte) (string, error) {
+// parseRouteGetDefault returns the interface from `route -n get default`, or
+// "" when the output names none.
+func parseRouteGetDefault(out []byte) string {
 	for _, line := range strings.Split(string(out), "\n") {
 		if key, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "interface" {
-			return strings.TrimSpace(value), nil
+			return strings.TrimSpace(value)
 		}
 	}
-	return "", fmt.Errorf("no default route (`route -n get default` reported no interface): cannot tell whether the node is wired")
+	return ""
 }
 
-// macDeviceIsWireless looks up device in `networksetup -listallhardwareports`
-// output; its port is wireless when named Wi-Fi or AirPort.
-func macDeviceIsWireless(out []byte, device string) (bool, error) {
+// routeStderrMeansNoDefault reports whether `route -n get default` failed
+// because the routing table has no default route.
+func routeStderrMeansNoDefault(stderr []byte) bool {
+	return bytes.Contains(stderr, []byte("not in table"))
+}
+
+// macDeviceIsWired reports whether device has a hardware port in
+// `networksetup -listallhardwareports` output that is not Wi-Fi or AirPort.
+// A device with no hardware port (a utun VPN, say) is not wired.
+func macDeviceIsWired(out []byte, device string) bool {
 	port := ""
 	for _, line := range strings.Split(string(out), "\n") {
 		key, value, ok := strings.Cut(line, ":")
@@ -57,11 +60,11 @@ func macDeviceIsWireless(out []byte, device string) (bool, error) {
 			port = strings.TrimSpace(value)
 		case "Device":
 			if strings.TrimSpace(value) == device {
-				return port == "Wi-Fi" || strings.Contains(port, "AirPort"), nil
+				return port != "Wi-Fi" && !strings.Contains(port, "AirPort")
 			}
 		}
 	}
-	return false, fmt.Errorf("default-route device %q has no hardware port in `networksetup -listallhardwareports`", device)
+	return false
 }
 
 // pmsetHasBattery reports whether `pmset -g batt` lists an internal battery.

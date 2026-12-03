@@ -5,6 +5,7 @@ package nodeinfo
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"runtime"
 
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -14,11 +15,17 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// ReadFacts reads this machine's fixed facts. CpuModel is empty when the
+// ReadFacts reads this machine's fixed facts. Wired means the default route
+// is on a physical wired interface. CpuModel is empty when the
 // platform reports none (some ARM boards). Disks are the reportable
 // filesystems (see isReportableDisk).
-func ReadFacts() (*pb.Facts, error) {
-	ctx := context.Background()
+func ReadFacts(log *slog.Logger) (*pb.Facts, error) {
+	return readFacts(context.Background(), log, gpuModel)
+}
+
+// readFacts is ReadFacts with the GPU model query injected. A failing query
+// leaves gpu_model empty (the GPU is reported as unavailable) and is logged.
+func readFacts(ctx context.Context, log *slog.Logger, queryGPUModel func(context.Context) (string, error)) (*pb.Facts, error) {
 	h, err := host.InfoWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading host info: %w", err)
@@ -58,9 +65,10 @@ func ReadFacts() (*pb.Facts, error) {
 	for i, d := range disks {
 		factDisks[i] = &pb.Disk{Mount: d.Mount, TotalBytes: d.Total}
 	}
-	gpu, err := gpuModel(ctx)
+	gpu, err := queryGPUModel(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading gpu model: %w", err)
+		log.Warn("gpu model unavailable", "err", err)
+		gpu = ""
 	}
 	battery, err := detectBattery(ctx)
 	if err != nil {
