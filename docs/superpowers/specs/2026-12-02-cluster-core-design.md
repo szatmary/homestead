@@ -66,15 +66,33 @@ the leader makes another node take over with the same state.
 
 Decided by the owner: Go, approach A.
 
+Decided by the owner (2026-12-03): **post-quantum cryptography is
+required.**
+
+- **Key exchange.** Every TLS connection, node-to-node and browser alike,
+  must use TLS 1.3 with a hybrid ML-KEM key exchange. A client that offers
+  none is refused.
+- **Node identity.** The node identity uses ML-DSA signatures: the cluster
+  CA, node certificates, and the certificates the command-line tool sees.
+- **Browsers.** Browsers cannot verify ML-DSA certificates today. So
+  browsers are shown an ECDSA certificate from a separate, web-only CA, and
+  for that one path signatures stay classical.
+- **The data key.** It is wrapped for each node with a hybrid ML-KEM key
+  encapsulation.
+- **Already post-quantum.** The 256-bit symmetric encryption, SHA-256 and
+  Argon2id need no change.
+
 Designer's calls:
 
 | Area | Choice | Reason |
 |---|---|---|
 | API definition | Protobuf schema served with Connect (`connectrpc.com/connect/v2`), code generated with `buf` | One schema generates the Go node-to-node code, the TypeScript UI client, and the CLI client. The same endpoints accept plain JSON for `curl` and scripts. |
 | Embedded database | bbolt (`go.etcd.io/bbolt`) | Pure Go, one file, atomic writes, small. |
-| Keys and certificates | ECDSA P-256 | Browsers do not accept Ed25519 certificates, and the same certificates are shown to browsers. |
-| Secret encryption | XChaCha20-Poly1305 (`golang.org/x/crypto`) | Random nonces are safe at this nonce size. |
-| Key wrapping | HPKE (RFC 9180) with X25519, using a separate key pair per node | A standard construction for encrypting to a public key. A separate pair avoids using the certificate key for two purposes. |
+| Node identity and certificates | ML-DSA-65 (FIPS 204), Go's `crypto/mldsa`, for the cluster CA and node certificates | Post-quantum signatures (owner's requirement). Go's `crypto/x509` and `crypto/tls` create, verify, and negotiate ML-DSA certificates. ML-DSA-65 is the middle security level. |
+| Browser certificates | ECDSA P-256, signed by a separate web-only CA | Browsers cannot verify ML-DSA certificates, and do not accept Ed25519 ones. This CA signs nothing but the certificate a browser sees. |
+| Key exchange | TLS 1.3 only, with the hybrid ML-KEM groups Go offers (`X25519MLKEM768` first, then `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) and no classical-only group, on every connection | Post-quantum key exchange (owner's requirement), so recorded traffic cannot be decrypted later. Current Chrome, Edge, Firefox, and Safari 26 or later offer `X25519MLKEM768`. |
+| Secret encryption | XChaCha20-Poly1305 (`golang.org/x/crypto`) | Random nonces are safe at this nonce size. A 256-bit key is already post-quantum. |
+| Key wrapping | HPKE (RFC 9180) with the hybrid KEM `hpke.MLKEM768X25519()`, HKDF-SHA256, ChaCha20-Poly1305, using a separate key pair per node | A standard construction for encrypting to a public key, post-quantum (owner's requirement). The stored, replicated wraps are exactly what an attacker would record now and break later. A separate pair avoids using the certificate key for two purposes. |
 | Password hashing | Argon2id | Current standard slow hash. |
 | System metrics | gopsutil v4 | Covers Linux and macOS without cgo. |
 | Web UI | Svelte 5, TypeScript, Vite, `@connectrpc/connect-web`, embedded with `go:embed` | Light, and uses the generated client. |
@@ -242,7 +260,8 @@ they arrived in.
 There is no key file shared between machines. The data key is kept in the
 store, wrapped separately for each leader-eligible node.
 
-- Every node has a second key pair used only for unwrapping (X25519). It is
+- Every node has a second key pair used only for unwrapping (hybrid
+  ML-KEM-768 + X25519, section 4). It is
   created with the node's identity, its private half lives in `node.key`
   beside the node's certificate key, and its public half is in the node's
   record.
@@ -258,8 +277,9 @@ store, wrapped separately for each leader-eligible node.
   that each create a key during a network split cannot collide.
 - A `setting` record names the current data key. New writes use it.
 
-`homestead init` creates the first data key and wraps it for the first
-node, then creates the CA and stores its key as the first secret.
+`homestead init` creates the two CAs (section 9), then creates the first
+data key and wraps it for the first node, binding the cluster CA's
+fingerprint into the wrap. Then it stores both CA keys as secrets.
 
 ### Keeping wraps and secrets consistent
 
@@ -305,19 +325,31 @@ key cannot be used to impersonate a node.
 
 ## 9. Identity, certificates, and trust
 
-- **Node identity:** a UUID and a P-256 key pair, created fresh by every
-  `homestead init` and every `homestead join`. A machine that leaves or is
-  removed and later joins again is a new node with a new UUID. An identity
-  is never reused.
-- **Cluster identity:** the SHA-256 fingerprint of the CA certificate.
-- **CA:** a self-signed P-256 root valid for 10 years, created by
-  `homestead init`. Its private key is a system secret.
-- **Node certificates:** signed by the CA, valid 30 days, usable as both
-  server and client certificates. The subject carries the node UUID. The
-  DNS names are the machine's hostname, `<hostname>.local`, and
+- **Node identity:** a UUID and an ML-DSA-65 key pair, created fresh by
+  every `homestead init` and every `homestead join`. A machine that leaves
+  or is removed and later joins again is a new node with a new UUID. An
+  identity is never reused.
+- **Cluster identity:** the SHA-256 fingerprint of the cluster CA
+  certificate.
+- **Cluster CA:** a self-signed ML-DSA-65 root valid for 10 years, created
+  by `homestead init`. Its private key is a system secret. It is the only
+  CA that nodes and the command-line tool trust.
+- **Web CA:** a self-signed ECDSA P-256 root valid for 10 years, created by
+  `homestead init` beside the cluster CA. Its private key is a system
+  secret. It signs only the web certificates below, and nothing ever trusts
+  it for node identity. A user who wants no browser warning installs this
+  CA's certificate on their devices.
+- **Node certificates:** signed by the cluster CA, valid 30 days, usable as
+  both server and client certificates. The subject carries the node UUID.
+  The DNS names are the machine's hostname, `<hostname>.local`, and
   `homestead.local`. No IP addresses.
-- **Renewal:** a node asks the leader for a new certificate when two thirds
-  of the lifetime has passed, and again whenever its hostname changes.
+- **Web certificates:** one per node, for browsers only. Each has its own
+  ECDSA P-256 key, kept in `node.key` beside the node's other keys. It is
+  signed by the web CA, valid 30 days, with the same DNS names, and usable
+  only as a server certificate.
+- **Renewal:** a node asks the leader for new certificates, both together,
+  when two thirds of the lifetime has passed, and again whenever its
+  hostname changes.
 - **Renewal after expiry:** a machine that was off for more than 30 days
   holds an expired certificate. The renewal call, and only that call,
   accepts an expired certificate from a node that is still an approved
@@ -367,6 +399,22 @@ tells them apart by the server name in the TLS handshake:
   section 9.
 - Any other name gets an ordinary HTTPS connection with no certificate
   request, so browsers never show a certificate prompt.
+  - A client that accepts ML-DSA certificates is shown the node's ML-DSA
+    certificate. That includes the command-line tool and any Go client.
+  - Any other client, which today means every browser, is shown the node's
+    ECDSA web certificate.
+  - The server decides by the signature algorithms the client offers in
+    its handshake.
+
+Both kinds of connection are TLS 1.3 with a hybrid ML-KEM key exchange
+only (section 4).
+
+- A client that offers no ML-KEM group is refused at the handshake.
+- A TLS alert cannot carry an explanation, so the client sees only a
+  handshake failure.
+- The daemon logs the client's address and the reason, at most once per
+  address per hour.
+- `homestead status` and the docs name the browser versions that work.
 
 Node-only calls are refused unless they arrived on a connection of the
 first kind.
@@ -419,9 +467,9 @@ question in the architecture document.
    node's public key, name, fixed facts, and the same code.
 5. The web page shows the pending node with its code. The user compares the
    codes and approves, choosing the node's priority, or rejects.
-6. On approval the leader signs the node's certificate and sets the record
-   to `approved`. The waiting node receives its certificate and the CA
-   certificate and becomes a member.
+6. On approval the leader signs the node's certificate and web certificate
+   and sets the record to `approved`. The waiting node receives both
+   certificates and becomes a member.
 7. On rejection the record is deleted and the new node is told.
 
 A pending record that is neither approved nor rejected within one hour is
@@ -440,14 +488,16 @@ as Bluetooth numeric comparison:
 
 1. The new node sends its public key and a commitment: a hash of a random
    value it has not yet revealed.
-2. The leader replies with the CA certificate and its own random value.
+2. The leader replies with the cluster CA and web CA certificates and its
+   own random value.
 3. The new node reveals its random value. The leader checks it against the
    commitment.
-4. Both sides compute the code from a hash of the new node's public key, the
-   CA fingerprint, and both random values.
+4. Both sides compute the code from a hash of the new node's public keys,
+   both CA fingerprints, and both random values.
 
-After the exchange, the new node trusts only the CA certificate it received
-in step 2 for the rest of the join.
+After the exchange, the new node trusts only the CA certificates it received
+in step 2 for the rest of the join. The code covers the web CA too, so an
+attacker in the middle cannot hand the new node a web CA of their own.
 
 ### Default priority
 
@@ -808,6 +858,14 @@ to the owner; do not work around it.
    privileges.
 4. **Battery and wired-or-wireless detection** on Linux and macOS without
    cgo.
+5. **Post-quantum TLS with browsers** (added 2026-12-03 with the owner's
+   post-quantum requirement). Three checks:
+   - A server limited to TLS 1.3 and hybrid ML-KEM groups, holding both an
+     ML-DSA certificate and an ECDSA web certificate, completes a handshake
+     with current Safari, Chrome, and Firefox, each shown the ECDSA
+     certificate.
+   - Go's client is shown the ML-DSA certificate.
+   - A client limited to classical groups is refused.
 
 ## 19. Left to the builder
 
@@ -863,7 +921,11 @@ to the owner; do not work around it.
   verifies against it afterwards.
 - Nodes check a peer's public key against the member list, so the CA key
   alone cannot impersonate a member.
-- A separate X25519 key pair per node for unwrapping, kept in `node.key`.
+- A separate hybrid ML-KEM-768 + X25519 key pair per node for unwrapping,
+  kept in `node.key` (post-quantum, owner's requirement).
+- Two CAs: an ML-DSA cluster CA for node identity and an ECDSA web CA
+  only for what browsers see; the public port picks the certificate by
+  what the client accepts.
 - Data keys identified by random ids; one leader housekeeping task keeps
   wraps and secrets consistent.
 - Automatic rotation when a leader-eligible node is removed, demoted, or

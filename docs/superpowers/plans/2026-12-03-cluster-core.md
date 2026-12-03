@@ -18,7 +18,7 @@
 - One listening TCP port, default `7443`. Node connections use TLS server name `node.homestead.internal`.
 - Data directory: `/var/lib/homestead` (Linux), `/Library/Application Support/Homestead` (macOS), `--data-dir` overrides. Mode `0700`, key files `0600`, owner root. The daemon refuses to start if a key file is readable by anyone else, naming the file.
 - Timings: heartbeat every `2s`; peer down after `10s`; probation `60s` (a cluster setting); clock-skew limit `10m`; leader hand-off timeout `30s`; pending join expires after `1h`; node certificate valid `30 days`, renewed at two thirds; CA valid `10 years`; session `30 days`; usage sampled every `5s`; history `720` samples per node.
-- Keys: ECDSA P-256 for certificates; X25519 for unwrapping; data key 32 random bytes with XChaCha20-Poly1305.
+- Keys (post-quantum required by the owner, 2026-12-03; spec §4, §9): ML-DSA-65 for the cluster CA and node certificates; ECDSA P-256 only for the web CA and the web certificates browsers see; TLS 1.3 with hybrid ML-KEM groups only, on every connection; HPKE with hybrid ML-KEM-768 + X25519 for unwrapping; data key 32 random bytes with XChaCha20-Poly1305.
 - Only the leader writes to the store. A write is acknowledged once on the leader's disk.
 - No fallbacks. A condition that should not happen is a hard error with a specific message. The clock, discovery, and dialer interfaces exist only as test seams; each has exactly one real implementation.
 - No API call returns a secret value. No call lets a node assert who a caller is.

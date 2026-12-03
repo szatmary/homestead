@@ -390,9 +390,9 @@ volume available at the right path before the workload starts.
 - **Built-in web proxy.** Every node runs a proxy for web workloads. Any node
   accepts a request, identifies the workload from the requested name, and
   forwards it to the node running that workload. The proxy can serve HTTPS
-  with certificates from the cluster CA, so workloads do not each need their
-  own. Browsers only accept those certificates without a warning on devices
-  where the user has installed the cluster CA certificate.
+  with certificates from the cluster's web CA, so workloads do not each need
+  their own. Browsers only accept those certificates without a warning on
+  devices where the user has installed the web CA certificate.
 - **Limit:** `.local` names do not cross VLANs or routed subnets.
 
 ### Workloads talking to each other
@@ -442,9 +442,8 @@ the `.local` names keep working beside it.
 - **Renewal:** automatic, by the leader. It needs internet access. If
   renewal keeps failing, the web UI says so well before expiry.
 - **What it changes for security:** browsers no longer need to trust the
-  cluster CA, which is then used only between nodes. A removed machine that
-  knows the CA key can no longer impersonate the web UI to a browser that
-  uses the domain name.
+  cluster's web CA. A removed machine that knows the web CA key can no
+  longer impersonate the web UI to a browser that uses the domain name.
 - **Limits:**
   - The DNS provider must have an API.
   - Some routers refuse public names that resolve to private addresses and
@@ -660,6 +659,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Go daemon; Podman quadlets; plain processes as a second way to run things.
 - Podman is driven through systemd and its own interfaces; its Go packages
   are not pulled in (2026-12-03). cgo is allowed.
+- Post-quantum cryptography is required (2026-12-03): hybrid ML-KEM key
+  exchange on every TLS connection, browsers included; ML-DSA for node
+  identity; ECDSA only for the certificate browsers see, from a separate
+  web-only CA. Details in the cluster core design, section 4.
 - Targets: Raspberry Pi, Linux, macOS. Windows is low priority.
 - A leader and a single source of truth are required, so the cluster can
   place workloads independently of any one computer, fail them over, and
