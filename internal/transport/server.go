@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -24,8 +25,28 @@ const NodeServerName = "node.homestead.internal"
 const DefaultPort = 7443
 
 // CertSource returns this node's current certificate. It is called for every
-// handshake, so a renewed certificate is used from the next connection on.
+// handshake, so a renewed certificate is used from the next connection on. It
+// returns a certificate or an error: a nil certificate with a nil error is an
+// error, and fails the handshake.
 type CertSource func() (*tls.Certificate, error)
+
+// errNoCertificate is the handshake error for a CertSource that returned
+// neither a certificate nor an error.
+var errNoCertificate = errors.New("transport: the node's CertSource returned neither a certificate nor an error")
+
+// current returns the certificate to present in a handshake. crypto/tls must
+// never see a nil certificate without an error: a server would report that it
+// has no certificates configured, and a client would crash.
+func (cert CertSource) current() (*tls.Certificate, error) {
+	certificate, err := cert()
+	if err != nil {
+		return nil, err
+	}
+	if certificate == nil {
+		return nil, errNoCertificate
+	}
+	return certificate, nil
+}
 
 // ChainVerifier is the check that ca.VerifyChain returns: the certificates
 // are a node certificate from the cluster CA, expiry excused, whatever the
@@ -70,7 +91,7 @@ var nextProtos = []string{"h2", "http/1.1"}
 // Any other server name, or none, gets ordinary HTTPS with no certificate
 // request, so browsers never show a certificate prompt.
 func ServerTLS(cert CertSource, chain ChainVerifier) *tls.Config {
-	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert() }
+	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.current() }
 	node := &tls.Config{
 		GetCertificate: getCertificate,
 		// Go must not judge the chain itself: VerifyConnection applies the

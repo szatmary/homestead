@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/internal/ca"
 )
 
@@ -345,6 +347,33 @@ func TestRenewedCertificatesUsedOnNextConnection(t *testing.T) {
 	}
 	if body != memberCert.SerialNumber.String() {
 		t.Errorf("client presented serial %s, want its renewed certificate's %v", body, memberCert.SerialNumber)
+	}
+}
+
+func TestServerWithoutCertificateFailsHandshake(t *testing.T) {
+	c := newCluster(t)
+	for name, client := range map[string]*http.Client{
+		"node connection":   nodeNameClient(c.join(t, c.now).source),
+		"public connection": c.publicClient(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A node with no certificate yet: its CertSource returns none and no error.
+			srv := c.daemon(t, newNode(t, uuid.New()))
+			if _, _, err := fetch(t.Context(), client, srv.url+"/public"); err == nil {
+				t.Fatal("GET from a server without a certificate succeeded")
+			}
+			srv.log.waitFor(t, "TLS handshake error", errNoCertificate.Error())
+		})
+	}
+}
+
+func TestNodeClientWithoutCertificateFailsCall(t *testing.T) {
+	c := newCluster(t)
+	srv := c.daemon(t, c.join(t, c.now))
+	// A node with no certificate yet: its CertSource returns none and no error.
+	_, _, err := fetch(t.Context(), c.nodeClient(t, newNode(t, uuid.New())), srv.url+"/node")
+	if !errors.Is(err, errNoCertificate) {
+		t.Fatalf("err = %v, want %v", err, errNoCertificate)
 	}
 }
 
