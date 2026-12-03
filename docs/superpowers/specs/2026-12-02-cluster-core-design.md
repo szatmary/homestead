@@ -381,11 +381,24 @@ first kind.
 ### The cluster name
 
 The leader announces `homestead.local` as an address record pointing at
-itself. It is announced as a shared record, meaning more than one machine
-may answer for it. During a network split two leaders both announce it and
-a browser reaches whichever answers first. Each is a live node serving the
-web page, so the name still works. This settles the open question in the
-architecture document.
+itself. One machine owns the name at a time: it is an ordinary unique mDNS
+record, announced with `brutella/dnssd`.
+
+- When leadership changes, the old leader stops announcing and the new one
+  claims the name.
+- During a network split with two leaders, only one keeps the name. mDNS
+  renames the other's claim (to something like `homestead-2.local`). That
+  leader, like every node, is always reachable at its own hostname, for
+  example `https://nuc-office.local:7443`.
+- The web page lists every node's own address so the user can reach a
+  particular node directly.
+- The library does not notice when the machine's address changes on macOS,
+  so the daemon re-registers the name when its address changes.
+
+A shared record that several machines could answer was the first design. No
+pure-Go mDNS library supports it (risk check 1, 2026-12-03), and the owner
+chose the unique record over writing a responder. This settles the open
+question in the architecture document.
 
 ## 11. Joining
 
@@ -697,7 +710,7 @@ cluster status, sidebar):
   approve and reject buttons; the node list with role, state, and live
   usage with a small trend graph. A banner when there is no leader or any
   pair of nodes is skewed.
-- **Node detail:** fixed facts, usage history, name and priority settings,
+- **Node detail:** the node's own address, fixed facts, usage history, name and priority settings,
   remove. Removing a leader-eligible node shows the warning from section
   12.
 - **Settings:** API tokens, change password, the CA fingerprint, download
@@ -780,8 +793,9 @@ to the owner; do not work around it.
 
 1. **mDNS on macOS.** A pure-Go mDNS library must work alongside the
    system's own responder, and must be able to announce `homestead.local`
-   as a shared address record that Macs, Linux machines, and phones
-   resolve.
+   as an address record that Macs, Linux machines, and phones resolve.
+   (Checked 2026-12-03: `brutella/dnssd` does this as a unique record; a
+   shared record is not possible. See section 10.)
 2. **Two TLS behaviours on one port.** Selecting the certificate
    requirement by server name, with Connect streaming over HTTP/2 between
    nodes, and no certificate prompt in Safari, Chrome, or Firefox.
@@ -854,7 +868,8 @@ to the owner; do not work around it.
 - Certificates valid 30 days, with renewal allowed after expiry for
   approved members.
 - All members hold the member list, including workers.
-- `homestead.local` as a shared record, so two leaders may both answer.
+- `homestead.local` as a unique record owned by one leader at a time
+  (chosen by the owner on 2026-12-03 after the shared-record check failed).
 - Browser sessions stored in the store, lasting 30 days.
 - GPU sources: Nvidia and AMD on Linux, Apple silicon on macOS.
 - No activity record in the core.

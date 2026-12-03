@@ -863,13 +863,13 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   type Discoverer interface {
       Announce(ctx context.Context, a Announcement) error            // until ctx is done
       Browse(ctx context.Context) (<-chan Announcement, error)
-      AnnounceClusterName(ctx context.Context, ip net.IP) error      // shared address record, until ctx is done
+      AnnounceClusterName(ctx context.Context, ip net.IP) error      // unique address record via a carrier service, until ctx is done; re-registers when ip changes
   }
-  func NewMDNS(log *slog.Logger) (Discoverer, error)                 // the library recorded in Task 0
+  func NewMDNS(log *slog.Logger) (Discoverer, error)                 // github.com/brutella/dnssd (Task 0 result)
   ```
   `Core`: every member announces itself and browses; an announcement with a matching cluster fingerprint becomes a dial candidate, and trust is still decided by `ca.VerifyPeer`. The leader, and only the leader, runs `AnnounceClusterName`; it stops within one heartbeat interval of ceasing to lead.
 
-- [ ] **tests:** `TestMDNSAnnounceBrowseRoundTrip` (real multicast on loopback or the default interface; skipped with `t.Skip` and a stated reason only when the interface has no multicast flag); `TestOtherClusterIgnored` (fake discoverer announces another fingerprint → no dial attempted); `TestOnlyLeaderAnnouncesClusterName` and `TestBothLeadersAnnounceDuringSplit` (fake discoverer records calls); `TestNodeJoinedByAddressLearnsPeersWithoutDiscovery` — a node whose fake discoverer delivers nothing still connects to every member through heartbeat peer lists.
+- [ ] **tests:** `TestMDNSAnnounceBrowseRoundTrip` (real multicast on loopback or the default interface; skipped with `t.Skip` and a stated reason only when the interface has no multicast flag); `TestOtherClusterIgnored` (fake discoverer announces another fingerprint → no dial attempted); `TestOnlyLeaderAnnouncesClusterName` and `TestBothLeadersAnnounceDuringSplit` (fake discoverer records calls; with the real library one of the two is renamed by mDNS, which spec §10 accepts); `TestClusterNameReRegistersOnAddressChange`; `TestNodeJoinedByAddressLearnsPeersWithoutDiscovery` — a node whose fake discoverer delivers nothing still connects to every member through heartbeat peer lists.
 - [ ] **fail → implement → pass** — `go test ./internal/discovery/ ./internal/clustertest/`
 - [ ] **commit** — `feat: add LAN discovery and the homestead.local name`
 

@@ -376,8 +376,9 @@ volume available at the right path before the workload starts.
   router needs no changes. When a workload moves, the new node announces the
   name and the old one stops.
 - **Cluster name.** The cluster itself has one name, `homestead.local`,
-  announced by the leader. It is the address the user types into a browser
-  and it always leads to a live node.
+  announced by the leader. It is the address the user types into a browser.
+  One machine owns it at a time; during a network split the second leader
+  is reached at its own hostname instead.
 - **Built-in web proxy.** Every node runs a proxy for web workloads. Any node
   accepts a request, identifies the workload from the requested name, and
   forwards it to the node running that workload. The proxy can serve HTTPS
@@ -730,6 +731,4 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - How "newest edit" is decided when machine clocks disagree.
 - The wire protocol between daemons.
 - The exact discovery and naming protocol.
-- What happens to the `homestead.local` name when a network split leaves two
-  leaders both announcing it.
 - Heartbeat intervals, failure timeouts, and the probation length.
