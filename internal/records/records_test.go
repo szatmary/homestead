@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/store"
@@ -85,6 +86,48 @@ func TestSecret(t *testing.T) {
 	f.PutRaw(t, store.Key{Kind: store.KindSecret, ID: "bad"}, []byte{0xff, 0xff, 0xff})
 	if _, _, err := Secret(f.Store, "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
 		t.Fatalf("Secret(bad) = %v; want error naming bad", err)
+	}
+}
+
+func TestCheckSticky(t *testing.T) {
+	id := uuid.New()
+	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
+	settingKey := store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}
+	node := func(state pb.NodeState) []byte {
+		b, err := proto.Marshal(&pb.NodeRecord{Id: id.String(), State: state, Priority: pb.Priority_PRIORITY_NORMAL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	removed, approved := node(pb.NodeState_NODE_STATE_REMOVED), node(pb.NodeState_NODE_STATE_APPROVED)
+
+	for name, tc := range map[string]struct {
+		r       store.Record
+		wantErr string // "" for a record that passes; otherwise text the error must contain
+	}{
+		"sticky REMOVED node":             {r: store.Record{Key: nodeKey, Value: removed, Sticky: true}},
+		"approved node":                   {r: store.Record{Key: nodeKey, Value: approved}},
+		"deleted node":                    {r: store.Record{Key: nodeKey, Deleted: true}},
+		"setting":                         {r: store.Record{Key: settingKey, Value: []byte("v")}},
+		"REMOVED node that is not sticky": {r: store.Record{Key: nodeKey, Value: removed}, wantErr: "REMOVED but not sticky"},
+		"sticky approved node":            {r: store.Record{Key: nodeKey, Value: approved, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"sticky deleted node":             {r: store.Record{Key: nodeKey, Deleted: true, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"sticky setting":                  {r: store.Record{Key: settingKey, Value: []byte("v"), Sticky: true}, wantErr: "only a REMOVED node record"},
+		"node that does not decode":       {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := CheckSticky(tc.r)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckSticky = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.r.Key.ID) {
+				t.Fatalf("CheckSticky = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
+			}
+		})
 	}
 }
 

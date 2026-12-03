@@ -1,5 +1,6 @@
-// Package records decodes the typed records the cluster keeps in the store.
-// It only reads; writers go through the store with the same encodings.
+// Package records decodes the typed records the cluster keeps in the store,
+// and checks the rules their contents must follow (CheckSticky). It only
+// reads; writers go through the store with the same encodings.
 package records
 
 import (
@@ -88,6 +89,40 @@ func Probation(s *store.Store) (time.Duration, error) {
 		return 0, fmt.Errorf("records: setting %q is %d seconds; want 1 to %d", SettingProbationSeconds, seconds, maxProbationSeconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+// CheckSticky returns an error, naming the record, unless r is sticky exactly
+// when it is a REMOVED node record that is not deleted. A sticky record wins
+// against every other version of its key forever (store.Wins), which only a
+// removal may do, since removal is permanent; a sticky record of any other
+// kind could never be corrected. A node record whose value does not decode is
+// an error. Every record received from another node, and every record
+// written, must pass this check.
+func CheckSticky(r store.Record) error {
+	removed, err := isRemovedNode(r)
+	if err != nil {
+		return err
+	}
+	switch {
+	case removed && !r.Sticky:
+		return fmt.Errorf("records: node record %q is REMOVED but not sticky: a removal must win against every other version", r.Key.ID)
+	case !removed && r.Sticky:
+		return fmt.Errorf("records: %s record %q is sticky, but only a REMOVED node record that is not deleted may be", r.Key.Kind, r.Key.ID)
+	}
+	return nil
+}
+
+// isRemovedNode reports whether r is a node record, not deleted, whose state
+// is REMOVED.
+func isRemovedNode(r store.Record) (bool, error) {
+	if r.Key.Kind != store.KindNode || r.Deleted {
+		return false, nil
+	}
+	n, err := decodeNode(r)
+	if err != nil {
+		return false, err
+	}
+	return n.GetState() == pb.NodeState_NODE_STATE_REMOVED, nil
 }
 
 func decodeNode(r store.Record) (*pb.NodeRecord, error) {
