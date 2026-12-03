@@ -574,6 +574,21 @@ func TestKeyringCurrentWithEmptySettingIsError(t *testing.T) {
 	}
 }
 
+// The names of the system secrets are kept in the store: a renamed constant
+// would lose its secret.
+func TestSystemSecretNames(t *testing.T) {
+	for got, want := range map[string]string{
+		SecretCAKey:         "system/ca-key",
+		SecretWebCAKey:      "system/web-ca-key",
+		SecretAdminPassword: "system/admin-password",
+		SecretSetupCode:     "system/setup-code",
+	} {
+		if got != want {
+			t.Errorf("system secret %q, want %q", got, want)
+		}
+	}
+}
+
 func TestKeyringOpenSecret(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)

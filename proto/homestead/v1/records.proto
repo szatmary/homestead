@@ -40,6 +40,8 @@ message Facts {
 message NodeRecord {
   string id = 1; // canonical UUID text
   string name = 2;
+  // The PKIX DER of the node's ML-DSA-65 certificate key. The leader signs
+  // node certificates only for this key.
   bytes cert_public_key = 3;
   bytes wrap_public_key = 4; // hpke.MLKEM768X25519() public key, PublicKey.Bytes()
   NodeState state = 5;
@@ -47,6 +49,10 @@ message NodeRecord {
   Facts facts = 7;
   string join_code = 8;
   google.protobuf.Timestamp pending_since = 9;
+  // The PKIX DER of the node's ECDSA P-256 web key. As for cert_public_key,
+  // the leader signs web certificates only for this key, and a node keeps the
+  // same web key across renewals.
+  bytes web_public_key = 10;
 }
 
 message SecretRecord {

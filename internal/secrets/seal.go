@@ -18,7 +18,12 @@ const SystemPrefix = "system/"
 
 // Names of the system secrets.
 const (
-	SecretCAKey         = SystemPrefix + "ca-key"
+	// SecretCAKey is the cluster CA's ML-DSA-65 private key, which signs node
+	// certificates.
+	SecretCAKey = SystemPrefix + "ca-key"
+	// SecretWebCAKey is the web CA's ECDSA P-256 private key, which signs the
+	// web certificates that browsers are shown.
+	SecretWebCAKey      = SystemPrefix + "web-ca-key"
 	SecretAdminPassword = SystemPrefix + "admin-password"
 	SecretSetupCode     = SystemPrefix + "setup-code"
 )
