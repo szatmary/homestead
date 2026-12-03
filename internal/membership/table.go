@@ -11,6 +11,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // Peer is what this node knows about a peer from its latest heartbeat.
@@ -139,11 +140,15 @@ func (t *Table) Observe(hb Heartbeat) {
 // cannot bring back a removed node. A known node's address is replaced only
 // while the node is not connected or has no address: a working connection is
 // never disturbed by gossip, and a node that went quiet gets the fresh hint.
-// An address that is not host:port is a programming error, and Hint panics.
-func (t *Table) Hint(p PeerAddr) {
-	if err := checkAddr(p.Addr); err != nil {
-		panic(fmt.Sprintf("membership: Hint for node %s: %v", p.ID, err))
+// The table keeps the address in canonical form. An address that is not a
+// node address, as transport.ParseNodeAddr defines it, is an error, and the
+// hint is not kept.
+func (t *Table) Hint(p PeerAddr) error {
+	addr, err := transport.ParseNodeAddr(p.Addr)
+	if err != nil {
+		return fmt.Errorf("membership: address hint for node %s: %w", p.ID, err)
 	}
+	p.Addr = addr
 	hints := t.admissible([]PeerAddr{p})
 
 	t.mu.Lock()
@@ -152,6 +157,7 @@ func (t *Table) Hint(p PeerAddr) {
 	for _, p := range hints {
 		t.hint(p, now)
 	}
+	return nil
 }
 
 // admissible returns the hints the table may keep: those for members other

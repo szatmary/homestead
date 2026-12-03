@@ -107,8 +107,8 @@ func TestRunnerLearnsPeersFromPeerList(t *testing.T) {
 	nodeC := newNode(net, clk, c, addrC, worker)
 	nodeB := newNode(net, clk, b, addrB, worker)
 	nodeA := newNode(net, clk, a, addrA, worker)
-	nodeB.table.Hint(PeerAddr{ID: c, Addr: addrC})
-	nodeA.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, nodeB.table, PeerAddr{ID: c, Addr: addrC})
+	mustHint(t, nodeA.table, PeerAddr{ID: b, Addr: addrB})
 	for _, n := range []*testNode{nodeA, nodeB, nodeC} {
 		n.run(t)
 	}
@@ -135,7 +135,7 @@ func TestRunnerSweepFiresOnChangeWhenPeerGoesQuiet(t *testing.T) {
 		return reply(clk, b, worker), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 	waitFor(t, n.table.OnChange, func() bool { return isConnected(n.table, b) }, "a to reach b")
 
@@ -166,7 +166,7 @@ func TestRunnerStopsCallingForgottenPeer(t *testing.T) {
 	h, entered, ended := blocking()
 	net.listen(addrB, h)
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 
 	receive(t, entered, "a heartbeat to b")
@@ -182,11 +182,11 @@ func TestRunnerFollowsNewAddress(t *testing.T) {
 	net.listen(addrB, old)
 	net.listen("10.0.0.22:7443", fresh)
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 
 	receive(t, oldEntered, "a heartbeat to b's old address")
-	n.table.Hint(PeerAddr{ID: b, Addr: "10.0.0.22:7443"})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: "10.0.0.22:7443"})
 	receive(t, oldEnded, "the heartbeat to b's old address to be cancelled")
 	receive(t, freshEntered, "a heartbeat to b's new address")
 }
@@ -205,8 +205,8 @@ func TestRunReturnsWhenThisNodeIsRemoved(t *testing.T) {
 		return nil, connect.NewError(connect.CodeUnavailable, "refused").WithCause(transport.ErrRemoved)
 	})
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
-	n.table.Hint(PeerAddr{ID: c, Addr: addrC})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: c, Addr: addrC})
 	result, cancel := n.start()
 	defer cancel()
 
@@ -242,7 +242,7 @@ func TestRunnerLogsTransitionsOnly(t *testing.T) {
 		return reply(clk, b, worker), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 
 	for range results {
@@ -281,7 +281,7 @@ func TestRunnerRefusesReplyFromAnotherNode(t *testing.T) {
 		return reply(clk, c, worker), nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
-	n.table.Hint(PeerAddr{ID: b, Addr: addrB})
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 
 	n.log.waitForRecord(t, func(r logged) bool { return r.kind() == "bad-reply" }, "the bad reply to be logged")

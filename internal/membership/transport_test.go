@@ -61,7 +61,7 @@ func newOverTransport(t *testing.T) *overTransport {
 
 	o.callerTable = NewTable(o.caller.ID, o.clock, everyone)
 	o.callerRunner = NewRunner(o.callerTable, o.clock, o.clients, func() Status { return worker }, slog.New(o.callerLog))
-	o.callerTable.Hint(PeerAddr{ID: o.server.ID, Addr: o.serverAddr})
+	mustHint(t, o.callerTable, PeerAddr{ID: o.server.ID, Addr: o.serverAddr})
 	return o
 }
 

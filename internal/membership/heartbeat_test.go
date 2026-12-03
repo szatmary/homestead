@@ -2,6 +2,7 @@ package membership
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,6 +46,31 @@ func TestEncodeWorkerSendsNoRank(t *testing.T) {
 	}
 	if m := encodeHeartbeat(heartbeat(a, worker, start)); m.GetLeader() != "" {
 		t.Fatalf("a heartbeat with no leader carries leader %q", m.GetLeader())
+	}
+}
+
+func TestDecodeRefusesBadPeerAddress(t *testing.T) {
+	for _, addr := range []string{"a/b:7443", "user@evil:7443", "host:abc", "10.0.0.1:99999", "ünï.local:7443"} {
+		t.Run(addr, func(t *testing.T) {
+			m := encodeHeartbeat(heartbeat(a, worker, start))
+			m.Peers = []*pb.PeerAddr{{Id: c.String(), Addr: "10.0.0.3:7443"}, {Id: b.String(), Addr: addr}}
+			_, err := decodeHeartbeat(m)
+			if err == nil || !strings.Contains(err.Error(), "field peers[1].addr") || !strings.Contains(err.Error(), strconv.Quote(addr)) {
+				t.Fatalf("err = %v, want one naming field peers[1].addr and the address %q", err, addr)
+			}
+		})
+	}
+}
+
+func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
+	m := encodeHeartbeat(heartbeat(a, worker, start))
+	m.Peers = []*pb.PeerAddr{{Id: b.String(), Addr: "Kitchen.Local:07443"}}
+	hb, err := decodeHeartbeat(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []PeerAddr{{ID: b, Addr: "kitchen.local:7443"}}; !reflect.DeepEqual(hb.Peers, want) {
+		t.Fatalf("Peers = %v, want %v", hb.Peers, want)
 	}
 }
 

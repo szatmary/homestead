@@ -10,7 +10,6 @@ package membership
 import (
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +18,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 const (
@@ -31,8 +31,8 @@ const (
 	SkewLimit = 10 * time.Minute
 )
 
-// PeerAddr is where a node can be called: Addr is host:port, the host an IP
-// address or an ASCII hostname.
+// PeerAddr is where a node can be called: Addr is a node address, as
+// transport.ParseNodeAddr defines it. The table keeps it in canonical form.
 type PeerAddr struct {
 	ID   uuid.UUID
 	Addr string
@@ -82,19 +82,6 @@ func (s Status) check(id uuid.UUID) error {
 		return fmt.Errorf("heartbeat field rank: node %s has no rank but carries %+v", id, s.Rank)
 	case s.Eligible && !s.Ranked:
 		return fmt.Errorf("heartbeat field eligible: node %s says it is eligible, but only a ranked node can be", id)
-	}
-	return nil
-}
-
-// checkAddr returns an error unless addr is host:port with neither part
-// empty.
-func checkAddr(addr string) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("address %q is not host:port: %w", addr, err)
-	}
-	if host == "" || port == "" {
-		return fmt.Errorf("address %q is not host:port: it has no host or no port", addr)
 	}
 	return nil
 }
@@ -170,10 +157,11 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 		if err != nil {
 			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].id", i), err)
 		}
-		if err := checkAddr(p.GetAddr()); err != nil {
+		addr, err := transport.ParseNodeAddr(p.GetAddr())
+		if err != nil {
 			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
 		}
-		hb.Peers = append(hb.Peers, PeerAddr{ID: id, Addr: p.GetAddr()})
+		hb.Peers = append(hb.Peers, PeerAddr{ID: id, Addr: addr})
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, err

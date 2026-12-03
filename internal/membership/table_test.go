@@ -2,6 +2,8 @@ package membership
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,7 +185,7 @@ func TestMarkSkewedHoldsUntilNextHeartbeat(t *testing.T) {
 
 func TestMarkSkewedOnUnseenPeerChangesNothing(t *testing.T) {
 	tb := NewTable(self, clock.NewFake(start), everyone)
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	changed := tb.OnChange()
 	tb.MarkSkewed(a)
 	tb.MarkSkewed(b)
@@ -201,8 +203,8 @@ func TestHintIgnoresNonMembers(t *testing.T) {
 	clk := clock.NewFake(start)
 	m := members(a, b)
 	tb := NewTable(self, clk, m.isMember)
-	tb.Hint(PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
-	tb.Hint(PeerAddr{ID: d, Addr: "10.0.0.4:7443"})
+	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	mustHint(t, tb, PeerAddr{ID: d, Addr: "10.0.0.4:7443"})
 	if got := addrOf(tb, d); got != "" {
 		t.Fatalf("a hint for non-member d was kept: %q", got)
 	}
@@ -222,26 +224,26 @@ func TestHintRules(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 
-	tb.Hint(PeerAddr{ID: self, Addr: "10.0.0.5:7443"})
+	mustHint(t, tb, PeerAddr{ID: self, Addr: "10.0.0.5:7443"})
 	if len(tb.KnownAddrs()) != 0 {
 		t.Fatalf("a hint for this node itself was kept: %v", tb.KnownAddrs())
 	}
 
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.1:7443" {
 		t.Fatalf("unknown peer's hint not added: %q", got)
 	}
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a new address for a peer that is not connected did not replace the old one: %q", got)
 	}
 	tb.Observe(heartbeat(a, worker, clk.Now()))
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a hint replaced the address of a connected peer: %q", got)
 	}
 	clk.Advance(DownAfter + time.Millisecond)
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.21:7443" {
 		t.Fatalf("a hint did not replace the address of a peer that went quiet: %q", got)
 	}
@@ -251,7 +253,7 @@ func TestHintRules(t *testing.T) {
 	if got := addrOf(tb, b); got != "" {
 		t.Fatalf("a peer known only from inbound heartbeats has address %q", got)
 	}
-	tb.Hint(PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 	if got := addrOf(tb, b); got != "10.0.0.2:7443" {
 		t.Fatalf("a hint did not give an address to a connected peer that had none: %q", got)
 	}
@@ -261,7 +263,7 @@ func TestPeerListIsAddressHints(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
 	tb.Observe(heartbeat(b, worker, clk.Now()))
-	tb.Hint(PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 	tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{
 		{ID: self, Addr: "10.0.0.5:7443"},
 		{ID: b, Addr: "10.0.0.22:7443"},
@@ -273,24 +275,31 @@ func TestPeerListIsAddressHints(t *testing.T) {
 	}
 }
 
-func TestHintRefusesBadAddress(t *testing.T) {
+func TestHintRefusesWhatIsNotANodeAddress(t *testing.T) {
 	tb := NewTable(self, clock.NewFake(start), everyone)
-	for _, addr := range []string{"", "10.0.0.1", ":7443", "10.0.0.1:"} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("Hint accepted the address %q", addr)
-				}
-			}()
-			tb.Hint(PeerAddr{ID: a, Addr: addr})
-		}()
+	for _, addr := range []string{"", "10.0.0.1", ":7443", "a/b:7443", "user@evil:7443", "host:abc", "10.0.0.1:99999", "ünï.local:7443"} {
+		err := tb.Hint(PeerAddr{ID: a, Addr: addr})
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(addr)) {
+			t.Errorf("Hint(%q) = %v, want an error naming the address", addr, err)
+		}
+	}
+	if got := tb.KnownAddrs(); len(got) != 0 {
+		t.Fatalf("refused hints were kept: %v", got)
+	}
+}
+
+func TestHintKeepsTheCanonicalAddress(t *testing.T) {
+	tb := NewTable(self, clock.NewFake(start), everyone)
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "Kitchen.Local:07443"})
+	if got := addrOf(tb, a); got != "kitchen.local:7443" {
+		t.Fatalf("kept %q, want the canonical kitchen.local:7443", got)
 	}
 }
 
 func TestForgetRemovesPeerAndAddress(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Hint(PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	tb.Observe(heartbeat(a, worker, clk.Now()))
 	changed := tb.OnChange()
 	tb.Forget(a)
@@ -363,7 +372,7 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 	}
 
 	changed = tb.OnChange()
-	tb.Hint(PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 	if closed(changed) {
 		t.Fatal("a new address hint fired OnChange")
 	}

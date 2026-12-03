@@ -100,6 +100,14 @@ func heartbeat(id uuid.UUID, s Status, wall time.Time) Heartbeat {
 	return Heartbeat{From: id, Status: s, Wall: wall}
 }
 
+// mustHint gives tb the address hint p, which must be a node address.
+func mustHint(t testing.TB, tb *Table, p PeerAddr) {
+	t.Helper()
+	if err := tb.Hint(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // closed reports whether ch, from OnChange, has been closed.
 func closed(ch <-chan struct{}) bool {
 	select {
