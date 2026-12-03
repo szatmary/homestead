@@ -47,6 +47,9 @@ func NewRunner(t *Table, c clock.Clock, clients func(addr string) pbconnect.Peer
 // address when the address changes. Every Interval it also sweeps the table,
 // so that a peer that has gone down fires OnChange.
 //
+// A call the peer has not answered within DownAfter, by the Runner's clock, is
+// cancelled and fails as timed out; the goroutine carries on.
+//
 // A failed call is logged when a peer starts failing, fails in a new way, or
 // recovers, never on every call, and the peer is not observed. The exception
 // is a peer refusing this node as removed: Run then stops every goroutine and
@@ -135,16 +138,26 @@ func (r *Runner) heartbeats(ctx context.Context, p PeerAddr, removed chan<- erro
 	}
 }
 
-// errBadReply means a peer's reply was not a valid heartbeat of its own.
-var errBadReply = errors.New("membership: bad heartbeat reply")
+var (
+	// errBadReply means a peer's reply was not a valid heartbeat of its own.
+	errBadReply = errors.New("membership: bad heartbeat reply")
+	// errCallTimeout means a peer did not answer a heartbeat within DownAfter.
+	errCallTimeout = errors.New("membership: heartbeat call timed out")
+)
 
 // call sends this node's heartbeat to peer p at p.Addr, and observes the
 // reply as an answer from that address. Only a reply from p is observed: the
 // node client refuses a response from any other node, and the heartbeat in it
-// must be p's.
+// must be p's. A call that p has not answered within DownAfter is cancelled,
+// and call returns an error wrapping errCallTimeout.
 func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServiceClient) error {
+	ctx, release := r.withCallDeadline(ctx, p)
+	defer release()
 	resp, err := client.Heartbeat(transport.WithPeer(ctx, p.ID), &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(r.heartbeat())})
 	if err != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, errCallTimeout) {
+			return cause
+		}
 		return err
 	}
 	hb, err := decodeHeartbeat(resp.GetHeartbeat())
@@ -156,6 +169,28 @@ func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServ
 	}
 	r.table.observeReply(hb, p.Addr)
 	return nil
+}
+
+// withCallDeadline returns a context that is cancelled once DownAfter has
+// passed on the Runner's clock, with a cause wrapping errCallTimeout that
+// names p. release cancels it, and returns once nothing watches the clock for
+// it any longer.
+func (r *Runner) withCallDeadline(ctx context.Context, p PeerAddr) (_ context.Context, release func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	expired := r.clock.After(DownAfter)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-expired:
+			cancel(fmt.Errorf("%w: node %s at %s did not answer within %v", errCallTimeout, p.ID, p.Addr, DownAfter))
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		cancel(nil)
+		<-watched
+	}
 }
 
 // ServeHeartbeat is PeerService's Heartbeat: it observes the caller's
@@ -219,6 +254,8 @@ var failureKinds = []struct {
 	{ca.ErrKeyMismatch, "peer-key-mismatch"},
 	{ca.ErrExpired, "peer-expired"},
 	{errBadReply, "bad-reply"},
+	// The peer did not answer in time.
+	{errCallTimeout, "timed-out"},
 }
 
 // failureKind names the way err failed a call. An error of no listed kind is

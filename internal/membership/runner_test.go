@@ -311,6 +311,51 @@ func TestRunnerLogsTransitionsOnly(t *testing.T) {
 	}
 }
 
+func TestRunnerGivesUpOnAStalledCall(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	stalled := make(chan struct{}, 1)
+	var made atomic.Int32
+	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		if made.Add(1) == 1 {
+			stalled <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return reply(clk, b, worker), nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	receive(t, stalled, "the first heartbeat to b, which b never answers")
+	clk.Advance(DownAfter)
+	n.log.waitForRecord(t, func(r logged) bool { return r.message == "heartbeats to peer recovered" },
+		"the stalled call to be given up and the next one to succeed")
+	if !isConnected(n.table, b) {
+		t.Fatal("b is not connected after the call that followed the stalled one")
+	}
+	got := n.log.all()
+	want := []struct {
+		level slog.Level
+		kind  string
+	}{
+		{slog.LevelWarn, "timed-out"},
+		{slog.LevelInfo, ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("logged %d records, want %d: %v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].level != w.level || got[i].kind() != w.kind {
+			t.Errorf("record %d = %v, want level %v and kind %q", i, got[i], w.level, w.kind)
+		}
+	}
+	if err := got[0].attrs["err"].String(); !strings.Contains(err, addrB) || !strings.Contains(err, DownAfter.String()) {
+		t.Errorf("the timeout %q does not name the address %s and the limit %v", err, addrB, DownAfter)
+	}
+}
+
 func TestRunnerRefusesReplyFromAnotherNode(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()
