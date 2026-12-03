@@ -17,6 +17,7 @@ firewall is off (`socketfilterfw --getglobalstate` → `Firewall is disabled`).
 | Risk 2, TLS split | **PASS** on every machine check. Browsers: PENDING-OWNER. |
 | Risk 3, Apple GPU | **PASS.** |
 | Risk 4, battery and wired | **PASS** on this Mac. Linux is unverified until Task 22. |
+| Risk check 5, post-quantum TLS (Task PQ2) | **PASS** on every machine check. Go clients are shown the ML-DSA-65 certificate. A client limited to classical groups, or to TLS 1.2, is refused. OpenSSL and curl offering only classical signature schemes are shown the ECDSA web certificate. Browsers: PENDING-OWNER. |
 
 **Step 8 decision:** a pass condition failed: spec §10 requires a shared
 `homestead.local` record. The checks stopped at that point. `spikes/` is kept
@@ -734,3 +735,232 @@ Risk 1's shared-record requirement is dropped. `homestead.local` is a unique
 record announced with `github.com/brutella/dnssd`, owned by one leader at a
 time. Spec section 10 is amended accordingly. The remaining checks passed or
 are pending the owner as listed above, so the build proceeds.
+
+## Risk check 5: post-quantum TLS with browsers (Task PQ2)
+
+Spec §18, risk 5. Run on 2026-12-03 on the same Mac as the checks above.
+
+### What ran
+
+`spikes/pqtls/main.go` is not committed: `spikes/` is gitignored, so it exists
+only in this working tree. It makes a throwaway cluster CA (ML-DSA-65) and web
+CA (ECDSA P-256) in memory. Each issues one certificate for a throwaway node
+with hostname `localhost`, through `ca.SignNode` and `ca.SignWeb`. The names
+are `localhost`, `localhost.local` and `homestead.local`.
+
+It serves on `:7443` with the daemon's own TLS configuration,
+`transport.ServerTLS`:
+
+- TLS 1.3 only, with the hybrid ML-KEM groups X25519MLKEM768,
+  SecP256r1MLKEM768 and SecP384r1MLKEM1024. Any other client is refused at
+  the handshake.
+- A client that can verify the ML-DSA node certificate is shown it
+  (`ClientHelloInfo.SupportsCertificate`). Every other client is shown the
+  ECDSA web certificate.
+
+The spike wraps the configuration's per-client `GetCertificate` only to
+record which certificate it returned. `/` is a page and `/status` the same
+as text. Each reports:
+
+- the key exchange, TLS version, HTTP protocol and server name;
+- the certificate shown;
+- whether the client offered ML-DSA signatures, and the signature schemes it
+  offered;
+- the user agent.
+
+It writes `spikes/pqtls/ca.crt` and `spikes/pqtls/web-ca.crt` and prints:
+
+```
+Serving https://localhost:7443/ (and /status as text)
+Trust the web CA certificate in each browser: spikes/pqtls/web-ca.crt
+The cluster CA certificate, for Go clients and scripts: spikes/pqtls/ca.crt
+```
+
+`spikes/pqtls/check/main.go`, also uncommitted, runs the Go-client checks
+against it. The OpenSSL and curl checks below were run by hand. In them,
+`both-cas.crt` is `spikes/pqtls/ca.crt` and `spikes/pqtls/web-ca.crt` joined
+into one file. The spike was stopped after the checks.
+
+### Automated checks: PASS
+
+Spec §18's three checks:
+
+| Check | Result |
+|---|---|
+| Go's client is shown the ML-DSA certificate | **PASS** |
+| A client limited to classical groups is refused | **PASS** (Go and OpenSSL) |
+| Browsers complete a handshake and are shown the ECDSA certificate | Machine stand-ins (OpenSSL and curl offering only classical signature schemes) **PASS**. Browsers: PENDING-OWNER, below. |
+
+Go clients, `go run ./spikes/pqtls/check`:
+
+```
+PASS  Go client pinning the cluster CA (transport.PublicClient, as the command-line tool), server name homestead.local
+      TLS 1.3, X25519MLKEM768, HTTP/2.0, shown the ML-DSA-65 node certificate (ML-DSA-65), and the page agrees
+PASS  Go client with default settings trusting both CAs, server name localhost (a browser's)
+      TLS 1.3, X25519MLKEM768, HTTP/2.0, shown the ML-DSA-65 node certificate (ML-DSA-65), and the page agrees
+PASS  Go client offering only classical key exchanges (X25519, P-256)
+      refused at the handshake: remote error: tls: internal error
+PASS  Go client offering at most TLS 1.2
+      refused at the handshake: remote error: tls: internal error
+```
+
+OpenSSL 4.1.0 (`/opt/homebrew/bin/openssl`), as a browser: hybrid group,
+classical signature schemes only, trusting only the web CA. It is shown the
+web certificate and verifies it:
+
+```
+$ printf 'GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' |
+    openssl s_client -connect localhost:7443 -servername localhost -groups X25519MLKEM768 \
+      -sigalgs 'ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha256:rsa_pkcs1_sha256' \
+      -CAfile spikes/pqtls/web-ca.crt -verify_return_error -brief -ign_eof
+Protocol version: TLSv1.3
+Signature type: ecdsa_secp256r1_sha256
+Verification: OK
+Negotiated TLS1.3 group: X25519MLKEM768
+key exchange: X25519MLKEM768
+TLS version: TLS 1.3
+certificate shown: web certificate (ECDSA P-256, from the web CA)
+ML-DSA signatures offered: false
+signature schemes offered: ECDSAWithP256AndSHA256, ECDSAWithP384AndSHA384, PSSWithSHA256, PKCS1WithSHA256
+```
+
+OpenSSL 4.1.0 with its default signature schemes. Its default list begins
+with ML-DSA (`MLDSA65, MLDSA87, MLDSA44, ...`), so it is shown the node
+certificate and verifies it:
+
+```
+Signature type: mldsa65
+Verification: OK
+Negotiated TLS1.3 group: X25519MLKEM768
+certificate shown: node certificate (ML-DSA-65, from the cluster CA)
+ML-DSA signatures offered: true
+```
+
+OpenSSL 4.1.0 with classical groups only (`-groups X25519:P-256`), or with
+`-tls1_2`, is refused:
+
+```
+...:tlsv1 alert internal error:ssl/record/rec_layer_s3.c:910:SSL alert number 80
+```
+
+The server logged one Warn per client address, as designed. A second
+refusal from the same address within the hour logged nothing more:
+
+```
+WARN refused a client at the TLS handshake client=127.0.0.1 reason="transport: the client offered no post-quantum key exchange (hybrid ML-KEM); see the supported browsers"
+WARN refused a client at the TLS handshake client=::1 reason="transport: the client offered no post-quantum key exchange (hybrid ML-KEM); see the supported browsers"
+```
+
+A refused client sees the alert `internal_error` (80). That is what
+`crypto/tls` sends when `GetConfigForClient` returns an error.
+
+### curl
+
+This Mac's system curl does **not** support `--curves X25519MLKEM768`:
+
+```
+$ /usr/bin/curl --version
+curl 8.7.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
+$ /usr/bin/curl -v --curves X25519MLKEM768 --cacert both-cas.crt https://localhost:7443/status
+* failed setting curves list: 'X25519MLKEM768'
+curl: (59) failed setting curves list: 'X25519MLKEM768'
+```
+
+Without `--curves` it offers no hybrid group, so the server refuses it:
+
+```
+curl: (35) LibreSSL/3.3.6: error:1404B438:SSL routines:ST_CONNECT:tlsv1 alert internal error
+```
+
+Homebrew's curl (`/opt/homebrew/opt/curl/bin/curl`, keg-only) does support
+it. It offers ML-DSA signatures, so it is shown the node certificate:
+
+```
+$ curl --version
+curl 8.23.0 (aarch64-apple-darwin27.0.0) libcurl/8.23.0 OpenSSL/4.1.0 ...
+$ curl -v --curves X25519MLKEM768 --cacert both-cas.crt https://localhost:7443/status
+* ALPN: curl offers h2,http/1.1
+* SSL connection using TLSv1.3 / TLS_AES_128_GCM_SHA256 / X25519MLKEM768 / id-ml-dsa-65
+* ALPN: server accepted h2
+* Server certificate:
+*   issuer: CN=Homestead cluster CA
+*   Certificate level 0: Public key type ML-DSA-65 (15616/192 Bits/secBits), signed using ML-DSA-65
+*   Certificate level 1: Public key type ML-DSA-65 (15616/192 Bits/secBits), signed using ML-DSA-65
+*   subjectAltName: "localhost" matches cert's "localhost"
+< HTTP/2 200
+key exchange: X25519MLKEM768
+TLS version: TLS 1.3
+HTTP protocol: HTTP/2.0
+server name sent: localhost
+certificate shown: node certificate (ML-DSA-65, from the cluster CA)
+ML-DSA signatures offered: true
+user agent: curl/8.23.0
+```
+
+The same curl with `--sigalgs 'ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256'`
+is shown the web certificate, and verifies it against the web CA alone:
+
+```
+* SSL connection using TLSv1.3 / TLS_AES_128_GCM_SHA256 / X25519MLKEM768 / id-ecPublicKey
+*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+certificate shown: web certificate (ECDSA P-256, from the web CA)
+```
+
+Trusting only the web CA, with its default signature schemes, the same curl
+fails. It is shown the node certificate, which the web CA did not issue:
+
+```
+curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)
+```
+
+**Note for the owner.** The server shows the node certificate to any client
+that offers ML-DSA signatures, whichever CA that client trusts. A client
+that trusts only the web CA fails as soon as it starts to offer ML-DSA. No
+browser offers ML-DSA today, but one may later, and OpenSSL 4.1 already
+does. So scripts must pin the cluster CA, as `transport.PublicClient` does.
+
+### PENDING-OWNER: browsers
+
+On this Mac, from the repository root:
+
+1. `go run ./spikes/pqtls`. It prints `https://localhost:7443/` and
+   `spikes/pqtls/web-ca.crt`. The CAs are new on each run, so trust the file
+   that run wrote.
+2. Trust `spikes/pqtls/web-ca.crt` for websites.
+   - **Safari and Chrome** use the macOS keychain:
+
+     ```sh
+     security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db spikes/pqtls/web-ca.crt
+     ```
+
+     This asks for the login password.
+   - **Firefox:** Settings → Privacy & Security → Certificates → View
+     Certificates → Authorities → Import. Tick "Trust this CA to identify
+     websites".
+3. In each browser, open `https://localhost:7443/`.
+   - **Pass:**
+     - the page loads with no certificate warning;
+     - key exchange is a hybrid group, such as `X25519MLKEM768`;
+     - TLS version is `TLS 1.3`;
+     - certificate shown is `web certificate (ECDSA P-256, from the web CA)`.
+   - If the browser cannot make a hybrid ML-KEM key exchange, the page does
+     not load and the terminal logs `refused a client at the TLS handshake`
+     with the reason.
+   - If the page shows the node certificate, the browser offered ML-DSA. It
+     then fails verification, because only the web CA is trusted. Record it:
+     see the note under curl above.
+4. Record, for each browser: the version and the page's rows, including
+   "ML-DSA signatures offered".
+5. Ctrl-C stops the spike. Then remove the trust:
+   - Safari and Chrome:
+     `security delete-certificate -c "Homestead cluster web CA" ~/Library/Keychains/login.keychain-db`;
+   - Firefox: delete it under Authorities.
+
+   The CA keys were only in the stopped process's memory, so the old
+   certificates are inert. Removing them keeps the trust store clean.
+
+| Browser | Version | Key exchange | Certificate shown | ML-DSA offered | Result |
+|---|---|---|---|---|---|
+| Safari | | | | | PENDING-OWNER |
+| Chrome | | | | | PENDING-OWNER |
+| Firefox | | | | | PENDING-OWNER |
