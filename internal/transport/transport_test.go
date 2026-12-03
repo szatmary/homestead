@@ -377,21 +377,18 @@ func TestPublicClientRejectsUnusableCA(t *testing.T) {
 	}
 }
 
-func TestBootstrapClientExposesPresentedChain(t *testing.T) {
+func TestBootstrapClientLeavesServerChainToCaller(t *testing.T) {
 	c := newCluster(t)
 	serverNode := c.join(t, c.now)
 	srv := c.daemon(t, serverNode)
-	client, presented := BootstrapClient(&net.Dialer{})
-	if chain := presented(); chain != nil {
-		t.Fatalf("chain before any connection = %v, want nil", chain)
-	}
-	resp, body := get(t, client, srv.url+"/public")
+	// The client knows no CA, so it reaches the server without verifying
+	// it; the caller judges the chain that the response carries.
+	resp, body := get(t, BootstrapClient(&net.Dialer{}), srv.url+"/public")
 	if resp.StatusCode != http.StatusOK || body != "none" {
 		t.Fatalf("GET /public = %d %q, want 200 and no node", resp.StatusCode, body)
 	}
-	chain := presented()
-	if len(chain) != 1 || !chain[0].Equal(serverNode.cert.Load().Leaf) {
-		t.Fatalf("presented chain = %v, want the server's certificate", chain)
+	if chain := resp.TLS.PeerCertificates; len(chain) != 1 || !chain[0].Equal(serverNode.cert.Load().Leaf) {
+		t.Fatalf("the response's server chain = %v, want the server's certificate", chain)
 	}
 }
 

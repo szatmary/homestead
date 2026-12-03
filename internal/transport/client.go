@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/szatmary/homestead/internal/ca"
@@ -75,27 +74,11 @@ func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
 // cluster CA and which proves who it was talking to afterwards, by the short
 // code the user compares. Nothing else may use it.
 //
-// The returned function reports the certificates the server presented in the
-// most recent handshake, or nil before the first one.
-func BootstrapClient(d Dialer) (*http.Client, func() []*x509.Certificate) {
-	var (
-		mu        sync.Mutex
-		presented []*x509.Certificate
-	)
-	client := newClient(d, &tls.Config{
-		InsecureSkipVerify: true,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			mu.Lock()
-			defer mu.Unlock()
-			presented = cs.PeerCertificates
-			return nil
-		},
-	})
-	return client, func() []*x509.Certificate {
-		mu.Lock()
-		defer mu.Unlock()
-		return presented
-	}
+// The certificates the server presented come with each response, from the
+// connection that carried it: resp.TLS.PeerCertificates, or with Connect, the
+// TLS state of connecthttp.ClientInfoForContext.
+func BootstrapClient(d Dialer) *http.Client {
+	return newClient(d, &tls.Config{InsecureSkipVerify: true})
 }
 
 // newClient returns a client that dials with d and secures each connection

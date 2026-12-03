@@ -177,11 +177,10 @@ func (c *cluster) everyClient(t *testing.T, d Dialer) map[string]*http.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bootstrap, _ := BootstrapClient(d)
 	return map[string]*http.Client{
 		"node":      NodeClient(d, c.join(t, c.now).source, c.verifier(t)),
 		"public":    public,
-		"bootstrap": bootstrap,
+		"bootstrap": BootstrapClient(d),
 	}
 }
 
