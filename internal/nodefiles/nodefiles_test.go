@@ -2,14 +2,22 @@ package nodefiles
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/hpke"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +61,9 @@ func TestIdentityRoundTrip(t *testing.T) {
 	if !got.CertKey.Equal(id.CertKey) {
 		t.Fatal("cert key differs after round trip")
 	}
+	if !got.WebKey.Equal(id.WebKey) {
+		t.Fatal("web key differs after round trip")
+	}
 	if got.WrapKey.KEM().ID() != hpke.MLKEM768X25519().ID() || !bytes.Equal(wrapKeyBytes(t, got.WrapKey), wrapKeyBytes(t, id.WrapKey)) {
 		t.Fatal("wrap key differs after round trip")
 	}
@@ -94,14 +105,146 @@ func writeKeyBlocks(t *testing.T, dir string, blocks []*pem.Block) {
 	}
 }
 
-func TestNodeKeyHoldsWrapKeyInItsOwnBlock(t *testing.T) {
+// The PEM block types of node.key.
+const (
+	pkcs8Type   = "PRIVATE KEY"
+	wrapKeyType = "HOMESTEAD MLKEM768-X25519 PRIVATE KEY"
+)
+
+func TestNodeKeyHoldsThreeKeysInPEMBlocks(t *testing.T) {
 	dir, id := savedIdentity(t)
 	blocks := keyBlocks(t, dir)
-	if len(blocks) != 2 || blocks[0].Type != "PRIVATE KEY" || blocks[1].Type != "HOMESTEAD MLKEM768-X25519 PRIVATE KEY" {
-		t.Fatalf("node.key holds %d blocks %v, want a PRIVATE KEY block and then a HOMESTEAD MLKEM768-X25519 PRIVATE KEY block", len(blocks), blockTypes(blocks))
+	if got, want := blockTypes(blocks), []string{pkcs8Type, pkcs8Type, wrapKeyType}; !slices.Equal(got, want) {
+		t.Fatalf("node.key holds blocks %v, want %v", got, want)
 	}
-	if !bytes.Equal(blocks[1].Bytes, wrapKeyBytes(t, id.WrapKey)) {
+	for i, want := range []any{id.CertKey, id.WebKey} {
+		key, err := x509.ParsePKCS8PrivateKey(blocks[i].Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !key.(interface{ Equal(crypto.PrivateKey) bool }).Equal(want) {
+			t.Errorf("PKCS#8 block %d holds a %T that is not the identity's %T", i, key, want)
+		}
+	}
+	if !bytes.Equal(blocks[2].Bytes, wrapKeyBytes(t, id.WrapKey)) {
 		t.Fatal("the wrapping key block does not hold the key's Bytes()")
+	}
+}
+
+func TestNewIdentityKeyKinds(t *testing.T) {
+	id, err := NewIdentity("kitchen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if params := id.CertKey.PublicKey().Parameters(); params != mldsa.MLDSA65() {
+		t.Errorf("certificate key is %v, want ML-DSA-65", params)
+	}
+	if id.WebKey.Curve != elliptic.P256() {
+		t.Errorf("web key is on %s, want P-256", id.WebKey.Curve.Params().Name)
+	}
+	if kem := id.WrapKey.KEM().ID(); kem != hpke.MLKEM768X25519().ID() {
+		t.Errorf("wrapping key is of HPKE KEM 0x%04x, want MLKEM768-X25519", kem)
+	}
+}
+
+func TestLoadIdentityTellsTheKeysApartByType(t *testing.T) {
+	dir, id := savedIdentity(t)
+	blocks := keyBlocks(t, dir)
+	slices.Reverse(blocks) // the wrapping key, the web key, then the certificate key
+	writeKeyBlocks(t, dir, blocks)
+
+	got, err := LoadIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CertKey.Equal(id.CertKey) || !got.WebKey.Equal(id.WebKey) || !bytes.Equal(wrapKeyBytes(t, got.WrapKey), wrapKeyBytes(t, id.WrapKey)) {
+		t.Fatal("the keys differ after reading node.key with its blocks in another order")
+	}
+}
+
+// pkcs8Block returns a PEM block holding key as PKCS#8.
+func pkcs8Block(t *testing.T, key any) *pem.Block {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pem.Block{Type: pkcs8Type, Bytes: der}
+}
+
+func mustMLDSAKey(t *testing.T, params mldsa.Parameters) *mldsa.PrivateKey {
+	t.Helper()
+	key, err := mldsa.GenerateKey(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func mustECDSAKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestLoadIdentityRequiresOneKeyOfEachKind(t *testing.T) {
+	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		block    int // the PKCS#8 block replaced: 0 the certificate key, 1 the web key
+		key      any
+		mentions string
+	}{
+		{"two ML-DSA keys", 1, mustMLDSAKey(t, mldsa.MLDSA65()), "two ML-DSA"},
+		{"two ECDSA keys", 0, mustECDSAKey(t, elliptic.P256()), "two ECDSA"},
+		{"ML-DSA-44 certificate key", 0, mustMLDSAKey(t, mldsa.MLDSA44()), "ML-DSA-44"},
+		{"ML-DSA-87 certificate key", 0, mustMLDSAKey(t, mldsa.MLDSA87()), "ML-DSA-87"},
+		{"P-384 web key", 1, mustECDSAKey(t, elliptic.P384()), "P-384"},
+		{"Ed25519 key", 1, ed25519Key, "ed25519"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := savedIdentity(t)
+			keyPath := filepath.Join(dir, "node.key")
+			blocks := keyBlocks(t, dir)
+			blocks[tc.block] = pkcs8Block(t, tc.key)
+			writeKeyBlocks(t, dir, blocks)
+
+			_, err := LoadIdentity(dir)
+			if err == nil || !strings.Contains(err.Error(), keyPath) || !strings.Contains(err.Error(), tc.mentions) {
+				t.Fatalf("err = %v, want an error naming %s and %q", err, keyPath, tc.mentions)
+			}
+		})
+	}
+}
+
+func TestSaveIdentityRefusesKeysOfAnotherKind(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change   func(t *testing.T, id *Identity)
+		mentions string
+	}{
+		"ML-DSA-44 certificate key": {func(t *testing.T, id *Identity) { id.CertKey = mustMLDSAKey(t, mldsa.MLDSA44()) }, "ML-DSA-44"},
+		"P-384 web key":             {func(t *testing.T, id *Identity) { id.WebKey = mustECDSAKey(t, elliptic.P384()) }, "P-384"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			id, err := NewIdentity("kitchen")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, id)
+			if err := SaveIdentity(dir, id); err == nil || !strings.Contains(err.Error(), tc.mentions) {
+				t.Fatalf("SaveIdentity = %v, want an error naming %q", err, tc.mentions)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("dir entries after the refused save = %v, %v; want none", entries, err)
+			}
+		})
 	}
 }
 
@@ -150,7 +293,7 @@ func TestSaveIdentityRefusesWrapKeyOfAnotherKEM(t *testing.T) {
 func TestLoadIdentityRejectsCorruptWrapKey(t *testing.T) {
 	dir, _ := savedIdentity(t)
 	blocks := keyBlocks(t, dir)
-	blocks[1].Bytes = blocks[1].Bytes[1:]
+	blocks[2].Bytes = blocks[2].Bytes[1:]
 	writeKeyBlocks(t, dir, blocks)
 
 	keyPath := filepath.Join(dir, "node.key")
@@ -263,9 +406,9 @@ func TestLoadIdentityChecksPEMBlockTypes(t *testing.T) {
 		wrongType string
 	}{
 		{0, "EC PRIVATE KEY"},
-		{0, "HOMESTEAD MLKEM768-X25519 PRIVATE KEY"},
 		{1, "PUBLIC KEY"},
-		{1, "PRIVATE KEY"}, // a PKCS#8 key, as the wrapping key once was
+		{0, wrapKeyType}, // two wrapping key blocks, and one PKCS#8 block
+		{2, pkcs8Type},   // a PKCS#8 key, as the wrapping key once was
 	} {
 		dir, _ := savedIdentity(t)
 		keyPath := filepath.Join(dir, "node.key")
@@ -501,6 +644,9 @@ func TestNewIdentityIsUnique(t *testing.T) {
 	if a.CertKey.Equal(b.CertKey) {
 		t.Fatal("identical cert keys")
 	}
+	if a.WebKey.Equal(b.WebKey) {
+		t.Fatal("identical web keys")
+	}
 	if bytes.Equal(wrapKeyBytes(t, a.WrapKey), wrapKeyBytes(t, b.WrapKey)) {
 		t.Fatal("identical wrap keys")
 	}
@@ -521,17 +667,42 @@ func TestLocalRoundTrip(t *testing.T) {
 	}
 }
 
+// someCerts are four distinct contents for the certificate files.
+var someCerts = Certs{Node: []byte("node-pem"), Web: []byte("web-pem"), CA: []byte("ca-pem"), WebCA: []byte("web-ca-pem")}
+
 func TestCertsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	if err := SaveCerts(dir, []byte("node-pem"), []byte("ca-pem")); err != nil {
+	if err := SaveCerts(dir, someCerts); err != nil {
 		t.Fatal(err)
 	}
-	node, ca, err := LoadCerts(dir)
+	for file, want := range map[string]string{"node.crt": "node-pem", "web.crt": "web-pem", "ca.crt": "ca-pem", "web-ca.crt": "web-ca-pem"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || string(data) != want {
+			t.Errorf("%s holds %q, %v; want %q", file, data, err, want)
+		}
+	}
+	got, err := LoadCerts(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(node) != "node-pem" || string(ca) != "ca-pem" {
-		t.Fatalf("certs = %q %q", node, ca)
+	if !slices.Equal(got.Node, someCerts.Node) || !slices.Equal(got.Web, someCerts.Web) || !slices.Equal(got.CA, someCerts.CA) || !slices.Equal(got.WebCA, someCerts.WebCA) {
+		t.Fatalf("LoadCerts = %q, want %q", got, someCerts)
+	}
+}
+
+func TestLoadCertsNamesAMissingFile(t *testing.T) {
+	for _, file := range []string{"node.crt", "web.crt", "ca.crt", "web-ca.crt"} {
+		dir := t.TempDir()
+		if err := SaveCerts(dir, someCerts); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, file)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadCerts(dir); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), path) {
+			t.Errorf("LoadCerts without %s = %v, want a not-exist error naming %s", file, err, path)
+		}
 	}
 }
 
@@ -587,7 +758,7 @@ func TestPaths(t *testing.T) {
 
 func TestWipeClusterRemovesEverything(t *testing.T) {
 	dir, _ := savedIdentity(t)
-	if err := SaveCerts(dir, []byte("n"), []byte("c")); err != nil {
+	if err := SaveCerts(dir, someCerts); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveMembers(dir, nil); err != nil {

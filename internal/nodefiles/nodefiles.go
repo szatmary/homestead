@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hpke"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
@@ -25,13 +26,15 @@ import (
 type dataFile string
 
 const (
-	nodeJSONFile dataFile = "node.json"
-	nodeKeyFile  dataFile = "node.key"
-	nodeCertFile dataFile = "node.crt"
-	caCertFile   dataFile = "ca.crt"
-	membersFile  dataFile = "members.json"
-	storeFile    dataFile = "store.db"
-	socketFile   dataFile = "homestead.sock"
+	nodeJSONFile  dataFile = "node.json"
+	nodeKeyFile   dataFile = "node.key"
+	nodeCertFile  dataFile = "node.crt"
+	webCertFile   dataFile = "web.crt"
+	caCertFile    dataFile = "ca.crt"
+	webCACertFile dataFile = "web-ca.crt"
+	membersFile   dataFile = "members.json"
+	storeFile     dataFile = "store.db"
+	socketFile    dataFile = "homestead.sock"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -64,12 +67,21 @@ func CheckWrapKEM(kem hpke.KEM) error {
 	return nil
 }
 
-// Identity is a node's permanent identity: its ID, name, and both private keys.
+// Identity is a node's permanent identity: its ID, name, and its three private
+// keys. Each key is of the one kind given here; SaveIdentity and LoadIdentity
+// refuse any other.
 type Identity struct {
-	ID      uuid.UUID
-	Name    string
-	CertKey *ecdsa.PrivateKey // P-256, signs the node certificate
-	WrapKey hpke.PrivateKey   // MLKEM768-X25519, unwraps the cluster data key
+	ID   uuid.UUID
+	Name string
+	// CertKey is the ML-DSA-65 key of the node certificate, with which the
+	// node proves itself to other nodes and to every client that can verify
+	// ML-DSA.
+	CertKey *mldsa.PrivateKey
+	// WebKey is the ECDSA P-256 key of the web certificate, which the node
+	// shows browsers, since they cannot verify ML-DSA.
+	WebKey *ecdsa.PrivateKey
+	// WrapKey is the MLKEM768-X25519 key that unwraps the cluster data key.
+	WrapKey hpke.PrivateKey
 }
 
 // Local is the per-node configuration stored in node.json. It holds no secrets.
@@ -79,7 +91,8 @@ type Local struct {
 	Priority pb.Priority `json:"priority"`
 }
 
-// Member is one entry of the cached member list.
+// Member is one entry of the cached member list. CertPublicKey is the PKIX DER
+// of the member's ML-DSA-65 certificate key, as its node record holds it.
 type Member struct {
 	ID            uuid.UUID `json:"id"`
 	CertPublicKey []byte    `json:"cert_public_key"`
@@ -109,18 +122,37 @@ func SocketPath(dir string) string { return socketFile.in(dir) }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {
-	certKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	certKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate certificate key: %w", err)
+	}
+	webKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: generate web key: %w", err)
 	}
 	wrapKey, err := WrapKEM().GenerateKey()
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate wrapping key: %w", err)
 	}
-	return &Identity{ID: uuid.New(), Name: name, CertKey: certKey, WrapKey: wrapKey}, nil
+	return &Identity{ID: uuid.New(), Name: name, CertKey: certKey, WebKey: webKey, WrapKey: wrapKey}, nil
 }
 
-// SaveIdentity writes node.key (both private keys, mode 0600) and then
+// checkKeys returns nil if each of id's keys is of the kind Identity gives,
+// and otherwise an error naming the first that is not and its kind.
+func checkKeys(id *Identity) error {
+	if params := id.CertKey.PublicKey().Parameters(); params != mldsa.MLDSA65() {
+		return fmt.Errorf("the certificate key is %v, want ML-DSA-65", params)
+	}
+	if id.WebKey.Curve != elliptic.P256() {
+		return fmt.Errorf("the web key is ECDSA %s, want ECDSA P-256", id.WebKey.Curve.Params().Name)
+	}
+	if err := CheckWrapKEM(id.WrapKey.KEM()); err != nil {
+		return fmt.Errorf("the wrapping key: %w", err)
+	}
+	return nil
+}
+
+// SaveIdentity writes node.key (the three private keys, mode 0600) and then
 // node.json (ID and name, priority unset). It refuses to replace an identity
 // in dir, whole or half-saved: it fails if either file exists, and a node that
 // needs a new identity calls WipeCluster first.
@@ -175,11 +207,12 @@ func LoadIdentity(dir string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	certKey, wrapKey, err := decodeKeys(keyPEM)
+	id, err := decodeKeys(keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: %s: %w", keyPath, err)
 	}
-	return &Identity{ID: local.ID, Name: local.Name, CertKey: certKey, WrapKey: wrapKey}, nil
+	id.ID, id.Name = local.ID, local.Name
+	return id, nil
 }
 
 // missingLocal explains a missing node.json: with no node.key either, dir holds
@@ -238,25 +271,50 @@ func LoadLocal(dir string) (Local, error) {
 	return l, err
 }
 
-// SaveCerts writes the node certificate and the CA certificate.
-func SaveCerts(dir string, nodeCertPEM, caCertPEM []byte) error {
-	if err := writeFileAtomic(dir, nodeCertFile, nodeCertPEM, publicFileMode); err != nil {
-		return err
-	}
-	return writeFileAtomic(dir, caCertFile, caCertPEM, publicFileMode)
+// Certs are a node's two certificates and the two CA certificates that issued
+// them, each as PEM.
+type Certs struct {
+	Node  []byte // the ML-DSA-65 node certificate, in node.crt
+	Web   []byte // the ECDSA P-256 web certificate, in web.crt
+	CA    []byte // the cluster CA certificate, which issued Node, in ca.crt
+	WebCA []byte // the web CA certificate, which issued Web, in web-ca.crt
 }
 
-// LoadCerts reads the node certificate and the CA certificate.
-func LoadCerts(dir string) (nodeCertPEM, caCertPEM []byte, err error) {
-	nodeCertPEM, err = os.ReadFile(nodeCertFile.in(dir))
-	if err != nil {
-		return nil, nil, fmt.Errorf("nodefiles: read node certificate: %w", err)
+// certFile is one of the certificates of a Certs and the file it is kept in.
+type certFile struct {
+	file dataFile
+	pem  *[]byte
+}
+
+// files returns each of c's certificates with its file.
+func (c *Certs) files() []certFile {
+	return []certFile{{nodeCertFile, &c.Node}, {webCertFile, &c.Web}, {caCertFile, &c.CA}, {webCACertFile, &c.WebCA}}
+}
+
+// SaveCerts writes the four certificates, each to its own file. Each file is
+// replaced atomically, but not the four together: a crash between them leaves
+// some certificates old and some new.
+func SaveCerts(dir string, c Certs) error {
+	for _, f := range c.files() {
+		if err := writeFileAtomic(dir, f.file, *f.pem, publicFileMode); err != nil {
+			return err
+		}
 	}
-	caCertPEM, err = os.ReadFile(caCertFile.in(dir))
-	if err != nil {
-		return nil, nil, fmt.Errorf("nodefiles: read CA certificate: %w", err)
+	return nil
+}
+
+// LoadCerts reads the four certificates. A missing file satisfies
+// errors.Is(err, os.ErrNotExist), and the error names it.
+func LoadCerts(dir string) (Certs, error) {
+	var c Certs
+	for _, f := range c.files() {
+		data, err := os.ReadFile(f.file.in(dir))
+		if err != nil {
+			return Certs{}, fmt.Errorf("nodefiles: read certificate: %w", err)
+		}
+		*f.pem = data
 	}
-	return nodeCertPEM, caCertPEM, nil
+	return c, nil
 }
 
 // SaveMembers writes the cached member list.
@@ -276,7 +334,7 @@ func LoadMembers(dir string) ([]Member, error) {
 // WipeCluster removes the node's cluster state: identity, certificates,
 // member list, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {
-	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, caCertFile, membersFile, storeFile} {
+	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile} {
 		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("nodefiles: wipe: %w", err)
 		}
@@ -284,53 +342,101 @@ func WipeCluster(dir string) error {
 	return nil
 }
 
-// encodeKeys returns node.key's contents: the certificate key as a PKCS#8
-// block, then the wrapping key in a block of its own type. A wrapping key of
-// any KEM but WrapKEM is an error, naming its KEM: the block type names the
-// KEM, and decodeKeys reads the key as one of it.
+// encodeKeys returns node.key's contents: the certificate key and then the
+// web key, each as a PKCS#8 block, and then the wrapping key in a block of its
+// own type. A key of another kind than Identity gives is an error naming its
+// kind: decodeKeys tells the two PKCS#8 keys apart by their kinds, and the
+// wrapping key's block type names its KEM.
 func encodeKeys(id *Identity) ([]byte, error) {
+	if err := checkKeys(id); err != nil {
+		return nil, fmt.Errorf("nodefiles: %w", err)
+	}
 	certDER, err := x509.MarshalPKCS8PrivateKey(id.CertKey)
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: encode certificate key: %w", err)
 	}
-	if err := CheckWrapKEM(id.WrapKey.KEM()); err != nil {
-		return nil, fmt.Errorf("nodefiles: the wrapping key: %w", err)
+	webDER, err := x509.MarshalPKCS8PrivateKey(id.WebKey)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: encode web key: %w", err)
 	}
 	wrapKey, err := id.WrapKey.Bytes()
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: encode wrapping key: %w", err)
 	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypePrivate, Bytes: certDER})
-	return append(certPEM, pem.EncodeToMemory(&pem.Block{Type: pemTypeWrapKey, Bytes: wrapKey})...), nil
+	var out []byte
+	for _, block := range []*pem.Block{
+		{Type: pemTypePrivate, Bytes: certDER},
+		{Type: pemTypePrivate, Bytes: webDER},
+		{Type: pemTypeWrapKey, Bytes: wrapKey},
+	} {
+		out = append(out, pem.EncodeToMemory(block)...)
+	}
+	return out, nil
 }
 
-// decodeKeys expects exactly two PEM blocks: the P-256 certificate key as
-// PKCS#8, then the MLKEM768-X25519 wrapping key in a block of its own type.
-func decodeKeys(data []byte) (*ecdsa.PrivateKey, hpke.PrivateKey, error) {
-	certBlock, rest := pem.Decode(data)
-	wrapBlock, rest := pem.Decode(rest)
-	if certBlock == nil || wrapBlock == nil || len(rest) != 0 {
-		return nil, nil, errors.New("expected exactly two PEM blocks, the certificate key and the wrapping key")
+// decodeKeys returns an Identity holding the keys in node.key's contents, and
+// no ID or name. It expects exactly three PEM blocks, in any order: two
+// PKCS#8 blocks, the certificate key and the web key, told apart by the kind
+// of key each holds, and the wrapping key in a block of its own type.
+func decodeKeys(data []byte) (*Identity, error) {
+	var pkcs8, wrap [][]byte
+	for rest := data; len(rest) > 0; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			return nil, errors.New("it holds data that is not a PEM block")
+		}
+		switch block.Type {
+		case pemTypePrivate:
+			pkcs8 = append(pkcs8, block.Bytes)
+		case pemTypeWrapKey:
+			wrap = append(wrap, block.Bytes)
+		default:
+			return nil, fmt.Errorf("it holds a PEM block of type %q, want only %q and %q blocks", block.Type, pemTypePrivate, pemTypeWrapKey)
+		}
 	}
-	if certBlock.Type != pemTypePrivate {
-		return nil, nil, fmt.Errorf("the certificate key's PEM block is %q, want %q", certBlock.Type, pemTypePrivate)
+	if len(pkcs8) != 2 || len(wrap) != 1 {
+		return nil, fmt.Errorf("it holds %d %q blocks and %d %q blocks, want 2, the certificate key and the web key, and 1, the wrapping key", len(pkcs8), pemTypePrivate, len(wrap), pemTypeWrapKey)
 	}
-	if wrapBlock.Type != pemTypeWrapKey {
-		return nil, nil, fmt.Errorf("the wrapping key's PEM block is %q, want %q", wrapBlock.Type, pemTypeWrapKey)
+	id := &Identity{}
+	for _, der := range pkcs8 {
+		if err := id.setPKCS8Key(der); err != nil {
+			return nil, err
+		}
 	}
-	certAny, err := x509.ParsePKCS8PrivateKey(certBlock.Bytes)
+	wrapKey, err := WrapKEM().NewPrivateKey(wrap[0])
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse certificate key: %w", err)
+		return nil, fmt.Errorf("parse wrapping key: %w", err)
 	}
-	certKey, ok := certAny.(*ecdsa.PrivateKey)
-	if !ok || certKey.Curve != elliptic.P256() {
-		return nil, nil, errors.New("the certificate key is not an ECDSA P-256 key")
+	id.WrapKey = wrapKey
+	if err := checkKeys(id); err != nil {
+		return nil, err
 	}
-	wrapKey, err := WrapKEM().NewPrivateKey(wrapBlock.Bytes)
+	return id, nil
+}
+
+// setPKCS8Key parses der, a PKCS#8 private key, and sets it as id's
+// certificate key if it is an ML-DSA key, or as its web key if it is an ECDSA
+// key. A key of any other kind, or a second key of either, is an error.
+func (id *Identity) setPKCS8Key(der []byte) error {
+	key, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse wrapping key: %w", err)
+		return fmt.Errorf("parse a PKCS#8 key: %w", err)
 	}
-	return certKey, wrapKey, nil
+	switch key := key.(type) {
+	case *mldsa.PrivateKey:
+		if id.CertKey != nil {
+			return errors.New("it holds two ML-DSA keys, want one, the certificate key, and one ECDSA key, the web key")
+		}
+		id.CertKey = key
+	case *ecdsa.PrivateKey:
+		if id.WebKey != nil {
+			return errors.New("it holds two ECDSA keys, want one, the web key, and one ML-DSA key, the certificate key")
+		}
+		id.WebKey = key
+	default:
+		return fmt.Errorf("it holds a PKCS#8 key of type %T, want an ML-DSA certificate key and an ECDSA web key", key)
+	}
+	return nil
 }
 
 func saveJSON(dir string, f dataFile, v any) error {
