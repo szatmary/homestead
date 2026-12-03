@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum NodeState {
+  NODE_STATE_UNSPECIFIED = 0;
+  NODE_STATE_PENDING = 1;
+  NODE_STATE_APPROVED = 2;
+  NODE_STATE_REMOVED = 3;
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_NEVER = 1;
+  PRIORITY_PREFER = 2;
+  PRIORITY_NORMAL = 3;
+  PRIORITY_AVOID = 4;
+}
+
+message Facts {
+  string os = 1;
+  string os_version = 2;
+  string cpu_model = 3;
+  uint32 cores = 4;
+  string arch = 5;
+  uint64 mem_bytes = 6;
+  repeated string disks = 7;
+  string gpu_model = 8;
+  bool battery = 9;
+  bool wired = 10;
+}
+
+message NodeRecord {
+  string id = 1; // canonical UUID text
+  string name = 2;
+  bytes cert_public_key = 3;
+  bytes wrap_public_key = 4;
+  NodeState state = 5;
+  Priority priority = 6;
+  Facts facts = 7;
+  string join_code = 8;
+  google.protobuf.Timestamp pending_since = 9;
+}
+
+message SecretRecord {
+  string name = 1;
+  bytes sealed = 2;
+  string data_key_id = 3;
+  bool system = 4;
+}
+
+message KeyWrapRecord {
+  string data_key_id = 1;
+  string node_id = 2;
+  bytes wrapped = 3;
+}
+
+message TokenRecord {
+  string id = 1;
+  string name = 2;
+  string scope = 3;
+  bytes sha256 = 4;
+  google.protobuf.Timestamp created = 5;
+}
+
+message SessionRecord {
+  bytes sha256 = 1;
+  google.protobuf.Timestamp expires = 2;
+}
+
+message SettingRecord {
+  string name = 1;
+  string value = 2;
+}

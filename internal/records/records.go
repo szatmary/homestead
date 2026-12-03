@@ -1,0 +1,69 @@
+// Package records decodes the typed records the cluster keeps in the store.
+// It only reads; writers go through the store with the same encodings.
+package records
+
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// Setting names. Probation is a cluster setting in seconds and is 60 when unset.
+const (
+	SettingProbationSeconds = "probation-seconds"
+	SettingCurrentDataKey   = "current-data-key"
+)
+
+// Nodes returns every live node record. A record that does not decode is an
+// error naming its key.
+func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
+	recs, err := s.List(store.KindNode)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]*pb.NodeRecord, len(recs))
+	for i, r := range recs {
+		if nodes[i], err = decodeNode(r); err != nil {
+			return nil, err
+		}
+	}
+	return nodes, nil
+}
+
+// Node returns the live node record for id; ok is false if there is none.
+func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
+	r, ok, err := s.Get(store.Key{Kind: store.KindNode, ID: id.String()})
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	n, err := decodeNode(r)
+	if err != nil {
+		return nil, false, err
+	}
+	return n, true, nil
+}
+
+// Setting returns the value of the named cluster setting; ok is false if unset.
+func Setting(s *store.Store, name string) (string, bool, error) {
+	r, ok, err := s.Get(store.Key{Kind: store.KindSetting, ID: name})
+	if err != nil || !ok {
+		return "", false, err
+	}
+	var rec pb.SettingRecord
+	if err := proto.Unmarshal(r.Value, &rec); err != nil {
+		return "", false, fmt.Errorf("decode setting record %q: %w", name, err)
+	}
+	return rec.GetValue(), true, nil
+}
+
+func decodeNode(r store.Record) (*pb.NodeRecord, error) {
+	n := &pb.NodeRecord{}
+	if err := proto.Unmarshal(r.Value, n); err != nil {
+		return nil, fmt.Errorf("decode node record %q: %w", r.Key.ID, err)
+	}
+	return n, nil
+}
