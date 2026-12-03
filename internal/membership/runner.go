@@ -115,7 +115,7 @@ func (r *Runner) heartbeats(ctx context.Context, p PeerAddr, removed chan<- erro
 	defer tick.Stop()
 	failing := "" // the kind of the failure under way, if any
 	for {
-		err := r.call(ctx, p.ID, client)
+		err := r.call(ctx, p, client)
 		if ctx.Err() != nil {
 			return
 		}
@@ -138,22 +138,23 @@ func (r *Runner) heartbeats(ctx context.Context, p PeerAddr, removed chan<- erro
 // errBadReply means a peer's reply was not a valid heartbeat of its own.
 var errBadReply = errors.New("membership: bad heartbeat reply")
 
-// call sends this node's heartbeat to peer, and observes the reply. Only a
-// reply from peer is observed: the node client refuses a response from any
-// other node, and the heartbeat in it must be peer's.
-func (r *Runner) call(ctx context.Context, peer uuid.UUID, client pbconnect.PeerServiceClient) error {
-	resp, err := client.Heartbeat(transport.WithPeer(ctx, peer), &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(r.heartbeat())})
+// call sends this node's heartbeat to peer p at p.Addr, and observes the
+// reply as an answer from that address. Only a reply from p is observed: the
+// node client refuses a response from any other node, and the heartbeat in it
+// must be p's.
+func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServiceClient) error {
+	resp, err := client.Heartbeat(transport.WithPeer(ctx, p.ID), &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(r.heartbeat())})
 	if err != nil {
 		return err
 	}
 	hb, err := decodeHeartbeat(resp.GetHeartbeat())
 	if err != nil {
-		return fmt.Errorf("%w from node %s: %w", errBadReply, peer, err)
+		return fmt.Errorf("%w from node %s: %w", errBadReply, p.ID, err)
 	}
-	if hb.From != peer {
-		return fmt.Errorf("%w: node %s answered with a heartbeat from node %s", errBadReply, peer, hb.From)
+	if hb.From != p.ID {
+		return fmt.Errorf("%w: node %s answered with a heartbeat from node %s", errBadReply, p.ID, hb.From)
 	}
-	r.table.Observe(hb)
+	r.table.observeReply(hb, p.Addr)
 	return nil
 }
 

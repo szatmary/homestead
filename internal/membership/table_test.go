@@ -237,10 +237,10 @@ func TestHintRules(t *testing.T) {
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
 		t.Fatalf("a new address for a peer that is not connected did not replace the old one: %q", got)
 	}
-	tb.Observe(heartbeat(a, worker, clk.Now()))
+	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.11:7443")
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
 	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
-		t.Fatalf("a hint replaced the address of a connected peer: %q", got)
+		t.Fatalf("a hint replaced an address that answers: %q", got)
 	}
 	clk.Advance(DownAfter + time.Millisecond)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
@@ -259,11 +259,57 @@ func TestHintRules(t *testing.T) {
 	}
 }
 
+func TestStaleAddressHealsWhileThePeerCallsIn(t *testing.T) {
+	// a moved to another address. It still calls this node, so it is
+	// connected, but this node's own calls to its old address fail.
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	tb.Observe(heartbeat(a, worker, clk.Now()))
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
+	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
+		t.Fatalf("a peer connected only by its own calls kept the address that never answered: %q", got)
+	}
+}
+
+func TestFreshRepliesKeepTheAddress(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.1:7443")
+	clk.Advance(DownAfter)
+	tb.Observe(heartbeat(a, worker, clk.Now()))
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
+	if got := addrOf(tb, a); got != "10.0.0.1:7443" {
+		t.Fatalf("a hint replaced an address that answered DownAfter ago: %q", got)
+	}
+	clk.Advance(time.Millisecond)
+	tb.Observe(heartbeat(a, worker, clk.Now()))
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
+	if got := addrOf(tb, a); got != "10.0.0.11:7443" {
+		t.Fatalf("a hint did not replace an address whose last reply is stale: %q", got)
+	}
+}
+
+func TestReplyFromReplacedAddressDoesNotCount(t *testing.T) {
+	// A reply from a call to the old address arrives after the address
+	// changed: it says nothing about the new one.
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
+	tb.observeReply(heartbeat(a, worker, clk.Now()), "10.0.0.1:7443")
+	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.21:7443"})
+	if got := addrOf(tb, a); got != "10.0.0.21:7443" {
+		t.Fatalf("a reply from the old address kept a new address that never answered: %q", got)
+	}
+}
+
 func TestPeerListIsAddressHints(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone)
-	tb.Observe(heartbeat(b, worker, clk.Now()))
 	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
+	tb.observeReply(heartbeat(b, worker, clk.Now()), "10.0.0.2:7443")
 	tb.Observe(Heartbeat{From: a, Status: worker, Wall: clk.Now(), Peers: []PeerAddr{
 		{ID: self, Addr: "10.0.0.5:7443"},
 		{ID: b, Addr: "10.0.0.22:7443"},

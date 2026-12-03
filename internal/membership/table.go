@@ -72,16 +72,26 @@ type Table struct {
 // entry is one peer in the table.
 type entry struct {
 	addr string // "" while no address is known
-	seen bool   // a heartbeat has arrived, and peer holds the latest
-	peer Peer
+	// answered is when a reply last came from this node's own call to addr;
+	// zero if none has since addr was set.
+	answered time.Time
+	seen     bool // a heartbeat has arrived, and peer holds the latest
+	peer     Peer
 	// up says OnChange last reported the peer connected: Observe sets it,
 	// and sweep clears it, firing OnChange, once the peer is down.
 	up bool
 }
 
-// connected reports whether the peer was heard from within DownAfter of now.
+// connected reports whether the peer was heard from within DownAfter of now,
+// in either direction.
 func (e *entry) connected(now time.Time) bool {
 	return e.seen && now.Sub(e.peer.LastSeen) <= DownAfter
+}
+
+// answers reports whether this node's own calls to the peer's address were
+// answered within DownAfter of now.
+func (e *entry) answers(now time.Time) bool {
+	return !e.answered.IsZero() && now.Sub(e.answered) <= DownAfter
 }
 
 // NewTable returns an empty table for node self, whose clock is c. isMember
@@ -106,7 +116,16 @@ func NewTable(self uuid.UUID, c clock.Clock, isMember func(uuid.UUID) bool) *Tab
 //
 // A heartbeat that breaks the rules decoding enforces, or that comes from this
 // node itself, is a programming error, and Observe panics.
-func (t *Table) Observe(hb Heartbeat) {
+func (t *Table) Observe(hb Heartbeat) { t.observe(hb, "") }
+
+// observeReply is Observe for hb, the verified reply to this node's call to
+// addr. If addr is still the peer's address, the reply shows that this node's
+// own calls to it work, which keeps a hint from replacing it.
+func (t *Table) observeReply(hb Heartbeat, addr string) { t.observe(hb, addr) }
+
+// observe records hb. calledAddr is the address this node called, when hb is
+// the reply, and "" when hb called in.
+func (t *Table) observe(hb Heartbeat, calledAddr string) {
 	if err := hb.check(); err != nil {
 		panic("membership: Observe: " + err.Error())
 	}
@@ -126,6 +145,9 @@ func (t *Table) Observe(hb Heartbeat) {
 	wasConnected, before := e.connected(now), e.peer.state()
 	e.peer = Peer{Heartbeat: hb, LastSeen: now, Skewed: hb.Wall.Sub(now).Abs() > SkewLimit}
 	e.seen, e.up = true, true
+	if calledAddr != "" && calledAddr == e.addr {
+		e.answered = now
+	}
 	if !wasConnected || e.peer.state() != before {
 		t.changed.fire()
 	}
@@ -137,9 +159,10 @@ func (t *Table) Observe(hb Heartbeat) {
 // Hint records that node p.ID may be reached at p.Addr, as discovery, the
 // cached member list, a join, or a peer's heartbeat says. A hint for this
 // node itself, or for a node that is not a member, is ignored, so gossip
-// cannot bring back a removed node. A known node's address is replaced only
-// while the node is not connected or has no address: a working connection is
-// never disturbed by gossip, and a node that went quiet gets the fresh hint.
+// cannot bring back a removed node. A known node's address is replaced unless
+// this node's own calls to it were answered within DownAfter: a working
+// connection is never disturbed by gossip, and a node that moved gets the
+// fresh hint even while it keeps calling in from its new address.
 // The table keeps the address in canonical form. An address that is not a
 // node address, as transport.ParseNodeAddr defines it, is an error, and the
 // hint is not kept.
@@ -181,10 +204,10 @@ func (t *Table) hint(p PeerAddr, now time.Time) {
 		t.peers[p.ID] = &entry{addr: p.Addr}
 	case e.addr == p.Addr:
 		return
-	case e.addr != "" && e.connected(now):
+	case e.answers(now):
 		return
 	default:
-		e.addr = p.Addr
+		e.addr, e.answered = p.Addr, time.Time{}
 	}
 	t.addrs.fire()
 }

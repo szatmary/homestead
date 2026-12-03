@@ -191,6 +191,43 @@ func TestRunnerFollowsNewAddress(t *testing.T) {
 	receive(t, freshEntered, "a heartbeat to b's new address")
 }
 
+func TestRunnerKeepsAnAddressThatAnswers(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		return reply(clk, b, worker), nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+	waitFor(t, n.table.OnChange, func() bool { return isConnected(n.table, b) }, "a to reach b")
+
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: "10.0.0.22:7443"})
+	if got := addrOf(n.table, b); got != addrB {
+		t.Fatalf("a hint replaced b's address, which answers a's calls: %q", got)
+	}
+}
+
+func TestRunnerHealsTheAddressOfAPeerThatOnlyCallsIn(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	net.listen(addrB, func(context.Context, uuid.UUID, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		return nil, connect.NewError(connect.CodeUnavailable, "b moved away")
+	})
+	fresh, freshEntered, _ := blocking()
+	net.listen("10.0.0.22:7443", fresh)
+	n := newNode(net, clk, a, addrA, worker)
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+	n.log.waitForRecord(t, func(r logged) bool { return r.kind() == "call-failed-unavailable" }, "the call to b's old address to fail")
+	if _, err := n.runner.answer(b, heartbeat(b, worker, clk.Now())); err != nil {
+		t.Fatal(err)
+	}
+
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: "10.0.0.22:7443"})
+	receive(t, freshEntered, "a heartbeat to b's new address, though b is connected by its own calls")
+}
+
 func TestRunReturnsWhenThisNodeIsRemoved(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()

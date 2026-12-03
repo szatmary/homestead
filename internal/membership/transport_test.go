@@ -80,7 +80,7 @@ func (o *overTransport) heartbeatTo(t *testing.T, req *pb.HeartbeatRequest) erro
 func TestHeartbeatOverNodeTransport(t *testing.T) {
 	t.Run("one call puts each node in the other's table", func(t *testing.T) {
 		o := newOverTransport(t)
-		if err := o.callerRunner.call(t.Context(), o.server.ID, o.clients(o.serverAddr)); err != nil {
+		if err := o.callerRunner.call(t.Context(), PeerAddr{ID: o.server.ID, Addr: o.serverAddr}, o.clients(o.serverAddr)); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := o.serverTable.Peer(o.caller.ID); !ok {
