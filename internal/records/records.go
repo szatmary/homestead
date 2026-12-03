@@ -67,3 +67,32 @@ func decodeNode(r store.Record) (*pb.NodeRecord, error) {
 	}
 	return n, nil
 }
+
+// KeyWraps returns every live key-wrap record.
+func KeyWraps(s *store.Store) ([]*pb.KeyWrapRecord, error) {
+	recs, err := s.List(store.KindKeyWrap)
+	if err != nil {
+		return nil, err
+	}
+	wraps := make([]*pb.KeyWrapRecord, len(recs))
+	for i, r := range recs {
+		wraps[i] = &pb.KeyWrapRecord{}
+		if err := proto.Unmarshal(r.Value, wraps[i]); err != nil {
+			return nil, fmt.Errorf("decode key-wrap record %q: %w", r.Key.ID, err)
+		}
+	}
+	return wraps, nil
+}
+
+// Secret returns the live secret record called name; ok is false if there is none.
+func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
+	r, ok, err := s.Get(store.Key{Kind: store.KindSecret, ID: name})
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	rec := &pb.SecretRecord{}
+	if err := proto.Unmarshal(r.Value, rec); err != nil {
+		return nil, false, fmt.Errorf("decode secret record %q: %w", name, err)
+	}
+	return rec, true, nil
+}
