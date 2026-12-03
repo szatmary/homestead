@@ -23,7 +23,7 @@ func Wins(a, b Record) bool {
 // stored. A record of unknown kind is an error before its stamp is observed,
 // so it never advances c.
 func (s *Store) Apply(c *hlc.Clock, r Record) (bool, error) {
-	if err := checkKind(r.Key.Kind); err != nil {
+	if err := CheckKind(r.Key.Kind); err != nil {
 		return false, fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
 	}
 	if err := c.Observe(r.Stamp); err != nil {

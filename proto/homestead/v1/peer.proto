@@ -12,6 +12,82 @@ service PeerService {
   // Heartbeat sends the caller's heartbeat. The response is the responder's
   // own heartbeat, so one call updates both nodes' tables.
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // The three calls below carry store records, so they answer only a caller
+  // whose node record, in the responder's store, is approved and
+  // leader-eligible (priority other than NEVER); any other caller gets
+  // PermissionDenied and no records. A batch of records is applied whole or
+  // not at all: one malformed record refuses it with InvalidArgument, and one
+  // stamp too far ahead of the receiver's clock refuses it as from a skewed
+  // peer.
+
+  // Merge is the first half of merge on connect. The caller sends its digest;
+  // the response carries every record the responder holds that wins against
+  // it, and the responder's own digest.
+  rpc Merge(MergeRequest) returns (MergeResponse);
+  // PushRecords is the second half of merge on connect: the caller sends
+  // every record it holds that wins against the digest of the Merge
+  // response. A stamp too far ahead of the responder's clock refuses the
+  // batch with FailedPrecondition.
+  rpc PushRecords(PushRecordsRequest) returns (PushRecordsResponse);
+  // Replicate is the leader's live stream to a follower. The caller sends its
+  // digest. The first message carries every record the leader holds that
+  // wins against it, possibly none; each later message carries one record
+  // the leader stored since. A node that is not the leader refuses with
+  // FailedPrecondition. Every end of the stream carries a code:
+  // FailedPrecondition once the responder stops leading, PermissionDenied
+  // once the caller is no longer an approved, leader-eligible member, and
+  // Unavailable when the responder's store closes.
+  rpc Replicate(ReplicateRequest) returns (stream ReplicateResponse);
+}
+
+message MergeRequest {
+  repeated DigestEntry digest = 1; // the caller's digest
+}
+
+message MergeResponse {
+  repeated Record records = 1; // the responder's records that win against the request's digest
+  repeated DigestEntry digest = 2; // the responder's digest
+}
+
+message PushRecordsRequest {
+  repeated Record records = 1; // the caller's records that win against the responder's digest
+}
+
+message PushRecordsResponse {}
+
+message ReplicateRequest {
+  repeated DigestEntry digest = 1; // the caller's digest
+}
+
+message ReplicateResponse {
+  repeated Record records = 1; // one batch, applied whole or not at all
+}
+
+// Record is one versioned store record.
+message Record {
+  string kind = 1; // the store kind: node, secret, keywrap, token, session or setting
+  string id = 2; // never empty
+  bytes value = 3; // the record's protobuf encoding; empty for a deleted record
+  Stamp stamp = 4;
+  bool deleted = 5; // the record is a marker that keeps the key's stamp
+  bool sticky = 6; // set on a REMOVED node record, and on no other record
+}
+
+// Stamp is a record's version, a hybrid logical clock value: wall, then
+// counter, then node, compared in that order.
+message Stamp {
+  int64 wall = 1; // Unix milliseconds
+  uint32 counter = 2;
+  bytes node = 3; // the stamping node's UUID, 16 bytes; never the nil UUID
+}
+
+// DigestEntry names a record and its version, without its value.
+message DigestEntry {
+  string kind = 1;
+  string id = 2;
+  Stamp stamp = 3;
+  bool sticky = 4;
 }
 
 message HeartbeatRequest {

@@ -26,6 +26,12 @@ const (
 const (
 	// PeerServiceHeartbeatProcedure is the procedure name of the PeerService's Heartbeat RPC.
 	PeerServiceHeartbeatProcedure = "/homestead.v1.PeerService/Heartbeat"
+	// PeerServiceMergeProcedure is the procedure name of the PeerService's Merge RPC.
+	PeerServiceMergeProcedure = "/homestead.v1.PeerService/Merge"
+	// PeerServicePushRecordsProcedure is the procedure name of the PeerService's PushRecords RPC.
+	PeerServicePushRecordsProcedure = "/homestead.v1.PeerService/PushRecords"
+	// PeerServiceReplicateProcedure is the procedure name of the PeerService's Replicate RPC.
+	PeerServiceReplicateProcedure = "/homestead.v1.PeerService/Replicate"
 )
 
 var (
@@ -36,6 +42,27 @@ var (
 			Procedure:  PeerServiceHeartbeatProcedure,
 		}
 	})
+	peerServiceMergeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Merge"),
+			Procedure:  PeerServiceMergeProcedure,
+		}
+	})
+	peerServicePushRecordsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("PushRecords"),
+			Procedure:  PeerServicePushRecordsProcedure,
+		}
+	})
+	peerServiceReplicateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Replicate"),
+			Procedure:  PeerServiceReplicateProcedure,
+		}
+	})
 )
 
 // PeerServiceClient is a client for the homestead.v1.PeerService service.
@@ -43,6 +70,24 @@ type PeerServiceClient interface {
 	// Heartbeat sends the caller's heartbeat. The response is the responder's
 	// own heartbeat, so one call updates both nodes' tables.
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
+	// Merge is the first half of merge on connect. The caller sends its digest;
+	// the response carries every record the responder holds that wins against
+	// it, and the responder's own digest.
+	Merge(context.Context, *v1.MergeRequest) (*v1.MergeResponse, error)
+	// PushRecords is the second half of merge on connect: the caller sends
+	// every record it holds that wins against the digest of the Merge
+	// response. A stamp too far ahead of the responder's clock refuses the
+	// batch with FailedPrecondition.
+	PushRecords(context.Context, *v1.PushRecordsRequest) (*v1.PushRecordsResponse, error)
+	// Replicate is the leader's live stream to a follower. The caller sends its
+	// digest. The first message carries every record the leader holds that
+	// wins against it, possibly none; each later message carries one record
+	// the leader stored since. A node that is not the leader refuses with
+	// FailedPrecondition. Every end of the stream carries a code:
+	// FailedPrecondition once the responder stops leading, PermissionDenied
+	// once the caller is no longer an approved, leader-eligible member, and
+	// Unavailable when the responder's store closes.
+	Replicate(context.Context, *v1.ReplicateRequest) (PeerServiceReplicateClientStream, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -51,11 +96,49 @@ func NewPeerServiceClient(client *connect.Client) PeerServiceClient {
 	return &peerServiceClient{client: client}
 }
 
+// PeerServiceReplicateClientStream is the client stream for the PeerService's Replicate RPC.
+type PeerServiceReplicateClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceReplicateClientStream) Receive() (*v1.ReplicateResponse, error) {
+	var res v1.ReplicateResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceReplicateClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // PeerServiceHandler is an implementation of the homestead.v1.PeerService service.
 type PeerServiceHandler interface {
 	// Heartbeat sends the caller's heartbeat. The response is the responder's
 	// own heartbeat, so one call updates both nodes' tables.
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
+	// Merge is the first half of merge on connect. The caller sends its digest;
+	// the response carries every record the responder holds that wins against
+	// it, and the responder's own digest.
+	Merge(context.Context, *v1.MergeRequest) (*v1.MergeResponse, error)
+	// PushRecords is the second half of merge on connect: the caller sends
+	// every record it holds that wins against the digest of the Merge
+	// response. A stamp too far ahead of the responder's clock refuses the
+	// batch with FailedPrecondition.
+	PushRecords(context.Context, *v1.PushRecordsRequest) (*v1.PushRecordsResponse, error)
+	// Replicate is the leader's live stream to a follower. The caller sends its
+	// digest. The first message carries every record the leader holds that
+	// wins against it, possibly none; each later message carries one record
+	// the leader stored since. A node that is not the leader refuses with
+	// FailedPrecondition. Every end of the stream carries a code:
+	// FailedPrecondition once the responder stops leading, PermissionDenied
+	// once the caller is no longer an approved, leader-eligible member, and
+	// Unavailable when the responder's store closes.
+	Replicate(context.Context, *v1.ReplicateRequest, PeerServiceReplicateServerStream) error
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -64,7 +147,25 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 	adapter := peerServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: peerServiceHeartbeatSpec(), Handler: adapter.heartbeat},
+		connect.Method{Spec: peerServiceMergeSpec(), Handler: adapter.merge},
+		connect.Method{Spec: peerServicePushRecordsSpec(), Handler: adapter.pushRecords},
+		connect.Method{Spec: peerServiceReplicateSpec(), Handler: adapter.replicate},
 	)
+}
+
+// PeerServiceReplicateServerStream is the server stream for the PeerService's Replicate RPC.
+type PeerServiceReplicateServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceReplicateServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceReplicateServerStream) Send(res *v1.ReplicateResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPeerServiceHandler returns CodeUnimplemented from all methods.
@@ -72,6 +173,18 @@ type UnimplementedPeerServiceHandler struct{}
 
 func (UnimplementedPeerServiceHandler) Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Heartbeat is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) Merge(context.Context, *v1.MergeRequest) (*v1.MergeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Merge is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) PushRecords(context.Context, *v1.PushRecordsRequest) (*v1.PushRecordsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.PushRecords is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) Replicate(context.Context, *v1.ReplicateRequest, PeerServiceReplicateServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Replicate is not implemented")
 }
 
 type peerServiceClient struct {
@@ -86,6 +199,30 @@ func (c *peerServiceClient) Heartbeat(ctx context.Context, req *v1.HeartbeatRequ
 	return &res, nil
 }
 
+func (c *peerServiceClient) Merge(ctx context.Context, req *v1.MergeRequest) (*v1.MergeResponse, error) {
+	var res v1.MergeResponse
+	if err := c.client.CallUnary(ctx, peerServiceMergeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) PushRecords(ctx context.Context, req *v1.PushRecordsRequest) (*v1.PushRecordsResponse, error) {
+	var res v1.PushRecordsResponse
+	if err := c.client.CallUnary(ctx, peerServicePushRecordsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) Replicate(ctx context.Context, req *v1.ReplicateRequest) (PeerServiceReplicateClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, peerServiceReplicateSpec(), req)
+	if err != nil {
+		return PeerServiceReplicateClientStream{}, err
+	}
+	return PeerServiceReplicateClientStream{stream: stream}, nil
+}
+
 type peerServiceHandler struct{ svc PeerServiceHandler }
 
 func (h peerServiceHandler) heartbeat(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -98,4 +235,36 @@ func (h peerServiceHandler) heartbeat(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h peerServiceHandler) merge(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MergeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Merge(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) pushRecords(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PushRecordsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PushRecords(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) replicate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReplicateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Replicate(ctx, &req, PeerServiceReplicateServerStream{stream: stream})
 }

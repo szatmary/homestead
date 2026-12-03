@@ -29,6 +29,13 @@ type Fixture struct {
 // fake wall clock that stays at 2026-12-03 12:00 UTC.
 func New(t testing.TB) Fixture {
 	t.Helper()
+	return NewFor(t, node, clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)))
+}
+
+// NewFor opens a store that is closed when the test ends, for node id: its
+// clock stamps writes with id and reads the time from wall.
+func NewFor(t testing.TB, id uuid.UUID, wall clock.Clock) Fixture {
+	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +45,7 @@ func New(t testing.TB) Fixture {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	wall := clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC))
-	return Fixture{Store: s, Clock: hlc.New(node, wall, hlc.Stamp{})}
+	return Fixture{Store: s, Clock: hlc.New(id, wall, hlc.Stamp{})}
 }
 
 // Put writes m, encoded, as a non-sticky record at k.

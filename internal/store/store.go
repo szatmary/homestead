@@ -222,8 +222,8 @@ func scanKind(tx *bbolt.Tx, kind Kind, fn func(Record) error) error {
 	})
 }
 
-// checkKind returns an error naming kind unless it is one of the store's kinds.
-func checkKind(kind Kind) error {
+// CheckKind returns an error naming kind unless it is one of the store's kinds.
+func CheckKind(kind Kind) error {
 	if !slices.Contains(kinds, kind) {
 		return fmt.Errorf("store: unknown record kind %q", kind)
 	}
@@ -232,7 +232,7 @@ func checkKind(kind Kind) error {
 
 // bucket returns kind's bucket, which Open creates for every known kind.
 func bucket(tx *bbolt.Tx, kind Kind) (*bbolt.Bucket, error) {
-	if err := checkKind(kind); err != nil {
+	if err := CheckKind(kind); err != nil {
 		return nil, err
 	}
 	b := tx.Bucket([]byte(kind))

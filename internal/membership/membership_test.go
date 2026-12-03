@@ -184,11 +184,24 @@ func (n *network) clients(from uuid.UUID) func(addr string) pbconnect.PeerServic
 	}
 }
 
-// clientFunc is a PeerServiceClient made from a function.
+// clientFunc is a PeerServiceClient made from a function, for heartbeats. A
+// Runner sends nothing else, so its other calls panic.
 type clientFunc func(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error)
 
 func (f clientFunc) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
 	return f(ctx, req)
+}
+
+func (clientFunc) Merge(context.Context, *pb.MergeRequest) (*pb.MergeResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called Merge")
+}
+
+func (clientFunc) PushRecords(context.Context, *pb.PushRecordsRequest) (*pb.PushRecordsResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called PushRecords")
+}
+
+func (clientFunc) Replicate(context.Context, *pb.ReplicateRequest) (pbconnect.PeerServiceReplicateClientStream, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called Replicate")
 }
 
 // handlerOf answers as r does, with the caller that the network names, as
