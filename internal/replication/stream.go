@@ -116,7 +116,7 @@ func (sv *Server) Replicate(ctx context.Context, req *pb.ReplicateRequest, strea
 	}
 	stored, cancel := sv.store.Subscribe()
 	defer cancel()
-	sv.afterSubscribe()
+	sv.betweenSubscribeAndCatchUp() // after Subscribe, before NewerThan: see its doc
 	catchUp, err := sv.store.NewerThan(theirs)
 	if err != nil {
 		return storeError(fmt.Errorf("replication: replicate: find the records the caller lacks: %w", err))

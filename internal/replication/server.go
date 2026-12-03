@@ -36,17 +36,21 @@ type Server struct {
 	clock      *hlc.Clock
 	isLeader   func() bool
 	markSkewed func(peer uuid.UUID)
-	// afterSubscribe runs in Replicate between subscribing to the store and
-	// reading the catch-up batch. It does nothing, except in tests, which
-	// write a record in that window.
-	afterSubscribe func()
+	// betweenSubscribeAndCatchUp is a test seam, a no-op otherwise. Replicate
+	// must call it after Subscribe and before NewerThan reads the catch-up
+	// batch: that window is where a write would be lost if the two were in
+	// the other order, so TestReplicateHasNoGap writes there. Called anywhere
+	// else, the test proves nothing.
+	betweenSubscribeAndCatchUp func()
 }
 
 // NewServer returns the Server for the node whose store and clock are s and
 // c. isLeader reports whether the node leads now. markSkewed is called with
 // a peer that pushed a record stamped more than hlc.MaxDrift ahead of c.
+// Both are called concurrently, from the goroutines that serve calls, so both
+// must be safe for concurrent use.
 func NewServer(s *store.Store, c *hlc.Clock, isLeader func() bool, markSkewed func(peer uuid.UUID)) *Server {
-	return &Server{store: s, clock: c, isLeader: isLeader, markSkewed: markSkewed, afterSubscribe: func() {}}
+	return &Server{store: s, clock: c, isLeader: isLeader, markSkewed: markSkewed, betweenSubscribeAndCatchUp: func() {}}
 }
 
 // caller returns the node that made the call whose context ctx is, if that

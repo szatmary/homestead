@@ -437,9 +437,7 @@ func TestMergeWithFutureStampFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "setting/skewed-write") {
 		t.Errorf("error %q does not name the record", err)
 	}
-	if got := all(t, p.caller.Store); !reflect.DeepEqual(got, before) {
-		t.Errorf("the caller's store changed: %+v, want %+v", got, before)
-	}
+	wantUnchanged(t, "caller", p.caller.Store, before)
 	if got := p.caller.Clock.Latest(); got != latest || got.Compare(future.Stamp) >= 0 {
 		t.Errorf("the caller's clock moved to %+v, from %+v; the future stamp is %+v", got, latest, future.Stamp)
 	}
@@ -456,9 +454,7 @@ func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 
 	err := p.mergeWith(t)
 	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "setting/skewed-write")
-	if got := all(t, p.server.Store); !reflect.DeepEqual(got, before) {
-		t.Errorf("the server's store changed: %+v, want %+v", got, before)
-	}
+	wantUnchanged(t, "server", p.server.Store, before)
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
 	}
@@ -567,12 +563,13 @@ func TestPushRecordsFutureStampRejectsBatch(t *testing.T) {
 		Stamp: hlc.Stamp{Wall: start.Add(beyondDrift).UnixMilli(), Node: p.caller.ID},
 	}
 	last := putSetting(t, p.caller, "last", "2")
-	before := all(t, p.server.Store)
+	before, latest := all(t, p.server.Store), p.server.Clock.Latest()
 
 	err := p.push(t, first, future, last)
 	wantCode(t, err, connect.CodeFailedPrecondition, "setting/skewed-write", p.caller.ID.String())
-	if got := all(t, p.server.Store); !reflect.DeepEqual(got, before) {
-		t.Errorf("the server's store changed: %+v, want %+v", got, before)
+	wantUnchanged(t, "server", p.server.Store, before)
+	if got := p.server.Clock.Latest(); got != latest {
+		t.Errorf("the server's clock moved to %+v, from %+v", got, latest)
 	}
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
@@ -606,9 +603,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 
 			err := p.push(t, valid, stamped(p, r))
 			wantCode(t, err, connect.CodeInvalidArgument, r.Key.ID, "sticky")
-			if got := all(t, p.server.Store); !reflect.DeepEqual(got, before) {
-				t.Errorf("the server's store changed: %+v, want %+v", got, before)
-			}
+			wantUnchanged(t, "server", p.server.Store, before)
 			if got := p.skewed.all(); len(got) != 0 {
 				t.Errorf("markSkewed was called for %v, want no call", got)
 			}
@@ -624,9 +619,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 			if err := p.mergeWith(t); !refusedAsSticky(err, r) {
 				t.Fatalf("MergeWith = %v, want an error naming %s and its stickiness", err, r.Key.ID)
 			}
-			if got := all(t, p.caller.Store); !reflect.DeepEqual(got, before) {
-				t.Errorf("the caller's store changed: %+v, want %+v", got, before)
-			}
+			wantUnchanged(t, "caller", p.caller.Store, before)
 		})
 		t.Run("Follow refuses "+name, func(t *testing.T) {
 			p := newPair(t)
@@ -749,7 +742,7 @@ func TestReplicateHasNoGap(t *testing.T) {
 	inGap := make(chan written, 1)
 	p := newPair(t, func(p *pair) {
 		var once sync.Once
-		p.sv.afterSubscribe = func() {
+		p.sv.betweenSubscribeAndCatchUp = func() {
 			once.Do(func() {
 				r, err := p.server.Store.Put(p.server.Clock, settingKey("in-the-gap"), []byte("v"), false)
 				inGap <- written{r, err}
@@ -916,11 +909,23 @@ func TestCallerMustBeApprovedMember(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newPair(t)
-			tc.set(t, p)
-			before := all(t, p.caller.Store)
-			wantCode(t, p.mergeWith(t), tc.code, p.caller.ID.String(), tc.word)
-			wantUnchanged(t, "caller", p.caller.Store, before)
+			for call, run := range map[string]func(t *testing.T, p *pair, pushed store.Record) error{
+				"Merge":       func(t *testing.T, p *pair, _ store.Record) error { return p.mergeWith(t) },
+				"PushRecords": func(t *testing.T, p *pair, pushed store.Record) error { return p.push(t, pushed) },
+				"Replicate":   func(t *testing.T, p *pair, _ store.Record) error { return p.follow(t).wait(t) },
+			} {
+				t.Run(call, func(t *testing.T) {
+					p := newPair(t)
+					tc.set(t, p)
+					pushed := putSetting(t, p.caller, "pushed", "v")
+					putSetting(t, p.server, "held-by-the-server", "v")
+					callerBefore, serverBefore := all(t, p.caller.Store), all(t, p.server.Store)
+
+					wantCode(t, run(t, p, pushed), tc.code, p.caller.ID.String(), tc.word)
+					wantUnchanged(t, "caller", p.caller.Store, callerBefore)
+					wantUnchanged(t, "server", p.server.Store, serverBefore)
+				})
+			}
 		})
 	}
 }
