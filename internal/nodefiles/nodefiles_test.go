@@ -113,6 +113,20 @@ func blockTypes(blocks []*pem.Block) []string {
 	return types
 }
 
+func TestCheckWrapKEM(t *testing.T) {
+	if id := WrapKEM().ID(); id != hpke.MLKEM768X25519().ID() {
+		t.Fatalf("WrapKEM is HPKE KEM 0x%04x, want MLKEM768-X25519 (0x%04x)", id, hpke.MLKEM768X25519().ID())
+	}
+	if err := CheckWrapKEM(hpke.MLKEM768X25519()); err != nil {
+		t.Fatalf("CheckWrapKEM(MLKEM768-X25519) = %v, want nil", err)
+	}
+	dhkem := hpke.DHKEM(ecdh.X25519())
+	err := CheckWrapKEM(dhkem)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("0x%04x", dhkem.ID())) || !strings.Contains(err.Error(), "MLKEM768-X25519") {
+		t.Fatalf("CheckWrapKEM(DHKEM(X25519)) = %v, want an error naming its KEM ID 0x%04x and MLKEM768-X25519", err, dhkem.ID())
+	}
+}
+
 func TestSaveIdentityRefusesWrapKeyOfAnotherKEM(t *testing.T) {
 	dir := t.TempDir()
 	id, err := NewIdentity("kitchen")

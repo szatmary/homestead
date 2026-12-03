@@ -48,10 +48,21 @@ const (
 	insecureModeMask = 0o077
 )
 
-// wrapKEM is the KEM of every node's wrapping key: hybrid ML-KEM-768 with
-// X25519 (X-Wing), so that a wrap recorded today cannot be opened by a
-// quantum computer later (spec §4).
-var wrapKEM = hpke.MLKEM768X25519()
+// WrapKEM returns the KEM of every node's wrapping key, and so of every wrap
+// of the cluster data key: hybrid ML-KEM-768 with X25519 (X-Wing), so that a
+// wrap recorded today cannot be opened by a quantum computer later (spec §4).
+// It is the one definition: node.key, the wraps, and the wrapping public key
+// in a node record all use it.
+func WrapKEM() hpke.KEM { return hpke.MLKEM768X25519() }
+
+// CheckWrapKEM returns nil if kem is WrapKEM, and otherwise an error naming
+// kem's ID and WrapKEM's, which the caller prefixes with whose key it is.
+func CheckWrapKEM(kem hpke.KEM) error {
+	if want := WrapKEM(); kem.ID() != want.ID() {
+		return fmt.Errorf("its HPKE KEM is 0x%04x, want MLKEM768-X25519 (0x%04x)", kem.ID(), want.ID())
+	}
+	return nil
+}
 
 // Identity is a node's permanent identity: its ID, name, and both private keys.
 type Identity struct {
@@ -102,7 +113,7 @@ func NewIdentity(name string) (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate certificate key: %w", err)
 	}
-	wrapKey, err := wrapKEM.GenerateKey()
+	wrapKey, err := WrapKEM().GenerateKey()
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: generate wrapping key: %w", err)
 	}
@@ -275,15 +286,15 @@ func WipeCluster(dir string) error {
 
 // encodeKeys returns node.key's contents: the certificate key as a PKCS#8
 // block, then the wrapping key in a block of its own type. A wrapping key of
-// any KEM but wrapKEM is an error, naming its KEM: the block type names the
+// any KEM but WrapKEM is an error, naming its KEM: the block type names the
 // KEM, and decodeKeys reads the key as one of it.
 func encodeKeys(id *Identity) ([]byte, error) {
 	certDER, err := x509.MarshalPKCS8PrivateKey(id.CertKey)
 	if err != nil {
 		return nil, fmt.Errorf("nodefiles: encode certificate key: %w", err)
 	}
-	if kem := id.WrapKey.KEM().ID(); kem != wrapKEM.ID() {
-		return nil, fmt.Errorf("nodefiles: the wrapping key is of HPKE KEM 0x%04x, want MLKEM768-X25519 (0x%04x)", kem, wrapKEM.ID())
+	if err := CheckWrapKEM(id.WrapKey.KEM()); err != nil {
+		return nil, fmt.Errorf("nodefiles: the wrapping key: %w", err)
 	}
 	wrapKey, err := id.WrapKey.Bytes()
 	if err != nil {
@@ -315,7 +326,7 @@ func decodeKeys(data []byte) (*ecdsa.PrivateKey, hpke.PrivateKey, error) {
 	if !ok || certKey.Curve != elliptic.P256() {
 		return nil, nil, errors.New("the certificate key is not an ECDSA P-256 key")
 	}
-	wrapKey, err := wrapKEM.NewPrivateKey(wrapBlock.Bytes)
+	wrapKey, err := WrapKEM().NewPrivateKey(wrapBlock.Bytes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse wrapping key: %w", err)
 	}

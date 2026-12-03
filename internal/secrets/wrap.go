@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // WrapContext names what a wrapped data key is for. It is bound into the HPKE
@@ -36,23 +38,21 @@ func (wc WrapContext) info() []byte {
 	return out
 }
 
-// wrapKEM is the KEM of every wrap: hybrid ML-KEM-768 with X25519 (X-Wing,
-// draft-ietf-hpke-pq). The wraps are stored and replicated, so they are what
-// an attacker would record now to break later; this KEM stays secure against a
-// quantum computer (spec §4).
-var wrapKEM = hpke.MLKEM768X25519()
-
-// checkKEM returns nil if kem is wrapKEM, and otherwise an error naming kem's
-// ID. role says which of node's keys it belongs to.
+// checkKEM returns nil if kem is nodefiles.WrapKEM, the KEM of every wrap,
+// and otherwise an error naming kem's ID. The wraps are stored and replicated,
+// so they are what an attacker would record now to break later; that KEM
+// stays secure against a quantum computer (spec §4). role says which of
+// node's keys it belongs to.
 func checkKEM(kem hpke.KEM, role string, node uuid.UUID) error {
-	if kem.ID() != wrapKEM.ID() {
-		return fmt.Errorf("secrets: %s key for node %s is of HPKE KEM 0x%04x, want MLKEM768-X25519 (0x%04x)", role, node, kem.ID(), wrapKEM.ID())
+	if err := nodefiles.CheckWrapKEM(kem); err != nil {
+		return fmt.Errorf("secrets: %s key for node %s: %w", role, node, err)
 	}
 	return nil
 }
 
 // Wrap encrypts dk's key material to the node's wrapping public key using
-// HPKE base mode with MLKEM768-X25519, HKDF-SHA256, and ChaCha20-Poly1305.
+// HPKE base mode with nodefiles.WrapKEM (MLKEM768-X25519), HKDF-SHA256, and
+// ChaCha20-Poly1305.
 // The result is the encapsulated key followed by the ciphertext. wc.KeyID must
 // be dk.ID. A key of any other KEM is an error naming its KEM ID.
 func Wrap(dk DataKey, to hpke.PublicKey, wc WrapContext) ([]byte, error) {
