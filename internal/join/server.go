@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,10 +59,11 @@ const (
 	// pendingTimeout is how long a join may wait for the user's decision
 	// before it expires.
 	pendingTimeout = time.Hour
-	// maxAwaits is the most JoinAwait calls the leader serves at once for
-	// one node: the node's own, and one more, for when the node calls again
-	// before the leader sees its last call end. maxPending bounds how many
-	// nodes there are to wait for.
+	// maxAwaits is the most JoinAwait calls the leader keeps waiting at once
+	// for one node. A newer call takes the place of the oldest (beginAwait),
+	// so a node that calls again before the leader sees its last calls end,
+	// as on a flaky link, is never refused. Calls wait only on PENDING
+	// records, so maxPending bounds how many nodes there are to wait for.
 	maxAwaits = 2
 )
 
@@ -94,8 +96,13 @@ type Server struct {
 	mu        sync.Mutex
 	exchanges map[uuid.UUID]*exchange // by join_id
 
-	awaitsMu sync.Mutex        // guards awaits
-	awaits   map[uuid.UUID]int // the JoinAwait calls open, by node
+	awaitsMu sync.Mutex                 // guards awaits
+	awaits   map[uuid.UUID][]*awaitCall // the JoinAwait calls waiting, by node, oldest first
+}
+
+// awaitCall is one JoinAwait call that waits on a PENDING record.
+type awaitCall struct {
+	replaced chan struct{} // closed when a newer call for the node takes its place
 }
 
 // exchange is one join between JoinStart and JoinReveal, as the leader holds
@@ -123,7 +130,7 @@ const codeStandIn = "000000"
 
 // NewServer returns the Server of the node d.
 func NewServer(d Deps) *Server {
-	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}, awaits: map[uuid.UUID]int{}}
+	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}, awaits: map[uuid.UUID][]*awaitCall{}}
 }
 
 var _ pbconnect.JoinServiceHandler = (*Server)(nil)
@@ -295,13 +302,14 @@ func (s *Server) forgetOldExchanges(now time.Time) {
 // JoinAwait streams the state of a join: see join.proto. A member that does
 // not lead relays it to the leader.
 //
-// On the leader it serves at most maxAwaits calls for a node at once. It
-// looks at the joining node's record when the call begins, at every store
-// change, and every membership.Interval, when it also looks whether this
-// node still leads: nothing else tells it. The first look at a live record
-// checks the caller's proof of the record's key (awaitProof). It delivers
-// APPROVED with the certificates it issues then (Deps.IssueCerts), so a
-// leader change between approval and delivery needs nothing carried over.
+// On the leader it looks at the joining node's record when the call begins,
+// at every store change, and every membership.Interval, when it also looks
+// whether this node still leads: nothing else tells it. The first look at a
+// live record checks the caller's proof of the record's key (awaitProof).
+// A call waits on a PENDING record only once its proof is checked, and at
+// most maxAwaits wait for a node at once (beginAwait). It delivers APPROVED
+// with the certificates it issues then (Deps.IssueCerts), so a leader change
+// between approval and delivery needs nothing carried over.
 func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
 	if !s.d.IsLeader() {
 		return relayAwait(ctx, s.d, req, stream)
@@ -310,18 +318,18 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 	if err != nil {
 		return err
 	}
-	end, err := s.beginAwait(id)
-	if err != nil {
-		return err
-	}
-	defer end()
 	proof := &awaitProof{signature: req.GetSignature()}
 	// Subscribe before the first look, so no change is missed.
 	stored, unsubscribe := s.d.Store().Subscribe()
 	defer unsubscribe()
 	look := s.d.Clock().NewTicker(membership.Interval)
 	defer look.Stop()
-	sentPending := false
+	var waiting *awaitCall // once the call waits on the PENDING record
+	defer func() {
+		if waiting != nil {
+			s.endAwait(id, waiting)
+		}
+	}()
 	for {
 		if !s.d.IsLeader() {
 			return connect.NewError(connect.CodeUnavailable, "join: the node answering JoinAwait no longer leads: call it again")
@@ -330,18 +338,21 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 		if err != nil {
 			return err
 		}
-		switch {
-		case state.GetState() != pb.JoinState_JOIN_STATE_PENDING:
+		if state.GetState() != pb.JoinState_JOIN_STATE_PENDING {
 			return stream.Send(state)
-		case !sentPending:
+		}
+		if waiting == nil {
+			waiting = s.beginAwait(id)
 			if err := stream.Send(state); err != nil {
 				return err
 			}
-			sentPending = true
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-waiting.replaced:
+			return connect.NewError(connect.CodeUnavailable, fmt.Sprintf(
+				"join: a newer JoinAwait call for node %s took the place of this one, as the leader keeps at most %d waiting for a node: call again", id, maxAwaits))
 		case _, ok := <-stored:
 			if !ok {
 				return connect.NewError(connect.CodeUnavailable, "join: the leader's store closed")
@@ -351,23 +362,35 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 	}
 }
 
-// beginAwait counts a JoinAwait call for node id, and returns the function
-// that ends it, or ResourceExhausted when maxAwaits are open already.
-func (s *Server) beginAwait(id uuid.UUID) (end func(), err error) {
+// beginAwait returns a new call waiting for node id. When maxAwaits wait for
+// it already, the new call takes the place of the oldest: its replaced
+// channel closes, and it ends with Unavailable, after which the joining node
+// calls again. A call begins to wait only once its proof is checked, so only
+// the holder of the node's key can take the place of one.
+func (s *Server) beginAwait(id uuid.UUID) *awaitCall {
 	s.awaitsMu.Lock()
 	defer s.awaitsMu.Unlock()
-	if s.awaits[id] >= maxAwaits {
-		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
-			"join: %d JoinAwait calls for node %s are open, the most the leader serves at once: call again once one ends", maxAwaits, id))
+	calls := s.awaits[id]
+	if len(calls) >= maxAwaits {
+		close(calls[0].replaced)
+		calls = calls[1:]
 	}
-	s.awaits[id]++
-	return func() {
-		s.awaitsMu.Lock()
-		defer s.awaitsMu.Unlock()
-		if s.awaits[id]--; s.awaits[id] == 0 {
-			delete(s.awaits, id)
-		}
-	}, nil
+	call := &awaitCall{replaced: make(chan struct{})}
+	s.awaits[id] = append(calls, call)
+	return call
+}
+
+// endAwait forgets call, a call that waited for node id, unless a newer
+// call has taken its place already.
+func (s *Server) endAwait(id uuid.UUID, call *awaitCall) {
+	s.awaitsMu.Lock()
+	defer s.awaitsMu.Unlock()
+	calls := slices.DeleteFunc(s.awaits[id], func(c *awaitCall) bool { return c == call })
+	if len(calls) == 0 {
+		delete(s.awaits, id)
+		return
+	}
+	s.awaits[id] = calls
 }
 
 // joinState returns the state of node id's join, as JoinAwait sends it: for

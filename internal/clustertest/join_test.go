@@ -808,68 +808,56 @@ func awaitRequest(t *testing.T, id *nodefiles.Identity, n *Node) *pb.JoinAwaitRe
 	return &pb.JoinAwaitRequest{JoinId: id.ID.String(), Signature: sig}
 }
 
-// openAwait makes a JoinAwait call with req, until ctx ends, and returns its
-// stream, with its first message, or the error it ends with before one. The
-// stream is closed when the test ends.
-func openAwait(t *testing.T, ctx context.Context, service pbconnect.JoinServiceClient, req *pb.JoinAwaitRequest) (*pb.JoinAwaitResponse, error) {
+// waitingAwait makes a JoinAwait call with req, which must answer PENDING
+// and wait on, and returns its stream, which is closed when the test ends.
+func waitingAwait(t *testing.T, service pbconnect.JoinServiceClient, req *pb.JoinAwaitRequest) pbconnect.JoinServiceJoinAwaitClientStream {
 	t.Helper()
-	stream, err := service.JoinAwait(ctx, req)
+	stream, err := service.JoinAwait(t.Context(), req)
 	if err != nil {
-		return nil, err
-	}
-	msg, err := stream.Receive()
-	if err != nil {
-		if closeErr := stream.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-		return nil, err
+		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if err := stream.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return msg, nil
+	if msg, err := stream.Receive(); err != nil || msg.GetState() != pb.JoinState_JOIN_STATE_PENDING {
+		t.Fatalf("a JoinAwait call = %v, %v; want PENDING", msg.GetState(), err)
+	}
+	return stream
 }
 
-// The leader serves at most two JoinAwait calls at once for one node: the
-// node's own, and one more, for when the node calls again before the leader
-// sees its last call end. A third is refused with ResourceExhausted, until
-// one of the two ends.
-func TestJoinAwaitCallsPerNodeAreBounded(t *testing.T) {
+// The leader keeps at most two JoinAwait calls waiting at once for one node.
+// A newer call, with a valid proof, takes the place of the oldest, which ends
+// with Unavailable, and the joining node calls again: a node whose earlier
+// calls the leader has not yet seen end, as on a flaky link, is never
+// refused.
+func TestJoinAwaitTakesThePlaceOfTheOldestOfTwoCalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
 		n := c.newNode(2)
-		joining, stop := context.WithCancel(t.Context())
-		progress, _ := c.join(joining, n, leader.addr)
-		identity, err := nodefiles.LoadIdentity(n.dir) // before the join ends, and removes it
+		progress, _ := c.join(t.Context(), n, leader.addr)
+		identity, err := nodefiles.LoadIdentity(n.dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.pending(progress) // the joining node's own call is open
+		shown := c.pending(progress)
+		synctest.Wait() // the joining node's own call waits at the leader
 		service := c.joinService(t, "outsider.test:7443", leader, leader.addr)
 		req := awaitRequest(t, identity, leader)
 
-		calls, end := context.WithCancel(t.Context())
-		defer end()
-		if msg, err := openAwait(t, calls, service, req); err != nil || msg.GetState() != pb.JoinState_JOIN_STATE_PENDING {
-			t.Fatalf("the second JoinAwait call = %v, %v; want PENDING", msg.GetState(), err)
-		}
-		_, err = openAwait(t, calls, service, req)
-		if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), "2 JoinAwait calls") {
-			t.Fatalf("the third JoinAwait call = %v; want %v, naming the limit", err, connect.CodeResourceExhausted)
+		second := waitingAwait(t, service, req)
+		waitingAwait(t, service, req) // the third, served
+		p := c.nextProgress(progress)
+		if p.State != pb.JoinState_JOIN_STATE_PENDING || p.Code != shown.Code || connect.CodeOf(p.Err) != connect.CodeUnavailable || !strings.Contains(p.Err.Error(), "took the place") {
+			t.Fatalf("the joining node reports %v, code %q, %v; want the end of its own call, the oldest, reported as %v, still PENDING with code %s",
+				p.State, p.Code, p.Err, connect.CodeUnavailable, shown.Code)
 		}
 
-		stop()
-		c.Eventually(c.joinEnded(progress), "the join does not end with its context")
-		var msg *pb.JoinAwaitResponse
-		c.Eventually(func() bool {
-			msg, err = openAwait(t, calls, service, req)
-			return connect.CodeOf(err) != connect.CodeResourceExhausted
-		}, "a JoinAwait call is still refused once the joining node's own has ended")
-		if err != nil || msg.GetState() != pb.JoinState_JOIN_STATE_PENDING {
-			t.Fatalf("a JoinAwait call once the joining node's own ended = %v, %v; want PENDING", msg.GetState(), err)
+		waitingAwait(t, service, req) // the fourth takes the place of the second, now the oldest
+		if _, err := second.Receive(); connect.CodeOf(err) != connect.CodeUnavailable || !strings.Contains(err.Error(), "took the place") {
+			t.Fatalf("the second call, once a fourth is served, = %v; want it ended with %v", err, connect.CodeUnavailable)
 		}
 	})
 }
