@@ -654,8 +654,11 @@ or leaves:
   whole store.
 - **A leader hands off before it goes.** If the node being demoted or
   removed is the current leader, all of this has 30 seconds:
-  1. It brings one other leader-eligible node up to date. If none can be
-     brought up to date in time, the call fails and nothing changes.
+  1. It brings one other leader-eligible node up to date. That node must
+     already hold its wrap of the data key (section 8). A node that was
+     just promoted or approved does not count until housekeeping has
+     written its wrap. If no such node can be brought up to date in time,
+     the call fails and nothing changes.
   2. It writes the change, which ends its own eligibility.
   3. It waits until that node confirms it holds the change.
   4. Only then does it delete its files.
@@ -665,6 +668,16 @@ or leaves:
   files and keeps trying, and deletes them only once a peer confirms.
   (The change cannot be taken back after step 2: a node that has given up
   leading cannot write the undo. Designer's call, 2026-12-03.)
+
+- **A node demoted from the other side of a split** may hold writes that
+  no store peer has. This happens when it led its own side. Once it is a
+  worker, no peer accepts records from it, so those writes are lost.
+  - Before it deletes `store.db`, it logs the kind and ID of every record
+    it wrote that no store peer is known to hold, as the clock-ahead
+    discard does.
+  - Accepting records from a node set to `never` would let a node the user
+    trusts less write to the store. So the loss is logged, not prevented.
+    (Designer's call, 2026-12-04.)
 
 ### Leaving and removal
 
