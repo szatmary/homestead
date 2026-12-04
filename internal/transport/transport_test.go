@@ -931,3 +931,133 @@ func TestNodeClientFailsStreamToSilentPeer(t *testing.T) {
 		}
 	})
 }
+
+// The server pings a client it has heard nothing from for silenceBeforePing,
+// and closes the connection if the answer does not come within pingTimeout
+// (HTTP2Config): it ends the streams of a client that went away without
+// closing its connection, and says so once (ServerErrorLog). A client that
+// answers stays connected. With the production values, a client that stops
+// answering is closed 15 seconds after its last frame.
+func TestServerClosesAClientThatStopsAnsweringPings(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers bool // whether the client answers the server's pings
+	}{{"silent", false}, {"answering", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCluster(t)
+				n := c.join(t, c.now)
+				logged, clk := &logRecorder{}, clock.NewFake(c.now)
+				log := slog.New(logged)
+				network := newPipeNetwork()
+				srv := &http.Server{
+					Handler:   http.NotFoundHandler(),
+					TLSConfig: ServerTLS(n.source, n.webSource, c.chain(t), log, clk),
+					ErrorLog:  ServerErrorLog(log, clk),
+					HTTP2:     HTTP2Config(),
+				}
+				served := make(chan error, 1)
+				go func() { served <- srv.ServeTLS(network, "", "") }()
+				defer func() {
+					if err := srv.Close(); err != nil {
+						t.Error(err)
+					}
+					if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+						t.Error(err)
+					}
+				}()
+
+				conn := http2Conn(t, network)
+				defer conn.Close()
+				lastFrame := time.Now()
+				closed := make(chan time.Duration, 1)
+				go func() {
+					readFrames(t, conn, tc.answers)
+					closed <- time.Since(lastFrame)
+				}()
+
+				const patience = 10 * (silenceBeforePing + pingTimeout)
+				select {
+				case waited := <-closed:
+					if tc.answers {
+						t.Fatalf("the server closed a client that answers its pings after %v", waited)
+					}
+					if waited <= silenceBeforePing || waited > silenceBeforePing+pingTimeout {
+						t.Fatalf("the server closed the silent client %v after its last frame, want after more than %v, and within %v", waited, silenceBeforePing, silenceBeforePing+pingTimeout)
+					}
+					t.Logf("the server closed the silent client %v after its last frame", waited)
+				case <-time.After(patience):
+					if !tc.answers {
+						t.Fatalf("the server has not closed the silent client %v after its last frame", patience)
+					}
+				}
+				synctest.Wait()
+				var pings []string
+				for _, r := range logged.all() {
+					if strings.Contains(r.attrs["reason"], "timeout waiting for PING response") {
+						pings = append(pings, r.message)
+					}
+				}
+				if want := map[bool]int{false: 1, true: 0}[tc.answers]; len(pings) != want {
+					t.Fatalf("logged %q for the PING timeout, want %d lines", pings, want)
+				}
+			})
+		})
+	}
+}
+
+// http2Conn opens an HTTP/2 connection to network's server, as a web
+// client, and sends the client's preface and its SETTINGS frame: the last
+// frame it sends unless it answers a ping.
+func http2Conn(t *testing.T, network *pipeNetwork) *tls.Conn {
+	t.Helper()
+	raw, err := network.DialContext(t.Context(), "tcp", "pipe:7443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := tls.Client(raw, &tls.Config{
+		ServerName:         "homestead.test",
+		InsecureSkipVerify: true, // the web certificate is not what this tests
+		NextProtos:         []string{"h2"},
+		MinVersion:         tls.VersionTLS13,
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
+	})
+	if err := conn.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+		t.Fatalf("the server negotiated %q, want h2", p)
+	}
+	settings := []byte{0, 0, 0, 0x4, 0, 0, 0, 0, 0} // an empty SETTINGS frame
+	if _, err := conn.Write(append([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), settings...)); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// readFrames reads HTTP/2 frames from conn until it fails, as the server
+// closes it. If answers, it answers each PING frame, with its ACK.
+func readFrames(t *testing.T, conn *tls.Conn, answers bool) {
+	const (
+		typePing = 0x6
+		flagAck  = 0x1
+	)
+	for {
+		header := make([]byte, 9)
+		if _, err := io.ReadFull(conn, header); err != nil {
+			return
+		}
+		payload := make([]byte, int(header[0])<<16|int(header[1])<<8|int(header[2]))
+		if _, err := io.ReadFull(conn, payload); err != nil {
+			return
+		}
+		if !answers || header[3] != typePing || header[4]&flagAck != 0 {
+			continue
+		}
+		ack := append([]byte{0, 0, 8, typePing, flagAck, 0, 0, 0, 0}, payload...)
+		if _, err := conn.Write(ack); err != nil {
+			t.Errorf("answer the server's ping: %v", err)
+			return
+		}
+	}
+}
