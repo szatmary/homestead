@@ -75,6 +75,9 @@ type Store struct {
 // Open opens the store at path, creating it if absent. It errors, naming path,
 // if the file is not a valid store.
 func Open(path string) (*Store, error) {
+	if err := checkNotTruncated(path); err != nil {
+		return nil, fmt.Errorf("open store %s: %w", path, err)
+	}
 	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("open store %s: %w", path, err)
