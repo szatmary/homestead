@@ -793,7 +793,19 @@ change. `shell` is defined and unused.
 
 Join exchange, heartbeat, merge, live replication, certificate renewal,
 wrapping a data key for the leader (section 8), member list for workers,
-and forwarding.
+leaving (section 12), issuing a setup code, and forwarding.
+
+**Issuing a setup code.** This is how `homestead reset-password` works on a
+leader-eligible node that does not lead.
+- The node asks the leader, which generates the code, stores its hash, and
+  returns the code.
+- The leader answers only a caller its view ranks, and never relays the
+  call. A worker, and any node the view does not rank, is refused.
+- This is the one node-only call that leads to admin rights. It gives a
+  ranked node nothing it does not already have:
+  - it holds the store, the data key and every system secret;
+  - as leader, it could write the password hash itself.
+- A machine set to `never` is never ranked, so it can never make this call.
 
 ### Forwarding
 
