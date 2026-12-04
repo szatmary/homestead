@@ -166,13 +166,15 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) error 
 
 // writable returns the store this node holds, to write to; writeMu must be
 // held. A node that leads holds a store; one that became a worker since it
-// last led, or was removed, holds none, and refuses the write. The store
+// last led, or was removed, holds none, and refuses the write with an error
+// that is both ErrNotLeader, as every write that finds the node not leading
+// is, and ErrNoStore, as every read of a store it does not hold is. The store
 // changes only under writeMu (release, replaceStore), so it stays the node's
 // until writeMu is released.
 func (c *Core) writable() (*holding, error) {
 	h := c.held.Load()
 	if h == nil {
-		return nil, fmt.Errorf("%w: it holds no store: it became a worker, or was removed", ErrNotLeader)
+		return nil, fmt.Errorf("%w: %w", ErrNotLeader, ErrNoStore)
 	}
 	return h, nil
 }
