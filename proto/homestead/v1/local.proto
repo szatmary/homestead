@@ -4,6 +4,7 @@ package homestead.v1;
 
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/join.proto";
+import "homestead/v1/public.proto";
 
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
 // calls that `homestead init`, `join`, `leave`, `status` and `reset-password`
@@ -16,10 +17,13 @@ import "homestead/v1/join.proto";
 service LocalService {
   // Init creates a new cluster with this node as its first member and
   // leader, and returns the setup code with which the admin sets the
-  // password (spec §15, "Setup and login"). Refused unless the daemon is
-  // UNINITIALIZED.
+  // password (spec §15, "Setup and login"). The daemon names the node after
+  // the machine's hostname, as Join does; the user can rename it later with
+  // NodesService.Update. Refused unless the daemon is UNINITIALIZED.
   rpc Init(LocalServiceInitRequest) returns (LocalServiceInitResponse);
   // Join asks to join a cluster (spec §11) and streams how the join goes.
+  // The daemon names the node after the machine's hostname, as Init does;
+  // the user can rename it after approval with NodesService.Update.
   //
   // With no address, the daemon looks for clusters by discovery (spec §10).
   // If it finds more than one, it sends their list, in clusters_found, as the
@@ -29,8 +33,8 @@ service LocalService {
   //
   // Otherwise it sends the code once the leader holds this node's PENDING
   // record, and again, with a new code, if the join starts over; then the
-  // outcome, in state, as the stream's last message. Any other failure ends
-  // the stream with an error, and the daemon is UNINITIALIZED again.
+  // outcome as the stream's last message. Any other failure ends the stream
+  // with an error, and the daemon is UNINITIALIZED again.
   //
   // The join lasts as long as the call: a caller that ends the call abandons
   // the join, and the daemon returns to UNINITIALIZED. Refused unless the
@@ -39,18 +43,38 @@ service LocalService {
   // Leave takes this node out of its cluster (spec §12, "Leaving and
   // removal"): it asks the leader to mark the node REMOVED, deletes its
   // certificates, store and identity, and returns the daemon to
-  // UNINITIALIZED. Unavailable when the leader cannot be reached, unless
-  // force; FailedPrecondition on the last leader-eligible node, unless
-  // destroy_cluster. Refused unless the daemon is a MEMBER.
+  // UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+  // changes").
+  //
+  //   Outcome                                                Code
+  //   left                                                   OK, confirmed true
+  //   this node led, and its removal is written but not yet  OK, confirmed false
+  //     confirmed (without force)
+  //   with force, the leader could not be reached or the     OK, forced true
+  //     hand-off did not complete: this node left anyway
+  //   with destroy_cluster, on the last leader-eligible      OK, confirmed true
+  //     node: the cluster is deleted for good
+  //   the leader cannot be reached (without force)           Unavailable
+  //   the hand-off timed out: nothing changed; may retry     Aborted
+  //     (without force)
+  //   the last leader-eligible node, without destroy_cluster PermissionDenied
+  //   destroy_cluster on a node that is not the last         InvalidArgument
+  //     leader-eligible node
+  //   the daemon is not a MEMBER                             FailedPrecondition
   rpc Leave(LocalServiceLeaveRequest) returns (LocalServiceLeaveResponse);
   // Status reports this node's state, role, leader and peers, and the
   // problems the spec says it reports. It answers in every state.
   rpc Status(LocalServiceStatusRequest) returns (LocalServiceStatusResponse);
   // ResetPassword issues a new setup code, replacing any earlier one, with
   // which the admin sets a new password at the web page's setup form (spec
-  // §15, "Setup and login"). Refused on a worker, which holds no secrets
-  // (spec §5: leader-eligible nodes only), and unless the daemon is a MEMBER.
-  // Unavailable when the leader, which writes the code, cannot be reached.
+  // §15, "Setup and login"). The leader makes the code and stores its hash,
+  // as a system secret. On a leader-eligible node that does not lead, the
+  // daemon asks the leader for the code over a node-only call; the leader
+  // answers it only for a leader-eligible caller, which already holds the
+  // data key and every system secret, and never relays it. Refused with
+  // FailedPrecondition on a worker (spec §5: leader-eligible nodes only),
+  // and unless the daemon is a MEMBER. Unavailable when no leader can be
+  // reached.
   rpc ResetPassword(LocalServiceResetPasswordRequest) returns (LocalServiceResetPasswordResponse);
 }
 
@@ -70,9 +94,9 @@ enum NodeRole {
   NODE_ROLE_WORKER = 3; // priority NEVER: holds no store, and never leads
 }
 
-message LocalServiceInitRequest {
-  string name = 1; // the node's display name: at most 64 bytes of UTF-8, with no control characters
-}
+// LocalServiceInitRequest is empty: `homestead init` takes no arguments
+// (spec §5).
+message LocalServiceInitRequest {}
 
 message LocalServiceInitResponse {
   string setup_code = 1; // the eight-character code that sets the admin password, at the web page's setup form
@@ -90,11 +114,7 @@ message LocalServiceJoinResponse {
     // page shows: sent once the leader holds this node's PENDING record, and
     // again, with a new code, if the join starts over.
     string code = 2;
-    // The join's outcome, the stream's last message: APPROVED, and the
-    // daemon is a MEMBER; or REJECTED, as the user rejected the node or its
-    // join expired, and the daemon is UNINITIALIZED again. Never PENDING,
-    // which code stands for, or UNSPECIFIED.
-    JoinState state = 3;
+    JoinOutcome outcome = 3; // how the join ended: the stream's last message
   }
 }
 
@@ -110,17 +130,40 @@ message FoundCluster {
   string address = 2; // the address of one of its members, host:port, to call Join with
 }
 
+// JoinOutcome is how a join ended.
+message JoinOutcome {
+  // APPROVED: the daemon is a MEMBER. REJECTED: the user rejected the node,
+  // or its join expired, and the daemon is UNINITIALIZED again. Never
+  // PENDING, which a code stands for, or UNSPECIFIED.
+  JoinState state = 1;
+  // REJECTED only: why, as the leader said it, which tells a user's
+  // rejection from an expired join. Empty when APPROVED.
+  string reason = 2;
+}
+
 message LocalServiceLeaveRequest {
-  // Delete this node's files even when the leader cannot be reached, or
-  // does not confirm the removal. The node then shows as offline until the
-  // user removes it on the web page.
+  // Leave even when the leader cannot be reached, or the hand-off does not
+  // complete, confirmation included: delete this node's files anyway. The
+  // node then shows as offline until the user removes it on the web page.
   bool force = 1;
   // On the last leader-eligible node, which leave otherwise refuses: delete
-  // the cluster for good.
+  // the cluster for good. Refused on any other node.
   bool destroy_cluster = 2;
 }
 
-message LocalServiceLeaveResponse {}
+message LocalServiceLeaveResponse {
+  // The leave is complete: true, unless this node led and no
+  // leader-eligible node confirmed its removal within 30 seconds (spec §12,
+  // "Role changes"). False means the change is recorded and cannot be
+  // undone, this node keeps its files until a peer confirms it, and it
+  // finishes leaving on its own. Always false when forced is true.
+  bool confirmed = 1;
+  // force was needed: the leader could not be reached, or the hand-off did
+  // not complete, and this node deleted its files anyway. The cluster may
+  // not have recorded the removal: the user removes the node on the web
+  // page, where it shows as offline. False whenever force was not set.
+  bool forced = 2;
+}
 
 message LocalServiceStatusRequest {}
 
@@ -130,7 +173,7 @@ message LocalServiceStatusResponse {
   string name = 3; // this node's display name; empty when UNINITIALIZED
   NodeRole role = 4; // set for a MEMBER; UNSPECIFIED otherwise
   string leader_id = 5; // the leader's UUID, canonical text; empty when this node knows of no leader, or is not a MEMBER
-  string leader_name = 6; // the leader's display name; empty when leader_id is
+  string leader_name = 6; // the leader's display name; empty when leader_id is empty
   // The cluster's identity, as ClusterServiceInfoResponse.ca_fingerprint, for
   // the user to compare with the one `homestead login` shows. Empty unless a
   // MEMBER.
@@ -149,6 +192,10 @@ message LocalServiceStatusResponse {
   // This node's own record is missing from its member list (spec §11): it
   // keeps running outside the cluster.
   bool own_record_missing = 11;
+  // Every skewed pair of members that this node knows of, this node's own
+  // pairs and others' (spec §12, "Clock skew"). Each id is this node's or a
+  // peer's. Empty when there are none, and unless a MEMBER.
+  repeated SkewedPair skewed_pairs = 12;
 }
 
 // StatusPeer is one of this node's peers, as this node sees it.

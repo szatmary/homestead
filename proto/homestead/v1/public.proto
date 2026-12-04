@@ -50,7 +50,8 @@ service SetupService {
   // not log in: the caller then logs in with the new password. Access: none.
   // A wrong code is PermissionDenied, and counts as a failed attempt from the
   // caller's address. FailedPrecondition when no setup code is waiting to be
-  // used.
+  // used. InvalidArgument for a password outside the limits that
+  // SetupServiceCompleteRequest.password states.
   rpc Complete(SetupServiceCompleteRequest) returns (SetupServiceCompleteResponse);
 }
 
@@ -65,7 +66,7 @@ message SetupServiceStatusResponse {
 
 message SetupServiceCompleteRequest {
   string code = 1; // the setup code that `homestead init` or `homestead reset-password` printed, eight characters
-  string password = 2; // the new admin password
+  string password = 2; // the new admin password: at least 8 characters (Unicode code points), and at most 1024 bytes
 }
 
 message SetupServiceCompleteResponse {}
@@ -84,7 +85,8 @@ service AuthService {
   // Logout ends the call's session and clears its cookie. Access: session.
   rpc Logout(AuthServiceLogoutRequest) returns (AuthServiceLogoutResponse);
   // ChangePassword sets a new admin password. Access: session. A wrong
-  // old_password is PermissionDenied.
+  // old_password is PermissionDenied; a new_password outside its limits is
+  // InvalidArgument.
   rpc ChangePassword(AuthServiceChangePasswordRequest) returns (AuthServiceChangePasswordResponse);
 }
 
@@ -102,7 +104,7 @@ message AuthServiceLogoutResponse {}
 
 message AuthServiceChangePasswordRequest {
   string old_password = 1; // the current admin password
-  string new_password = 2; // the password that replaces it
+  string new_password = 2; // the password that replaces it: at least 8 characters (Unicode code points), and at most 1024 bytes
 }
 
 message AuthServiceChangePasswordResponse {}
@@ -133,14 +135,14 @@ enum TokenScope {
 // Token describes an API token. It never carries the token itself, nor its
 // hash.
 message Token {
-  string id = 1; // the token's random id, which Revoke takes
+  string id = 1; // the token's random id, which Revoke takes; never the token, nor derived from it or its hash
   string name = 2; // what the user called it
   TokenScope scope = 3; // what it allows; never UNSPECIFIED
   google.protobuf.Timestamp created = 4; // when it was made
 }
 
 message TokenServiceCreateRequest {
-  string name = 1; // what to call the token: at most 64 bytes of UTF-8, with no control characters
+  string name = 1; // what to call the token: 1 to 64 bytes of UTF-8, with no control characters
   TokenScope scope = 2; // what it allows; UNSPECIFIED is refused
 }
 
@@ -177,7 +179,7 @@ message ClusterServiceInfoResponse {
   // web page's Settings screen show the same text.
   string ca_fingerprint = 1;
   string leader_id = 2; // the leader's UUID, canonical text; empty when the answering node knows of no leader
-  string leader_name = 3; // the leader's display name; empty when leader_id is
+  string leader_name = 3; // the leader's display name; empty when leader_id is empty
   // The cluster CA certificate, PEM: the only CA that the command-line tool
   // trusts, which it saves on `homestead login`.
   string ca_cert_pem = 4;
@@ -188,55 +190,91 @@ message ClusterServiceInfoResponse {
 }
 
 // NodesService shows and manages the cluster's nodes (spec §15, §16). Its
-// nodes are those whose record is PENDING or APPROVED. A REMOVED node is in
-// none of its answers, and a call that names one, or an id no node has,
-// fails NotFound.
+// nodes are those whose record is PENDING or APPROVED: a REMOVED node is in
+// none of its answers. An id that is not a canonical UUID is
+// InvalidArgument. Each call that names a node acts on nodes in the states
+// it says; an id that names no node in those states, as one that names a
+// REMOVED node does, is NotFound, and the message says which state the node
+// is in, if any.
 service NodesService {
   // List returns every node, ordered by name, then id. Access: read.
   rpc List(NodesServiceListRequest) returns (NodesServiceListResponse);
-  // Get returns one node. Access: read.
+  // Get returns one PENDING or APPROVED node. Access: read.
   rpc Get(NodesServiceGetRequest) returns (NodesServiceGetResponse);
   // Watch streams the nodes and the cluster's health (spec §16). The first
   // message is a snapshot; each later one is an event that carries the new
   // value of what changed. A caller can compute everything the web page
-  // shows from the stream alone, its header status included: the cluster is
-  // healthy unless it has no leader, a skewed pair, a node missing the data
-  // key, or an APPROVED node that is not connected.
+  // shows from the stream alone. Access: read.
+  //
+  // Standing travels twice, and each copy has its reader:
+  //   - The header status reads the top-level values: leader_id, the skewed
+  //     pairs, and the nodes missing the data key, with the connected flag
+  //     of each APPROVED node. The cluster is healthy unless it has no
+  //     leader, a skewed pair, a node missing the data key, or an APPROVED
+  //     node that is not connected.
+  //   - The node rows read each node's own flags.
   //
   // The nodes in the stream stay current. A change to any field of a node,
-  // its standing included, is sent as a node event, except for usage and
-  // reported_time, which change every few seconds and travel in usage
-  // events. So one change may bring several events: a new leader brings a
-  // leader event, and node events for the old leader and the new one.
+  // its standing included, is sent as a node event, except for three
+  // fields. usage and reported_time change every few seconds, and travel in
+  // usage events. last_heard changes with every heartbeat and matters only
+  // once the node is not connected: the node event that reports connected
+  // turning false carries its final value.
+  //
+  // One change may bring several events. They arrive together, in this
+  // order: node events; then leader_id, skew and missing_data_key events;
+  // then node_left_id events. So every id that a top-level value names is a
+  // node the caller already holds. A new leader, for example, brings node
+  // events for the old leader and the new one, then a leader_id event.
   //
   // The stream may end at any time, as when the answering node stops; the
   // caller calls Watch again, and starts over from its new snapshot.
-  // Access: read.
   rpc Watch(NodesServiceWatchRequest) returns (stream NodesServiceWatchResponse);
   // History returns the usage samples of the last hour that the answering
-  // node holds for a node (spec §14). Access: read.
+  // node holds for a PENDING or APPROVED node (spec §14). Access: read.
   rpc History(NodesServiceHistoryRequest) returns (NodesServiceHistoryResponse);
   // Approve admits a PENDING node with the priority the user chose (spec
   // §11): the leader signs its certificates and the node becomes a member.
-  // Access: write. FailedPrecondition when the node is not PENDING;
-  // InvalidArgument for an UNSPECIFIED priority.
+  // Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
+  // when no PENDING node has the id.
   rpc Approve(NodesServiceApproveRequest) returns (NodesServiceApproveResponse);
   // Reject refuses a PENDING node (spec §11): its record is deleted, the
   // joining machine is told, and its id can never join. Access: write.
-  // FailedPrecondition when the node is not PENDING.
+  // NotFound when no PENDING node has the id.
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
   // Remove takes an APPROVED node out of the cluster for good (spec §12,
-  // "Leaving and removal"). Removing the leader hands off first (spec §12,
-  // "Role changes"). Access: write. FailedPrecondition when the node is not
-  // APPROVED (a PENDING node is rejected, not removed), and when it is the
-  // last leader-eligible node.
+  // "Leaving and removal"). A PENDING node is rejected, not removed.
+  // Removing the leader hands off first (spec §12, "Role changes"). Access:
+  // write.
+  //
+  //   Outcome                                               Code
+  //   removed                                               OK, confirmed true
+  //   the leader's removal is written, not yet confirmed    OK, confirmed false
+  //   the hand-off timed out: nothing changed; may retry    Aborted
+  //   the node is the last leader-eligible node             FailedPrecondition
+  //   no APPROVED node has the id                           NotFound
+  //   the id is not a canonical UUID                        InvalidArgument
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
   rpc Remove(NodesServiceRemoveRequest) returns (NodesServiceRemoveResponse);
-  // Update changes an APPROVED node's display name, its priority, or both. A
-  // priority change can change its role (spec §12, "Role changes"), and
-  // demoting the leader hands off first. Access: write. InvalidArgument when
-  // it sets neither, or sets a malformed name or an UNSPECIFIED priority;
-  // FailedPrecondition when the node is not APPROVED, and when it would make
-  // the last leader-eligible node a worker.
+  // Update changes an APPROVED node's display name, its priority, or both,
+  // in one write. A priority change can change the node's role (spec §12,
+  // "Role changes"), and demoting the leader hands off first. Access:
+  // write.
+  //
+  //   Outcome                                               Code
+  //   changed                                               OK, confirmed true
+  //   the leader's demotion is written, not yet confirmed   OK, confirmed false
+  //   the hand-off timed out: nothing changed; may retry    Aborted
+  //   it would make the last leader-eligible node a worker  FailedPrecondition
+  //   no APPROVED node has the id                           NotFound
+  //   a malformed request: an id that is not a canonical    InvalidArgument
+  //     UUID, a malformed name, an UNSPECIFIED priority,
+  //     or neither name nor priority set
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
   rpc Update(NodesServiceUpdateRequest) returns (NodesServiceUpdateResponse);
 }
 
@@ -266,12 +304,17 @@ message Node {
   // one direction (spec §12, "Heartbeats"). Always true for the answering
   // node; false for a PENDING node.
   bool connected = 10;
+  // When the answering node last heard from this node, by the answering
+  // node's own clock: what the page shows as "offline since" once connected
+  // is false. Unset for a PENDING node, for the answering node itself, and
+  // for a node the answering node has not heard from since it started.
+  google.protobuf.Timestamp last_heard = 19;
 
   // Its standing (spec §12). Every flag is false for a PENDING node.
 
   bool leader = 11; // the answering node takes it as the leader
   bool ranked = 12; // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
-  bool eligible = 13; // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false whenever ranked is
+  bool eligible = 13; // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
   // Ranked, connected, and not yet eligible, though neither skewed nor
   // missing the data key: it is in its probation period, or completing the
   // merges it needs before it is eligible (spec §12, "Eligibility and
@@ -442,41 +485,61 @@ message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
 }
 
-message NodesServiceRemoveResponse {}
+message NodesServiceRemoveResponse {
+  // The removal is complete: true, unless the node removed was the leader
+  // and no leader-eligible node confirmed the change within 30 seconds
+  // (spec §12, "Role changes"). False means the change is recorded and
+  // cannot be undone, the old leader keeps its files until a peer confirms
+  // it, and it finishes on its own. Retrying is not needed.
+  bool confirmed = 1;
+}
 
 message NodesServiceUpdateRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
-  optional string name = 2; // the new display name, at most 64 bytes of UTF-8 with no control characters; unset keeps the name
+  optional string name = 2; // the new display name: 1 to 64 bytes of UTF-8, with no control characters; unset keeps the name
   optional Priority priority = 3; // the new priority, never UNSPECIFIED; unset keeps the priority
 }
 
-message NodesServiceUpdateResponse {}
+message NodesServiceUpdateResponse {
+  // The change is complete: true, unless it demoted the leader and no
+  // leader-eligible node confirmed the change within 30 seconds (spec §12,
+  // "Role changes"). False means the change is recorded and cannot be
+  // undone, the old leader keeps its store until a peer confirms it, and it
+  // finishes on its own. Retrying is not needed.
+  bool confirmed = 1;
+}
 
 // SecretsService stores secret values (spec §8). Values travel only inward:
-// no call returns one. Names that start with "system/" are the cluster's own
-// secrets (the CA keys, the admin password hash, the setup code's hash): Set
-// and Delete refuse them with PermissionDenied, and ListNames leaves them out.
+// no call returns one. Its rules:
+//   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
+//     neither starts nor ends with "/", and holds no "//".
+//   - Names under "system/" are the cluster's own secrets (the CA keys, the
+//     admin password hash, the setup code's hash). Set and Delete refuse
+//     them with PermissionDenied, and ListNames leaves them out.
+//   - A value is at most 16 KiB (16384 bytes): the same cap as a node
+//     record, which keeps merges well under Connect's message limit.
 service SecretsService {
   // Set stores a value under a name, replacing the value the name held, if
-  // any. Access: write. InvalidArgument for a malformed name, or a value
-  // larger than the cluster accepts.
+  // any. Access: write. InvalidArgument for a malformed name or a value over
+  // 16 KiB; PermissionDenied for a name under "system/".
   rpc Set(SecretsServiceSetRequest) returns (SecretsServiceSetResponse);
-  // Delete deletes a secret. Access: write. NotFound when no secret has the
-  // name.
+  // Delete deletes a secret. Access: write. InvalidArgument for a malformed
+  // name; PermissionDenied for a name under "system/"; NotFound when no
+  // secret has the name.
   rpc Delete(SecretsServiceDeleteRequest) returns (SecretsServiceDeleteResponse);
   // ListNames lists the secrets' names. Access: read.
   rpc ListNames(SecretsServiceListNamesRequest) returns (SecretsServiceListNamesResponse);
 }
 
 message SecretsServiceSetRequest {
-  string name = 1; // the secret's name, which is stored in the clear
-  bytes value = 2; // the value, which is stored encrypted and never returned
+  string name = 1; // the secret's name, which is stored in the clear: see SecretsService for the rules
+  bytes value = 2; // the value, at most 16 KiB, which is stored encrypted and never returned
 }
 
 message SecretsServiceSetResponse {}
 
 message SecretsServiceDeleteRequest {
-  string name = 1; // the name of the secret to delete
+  string name = 1; // the name of the secret to delete: see SecretsService for the rules
 }
 
 message SecretsServiceDeleteResponse {}

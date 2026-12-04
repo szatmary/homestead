@@ -8,24 +8,23 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { JoinState } from "./join_pb";
 import { file_homestead_v1_join } from "./join_pb";
+import type { SkewedPair } from "./public_pb";
+import { file_homestead_v1_public } from "./public_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file homestead/v1/local.proto.
  */
 export const file_homestead_v1_local: GenFile = /*@__PURE__*/
-  fileDesc("Chhob21lc3RlYWQvdjEvbG9jYWwucHJvdG8SDGhvbWVzdGVhZC52MSInChdMb2NhbFNlcnZpY2VJbml0UmVxdWVzdBIMCgRuYW1lGAEgASgJIi4KGExvY2FsU2VydmljZUluaXRSZXNwb25zZRISCgpzZXR1cF9jb2RlGAEgASgJIioKF0xvY2FsU2VydmljZUpvaW5SZXF1ZXN0Eg8KB2FkZHJlc3MYASABKAkilAEKGExvY2FsU2VydmljZUpvaW5SZXNwb25zZRI1Cg5jbHVzdGVyc19mb3VuZBgBIAEoCzIbLmhvbWVzdGVhZC52MS5DbHVzdGVyc0ZvdW5kSAASDgoEY29kZRgCIAEoCUgAEigKBXN0YXRlGAMgASgOMhcuaG9tZXN0ZWFkLnYxLkpvaW5TdGF0ZUgAQgcKBWV2ZW50Ij0KDUNsdXN0ZXJzRm91bmQSLAoIY2x1c3RlcnMYASADKAsyGi5ob21lc3RlYWQudjEuRm91bmRDbHVzdGVyIjcKDEZvdW5kQ2x1c3RlchIWCg5jYV9maW5nZXJwcmludBgBIAEoCRIPCgdhZGRyZXNzGAIgASgJIkIKGExvY2FsU2VydmljZUxlYXZlUmVxdWVzdBINCgVmb3JjZRgBIAEoCBIXCg9kZXN0cm95X2NsdXN0ZXIYAiABKAgiGwoZTG9jYWxTZXJ2aWNlTGVhdmVSZXNwb25zZSIbChlMb2NhbFNlcnZpY2VTdGF0dXNSZXF1ZXN0Ir4CChpMb2NhbFNlcnZpY2VTdGF0dXNSZXNwb25zZRIoCgVzdGF0ZRgBIAEoDjIZLmhvbWVzdGVhZC52MS5EYWVtb25TdGF0ZRIPCgdub2RlX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSJAoEcm9sZRgEIAEoDjIWLmhvbWVzdGVhZC52MS5Ob2RlUm9sZRIRCglsZWFkZXJfaWQYBSABKAkSEwoLbGVhZGVyX25hbWUYBiABKAkSFgoOY2FfZmluZ2VycHJpbnQYByABKAkSJwoFcGVlcnMYCCADKAsyGC5ob21lc3RlYWQudjEuU3RhdHVzUGVlchISCgpjZXJ0X2Vycm9yGAkgASgJEhgKEG1pc3NpbmdfZGF0YV9rZXkYCiABKAgSGgoSb3duX3JlY29yZF9taXNzaW5nGAsgASgIInwKClN0YXR1c1BlZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIRCgljb25uZWN0ZWQYAyABKAgSDgoGc2tld2VkGAQgASgIEjEKDXJlcG9ydGVkX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiIKIExvY2FsU2VydmljZVJlc2V0UGFzc3dvcmRSZXF1ZXN0IjcKIUxvY2FsU2VydmljZVJlc2V0UGFzc3dvcmRSZXNwb25zZRISCgpzZXR1cF9jb2RlGAEgASgJKn4KC0RhZW1vblN0YXRlEhwKGERBRU1PTl9TVEFURV9VTlNQRUNJRklFRBAAEh4KGkRBRU1PTl9TVEFURV9VTklOSVRJQUxJWkVEEAESGAoUREFFTU9OX1NUQVRFX0pPSU5JTkcQAhIXChNEQUVNT05fU1RBVEVfTUVNQkVSEAMqZwoITm9kZVJvbGUSGQoVTk9ERV9ST0xFX1VOU1BFQ0lGSUVEEAASFAoQTk9ERV9ST0xFX0xFQURFUhABEhQKEE5PREVfUk9MRV9SQU5LRUQQAhIUChBOT0RFX1JPTEVfV09SS0VSEAMy5wMKDExvY2FsU2VydmljZRJVCgRJbml0EiUuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUluaXRSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUluaXRSZXNwb25zZRJXCgRKb2luEiUuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUpvaW5SZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUpvaW5SZXNwb25zZTABElgKBUxlYXZlEiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUxlYXZlUmVxdWVzdBonLmhvbWVzdGVhZC52MS5Mb2NhbFNlcnZpY2VMZWF2ZVJlc3BvbnNlElsKBlN0YXR1cxInLmhvbWVzdGVhZC52MS5Mb2NhbFNlcnZpY2VTdGF0dXNSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZVN0YXR1c1Jlc3BvbnNlEnAKDVJlc2V0UGFzc3dvcmQSLi5ob21lc3RlYWQudjEuTG9jYWxTZXJ2aWNlUmVzZXRQYXNzd29yZFJlcXVlc3QaLy5ob21lc3RlYWQudjEuTG9jYWxTZXJ2aWNlUmVzZXRQYXNzd29yZFJlc3BvbnNlQqsBChBjb20uaG9tZXN0ZWFkLnYxQgpMb2NhbFByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_join]);
+  fileDesc("Chhob21lc3RlYWQvdjEvbG9jYWwucHJvdG8SDGhvbWVzdGVhZC52MSIZChdMb2NhbFNlcnZpY2VJbml0UmVxdWVzdCIuChhMb2NhbFNlcnZpY2VJbml0UmVzcG9uc2USEgoKc2V0dXBfY29kZRgBIAEoCSIqChdMb2NhbFNlcnZpY2VKb2luUmVxdWVzdBIPCgdhZGRyZXNzGAEgASgJIpgBChhMb2NhbFNlcnZpY2VKb2luUmVzcG9uc2USNQoOY2x1c3RlcnNfZm91bmQYASABKAsyGy5ob21lc3RlYWQudjEuQ2x1c3RlcnNGb3VuZEgAEg4KBGNvZGUYAiABKAlIABIsCgdvdXRjb21lGAMgASgLMhkuaG9tZXN0ZWFkLnYxLkpvaW5PdXRjb21lSABCBwoFZXZlbnQiPQoNQ2x1c3RlcnNGb3VuZBIsCghjbHVzdGVycxgBIAMoCzIaLmhvbWVzdGVhZC52MS5Gb3VuZENsdXN0ZXIiNwoMRm91bmRDbHVzdGVyEhYKDmNhX2ZpbmdlcnByaW50GAEgASgJEg8KB2FkZHJlc3MYAiABKAkiRQoLSm9pbk91dGNvbWUSJgoFc3RhdGUYASABKA4yFy5ob21lc3RlYWQudjEuSm9pblN0YXRlEg4KBnJlYXNvbhgCIAEoCSJCChhMb2NhbFNlcnZpY2VMZWF2ZVJlcXVlc3QSDQoFZm9yY2UYASABKAgSFwoPZGVzdHJveV9jbHVzdGVyGAIgASgIIj4KGUxvY2FsU2VydmljZUxlYXZlUmVzcG9uc2USEQoJY29uZmlybWVkGAEgASgIEg4KBmZvcmNlZBgCIAEoCCIbChlMb2NhbFNlcnZpY2VTdGF0dXNSZXF1ZXN0Iu4CChpMb2NhbFNlcnZpY2VTdGF0dXNSZXNwb25zZRIoCgVzdGF0ZRgBIAEoDjIZLmhvbWVzdGVhZC52MS5EYWVtb25TdGF0ZRIPCgdub2RlX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSJAoEcm9sZRgEIAEoDjIWLmhvbWVzdGVhZC52MS5Ob2RlUm9sZRIRCglsZWFkZXJfaWQYBSABKAkSEwoLbGVhZGVyX25hbWUYBiABKAkSFgoOY2FfZmluZ2VycHJpbnQYByABKAkSJwoFcGVlcnMYCCADKAsyGC5ob21lc3RlYWQudjEuU3RhdHVzUGVlchISCgpjZXJ0X2Vycm9yGAkgASgJEhgKEG1pc3NpbmdfZGF0YV9rZXkYCiABKAgSGgoSb3duX3JlY29yZF9taXNzaW5nGAsgASgIEi4KDHNrZXdlZF9wYWlycxgMIAMoCzIYLmhvbWVzdGVhZC52MS5Ta2V3ZWRQYWlyInwKClN0YXR1c1BlZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIRCgljb25uZWN0ZWQYAyABKAgSDgoGc2tld2VkGAQgASgIEjEKDXJlcG9ydGVkX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiIKIExvY2FsU2VydmljZVJlc2V0UGFzc3dvcmRSZXF1ZXN0IjcKIUxvY2FsU2VydmljZVJlc2V0UGFzc3dvcmRSZXNwb25zZRISCgpzZXR1cF9jb2RlGAEgASgJKn4KC0RhZW1vblN0YXRlEhwKGERBRU1PTl9TVEFURV9VTlNQRUNJRklFRBAAEh4KGkRBRU1PTl9TVEFURV9VTklOSVRJQUxJWkVEEAESGAoUREFFTU9OX1NUQVRFX0pPSU5JTkcQAhIXChNEQUVNT05fU1RBVEVfTUVNQkVSEAMqZwoITm9kZVJvbGUSGQoVTk9ERV9ST0xFX1VOU1BFQ0lGSUVEEAASFAoQTk9ERV9ST0xFX0xFQURFUhABEhQKEE5PREVfUk9MRV9SQU5LRUQQAhIUChBOT0RFX1JPTEVfV09SS0VSEAMy5wMKDExvY2FsU2VydmljZRJVCgRJbml0EiUuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUluaXRSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUluaXRSZXNwb25zZRJXCgRKb2luEiUuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUpvaW5SZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUpvaW5SZXNwb25zZTABElgKBUxlYXZlEiYuaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZUxlYXZlUmVxdWVzdBonLmhvbWVzdGVhZC52MS5Mb2NhbFNlcnZpY2VMZWF2ZVJlc3BvbnNlElsKBlN0YXR1cxInLmhvbWVzdGVhZC52MS5Mb2NhbFNlcnZpY2VTdGF0dXNSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLkxvY2FsU2VydmljZVN0YXR1c1Jlc3BvbnNlEnAKDVJlc2V0UGFzc3dvcmQSLi5ob21lc3RlYWQudjEuTG9jYWxTZXJ2aWNlUmVzZXRQYXNzd29yZFJlcXVlc3QaLy5ob21lc3RlYWQudjEuTG9jYWxTZXJ2aWNlUmVzZXRQYXNzd29yZFJlc3BvbnNlQqsBChBjb20uaG9tZXN0ZWFkLnYxQgpMb2NhbFByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_join, file_homestead_v1_public]);
 
 /**
+ * LocalServiceInitRequest is empty: `homestead init` takes no arguments
+ * (spec §5).
+ *
  * @generated from message homestead.v1.LocalServiceInitRequest
  */
 export type LocalServiceInitRequest = Message<"homestead.v1.LocalServiceInitRequest"> & {
-  /**
-   * the node's display name: at most 64 bytes of UTF-8, with no control characters
-   *
-   * @generated from field: string name = 1;
-   */
-  name: string;
 };
 
 /**
@@ -102,15 +101,12 @@ export type LocalServiceJoinResponse = Message<"homestead.v1.LocalServiceJoinRes
     case: "code";
   } | {
     /**
-     * The join's outcome, the stream's last message: APPROVED, and the
-     * daemon is a MEMBER; or REJECTED, as the user rejected the node or its
-     * join expired, and the daemon is UNINITIALIZED again. Never PENDING,
-     * which code stands for, or UNSPECIFIED.
+     * how the join ended: the stream's last message
      *
-     * @generated from field: homestead.v1.JoinState state = 3;
+     * @generated from field: homestead.v1.JoinOutcome outcome = 3;
      */
-    value: JoinState;
-    case: "state";
+    value: JoinOutcome;
+    case: "outcome";
   } | { case: undefined; value?: undefined };
 };
 
@@ -172,13 +168,44 @@ export const FoundClusterSchema: GenMessage<FoundCluster> = /*@__PURE__*/
   messageDesc(file_homestead_v1_local, 5);
 
 /**
+ * JoinOutcome is how a join ended.
+ *
+ * @generated from message homestead.v1.JoinOutcome
+ */
+export type JoinOutcome = Message<"homestead.v1.JoinOutcome"> & {
+  /**
+   * APPROVED: the daemon is a MEMBER. REJECTED: the user rejected the node,
+   * or its join expired, and the daemon is UNINITIALIZED again. Never
+   * PENDING, which a code stands for, or UNSPECIFIED.
+   *
+   * @generated from field: homestead.v1.JoinState state = 1;
+   */
+  state: JoinState;
+
+  /**
+   * REJECTED only: why, as the leader said it, which tells a user's
+   * rejection from an expired join. Empty when APPROVED.
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message homestead.v1.JoinOutcome.
+ * Use `create(JoinOutcomeSchema)` to create a new message.
+ */
+export const JoinOutcomeSchema: GenMessage<JoinOutcome> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_local, 6);
+
+/**
  * @generated from message homestead.v1.LocalServiceLeaveRequest
  */
 export type LocalServiceLeaveRequest = Message<"homestead.v1.LocalServiceLeaveRequest"> & {
   /**
-   * Delete this node's files even when the leader cannot be reached, or
-   * does not confirm the removal. The node then shows as offline until the
-   * user removes it on the web page.
+   * Leave even when the leader cannot be reached, or the hand-off does not
+   * complete, confirmation included: delete this node's files anyway. The
+   * node then shows as offline until the user removes it on the web page.
    *
    * @generated from field: bool force = 1;
    */
@@ -186,7 +213,7 @@ export type LocalServiceLeaveRequest = Message<"homestead.v1.LocalServiceLeaveRe
 
   /**
    * On the last leader-eligible node, which leave otherwise refuses: delete
-   * the cluster for good.
+   * the cluster for good. Refused on any other node.
    *
    * @generated from field: bool destroy_cluster = 2;
    */
@@ -198,12 +225,32 @@ export type LocalServiceLeaveRequest = Message<"homestead.v1.LocalServiceLeaveRe
  * Use `create(LocalServiceLeaveRequestSchema)` to create a new message.
  */
 export const LocalServiceLeaveRequestSchema: GenMessage<LocalServiceLeaveRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 6);
+  messageDesc(file_homestead_v1_local, 7);
 
 /**
  * @generated from message homestead.v1.LocalServiceLeaveResponse
  */
 export type LocalServiceLeaveResponse = Message<"homestead.v1.LocalServiceLeaveResponse"> & {
+  /**
+   * The leave is complete: true, unless this node led and no
+   * leader-eligible node confirmed its removal within 30 seconds (spec §12,
+   * "Role changes"). False means the change is recorded and cannot be
+   * undone, this node keeps its files until a peer confirms it, and it
+   * finishes leaving on its own. Always false when forced is true.
+   *
+   * @generated from field: bool confirmed = 1;
+   */
+  confirmed: boolean;
+
+  /**
+   * force was needed: the leader could not be reached, or the hand-off did
+   * not complete, and this node deleted its files anyway. The cluster may
+   * not have recorded the removal: the user removes the node on the web
+   * page, where it shows as offline. False whenever force was not set.
+   *
+   * @generated from field: bool forced = 2;
+   */
+  forced: boolean;
 };
 
 /**
@@ -211,7 +258,7 @@ export type LocalServiceLeaveResponse = Message<"homestead.v1.LocalServiceLeaveR
  * Use `create(LocalServiceLeaveResponseSchema)` to create a new message.
  */
 export const LocalServiceLeaveResponseSchema: GenMessage<LocalServiceLeaveResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 7);
+  messageDesc(file_homestead_v1_local, 8);
 
 /**
  * @generated from message homestead.v1.LocalServiceStatusRequest
@@ -224,7 +271,7 @@ export type LocalServiceStatusRequest = Message<"homestead.v1.LocalServiceStatus
  * Use `create(LocalServiceStatusRequestSchema)` to create a new message.
  */
 export const LocalServiceStatusRequestSchema: GenMessage<LocalServiceStatusRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 8);
+  messageDesc(file_homestead_v1_local, 9);
 
 /**
  * @generated from message homestead.v1.LocalServiceStatusResponse
@@ -266,7 +313,7 @@ export type LocalServiceStatusResponse = Message<"homestead.v1.LocalServiceStatu
   leaderId: string;
 
   /**
-   * the leader's display name; empty when leader_id is
+   * the leader's display name; empty when leader_id is empty
    *
    * @generated from field: string leader_name = 6;
    */
@@ -314,6 +361,15 @@ export type LocalServiceStatusResponse = Message<"homestead.v1.LocalServiceStatu
    * @generated from field: bool own_record_missing = 11;
    */
   ownRecordMissing: boolean;
+
+  /**
+   * Every skewed pair of members that this node knows of, this node's own
+   * pairs and others' (spec §12, "Clock skew"). Each id is this node's or a
+   * peer's. Empty when there are none, and unless a MEMBER.
+   *
+   * @generated from field: repeated homestead.v1.SkewedPair skewed_pairs = 12;
+   */
+  skewedPairs: SkewedPair[];
 };
 
 /**
@@ -321,7 +377,7 @@ export type LocalServiceStatusResponse = Message<"homestead.v1.LocalServiceStatu
  * Use `create(LocalServiceStatusResponseSchema)` to create a new message.
  */
 export const LocalServiceStatusResponseSchema: GenMessage<LocalServiceStatusResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 9);
+  messageDesc(file_homestead_v1_local, 10);
 
 /**
  * StatusPeer is one of this node's peers, as this node sees it.
@@ -370,7 +426,7 @@ export type StatusPeer = Message<"homestead.v1.StatusPeer"> & {
  * Use `create(StatusPeerSchema)` to create a new message.
  */
 export const StatusPeerSchema: GenMessage<StatusPeer> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 10);
+  messageDesc(file_homestead_v1_local, 11);
 
 /**
  * @generated from message homestead.v1.LocalServiceResetPasswordRequest
@@ -383,7 +439,7 @@ export type LocalServiceResetPasswordRequest = Message<"homestead.v1.LocalServic
  * Use `create(LocalServiceResetPasswordRequestSchema)` to create a new message.
  */
 export const LocalServiceResetPasswordRequestSchema: GenMessage<LocalServiceResetPasswordRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 11);
+  messageDesc(file_homestead_v1_local, 12);
 
 /**
  * @generated from message homestead.v1.LocalServiceResetPasswordResponse
@@ -402,7 +458,7 @@ export type LocalServiceResetPasswordResponse = Message<"homestead.v1.LocalServi
  * Use `create(LocalServiceResetPasswordResponseSchema)` to create a new message.
  */
 export const LocalServiceResetPasswordResponseSchema: GenMessage<LocalServiceResetPasswordResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_local, 12);
+  messageDesc(file_homestead_v1_local, 13);
 
 /**
  * DaemonState is the daemon's state (spec §5, "Daemon states").
@@ -498,8 +554,9 @@ export const LocalService: GenService<{
   /**
    * Init creates a new cluster with this node as its first member and
    * leader, and returns the setup code with which the admin sets the
-   * password (spec §15, "Setup and login"). Refused unless the daemon is
-   * UNINITIALIZED.
+   * password (spec §15, "Setup and login"). The daemon names the node after
+   * the machine's hostname, as Join does; the user can rename it later with
+   * NodesService.Update. Refused unless the daemon is UNINITIALIZED.
    *
    * @generated from rpc homestead.v1.LocalService.Init
    */
@@ -510,6 +567,8 @@ export const LocalService: GenService<{
   },
   /**
    * Join asks to join a cluster (spec §11) and streams how the join goes.
+   * The daemon names the node after the machine's hostname, as Init does;
+   * the user can rename it after approval with NodesService.Update.
    *
    * With no address, the daemon looks for clusters by discovery (spec §10).
    * If it finds more than one, it sends their list, in clusters_found, as the
@@ -519,8 +578,8 @@ export const LocalService: GenService<{
    *
    * Otherwise it sends the code once the leader holds this node's PENDING
    * record, and again, with a new code, if the join starts over; then the
-   * outcome, in state, as the stream's last message. Any other failure ends
-   * the stream with an error, and the daemon is UNINITIALIZED again.
+   * outcome as the stream's last message. Any other failure ends the stream
+   * with an error, and the daemon is UNINITIALIZED again.
    *
    * The join lasts as long as the call: a caller that ends the call abandons
    * the join, and the daemon returns to UNINITIALIZED. Refused unless the
@@ -537,9 +596,24 @@ export const LocalService: GenService<{
    * Leave takes this node out of its cluster (spec §12, "Leaving and
    * removal"): it asks the leader to mark the node REMOVED, deletes its
    * certificates, store and identity, and returns the daemon to
-   * UNINITIALIZED. Unavailable when the leader cannot be reached, unless
-   * force; FailedPrecondition on the last leader-eligible node, unless
-   * destroy_cluster. Refused unless the daemon is a MEMBER.
+   * UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+   * changes").
+   *
+   *   Outcome                                                Code
+   *   left                                                   OK, confirmed true
+   *   this node led, and its removal is written but not yet  OK, confirmed false
+   *     confirmed (without force)
+   *   with force, the leader could not be reached or the     OK, forced true
+   *     hand-off did not complete: this node left anyway
+   *   with destroy_cluster, on the last leader-eligible      OK, confirmed true
+   *     node: the cluster is deleted for good
+   *   the leader cannot be reached (without force)           Unavailable
+   *   the hand-off timed out: nothing changed; may retry     Aborted
+   *     (without force)
+   *   the last leader-eligible node, without destroy_cluster PermissionDenied
+   *   destroy_cluster on a node that is not the last         InvalidArgument
+   *     leader-eligible node
+   *   the daemon is not a MEMBER                             FailedPrecondition
    *
    * @generated from rpc homestead.v1.LocalService.Leave
    */
@@ -562,9 +636,14 @@ export const LocalService: GenService<{
   /**
    * ResetPassword issues a new setup code, replacing any earlier one, with
    * which the admin sets a new password at the web page's setup form (spec
-   * §15, "Setup and login"). Refused on a worker, which holds no secrets
-   * (spec §5: leader-eligible nodes only), and unless the daemon is a MEMBER.
-   * Unavailable when the leader, which writes the code, cannot be reached.
+   * §15, "Setup and login"). The leader makes the code and stores its hash,
+   * as a system secret. On a leader-eligible node that does not lead, the
+   * daemon asks the leader for the code over a node-only call; the leader
+   * answers it only for a leader-eligible caller, which already holds the
+   * data key and every system secret, and never relays it. Refused with
+   * FailedPrecondition on a worker (spec §5: leader-eligible nodes only),
+   * and unless the daemon is a MEMBER. Unavailable when no leader can be
+   * reached.
    *
    * @generated from rpc homestead.v1.LocalService.ResetPassword
    */

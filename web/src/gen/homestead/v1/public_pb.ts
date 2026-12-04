@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/public.proto.
  */
 export const file_homestead_v1_public: GenFile = /*@__PURE__*/
-  fileDesc("Chlob21lc3RlYWQvdjEvcHVibGljLnByb3RvEgxob21lc3RlYWQudjEiGwoZU2V0dXBTZXJ2aWNlU3RhdHVzUmVxdWVzdCIsChpTZXR1cFNlcnZpY2VTdGF0dXNSZXNwb25zZRIOCgZuZWVkZWQYASABKAgiPQobU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXF1ZXN0EgwKBGNvZGUYASABKAkSEAoIcGFzc3dvcmQYAiABKAkiHgocU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXNwb25zZSIrChdBdXRoU2VydmljZUxvZ2luUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCSIaChhBdXRoU2VydmljZUxvZ2luUmVzcG9uc2UiGgoYQXV0aFNlcnZpY2VMb2dvdXRSZXF1ZXN0IhsKGUF1dGhTZXJ2aWNlTG9nb3V0UmVzcG9uc2UiTgogQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlcXVlc3QSFAoMb2xkX3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIjCiFBdXRoU2VydmljZUNoYW5nZVBhc3N3b3JkUmVzcG9uc2UidwoFVG9rZW4SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRInCgVzY29wZRgDIAEoDjIYLmhvbWVzdGVhZC52MS5Ub2tlblNjb3BlEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlIKGVRva2VuU2VydmljZUNyZWF0ZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRInCgVzY29wZRgCIAEoDjIYLmhvbWVzdGVhZC52MS5Ub2tlblNjb3BlIlMKGlRva2VuU2VydmljZUNyZWF0ZVJlc3BvbnNlEiIKBXRva2VuGAEgASgLMhMuaG9tZXN0ZWFkLnYxLlRva2VuEhEKCXBsYWludGV4dBgCIAEoCSIZChdUb2tlblNlcnZpY2VMaXN0UmVxdWVzdCI/ChhUb2tlblNlcnZpY2VMaXN0UmVzcG9uc2USIwoGdG9rZW5zGAEgAygLMhMuaG9tZXN0ZWFkLnYxLlRva2VuIicKGVRva2VuU2VydmljZVJldm9rZVJlcXVlc3QSCgoCaWQYASABKAkiHAoaVG9rZW5TZXJ2aWNlUmV2b2tlUmVzcG9uc2UiGwoZQ2x1c3RlclNlcnZpY2VJbmZvUmVxdWVzdCKKAQoaQ2x1c3RlclNlcnZpY2VJbmZvUmVzcG9uc2USFgoOY2FfZmluZ2VycHJpbnQYASABKAkSEQoJbGVhZGVyX2lkGAIgASgJEhMKC2xlYWRlcl9uYW1lGAMgASgJEhMKC2NhX2NlcnRfcGVtGAQgASgJEhcKD3dlYl9jYV9jZXJ0X3BlbRgFIAEoCSLiAwoETm9kZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGhvc3RuYW1lGAMgASgJEg8KB2FkZHJlc3MYBCABKAkSJgoFc3RhdGUYBSABKA4yFy5ob21lc3RlYWQudjEuTm9kZVN0YXRlEigKCHByaW9yaXR5GAYgASgOMhYuaG9tZXN0ZWFkLnYxLlByaW9yaXR5EiYKBWZhY3RzGAcgASgLMhcuaG9tZXN0ZWFkLnYxLk5vZGVGYWN0cxImCgV1c2FnZRgIIAEoCzIXLmhvbWVzdGVhZC52MS5Ob2RlVXNhZ2USMQoNcmVwb3J0ZWRfdGltZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJY29ubmVjdGVkGAogASgIEg4KBmxlYWRlchgLIAEoCBIOCgZyYW5rZWQYDCABKAgSEAoIZWxpZ2libGUYDSABKAgSFAoMaW5fcHJvYmF0aW9uGA4gASgIEg4KBnNrZXdlZBgPIAEoCBIYChBtaXNzaW5nX2RhdGFfa2V5GBAgASgIEhEKCWpvaW5fY29kZRgRIAEoCRIwChBkZWZhdWx0X3ByaW9yaXR5GBIgASgOMhYuaG9tZXN0ZWFkLnYxLlByaW9yaXR5Is4BCglOb2RlRmFjdHMSCgoCb3MYASABKAkSEgoKb3NfdmVyc2lvbhgCIAEoCRIRCgljcHVfbW9kZWwYAyABKAkSDQoFY29yZXMYBCABKA0SDAoEYXJjaBgFIAEoCRIXCg9tZW1fdG90YWxfYnl0ZXMYBiABKAQSJQoFZGlza3MYByADKAsyFi5ob21lc3RlYWQudjEuTm9kZURpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgiLgoITm9kZURpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQisQEKCU5vZGVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESFgoObWVtX3VzZWRfYnl0ZXMYAyABKAQSKgoFZGlza3MYBCADKAsyGy5ob21lc3RlYWQudjEuTm9kZURpc2tVc2FnZRIjCgNncHUYBSABKAsyFi5ob21lc3RlYWQudjEuR3B1VXNhZ2UiRwoNTm9kZURpc2tVc2FnZRINCgVtb3VudBgBIAEoCRISCgp1c2VkX2J5dGVzGAIgASgEEhMKC3RvdGFsX2J5dGVzGAMgASgEInYKCEdwdVVzYWdlEi0KC3VuYXZhaWxhYmxlGAEgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASMAoIbWVhc3VyZWQYAiABKAsyHC5ob21lc3RlYWQudjEuR3B1TWVhc3VyZW1lbnRIAEIJCgdyZWFkaW5nIjkKDkdwdU1lYXN1cmVtZW50Eg8KB3BlcmNlbnQYASABKAESFgoObWVtX3VzZWRfYnl0ZXMYAiABKAQiGQoXTm9kZXNTZXJ2aWNlTGlzdFJlcXVlc3QiPQoYTm9kZXNTZXJ2aWNlTGlzdFJlc3BvbnNlEiEKBW5vZGVzGAEgAygLMhIuaG9tZXN0ZWFkLnYxLk5vZGUiJAoWTm9kZXNTZXJ2aWNlR2V0UmVxdWVzdBIKCgJpZBgBIAEoCSI7ChdOb2Rlc1NlcnZpY2VHZXRSZXNwb25zZRIgCgRub2RlGAEgASgLMhIuaG9tZXN0ZWFkLnYxLk5vZGUiGgoYTm9kZXNTZXJ2aWNlV2F0Y2hSZXF1ZXN0Ir4CChlOb2Rlc1NlcnZpY2VXYXRjaFJlc3BvbnNlEjEKCHNuYXBzaG90GAEgASgLMh0uaG9tZXN0ZWFkLnYxLkNsdXN0ZXJTbmFwc2hvdEgAEiIKBG5vZGUYAiABKAsyEi5ob21lc3RlYWQudjEuTm9kZUgAEhYKDG5vZGVfbGVmdF9pZBgDIAEoCUgAEhMKCWxlYWRlcl9pZBgEIAEoCUgAEigKBHNrZXcYBSABKAsyGC5ob21lc3RlYWQudjEuU2tld0NoYW5nZUgAEj4KEG1pc3NpbmdfZGF0YV9rZXkYBiABKAsyIi5ob21lc3RlYWQudjEuTWlzc2luZ0RhdGFLZXlDaGFuZ2VIABIqCgV1c2FnZRgHIAEoCzIZLmhvbWVzdGVhZC52MS5Vc2FnZUNoYW5nZUgAQgcKBWV2ZW50IpUBCg9DbHVzdGVyU25hcHNob3QSIQoFbm9kZXMYASADKAsyEi5ob21lc3RlYWQudjEuTm9kZRIRCglsZWFkZXJfaWQYAiABKAkSLgoMc2tld2VkX3BhaXJzGAMgAygLMhguaG9tZXN0ZWFkLnYxLlNrZXdlZFBhaXISHAoUbWlzc2luZ19kYXRhX2tleV9pZHMYBCADKAkiMgoKU2tld2VkUGFpchIRCglub2RlX2FfaWQYASABKAkSEQoJbm9kZV9iX2lkGAIgASgJIjUKClNrZXdDaGFuZ2USJwoFcGFpcnMYASADKAsyGC5ob21lc3RlYWQudjEuU2tld2VkUGFpciIoChRNaXNzaW5nRGF0YUtleUNoYW5nZRIQCghub2RlX2lkcxgBIAMoCSJ5CgtVc2FnZUNoYW5nZRIPCgdub2RlX2lkGAEgASgJEiYKBXVzYWdlGAIgASgLMhcuaG9tZXN0ZWFkLnYxLk5vZGVVc2FnZRIxCg1yZXBvcnRlZF90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIoChpOb2Rlc1NlcnZpY2VIaXN0b3J5UmVxdWVzdBIKCgJpZBgBIAEoCSJHChtOb2Rlc1NlcnZpY2VIaXN0b3J5UmVzcG9uc2USKAoHc2FtcGxlcxgBIAMoCzIXLmhvbWVzdGVhZC52MS5Ob2RlVXNhZ2UiUgoaTm9kZXNTZXJ2aWNlQXBwcm92ZVJlcXVlc3QSCgoCaWQYASABKAkSKAoIcHJpb3JpdHkYAiABKA4yFi5ob21lc3RlYWQudjEuUHJpb3JpdHkiHQobTm9kZXNTZXJ2aWNlQXBwcm92ZVJlc3BvbnNlIicKGU5vZGVzU2VydmljZVJlamVjdFJlcXVlc3QSCgoCaWQYASABKAkiHAoaTm9kZXNTZXJ2aWNlUmVqZWN0UmVzcG9uc2UiJwoZTm9kZXNTZXJ2aWNlUmVtb3ZlUmVxdWVzdBIKCgJpZBgBIAEoCSIcChpOb2Rlc1NlcnZpY2VSZW1vdmVSZXNwb25zZSJ/ChlOb2Rlc1NlcnZpY2VVcGRhdGVSZXF1ZXN0EgoKAmlkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARItCghwcmlvcml0eRgDIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eUgBiAEBQgcKBV9uYW1lQgsKCV9wcmlvcml0eSIcChpOb2Rlc1NlcnZpY2VVcGRhdGVSZXNwb25zZSI3ChhTZWNyZXRzU2VydmljZVNldFJlcXVlc3QSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoDCIbChlTZWNyZXRzU2VydmljZVNldFJlc3BvbnNlIisKG1NlY3JldHNTZXJ2aWNlRGVsZXRlUmVxdWVzdBIMCgRuYW1lGAEgASgJIh4KHFNlY3JldHNTZXJ2aWNlRGVsZXRlUmVzcG9uc2UiIAoeU2VjcmV0c1NlcnZpY2VMaXN0TmFtZXNSZXF1ZXN0IjAKH1NlY3JldHNTZXJ2aWNlTGlzdE5hbWVzUmVzcG9uc2USDQoFbmFtZXMYASADKAkqbQoKVG9rZW5TY29wZRIbChdUT0tFTl9TQ09QRV9VTlNQRUNJRklFRBAAEhQKEFRPS0VOX1NDT1BFX1JFQUQQARIVChFUT0tFTl9TQ09QRV9XUklURRACEhUKEVRPS0VOX1NDT1BFX1NIRUxMEAMyzgEKDFNldHVwU2VydmljZRJbCgZTdGF0dXMSJy5ob21lc3RlYWQudjEuU2V0dXBTZXJ2aWNlU3RhdHVzUmVxdWVzdBooLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VTdGF0dXNSZXNwb25zZRJhCghDb21wbGV0ZRIpLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VDb21wbGV0ZVJlcXVlc3QaKi5ob21lc3RlYWQudjEuU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXNwb25zZTKzAgoLQXV0aFNlcnZpY2USVgoFTG9naW4SJS5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VMb2dpblJlcXVlc3QaJi5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VMb2dpblJlc3BvbnNlElkKBkxvZ291dBImLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ291dFJlcXVlc3QaJy5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VMb2dvdXRSZXNwb25zZRJxCg5DaGFuZ2VQYXNzd29yZBIuLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUNoYW5nZVBhc3N3b3JkUmVxdWVzdBovLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUNoYW5nZVBhc3N3b3JkUmVzcG9uc2UynwIKDFRva2VuU2VydmljZRJbCgZDcmVhdGUSJy5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlQ3JlYXRlUmVxdWVzdBooLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VDcmVhdGVSZXNwb25zZRJVCgRMaXN0EiUuaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZUxpc3RSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZUxpc3RSZXNwb25zZRJbCgZSZXZva2USJy5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlUmV2b2tlUmVxdWVzdBooLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VSZXZva2VSZXNwb25zZTJrCg5DbHVzdGVyU2VydmljZRJZCgRJbmZvEicuaG9tZXN0ZWFkLnYxLkNsdXN0ZXJTZXJ2aWNlSW5mb1JlcXVlc3QaKC5ob21lc3RlYWQudjEuQ2x1c3RlclNlcnZpY2VJbmZvUmVzcG9uc2Uy7AUKDE5vZGVzU2VydmljZRJVCgRMaXN0EiUuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUxpc3RSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUxpc3RSZXNwb25zZRJSCgNHZXQSJC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlR2V0UmVxdWVzdBolLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VHZXRSZXNwb25zZRJaCgVXYXRjaBImLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VXYXRjaFJlcXVlc3QaJy5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlV2F0Y2hSZXNwb25zZTABEl4KB0hpc3RvcnkSKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlSGlzdG9yeVJlcXVlc3QaKS5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlSGlzdG9yeVJlc3BvbnNlEl4KB0FwcHJvdmUSKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlQXBwcm92ZVJlcXVlc3QaKS5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlQXBwcm92ZVJlc3BvbnNlElsKBlJlamVjdBInLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VSZWplY3RSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlamVjdFJlc3BvbnNlElsKBlJlbW92ZRInLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VSZW1vdmVSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlbW92ZVJlc3BvbnNlElsKBlVwZGF0ZRInLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VVcGRhdGVSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVVwZGF0ZVJlc3BvbnNlMrMCCg5TZWNyZXRzU2VydmljZRJWCgNTZXQSJi5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VTZXRSZXF1ZXN0GicuaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlU2V0UmVzcG9uc2USXwoGRGVsZXRlEikuaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlRGVsZXRlUmVxdWVzdBoqLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZURlbGV0ZVJlc3BvbnNlEmgKCUxpc3ROYW1lcxIsLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZUxpc3ROYW1lc1JlcXVlc3QaLS5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VMaXN0TmFtZXNSZXNwb25zZUKsAQoQY29tLmhvbWVzdGVhZC52MUILUHVibGljUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_homestead_v1_records]);
+  fileDesc("Chlob21lc3RlYWQvdjEvcHVibGljLnByb3RvEgxob21lc3RlYWQudjEiGwoZU2V0dXBTZXJ2aWNlU3RhdHVzUmVxdWVzdCIsChpTZXR1cFNlcnZpY2VTdGF0dXNSZXNwb25zZRIOCgZuZWVkZWQYASABKAgiPQobU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXF1ZXN0EgwKBGNvZGUYASABKAkSEAoIcGFzc3dvcmQYAiABKAkiHgocU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXNwb25zZSIrChdBdXRoU2VydmljZUxvZ2luUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCSIaChhBdXRoU2VydmljZUxvZ2luUmVzcG9uc2UiGgoYQXV0aFNlcnZpY2VMb2dvdXRSZXF1ZXN0IhsKGUF1dGhTZXJ2aWNlTG9nb3V0UmVzcG9uc2UiTgogQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlcXVlc3QSFAoMb2xkX3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIjCiFBdXRoU2VydmljZUNoYW5nZVBhc3N3b3JkUmVzcG9uc2UidwoFVG9rZW4SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRInCgVzY29wZRgDIAEoDjIYLmhvbWVzdGVhZC52MS5Ub2tlblNjb3BlEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlIKGVRva2VuU2VydmljZUNyZWF0ZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRInCgVzY29wZRgCIAEoDjIYLmhvbWVzdGVhZC52MS5Ub2tlblNjb3BlIlMKGlRva2VuU2VydmljZUNyZWF0ZVJlc3BvbnNlEiIKBXRva2VuGAEgASgLMhMuaG9tZXN0ZWFkLnYxLlRva2VuEhEKCXBsYWludGV4dBgCIAEoCSIZChdUb2tlblNlcnZpY2VMaXN0UmVxdWVzdCI/ChhUb2tlblNlcnZpY2VMaXN0UmVzcG9uc2USIwoGdG9rZW5zGAEgAygLMhMuaG9tZXN0ZWFkLnYxLlRva2VuIicKGVRva2VuU2VydmljZVJldm9rZVJlcXVlc3QSCgoCaWQYASABKAkiHAoaVG9rZW5TZXJ2aWNlUmV2b2tlUmVzcG9uc2UiGwoZQ2x1c3RlclNlcnZpY2VJbmZvUmVxdWVzdCKKAQoaQ2x1c3RlclNlcnZpY2VJbmZvUmVzcG9uc2USFgoOY2FfZmluZ2VycHJpbnQYASABKAkSEQoJbGVhZGVyX2lkGAIgASgJEhMKC2xlYWRlcl9uYW1lGAMgASgJEhMKC2NhX2NlcnRfcGVtGAQgASgJEhcKD3dlYl9jYV9jZXJ0X3BlbRgFIAEoCSKSBAoETm9kZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGhvc3RuYW1lGAMgASgJEg8KB2FkZHJlc3MYBCABKAkSJgoFc3RhdGUYBSABKA4yFy5ob21lc3RlYWQudjEuTm9kZVN0YXRlEigKCHByaW9yaXR5GAYgASgOMhYuaG9tZXN0ZWFkLnYxLlByaW9yaXR5EiYKBWZhY3RzGAcgASgLMhcuaG9tZXN0ZWFkLnYxLk5vZGVGYWN0cxImCgV1c2FnZRgIIAEoCzIXLmhvbWVzdGVhZC52MS5Ob2RlVXNhZ2USMQoNcmVwb3J0ZWRfdGltZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJY29ubmVjdGVkGAogASgIEi4KCmxhc3RfaGVhcmQYEyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmxlYWRlchgLIAEoCBIOCgZyYW5rZWQYDCABKAgSEAoIZWxpZ2libGUYDSABKAgSFAoMaW5fcHJvYmF0aW9uGA4gASgIEg4KBnNrZXdlZBgPIAEoCBIYChBtaXNzaW5nX2RhdGFfa2V5GBAgASgIEhEKCWpvaW5fY29kZRgRIAEoCRIwChBkZWZhdWx0X3ByaW9yaXR5GBIgASgOMhYuaG9tZXN0ZWFkLnYxLlByaW9yaXR5Is4BCglOb2RlRmFjdHMSCgoCb3MYASABKAkSEgoKb3NfdmVyc2lvbhgCIAEoCRIRCgljcHVfbW9kZWwYAyABKAkSDQoFY29yZXMYBCABKA0SDAoEYXJjaBgFIAEoCRIXCg9tZW1fdG90YWxfYnl0ZXMYBiABKAQSJQoFZGlza3MYByADKAsyFi5ob21lc3RlYWQudjEuTm9kZURpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgiLgoITm9kZURpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQisQEKCU5vZGVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESFgoObWVtX3VzZWRfYnl0ZXMYAyABKAQSKgoFZGlza3MYBCADKAsyGy5ob21lc3RlYWQudjEuTm9kZURpc2tVc2FnZRIjCgNncHUYBSABKAsyFi5ob21lc3RlYWQudjEuR3B1VXNhZ2UiRwoNTm9kZURpc2tVc2FnZRINCgVtb3VudBgBIAEoCRISCgp1c2VkX2J5dGVzGAIgASgEEhMKC3RvdGFsX2J5dGVzGAMgASgEInYKCEdwdVVzYWdlEi0KC3VuYXZhaWxhYmxlGAEgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASMAoIbWVhc3VyZWQYAiABKAsyHC5ob21lc3RlYWQudjEuR3B1TWVhc3VyZW1lbnRIAEIJCgdyZWFkaW5nIjkKDkdwdU1lYXN1cmVtZW50Eg8KB3BlcmNlbnQYASABKAESFgoObWVtX3VzZWRfYnl0ZXMYAiABKAQiGQoXTm9kZXNTZXJ2aWNlTGlzdFJlcXVlc3QiPQoYTm9kZXNTZXJ2aWNlTGlzdFJlc3BvbnNlEiEKBW5vZGVzGAEgAygLMhIuaG9tZXN0ZWFkLnYxLk5vZGUiJAoWTm9kZXNTZXJ2aWNlR2V0UmVxdWVzdBIKCgJpZBgBIAEoCSI7ChdOb2Rlc1NlcnZpY2VHZXRSZXNwb25zZRIgCgRub2RlGAEgASgLMhIuaG9tZXN0ZWFkLnYxLk5vZGUiGgoYTm9kZXNTZXJ2aWNlV2F0Y2hSZXF1ZXN0Ir4CChlOb2Rlc1NlcnZpY2VXYXRjaFJlc3BvbnNlEjEKCHNuYXBzaG90GAEgASgLMh0uaG9tZXN0ZWFkLnYxLkNsdXN0ZXJTbmFwc2hvdEgAEiIKBG5vZGUYAiABKAsyEi5ob21lc3RlYWQudjEuTm9kZUgAEhYKDG5vZGVfbGVmdF9pZBgDIAEoCUgAEhMKCWxlYWRlcl9pZBgEIAEoCUgAEigKBHNrZXcYBSABKAsyGC5ob21lc3RlYWQudjEuU2tld0NoYW5nZUgAEj4KEG1pc3NpbmdfZGF0YV9rZXkYBiABKAsyIi5ob21lc3RlYWQudjEuTWlzc2luZ0RhdGFLZXlDaGFuZ2VIABIqCgV1c2FnZRgHIAEoCzIZLmhvbWVzdGVhZC52MS5Vc2FnZUNoYW5nZUgAQgcKBWV2ZW50IpUBCg9DbHVzdGVyU25hcHNob3QSIQoFbm9kZXMYASADKAsyEi5ob21lc3RlYWQudjEuTm9kZRIRCglsZWFkZXJfaWQYAiABKAkSLgoMc2tld2VkX3BhaXJzGAMgAygLMhguaG9tZXN0ZWFkLnYxLlNrZXdlZFBhaXISHAoUbWlzc2luZ19kYXRhX2tleV9pZHMYBCADKAkiMgoKU2tld2VkUGFpchIRCglub2RlX2FfaWQYASABKAkSEQoJbm9kZV9iX2lkGAIgASgJIjUKClNrZXdDaGFuZ2USJwoFcGFpcnMYASADKAsyGC5ob21lc3RlYWQudjEuU2tld2VkUGFpciIoChRNaXNzaW5nRGF0YUtleUNoYW5nZRIQCghub2RlX2lkcxgBIAMoCSJ5CgtVc2FnZUNoYW5nZRIPCgdub2RlX2lkGAEgASgJEiYKBXVzYWdlGAIgASgLMhcuaG9tZXN0ZWFkLnYxLk5vZGVVc2FnZRIxCg1yZXBvcnRlZF90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIoChpOb2Rlc1NlcnZpY2VIaXN0b3J5UmVxdWVzdBIKCgJpZBgBIAEoCSJHChtOb2Rlc1NlcnZpY2VIaXN0b3J5UmVzcG9uc2USKAoHc2FtcGxlcxgBIAMoCzIXLmhvbWVzdGVhZC52MS5Ob2RlVXNhZ2UiUgoaTm9kZXNTZXJ2aWNlQXBwcm92ZVJlcXVlc3QSCgoCaWQYASABKAkSKAoIcHJpb3JpdHkYAiABKA4yFi5ob21lc3RlYWQudjEuUHJpb3JpdHkiHQobTm9kZXNTZXJ2aWNlQXBwcm92ZVJlc3BvbnNlIicKGU5vZGVzU2VydmljZVJlamVjdFJlcXVlc3QSCgoCaWQYASABKAkiHAoaTm9kZXNTZXJ2aWNlUmVqZWN0UmVzcG9uc2UiJwoZTm9kZXNTZXJ2aWNlUmVtb3ZlUmVxdWVzdBIKCgJpZBgBIAEoCSIvChpOb2Rlc1NlcnZpY2VSZW1vdmVSZXNwb25zZRIRCgljb25maXJtZWQYASABKAgifwoZTm9kZXNTZXJ2aWNlVXBkYXRlUmVxdWVzdBIKCgJpZBgBIAEoCRIRCgRuYW1lGAIgASgJSACIAQESLQoIcHJpb3JpdHkYAyABKA4yFi5ob21lc3RlYWQudjEuUHJpb3JpdHlIAYgBAUIHCgVfbmFtZUILCglfcHJpb3JpdHkiLwoaTm9kZXNTZXJ2aWNlVXBkYXRlUmVzcG9uc2USEQoJY29uZmlybWVkGAEgASgIIjcKGFNlY3JldHNTZXJ2aWNlU2V0UmVxdWVzdBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgMIhsKGVNlY3JldHNTZXJ2aWNlU2V0UmVzcG9uc2UiKwobU2VjcmV0c1NlcnZpY2VEZWxldGVSZXF1ZXN0EgwKBG5hbWUYASABKAkiHgocU2VjcmV0c1NlcnZpY2VEZWxldGVSZXNwb25zZSIgCh5TZWNyZXRzU2VydmljZUxpc3ROYW1lc1JlcXVlc3QiMAofU2VjcmV0c1NlcnZpY2VMaXN0TmFtZXNSZXNwb25zZRINCgVuYW1lcxgBIAMoCSptCgpUb2tlblNjb3BlEhsKF1RPS0VOX1NDT1BFX1VOU1BFQ0lGSUVEEAASFAoQVE9LRU5fU0NPUEVfUkVBRBABEhUKEVRPS0VOX1NDT1BFX1dSSVRFEAISFQoRVE9LRU5fU0NPUEVfU0hFTEwQAzLOAQoMU2V0dXBTZXJ2aWNlElsKBlN0YXR1cxInLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VTdGF0dXNSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZVN0YXR1c1Jlc3BvbnNlEmEKCENvbXBsZXRlEikuaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZUNvbXBsZXRlUmVxdWVzdBoqLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VDb21wbGV0ZVJlc3BvbnNlMrMCCgtBdXRoU2VydmljZRJWCgVMb2dpbhIlLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ2luUmVxdWVzdBomLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ2luUmVzcG9uc2USWQoGTG9nb3V0EiYuaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlTG9nb3V0UmVxdWVzdBonLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ291dFJlc3BvbnNlEnEKDkNoYW5nZVBhc3N3b3JkEi4uaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0Gi8uaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXNwb25zZTKfAgoMVG9rZW5TZXJ2aWNlElsKBkNyZWF0ZRInLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VDcmVhdGVSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZUNyZWF0ZVJlc3BvbnNlElUKBExpc3QSJS5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlTGlzdFJlcXVlc3QaJi5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlTGlzdFJlc3BvbnNlElsKBlJldm9rZRInLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VSZXZva2VSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZVJldm9rZVJlc3BvbnNlMmsKDkNsdXN0ZXJTZXJ2aWNlElkKBEluZm8SJy5ob21lc3RlYWQudjEuQ2x1c3RlclNlcnZpY2VJbmZvUmVxdWVzdBooLmhvbWVzdGVhZC52MS5DbHVzdGVyU2VydmljZUluZm9SZXNwb25zZTLsBQoMTm9kZXNTZXJ2aWNlElUKBExpc3QSJS5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlTGlzdFJlcXVlc3QaJi5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlTGlzdFJlc3BvbnNlElIKA0dldBIkLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VHZXRSZXF1ZXN0GiUuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUdldFJlc3BvbnNlEloKBVdhdGNoEiYuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVdhdGNoUmVxdWVzdBonLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VXYXRjaFJlc3BvbnNlMAESXgoHSGlzdG9yeRIoLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VIaXN0b3J5UmVxdWVzdBopLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VIaXN0b3J5UmVzcG9uc2USXgoHQXBwcm92ZRIoLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VBcHByb3ZlUmVxdWVzdBopLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VBcHByb3ZlUmVzcG9uc2USWwoGUmVqZWN0EicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlamVjdFJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVqZWN0UmVzcG9uc2USWwoGUmVtb3ZlEicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlbW92ZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVtb3ZlUmVzcG9uc2USWwoGVXBkYXRlEicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVVwZGF0ZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlVXBkYXRlUmVzcG9uc2UyswIKDlNlY3JldHNTZXJ2aWNlElYKA1NldBImLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZVNldFJlcXVlc3QaJy5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VTZXRSZXNwb25zZRJfCgZEZWxldGUSKS5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VEZWxldGVSZXF1ZXN0GiouaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlRGVsZXRlUmVzcG9uc2USaAoJTGlzdE5hbWVzEiwuaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlTGlzdE5hbWVzUmVxdWVzdBotLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZUxpc3ROYW1lc1Jlc3BvbnNlQqwBChBjb20uaG9tZXN0ZWFkLnYxQgtQdWJsaWNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.SetupServiceStatusRequest
@@ -62,7 +62,7 @@ export type SetupServiceCompleteRequest = Message<"homestead.v1.SetupServiceComp
   code: string;
 
   /**
-   * the new admin password
+   * the new admin password: at least 8 characters (Unicode code points), and at most 1024 bytes
    *
    * @generated from field: string password = 2;
    */
@@ -162,7 +162,7 @@ export type AuthServiceChangePasswordRequest = Message<"homestead.v1.AuthService
   oldPassword: string;
 
   /**
-   * the password that replaces it
+   * the password that replaces it: at least 8 characters (Unicode code points), and at most 1024 bytes
    *
    * @generated from field: string new_password = 2;
    */
@@ -197,7 +197,7 @@ export const AuthServiceChangePasswordResponseSchema: GenMessage<AuthServiceChan
  */
 export type Token = Message<"homestead.v1.Token"> & {
   /**
-   * the token's random id, which Revoke takes
+   * the token's random id, which Revoke takes; never the token, nor derived from it or its hash
    *
    * @generated from field: string id = 1;
    */
@@ -237,7 +237,7 @@ export const TokenSchema: GenMessage<Token> = /*@__PURE__*/
  */
 export type TokenServiceCreateRequest = Message<"homestead.v1.TokenServiceCreateRequest"> & {
   /**
-   * what to call the token: at most 64 bytes of UTF-8, with no control characters
+   * what to call the token: 1 to 64 bytes of UTF-8, with no control characters
    *
    * @generated from field: string name = 1;
    */
@@ -382,7 +382,7 @@ export type ClusterServiceInfoResponse = Message<"homestead.v1.ClusterServiceInf
   leaderId: string;
 
   /**
-   * the leader's display name; empty when leader_id is
+   * the leader's display name; empty when leader_id is empty
    *
    * @generated from field: string leader_name = 3;
    */
@@ -499,6 +499,16 @@ export type Node = Message<"homestead.v1.Node"> & {
   connected: boolean;
 
   /**
+   * When the answering node last heard from this node, by the answering
+   * node's own clock: what the page shows as "offline since" once connected
+   * is false. Unset for a PENDING node, for the answering node itself, and
+   * for a node the answering node has not heard from since it started.
+   *
+   * @generated from field: google.protobuf.Timestamp last_heard = 19;
+   */
+  lastHeard?: Timestamp | undefined;
+
+  /**
    * the answering node takes it as the leader
    *
    * @generated from field: bool leader = 11;
@@ -513,7 +523,7 @@ export type Node = Message<"homestead.v1.Node"> & {
   ranked: boolean;
 
   /**
-   * ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false whenever ranked is
+   * ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
    *
    * @generated from field: bool eligible = 13;
    */
@@ -1276,6 +1286,16 @@ export const NodesServiceRemoveRequestSchema: GenMessage<NodesServiceRemoveReque
  * @generated from message homestead.v1.NodesServiceRemoveResponse
  */
 export type NodesServiceRemoveResponse = Message<"homestead.v1.NodesServiceRemoveResponse"> & {
+  /**
+   * The removal is complete: true, unless the node removed was the leader
+   * and no leader-eligible node confirmed the change within 30 seconds
+   * (spec §12, "Role changes"). False means the change is recorded and
+   * cannot be undone, the old leader keeps its files until a peer confirms
+   * it, and it finishes on its own. Retrying is not needed.
+   *
+   * @generated from field: bool confirmed = 1;
+   */
+  confirmed: boolean;
 };
 
 /**
@@ -1297,7 +1317,7 @@ export type NodesServiceUpdateRequest = Message<"homestead.v1.NodesServiceUpdate
   id: string;
 
   /**
-   * the new display name, at most 64 bytes of UTF-8 with no control characters; unset keeps the name
+   * the new display name: 1 to 64 bytes of UTF-8, with no control characters; unset keeps the name
    *
    * @generated from field: optional string name = 2;
    */
@@ -1322,6 +1342,16 @@ export const NodesServiceUpdateRequestSchema: GenMessage<NodesServiceUpdateReque
  * @generated from message homestead.v1.NodesServiceUpdateResponse
  */
 export type NodesServiceUpdateResponse = Message<"homestead.v1.NodesServiceUpdateResponse"> & {
+  /**
+   * The change is complete: true, unless it demoted the leader and no
+   * leader-eligible node confirmed the change within 30 seconds (spec §12,
+   * "Role changes"). False means the change is recorded and cannot be
+   * undone, the old leader keeps its store until a peer confirms it, and it
+   * finishes on its own. Retrying is not needed.
+   *
+   * @generated from field: bool confirmed = 1;
+   */
+  confirmed: boolean;
 };
 
 /**
@@ -1336,14 +1366,14 @@ export const NodesServiceUpdateResponseSchema: GenMessage<NodesServiceUpdateResp
  */
 export type SecretsServiceSetRequest = Message<"homestead.v1.SecretsServiceSetRequest"> & {
   /**
-   * the secret's name, which is stored in the clear
+   * the secret's name, which is stored in the clear: see SecretsService for the rules
    *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
-   * the value, which is stored encrypted and never returned
+   * the value, at most 16 KiB, which is stored encrypted and never returned
    *
    * @generated from field: bytes value = 2;
    */
@@ -1375,7 +1405,7 @@ export const SecretsServiceSetResponseSchema: GenMessage<SecretsServiceSetRespon
  */
 export type SecretsServiceDeleteRequest = Message<"homestead.v1.SecretsServiceDeleteRequest"> & {
   /**
-   * the name of the secret to delete
+   * the name of the secret to delete: see SecretsService for the rules
    *
    * @generated from field: string name = 1;
    */
@@ -1495,7 +1525,8 @@ export const SetupService: GenService<{
    * not log in: the caller then logs in with the new password. Access: none.
    * A wrong code is PermissionDenied, and counts as a failed attempt from the
    * caller's address. FailedPrecondition when no setup code is waiting to be
-   * used.
+   * used. InvalidArgument for a password outside the limits that
+   * SetupServiceCompleteRequest.password states.
    *
    * @generated from rpc homestead.v1.SetupService.Complete
    */
@@ -1542,7 +1573,8 @@ export const AuthService: GenService<{
   },
   /**
    * ChangePassword sets a new admin password. Access: session. A wrong
-   * old_password is PermissionDenied.
+   * old_password is PermissionDenied; a new_password outside its limits is
+   * InvalidArgument.
    *
    * @generated from rpc homestead.v1.AuthService.ChangePassword
    */
@@ -1621,9 +1653,12 @@ export const ClusterService: GenService<{
 
 /**
  * NodesService shows and manages the cluster's nodes (spec §15, §16). Its
- * nodes are those whose record is PENDING or APPROVED. A REMOVED node is in
- * none of its answers, and a call that names one, or an id no node has,
- * fails NotFound.
+ * nodes are those whose record is PENDING or APPROVED: a REMOVED node is in
+ * none of its answers. An id that is not a canonical UUID is
+ * InvalidArgument. Each call that names a node acts on nodes in the states
+ * it says; an id that names no node in those states, as one that names a
+ * REMOVED node does, is NotFound, and the message says which state the node
+ * is in, if any.
  *
  * @generated from service homestead.v1.NodesService
  */
@@ -1639,7 +1674,7 @@ export const NodesService: GenService<{
     output: typeof NodesServiceListResponseSchema;
   },
   /**
-   * Get returns one node. Access: read.
+   * Get returns one PENDING or APPROVED node. Access: read.
    *
    * @generated from rpc homestead.v1.NodesService.Get
    */
@@ -1652,19 +1687,31 @@ export const NodesService: GenService<{
    * Watch streams the nodes and the cluster's health (spec §16). The first
    * message is a snapshot; each later one is an event that carries the new
    * value of what changed. A caller can compute everything the web page
-   * shows from the stream alone, its header status included: the cluster is
-   * healthy unless it has no leader, a skewed pair, a node missing the data
-   * key, or an APPROVED node that is not connected.
+   * shows from the stream alone. Access: read.
+   *
+   * Standing travels twice, and each copy has its reader:
+   *   - The header status reads the top-level values: leader_id, the skewed
+   *     pairs, and the nodes missing the data key, with the connected flag
+   *     of each APPROVED node. The cluster is healthy unless it has no
+   *     leader, a skewed pair, a node missing the data key, or an APPROVED
+   *     node that is not connected.
+   *   - The node rows read each node's own flags.
    *
    * The nodes in the stream stay current. A change to any field of a node,
-   * its standing included, is sent as a node event, except for usage and
-   * reported_time, which change every few seconds and travel in usage
-   * events. So one change may bring several events: a new leader brings a
-   * leader event, and node events for the old leader and the new one.
+   * its standing included, is sent as a node event, except for three
+   * fields. usage and reported_time change every few seconds, and travel in
+   * usage events. last_heard changes with every heartbeat and matters only
+   * once the node is not connected: the node event that reports connected
+   * turning false carries its final value.
+   *
+   * One change may bring several events. They arrive together, in this
+   * order: node events; then leader_id, skew and missing_data_key events;
+   * then node_left_id events. So every id that a top-level value names is a
+   * node the caller already holds. A new leader, for example, brings node
+   * events for the old leader and the new one, then a leader_id event.
    *
    * The stream may end at any time, as when the answering node stops; the
    * caller calls Watch again, and starts over from its new snapshot.
-   * Access: read.
    *
    * @generated from rpc homestead.v1.NodesService.Watch
    */
@@ -1675,7 +1722,7 @@ export const NodesService: GenService<{
   },
   /**
    * History returns the usage samples of the last hour that the answering
-   * node holds for a node (spec §14). Access: read.
+   * node holds for a PENDING or APPROVED node (spec §14). Access: read.
    *
    * @generated from rpc homestead.v1.NodesService.History
    */
@@ -1687,8 +1734,8 @@ export const NodesService: GenService<{
   /**
    * Approve admits a PENDING node with the priority the user chose (spec
    * §11): the leader signs its certificates and the node becomes a member.
-   * Access: write. FailedPrecondition when the node is not PENDING;
-   * InvalidArgument for an UNSPECIFIED priority.
+   * Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
+   * when no PENDING node has the id.
    *
    * @generated from rpc homestead.v1.NodesService.Approve
    */
@@ -1700,7 +1747,7 @@ export const NodesService: GenService<{
   /**
    * Reject refuses a PENDING node (spec §11): its record is deleted, the
    * joining machine is told, and its id can never join. Access: write.
-   * FailedPrecondition when the node is not PENDING.
+   * NotFound when no PENDING node has the id.
    *
    * @generated from rpc homestead.v1.NodesService.Reject
    */
@@ -1711,10 +1758,20 @@ export const NodesService: GenService<{
   },
   /**
    * Remove takes an APPROVED node out of the cluster for good (spec §12,
-   * "Leaving and removal"). Removing the leader hands off first (spec §12,
-   * "Role changes"). Access: write. FailedPrecondition when the node is not
-   * APPROVED (a PENDING node is rejected, not removed), and when it is the
-   * last leader-eligible node.
+   * "Leaving and removal"). A PENDING node is rejected, not removed.
+   * Removing the leader hands off first (spec §12, "Role changes"). Access:
+   * write.
+   *
+   *   Outcome                                               Code
+   *   removed                                               OK, confirmed true
+   *   the leader's removal is written, not yet confirmed    OK, confirmed false
+   *   the hand-off timed out: nothing changed; may retry    Aborted
+   *   the node is the last leader-eligible node             FailedPrecondition
+   *   no APPROVED node has the id                           NotFound
+   *   the id is not a canonical UUID                        InvalidArgument
+   *   no leader is known                                    Unavailable
+   *   no valid session or token came with the call          Unauthenticated
+   *   the token's scope does not allow the call             PermissionDenied
    *
    * @generated from rpc homestead.v1.NodesService.Remove
    */
@@ -1724,12 +1781,23 @@ export const NodesService: GenService<{
     output: typeof NodesServiceRemoveResponseSchema;
   },
   /**
-   * Update changes an APPROVED node's display name, its priority, or both. A
-   * priority change can change its role (spec §12, "Role changes"), and
-   * demoting the leader hands off first. Access: write. InvalidArgument when
-   * it sets neither, or sets a malformed name or an UNSPECIFIED priority;
-   * FailedPrecondition when the node is not APPROVED, and when it would make
-   * the last leader-eligible node a worker.
+   * Update changes an APPROVED node's display name, its priority, or both,
+   * in one write. A priority change can change the node's role (spec §12,
+   * "Role changes"), and demoting the leader hands off first. Access:
+   * write.
+   *
+   *   Outcome                                               Code
+   *   changed                                               OK, confirmed true
+   *   the leader's demotion is written, not yet confirmed   OK, confirmed false
+   *   the hand-off timed out: nothing changed; may retry    Aborted
+   *   it would make the last leader-eligible node a worker  FailedPrecondition
+   *   no APPROVED node has the id                           NotFound
+   *   a malformed request: an id that is not a canonical    InvalidArgument
+   *     UUID, a malformed name, an UNSPECIFIED priority,
+   *     or neither name nor priority set
+   *   no leader is known                                    Unavailable
+   *   no valid session or token came with the call          Unauthenticated
+   *   the token's scope does not allow the call             PermissionDenied
    *
    * @generated from rpc homestead.v1.NodesService.Update
    */
@@ -1743,17 +1811,22 @@ export const NodesService: GenService<{
 
 /**
  * SecretsService stores secret values (spec §8). Values travel only inward:
- * no call returns one. Names that start with "system/" are the cluster's own
- * secrets (the CA keys, the admin password hash, the setup code's hash): Set
- * and Delete refuse them with PermissionDenied, and ListNames leaves them out.
+ * no call returns one. Its rules:
+ *   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
+ *     neither starts nor ends with "/", and holds no "//".
+ *   - Names under "system/" are the cluster's own secrets (the CA keys, the
+ *     admin password hash, the setup code's hash). Set and Delete refuse
+ *     them with PermissionDenied, and ListNames leaves them out.
+ *   - A value is at most 16 KiB (16384 bytes): the same cap as a node
+ *     record, which keeps merges well under Connect's message limit.
  *
  * @generated from service homestead.v1.SecretsService
  */
 export const SecretsService: GenService<{
   /**
    * Set stores a value under a name, replacing the value the name held, if
-   * any. Access: write. InvalidArgument for a malformed name, or a value
-   * larger than the cluster accepts.
+   * any. Access: write. InvalidArgument for a malformed name or a value over
+   * 16 KiB; PermissionDenied for a name under "system/".
    *
    * @generated from rpc homestead.v1.SecretsService.Set
    */
@@ -1763,8 +1836,9 @@ export const SecretsService: GenService<{
     output: typeof SecretsServiceSetResponseSchema;
   },
   /**
-   * Delete deletes a secret. Access: write. NotFound when no secret has the
-   * name.
+   * Delete deletes a secret. Access: write. InvalidArgument for a malformed
+   * name; PermissionDenied for a name under "system/"; NotFound when no
+   * secret has the name.
    *
    * @generated from rpc homestead.v1.SecretsService.Delete
    */

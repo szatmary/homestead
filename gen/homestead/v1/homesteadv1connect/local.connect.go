@@ -78,10 +78,13 @@ var (
 type LocalServiceClient interface {
 	// Init creates a new cluster with this node as its first member and
 	// leader, and returns the setup code with which the admin sets the
-	// password (spec §15, "Setup and login"). Refused unless the daemon is
-	// UNINITIALIZED.
+	// password (spec §15, "Setup and login"). The daemon names the node after
+	// the machine's hostname, as Join does; the user can rename it later with
+	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)
 	// Join asks to join a cluster (spec §11) and streams how the join goes.
+	// The daemon names the node after the machine's hostname, as Init does;
+	// the user can rename it after approval with NodesService.Update.
 	//
 	// With no address, the daemon looks for clusters by discovery (spec §10).
 	// If it finds more than one, it sends their list, in clusters_found, as the
@@ -91,8 +94,8 @@ type LocalServiceClient interface {
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
 	// record, and again, with a new code, if the join starts over; then the
-	// outcome, in state, as the stream's last message. Any other failure ends
-	// the stream with an error, and the daemon is UNINITIALIZED again.
+	// outcome as the stream's last message. Any other failure ends the stream
+	// with an error, and the daemon is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
 	// the join, and the daemon returns to UNINITIALIZED. Refused unless the
@@ -101,18 +104,38 @@ type LocalServiceClient interface {
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its
 	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. Unavailable when the leader cannot be reached, unless
-	// force; FailedPrecondition on the last leader-eligible node, unless
-	// destroy_cluster. Refused unless the daemon is a MEMBER.
+	// UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+	// changes").
+	//
+	//   Outcome                                                Code
+	//   left                                                   OK, confirmed true
+	//   this node led, and its removal is written but not yet  OK, confirmed false
+	//     confirmed (without force)
+	//   with force, the leader could not be reached or the     OK, forced true
+	//     hand-off did not complete: this node left anyway
+	//   with destroy_cluster, on the last leader-eligible      OK, confirmed true
+	//     node: the cluster is deleted for good
+	//   the leader cannot be reached (without force)           Unavailable
+	//   the hand-off timed out: nothing changed; may retry     Aborted
+	//     (without force)
+	//   the last leader-eligible node, without destroy_cluster PermissionDenied
+	//   destroy_cluster on a node that is not the last         InvalidArgument
+	//     leader-eligible node
+	//   the daemon is not a MEMBER                             FailedPrecondition
 	Leave(context.Context, *v1.LocalServiceLeaveRequest) (*v1.LocalServiceLeaveResponse, error)
 	// Status reports this node's state, role, leader and peers, and the
 	// problems the spec says it reports. It answers in every state.
 	Status(context.Context, *v1.LocalServiceStatusRequest) (*v1.LocalServiceStatusResponse, error)
 	// ResetPassword issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
-	// §15, "Setup and login"). Refused on a worker, which holds no secrets
-	// (spec §5: leader-eligible nodes only), and unless the daemon is a MEMBER.
-	// Unavailable when the leader, which writes the code, cannot be reached.
+	// §15, "Setup and login"). The leader makes the code and stores its hash,
+	// as a system secret. On a leader-eligible node that does not lead, the
+	// daemon asks the leader for the code over a node-only call; the leader
+	// answers it only for a leader-eligible caller, which already holds the
+	// data key and every system secret, and never relays it. Refused with
+	// FailedPrecondition on a worker (spec §5: leader-eligible nodes only),
+	// and unless the daemon is a MEMBER. Unavailable when no leader can be
+	// reached.
 	ResetPassword(context.Context, *v1.LocalServiceResetPasswordRequest) (*v1.LocalServiceResetPasswordResponse, error)
 }
 
@@ -146,10 +169,13 @@ func (s LocalServiceJoinClientStream) Close() error {
 type LocalServiceHandler interface {
 	// Init creates a new cluster with this node as its first member and
 	// leader, and returns the setup code with which the admin sets the
-	// password (spec §15, "Setup and login"). Refused unless the daemon is
-	// UNINITIALIZED.
+	// password (spec §15, "Setup and login"). The daemon names the node after
+	// the machine's hostname, as Join does; the user can rename it later with
+	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)
 	// Join asks to join a cluster (spec §11) and streams how the join goes.
+	// The daemon names the node after the machine's hostname, as Init does;
+	// the user can rename it after approval with NodesService.Update.
 	//
 	// With no address, the daemon looks for clusters by discovery (spec §10).
 	// If it finds more than one, it sends their list, in clusters_found, as the
@@ -159,8 +185,8 @@ type LocalServiceHandler interface {
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
 	// record, and again, with a new code, if the join starts over; then the
-	// outcome, in state, as the stream's last message. Any other failure ends
-	// the stream with an error, and the daemon is UNINITIALIZED again.
+	// outcome as the stream's last message. Any other failure ends the stream
+	// with an error, and the daemon is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
 	// the join, and the daemon returns to UNINITIALIZED. Refused unless the
@@ -169,18 +195,38 @@ type LocalServiceHandler interface {
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its
 	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. Unavailable when the leader cannot be reached, unless
-	// force; FailedPrecondition on the last leader-eligible node, unless
-	// destroy_cluster. Refused unless the daemon is a MEMBER.
+	// UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+	// changes").
+	//
+	//   Outcome                                                Code
+	//   left                                                   OK, confirmed true
+	//   this node led, and its removal is written but not yet  OK, confirmed false
+	//     confirmed (without force)
+	//   with force, the leader could not be reached or the     OK, forced true
+	//     hand-off did not complete: this node left anyway
+	//   with destroy_cluster, on the last leader-eligible      OK, confirmed true
+	//     node: the cluster is deleted for good
+	//   the leader cannot be reached (without force)           Unavailable
+	//   the hand-off timed out: nothing changed; may retry     Aborted
+	//     (without force)
+	//   the last leader-eligible node, without destroy_cluster PermissionDenied
+	//   destroy_cluster on a node that is not the last         InvalidArgument
+	//     leader-eligible node
+	//   the daemon is not a MEMBER                             FailedPrecondition
 	Leave(context.Context, *v1.LocalServiceLeaveRequest) (*v1.LocalServiceLeaveResponse, error)
 	// Status reports this node's state, role, leader and peers, and the
 	// problems the spec says it reports. It answers in every state.
 	Status(context.Context, *v1.LocalServiceStatusRequest) (*v1.LocalServiceStatusResponse, error)
 	// ResetPassword issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
-	// §15, "Setup and login"). Refused on a worker, which holds no secrets
-	// (spec §5: leader-eligible nodes only), and unless the daemon is a MEMBER.
-	// Unavailable when the leader, which writes the code, cannot be reached.
+	// §15, "Setup and login"). The leader makes the code and stores its hash,
+	// as a system secret. On a leader-eligible node that does not lead, the
+	// daemon asks the leader for the code over a node-only call; the leader
+	// answers it only for a leader-eligible caller, which already holds the
+	// data key and every system secret, and never relays it. Refused with
+	// FailedPrecondition on a worker (spec §5: leader-eligible nodes only),
+	// and unless the daemon is a MEMBER. Unavailable when no leader can be
+	// reached.
 	ResetPassword(context.Context, *v1.LocalServiceResetPasswordRequest) (*v1.LocalServiceResetPasswordResponse, error)
 }
 

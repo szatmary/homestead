@@ -101,7 +101,8 @@ type SetupServiceClient interface {
 	// not log in: the caller then logs in with the new password. Access: none.
 	// A wrong code is PermissionDenied, and counts as a failed attempt from the
 	// caller's address. FailedPrecondition when no setup code is waiting to be
-	// used.
+	// used. InvalidArgument for a password outside the limits that
+	// SetupServiceCompleteRequest.password states.
 	Complete(context.Context, *v1.SetupServiceCompleteRequest) (*v1.SetupServiceCompleteResponse, error)
 }
 
@@ -119,7 +120,8 @@ type SetupServiceHandler interface {
 	// not log in: the caller then logs in with the new password. Access: none.
 	// A wrong code is PermissionDenied, and counts as a failed attempt from the
 	// caller's address. FailedPrecondition when no setup code is waiting to be
-	// used.
+	// used. InvalidArgument for a password outside the limits that
+	// SetupServiceCompleteRequest.password states.
 	Complete(context.Context, *v1.SetupServiceCompleteRequest) (*v1.SetupServiceCompleteResponse, error)
 }
 
@@ -227,7 +229,8 @@ type AuthServiceClient interface {
 	// Logout ends the call's session and clears its cookie. Access: session.
 	Logout(context.Context, *v1.AuthServiceLogoutRequest) (*v1.AuthServiceLogoutResponse, error)
 	// ChangePassword sets a new admin password. Access: session. A wrong
-	// old_password is PermissionDenied.
+	// old_password is PermissionDenied; a new_password outside its limits is
+	// InvalidArgument.
 	ChangePassword(context.Context, *v1.AuthServiceChangePasswordRequest) (*v1.AuthServiceChangePasswordResponse, error)
 }
 
@@ -250,7 +253,8 @@ type AuthServiceHandler interface {
 	// Logout ends the call's session and clears its cookie. Access: session.
 	Logout(context.Context, *v1.AuthServiceLogoutRequest) (*v1.AuthServiceLogoutResponse, error)
 	// ChangePassword sets a new admin password. Access: session. A wrong
-	// old_password is PermissionDenied.
+	// old_password is PermissionDenied; a new_password outside its limits is
+	// InvalidArgument.
 	ChangePassword(context.Context, *v1.AuthServiceChangePasswordRequest) (*v1.AuthServiceChangePasswordResponse, error)
 }
 
@@ -631,49 +635,82 @@ var (
 type NodesServiceClient interface {
 	// List returns every node, ordered by name, then id. Access: read.
 	List(context.Context, *v1.NodesServiceListRequest) (*v1.NodesServiceListResponse, error)
-	// Get returns one node. Access: read.
+	// Get returns one PENDING or APPROVED node. Access: read.
 	Get(context.Context, *v1.NodesServiceGetRequest) (*v1.NodesServiceGetResponse, error)
 	// Watch streams the nodes and the cluster's health (spec §16). The first
 	// message is a snapshot; each later one is an event that carries the new
 	// value of what changed. A caller can compute everything the web page
-	// shows from the stream alone, its header status included: the cluster is
-	// healthy unless it has no leader, a skewed pair, a node missing the data
-	// key, or an APPROVED node that is not connected.
+	// shows from the stream alone. Access: read.
+	//
+	// Standing travels twice, and each copy has its reader:
+	//   - The header status reads the top-level values: leader_id, the skewed
+	//     pairs, and the nodes missing the data key, with the connected flag
+	//     of each APPROVED node. The cluster is healthy unless it has no
+	//     leader, a skewed pair, a node missing the data key, or an APPROVED
+	//     node that is not connected.
+	//   - The node rows read each node's own flags.
 	//
 	// The nodes in the stream stay current. A change to any field of a node,
-	// its standing included, is sent as a node event, except for usage and
-	// reported_time, which change every few seconds and travel in usage
-	// events. So one change may bring several events: a new leader brings a
-	// leader event, and node events for the old leader and the new one.
+	// its standing included, is sent as a node event, except for three
+	// fields. usage and reported_time change every few seconds, and travel in
+	// usage events. last_heard changes with every heartbeat and matters only
+	// once the node is not connected: the node event that reports connected
+	// turning false carries its final value.
+	//
+	// One change may bring several events. They arrive together, in this
+	// order: node events; then leader_id, skew and missing_data_key events;
+	// then node_left_id events. So every id that a top-level value names is a
+	// node the caller already holds. A new leader, for example, brings node
+	// events for the old leader and the new one, then a leader_id event.
 	//
 	// The stream may end at any time, as when the answering node stops; the
 	// caller calls Watch again, and starts over from its new snapshot.
-	// Access: read.
 	Watch(context.Context, *v1.NodesServiceWatchRequest) (NodesServiceWatchClientStream, error)
 	// History returns the usage samples of the last hour that the answering
-	// node holds for a node (spec §14). Access: read.
+	// node holds for a PENDING or APPROVED node (spec §14). Access: read.
 	History(context.Context, *v1.NodesServiceHistoryRequest) (*v1.NodesServiceHistoryResponse, error)
 	// Approve admits a PENDING node with the priority the user chose (spec
 	// §11): the leader signs its certificates and the node becomes a member.
-	// Access: write. FailedPrecondition when the node is not PENDING;
-	// InvalidArgument for an UNSPECIFIED priority.
+	// Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
+	// when no PENDING node has the id.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node (spec §11): its record is deleted, the
 	// joining machine is told, and its id can never join. Access: write.
-	// FailedPrecondition when the node is not PENDING.
+	// NotFound when no PENDING node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good (spec §12,
-	// "Leaving and removal"). Removing the leader hands off first (spec §12,
-	// "Role changes"). Access: write. FailedPrecondition when the node is not
-	// APPROVED (a PENDING node is rejected, not removed), and when it is the
-	// last leader-eligible node.
+	// "Leaving and removal"). A PENDING node is rejected, not removed.
+	// Removing the leader hands off first (spec §12, "Role changes"). Access:
+	// write.
+	//
+	//   Outcome                                               Code
+	//   removed                                               OK, confirmed true
+	//   the leader's removal is written, not yet confirmed    OK, confirmed false
+	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   the node is the last leader-eligible node             FailedPrecondition
+	//   no APPROVED node has the id                           NotFound
+	//   the id is not a canonical UUID                        InvalidArgument
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both. A
-	// priority change can change its role (spec §12, "Role changes"), and
-	// demoting the leader hands off first. Access: write. InvalidArgument when
-	// it sets neither, or sets a malformed name or an UNSPECIFIED priority;
-	// FailedPrecondition when the node is not APPROVED, and when it would make
-	// the last leader-eligible node a worker.
+	// Update changes an APPROVED node's display name, its priority, or both,
+	// in one write. A priority change can change the node's role (spec §12,
+	// "Role changes"), and demoting the leader hands off first. Access:
+	// write.
+	//
+	//   Outcome                                               Code
+	//   changed                                               OK, confirmed true
+	//   the leader's demotion is written, not yet confirmed   OK, confirmed false
+	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   it would make the last leader-eligible node a worker  FailedPrecondition
+	//   no APPROVED node has the id                           NotFound
+	//   a malformed request: an id that is not a canonical    InvalidArgument
+	//     UUID, a malformed name, an UNSPECIFIED priority,
+	//     or neither name nor priority set
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
 }
 
@@ -707,49 +744,82 @@ func (s NodesServiceWatchClientStream) Close() error {
 type NodesServiceHandler interface {
 	// List returns every node, ordered by name, then id. Access: read.
 	List(context.Context, *v1.NodesServiceListRequest) (*v1.NodesServiceListResponse, error)
-	// Get returns one node. Access: read.
+	// Get returns one PENDING or APPROVED node. Access: read.
 	Get(context.Context, *v1.NodesServiceGetRequest) (*v1.NodesServiceGetResponse, error)
 	// Watch streams the nodes and the cluster's health (spec §16). The first
 	// message is a snapshot; each later one is an event that carries the new
 	// value of what changed. A caller can compute everything the web page
-	// shows from the stream alone, its header status included: the cluster is
-	// healthy unless it has no leader, a skewed pair, a node missing the data
-	// key, or an APPROVED node that is not connected.
+	// shows from the stream alone. Access: read.
+	//
+	// Standing travels twice, and each copy has its reader:
+	//   - The header status reads the top-level values: leader_id, the skewed
+	//     pairs, and the nodes missing the data key, with the connected flag
+	//     of each APPROVED node. The cluster is healthy unless it has no
+	//     leader, a skewed pair, a node missing the data key, or an APPROVED
+	//     node that is not connected.
+	//   - The node rows read each node's own flags.
 	//
 	// The nodes in the stream stay current. A change to any field of a node,
-	// its standing included, is sent as a node event, except for usage and
-	// reported_time, which change every few seconds and travel in usage
-	// events. So one change may bring several events: a new leader brings a
-	// leader event, and node events for the old leader and the new one.
+	// its standing included, is sent as a node event, except for three
+	// fields. usage and reported_time change every few seconds, and travel in
+	// usage events. last_heard changes with every heartbeat and matters only
+	// once the node is not connected: the node event that reports connected
+	// turning false carries its final value.
+	//
+	// One change may bring several events. They arrive together, in this
+	// order: node events; then leader_id, skew and missing_data_key events;
+	// then node_left_id events. So every id that a top-level value names is a
+	// node the caller already holds. A new leader, for example, brings node
+	// events for the old leader and the new one, then a leader_id event.
 	//
 	// The stream may end at any time, as when the answering node stops; the
 	// caller calls Watch again, and starts over from its new snapshot.
-	// Access: read.
 	Watch(context.Context, *v1.NodesServiceWatchRequest, NodesServiceWatchServerStream) error
 	// History returns the usage samples of the last hour that the answering
-	// node holds for a node (spec §14). Access: read.
+	// node holds for a PENDING or APPROVED node (spec §14). Access: read.
 	History(context.Context, *v1.NodesServiceHistoryRequest) (*v1.NodesServiceHistoryResponse, error)
 	// Approve admits a PENDING node with the priority the user chose (spec
 	// §11): the leader signs its certificates and the node becomes a member.
-	// Access: write. FailedPrecondition when the node is not PENDING;
-	// InvalidArgument for an UNSPECIFIED priority.
+	// Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
+	// when no PENDING node has the id.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node (spec §11): its record is deleted, the
 	// joining machine is told, and its id can never join. Access: write.
-	// FailedPrecondition when the node is not PENDING.
+	// NotFound when no PENDING node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good (spec §12,
-	// "Leaving and removal"). Removing the leader hands off first (spec §12,
-	// "Role changes"). Access: write. FailedPrecondition when the node is not
-	// APPROVED (a PENDING node is rejected, not removed), and when it is the
-	// last leader-eligible node.
+	// "Leaving and removal"). A PENDING node is rejected, not removed.
+	// Removing the leader hands off first (spec §12, "Role changes"). Access:
+	// write.
+	//
+	//   Outcome                                               Code
+	//   removed                                               OK, confirmed true
+	//   the leader's removal is written, not yet confirmed    OK, confirmed false
+	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   the node is the last leader-eligible node             FailedPrecondition
+	//   no APPROVED node has the id                           NotFound
+	//   the id is not a canonical UUID                        InvalidArgument
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both. A
-	// priority change can change its role (spec §12, "Role changes"), and
-	// demoting the leader hands off first. Access: write. InvalidArgument when
-	// it sets neither, or sets a malformed name or an UNSPECIFIED priority;
-	// FailedPrecondition when the node is not APPROVED, and when it would make
-	// the last leader-eligible node a worker.
+	// Update changes an APPROVED node's display name, its priority, or both,
+	// in one write. A priority change can change the node's role (spec §12,
+	// "Role changes"), and demoting the leader hands off first. Access:
+	// write.
+	//
+	//   Outcome                                               Code
+	//   changed                                               OK, confirmed true
+	//   the leader's demotion is written, not yet confirmed   OK, confirmed false
+	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   it would make the last leader-eligible node a worker  FailedPrecondition
+	//   no APPROVED node has the id                           NotFound
+	//   a malformed request: an id that is not a canonical    InvalidArgument
+	//     UUID, a malformed name, an UNSPECIFIED priority,
+	//     or neither name nor priority set
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
 }
 
@@ -1008,11 +1078,12 @@ var (
 // SecretsServiceClient is a client for the homestead.v1.SecretsService service.
 type SecretsServiceClient interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name, or a value
-	// larger than the cluster accepts.
+	// any. Access: write. InvalidArgument for a malformed name or a value over
+	// 16 KiB; PermissionDenied for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
-	// Delete deletes a secret. Access: write. NotFound when no secret has the
-	// name.
+	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
+	// name; PermissionDenied for a name under "system/"; NotFound when no
+	// secret has the name.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1027,11 +1098,12 @@ func NewSecretsServiceClient(client *connect.Client) SecretsServiceClient {
 // SecretsServiceHandler is an implementation of the homestead.v1.SecretsService service.
 type SecretsServiceHandler interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name, or a value
-	// larger than the cluster accepts.
+	// any. Access: write. InvalidArgument for a malformed name or a value over
+	// 16 KiB; PermissionDenied for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
-	// Delete deletes a secret. Access: write. NotFound when no secret has the
-	// name.
+	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
+	// name; PermissionDenied for a name under "system/"; NotFound when no
+	// secret has the name.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)

@@ -162,7 +162,7 @@ func (x *SetupServiceStatusResponse) GetNeeded() bool {
 type SetupServiceCompleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`         // the setup code that `homestead init` or `homestead reset-password` printed, eight characters
-	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"` // the new admin password
+	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"` // the new admin password: at least 8 characters (Unicode code points), and at most 1024 bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -404,7 +404,7 @@ func (*AuthServiceLogoutResponse) Descriptor() ([]byte, []int) {
 type AuthServiceChangePasswordRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OldPassword   string                 `protobuf:"bytes,1,opt,name=old_password,json=oldPassword,proto3" json:"old_password,omitempty"` // the current admin password
-	NewPassword   string                 `protobuf:"bytes,2,opt,name=new_password,json=newPassword,proto3" json:"new_password,omitempty"` // the password that replaces it
+	NewPassword   string                 `protobuf:"bytes,2,opt,name=new_password,json=newPassword,proto3" json:"new_password,omitempty"` // the password that replaces it: at least 8 characters (Unicode code points), and at most 1024 bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -493,7 +493,7 @@ func (*AuthServiceChangePasswordResponse) Descriptor() ([]byte, []int) {
 // hash.
 type Token struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                                     // the token's random id, which Revoke takes
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                                     // the token's random id, which Revoke takes; never the token, nor derived from it or its hash
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                 // what the user called it
 	Scope         TokenScope             `protobuf:"varint,3,opt,name=scope,proto3,enum=homestead.v1.TokenScope" json:"scope,omitempty"` // what it allows; never UNSPECIFIED
 	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`                           // when it was made
@@ -561,7 +561,7 @@ func (x *Token) GetCreated() *timestamppb.Timestamp {
 
 type TokenServiceCreateRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                                 // what to call the token: at most 64 bytes of UTF-8, with no control characters
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                                 // what to call the token: 1 to 64 bytes of UTF-8, with no control characters
 	Scope         TokenScope             `protobuf:"varint,2,opt,name=scope,proto3,enum=homestead.v1.TokenScope" json:"scope,omitempty"` // what it allows; UNSPECIFIED is refused
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -866,7 +866,7 @@ type ClusterServiceInfoResponse struct {
 	// web page's Settings screen show the same text.
 	CaFingerprint string `protobuf:"bytes,1,opt,name=ca_fingerprint,json=caFingerprint,proto3" json:"ca_fingerprint,omitempty"`
 	LeaderId      string `protobuf:"bytes,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`       // the leader's UUID, canonical text; empty when the answering node knows of no leader
-	LeaderName    string `protobuf:"bytes,3,opt,name=leader_name,json=leaderName,proto3" json:"leader_name,omitempty"` // the leader's display name; empty when leader_id is
+	LeaderName    string `protobuf:"bytes,3,opt,name=leader_name,json=leaderName,proto3" json:"leader_name,omitempty"` // the leader's display name; empty when leader_id is empty
 	// The cluster CA certificate, PEM: the only CA that the command-line tool
 	// trusts, which it saves on `homestead login`.
 	CaCertPem string `protobuf:"bytes,4,opt,name=ca_cert_pem,json=caCertPem,proto3" json:"ca_cert_pem,omitempty"`
@@ -970,9 +970,14 @@ type Node struct {
 	// one direction (spec §12, "Heartbeats"). Always true for the answering
 	// node; false for a PENDING node.
 	Connected bool `protobuf:"varint,10,opt,name=connected,proto3" json:"connected,omitempty"`
-	Leader    bool `protobuf:"varint,11,opt,name=leader,proto3" json:"leader,omitempty"`     // the answering node takes it as the leader
-	Ranked    bool `protobuf:"varint,12,opt,name=ranked,proto3" json:"ranked,omitempty"`     // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
-	Eligible  bool `protobuf:"varint,13,opt,name=eligible,proto3" json:"eligible,omitempty"` // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false whenever ranked is
+	// When the answering node last heard from this node, by the answering
+	// node's own clock: what the page shows as "offline since" once connected
+	// is false. Unset for a PENDING node, for the answering node itself, and
+	// for a node the answering node has not heard from since it started.
+	LastHeard *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=last_heard,json=lastHeard,proto3" json:"last_heard,omitempty"`
+	Leader    bool                   `protobuf:"varint,11,opt,name=leader,proto3" json:"leader,omitempty"`     // the answering node takes it as the leader
+	Ranked    bool                   `protobuf:"varint,12,opt,name=ranked,proto3" json:"ranked,omitempty"`     // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
+	Eligible  bool                   `protobuf:"varint,13,opt,name=eligible,proto3" json:"eligible,omitempty"` // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
 	// Ranked, connected, and not yet eligible, though neither skewed nor
 	// missing the data key: it is in its probation period, or completing the
 	// merges it needs before it is eligible (spec §12, "Eligibility and
@@ -1091,6 +1096,13 @@ func (x *Node) GetConnected() bool {
 		return x.Connected
 	}
 	return false
+}
+
+func (x *Node) GetLastHeard() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastHeard
+	}
+	return nil
 }
 
 func (x *Node) GetLeader() bool {
@@ -2548,7 +2560,13 @@ func (x *NodesServiceRemoveRequest) GetId() string {
 }
 
 type NodesServiceRemoveResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The removal is complete: true, unless the node removed was the leader
+	// and no leader-eligible node confirmed the change within 30 seconds
+	// (spec §12, "Role changes"). False means the change is recorded and
+	// cannot be undone, the old leader keeps its files until a peer confirms
+	// it, and it finishes on its own. Retrying is not needed.
+	Confirmed     bool `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2583,10 +2601,17 @@ func (*NodesServiceRemoveResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{44}
 }
 
+func (x *NodesServiceRemoveResponse) GetConfirmed() bool {
+	if x != nil {
+		return x.Confirmed
+	}
+	return false
+}
+
 type NodesServiceUpdateRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                                               // the APPROVED node's UUID, canonical text
-	Name          *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`                                     // the new display name, at most 64 bytes of UTF-8 with no control characters; unset keeps the name
+	Name          *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`                                     // the new display name: 1 to 64 bytes of UTF-8, with no control characters; unset keeps the name
 	Priority      *Priority              `protobuf:"varint,3,opt,name=priority,proto3,enum=homestead.v1.Priority,oneof" json:"priority,omitempty"` // the new priority, never UNSPECIFIED; unset keeps the priority
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2644,7 +2669,13 @@ func (x *NodesServiceUpdateRequest) GetPriority() Priority {
 }
 
 type NodesServiceUpdateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The change is complete: true, unless it demoted the leader and no
+	// leader-eligible node confirmed the change within 30 seconds (spec §12,
+	// "Role changes"). False means the change is recorded and cannot be
+	// undone, the old leader keeps its store until a peer confirms it, and it
+	// finishes on its own. Retrying is not needed.
+	Confirmed     bool `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2679,10 +2710,17 @@ func (*NodesServiceUpdateResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{46}
 }
 
+func (x *NodesServiceUpdateResponse) GetConfirmed() bool {
+	if x != nil {
+		return x.Confirmed
+	}
+	return false
+}
+
 type SecretsServiceSetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`   // the secret's name, which is stored in the clear
-	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"` // the value, which is stored encrypted and never returned
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`   // the secret's name, which is stored in the clear: see SecretsService for the rules
+	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"` // the value, at most 16 KiB, which is stored encrypted and never returned
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2769,7 +2807,7 @@ func (*SecretsServiceSetResponse) Descriptor() ([]byte, []int) {
 
 type SecretsServiceDeleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // the name of the secret to delete
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // the name of the secret to delete: see SecretsService for the rules
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2972,7 +3010,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\vleader_name\x18\x03 \x01(\tR\n" +
 	"leaderName\x12\x1e\n" +
 	"\vca_cert_pem\x18\x04 \x01(\tR\tcaCertPem\x12%\n" +
-	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPem\"\x91\x05\n" +
+	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPem\"\xcc\x05\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -2984,7 +3022,9 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05usage\x18\b \x01(\v2\x17.homestead.v1.NodeUsageR\x05usage\x12?\n" +
 	"\rreported_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\freportedTime\x12\x1c\n" +
 	"\tconnected\x18\n" +
-	" \x01(\bR\tconnected\x12\x16\n" +
+	" \x01(\bR\tconnected\x129\n" +
+	"\n" +
+	"last_heard\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\tlastHeard\x12\x16\n" +
 	"\x06leader\x18\v \x01(\bR\x06leader\x12\x16\n" +
 	"\x06ranked\x18\f \x01(\bR\x06ranked\x12\x1a\n" +
 	"\beligible\x18\r \x01(\bR\beligible\x12!\n" +
@@ -3078,15 +3118,17 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1c\n" +
 	"\x1aNodesServiceRejectResponse\"+\n" +
 	"\x19NodesServiceRemoveRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x1c\n" +
-	"\x1aNodesServiceRemoveResponse\"\x93\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\":\n" +
+	"\x1aNodesServiceRemoveResponse\x12\x1c\n" +
+	"\tconfirmed\x18\x01 \x01(\bR\tconfirmed\"\x93\x01\n" +
 	"\x19NodesServiceUpdateRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x127\n" +
 	"\bpriority\x18\x03 \x01(\x0e2\x16.homestead.v1.PriorityH\x01R\bpriority\x88\x01\x01B\a\n" +
 	"\x05_nameB\v\n" +
-	"\t_priority\"\x1c\n" +
-	"\x1aNodesServiceUpdateResponse\"D\n" +
+	"\t_priority\":\n" +
+	"\x1aNodesServiceUpdateResponse\x12\x1c\n" +
+	"\tconfirmed\x18\x01 \x01(\bR\tconfirmed\"D\n" +
 	"\x18SecretsServiceSetRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value\"\x1b\n" +
@@ -3216,73 +3258,74 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	21, // 7: homestead.v1.Node.facts:type_name -> homestead.v1.NodeFacts
 	23, // 8: homestead.v1.Node.usage:type_name -> homestead.v1.NodeUsage
 	54, // 9: homestead.v1.Node.reported_time:type_name -> google.protobuf.Timestamp
-	56, // 10: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
-	22, // 11: homestead.v1.NodeFacts.disks:type_name -> homestead.v1.NodeDisk
-	54, // 12: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
-	24, // 13: homestead.v1.NodeUsage.disks:type_name -> homestead.v1.NodeDiskUsage
-	25, // 14: homestead.v1.NodeUsage.gpu:type_name -> homestead.v1.GpuUsage
-	57, // 15: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
-	26, // 16: homestead.v1.GpuUsage.measured:type_name -> homestead.v1.GpuMeasurement
-	20, // 17: homestead.v1.NodesServiceListResponse.nodes:type_name -> homestead.v1.Node
-	20, // 18: homestead.v1.NodesServiceGetResponse.node:type_name -> homestead.v1.Node
-	33, // 19: homestead.v1.NodesServiceWatchResponse.snapshot:type_name -> homestead.v1.ClusterSnapshot
-	20, // 20: homestead.v1.NodesServiceWatchResponse.node:type_name -> homestead.v1.Node
-	35, // 21: homestead.v1.NodesServiceWatchResponse.skew:type_name -> homestead.v1.SkewChange
-	36, // 22: homestead.v1.NodesServiceWatchResponse.missing_data_key:type_name -> homestead.v1.MissingDataKeyChange
-	37, // 23: homestead.v1.NodesServiceWatchResponse.usage:type_name -> homestead.v1.UsageChange
-	20, // 24: homestead.v1.ClusterSnapshot.nodes:type_name -> homestead.v1.Node
-	34, // 25: homestead.v1.ClusterSnapshot.skewed_pairs:type_name -> homestead.v1.SkewedPair
-	34, // 26: homestead.v1.SkewChange.pairs:type_name -> homestead.v1.SkewedPair
-	23, // 27: homestead.v1.UsageChange.usage:type_name -> homestead.v1.NodeUsage
-	54, // 28: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
-	23, // 29: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
-	56, // 30: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
-	56, // 31: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
-	1,  // 32: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
-	3,  // 33: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
-	5,  // 34: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
-	7,  // 35: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
-	9,  // 36: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
-	12, // 37: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
-	14, // 38: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
-	16, // 39: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
-	18, // 40: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
-	27, // 41: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
-	29, // 42: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
-	31, // 43: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
-	38, // 44: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
-	40, // 45: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
-	42, // 46: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
-	44, // 47: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
-	46, // 48: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
-	48, // 49: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
-	50, // 50: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
-	52, // 51: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
-	2,  // 52: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
-	4,  // 53: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
-	6,  // 54: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
-	8,  // 55: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
-	10, // 56: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
-	13, // 57: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
-	15, // 58: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
-	17, // 59: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
-	19, // 60: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
-	28, // 61: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
-	30, // 62: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
-	32, // 63: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
-	39, // 64: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
-	41, // 65: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
-	43, // 66: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
-	45, // 67: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
-	47, // 68: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
-	49, // 69: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
-	51, // 70: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
-	53, // 71: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
-	52, // [52:72] is the sub-list for method output_type
-	32, // [32:52] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	54, // 10: homestead.v1.Node.last_heard:type_name -> google.protobuf.Timestamp
+	56, // 11: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
+	22, // 12: homestead.v1.NodeFacts.disks:type_name -> homestead.v1.NodeDisk
+	54, // 13: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
+	24, // 14: homestead.v1.NodeUsage.disks:type_name -> homestead.v1.NodeDiskUsage
+	25, // 15: homestead.v1.NodeUsage.gpu:type_name -> homestead.v1.GpuUsage
+	57, // 16: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
+	26, // 17: homestead.v1.GpuUsage.measured:type_name -> homestead.v1.GpuMeasurement
+	20, // 18: homestead.v1.NodesServiceListResponse.nodes:type_name -> homestead.v1.Node
+	20, // 19: homestead.v1.NodesServiceGetResponse.node:type_name -> homestead.v1.Node
+	33, // 20: homestead.v1.NodesServiceWatchResponse.snapshot:type_name -> homestead.v1.ClusterSnapshot
+	20, // 21: homestead.v1.NodesServiceWatchResponse.node:type_name -> homestead.v1.Node
+	35, // 22: homestead.v1.NodesServiceWatchResponse.skew:type_name -> homestead.v1.SkewChange
+	36, // 23: homestead.v1.NodesServiceWatchResponse.missing_data_key:type_name -> homestead.v1.MissingDataKeyChange
+	37, // 24: homestead.v1.NodesServiceWatchResponse.usage:type_name -> homestead.v1.UsageChange
+	20, // 25: homestead.v1.ClusterSnapshot.nodes:type_name -> homestead.v1.Node
+	34, // 26: homestead.v1.ClusterSnapshot.skewed_pairs:type_name -> homestead.v1.SkewedPair
+	34, // 27: homestead.v1.SkewChange.pairs:type_name -> homestead.v1.SkewedPair
+	23, // 28: homestead.v1.UsageChange.usage:type_name -> homestead.v1.NodeUsage
+	54, // 29: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
+	23, // 30: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
+	56, // 31: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
+	56, // 32: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
+	1,  // 33: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
+	3,  // 34: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
+	5,  // 35: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
+	7,  // 36: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
+	9,  // 37: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
+	12, // 38: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
+	14, // 39: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
+	16, // 40: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
+	18, // 41: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
+	27, // 42: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
+	29, // 43: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
+	31, // 44: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
+	38, // 45: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
+	40, // 46: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
+	42, // 47: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
+	44, // 48: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
+	46, // 49: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
+	48, // 50: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
+	50, // 51: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
+	52, // 52: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
+	2,  // 53: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
+	4,  // 54: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
+	6,  // 55: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
+	8,  // 56: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
+	10, // 57: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
+	13, // 58: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
+	15, // 59: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
+	17, // 60: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
+	19, // 61: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
+	28, // 62: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
+	30, // 63: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
+	32, // 64: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
+	39, // 65: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
+	41, // 66: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
+	43, // 67: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
+	45, // 68: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
+	47, // 69: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
+	49, // 70: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
+	51, // 71: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
+	53, // 72: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
+	53, // [53:73] is the sub-list for method output_type
+	33, // [33:53] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_public_proto_init() }

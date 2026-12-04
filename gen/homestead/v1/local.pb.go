@@ -128,9 +128,10 @@ func (NodeRole) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_local_proto_rawDescGZIP(), []int{1}
 }
 
+// LocalServiceInitRequest is empty: `homestead init` takes no arguments
+// (spec §5).
 type LocalServiceInitRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // the node's display name: at most 64 bytes of UTF-8, with no control characters
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -163,13 +164,6 @@ func (x *LocalServiceInitRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use LocalServiceInitRequest.ProtoReflect.Descriptor instead.
 func (*LocalServiceInitRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_local_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *LocalServiceInitRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
 }
 
 type LocalServiceInitResponse struct {
@@ -267,7 +261,7 @@ type LocalServiceJoinResponse struct {
 	//
 	//	*LocalServiceJoinResponse_ClustersFound
 	//	*LocalServiceJoinResponse_Code
-	//	*LocalServiceJoinResponse_State
+	//	*LocalServiceJoinResponse_Outcome
 	Event         isLocalServiceJoinResponse_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -328,13 +322,13 @@ func (x *LocalServiceJoinResponse) GetCode() string {
 	return ""
 }
 
-func (x *LocalServiceJoinResponse) GetState() JoinState {
+func (x *LocalServiceJoinResponse) GetOutcome() *JoinOutcome {
 	if x != nil {
-		if x, ok := x.Event.(*LocalServiceJoinResponse_State); ok {
-			return x.State
+		if x, ok := x.Event.(*LocalServiceJoinResponse_Outcome); ok {
+			return x.Outcome
 		}
 	}
-	return JoinState_JOIN_STATE_UNSPECIFIED
+	return nil
 }
 
 type isLocalServiceJoinResponse_Event interface {
@@ -352,19 +346,15 @@ type LocalServiceJoinResponse_Code struct {
 	Code string `protobuf:"bytes,2,opt,name=code,proto3,oneof"`
 }
 
-type LocalServiceJoinResponse_State struct {
-	// The join's outcome, the stream's last message: APPROVED, and the
-	// daemon is a MEMBER; or REJECTED, as the user rejected the node or its
-	// join expired, and the daemon is UNINITIALIZED again. Never PENDING,
-	// which code stands for, or UNSPECIFIED.
-	State JoinState `protobuf:"varint,3,opt,name=state,proto3,enum=homestead.v1.JoinState,oneof"`
+type LocalServiceJoinResponse_Outcome struct {
+	Outcome *JoinOutcome `protobuf:"bytes,3,opt,name=outcome,proto3,oneof"` // how the join ended: the stream's last message
 }
 
 func (*LocalServiceJoinResponse_ClustersFound) isLocalServiceJoinResponse_Event() {}
 
 func (*LocalServiceJoinResponse_Code) isLocalServiceJoinResponse_Event() {}
 
-func (*LocalServiceJoinResponse_State) isLocalServiceJoinResponse_Event() {}
+func (*LocalServiceJoinResponse_Outcome) isLocalServiceJoinResponse_Event() {}
 
 // ClustersFound is the clusters that discovery found, for the user to choose
 // one of.
@@ -465,14 +455,72 @@ func (x *FoundCluster) GetAddress() string {
 	return ""
 }
 
+// JoinOutcome is how a join ended.
+type JoinOutcome struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// APPROVED: the daemon is a MEMBER. REJECTED: the user rejected the node,
+	// or its join expired, and the daemon is UNINITIALIZED again. Never
+	// PENDING, which a code stands for, or UNSPECIFIED.
+	State JoinState `protobuf:"varint,1,opt,name=state,proto3,enum=homestead.v1.JoinState" json:"state,omitempty"`
+	// REJECTED only: why, as the leader said it, which tells a user's
+	// rejection from an expired join. Empty when APPROVED.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JoinOutcome) Reset() {
+	*x = JoinOutcome{}
+	mi := &file_homestead_v1_local_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JoinOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JoinOutcome) ProtoMessage() {}
+
+func (x *JoinOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_local_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JoinOutcome.ProtoReflect.Descriptor instead.
+func (*JoinOutcome) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *JoinOutcome) GetState() JoinState {
+	if x != nil {
+		return x.State
+	}
+	return JoinState_JOIN_STATE_UNSPECIFIED
+}
+
+func (x *JoinOutcome) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type LocalServiceLeaveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Delete this node's files even when the leader cannot be reached, or
-	// does not confirm the removal. The node then shows as offline until the
-	// user removes it on the web page.
+	// Leave even when the leader cannot be reached, or the hand-off does not
+	// complete, confirmation included: delete this node's files anyway. The
+	// node then shows as offline until the user removes it on the web page.
 	Force bool `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"`
 	// On the last leader-eligible node, which leave otherwise refuses: delete
-	// the cluster for good.
+	// the cluster for good. Refused on any other node.
 	DestroyCluster bool `protobuf:"varint,2,opt,name=destroy_cluster,json=destroyCluster,proto3" json:"destroy_cluster,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -480,7 +528,7 @@ type LocalServiceLeaveRequest struct {
 
 func (x *LocalServiceLeaveRequest) Reset() {
 	*x = LocalServiceLeaveRequest{}
-	mi := &file_homestead_v1_local_proto_msgTypes[6]
+	mi := &file_homestead_v1_local_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +540,7 @@ func (x *LocalServiceLeaveRequest) String() string {
 func (*LocalServiceLeaveRequest) ProtoMessage() {}
 
 func (x *LocalServiceLeaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[6]
+	mi := &file_homestead_v1_local_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +553,7 @@ func (x *LocalServiceLeaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalServiceLeaveRequest.ProtoReflect.Descriptor instead.
 func (*LocalServiceLeaveRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{6}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *LocalServiceLeaveRequest) GetForce() bool {
@@ -523,14 +571,25 @@ func (x *LocalServiceLeaveRequest) GetDestroyCluster() bool {
 }
 
 type LocalServiceLeaveResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The leave is complete: true, unless this node led and no
+	// leader-eligible node confirmed its removal within 30 seconds (spec §12,
+	// "Role changes"). False means the change is recorded and cannot be
+	// undone, this node keeps its files until a peer confirms it, and it
+	// finishes leaving on its own. Always false when forced is true.
+	Confirmed bool `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	// force was needed: the leader could not be reached, or the hand-off did
+	// not complete, and this node deleted its files anyway. The cluster may
+	// not have recorded the removal: the user removes the node on the web
+	// page, where it shows as offline. False whenever force was not set.
+	Forced        bool `protobuf:"varint,2,opt,name=forced,proto3" json:"forced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LocalServiceLeaveResponse) Reset() {
 	*x = LocalServiceLeaveResponse{}
-	mi := &file_homestead_v1_local_proto_msgTypes[7]
+	mi := &file_homestead_v1_local_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -542,7 +601,7 @@ func (x *LocalServiceLeaveResponse) String() string {
 func (*LocalServiceLeaveResponse) ProtoMessage() {}
 
 func (x *LocalServiceLeaveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[7]
+	mi := &file_homestead_v1_local_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -555,7 +614,21 @@ func (x *LocalServiceLeaveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalServiceLeaveResponse.ProtoReflect.Descriptor instead.
 func (*LocalServiceLeaveResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{7}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *LocalServiceLeaveResponse) GetConfirmed() bool {
+	if x != nil {
+		return x.Confirmed
+	}
+	return false
+}
+
+func (x *LocalServiceLeaveResponse) GetForced() bool {
+	if x != nil {
+		return x.Forced
+	}
+	return false
 }
 
 type LocalServiceStatusRequest struct {
@@ -566,7 +639,7 @@ type LocalServiceStatusRequest struct {
 
 func (x *LocalServiceStatusRequest) Reset() {
 	*x = LocalServiceStatusRequest{}
-	mi := &file_homestead_v1_local_proto_msgTypes[8]
+	mi := &file_homestead_v1_local_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -578,7 +651,7 @@ func (x *LocalServiceStatusRequest) String() string {
 func (*LocalServiceStatusRequest) ProtoMessage() {}
 
 func (x *LocalServiceStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[8]
+	mi := &file_homestead_v1_local_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -591,7 +664,7 @@ func (x *LocalServiceStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalServiceStatusRequest.ProtoReflect.Descriptor instead.
 func (*LocalServiceStatusRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{8}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{9}
 }
 
 type LocalServiceStatusResponse struct {
@@ -601,7 +674,7 @@ type LocalServiceStatusResponse struct {
 	Name       string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`                                  // this node's display name; empty when UNINITIALIZED
 	Role       NodeRole               `protobuf:"varint,4,opt,name=role,proto3,enum=homestead.v1.NodeRole" json:"role,omitempty"`      // set for a MEMBER; UNSPECIFIED otherwise
 	LeaderId   string                 `protobuf:"bytes,5,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`          // the leader's UUID, canonical text; empty when this node knows of no leader, or is not a MEMBER
-	LeaderName string                 `protobuf:"bytes,6,opt,name=leader_name,json=leaderName,proto3" json:"leader_name,omitempty"`    // the leader's display name; empty when leader_id is
+	LeaderName string                 `protobuf:"bytes,6,opt,name=leader_name,json=leaderName,proto3" json:"leader_name,omitempty"`    // the leader's display name; empty when leader_id is empty
 	// The cluster's identity, as ClusterServiceInfoResponse.ca_fingerprint, for
 	// the user to compare with the one `homestead login` shows. Empty unless a
 	// MEMBER.
@@ -620,13 +693,17 @@ type LocalServiceStatusResponse struct {
 	// This node's own record is missing from its member list (spec §11): it
 	// keeps running outside the cluster.
 	OwnRecordMissing bool `protobuf:"varint,11,opt,name=own_record_missing,json=ownRecordMissing,proto3" json:"own_record_missing,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Every skewed pair of members that this node knows of, this node's own
+	// pairs and others' (spec §12, "Clock skew"). Each id is this node's or a
+	// peer's. Empty when there are none, and unless a MEMBER.
+	SkewedPairs   []*SkewedPair `protobuf:"bytes,12,rep,name=skewed_pairs,json=skewedPairs,proto3" json:"skewed_pairs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LocalServiceStatusResponse) Reset() {
 	*x = LocalServiceStatusResponse{}
-	mi := &file_homestead_v1_local_proto_msgTypes[9]
+	mi := &file_homestead_v1_local_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +715,7 @@ func (x *LocalServiceStatusResponse) String() string {
 func (*LocalServiceStatusResponse) ProtoMessage() {}
 
 func (x *LocalServiceStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[9]
+	mi := &file_homestead_v1_local_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +728,7 @@ func (x *LocalServiceStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalServiceStatusResponse.ProtoReflect.Descriptor instead.
 func (*LocalServiceStatusResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{9}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LocalServiceStatusResponse) GetState() DaemonState {
@@ -731,6 +808,13 @@ func (x *LocalServiceStatusResponse) GetOwnRecordMissing() bool {
 	return false
 }
 
+func (x *LocalServiceStatusResponse) GetSkewedPairs() []*SkewedPair {
+	if x != nil {
+		return x.SkewedPairs
+	}
+	return nil
+}
+
 // StatusPeer is one of this node's peers, as this node sees it.
 type StatusPeer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -745,7 +829,7 @@ type StatusPeer struct {
 
 func (x *StatusPeer) Reset() {
 	*x = StatusPeer{}
-	mi := &file_homestead_v1_local_proto_msgTypes[10]
+	mi := &file_homestead_v1_local_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -757,7 +841,7 @@ func (x *StatusPeer) String() string {
 func (*StatusPeer) ProtoMessage() {}
 
 func (x *StatusPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[10]
+	mi := &file_homestead_v1_local_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -770,7 +854,7 @@ func (x *StatusPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusPeer.ProtoReflect.Descriptor instead.
 func (*StatusPeer) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StatusPeer) GetId() string {
@@ -816,7 +900,7 @@ type LocalServiceResetPasswordRequest struct {
 
 func (x *LocalServiceResetPasswordRequest) Reset() {
 	*x = LocalServiceResetPasswordRequest{}
-	mi := &file_homestead_v1_local_proto_msgTypes[11]
+	mi := &file_homestead_v1_local_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -828,7 +912,7 @@ func (x *LocalServiceResetPasswordRequest) String() string {
 func (*LocalServiceResetPasswordRequest) ProtoMessage() {}
 
 func (x *LocalServiceResetPasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[11]
+	mi := &file_homestead_v1_local_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -841,7 +925,7 @@ func (x *LocalServiceResetPasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalServiceResetPasswordRequest.ProtoReflect.Descriptor instead.
 func (*LocalServiceResetPasswordRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{11}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{12}
 }
 
 type LocalServiceResetPasswordResponse struct {
@@ -853,7 +937,7 @@ type LocalServiceResetPasswordResponse struct {
 
 func (x *LocalServiceResetPasswordResponse) Reset() {
 	*x = LocalServiceResetPasswordResponse{}
-	mi := &file_homestead_v1_local_proto_msgTypes[12]
+	mi := &file_homestead_v1_local_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -865,7 +949,7 @@ func (x *LocalServiceResetPasswordResponse) String() string {
 func (*LocalServiceResetPasswordResponse) ProtoMessage() {}
 
 func (x *LocalServiceResetPasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[12]
+	mi := &file_homestead_v1_local_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -878,7 +962,7 @@ func (x *LocalServiceResetPasswordResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use LocalServiceResetPasswordResponse.ProtoReflect.Descriptor instead.
 func (*LocalServiceResetPasswordResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{12}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *LocalServiceResetPasswordResponse) GetSetupCode() string {
@@ -892,29 +976,33 @@ var File_homestead_v1_local_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_local_proto_rawDesc = "" +
 	"\n" +
-	"\x18homestead/v1/local.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17homestead/v1/join.proto\"-\n" +
-	"\x17LocalServiceInitRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"9\n" +
+	"\x18homestead/v1/local.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17homestead/v1/join.proto\x1a\x19homestead/v1/public.proto\"\x19\n" +
+	"\x17LocalServiceInitRequest\"9\n" +
 	"\x18LocalServiceInitResponse\x12\x1d\n" +
 	"\n" +
 	"setup_code\x18\x01 \x01(\tR\tsetupCode\"3\n" +
 	"\x17LocalServiceJoinRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xb0\x01\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xb6\x01\n" +
 	"\x18LocalServiceJoinResponse\x12D\n" +
 	"\x0eclusters_found\x18\x01 \x01(\v2\x1b.homestead.v1.ClustersFoundH\x00R\rclustersFound\x12\x14\n" +
-	"\x04code\x18\x02 \x01(\tH\x00R\x04code\x12/\n" +
-	"\x05state\x18\x03 \x01(\x0e2\x17.homestead.v1.JoinStateH\x00R\x05stateB\a\n" +
+	"\x04code\x18\x02 \x01(\tH\x00R\x04code\x125\n" +
+	"\aoutcome\x18\x03 \x01(\v2\x19.homestead.v1.JoinOutcomeH\x00R\aoutcomeB\a\n" +
 	"\x05event\"G\n" +
 	"\rClustersFound\x126\n" +
 	"\bclusters\x18\x01 \x03(\v2\x1a.homestead.v1.FoundClusterR\bclusters\"O\n" +
 	"\fFoundCluster\x12%\n" +
 	"\x0eca_fingerprint\x18\x01 \x01(\tR\rcaFingerprint\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"Y\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"T\n" +
+	"\vJoinOutcome\x12-\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x17.homestead.v1.JoinStateR\x05state\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"Y\n" +
 	"\x18LocalServiceLeaveRequest\x12\x14\n" +
 	"\x05force\x18\x01 \x01(\bR\x05force\x12'\n" +
-	"\x0fdestroy_cluster\x18\x02 \x01(\bR\x0edestroyCluster\"\x1b\n" +
-	"\x19LocalServiceLeaveResponse\"\x1b\n" +
-	"\x19LocalServiceStatusRequest\"\xb2\x03\n" +
+	"\x0fdestroy_cluster\x18\x02 \x01(\bR\x0edestroyCluster\"Q\n" +
+	"\x19LocalServiceLeaveResponse\x12\x1c\n" +
+	"\tconfirmed\x18\x01 \x01(\bR\tconfirmed\x12\x16\n" +
+	"\x06forced\x18\x02 \x01(\bR\x06forced\"\x1b\n" +
+	"\x19LocalServiceStatusRequest\"\xef\x03\n" +
 	"\x1aLocalServiceStatusResponse\x12/\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x19.homestead.v1.DaemonStateR\x05state\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x12\n" +
@@ -929,7 +1017,8 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"cert_error\x18\t \x01(\tR\tcertError\x12(\n" +
 	"\x10missing_data_key\x18\n" +
 	" \x01(\bR\x0emissingDataKey\x12,\n" +
-	"\x12own_record_missing\x18\v \x01(\bR\x10ownRecordMissing\"\xa7\x01\n" +
+	"\x12own_record_missing\x18\v \x01(\bR\x10ownRecordMissing\x12;\n" +
+	"\fskewed_pairs\x18\f \x03(\v2\x18.homestead.v1.SkewedPairR\vskewedPairs\"\xa7\x01\n" +
 	"\n" +
 	"StatusPeer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -973,7 +1062,7 @@ func file_homestead_v1_local_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_local_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_homestead_v1_local_proto_goTypes = []any{
 	(DaemonState)(0),                          // 0: homestead.v1.DaemonState
 	(NodeRole)(0),                             // 1: homestead.v1.NodeRole
@@ -983,39 +1072,43 @@ var file_homestead_v1_local_proto_goTypes = []any{
 	(*LocalServiceJoinResponse)(nil),          // 5: homestead.v1.LocalServiceJoinResponse
 	(*ClustersFound)(nil),                     // 6: homestead.v1.ClustersFound
 	(*FoundCluster)(nil),                      // 7: homestead.v1.FoundCluster
-	(*LocalServiceLeaveRequest)(nil),          // 8: homestead.v1.LocalServiceLeaveRequest
-	(*LocalServiceLeaveResponse)(nil),         // 9: homestead.v1.LocalServiceLeaveResponse
-	(*LocalServiceStatusRequest)(nil),         // 10: homestead.v1.LocalServiceStatusRequest
-	(*LocalServiceStatusResponse)(nil),        // 11: homestead.v1.LocalServiceStatusResponse
-	(*StatusPeer)(nil),                        // 12: homestead.v1.StatusPeer
-	(*LocalServiceResetPasswordRequest)(nil),  // 13: homestead.v1.LocalServiceResetPasswordRequest
-	(*LocalServiceResetPasswordResponse)(nil), // 14: homestead.v1.LocalServiceResetPasswordResponse
-	(JoinState)(0),                            // 15: homestead.v1.JoinState
-	(*timestamppb.Timestamp)(nil),             // 16: google.protobuf.Timestamp
+	(*JoinOutcome)(nil),                       // 8: homestead.v1.JoinOutcome
+	(*LocalServiceLeaveRequest)(nil),          // 9: homestead.v1.LocalServiceLeaveRequest
+	(*LocalServiceLeaveResponse)(nil),         // 10: homestead.v1.LocalServiceLeaveResponse
+	(*LocalServiceStatusRequest)(nil),         // 11: homestead.v1.LocalServiceStatusRequest
+	(*LocalServiceStatusResponse)(nil),        // 12: homestead.v1.LocalServiceStatusResponse
+	(*StatusPeer)(nil),                        // 13: homestead.v1.StatusPeer
+	(*LocalServiceResetPasswordRequest)(nil),  // 14: homestead.v1.LocalServiceResetPasswordRequest
+	(*LocalServiceResetPasswordResponse)(nil), // 15: homestead.v1.LocalServiceResetPasswordResponse
+	(JoinState)(0),                            // 16: homestead.v1.JoinState
+	(*SkewedPair)(nil),                        // 17: homestead.v1.SkewedPair
+	(*timestamppb.Timestamp)(nil),             // 18: google.protobuf.Timestamp
 }
 var file_homestead_v1_local_proto_depIdxs = []int32{
 	6,  // 0: homestead.v1.LocalServiceJoinResponse.clusters_found:type_name -> homestead.v1.ClustersFound
-	15, // 1: homestead.v1.LocalServiceJoinResponse.state:type_name -> homestead.v1.JoinState
+	8,  // 1: homestead.v1.LocalServiceJoinResponse.outcome:type_name -> homestead.v1.JoinOutcome
 	7,  // 2: homestead.v1.ClustersFound.clusters:type_name -> homestead.v1.FoundCluster
-	0,  // 3: homestead.v1.LocalServiceStatusResponse.state:type_name -> homestead.v1.DaemonState
-	1,  // 4: homestead.v1.LocalServiceStatusResponse.role:type_name -> homestead.v1.NodeRole
-	12, // 5: homestead.v1.LocalServiceStatusResponse.peers:type_name -> homestead.v1.StatusPeer
-	16, // 6: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
-	2,  // 7: homestead.v1.LocalService.Init:input_type -> homestead.v1.LocalServiceInitRequest
-	4,  // 8: homestead.v1.LocalService.Join:input_type -> homestead.v1.LocalServiceJoinRequest
-	8,  // 9: homestead.v1.LocalService.Leave:input_type -> homestead.v1.LocalServiceLeaveRequest
-	10, // 10: homestead.v1.LocalService.Status:input_type -> homestead.v1.LocalServiceStatusRequest
-	13, // 11: homestead.v1.LocalService.ResetPassword:input_type -> homestead.v1.LocalServiceResetPasswordRequest
-	3,  // 12: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
-	5,  // 13: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
-	9,  // 14: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
-	11, // 15: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
-	14, // 16: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
-	12, // [12:17] is the sub-list for method output_type
-	7,  // [7:12] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	16, // 3: homestead.v1.JoinOutcome.state:type_name -> homestead.v1.JoinState
+	0,  // 4: homestead.v1.LocalServiceStatusResponse.state:type_name -> homestead.v1.DaemonState
+	1,  // 5: homestead.v1.LocalServiceStatusResponse.role:type_name -> homestead.v1.NodeRole
+	13, // 6: homestead.v1.LocalServiceStatusResponse.peers:type_name -> homestead.v1.StatusPeer
+	17, // 7: homestead.v1.LocalServiceStatusResponse.skewed_pairs:type_name -> homestead.v1.SkewedPair
+	18, // 8: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
+	2,  // 9: homestead.v1.LocalService.Init:input_type -> homestead.v1.LocalServiceInitRequest
+	4,  // 10: homestead.v1.LocalService.Join:input_type -> homestead.v1.LocalServiceJoinRequest
+	9,  // 11: homestead.v1.LocalService.Leave:input_type -> homestead.v1.LocalServiceLeaveRequest
+	11, // 12: homestead.v1.LocalService.Status:input_type -> homestead.v1.LocalServiceStatusRequest
+	14, // 13: homestead.v1.LocalService.ResetPassword:input_type -> homestead.v1.LocalServiceResetPasswordRequest
+	3,  // 14: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
+	5,  // 15: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
+	10, // 16: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
+	12, // 17: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
+	15, // 18: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
+	14, // [14:19] is the sub-list for method output_type
+	9,  // [9:14] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_local_proto_init() }
@@ -1024,10 +1117,11 @@ func file_homestead_v1_local_proto_init() {
 		return
 	}
 	file_homestead_v1_join_proto_init()
+	file_homestead_v1_public_proto_init()
 	file_homestead_v1_local_proto_msgTypes[3].OneofWrappers = []any{
 		(*LocalServiceJoinResponse_ClustersFound)(nil),
 		(*LocalServiceJoinResponse_Code)(nil),
-		(*LocalServiceJoinResponse_State)(nil),
+		(*LocalServiceJoinResponse_Outcome)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1035,7 +1129,7 @@ func file_homestead_v1_local_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_local_proto_rawDesc), len(file_homestead_v1_local_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
