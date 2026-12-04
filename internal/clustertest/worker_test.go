@@ -117,7 +117,7 @@ func TestWorkerReceivesMemberList(t *testing.T) {
 
 // A worker that the member list gives a ranked priority says, once, that
 // this is not yet supported, and runs on as a worker: with no store, and
-// never saying it is eligible.
+// never saying it is eligible. It keeps the new priority in node.json.
 func TestWorkerWhosePriorityChangesRunsOnAsAWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -129,6 +129,7 @@ func TestWorkerWhosePriorityChangesRunsOnAsAWorker(t *testing.T) {
 		updateNode(t, leader, worker, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
 		c.Eventually(func() bool { return len(worker.logged(slog.LevelWarn, "not yet supported")) > 0 },
 			"the worker does not say that a change of its priority is not yet supported")
+		savedPriority(t, worker, pb.Priority_PRIORITY_PREFER)
 		c.Advance(twoRounds)
 		if got := worker.logged(slog.LevelWarn, "not yet supported"); len(got) != 1 {
 			t.Errorf("the worker says %d times that the change is not yet supported, want once: %q", len(got), got)

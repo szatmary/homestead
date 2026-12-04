@@ -240,7 +240,8 @@ func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
 
 // reloadMembers reloads the member view from the store, makes the Table
 // forget every node that left the member list, reports this node's own
-// record missing or back (OwnRecordMissing), and wakes the replicator: the
+// record missing or back (OwnRecordMissing), saves its own priority to
+// node.json if it changed (keepOwnPriority), and wakes the replicator: the
 // Table does not announce a change of the view, so leader choice and the
 // store peers must be asked again (membership.Table.OnChange).
 //
@@ -262,6 +263,7 @@ func (c *Core) reloadMembers() error {
 			"this node's own node record is missing from its store: it runs outside the cluster, and neither replicates nor leads",
 			fmt.Errorf("the store holds no node record of node %s", c.id.ID))
 	}
+	c.keepOwnPriority()
 	c.announceViewChange()
 	return nil
 }

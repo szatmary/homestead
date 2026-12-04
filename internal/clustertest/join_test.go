@@ -200,6 +200,7 @@ func TestJoinApproveProducesMember(t *testing.T) {
 		if err := web.CheckSignatureFrom(webCA); err != nil {
 			t.Errorf("the new node's web certificate is not from the web CA: %v", err)
 		}
+		savedPriority(t, n, pb.Priority_PRIORITY_NORMAL)
 
 		c.Start(n)
 		c.Advance(oneRound)
@@ -1009,6 +1010,7 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 			t.Fatalf("the approved worker saved no certificates: %v", err)
 		}
 		holdsNoStore(t, n)
+		savedPriority(t, n, pb.Priority_PRIORITY_NEVER)
 		members, err := nodefiles.LoadMembers(n.dir)
 		if err != nil {
 			t.Fatalf("the approved worker saved no member list: %v", err)
@@ -1023,6 +1025,14 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 			}
 		}
 	})
+}
+
+// savedPriority fails the test unless n's node.json holds the priority want.
+func savedPriority(t *testing.T, n *Node, want pb.Priority) {
+	t.Helper()
+	if l, err := nodefiles.LoadLocal(n.dir); err != nil || l.Priority != want {
+		t.Errorf("%s's node.json holds the priority %v (%v), want %v", n.Name, l.Priority, err, want)
+	}
 }
 
 // A removed node is refused both ways (spec §17 [6]): a member that calls it

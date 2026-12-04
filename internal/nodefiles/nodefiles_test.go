@@ -668,6 +668,31 @@ func TestLocalRoundTrip(t *testing.T) {
 	}
 }
 
+// SavePriority records the node's priority in node.json beside its identity,
+// which it keeps; a directory with no identity is an error naming node.json.
+func TestSavePriorityKeepsTheIdentity(t *testing.T) {
+	dir, id := savedIdentity(t)
+	if l, err := LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_UNSPECIFIED {
+		t.Fatalf("a saved identity's node.json holds the priority %v (%v), want none", l.Priority, err)
+	}
+	for _, p := range []pb.Priority{pb.Priority_PRIORITY_NEVER, pb.Priority_PRIORITY_PREFER} {
+		if err := SavePriority(dir, p); err != nil {
+			t.Fatal(err)
+		}
+		if l, err := LoadLocal(dir); err != nil || l != (Local{ID: id.ID, Name: id.Name, Priority: p}) {
+			t.Fatalf("after SavePriority(%v), node.json holds %+v (%v)", p, l, err)
+		}
+	}
+	if _, err := LoadIdentity(dir); err != nil {
+		t.Fatalf("after SavePriority, LoadIdentity = %v", err)
+	}
+
+	empty := t.TempDir()
+	if err := SavePriority(empty, pb.Priority_PRIORITY_NORMAL); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), LocalPath(empty)) {
+		t.Fatalf("SavePriority with no identity = %v, want an error naming %s", err, LocalPath(empty))
+	}
+}
+
 // someCerts are four distinct contents for the certificate files.
 var someCerts = Certs{Node: []byte("node-pem"), Web: []byte("web-pem"), CA: []byte("ca-pem"), WebCA: []byte("web-ca-pem")}
 
@@ -752,6 +777,9 @@ func TestPaths(t *testing.T) {
 	}
 	if got := MembersPath("/d"); got != "/d/members.json" {
 		t.Fatalf("MembersPath = %q", got)
+	}
+	if got := LocalPath("/d"); got != "/d/node.json" {
+		t.Fatalf("LocalPath = %q", got)
 	}
 	if got := SocketPath("/d"); got != "/d/homestead.sock" {
 		t.Fatalf("SocketPath = %q", got)

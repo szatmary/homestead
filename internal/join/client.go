@@ -114,8 +114,9 @@ type Progress struct {
 //     answer is lost; or a leader that holds no record of the join, in which
 //     case Join begins the exchange again, with a new code;
 //   - last, the outcome. APPROVED: Join has saved the node's certificates,
-//     and the cluster's node records: for a leader-eligible node as its
-//     store, and for a worker as its member list (members.json). REJECTED,
+//     the cluster's node records: for a leader-eligible node as its store,
+//     and for a worker as its member list (members.json), and the node's
+//     priority, in node.json. REJECTED,
 //     with an error that satisfies errors.Is(err, ErrRejected). Or the error
 //     that ended the join.
 //
@@ -520,11 +521,12 @@ func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinSer
 }
 
 // approved checks APPROVED, and saves what it delivers: the node's
-// certificates, and the cluster's node records: for a leader-eligible node
-// as its store, and for a worker, which holds no store, as its member list,
-// members.json. The node's own record must be APPROVED with its keys; its
-// certificates must pass issuedTo's checks against the cluster's CAs and
-// those records.
+// certificates; the cluster's node records: for a leader-eligible node as
+// its store, and for a worker, which holds no store, as its member list,
+// members.json; and last, the node's priority, in node.json, which tells the
+// node as it starts which of the two it holds (spec §6). The node's own
+// record must be APPROVED with its keys; its certificates must pass
+// issuedTo's checks against the cluster's CAs and those records.
 func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
 	members, nodes, err := checkMembers("APPROVED carries", msg.GetMembers())
 	if err != nil {
@@ -547,9 +549,14 @@ func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
 		return err
 	}
 	if own.GetPriority() == pb.Priority_PRIORITY_NEVER {
-		return nodefiles.SaveMembers(j.cfg.Dir, memberEntries(nodes))
+		err = nodefiles.SaveMembers(j.cfg.Dir, memberEntries(nodes))
+	} else {
+		err = j.seed(members)
 	}
-	return j.seed(members)
+	if err != nil {
+		return err
+	}
+	return nodefiles.SavePriority(j.cfg.Dir, own.GetPriority())
 }
 
 // checkMembers checks node records that where says came, as in "APPROVED

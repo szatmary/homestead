@@ -14,6 +14,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // firstAddr is the first node's last known address, as a worker's
@@ -39,9 +40,9 @@ func joinedList(t *testing.T, first *Core, worker *nodefiles.Identity) []nodefil
 }
 
 // workerFiles writes, in a directory of its own, the files of a worker that
-// first, a cluster's first node, approves with priority NEVER: its identity,
-// the certificates first issues it, and as its member list what list
-// returns. It returns the directory.
+// first, a cluster's first node, approves with priority NEVER: its identity
+// and priority, the certificates first issues it, and as its member list
+// what list returns. It returns the directory.
 func workerFiles(t *testing.T, first *Core, list func(worker *nodefiles.Identity) []nodefiles.Member) string {
 	t.Helper()
 	id, err := nodefiles.NewIdentity("worker")
@@ -55,6 +56,9 @@ func workerFiles(t *testing.T, first *Core, list func(worker *nodefiles.Identity
 	}
 	dir := t.TempDir()
 	if err := nodefiles.SaveIdentity(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodefiles.SavePriority(dir, pb.Priority_PRIORITY_NEVER); err != nil {
 		t.Fatal(err)
 	}
 	if err := nodefiles.SaveCerts(dir, certs); err != nil {
@@ -126,6 +130,45 @@ func TestNewCoreRefusesAWorkerWithoutItsMemberList(t *testing.T) {
 	}
 	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), "members.json") || !strings.Contains(err.Error(), "worker") {
 		t.Fatalf("NewCore = %v, want an error naming members.json", err)
+	}
+}
+
+// A worker, whose priority in node.json is NEVER, holds no store: a store in
+// its directory is refused, naming it.
+func TestNewCoreRefusesAWorkerWithAStore(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	_, dir := newWorker(t, first, fake)
+	s, err := store.Open(nodefiles.StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.StorePath(dir)) || !strings.Contains(err.Error(), "NEVER") {
+		t.Fatalf("NewCore = %v, want an error naming %s and the priority NEVER", err, nodefiles.StorePath(dir))
+	}
+}
+
+// A worker keeps its own priority in node.json: a list that gives it another
+// saves that one, which the worker starts with next.
+func TestWorkerSavesItsOwnPriority(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, dir := newWorker(t, first, fake)
+	list, err := nodefiles.LoadMembers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range list {
+		if list[i].ID == worker.ID() {
+			list[i].Priority = pb.Priority_PRIORITY_PREFER
+		}
+	}
+	worker.takeMembers(list)
+	if l, err := nodefiles.LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_PREFER {
+		t.Fatalf("node.json holds the priority %v (%v), want the one the list gives, %v", l.Priority, err, pb.Priority_PRIORITY_PREFER)
 	}
 }
 

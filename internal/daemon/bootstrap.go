@@ -37,7 +37,8 @@ const bootstrapPriority = pb.Priority_PRIORITY_NORMAL
 //  5. stores both CA keys as secrets;
 //  6. signs this node's node and web certificates, and saves them with both
 //     CA certificates;
-//  7. exempts this node from probation, for this process only.
+//  7. saves this node's priority in node.json;
+//  8. exempts this node from probation, for this process only.
 //
 // A node that has an identity, or a store, is refused: it belongs to a
 // cluster already, or holds what is left of one.
@@ -99,7 +100,10 @@ func (c *Core) bootstrap(id *nodefiles.Identity, auth authorities, fingerprint s
 	if err := nodefiles.SaveCerts(c.cfg.DataDir, certs); err != nil {
 		return err
 	}
-	return c.load(id, certs, s, stamps)
+	if err := nodefiles.SavePriority(c.cfg.DataDir, bootstrapPriority); err != nil {
+		return err
+	}
+	return c.load(id, bootstrapPriority, certs, s, stamps)
 }
 
 // foundingRecords returns the records of Bootstrap's steps 3 to 5, in that

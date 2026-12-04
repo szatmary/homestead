@@ -7,6 +7,8 @@
 //   - core.go: Config, loading a member's state, and its accessors;
 //   - bootstrap.go: creating a cluster, and issuing a member's certificates;
 //   - members.go: the member view that answers who is a member;
+//   - priority.go: this node's own priority, which node.json keeps, and which
+//     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
 //   - renew.go: renewing this node's certificates;
@@ -28,7 +30,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -133,6 +134,8 @@ type Core struct {
 	// cached is a worker's member list, as members.json holds it; nil on a
 	// node that holds a store.
 	cached *memberCache
+	// priority is this node's own priority, as node.json holds it.
+	priority *ownPriority
 
 	// certs is this node's certificates, which renewal replaces (tls.go).
 	certs    atomic.Pointer[heldCerts]
@@ -167,11 +170,12 @@ type Core struct {
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
-// uninitialized. With one it loads the node's certificates, and its store, or
-// for a worker, which holds none, its member list (members.json); a missing
-// file, or a certificate that does not match its key, is an error naming it.
-// A store that holds no node record of this node is not: the node runs
-// outside the cluster (OwnRecordMissing).
+// uninitialized. With one it loads the node's certificates, and, as the
+// priority in node.json says (isWorker), its store, or for a worker, which
+// holds none, its member list (members.json); a missing file, or a
+// certificate that does not match its key, is an error naming it. A store
+// that holds no node record of this node is not: the node runs outside the
+// cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -198,18 +202,22 @@ func NewCore(cfg Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
+	local, err := nodefiles.LoadLocal(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
 	certs, err := nodefiles.LoadCerts(cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	held, err := storeIn(cfg.DataDir)
+	worker, err := isWorker(cfg.DataDir, local.Priority)
 	if err != nil {
 		return nil, err
 	}
-	if !held {
+	if worker {
 		members, err := nodefiles.LoadMembers(cfg.DataDir)
 		if err != nil {
-			return nil, fmt.Errorf("daemon: this node holds no store, so it is a worker, whose member list is members.json: %w", err)
+			return nil, fmt.Errorf("daemon: this node's priority is NEVER, so it is a worker, whose member list is members.json: %w", err)
 		}
 		if err := c.loadWorker(id, certs, members); err != nil {
 			return nil, err
@@ -224,29 +232,16 @@ func NewCore(cfg Config) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("daemon: read the latest stamp in the store: %w", err), s.Close())
 	}
-	if err := c.load(id, certs, s, hlc.New(id.ID, cfg.Clock, latest)); err != nil {
+	if err := c.load(id, local.Priority, certs, s, hlc.New(id.ID, cfg.Clock, latest)); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return c, nil
 }
 
-// storeIn reports whether dir, a member's directory, holds a store: a
-// leader-eligible member's does, and a worker's does not (spec §6).
-func storeIn(dir string) (bool, error) {
-	switch _, err := os.Stat(nodefiles.StorePath(dir)); {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, os.ErrNotExist):
-		return false, nil
-	default:
-		return false, fmt.Errorf("daemon: check for this node's store: %w", err)
-	}
-}
-
 // load sets up the state of a member that holds a store from its identity,
-// certificates, store, and the clock that stamps its writes. Probation
-// starts now.
-func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Store, stamps *hlc.Clock) error {
+// its priority as node.json holds it, its certificates, its store, and the
+// clock that stamps its writes. Probation starts now.
+func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefiles.Certs, s *store.Store, stamps *hlc.Clock) error {
 	// The view starts empty, so no node has left it, and the new Table holds
 	// no node to forget; a node already removed is never let in (Hint,
 	// transport.RequireNode).
@@ -271,7 +266,7 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	c.store, c.hlc, c.keyring = s, stamps, keyring
 	c.probation.Store(int64(probation))
 	c.reportUnusable(unusable)
-	c.become(id, m, view)
+	c.become(id, priority, m, view)
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }
@@ -291,7 +286,7 @@ func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members
 		return err
 	}
 	c.cached = newMemberCache(c.cfg.DataDir, members, c.cfg.Log)
-	c.become(id, m, view)
+	c.become(id, pb.Priority_PRIORITY_NEVER, m, view)
 	for _, p := range lastKnownAddrs(id.ID, members) {
 		if err := c.table.Hint(p); err != nil {
 			return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
@@ -329,9 +324,11 @@ func (c *Core) memberOf(id *nodefiles.Identity, certs nodefiles.Certs, view *mem
 }
 
 // become keeps m, and makes the rest of a member's state, none of which can
-// fail. It leaves c.id to its caller, to set last.
-func (c *Core) become(id *nodefiles.Identity, m member, view *memberView) {
+// fail, with priority as node.json holds it. It leaves c.id to its caller, to
+// set last.
+func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, view *memberView) {
 	c.fingerprint, c.view = m.fingerprint, view
+	c.priority = newOwnPriority(c.cfg.DataDir, priority, c.cfg.Log)
 	c.certs.Store(m.certs)
 	c.chain, c.verify = m.chain, m.verify
 	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member)

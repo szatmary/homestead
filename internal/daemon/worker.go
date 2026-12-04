@@ -39,16 +39,10 @@ type memberCache struct {
 
 	mu      sync.Mutex
 	members []nodefiles.Member // as last saved, in order of UUID
-	ownSeen pb.Priority        // this node's priority in the last list taken
 }
 
 func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *memberCache {
-	return &memberCache{
-		dir:      dir,
-		failures: newFailureLog[struct{}](log, slog.LevelError, ""),
-		members:  members,
-		ownSeen:  pb.Priority_PRIORITY_NEVER,
-	}
+	return &memberCache{dir: dir, failures: newFailureLog[struct{}](log, slog.LevelError, ""), members: members}
 }
 
 // checkCached returns an error unless members, a worker's member list as
@@ -198,29 +192,20 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 }
 
 // takeMembers makes members, a member list just received, this worker's
-// member view: the Table forgets every node that left the list, and
+// member view: the Table forgets every node that left the list, node.json is
+// saved if this node's own priority changed (keepOwnPriority), and
 // members.json is saved, with the last known address of each member. A
-// change of this node's own priority is logged at Warn: a worker cannot yet
-// become leader-eligible, and runs on as a worker.
+// change of this node's own priority to one other than NEVER is logged at
+// Warn: a worker cannot yet become leader-eligible, and runs on as a worker.
 func (c *Core) takeMembers(members []nodefiles.Member) {
 	for _, id := range c.view.set(members) {
 		c.table.Forget(id)
 	}
 	c.announceViewChange()
-	if priority, _ := c.view.own(); c.cached.ownPriorityChanged(priority) && priority != pb.Priority_PRIORITY_NEVER {
+	if priority, changed := c.keepOwnPriority(); changed && priority != pb.Priority_PRIORITY_NEVER {
 		c.cfg.Log.Warn("the member list gives this node a priority other than NEVER, which is not yet supported: a worker cannot become leader-eligible, and this node runs on as a worker", "priority", priority)
 	}
 	c.cached.take(members, c.table.KnownAddrs())
-}
-
-// ownPriorityChanged records p as this node's priority in the last list
-// taken, and reports whether it differs from the one before.
-func (m *memberCache) ownPriorityChanged(p pb.Priority) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	changed := m.ownSeen != p
-	m.ownSeen = p
-	return changed
 }
 
 // take saves members, a new member list, as members.json, with each member

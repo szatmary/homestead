@@ -108,6 +108,9 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 	if fp, err := ca.Fingerprint(certs.CA); err != nil || fp != core.ClusterFingerprint() {
 		t.Fatalf("the saved CA's fingerprint is %s (%v), the core's %s", fp, err, core.ClusterFingerprint())
 	}
+	if l, err := nodefiles.LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_NORMAL {
+		t.Fatalf("node.json holds the priority %v (%v), want the first node's, %v", l.Priority, err, pb.Priority_PRIORITY_NORMAL)
+	}
 
 	own, ok, err := records.Node(core.Store(), id.ID)
 	if err != nil || !ok {
@@ -354,6 +357,59 @@ func TestNewCoreRefusesACertificateForAnotherKey(t *testing.T) {
 				t.Fatalf("NewCore = %v, want an error naming %s", err, file)
 			}
 		})
+	}
+}
+
+// A member whose priority in node.json is ranked holds a store: one missing
+// is refused, naming it, and never taken to mean a worker.
+func TestNewCoreRefusesAMemberWithoutAStore(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nodefiles.StorePath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.StorePath(dir)) || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("NewCore = %v, want an error naming %s as missing", err, nodefiles.StorePath(dir))
+	}
+}
+
+// node.json tells a member whether it holds a store: one that records no
+// valid priority, as when a bootstrap or join did not finish, is refused,
+// naming it.
+func TestNewCoreRefusesAMemberWithNoPriority(t *testing.T) {
+	fake := clock.NewFake(start)
+	for _, p := range []pb.Priority{pb.Priority_PRIORITY_UNSPECIFIED, pb.Priority(99)} {
+		t.Run(p.String(), func(t *testing.T) {
+			first, dir := bootstrapped(t, fake)
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := nodefiles.SavePriority(dir, p); err != nil {
+				t.Fatal(err)
+			}
+			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.LocalPath(dir)) {
+				t.Fatalf("NewCore = %v, want an error naming %s", err, nodefiles.LocalPath(dir))
+			}
+		})
+	}
+}
+
+// A member keeps its own priority in node.json: a change of its own record
+// saves the new priority, which the member starts with next.
+func TestOwnPriorityChangeIsSaved(t *testing.T) {
+	core, dir := bootstrapped(t, clock.NewFake(start))
+	err := core.UpdateNode(core.ID(), func(own *pb.NodeRecord) (*pb.NodeRecord, error) {
+		own.Priority = pb.Priority_PRIORITY_PREFER
+		return own, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err := nodefiles.LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_PREFER {
+		t.Fatalf("node.json holds the priority %v (%v), want the own record's, %v", l.Priority, err, pb.Priority_PRIORITY_PREFER)
 	}
 }
 

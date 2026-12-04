@@ -84,7 +84,11 @@ type Identity struct {
 	WrapKey hpke.PrivateKey
 }
 
-// Local is the per-node configuration stored in node.json. It holds no secrets.
+// Local is the per-node configuration stored in node.json. It holds no
+// secrets. Priority is a cached copy of this node's own priority, as its
+// approved node record holds it, so that the node knows its rank, and so
+// whether it holds a store, before it reaches anyone (spec §6); it is
+// unspecified until the node is a member (SavePriority).
 type Local struct {
 	ID       uuid.UUID   `json:"id"`
 	Name     string      `json:"name"`
@@ -124,6 +128,9 @@ func StorePath(dir string) string { return storeFile.in(dir) }
 
 // MembersPath is the path of the cached member list, members.json, in dir.
 func MembersPath(dir string) string { return membersFile.in(dir) }
+
+// LocalPath is the path of node.json, which holds Local, in dir.
+func LocalPath(dir string) string { return nodeJSONFile.in(dir) }
 
 // SocketPath is the location of the control socket inside dir.
 func SocketPath(dir string) string { return socketFile.in(dir) }
@@ -298,6 +305,18 @@ func LoadLocal(dir string) (Local, error) {
 	var l Local
 	err := loadJSON(dir, nodeJSONFile, &l)
 	return l, err
+}
+
+// SavePriority saves p, this node's own priority as its approved node record
+// holds it, in node.json (Local.Priority), atomically, keeping the identity
+// saved there, which must exist.
+func SavePriority(dir string, p pb.Priority) error {
+	l, err := LoadLocal(dir)
+	if err != nil {
+		return err
+	}
+	l.Priority = p
+	return SaveLocal(dir, l)
 }
 
 // Certs are a node's two certificates and the two CA certificates that issued

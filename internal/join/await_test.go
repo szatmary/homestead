@@ -112,10 +112,15 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
+			// Join saves the identity before the exchange begins.
+			dir := t.TempDir()
+			if err := nodefiles.SaveIdentity(dir, identity); err != nil {
+				t.Fatal(err)
+			}
 			var logged bytes.Buffer
 			j := &joiner{
 				cfg: Config{
-					Dir:   t.TempDir(),
+					Dir:   dir,
 					Clock: clock.NewFake(now),
 					Log:   slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				},
