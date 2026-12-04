@@ -21,9 +21,6 @@ type tokenService struct {
 }
 
 func (s tokenService) Create(_ context.Context, req *pb.TokenServiceCreateRequest) (*pb.TokenServiceCreateResponse, error) {
-	if err := records.CheckName(req.GetName()); err != nil {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the token's name: %v", err)
-	}
 	scope, ok := auth.ScopeOf(req.GetScope())
 	if !ok {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the token's scope %v is not one a token may have", req.GetScope())

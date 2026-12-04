@@ -11,6 +11,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/records"
 )
 
 // NewInterceptor lets a call through only if its caller has the access the
@@ -83,9 +84,13 @@ func codes(errs Errors) []struct {
 		{auth.ErrSetupDone, connect.CodeFailedPrecondition},
 		{auth.ErrPasswordLength, connect.CodeInvalidArgument},
 		{auth.ErrUnknownToken, connect.CodeNotFound},
+		{records.ErrInvalidName, connect.CodeInvalidArgument},
+		{records.ErrSecretSize, connect.CodeInvalidArgument},
 		{join.ErrNotPending, connect.CodeNotFound},
+		{join.ErrInvalidPriority, connect.CodeInvalidArgument},
 		{errs.NoLeader, connect.CodeUnavailable},
 		{errs.NotLeader, connect.CodeUnavailable},
+		{errs.InvalidChange, connect.CodeInvalidArgument},
 		{errs.NotApproved, connect.CodeNotFound},
 		{errs.LastEligible, connect.CodeFailedPrecondition},
 		{errs.HandoffTimeout, connect.CodeAborted},

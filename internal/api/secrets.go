@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -33,11 +32,7 @@ func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest)
 	if err != nil {
 		return nil, err
 	}
-	err = s.node.Write(k, rec, false)
-	if errors.Is(err, records.ErrSecretSize) {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the secret's value is %d bytes, more than the %d a secret may hold", len(req.GetValue()), records.MaxSecretBytes)
-	}
-	if err != nil {
+	if err := s.node.Write(k, rec, false); err != nil {
 		return nil, err
 	}
 	return &pb.SecretsServiceSetResponse{}, nil

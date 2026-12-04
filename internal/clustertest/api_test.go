@@ -211,6 +211,41 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	})
 }
 
+// TokenService answers a token it may not create, and one it cannot revoke,
+// with the code public.proto gives it, and writes nothing.
+func TestTokenCallsAnswerTheirCodes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		public := c.publicAPI(t, browserAddr, leader)
+		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
+		create := func(name string, scope pb.TokenScope) error {
+			_, err := public.tokens.Create(write, &pb.TokenServiceCreateRequest{Name: name, Scope: scope})
+			return err
+		}
+		read := pb.TokenScope_TOKEN_SCOPE_READ
+		for _, tc := range []struct {
+			name string
+			err  error
+			want connect.Code
+		}{
+			{"Create with no name", create("", read), connect.CodeInvalidArgument},
+			{"Create with a name over 64 bytes", create(strings.Repeat("n", 65), read), connect.CodeInvalidArgument},
+			{"Create with a control character in the name", create("deploy\n", read), connect.CodeInvalidArgument},
+			{"Create with an UNSPECIFIED scope", create("deploy", pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED), connect.CodeInvalidArgument},
+		} {
+			wantCode(t, "TokenService."+tc.name, tc.err, tc.want)
+		}
+		_, err := public.tokens.Revoke(write, &pb.TokenServiceRevokeRequest{Id: "00112233445566778899aabbccddeeff"})
+		wantCode(t, "TokenService.Revoke of a token that does not exist", err, connect.CodeNotFound)
+
+		list, err := public.tokens.List(write, &pb.TokenServiceListRequest{})
+		if err != nil || len(list.GetTokens()) != 1 {
+			t.Fatalf("TokenService.List after the refused calls = %v, %v; want only the caller's token", list.GetTokens(), err)
+		}
+	})
+}
+
 // The cluster's own secrets, under system/, can be neither set nor deleted
 // through the API, and ListNames leaves them out.
 func TestSystemSecretNamesRefused(t *testing.T) {
@@ -562,8 +597,16 @@ func TestNodeCallsAnswerTheirCodes(t *testing.T) {
 		leader := c.Init()
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
+		gone := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		if err := leader.Core.RemoveNode(gone.Core.ID()); err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(oneRound)
+		if err := c.stoppedOnItsOwn(gone); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the removed node stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
 		pendingID, _ := c.pendingJoin(t, leader)
-		self, pending, unknown := leader.Core.ID().String(), pendingID.String(), uuid.NewString()
+		self, pending, removed, unknown := leader.Core.ID().String(), pendingID.String(), gone.Core.ID().String(), uuid.NewString()
 		never, unspecified := pb.Priority_PRIORITY_NEVER, pb.Priority_PRIORITY_UNSPECIFIED
 		get := func(id string) error {
 			_, err := public.nodes.Get(write, &pb.NodesServiceGetRequest{Id: id})
@@ -601,6 +644,7 @@ func TestNodeCallsAnswerTheirCodes(t *testing.T) {
 			{"Approve of an APPROVED node", approve(self, never), connect.CodeNotFound},
 			{"Reject of an APPROVED node", reject(self), connect.CodeNotFound},
 			{"Remove of a PENDING node", remove(pending), connect.CodeNotFound},
+			{"Remove of a REMOVED node", remove(removed), connect.CodeNotFound},
 			{"Remove of a node the cluster holds no record of", remove(unknown), connect.CodeNotFound},
 			{"Remove of an id that is not a UUID", remove("node1"), connect.CodeInvalidArgument},
 			{"Remove of the last leader-eligible node", remove(self), connect.CodeFailedPrecondition},
@@ -608,6 +652,7 @@ func TestNodeCallsAnswerTheirCodes(t *testing.T) {
 			{"Update to a malformed name", update(&pb.NodesServiceUpdateRequest{Id: self, Name: new("")}), connect.CodeInvalidArgument},
 			{"Update to an UNSPECIFIED priority", update(&pb.NodesServiceUpdateRequest{Id: self, Priority: &unspecified}), connect.CodeInvalidArgument},
 			{"Update of a PENDING node", update(&pb.NodesServiceUpdateRequest{Id: pending, Name: new("renamed")}), connect.CodeNotFound},
+			{"Update of a REMOVED node", update(&pb.NodesServiceUpdateRequest{Id: removed, Name: new("renamed")}), connect.CodeNotFound},
 			{"Update of the last leader-eligible node to NEVER", update(&pb.NodesServiceUpdateRequest{Id: self, Priority: &never}), connect.CodeFailedPrecondition},
 		} {
 			wantCode(t, tc.name, tc.err, tc.want)

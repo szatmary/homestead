@@ -22,6 +22,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"reflect"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -66,19 +67,25 @@ type Node interface {
 	Write(k store.Key, value []byte, sticky bool) error
 	Delete(k store.Key) error
 	// UpdateMember sets the name, the priority, or both, of an APPROVED
-	// member, whichever is not nil, in one write.
+	// member, whichever is not nil, in one write. A change that breaks a
+	// rule is Errors.InvalidChange, and a node that is not an APPROVED
+	// member, Errors.NotApproved.
 	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error
-	// RemoveNode records an APPROVED member as REMOVED.
+	// RemoveNode records an APPROVED member as REMOVED. Any other node is
+	// Errors.NotApproved.
 	RemoveNode(id uuid.UUID) error
 }
 
 // Errors are the errors of the node, the daemon's, that the API answers with
 // a code of their own; given here because the API cannot import the daemon.
-// Each is matched with errors.Is.
+// Each is matched with errors.Is, and none may be nil (Mount).
 type Errors struct {
 	// NoLeader means no node leads, and NotLeader that this node does not,
 	// as a write finds: Unavailable, for the caller to call again.
 	NoLeader, NotLeader error
+	// InvalidChange means a change of a member breaks a rule: it changes
+	// nothing, or a name or priority it sets is invalid: InvalidArgument.
+	InvalidChange error
 	// NotApproved means a call that changes a member named a node that is
 	// not an APPROVED member: NotFound.
 	NotApproved error
@@ -112,8 +119,11 @@ type Config struct {
 }
 
 // Mount serves the public API on mux, each of its services under its path,
-// behind Forwarder.
+// behind Forwarder. It panics, naming the field, if a field of cfg.Errors is
+// nil: errors.Is matches a nil target only to a nil error, so the error the
+// field stands for would be answered as Internal.
 func Mount(mux *http.ServeMux, cfg Config) {
+	cfg.Errors.mustBeSet()
 	rpc := connect.NewServer(errorCodes(cfg.Errors, cfg.Log), NewInterceptor(cfg.Auth))
 	pbconnect.RegisterSetupServiceHandler(rpc, setupService{auth: cfg.Auth})
 	pbconnect.RegisterAuthServiceHandler(rpc, authService{auth: cfg.Auth})
@@ -127,5 +137,15 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	all := pb.File_homestead_v1_public_proto.Services()
 	for i := range all.Len() {
 		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)
+	}
+}
+
+// mustBeSet panics, naming the field, if a field of errs is nil.
+func (errs Errors) mustBeSet() {
+	v := reflect.ValueOf(errs)
+	for i := range v.NumField() {
+		if v.Field(i).IsNil() {
+			panic("api: Errors." + v.Type().Field(i).Name + " is nil")
+		}
 	}
 }

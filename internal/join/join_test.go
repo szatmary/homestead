@@ -416,8 +416,10 @@ func TestApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Joins().Approve(j.id.ID, pb.Priority_PRIORITY_UNSPECIFIED); err == nil {
-		t.Fatal("Approve with no priority = nil, want an error")
+	for _, p := range []pb.Priority{pb.Priority_PRIORITY_UNSPECIFIED, pb.Priority(99)} {
+		if err := core.Joins().Approve(j.id.ID, p); !errors.Is(err, join.ErrInvalidPriority) {
+			t.Fatalf("Approve with priority %v = %v, want join.ErrInvalidPriority", p, err)
+		}
 	}
 	if err := core.Joins().Approve(j.id.ID, pb.Priority_PRIORITY_AVOID); err != nil {
 		t.Fatal(err)

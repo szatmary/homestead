@@ -425,19 +425,24 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
+// ErrInvalidName means a display name, of a node or of a token, breaks the
+// rule CheckName applies.
+var ErrInvalidName = errors.New("records: invalid name")
+
 // CheckName applies Check's rule of display names to name, the name of a
 // node record or of a token record, which decoding has found to be UTF-8: not
-// empty, at most maxNameBytes bytes, and no control character.
+// empty, at most maxNameBytes bytes, and no control character. An error
+// wraps ErrInvalidName, and says what is wrong.
 func CheckName(name string) error {
 	if name == "" {
-		return errors.New("it has no name: a name may not be empty")
+		return fmt.Errorf("%w: it has no name: a name may not be empty", ErrInvalidName)
 	}
 	if len(name) > maxNameBytes {
-		return fmt.Errorf("its name is %d bytes, more than the %d a name may hold", len(name), maxNameBytes)
+		return fmt.Errorf("%w: its name is %d bytes, more than the %d a name may hold", ErrInvalidName, len(name), maxNameBytes)
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("its name %q holds the control character %U", name, r)
+			return fmt.Errorf("%w: its name %q holds the control character %U", ErrInvalidName, name, r)
 		}
 	}
 	return nil

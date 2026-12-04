@@ -521,6 +521,26 @@ func TestSecretRuleErrors(t *testing.T) {
 	}
 }
 
+// A display name that breaks its rule is refused with ErrInvalidName, which
+// the public API reports as an invalid argument, whether CheckName applies
+// it alone, as to a name a caller sends, or Check applies it to a token.
+func TestNameRuleErrors(t *testing.T) {
+	for _, name := range []string{"", strings.Repeat("a", 65), "my\nlaptop"} {
+		if err := CheckName(name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CheckName(%q) = %v, want ErrInvalidName", name, err)
+		}
+		tok := validToken()
+		tok.Name = name
+		r := store.Record{Key: store.Key{Kind: store.KindToken, ID: tok.GetId()}, Value: encode(t, tok)}
+		if err := Check(r); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Check of a token named %q = %v, want ErrInvalidName", name, err)
+		}
+	}
+	if err := CheckName("kitchen"); err != nil {
+		t.Errorf("CheckName(%q) = %v, want nil", "kitchen", err)
+	}
+}
+
 func TestCheckUnknownKind(t *testing.T) {
 	runCheckCases(t, map[string]checkCase{
 		"an unknown kind": {r: store.Record{Key: store.Key{Kind: "widget", ID: "w"}, Value: []byte("v")}, wantErr: "widget"},

@@ -492,14 +492,15 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 }
 
 // Approve makes the pending join of node id an approved member, with
-// priority p, which may be any valid priority, NEVER included. It writes no
-// key wrap and issues no certificate: the leader's housekeeping wraps the
-// data key for a leader-eligible node, and JoinAwait issues the certificates
-// as it delivers the approval. Only the leader approves: Deps.UpdateNode
-// refuses any other node, naming the leader, before it reads anything.
+// priority p, which may be any valid priority, NEVER included; any other is
+// ErrInvalidPriority. It writes no key wrap and issues no certificate: the
+// leader's housekeeping wraps the data key for a leader-eligible node, and
+// JoinAwait issues the certificates as it delivers the approval. Only the
+// leader approves: Deps.UpdateNode refuses any other node, naming the
+// leader, before it reads anything.
 func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 	if _, _, err := rank.PriorityValue(p); err != nil {
-		return fmt.Errorf("join: approve node %s: %w", id, err)
+		return fmt.Errorf("%w: approve node %s: %w", ErrInvalidPriority, id, err)
 	}
 	err := s.d.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if err := checkPending(rec); err != nil {
@@ -565,6 +566,10 @@ func expired(rec *pb.NodeRecord, now time.Time) bool {
 // ErrNotPending means Approve or Reject named a node that is not a pending
 // join: the store holds no PENDING record of it.
 var ErrNotPending = errors.New("join: not a pending join: the store holds no PENDING record of the node")
+
+// ErrInvalidPriority means Approve was given a priority that no node may
+// have (rank.PriorityValue): UNSPECIFIED, or one that is unknown.
+var ErrInvalidPriority = errors.New("join: not a priority a node may have")
 
 // checkPending returns nil if rec, a node record or nil for none, is
 // PENDING, and an error wrapping ErrNotPending, which says what the store

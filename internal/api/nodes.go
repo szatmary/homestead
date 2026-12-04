@@ -12,7 +12,6 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodeinfo"
-	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 )
 
@@ -73,9 +72,6 @@ func (s nodesService) Approve(_ context.Context, req *pb.NodesServiceApproveRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPriority(req.GetPriority()); err != nil {
-		return nil, err
-	}
 	if err := s.joins.Approve(id, req.GetPriority()); err != nil {
 		return nil, err
 	}
@@ -93,16 +89,9 @@ func (s nodesService) Reject(_ context.Context, req *pb.NodesServiceRejectReques
 	return &pb.NodesServiceRejectResponse{}, nil
 }
 
-// Remove removes an APPROVED node. The node removes a node REMOVED already
-// as a no-op, and refuses a PENDING one with an error of its own, but the
-// API answers both NotFound, as public.proto states: Remove checks the
-// node's state first, in the leader's store, which no other node writes.
 func (s nodesService) Remove(_ context.Context, req *pb.NodesServiceRemoveRequest) (*pb.NodesServiceRemoveResponse, error) {
 	id, err := nodeID(req.GetId())
 	if err != nil {
-		return nil, err
-	}
-	if err := s.requireState(id, pb.NodeState_NODE_STATE_APPROVED); err != nil {
 		return nil, err
 	}
 	confirmed, err := s.handedOff(s.node.RemoveNode(id))
@@ -116,19 +105,6 @@ func (s nodesService) Update(_ context.Context, req *pb.NodesServiceUpdateReques
 	id, err := nodeID(req.GetId())
 	if err != nil {
 		return nil, err
-	}
-	if req.Name == nil && req.Priority == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "api: the update sets neither a name nor a priority")
-	}
-	if req.Name != nil {
-		if err := records.CheckName(req.GetName()); err != nil {
-			return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the node's name: %v", err)
-		}
-	}
-	if req.Priority != nil {
-		if err := checkPriority(req.GetPriority()); err != nil {
-			return nil, err
-		}
 	}
 	confirmed, err := s.handedOff(s.node.UpdateMember(id, req.Name, req.Priority))
 	if err != nil {
@@ -178,13 +154,4 @@ func nodeID(s string) (uuid.UUID, error) {
 		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "api: the node's id: %v", err)
 	}
 	return id, nil
-}
-
-// checkPriority returns InvalidArgument unless p is a priority a node may be
-// given (rank.PriorityValue): UNSPECIFIED is not.
-func checkPriority(p pb.Priority) error {
-	if _, _, err := rank.PriorityValue(p); err != nil {
-		return connect.Errorf(connect.CodeInvalidArgument, "api: the priority: %v", err)
-	}
-	return nil
 }

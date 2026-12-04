@@ -27,6 +27,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		Errors: api.Errors{
 			NoLeader:           ErrNoLeader,
 			NotLeader:          ErrNotLeader,
+			InvalidChange:      ErrInvalidChange,
 			NotApproved:        ErrNotApproved,
 			LastEligible:       ErrLastEligible,
 			HandoffTimeout:     ErrHandoffTimeout,

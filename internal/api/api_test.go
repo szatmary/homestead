@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -67,6 +69,30 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 	}
 	if len(defined) != len(want) {
 		t.Errorf("public.proto defines %d calls, and this test expects %d: update the test's table", len(defined), len(want))
+	}
+}
+
+// Mount panics, naming the field, if a field of Errors is nil, and accepts
+// them all set.
+func TestMountRefusesAnUnsetError(t *testing.T) {
+	set := Errors{}
+	fields := reflect.ValueOf(&set).Elem()
+	for i := range fields.NumField() {
+		fields.Field(i).Set(reflect.ValueOf(errors.New("the error " + fields.Type().Field(i).Name + " stands for")))
+	}
+	set.mustBeSet()
+	for i := range fields.NumField() {
+		name := fields.Type().Field(i).Name
+		unset := set
+		reflect.ValueOf(&unset).Elem().Field(i).SetZero()
+		func() {
+			defer func() {
+				if got, want := recover(), "api: Errors."+name+" is nil"; got != want {
+					t.Errorf("Mount with Errors.%s nil panics with %v, want %q", name, got, want)
+				}
+			}()
+			Mount(http.NewServeMux(), Config{Errors: unset})
+		}()
 	}
 }
 
