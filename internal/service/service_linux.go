@@ -15,7 +15,7 @@ func unitFile(binaryPath, dataDir string) string { return systemdUnit(binaryPath
 // at every boot. A service that does not start keeps its unit, so that
 // systemctl status shows why; uninstall removes it.
 func install(unit string) error {
-	if err := writeUnit(unit); err != nil {
+	if err := writeFile(unitPath, unit); err != nil {
 		return err
 	}
 	err := run("systemctl", "daemon-reload")
@@ -35,7 +35,7 @@ func uninstall() error {
 	if err := run("systemctl", "disable", "--now", unitName); err != nil {
 		return err
 	}
-	if err := removeUnit(); err != nil {
+	if err := removeFile(unitPath); err != nil {
 		return err
 	}
 	return run("systemctl", "daemon-reload")

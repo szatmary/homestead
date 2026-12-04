@@ -5,9 +5,9 @@
 // stops.
 //
 // The files split it by system: this one holds what both share, and the
-// text of both units, which every system's tests check; service_linux.go
-// and service_darwin.go hold where each system keeps its unit, and how each
-// installs and uninstalls the service.
+// text of the files each system's service needs, which every system's tests
+// check; service_linux.go and service_darwin.go hold where each system keeps
+// them, and how each installs and uninstalls the service.
 package service
 
 import (
@@ -27,12 +27,17 @@ import (
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
 
-// unitMode is the unit file's mode: root writes it, and every system may
-// read it, as launchd requires.
-const unitMode = 0o644
+// fileMode is the mode of the files Install writes: root writes them, and
+// every system may read them, as launchd and newsyslog require.
+const fileMode = 0o644
 
-// writtenBy heads each unit, for whoever opens the file.
+// writtenBy heads each file Install writes, for whoever opens it.
 const writtenBy = "Written by homestead install. homestead uninstall removes it."
+
+// logPath is the daemon's log on macOS, where launchd writes its output
+// (launchdPlist), and which newsyslog rotates (newsyslogEntry). On Linux,
+// the journal keeps the daemon's output.
+const logPath = "/Library/Logs/homestead.log"
 
 // Install writes the service's unit, which runs the daemon at binaryPath
 // with the data directory dataDir, and starts the service. It makes dataDir
@@ -81,18 +86,18 @@ func Uninstall() error {
 	return uninstall()
 }
 
-// writeUnit writes unit, the service's unit, at unitPath.
-func writeUnit(unit string) error {
-	if err := os.WriteFile(unitPath, []byte(unit), unitMode); err != nil {
-		return fmt.Errorf("service: write the unit: %w", err)
+// writeFile writes text, the service's file at path.
+func writeFile(path, text string) error {
+	if err := os.WriteFile(path, []byte(text), fileMode); err != nil {
+		return fmt.Errorf("service: write %s: %w", path, err)
 	}
 	return nil
 }
 
-// removeUnit removes the service's unit.
-func removeUnit() error {
-	if err := os.Remove(unitPath); err != nil {
-		return fmt.Errorf("service: remove the unit: %w", err)
+// removeFile removes the service's file at path.
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("service: remove %s: %w", path, err)
 	}
 	return nil
 }
@@ -164,8 +169,8 @@ func systemdWord(s string) string {
 
 // launchdPlist is the launchd daemon that runs `homestead daemon --data-dir
 // dataDir`, with the binary at binaryPath, as root, from boot, and again
-// whenever it stops. Its output goes to /Library/Logs/homestead.log: launchd
-// discards a daemon's output unless it is told where to write it.
+// whenever it stops. Its output goes to logPath: launchd discards a daemon's
+// output unless it is told where to write it.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -188,11 +193,28 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<key>KeepAlive</key>
 	<true/>
 	<key>StandardOutPath</key>
-	<string>/Library/Logs/homestead.log</string>
+	<string>` + logPath + `</string>
 	<key>StandardErrorPath</key>
-	<string>/Library/Logs/homestead.log</string>
+	<string>` + logPath + `</string>
 </dict>
 </plist>
+`
+}
+
+// newsyslogEntry is the newsyslog entry that rotates logPath, the macOS
+// daemon's log, with the system's own rotation: once it reaches 10 MiB, it
+// is renamed, and five old logs are kept, uncompressed.
+//
+// launchd opened the log as the daemon's output when it started it, so the
+// daemon writes on to the renamed log until it starts again: no process is
+// signalled (N), and none could reopen the log. Compressing the renamed log
+// would delete the file the daemon still writes.
+func newsyslogEntry() string {
+	return "# " + writtenBy + `
+# newsyslog rotates the Homestead daemon's log once it reaches 10 MiB, and
+# keeps five old logs. launchd writes the log, so no process is signalled.
+# logfilename                [owner:group]  mode  count  size   when  flags
+` + logPath + `  root:wheel     644   5      10240  *     N
 `
 }
 

@@ -63,3 +63,19 @@ func TestUnitFileQuotesPaths(t *testing.T) {
 		}
 	}
 }
+
+// On macOS, newsyslog rotates the daemon's log, which launchd writes, at
+// 10 MiB, and keeps five old ones, uncompressed; it signals no process.
+func TestNewsyslogEntryContents(t *testing.T) {
+	const golden = "testdata/org.homestead.daemon.newsyslog.conf"
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := newsyslogEntry(); got != string(want) {
+		t.Errorf("the newsyslog entry is\n%s\nwant %s:\n%s", got, golden, want)
+	}
+	if !strings.Contains(launchdPlist("/usr/local/bin/homestead", "/var/lib/homestead"), "<string>"+logPath+"</string>") {
+		t.Errorf("the launchd daemon does not write its output to %s, which the newsyslog entry rotates", logPath)
+	}
+}
