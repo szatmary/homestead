@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
@@ -211,7 +212,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 			for i := range members {
 				members[i].Priority = pb.Priority_PRIORITY_NEVER
 			}
-			if _, err := first.demoteWith(members, uuid.New()); err != nil {
+			if _, err := first.demoteWith(first.held.Load(), members, uuid.New()); err != nil {
 				t.Fatal(err)
 			}
 			if err := first.Close(); err != nil {
@@ -266,6 +267,109 @@ func TestNodeChangesThatAreRefused(t *testing.T) {
 			}
 			if err := tc.change(); err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("the change = %v, want an error saying %q", err, tc.says)
+			}
+			if after, err := first.Store().Digest(); err != nil || !slices.Equal(after, before) {
+				t.Fatalf("the refused change changed the store (%v)", err)
+			}
+		})
+	}
+}
+
+// The records a demoted node logs as lost (unheldWrites) are those it wrote,
+// their stamps naming it, stamped after the start of its last merge that
+// succeeded: no store peer is known to hold them. Records another node
+// wrote are not among them, nor is its own node record, which the peer that
+// confirmed its demotion holds.
+func TestUnheldWritesAreThoseSinceTheLastMerge(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	h := core.held.Load()
+	unheld := func() []store.Key {
+		t.Helper()
+		entries, err := core.unheldWrites(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := make([]store.Key, len(entries))
+		for i, d := range entries {
+			keys[i] = d.Key
+		}
+		return keys
+	}
+
+	bootstrap := unheld()
+	if !slices.Contains(bootstrap, wrapKeyFor(t, core, core.ID())) {
+		t.Fatalf("unheld before any merge = %v, want the node's bootstrap writes, its wrap among them", bootstrap)
+	}
+	if slices.Contains(bootstrap, nodeKey(core.ID())) {
+		t.Fatalf("unheld = %v, want the node's own node record left out", bootstrap)
+	}
+
+	h.merged.advance(core.stampedUpTo(h)) // as a merge that succeeded does
+	if got := unheld(); len(got) != 0 {
+		t.Fatalf("unheld after a merge = %v, want none", got)
+	}
+	theirs := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "theirs"}, Value: []byte("v"), Stamp: hlc.Stamp{Wall: fake.Now().UnixMilli() + 1, Node: uuid.New()}}
+	if err := h.store.ApplyBatch(h.hlc, []store.Record{theirs}); err != nil {
+		t.Fatal(err)
+	}
+	setting := store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}
+	if err := core.Write(setting, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "120"}), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := unheld(); !slices.Equal(got, []store.Key{setting}) {
+		t.Fatalf("unheld after the merge, another node's write, and one of this node's = %v, want just this node's, %v", got, setting)
+	}
+}
+
+// A hand-off goes only to a store peer that holds the data key, one whose
+// wrap the store holds (spec §12, "Role changes", step 1). Before the
+// peer's wrap is written, the hand-off does not call it, and says why it
+// found no peer; once it is, the hand-off merges with it.
+func TestHandOffSkipsAPeerWithoutTheDataKey(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := withPeer(t, core, fake)
+	ended, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("the test ends the hand-off after its first round"))
+
+	_, err := core.bringUpToDate(ended, core.held.Load())
+	if !errors.Is(err, ErrHandoffTimeout) || !strings.Contains(err.Error(), "no leader-eligible peer holds the data key") || strings.Contains(err.Error(), peer.String()) {
+		t.Fatalf("the hand-off to a peer with no wrap = %v, want ErrHandoffTimeout, saying that no peer holds the data key, with no call to the peer", err)
+	}
+
+	if leading := newHousekeeping(core, core.held.Load()).round(t.Context(), true); !leading {
+		t.Fatal("the node does not lead, to run its housekeeping")
+	}
+	if !hasRecord(t, core, wrapKeyFor(t, core, peer)) {
+		t.Fatal("the node's housekeeping wrote no wrap for its peer")
+	}
+	_, err = core.bringUpToDate(ended, core.held.Load())
+	if !errors.Is(err, ErrHandoffTimeout) || strings.Contains(err.Error(), "holds the data key") || !strings.Contains(err.Error(), "merge with node "+peer.String()) {
+		t.Fatalf("the hand-off to a peer with a wrap = %v, want ErrHandoffTimeout, with the merge with the peer tried", err)
+	}
+}
+
+// No change of a node record ends the eligibility of the cluster's last
+// leader-eligible node, whoever makes it: UpdateNode refuses it with
+// ErrLastEligible, as SetPriority and RemoveNode do, and writes nothing.
+func TestNoChangeEndsTheLastEligibility(t *testing.T) {
+	first, _ := bootstrapped(t, clock.NewFake(start))
+	for name, change := range map[string]func(own *pb.NodeRecord){
+		"NEVER":   func(own *pb.NodeRecord) { own.Priority = pb.Priority_PRIORITY_NEVER },
+		"REMOVED": func(own *pb.NodeRecord) { own.State = pb.NodeState_NODE_STATE_REMOVED },
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, err := first.Store().Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = first.UpdateNode(first.ID(), func(own *pb.NodeRecord) (*pb.NodeRecord, error) {
+				change(own)
+				return own, nil
+			})
+			if !errors.Is(err, ErrLastEligible) {
+				t.Fatalf("UpdateNode of the last leader-eligible node's record = %v, want ErrLastEligible", err)
 			}
 			if after, err := first.Store().Digest(); err != nil || !slices.Equal(after, before) {
 				t.Fatalf("the refused change changed the store (%v)", err)

@@ -159,7 +159,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 	return []store.Record{
 		{Key: wrapKey, Value: wrap},
 		{Key: store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, Value: currentKey},
-		{Key: store.Key{Kind: store.KindNode, ID: id.ID.String()}, Value: ownRecord},
+		{Key: nodeKey(id.ID), Value: ownRecord},
 		{Key: caSecretKey, Value: caSecret},
 		{Key: webCASecretKey, Value: webCASecret},
 	}, nil

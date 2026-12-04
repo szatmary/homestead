@@ -405,6 +405,84 @@ func TestDemoteLeaderHandsOffFirst(t *testing.T) {
 		if _, ok := cachedMembers(t, leader)[next.Core.ID()]; !ok {
 			t.Fatal("the demoted leader's members.json does not hold the next leader")
 		}
+		discardedNothing(t, leader)
+	})
+}
+
+// discardedNothing fails the test if n logged that it discards a record.
+func discardedNothing(t *testing.T, n *Node) {
+	t.Helper()
+	if got := n.logged(slog.LevelWarn, "discard"); len(got) != 0 {
+		t.Fatalf("%s, demoted with no split, logged records it discards: %q", n.Name, got)
+	}
+}
+
+// A leader-eligible node that does not lead, demoted by the leader, learns
+// its own record from the leader that now refuses its records, becomes a
+// worker, and runs on; the leader's housekeeping deletes its wrap, and the
+// leader leads on. It wrote nothing, so it loses nothing.
+func TestDemotedFollowerBecomesAWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		member := c.AddMember(pb.Priority_PRIORITY_AVOID, 3)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(leader, leader, member), "the first node does not lead")
+		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, member.Core.ID())}
+		c.Eventually(holds(t, leader, wrap), "the leader holds no wrap for the member")
+
+		setPriority(t, leader, member, pb.Priority_PRIORITY_NEVER)
+		c.Advance(twoRounds)
+		c.Eventually(isWorker(t, member), "the demoted member does not become a worker")
+		stillRunning(t, member)
+		savedPriority(t, member, pb.Priority_PRIORITY_NEVER)
+		c.Eventually(func() bool { return !holds(t, leader, wrap)() }, "the leader still holds the demoted member's wrap")
+		c.Advance(twoRounds)
+		c.Eventually(leads(leader, leader, member), "the leader does not lead the demoted member")
+		discardedNothing(t, member)
+	})
+}
+
+// A node that led its side of a split, and wrote there, and that the other
+// side's leader demoted, loses those writes once the split heals: no peer
+// takes records from a node set to never (spec §12, "A node demoted from the
+// other side of a split"). Before it deletes its store, it logs how many
+// records it loses, then the kind and ID of each.
+func TestDemotedSplitLeaderLogsTheWritesItLoses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		a := c.Init() // NORMAL, tier 2
+		b := c.AddMember(pb.Priority_PRIORITY_PREFER, 2)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(b, a, b), "the PREFER node does not lead")
+
+		c.Partition([]*Node{a}, []*Node{b})
+		c.Advance(11 * time.Second)
+		c.Eventually(leads(a, a), "the NORMAL node does not lead its side of the split")
+		c.Eventually(leads(b, b), "the PREFER node does not lead its side of the split")
+		writeSecret(t, b, "only-b", "v")
+		setPriority(t, a, b, pb.Priority_PRIORITY_NEVER)
+
+		c.HealAll()
+		c.Advance(twoRounds)
+		c.Eventually(isWorker(t, b), "the demoted node does not become a worker")
+		stillRunning(t, b)
+		if holds(t, a, secretKey("only-b"))() {
+			t.Fatal("the demoted node's write reached the other side's leader")
+		}
+		lost := b.logged(slog.LevelWarn, "discarded a record")
+		if !slices.ContainsFunc(lost, func(l string) bool {
+			return strings.Contains(l, "kind="+string(store.KindSecret)) && strings.Contains(l, "id=only-b")
+		}) {
+			t.Fatalf("the demoted node logged %q, want the kind and ID of only-b, which it lost", lost)
+		}
+		if got := b.logged(slog.LevelWarn, fmt.Sprintf("count=%d", len(lost))); len(got) != 1 {
+			t.Fatalf("the demoted node logged %q, want one line that counts the %d records it lost", got, len(lost))
+		}
 	})
 }
 
@@ -445,6 +523,100 @@ func testLastEligibleRefused(t *testing.T, change func(n *Node) error) {
 		c.Eventually(leads(leader, leader, worker), "the last leader-eligible node does not lead on")
 		stillRunning(t, leader)
 	})
+}
+
+// A leader that demotes itself right after promoting a worker, before its
+// housekeeping has written the promoted node's wrap of the data key, hands
+// off only once that wrap is written (spec §12, "Role changes", step 1): a
+// node with no wrap is never eligible, and only a leader writes wraps, so a
+// hand-off to it would leave the cluster with no node that can lead.
+func TestHandOffWaitsForAPeerHoldingTheDataKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
+
+		setPriority(t, leader, worker, pb.Priority_PRIORITY_AVOID)
+		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
+		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, worker.Core.ID())}
+		// The leader leads again once it has merged with the promoted node;
+		// its housekeeping writes the wrap at its next look.
+		for i := 0; !leader.Core.IsLeader(); i++ {
+			if i == 8 {
+				t.Fatal("the leader does not lead again within two rounds of the promotion")
+			}
+			c.Advance(oneRound / 4)
+		}
+		if holds(t, leader, wrap)() {
+			t.Fatal("the leader wrote the promoted node's wrap before it led again: this test needs it to lead first")
+		}
+
+		demoted := c.inBackground(func() error {
+			return leader.Core.SetPriority(leader.Core.ID(), pb.Priority_PRIORITY_NEVER)
+		})
+		c.Advance(twoRounds)
+		if err := c.returned(demoted, "the demotion"); err != nil {
+			t.Fatalf("the demotion = %v, want it made once the promoted node's wrap is written", err)
+		}
+		c.Eventually(isWorker(t, leader), "the old leader does not become a worker")
+		c.Eventually(holds(t, worker, wrap), "the node handed off to holds no wrap of the data key")
+		c.Advance(probation + 4*oneRound)
+		c.Eventually(leads(worker, worker, leader), "the node handed off to does not lead once its probation has passed")
+	})
+}
+
+// A leader that cannot complete its hand-off, because no peer is brought up
+// to date in time or none confirms its removal, leaves with force anyway: it
+// deletes its cluster files, and says to remove it on the web page.
+func TestLeaderLeavesWithForceWhenItsHandOffFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// fail makes leader's hand-off to peer fail, at the step it names.
+		fail func(c *Cluster, leader, peer *Node)
+	}{
+		{"timeout", func(c *Cluster, leader, peer *Node) {
+			c.Cut(leader, peer)
+			c.Advance(11 * time.Second)
+			c.Eventually(leads(leader, leader), "the first node does not lead its side of the cut")
+		}},
+		{"unconfirmed", func(c *Cluster, leader, peer *Node) {
+			leader.onLogged(handedOff, func() {
+				if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
+					c.t.Error(err)
+				}
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(t)
+				leader := c.Init() // NORMAL, tier 2
+				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+				c.Advance(probation + oneRound)
+				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+				tc.fail(c, leader, peer)
+
+				done := c.inBackground(func() error { return leader.Core.Leave(t.Context(), true, false) })
+				c.Advance(daemon.HandoffTimeout)
+				if err := c.returned(done, "the leave"); err != nil {
+					t.Fatalf("the leader leaving with force = %v, want nil", err)
+				}
+				if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+					t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
+				}
+				c.wiped(leader)
+				if got := leader.logged(slog.LevelWarn, "remove it on the web page"); len(got) != 1 {
+					t.Fatalf("the leader forced out says %q, want it to say once to remove it on the web page", got)
+				}
+			})
+		})
+	}
 }
 
 // A leader cut off from every leader-eligible peer brings none up to date

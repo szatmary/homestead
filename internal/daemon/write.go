@@ -65,33 +65,38 @@ func (c *Core) writeRecord(r store.Record) error {
 //   - what the store holds already, the record unchanged or nil for none,
 //     writes nothing.
 //
+// A change that would leave the cluster with no leader-eligible node, its
+// last one demoted or removed, is refused with ErrLastEligible (spec §12),
+// and nothing is written. UpdateNode makes no hand-off: a leader ends its own
+// eligibility with SetPriority, RemoveNode or Leave, which hand off first.
+//
 // An error from change is returned as it is, and nothing is written. change
-// runs under writeMu: it may read the store, which no write changes before
-// its record is written, and must not write.
+// runs under writeMu, and must neither write nor call anything that does.
 func (c *Core) UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error {
-	return c.requireMember("UpdateNode").updateNode(id, func(_ *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error) {
-		return change(current)
-	})
+	return c.requireMember("UpdateNode").updateNode(id, change)
 }
 
-// nodeUpdate is a change of a node record, as UpdateNode takes it, that may
-// also read s, the store the record is written to.
-type nodeUpdate func(s *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error)
+// nodeUpdate is a change of a node record, as UpdateNode takes it.
+type nodeUpdate func(current *pb.NodeRecord) (*pb.NodeRecord, error)
 
-// updateNode is UpdateNode, with a change that is given the store.
+// updateNode is UpdateNode, on a member.
 func (c *Core) updateNode(id uuid.UUID, change nodeUpdate) error {
 	return c.write(func(s *store.Store) (store.Record, bool, error) {
-		return c.nodeChange(s, id, change)
+		return nodeChange(s, id, change)
 	})
 }
+
+// nodeKey is the store key of node id's record.
+func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID: id.String()} }
 
 // errDeleteNotPending means a change would delete a node record that is not
 // PENDING.
 var errDeleteNotPending = errors.New("daemon: only a PENDING node record may be deleted, as a join is rejected or expires")
 
 // nodeChange returns the record that UpdateNode writes in s for change of
-// node id's record, and false if it writes none. writeMu must be held.
-func (c *Core) nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (store.Record, bool, error) {
+// node id's record, and false if it writes none, under the rules UpdateNode
+// states. writeMu must be held.
+func nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (store.Record, bool, error) {
 	current, held, err := records.Node(s, id)
 	if err != nil {
 		return store.Record{}, false, err
@@ -100,20 +105,26 @@ func (c *Core) nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (stor
 	if held {
 		given = proto.Clone(current).(*pb.NodeRecord)
 	}
-	next, err := change(s, given)
+	next, err := change(given)
 	if err != nil {
 		return store.Record{}, false, err
 	}
-	k := store.Key{Kind: store.KindNode, ID: id.String()}
 	switch {
 	case next == nil && !held:
 		return store.Record{}, false, nil
 	case next == nil && current.GetState() != pb.NodeState_NODE_STATE_PENDING:
 		return store.Record{}, false, fmt.Errorf("%w: node %s is %v", errDeleteNotPending, id, current.GetState())
-	case next == nil:
-		return store.Record{Key: k, Deleted: true}, true, nil
-	case held && proto.Equal(next, current):
+	case held && next != nil && proto.Equal(next, current):
 		return store.Record{}, false, nil
+	}
+	if records.IsReplicator(current) && !records.IsReplicator(next) {
+		if err := checkNotLastEligible(s, id); err != nil {
+			return store.Record{}, false, err
+		}
+	}
+	k := nodeKey(id)
+	if next == nil {
+		return store.Record{Key: k, Deleted: true}, true, nil
 	}
 	value, err := proto.Marshal(next)
 	if err != nil {
@@ -124,16 +135,28 @@ func (c *Core) nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (stor
 
 // write stores the record that next returns, if this node leads, and brings
 // this node's in-memory state up to date with it before returning, so a
-// caller that changed a node record sees the leader it now chooses. next
-// runs under writeMu, which serializes this node's writes, so no write comes
-// between its reads of the store it is given and the write of the record it
-// returns; it returns false to write nothing.
+// caller that changed a node record sees the leader it now chooses. It does
+// all of that under writeMu, which serializes this node's writes: no write
+// comes between next's reads of the store it is given and the write of the
+// record it returns, and the store is not released (release) before the
+// in-memory state is up to date with the write. next returns false to write
+// nothing.
 func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) error {
 	if err := c.checkLeading(); err != nil {
 		return err
 	}
-	stored, wrote, err := c.lockedPut(next)
-	if err != nil || !wrote {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	h, err := c.writable()
+	if err != nil {
+		return err
+	}
+	r, ok, err := next(h.store)
+	if err != nil || !ok {
+		return err
+	}
+	stored, err := put(h.store, h.hlc, r)
+	if err != nil {
 		return err
 	}
 	// Before applied, which may wake the replicator: it must see the write.
@@ -141,31 +164,11 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) error 
 	return c.applied(stored)
 }
 
-// lockedPut stores the record that next returns with put, under writeMu, and
-// returns it, and whether next returned one.
-func (c *Core) lockedPut(next func(*store.Store) (store.Record, bool, error)) (store.Record, bool, error) {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	h, err := c.writable()
-	if err != nil {
-		return store.Record{}, false, err
-	}
-	r, ok, err := next(h.store)
-	if err != nil || !ok {
-		return store.Record{}, false, err
-	}
-	stored, err := put(h.store, h.hlc, r)
-	if err != nil {
-		return store.Record{}, false, err
-	}
-	return stored, true, nil
-}
-
 // writable returns the store this node holds, to write to; writeMu must be
 // held. A node that leads holds a store; one that became a worker since it
 // last led, or was removed, holds none, and refuses the write. The store
-// changes only under writeMu (release, resync), so it stays the node's until
-// writeMu is released.
+// changes only under writeMu (release, replaceStore), so it stays the node's
+// until writeMu is released.
 func (c *Core) writable() (*holding, error) {
 	h := c.held.Load()
 	if h == nil {

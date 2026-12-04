@@ -205,7 +205,7 @@ func (r *replicator) startMerge(peer uuid.UUID) {
 		return
 	}
 	m := r.start(peer, false, func(ctx context.Context) error {
-		return replication.MergeWith(ctx, r.held.store, r.held.hlc, peer, c.peerClient(addr))
+		return c.mergeWith(ctx, r.held, membership.PeerAddr{ID: peer, Addr: addr})
 	})
 	r.merges[peer] = m
 }

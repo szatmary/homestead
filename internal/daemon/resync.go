@@ -62,9 +62,9 @@ func (c *Core) resyncIfAhead(ctx context.Context, h *holding) (*roleChange, erro
 
 // resync replaces h's store with recs, the copy of peer's (spec §12, "A
 // clock that was ahead"), with nothing of the node running. In order, it:
-//  1. logs, at Warn, the kind and ID of every record it discards that is
-//     stamped in the future (hlc.Clock.Future): the writes this node made
-//     while its clock was wrong, which are lost;
+//  1. logs the records it discards that are stamped in the future
+//     (hlc.Clock.Future): the writes this node made while its clock was
+//     wrong, which are lost (logDiscarded);
 //  2. replaces the store's records with recs, in one transaction
 //     (store.Replace), stamped from here by a new clock, which starts from
 //     the wall clock and recs, so that the node no longer stamps in the
@@ -77,11 +77,13 @@ func (c *Core) resync(h *holding, peer uuid.UUID, recs []store.Record) error {
 	if err != nil {
 		return fmt.Errorf("read the store, to log the records it discards: %w", err)
 	}
+	var future []store.DigestEntry
 	for _, d := range digest {
 		if h.hlc.Future(d.Stamp) {
-			c.cfg.Log.Warn("discarded a record that this node wrote while its clock was ahead", "kind", d.Key.Kind, "id", d.Key.ID)
+			future = append(future, d)
 		}
 	}
+	c.logDiscarded("that it wrote while its clock was ahead", future)
 	if err := c.replaceStore(h, recs); err != nil {
 		return fmt.Errorf("replace the store with the copy from node %s: %w", peer, err)
 	}
@@ -93,7 +95,9 @@ func (c *Core) resync(h *holding, peer uuid.UUID, recs []store.Record) error {
 
 // replaceStore replaces the records of h's store with recs (store.Replace),
 // stamped from here by a new clock, which starts from the wall clock, and
-// makes that clock the one h's writes are stamped by. It holds writeMu, so
+// makes that clock the one h's writes are stamped by. What store peers were
+// known to hold of the old records says nothing of the new: no peer is yet
+// known to hold anything this node writes (newHolding). It holds writeMu, so
 // that no write comes between the two.
 func (c *Core) replaceStore(h *holding, recs []store.Record) error {
 	c.writeMu.Lock()
@@ -102,6 +106,6 @@ func (c *Core) replaceStore(h *holding, recs []store.Record) error {
 	if err := h.store.Replace(stamps, recs); err != nil {
 		return err
 	}
-	c.held.Store(&holding{store: h.store, hlc: stamps, keyring: h.keyring})
+	c.held.Store(newHolding(h.store, stamps, h.keyring))
 	return nil
 }

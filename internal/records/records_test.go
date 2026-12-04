@@ -574,8 +574,9 @@ func TestCheckReplicator(t *testing.T) {
 	}
 }
 
-// Replicators returns just the records CheckReplicator accepts: approved,
-// ranked members, and no PENDING, REMOVED or NEVER node.
+// Replicators returns just the records CheckReplicator accepts, which
+// IsReplicator tells: approved, ranked members, and no PENDING, REMOVED or
+// NEVER node.
 func TestReplicators(t *testing.T) {
 	f := storetest.New(t)
 	approved := pb.NodeState_NODE_STATE_APPROVED
@@ -592,7 +593,11 @@ func TestReplicators(t *testing.T) {
 		{pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL, false},
 	} {
 		id := uuid.New()
-		b, err := proto.Marshal(recordstest.Node(t, id, n.state, n.priority))
+		rec := recordstest.Node(t, id, n.state, n.priority)
+		if got := IsReplicator(rec); got != n.replicator {
+			t.Errorf("IsReplicator of a %v record at %v = %v, want %v", n.state, n.priority, got, n.replicator)
+		}
+		b, err := proto.Marshal(rec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -613,6 +618,9 @@ func TestReplicators(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("Replicators = %v, want %v", got, want)
+	}
+	if IsReplicator(nil) {
+		t.Error("IsReplicator(nil) = true, want false: no record is no replicator")
 	}
 }
 

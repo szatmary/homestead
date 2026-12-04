@@ -2,7 +2,6 @@ package store
 
 import (
 	"fmt"
-	"slices"
 
 	"go.etcd.io/bbolt"
 
@@ -29,6 +28,9 @@ func Wins(a, b Record) bool {
 //     record it would replace, which may be an earlier record of the batch.
 //  3. Once that transaction commits, it announces the stored records to
 //     subscribers, in batch order.
+//
+// An empty batch changes nothing, and opens no transaction: a merge with
+// nothing to take is common, and a write transaction syncs the disk.
 func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 	if len(recs) == 0 {
 		return nil
@@ -41,17 +43,18 @@ func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 }
 
 // observeBatch is step 1 of ApplyBatch: it checks each record's kind, and
-// observes the batch's latest stamp on c. An empty batch observes nothing.
+// observes the batch's latest stamp on c. An empty batch has the zero stamp
+// as its latest, which observes nothing.
 func observeBatch(c *hlc.Clock, recs []Record) error {
-	if len(recs) == 0 {
-		return nil
-	}
+	var latest Record
 	for _, r := range recs {
 		if err := CheckKind(r.Key.Kind); err != nil {
 			return fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
 		}
+		if r.Stamp.Compare(latest.Stamp) > 0 {
+			latest = r
+		}
 	}
-	latest := slices.MaxFunc(recs, func(a, b Record) int { return a.Stamp.Compare(b.Stamp) })
 	if err := c.Observe(latest.Stamp); err != nil {
 		return fmt.Errorf("apply %s/%s: %w", latest.Key.Kind, latest.Key.ID, err)
 	}

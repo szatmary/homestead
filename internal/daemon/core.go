@@ -17,6 +17,8 @@
 //     its tasks: promotion to leader-eligible, demotion to worker, and the
 //     end of a removed node;
 //   - resync.go: the resync of a node whose clock ran ahead;
+//   - discard.go: the merges that tell what store peers hold of this node's
+//     writes, and the log of the records it discards;
 //   - renew.go: renewing this node's certificates;
 //   - leader.go: this node's status, leader choice, and the leader client;
 //   - write.go: the store writer, and keeping in-memory state in step with
@@ -152,7 +154,10 @@ type Core struct {
 	certs    atomic.Pointer[heldCerts]
 	renewals *failureLog[struct{}] // of the renewals of this node's certificates
 
-	writeMu sync.Mutex // serializes this node's writes, each with its reads of the store (write)
+	// writeMu serializes this node's writes, each with its reads of the store
+	// and its update of the state in memory (write), and the changes of held
+	// (release, replaceStore).
+	writeMu sync.Mutex
 
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
@@ -311,7 +316,7 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 // hold makes s, whose writes stamps stamps, the store this node holds, with
 // a new keyring of node id's, which it fills from s (refreshKeyring).
 func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) error {
-	c.held.Store(&holding{store: s, hlc: stamps, keyring: secrets.NewKeyring(id, c.fingerprint)})
+	c.held.Store(newHolding(s, stamps, secrets.NewKeyring(id, c.fingerprint)))
 	return c.refreshKeyring()
 }
 
@@ -396,6 +401,15 @@ type holding struct {
 	store   *store.Store
 	hlc     *hlc.Clock       // stamps this node's writes to store
 	keyring *secrets.Keyring // the data keys this node unwraps from store
+	merged  *mergeMark       // how much of what this node wrote its store peers are known to hold
+}
+
+// newHolding returns the holding of s, whose writes stamps stamps, and
+// whose data keys keyring unwraps. No store peer is yet known to hold
+// anything this node wrote to s: only a merge this node makes tells
+// (mergeWith).
+func newHolding(s *store.Store, stamps *hlc.Clock, keyring *secrets.Keyring) *holding {
+	return &holding{store: s, hlc: stamps, keyring: keyring, merged: &mergeMark{}}
 }
 
 // requireStore returns what this member holds of its store, and panics with
@@ -423,13 +437,19 @@ func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
 
 // Store is this node's store. It panics on a worker, which holds none.
+//
+// A role change closes the store, or replaces it (roleChange), so Store is
+// safe to call, and its store to use, only from the node's own tasks and from
+// calls served on its port: Run drains both before every role change. Any
+// other caller must hold the node's role for as long as it uses the store.
 func (c *Core) Store() *store.Store { return c.requireStore("Store").store }
 
 // Table is what this node knows of its peers.
 func (c *Core) Table() *membership.Table { return c.requireMember("Table").table }
 
 // Keyring holds the data keys this node can unwrap. It panics on a worker,
-// which holds no wrap of a data key (spec §8).
+// which holds no wrap of a data key (spec §8). It is safe to call, and its
+// keyring to use, only where Store is.
 func (c *Core) Keyring() *secrets.Keyring { return c.requireStore("Keyring").keyring }
 
 // Clock is the node's clock.

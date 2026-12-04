@@ -12,11 +12,8 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/records/recordstest"
-	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
-
-func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID: id.String()} }
 
 // viewOf loads a member view for self from f's store.
 func viewOf(t *testing.T, self uuid.UUID, f storetest.Fixture) *memberView {

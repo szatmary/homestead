@@ -13,7 +13,6 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/replication"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -23,9 +22,11 @@ import (
 // (UpdateNode); the node itself then acts on its own record (role.go). Two
 // rules guard a change that ends a node's eligibility:
 //   - the last leader-eligible node cannot be demoted or removed
-//     (ErrLastEligible): the cluster would have no store, and no data key;
+//     (ErrLastEligible): the cluster would have no store, and no data key.
+//     Every change of a node record is under this rule (nodeChange);
 //   - a leader that demotes or removes itself hands off first (handOff): a
-//     peer that will lead next must hold all it wrote, and the change.
+//     peer that will lead next must hold the data key, and all the leader
+//     wrote, and the change.
 
 var (
 	// ErrLastEligible means a change would demote or remove the cluster's
@@ -81,7 +82,7 @@ func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error {
 	if p == pb.Priority_PRIORITY_NEVER {
 		return c.endEligibility(context.Background(), id, change)
 	}
-	return c.UpdateNode(id, change)
+	return c.updateNode(id, change)
 }
 
 // RemoveNode records node id, an APPROVED or REMOVED member, as REMOVED, if
@@ -120,21 +121,15 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 }
 
 // endEligibility writes change, which leaves node id NEVER or REMOVED, so
-// with no eligibility, under both rules of spec §12: change is refused with
-// ErrLastEligible if id is the last leader-eligible node
-// (checkNotLastEligible); and if id is this node, it is written by a hand-off
-// (handOff), which ends when ctx does.
-func (c *Core) endEligibility(ctx context.Context, id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRecord, error)) error {
-	guarded := func(s *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error) {
-		if err := checkNotLastEligible(s, id); err != nil {
-			return nil, err
-		}
-		return change(current)
-	}
+// with no eligibility, under both rules of spec §12: like every change of a
+// node record, it is refused with ErrLastEligible if id is the last
+// leader-eligible node (nodeChange); and if id is this node, it is written
+// by a hand-off (handOff), which ends when ctx does.
+func (c *Core) endEligibility(ctx context.Context, id uuid.UUID, change nodeUpdate) error {
 	if id == c.id.ID {
-		return c.handOff(ctx, guarded)
+		return c.handOff(ctx, change)
 	}
-	return c.updateNode(id, guarded)
+	return c.updateNode(id, change)
 }
 
 // checkNotLastEligible returns ErrLastEligible if node id is the only node
@@ -156,8 +151,9 @@ func checkNotLastEligible(s *store.Store, id uuid.UUID) error {
 // within HandoffTimeout and ctx:
 //  1. it checks that change would be written, under the rules UpdateNode and
 //     change apply, and writes nothing, and calls no peer, if not;
-//  2. it brings a store peer up to date (bringUpToDate): failing that, it
-//     returns ErrHandoffTimeout, and nothing is written;
+//  2. it brings a store peer that holds the data key up to date
+//     (bringUpToDate): failing that, it returns ErrHandoffTimeout, and
+//     nothing is written;
 //  3. it writes change (UpdateNode);
 //  4. it has that peer confirm that it holds the change (confirmWith):
 //     failing that, it returns ErrHandoffUnconfirmed.
@@ -182,7 +178,7 @@ func (c *Core) handOff(ctx context.Context, change nodeUpdate) error {
 	defer cancel()
 	peer, err := c.bringUpToDate(ctx, h)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrHandoffTimeout, err)
+		return err
 	}
 	if err := c.updateNode(c.id.ID, change); err != nil {
 		return err
@@ -204,35 +200,67 @@ func (c *Core) changeDue(id uuid.UUID, change nodeUpdate) (*holding, bool, error
 	if err != nil {
 		return nil, false, err
 	}
-	_, due, err := c.nodeChange(h.store, id, change)
+	_, due, err := nodeChange(h.store, id, change)
 	return h, due, err
 }
 
-// bringUpToDate merges h, the store this node holds, with a store peer
-// (replication.MergeWith), each in turn, until one merge succeeds, and
-// returns that peer. It tries every membership.Interval, until ctx ends: it
-// is then an error, which joins the last round's.
+// bringUpToDate merges h, the store this node holds, with a store peer that
+// holds the data key, each in turn, until one merge succeeds, and returns
+// that peer (spec §12, "Role changes", step 1). A peer holds the data key
+// once h's store holds its wrap of it (holdsWrapFor): a peer without one is
+// never eligible, and once this node hands off, no node may write one. A node
+// just promoted or approved has none until this node's housekeeping writes
+// it, which a later round sees.
+//
+// It tries every membership.Interval, until ctx ends: it then returns an
+// error that satisfies errors.Is(err, ErrHandoffTimeout), joined with the
+// last round's errors. An error reading h's store ends it at once.
 func (c *Core) bringUpToDate(ctx context.Context, h *holding) (membership.PeerAddr, error) {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
 	for {
+		peers := c.storePeerAddrs()
 		var errs []error
-		for _, p := range c.storePeerAddrs() {
-			err := replication.MergeWith(ctx, h.store, h.hlc, p.ID, c.peerClient(p.Addr))
+		for _, p := range peers {
+			wrapped, err := holdsWrapFor(h, p.ID)
+			if err != nil {
+				return membership.PeerAddr{}, err
+			}
+			if !wrapped {
+				continue
+			}
+			err = c.mergeWith(ctx, h, p)
 			if err == nil {
 				return p, nil
 			}
 			errs = append(errs, err)
 		}
-		if len(errs) == 0 {
+		switch {
+		case len(peers) == 0:
 			errs = append(errs, errors.New("no leader-eligible peer is connected"))
+		case len(errs) == 0:
+			errs = append(errs, errors.New("no leader-eligible peer holds the data key: a node just promoted or approved holds none until this node's housekeeping writes its wrap"))
 		}
 		select {
 		case <-ctx.Done():
-			return membership.PeerAddr{}, errors.Join(append(errs, context.Cause(ctx))...)
+			return membership.PeerAddr{}, fmt.Errorf("%w: %w", ErrHandoffTimeout, errors.Join(append(errs, context.Cause(ctx))...))
 		case <-tick.C():
 		}
 	}
+}
+
+// holdsWrapFor reports whether h's store holds a live wrap of the current
+// data key for node: once node holds it, it holds the data key (spec §8).
+func holdsWrapFor(h *holding, node uuid.UUID) (bool, error) {
+	dk, err := h.keyring.Current(h.store)
+	if err != nil {
+		return false, fmt.Errorf("daemon: the data key this node leads with: %w", err)
+	}
+	_, ok, err := h.store.Get(store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, node)})
+	if err != nil {
+		return false, fmt.Errorf("daemon: read the wrap of the data key for node %s: %w", node, err)
+	}
+	return ok, nil
 }
 
 // confirmWith merges h, the store this node holds, with peer, which pushes
@@ -243,7 +271,7 @@ func (c *Core) confirmWith(ctx context.Context, h *holding, peer membership.Peer
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
 	for {
-		err := replication.MergeWith(ctx, h.store, h.hlc, peer.ID, c.peerClient(peer.Addr))
+		err := c.mergeWith(ctx, h, peer)
 		if confirmedBy(err) {
 			return nil
 		}

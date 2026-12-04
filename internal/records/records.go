@@ -197,12 +197,16 @@ func Replicators(s *store.Store) ([]*pb.NodeRecord, error) {
 	}
 	var replicators []*pb.NodeRecord
 	for _, n := range nodes {
-		if replicatorRefusal(n) == nil {
+		if IsReplicator(n) {
 			replicators = append(replicators, n)
 		}
 	}
 	return replicators, nil
 }
+
+// IsReplicator reports whether n, a node record that Check accepts, is one
+// that CheckReplicator accepts: APPROVED, with a rank. A nil record is not.
+func IsReplicator(n *pb.NodeRecord) bool { return replicatorRefusal(n) == nil }
 
 // replicatorRefusal is the rule of CheckReplicator for n, a node record that
 // Check accepts: nil if it is APPROVED with a rank, and otherwise an error

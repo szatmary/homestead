@@ -124,7 +124,7 @@ type MemberList struct {
 
 // Own returns the node record of node self that l carries, with its stamp;
 // ok is false if l carries none.
-func (l MemberList) Own(self uuid.UUID) (r store.Record, ok bool) {
+func (l MemberList) Own(self uuid.UUID) (store.Record, bool) {
 	for _, r := range l.Records {
 		if r.Key.ID == self.String() {
 			return r, true

@@ -17,7 +17,6 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/replication"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -37,13 +36,16 @@ import (
 // that a crash at any point leaves files that NewCore accepts (priority.go).
 
 // roleChange is the error with which a run of a node's tasks ends when the
-// node's role must change, or its store be replaced: the files the change
-// needs are ready, and make completes the change, between runs.
+// node's role must change, or its store be replaced: what the change needs
+// is ready, and make completes the change, between runs.
 type roleChange struct {
 	what string // the change, as "promotion to leader-eligible"
 	// make completes the change, with nothing of the node running. An error
-	// ends Run: the change is past the step that cannot be undone, and the
-	// node completes it as it starts again (NewCore).
+	// ends Run. A promotion or demotion is then past the step that cannot be
+	// undone, its rank or NEVER saved, and the node completes it as it starts
+	// again (NewCore). A resync changes nothing that is not its single
+	// transaction (store.Replace): the node starts again with the store it
+	// had, and resyncs again.
 	make func() error
 }
 
@@ -195,7 +197,7 @@ func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failureLog[
 			failures.failed("demotion", "this node's own record makes it a worker, but no leader-eligible peer confirms it yet: it keeps its store, and tries again", err)
 			return nil
 		}
-		change, err := c.demote(ctx, peer)
+		change, err := c.demote(ctx, h, peer)
 		if err != nil {
 			failures.failed("demotion", "demoting this node to worker failed: it keeps its store, and tries again", err)
 			return nil
@@ -217,7 +219,7 @@ func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failureLog[
 
 // confirmOwnRecord finds a store peer that holds this node's own record as
 // h, the store this node holds, does: it merges with each store peer in turn
-// (replication.MergeWith), which pushes the record to it, until one confirms
+// (mergeWith), which pushes the record to it, until one confirms
 // (confirmedBy), and returns it. It is an error if none does.
 func (c *Core) confirmOwnRecord(ctx context.Context, h *holding) (membership.PeerAddr, error) {
 	peers := c.storePeerAddrs()
@@ -226,7 +228,7 @@ func (c *Core) confirmOwnRecord(ctx context.Context, h *holding) (membership.Pee
 	}
 	var errs []error
 	for _, p := range peers {
-		err := replication.MergeWith(ctx, h.store, h.hlc, p.ID, c.peerClient(p.Addr))
+		err := c.mergeWith(ctx, h, p)
 		if confirmedBy(err) {
 			return p, nil
 		}
@@ -267,32 +269,41 @@ func (c *Core) storePeerAddrs() []membership.PeerAddr {
 
 // demote makes ready the files of a node whose own record is NEVER, which
 // peer, a store peer, confirmed that it holds (spec §12, "Leader-eligible to
-// worker"): it takes the member list that peer serves this node, as a worker
-// takes it (join.MembersOf), and saves the files of a worker with it
-// (demoteWith).
-func (c *Core) demote(ctx context.Context, peer membership.PeerAddr) (*roleChange, error) {
+// worker"), to replace h, the store it holds: it takes the member list that
+// peer serves this node, as a worker takes it (join.MembersOf), and saves the
+// files of a worker with it (demoteWith).
+func (c *Core) demote(ctx context.Context, h *holding, peer membership.PeerAddr) (*roleChange, error) {
 	list, err := join.MembersOf(ctx, c.id.ID, peer.ID, c.peerClient(peer.Addr))
 	if err != nil {
 		return nil, err
 	}
-	return c.demoteWith(list.Members, peer.ID)
+	return c.demoteWith(h, list.Members, peer.ID)
 }
 
 // demoteWith is demote, with the member list that peer served this node,
 // members, which must record this node as NEVER. In order, it:
-//  1. saves members as members.json, with the last known address of each
+//  1. logs the records of h's store that this node wrote and that no store
+//     peer is known to hold (unheldWrites), which it loses with its store
+//     (logDiscarded), as a node that led its own side of a split does
+//     (spec §12, "A node demoted from the other side of a split");
+//  2. saves members as members.json, with the last known address of each
 //     member;
-//  2. saves NEVER in node.json: from here the node is a worker, should it
+//  3. saves NEVER in node.json: from here the node is a worker, should it
 //     start again, and NewCore removes store.db (isWorker).
 //
 // A step that fails is an error, and the node keeps its store. The
 // roleChange it returns completes the demotion between runs: the node drops
 // its store and keyring, closes and deletes store.db, and makes the list its
 // member view. The leader's housekeeping deletes its wrap.
-func (c *Core) demoteWith(members []nodefiles.Member, peer uuid.UUID) (*roleChange, error) {
+func (c *Core) demoteWith(h *holding, members []nodefiles.Member, peer uuid.UUID) (*roleChange, error) {
 	if i := slices.IndexFunc(members, func(m nodefiles.Member) bool { return m.ID == c.id.ID }); i < 0 || members[i].Priority != pb.Priority_PRIORITY_NEVER {
 		return nil, fmt.Errorf("daemon: the member list of node %s does not record this node as a worker", peer)
 	}
+	unheld, err := c.unheldWrites(h)
+	if err != nil {
+		return nil, fmt.Errorf("daemon: read the store, for the records this node wrote that no peer is known to hold: %w", err)
+	}
+	c.logDiscarded("that it wrote and that no leader-eligible peer is known to hold", unheld)
 	members = addressed(members, nil, c.table.KnownAddrs())
 	if err := nodefiles.SaveMembers(c.cfg.DataDir, members); err != nil {
 		return nil, err
