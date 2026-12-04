@@ -199,6 +199,10 @@ func TestNewCoreRefusesAWorkerWithABadMemberList(t *testing.T) {
 			list[0].Addr = "no port"
 			return list
 		}, "no port"},
+		{"an approved member whose certificate key does not parse", func(list []nodefiles.Member) []nodefiles.Member {
+			list[0].CertPublicKey = []byte("not a key")
+			return list
+		}, "cert_public_key: it does not parse"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return tc.change(joinedList(t, first, w)) })

@@ -14,7 +14,8 @@ import (
 
 // The public keys a node record carries. Each has one parser, here: Check
 // runs it at intake on every PENDING or APPROVED node record, and every
-// reader of the key parses it with it.
+// reader of the key parses it with it, a copy of the key kept outside the
+// store, as in members.json, included (ParseCertKey).
 
 // The fields of a node record that hold its public keys.
 const (
@@ -27,7 +28,7 @@ const (
 // that the node's certificates carry, an ML-DSA-65 public key in PKIX DER. An
 // error names the node and the field.
 func CertPublicKey(n *pb.NodeRecord) (*mldsa.PublicKey, error) {
-	return nodeKey(n, certKeyField, n.GetCertPublicKey(), parseCertKey)
+	return nodeKey(n, certKeyField, n.GetCertPublicKey(), ParseCertKey)
 }
 
 // WebPublicKey returns n's web key, its web_public_key: the key of the web
@@ -63,7 +64,7 @@ func checkNodeKeys(n *pb.NodeRecord) error {
 		value []byte
 		parse func([]byte) error
 	}{
-		{certKeyField, n.GetCertPublicKey(), func(b []byte) error { _, err := parseCertKey(b); return err }},
+		{certKeyField, n.GetCertPublicKey(), func(b []byte) error { _, err := ParseCertKey(b); return err }},
 		{wrapKeyField, n.GetWrapPublicKey(), func(b []byte) error { _, err := parseWrapKey(b); return err }},
 		{webKeyField, n.GetWebPublicKey(), func(b []byte) error { _, err := parseWebKey(b); return err }},
 	} {
@@ -77,9 +78,9 @@ func checkNodeKeys(n *pb.NodeRecord) error {
 	return nil
 }
 
-// parseCertKey parses der as a certificate key: an ML-DSA-65 public key in
-// PKIX DER.
-func parseCertKey(der []byte) (*mldsa.PublicKey, error) {
+// ParseCertKey parses der as a certificate key, a node record's
+// cert_public_key: an ML-DSA-65 public key in PKIX DER.
+func ParseCertKey(der []byte) (*mldsa.PublicKey, error) {
 	const want = "ML-DSA-65"
 	key, err := parsePKIX[*mldsa.PublicKey](der, want)
 	if err != nil {

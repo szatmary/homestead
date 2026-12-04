@@ -17,6 +17,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -48,8 +49,9 @@ func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *m
 // checkCached returns an error unless members, a worker's member list as
 // members.json holds it, is one the worker can run with: each member has a
 // UUID, which no other has, is APPROVED or REMOVED, with a valid priority,
-// and has a node address as its last known address, or none; and the list
-// holds the worker itself.
+// and has a node address as its last known address, or none; each APPROVED
+// member's certificate key parses, as records.Check requires of its record
+// (records.ParseCertKey); and the list holds the worker itself.
 func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 	seen := make(map[uuid.UUID]bool, len(members))
 	for _, m := range members {
@@ -63,6 +65,11 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 		}
 		if _, _, err := rank.PriorityValue(m.Priority); err != nil {
 			return fmt.Errorf("member %s: %w", m.ID, err)
+		}
+		if m.State == pb.NodeState_NODE_STATE_APPROVED {
+			if _, err := records.ParseCertKey(m.CertPublicKey); err != nil {
+				return fmt.Errorf("member %s: cert_public_key: %w", m.ID, err)
+			}
 		}
 		if m.Addr != "" {
 			if _, err := transport.ParseNodeAddr(m.Addr); err != nil {
