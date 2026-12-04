@@ -129,7 +129,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterAuthServiceHandler(rpc, authService{auth: cfg.Auth})
 	pbconnect.RegisterTokenServiceHandler(rpc, tokenService{node: cfg.Node, auth: cfg.Auth})
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
-	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
+	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc)

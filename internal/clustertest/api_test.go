@@ -748,6 +748,22 @@ func (w *watching) until(t *testing.T, last func(*pb.NodesServiceWatchResponse) 
 	}
 }
 
+// end returns the error the stream ended with, once every node has done
+// what it can. A stream that does not end fails the test.
+func (w *watching) end(t *testing.T) error {
+	t.Helper()
+	var err error
+	w.c.Eventually(func() bool {
+		select {
+		case err = <-w.ended:
+			return true
+		default:
+			return false
+		}
+	}, "the Watch stream does not end")
+	return err
+}
+
 // snapshot returns the stream's first message, its snapshot.
 func (w *watching) snapshot(t *testing.T) *pb.ClusterSnapshot {
 	t.Helper()
@@ -887,14 +903,86 @@ func TestWatchEndsAcrossARoleChange(t *testing.T) {
 
 		setPriority(t, leader, member, pb.Priority_PRIORITY_NEVER)
 		c.Eventually(isWorker(t, member), "the member made NEVER does not become a worker")
-		select {
-		case err := <-w.ended:
-			if err == nil {
-				t.Fatal("the stream ended with no error")
-			}
-		default:
-			t.Fatal("the stream the member served did not end as its role changed")
-		}
+		// Watch ends with no error, but the caller may see the stream cut
+		// instead: the run closes its connections as the call's context ends
+		// (daemon.Core.runRole).
+		w.end(t)
 		c.watch(t, public, read).snapshot(t)
 	})
+}
+
+// A Watch stream ends Unauthenticated, having sent nothing more, once its
+// credential is no longer valid: a token revoked, a session logged out, or
+// every session ended by a change of the password. A ranked follower that
+// serves the stream ends it as the deletion reaches its store.
+func TestWatchEndsWhenItsCredentialEnds(t *testing.T) {
+	// Each begin returns the credential the stream is called with, and end,
+	// which makes it invalid through public, the leader's API.
+	for _, tc := range []struct {
+		name  string
+		begin func(t *testing.T, leader *Node, public publicAPI) (credential context.Context, end func() error)
+	}{
+		{"a token revoked", func(t *testing.T, leader *Node, public publicAPI) (context.Context, func() error) {
+			svc, err := leader.Core.Auth()
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain, rec, err := svc.CreateToken("watcher", auth.ScopeRead)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
+			return withToken(t.Context(), plain), func() error {
+				_, err := public.tokens.Revoke(write, &pb.TokenServiceRevokeRequest{Id: rec.GetId()})
+				return err
+			}
+		}},
+		{"a session logged out", func(t *testing.T, leader *Node, public publicAPI) (context.Context, func() error) {
+			setUp(t, leader, public)
+			session := withCookie(t.Context(), logInThrough(t, public))
+			return session, func() error {
+				_, err := public.auth.Logout(session, &pb.AuthServiceLogoutRequest{})
+				return err
+			}
+		}},
+		{"the password changed", func(t *testing.T, leader *Node, public publicAPI) (context.Context, func() error) {
+			setUp(t, leader, public)
+			session := withCookie(t.Context(), logInThrough(t, public))
+			return session, func() error {
+				_, err := public.auth.ChangePassword(session, &pb.AuthServiceChangePasswordRequest{OldPassword: password, NewPassword: "another horse battery"})
+				return err
+			}
+		}},
+	} {
+		for _, follower := range []bool{false, true} {
+			at := "the leader"
+			if follower {
+				at = "a ranked follower"
+			}
+			t.Run(tc.name+", at "+at, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := New(t)
+					leader := c.Init() // NORMAL
+					server := leader
+					if follower {
+						server = c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+						c.Advance(probation + oneRound)
+						c.Eventually(leads(leader, leader, server), "the first node does not lead")
+					}
+					credential, end := tc.begin(t, leader, c.publicAPI(t, browserAddr, leader))
+					c.Eventually(func() bool { return c.StoresEqual(leader, server) }, "the credential does not reach the node that serves the stream")
+					w := c.watch(t, c.publicAPI(t, browserAddr, server), credential)
+					w.snapshot(t)
+
+					if err := end(); err != nil {
+						t.Fatal(err)
+					}
+					wantCode(t, "the stream, once its credential ended", w.end(t), connect.CodeUnauthenticated)
+					if n := len(w.messages); n != 0 {
+						t.Fatalf("the stream sent %d messages after its credential ended, want none", n)
+					}
+				})
+			})
+		}
+	}
 }

@@ -15,36 +15,46 @@ import (
 )
 
 // NewInterceptor lets a call through only if its caller has the access the
-// call's policy states (Policies): anyone for AccessNone; otherwise the
-// caller the call's cookie or token proves, whom a authenticates, and whose
-// session or scope allows the access. A call with no valid credential is
-// Unauthenticated, and one whose caller the access does not allow,
-// PermissionDenied. A call with no policy, or one whose access is unset, is
-// refused, as Internal: the policy is missing.
+// call's policy states (authorize).
 func NewInterceptor(a *auth.Service) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			policy, ok := Policies[spec.Procedure]
-			switch {
-			case !ok || policy.Access == 0:
-				return fmt.Errorf("api: %s has no access policy, so no caller may call it", spec.Procedure)
-			case policy.Access == AccessNone:
-				return next(ctx, spec, stream)
-			}
-			h, err := credentials(ctx)
-			if err != nil {
+			if err := authorize(ctx, a, spec.Procedure); err != nil {
 				return err
-			}
-			caller, err := a.Authenticate(h)
-			if err != nil {
-				return err
-			}
-			if !policy.Access.allows(caller) {
-				return connect.Errorf(connect.CodePermissionDenied, "api: %s needs %s access, which the caller's credential does not allow", spec.Procedure, policy.Access)
 			}
 			return next(ctx, spec, stream)
 		}
 	}
+}
+
+// authorize returns nil if the caller of the call whose context ctx is has
+// the access that procedure's policy states (Policies): anyone has
+// AccessNone; any other access, only the caller the call's cookie or token
+// proves, whom a authenticates now, and whose session or scope allows it.
+// A call with no valid credential is Unauthenticated, and one whose caller
+// the access does not allow, PermissionDenied. A procedure with no policy,
+// or one whose access is unset, is refused, as Internal: the policy is
+// missing.
+func authorize(ctx context.Context, a *auth.Service, procedure string) error {
+	policy, ok := Policies[procedure]
+	switch {
+	case !ok || policy.Access == 0:
+		return fmt.Errorf("api: %s has no access policy, so no caller may call it", procedure)
+	case policy.Access == AccessNone:
+		return nil
+	}
+	h, err := credentials(ctx)
+	if err != nil {
+		return err
+	}
+	caller, err := a.Authenticate(h)
+	if err != nil {
+		return err
+	}
+	if !policy.Access.allows(caller) {
+		return connect.Errorf(connect.CodePermissionDenied, "api: %s needs %s access, which the caller's credential does not allow", procedure, policy.Access)
+	}
+	return nil
 }
 
 // credentials returns the headers of the call whose context ctx is that

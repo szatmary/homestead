@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -20,6 +21,7 @@ import (
 // user makes to them.
 type nodesService struct {
 	node    Node
+	auth    *auth.Service // authenticates a Watch's caller again as it wakes
 	joins   *join.Server
 	history *nodeinfo.History
 	port    string // the port of this node's own web page

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 
-	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -15,21 +14,31 @@ import (
 )
 
 // Watch sends the cluster as it stands, then each change, as public.proto
-// states, until the call ends. A node change, or a change of the key wraps
-// or settings, is seen as its record is stored; a change of the peers that
-// leader choice and the skewed pairs follow, as the membership table
-// reports it (OnChange); and every membership.Interval the rest, which
-// nothing reports: usage samples, and this node's own eligibility, which
-// its probation's end changes.
+// states, until the call ends. It wakes as a record of a kind in wakes is
+// stored; as the membership table reports a change of the peers that leader
+// choice and the skewed pairs follow (OnChange); and every
+// membership.Interval. Woken, it takes every wake already pending, so that a
+// burst of records costs one view.
+//
+// Woken, it authenticates the call's credential again (authorize) before it
+// reads the view: once the credential is no longer valid, as when its token
+// is revoked or its session ended, the stream ends Unauthenticated, and
+// sends nothing more. On a ranked follower, that is as the deletion reaches
+// the follower's store.
 //
 // The call's context is the node's, for the run of its tasks it came in
 // (daemon.Core): when the node stops, or its role changes, the context ends,
-// and Watch with it, before the node releases its store. The caller calls
-// Watch again, and the node that serves it then, or forwards it, starts
-// over. Watch starts no goroutine.
+// and Watch with it, with no error, before the node releases its store:
+// public.proto lets the stream end at any time. The caller calls Watch
+// again, and the node that serves it then, or forwards it, starts over.
+// Watch starts no goroutine.
 func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest, stream pbconnect.NodesServiceWatchServerStream) error {
 	stored, unsubscribe := s.node.Store().Subscribe()
 	defer unsubscribe()
+	// Skew comes from OnChange, not from this tick. The tick is the part of
+	// the view the clock drives: the usage that heartbeats bring, the end of
+	// a node's probation, and last_heard. changes sends only what differs,
+	// so a tick that changes nothing sends nothing.
 	tick := s.node.Clock().NewTicker(membership.Interval)
 	defer tick.Stop()
 	changed := s.node.Table().OnChange()
@@ -43,17 +52,34 @@ func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest,
 	for {
 		select {
 		case <-ctx.Done():
-			return connect.NewError(connect.CodeUnavailable, "api: the node ended the stream, as it stops or changes its role: call Watch again")
+			return nil
 		case r, ok := <-stored:
 			if !ok {
-				return errors.New("api: Watch: the store closed while the call was live")
+				return errStoreClosed
 			}
-			if !viewed[r.Key.Kind] {
+			if !wakes[r.Key.Kind] {
 				continue
 			}
 		case <-changed:
 			changed = s.node.Table().OnChange()
 		case <-tick.C():
+		}
+	pending:
+		for {
+			select {
+			case _, ok := <-stored:
+				if !ok {
+					return errStoreClosed
+				}
+			case <-changed:
+				changed = s.node.Table().OnChange()
+			case <-tick.C():
+			default:
+				break pending
+			}
+		}
+		if err := authorize(ctx, s.auth, pbconnect.NodesServiceWatchProcedure); err != nil {
+			return err
 		}
 		v, err := s.view()
 		if err != nil {
@@ -68,9 +94,20 @@ func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest,
 	}
 }
 
-// viewed holds the kinds of record a view reads: a record of another kind
-// changes no view.
-var viewed = map[store.Kind]bool{store.KindNode: true, store.KindKeyWrap: true, store.KindSetting: true}
+// errStoreClosed ends a Watch whose node's store closed while the call was
+// live: the node drains every call before it releases its store (Node).
+var errStoreClosed = errors.New("api: Watch: the store closed while the call was live")
+
+// wakes holds the kinds of record whose change wakes Watch: those a view
+// reads, nodes, key wraps and settings; and those a credential names, tokens
+// and sessions. A secret wakes nothing.
+var wakes = map[store.Kind]bool{
+	store.KindNode:    true,
+	store.KindKeyWrap: true,
+	store.KindSetting: true,
+	store.KindToken:   true,
+	store.KindSession: true,
+}
 
 // changes returns the events that bring a caller that holds sent, the view
 // it was sent last, to next, in the order public.proto states: node events;
