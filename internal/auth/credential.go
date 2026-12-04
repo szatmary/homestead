@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // A credential is something a caller proves it knows, whose Argon2id hash a
@@ -29,7 +30,7 @@ type credential struct {
 // hash runs, it is ErrRateLimited. If given does not match it is c.wrong,
 // which addr waits after.
 func (s *Service) check(c credential, given, addr string, then func()) ([]byte, error) {
-	stored, ok, err := s.keyring.LookupSecret(s.store, c.secret)
+	stored, ok, err := s.lookupSecret(c.secret)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +85,7 @@ func (s *Service) afterCheck() {
 func (s *Service) whileUnchanged(c credential, checked []byte, write func() error) error {
 	s.passwordMu.Lock()
 	defer s.passwordMu.Unlock()
-	current, ok, err := s.keyring.LookupSecret(s.store, c.secret)
+	current, ok, err := s.lookupSecret(c.secret)
 	if err != nil {
 		return err
 	}
@@ -94,16 +95,32 @@ func (s *Service) whileUnchanged(c credential, checked []byte, write func() erro
 	return write()
 }
 
+// lookupSecret opens the system secret called name from one read of the
+// node's store (secrets.Keyring.LookupSecret); ok is false if it is missing.
+func (s *Service) lookupSecret(name string) (value []byte, ok bool, err error) {
+	err = s.node.WithStore(func(st *store.Store, kr *secrets.Keyring) error {
+		var err error
+		value, ok, err = kr.LookupSecret(st, name)
+		return err
+	})
+	return value, ok, err
+}
+
 // putSecret seals value as the system secret called name, with the cluster's
 // current data key, and writes it.
 func (s *Service) putSecret(name string, value []byte) error {
-	dk, err := s.keyring.Current(s.store)
+	var k store.Key
+	var rec []byte
+	err := s.node.WithStore(func(st *store.Store, kr *secrets.Keyring) error {
+		dk, err := kr.Current(st)
+		if err != nil {
+			return err
+		}
+		k, rec, err = secrets.SealRecord(dk, name, value)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	k, rec, err := secrets.SealRecord(dk, name, value)
-	if err != nil {
-		return err
-	}
-	return s.writer.Write(k, rec, false)
+	return s.node.Write(k, rec, false)
 }

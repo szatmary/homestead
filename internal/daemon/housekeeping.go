@@ -19,7 +19,9 @@ const housekeepingInterval = 60 * time.Second
 //   - wrap housekeeping keeps the key wraps in the store in step with the
 //     leader-eligible nodes (secrets.Housekeeper, spec §8);
 //   - pending-join expiry deletes each pending join an hour old
-//     (join.Server.ExpirePending, spec §11).
+//     (join.Server.ExpirePending, spec §11);
+//   - session sweep deletes the record of each session that has expired
+//     (auth.Service.SweepSessions, spec §15).
 //
 // It runs every job when this node begins leading and every
 // housekeepingInterval, and wrap housekeeping after every store change to a
@@ -90,6 +92,7 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 	return &housekeeping{core: c, jobs: []*housekeepingJob{
 		c.newHousekeepingJob("wrap housekeeping", true, wraps.Run),
 		c.newHousekeepingJob("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
+		c.newHousekeepingJob("session sweep", false, func(context.Context) error { return c.auth.SweepSessions() }),
 	}}
 }
 

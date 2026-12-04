@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -72,7 +73,12 @@ func (s Scope) Allows(need Scope) bool {
 // record holds its SHA-256. It reads every token record: a cluster has few.
 func (s *Service) authenticateToken(plain string) (Principal, error) {
 	sum := opaqueSum(plain)
-	tokens, err := records.Tokens(s.store)
+	var tokens []*pb.TokenRecord
+	err := s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		tokens, err = records.Tokens(st)
+		return err
+	})
 	if err != nil {
 		return Principal{}, err
 	}
@@ -113,7 +119,7 @@ func (s *Service) CreateToken(name string, scope Scope) (plain string, rec *pb.T
 	if err != nil {
 		return "", nil, fmt.Errorf("auth: encode the record of token %q: %w", name, err)
 	}
-	if err := s.writer.Write(tokenKey(rec.GetId()), value, false); err != nil {
+	if err := s.node.Write(tokenKey(rec.GetId()), value, false); err != nil {
 		return "", nil, err
 	}
 	return plain, rec, nil
@@ -123,14 +129,14 @@ func (s *Service) CreateToken(name string, scope Scope) (plain string, rec *pb.T
 // nothing. An ID that no live token has is ErrUnknownToken.
 func (s *Service) RevokeToken(id string) error {
 	k := tokenKey(id)
-	_, ok, err := s.store.Get(k)
+	ok, err := s.holds(k)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("%w: no token has ID %q", ErrUnknownToken, id)
 	}
-	return s.writer.Delete(k)
+	return s.node.Delete(k)
 }
 
 // tokenKey is the store key of the record of the token whose ID is id.

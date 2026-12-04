@@ -26,8 +26,8 @@
 //   - run.go: the port and the goroutines of a running node;
 //   - replicator.go: merge on connect, following the leader, and hand-off;
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
-//     wraps in step with the leader-eligible nodes, and expiring pending
-//     joins;
+//     wraps in step with the leader-eligible nodes, expiring pending joins,
+//     and sweeping expired sessions;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport.
 package daemon
@@ -45,6 +45,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
@@ -143,6 +144,17 @@ type Core struct {
 	// worker. Run changes it, and cached, only between runs of the node's
 	// tasks, as the node's role changes (role.go, resync.go).
 	held atomic.Pointer[holding]
+	// roleMu holds the node's role for a caller outside the node's tasks and
+	// the calls served on its port, which Run does not drain before a role
+	// change: such a caller uses the store under roleMu held for reading
+	// (WithStore), and the release of the store (release) holds it for
+	// writing, so no store is released while such a caller uses it. It is
+	// taken before writeMu, never after.
+	roleMu sync.RWMutex
+
+	// auth is this node's one authentication service, for its whole run,
+	// through every role change: it reads the store through WithStore.
+	auth *auth.Service
 
 	// cached is a worker's member list, as members.json holds it; nil on a
 	// node that holds a store.
@@ -385,6 +397,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
 	c.joins = join.NewServer(c)
+	c.auth = auth.NewService(c, c.cfg.Clock)
 }
 
 // requireMember returns c if it is a member, and panics with a message naming
@@ -424,6 +437,10 @@ func (c *Core) heldStore(what string) *holding {
 // holdsStore reports whether this member holds a store: it is not a worker.
 func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 
+// ErrNoStore means a node was asked for its store, or for what needs one, and
+// holds none.
+var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster")
+
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
 
@@ -432,7 +449,8 @@ func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
 // A role change closes the store, or replaces it (roleChange), so Store is
 // safe to call, and its store to use, only from the node's own tasks and from
 // calls served on its port: Run drains both before every role change. Any
-// other caller must hold the node's role for as long as it uses the store.
+// other caller must hold the node's role for as long as it uses the store:
+// WithStore does.
 func (c *Core) Store() *store.Store { return c.requireStore("Store").store }
 
 // Table is what this node knows of its peers.
@@ -442,6 +460,41 @@ func (c *Core) Table() *membership.Table { return c.requireMember("Table").table
 // which holds no wrap of a data key (spec §8). It is safe to call, and its
 // keyring to use, only where Store is.
 func (c *Core) Keyring() *secrets.Keyring { return c.requireStore("Keyring").keyring }
+
+// WithStore runs use with this node's store and keyring, and holds the
+// node's role until use returns, so that no role change releases them
+// meanwhile: a demotion, or the end of a removed node, waits for use
+// (release). A resync replaces the store's records in one transaction, and
+// releases neither. It is how a caller that Run does not drain uses the
+// store, as Store's contract requires: the node's auth.Service reads it so.
+// On a node that holds no store, a worker, it is ErrNoStore, and use does not
+// run. use must not call WithStore, even through another call: a role change
+// waiting for the outer call would hold off the inner one for ever.
+func (c *Core) WithStore(use func(*store.Store, *secrets.Keyring) error) error {
+	c.requireMember("WithStore")
+	c.roleMu.RLock()
+	defer c.roleMu.RUnlock()
+	h := c.held.Load()
+	if h == nil {
+		return ErrNoStore
+	}
+	return use(h.store, h.keyring)
+}
+
+// Auth is this node's authentication service (spec §15). The node has one
+// for its whole run, through every role change: it counts the node's
+// attempts to log in, and runs one password hash at a time, whatever the
+// node's role. It reads the store the node holds at each call (WithStore),
+// and writes through the node's write path (Write, Delete). On a worker,
+// which holds no store and forwards every public call, Auth is ErrNoStore;
+// and a node demoted to worker since Auth returned fails each call of the
+// service with ErrNoStore.
+func (c *Core) Auth() (*auth.Service, error) {
+	if !c.requireMember("Auth").holdsStore() {
+		return nil, ErrNoStore
+	}
+	return c.auth, nil
+}
 
 // Clock is the node's clock.
 func (c *Core) Clock() clock.Clock { return c.cfg.Clock }

@@ -10,6 +10,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -25,7 +26,13 @@ const SessionLifetime = 30 * 24 * time.Hour
 // plain, if it is live and has not expired.
 func (s *Service) authenticateSession(plain string) (Principal, error) {
 	sum := opaqueSum(plain)
-	rec, ok, err := records.Session(s.store, records.SessionID(sum[:]))
+	var rec *pb.SessionRecord
+	var ok bool
+	err := s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		rec, ok, err = records.Session(st, records.SessionID(sum[:]))
+		return err
+	})
 	if err != nil {
 		return Principal{}, err
 	}
@@ -47,7 +54,7 @@ func (s *Service) beginSession() (*http.Cookie, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth: encode a session record: %w", err)
 	}
-	if err := s.writer.Write(sessionKey(sum[:]), value, false); err != nil {
+	if err := s.node.Write(sessionKey(sum[:]), value, false); err != nil {
 		return nil, err
 	}
 	return &http.Cookie{
@@ -67,14 +74,14 @@ func (s *Service) beginSession() (*http.Cookie, error) {
 func (s *Service) Logout(plain string) error {
 	sum := opaqueSum(plain)
 	k := sessionKey(sum[:])
-	_, ok, err := s.store.Get(k)
+	ok, err := s.holds(k)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("%w: the session ID names no session: it was logged out, or never was one", ErrUnauthenticated)
 	}
-	return s.writer.Delete(k)
+	return s.node.Delete(k)
 }
 
 // SweepSessions deletes the record of every session that has expired. The
@@ -95,7 +102,12 @@ func (s *Service) endSessions() error {
 // deleteSessions deletes the record of every session for which ends is true.
 // The first error ends it.
 func (s *Service) deleteSessions(ends func(*pb.SessionRecord) bool) error {
-	sessions, err := records.Sessions(s.store)
+	var sessions []*pb.SessionRecord
+	err := s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		sessions, err = records.Sessions(st)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -103,7 +115,7 @@ func (s *Service) deleteSessions(ends func(*pb.SessionRecord) bool) error {
 		if !ends(rec) {
 			continue
 		}
-		if err := s.writer.Delete(sessionKey(rec.GetSha256())); err != nil {
+		if err := s.node.Delete(sessionKey(rec.GetSha256())); err != nil {
 			return err
 		}
 	}

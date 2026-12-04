@@ -3,6 +3,11 @@
 // browser session; and scripts, by API tokens of a scope. The store holds the
 // password's and the setup code's Argon2id hashes as system secrets, and the
 // SHA-256 of each session ID and token, never the credential itself.
+//
+// A node has one Service for its whole run. The Service holds no store: it
+// reads the one its node holds at each call (Node.WithStore), so it follows
+// the node's role changes, and on a node that holds no store, a worker, each
+// call fails with the node's error.
 package auth
 
 import (
@@ -34,21 +39,27 @@ var (
 	ErrBadCode = errors.New("auth: wrong setup code")
 	// ErrBadPassword means a password is not the admin password.
 	ErrBadPassword = errors.New("auth: wrong password")
-	// ErrRateLimited means a call was refused before anything was checked:
-	// an attempt to log in, complete setup or change the password whose
-	// address failed too recently or has another attempt in progress, or
-	// that would exceed the attempts allowed in a second (Limiter); or any
-	// call that hashes, IssueSetupCode among them, while another hash runs
+	// ErrRateLimited means an attempt to log in, complete setup or change the
+	// password was refused before anything was checked: its address failed
+	// too recently or has another attempt in progress, or it would exceed the
+	// attempts allowed in a second (Limiter), or another hash runs
 	// (hashGate).
 	ErrRateLimited = errors.New("auth: too many attempts")
 	// ErrUnknownToken means no token has the ID given.
 	ErrUnknownToken = errors.New("auth: no such token")
 )
 
-// RecordWriter is the write path of the node a Service runs on,
-// daemon.Core's: Write stores a record, and Delete a deletion marker, only if
-// the record passes records.Check and the node leads.
-type RecordWriter interface {
+// Node is the node a Service runs on, as daemon.Core is: the store it holds,
+// with the keyring of the data keys it unwraps from that store, and its write
+// path.
+type Node interface {
+	// WithStore runs use with the node's store and keyring, which stay the
+	// node's until use returns: no change of the node's role releases them
+	// meanwhile. On a node that holds no store it is an error, and use does
+	// not run. use must not call WithStore.
+	WithStore(use func(*store.Store, *secrets.Keyring) error) error
+	// Write stores a record, and Delete a deletion marker, only if the record
+	// passes records.Check and the node leads.
 	Write(k store.Key, value []byte, sticky bool) error
 	Delete(k store.Key) error
 }
@@ -58,9 +69,7 @@ type RecordWriter interface {
 // holds the store and the cluster's data key: the leader, for every call that
 // writes. It is safe for concurrent use.
 type Service struct {
-	store   *store.Store
-	keyring *secrets.Keyring
-	writer  RecordWriter
+	node    Node
 	clock   clock.Clock
 	limiter *Limiter
 	gate    hashGate
@@ -78,12 +87,13 @@ type Service struct {
 	credentialChecked func()
 }
 
-// NewService returns the Service of a node: it reads s, opens and seals the
-// system secrets with keyring's data keys, writes through w, and reads the
-// time from c. A node has one Service, which counts the node's attempts to
-// log in and runs its password hashes one at a time.
-func NewService(s *store.Store, keyring *secrets.Keyring, w RecordWriter, c clock.Clock) *Service {
-	return &Service{store: s, keyring: keyring, writer: w, clock: c, limiter: NewLimiter(c)}
+// NewService returns the Service of node n: it reads n's store, and opens and
+// seals the system secrets with n's keyring, through n.WithStore, at each
+// call; it writes through n; and it reads the time from c. A node has one
+// Service for its whole run, through every change of its role: it counts the
+// node's attempts to log in, and runs its password hashes one at a time.
+func NewService(n Node, c clock.Clock) *Service {
+	return &Service{node: n, clock: c, limiter: NewLimiter(c), gate: newHashGate()}
 }
 
 // Principal is who made a request: the admin, by a session, or the holder of
@@ -133,4 +143,14 @@ func bearerToken(h http.Header) (token string, ok bool, err error) {
 		return "", false, fmt.Errorf("%w: the Authorization header is not \"Bearer <token>\"", ErrUnauthenticated)
 	}
 	return token, true, nil
+}
+
+// holds reports whether the node's store holds a live record at k.
+func (s *Service) holds(k store.Key) (ok bool, err error) {
+	err = s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		_, ok, err = st.Get(k)
+		return err
+	})
+	return ok, err
 }

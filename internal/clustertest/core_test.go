@@ -1,6 +1,7 @@
 package clustertest
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -350,6 +351,49 @@ func TestSkewedNodeDoesNotBlockLeaderElection(t *testing.T) { // spec §17 [12]
 		c.Advance(twoRounds)
 		c.Eventually(c.storesEqual(all...), "the stores differ once the clock is corrected")
 		c.Eventually(leads(best, all...), "the best node does not lead all three once the clock is corrected")
+	})
+}
+
+// skewedPair is the membership.SkewedPair of nodes m and n.
+func skewedPair(m, n *Node) membership.SkewedPair {
+	p := membership.SkewedPair{A: m.Core.ID(), B: n.Core.ID()}
+	if bytes.Compare(p.B[:], p.A[:]) < 0 {
+		p.A, p.B = p.B, p.A
+	}
+	return p
+}
+
+// skewedPairsAre returns a condition that holds when n knows of exactly the
+// skewed pairs want.
+func skewedPairsAre(n *Node, want ...membership.SkewedPair) func() bool {
+	return func() bool { return slices.Equal(n.Core.Table().SkewedPairs(), want) }
+}
+
+// Every node knows every skewed pair, not only its own (spec §12,
+// "Visibility"): with x's and y's clocks 12 minutes apart, and each 6 minutes
+// from first's, first is skewed against neither, and knows the pair x–y from
+// their heartbeats. Once their clocks agree, the pair goes.
+func TestEveryNodeKnowsEverySkewedPair(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		first := c.Init()
+		x := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		y := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+
+		c.SetNodeClock(first, 6*time.Minute)
+		c.SetNodeClock(y, 12*time.Minute)
+		c.Advance(twoRounds)
+		c.Eventually(skewedPairsAre(first, skewedPair(x, y)), "the first node does not know the pair x–y, skewed against each other")
+		for _, n := range []*Node{x, y} {
+			if skewed(first, n)() {
+				t.Fatalf("the first node is skewed against %s, whose clock is 6 minutes from its own", n.Name)
+			}
+		}
+
+		c.SetNodeClock(y, 6*time.Minute)
+		c.Advance(twoRounds)
+		c.Eventually(skewedPairsAre(first), "the pair x–y stays once their clocks agree")
 	})
 }
 

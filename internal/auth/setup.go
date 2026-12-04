@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"strings"
@@ -58,9 +59,13 @@ var setupCodeKey = store.Key{Kind: store.KindSecret, ID: secrets.SecretSetupCode
 // SetupNeeded reports whether a setup code is outstanding, so the web page
 // shows its setup form: from IssueSetupCode, which homestead init and
 // homestead reset-password call, until CompleteSetup.
-func (s *Service) SetupNeeded() (bool, error) {
-	_, ok, err := records.Secret(s.store, secrets.SecretSetupCode)
-	return ok, err
+func (s *Service) SetupNeeded() (needed bool, err error) {
+	err = s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		_, needed, err = records.Secret(st, secrets.SecretSetupCode)
+		return err
+	})
+	return needed, err
 }
 
 // IssueSetupCode makes a new setup code outstanding, in place of any that
@@ -68,15 +73,18 @@ func (s *Service) SetupNeeded() (bool, error) {
 // secret, with the parameters of a password's (controller's ruling): a
 // machine removed from the cluster keeps its copy of the store and the data
 // key (spec §8), and must not recover an outstanding code from it quickly.
-// The hash runs through the hashGate, so while another hash runs it is
-// ErrRateLimited. The admin password, if one is set, stands until
+// The hash runs through the hashGate. homestead init and homestead
+// reset-password call IssueSetupCode, locally and only as root, so it is never
+// refused for another hash under way, as an attempt from the network is: it
+// waits for that hash to finish, until ctx ends, and then returns an error
+// wrapping ctx's. The admin password, if one is set, stands until
 // CompleteSetup replaces it. It writes the code under passwordMu, so the code
 // cannot change between a CompleteSetup's last look at it and its deletion
 // of it.
-func (s *Service) IssueSetupCode() (string, error) {
+func (s *Service) IssueSetupCode(ctx context.Context) (string, error) {
 	code := NewSetupCode()
 	var encoded string
-	if err := s.gate.run(func() error { encoded = HashPassword(code); return nil }); err != nil {
+	if err := s.gate.wait(ctx, func() error { encoded = HashPassword(code); return nil }); err != nil {
 		return "", err
 	}
 	s.passwordMu.Lock()
@@ -113,6 +121,6 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 		if err := s.setAdminPassword(encoded); err != nil {
 			return err
 		}
-		return s.writer.Delete(setupCodeKey)
+		return s.node.Delete(setupCodeKey)
 	})
 }

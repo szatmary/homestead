@@ -30,6 +30,7 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 		{"not eligible", heartbeat(a, report(4, false), start)},
 		{"resyncing", heartbeat(a, resyncing, start)},
 		{"tier 2", heartbeat(a, report(2, true), start)},
+		{"with skewed peers", Heartbeat{From: a, Report: idle, Wall: start, SkewedPeers: []uuid.UUID{b, c}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,7 +102,7 @@ func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
 
 func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 	valid := func() *pb.Heartbeat {
-		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
+		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}, SkewedPeers: []uuid.UUID{c}})
 	}
 	tests := []struct {
 		name   string
@@ -127,6 +128,9 @@ func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 		{"peer the nil UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.Peers[0].Id = uuid.Nil.String(); return m }, "field peers[0].id"},
 		{"peer with no address", func(m *pb.Heartbeat) *pb.Heartbeat { m.Peers[0].Addr = ""; return m }, "field peers[0].addr"},
 		{"peer address with no port", func(m *pb.Heartbeat) *pb.Heartbeat { m.Peers[0].Addr = "10.0.0.2"; return m }, "field peers[0].addr"},
+		{"skewed peer not a UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers[0] = "kitchen"; return m }, "field skewed_peers[0]"},
+		{"skewed peer the nil UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers[0] = uuid.Nil.String(); return m }, "field skewed_peers[0]"},
+		{"skewed peer the sender itself", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers = append(m.SkewedPeers, a.String()); return m }, "field skewed_peers[1]: node " + a.String() + " is the sender"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

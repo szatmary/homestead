@@ -907,7 +907,8 @@ type Heartbeat struct {
 	// The sender's store is ahead of its wall clock by more than the skew
 	// limit, and it is re-syncing: its peers treat it as skewed until it no
 	// longer says so.
-	Resyncing     bool `protobuf:"varint,8,opt,name=resyncing,proto3" json:"resyncing,omitempty"`
+	Resyncing     bool     `protobuf:"varint,8,opt,name=resyncing,proto3" json:"resyncing,omitempty"`
+	SkewedPeers   []string `protobuf:"bytes,9,rep,name=skewed_peers,json=skewedPeers,proto3" json:"skewed_peers,omitempty"` // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -996,6 +997,13 @@ func (x *Heartbeat) GetResyncing() bool {
 		return x.Resyncing
 	}
 	return false
+}
+
+func (x *Heartbeat) GetSkewedPeers() []string {
+	if x != nil {
+		return x.SkewedPeers
+	}
+	return nil
 }
 
 type PeerAddr struct {
@@ -1297,7 +1305,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\x8e\x02\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xb1\x02\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -1306,7 +1314,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x04wall\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04wall\x12)\n" +
 	"\x05usage\x18\x06 \x01(\v2\x13.homestead.v1.UsageR\x05usage\x12,\n" +
 	"\x05peers\x18\a \x03(\v2\x16.homestead.v1.PeerAddrR\x05peers\x12\x1c\n" +
-	"\tresyncing\x18\b \x01(\bR\tresyncing\".\n" +
+	"\tresyncing\x18\b \x01(\bR\tresyncing\x12!\n" +
+	"\fskewed_peers\x18\t \x03(\tR\vskewedPeers\".\n" +
 	"\bPeerAddr\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\"\xc8\x01\n" +

@@ -3,10 +3,13 @@
 // peer whose address it knows a heartbeat every Interval; a peer heard from
 // within DownAfter, in either direction, is connected. A peer whose wall
 // clock differs from this node's by more than SkewLimit, or that says it is
-// resyncing, is skewed, and counts for nothing in leader choice. A peer's
-// rank comes from the priority that this node's own member view records for
-// it, never from the peer itself. The leader is the lowest-ranked eligible
-// node among this node and its connected, non-skewed peers.
+// resyncing, is skewed, and counts for nothing in leader choice. Each
+// heartbeat reports the peers its sender counts skewed, so every node knows
+// every skewed pair, its own and its peers' (spec section 12, "Visibility").
+// A peer's rank comes from the priority that this node's own member view
+// records for it, never from the peer itself. The leader is the
+// lowest-ranked eligible node among this node and its connected, non-skewed
+// peers.
 package membership
 
 import (
@@ -86,7 +89,8 @@ func (s Status) rank(id uuid.UUID) (r rank.Rank, ranked bool, err error) {
 }
 
 // Heartbeat is one heartbeat: a node's Report, from that node, with the
-// sender's wall-clock time and the addresses it knows.
+// sender's wall-clock time, the addresses it knows, and the peers it counts
+// skewed.
 type Heartbeat struct {
 	From uuid.UUID
 	Report
@@ -94,6 +98,10 @@ type Heartbeat struct {
 	Wall time.Time
 	// Peers are the sender's known addresses, its Table's KnownAddrs.
 	Peers []PeerAddr
+	// SkewedPeers are the connected peers the sender counts skewed, in order
+	// of UUID, from its Table: none is the sender itself. Each node's
+	// SkewedPairs hold them.
+	SkewedPeers []uuid.UUID
 }
 
 // check returns an error naming the first field of hb that breaks a rule
@@ -124,6 +132,9 @@ func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 	}
 	for _, p := range hb.Peers {
 		m.Peers = append(m.Peers, &pb.PeerAddr{Id: p.ID.String(), Addr: p.Addr})
+	}
+	for _, id := range hb.SkewedPeers {
+		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
 	return m
 }
@@ -174,6 +185,17 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
 		}
 		hb.Peers = append(hb.Peers, PeerAddr{ID: id, Addr: addr})
+	}
+	for i, s := range m.GetSkewedPeers() {
+		field := fmt.Sprintf("skewed_peers[%d]", i)
+		id, err := parseNodeID(s)
+		if err != nil {
+			return Heartbeat{}, fieldError(field, err)
+		}
+		if id == from {
+			return Heartbeat{}, fieldError(field, fmt.Errorf("node %s is the sender, which is never skewed against itself", id))
+		}
+		hb.SkewedPeers = append(hb.SkewedPeers, id)
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, err

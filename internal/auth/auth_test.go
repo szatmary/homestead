@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -42,10 +44,10 @@ const (
 // fixture is a Service on a node that leads. The node's store holds the
 // cluster's data key, wrapped for the node, and its keyring holds the key.
 type fixture struct {
-	store  storetest.Fixture
-	clock  *clock.Fake
-	writer *leader
-	svc    *Service
+	store storetest.Fixture
+	clock *clock.Fake
+	node  *leader
+	svc   *Service
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -70,24 +72,42 @@ func newFixture(t *testing.T) *fixture {
 	if unusable, err := keyring.Refresh(f.Store); err != nil || len(unusable) != 0 {
 		t.Fatalf("Refresh = %v, %v", unusable, err)
 	}
-	w := &leader{f: f}
-	return &fixture{store: f, clock: wall, writer: w, svc: NewService(f.Store, keyring, w, wall)}
+	n := &leader{f: f, keyring: keyring}
+	return &fixture{store: f, clock: wall, node: n, svc: NewService(n, wall)}
 }
 
-// leader is the write path of a node that leads, as daemon.Core's is: it
-// stores a record, or a deletion marker, only if records.Check accepts it.
-// A test sets fail to make chosen writes fail, as they do on a node that
-// stops leading or whose disk fails: a write or delete of a key for which
-// fail returns an error fails with it, and changes nothing.
+// leader is a node that leads, as a Service's Node, as daemon.Core is: it
+// lends its store and keyring (WithStore), and it stores a record, or a
+// deletion marker, only if records.Check accepts it.
+//   - A test sets fail to make chosen writes fail, as they do on a node that
+//     stops leading or whose disk fails: a write or delete of a key for which
+//     fail returns an error fails with it, and changes nothing.
+//   - A test sets released to make the node hold no store, as a node demoted
+//     to worker does: WithStore, Write and Delete then fail with errNoStore.
 type leader struct {
-	f    storetest.Fixture
-	fail func(k store.Key, deleting bool) error
+	f        storetest.Fixture
+	keyring  *secrets.Keyring
+	fail     func(k store.Key, deleting bool) error
+	released bool
 }
 
 // errWriteFailed is the error of a write that a test makes fail.
 var errWriteFailed = errors.New("the test failed this write")
 
+// errNoStore is the error of the fixture's node once it holds no store.
+var errNoStore = errors.New("the test's node holds no store")
+
+func (l *leader) WithStore(use func(*store.Store, *secrets.Keyring) error) error {
+	if l.released {
+		return errNoStore
+	}
+	return use(l.f.Store, l.keyring)
+}
+
 func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
+	if l.released {
+		return errNoStore
+	}
 	if l.fail != nil {
 		if err := l.fail(k, false); err != nil {
 			return err
@@ -101,6 +121,9 @@ func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
 }
 
 func (l *leader) Delete(k store.Key) error {
+	if l.released {
+		return errNoStore
+	}
 	if l.fail != nil {
 		if err := l.fail(k, true); err != nil {
 			return err
@@ -162,12 +185,39 @@ func (f *fixture) login(t *testing.T) *http.Cookie {
 
 func (f *fixture) issueCode(t *testing.T) string {
 	t.Helper()
-	code, err := f.svc.IssueSetupCode()
+	code, err := f.svc.IssueSetupCode(t.Context())
 	if err != nil {
 		t.Fatalf("IssueSetupCode = %v", err)
 	}
 	return code
 }
+
+// holdGate holds f's hashGate, as a hash under way does, until the function
+// it returns is called, or else until the test ends.
+func (f *fixture) holdGate(t *testing.T) (release func()) {
+	t.Helper()
+	hashing, done := make(chan struct{}), make(chan struct{})
+	held := make(chan error, 1)
+	go func() {
+		held <- f.svc.gate.run(func() error {
+			close(hashing)
+			<-done
+			return nil
+		})
+	}()
+	<-hashing
+	release = sync.OnceFunc(func() {
+		close(done)
+		if err := <-held; err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(release)
+	return release
+}
+
+// gateHeld reports whether a hash holds svc's hashGate.
+func gateHeld(svc *Service) bool { return len(svc.gate.slot) == 1 }
 
 func (f *fixture) createToken(t *testing.T, name string, scope Scope) (string, *pb.TokenRecord) {
 	t.Helper()
@@ -369,7 +419,7 @@ func TestNewSetupCode(t *testing.T) {
 func TestIssueSetupCodeStoresAnArgon2idHash(t *testing.T) {
 	f := newFixture(t)
 	code := f.issueCode(t)
-	stored, err := f.svc.keyring.OpenSecret(f.store.Store, secrets.SecretSetupCode)
+	stored, err := f.node.keyring.OpenSecret(f.store.Store, secrets.SecretSetupCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -898,11 +948,11 @@ func TestCompleteSetupWithACodeReplacedWhileItIsChecked(t *testing.T) {
 func TestChangePasswordThatCannotEndSessionsKeepsThePassword(t *testing.T) {
 	f := newFixture(t)
 	f.login(t)
-	f.writer.fail = failSessionDeletes
+	f.node.fail = failSessionDeletes
 
 	err := f.svc.ChangePassword("correct horse", "battery staple", addrA)
 	wantErr(t, "ChangePassword whose session delete fails", err, errWriteFailed)
-	f.writer.fail = nil
+	f.node.fail = nil
 	if _, err := f.svc.Login("correct horse", addrA); err != nil {
 		t.Fatalf("Login with the unchanged password = %v", err)
 	}
@@ -915,11 +965,11 @@ func TestChangePasswordThatCannotEndSessionsKeepsThePassword(t *testing.T) {
 func TestChangePasswordThatCannotStoreTheHashEndsSessions(t *testing.T) {
 	f := newFixture(t)
 	cookie := f.login(t)
-	f.writer.fail = failAdminPasswordWrites
+	f.node.fail = failAdminPasswordWrites
 
 	err := f.svc.ChangePassword("correct horse", "battery staple", addrA)
 	wantErr(t, "ChangePassword whose hash write fails", err, errWriteFailed)
-	f.writer.fail = nil
+	f.node.fail = nil
 	_, err = f.svc.Authenticate(cookieHeader(cookie))
 	wantErr(t, "Authenticate with a session begun before the failed change", err, ErrUnauthenticated)
 	if sessions, err := records.Sessions(f.store.Store); err != nil || len(sessions) != 0 {
@@ -939,11 +989,11 @@ func TestCompleteSetupThatCannotStoreTheHashCanBeRetried(t *testing.T) {
 	f := newFixture(t)
 	cookie := f.login(t)
 	code := f.issueCode(t)
-	f.writer.fail = failAdminPasswordWrites
+	f.node.fail = failAdminPasswordWrites
 
 	err := f.svc.CompleteSetup(code, "battery staple", addrA)
 	wantErr(t, "CompleteSetup whose hash write fails", err, errWriteFailed)
-	f.writer.fail = nil
+	f.node.fail = nil
 	_, err = f.svc.Authenticate(cookieHeader(cookie))
 	wantErr(t, "Authenticate with a session begun before the failed setup", err, ErrUnauthenticated)
 	if _, err := f.svc.Login("correct horse", addrA); err != nil {
@@ -1224,40 +1274,116 @@ func TestLimiterGlobalCap(t *testing.T) {
 	}
 }
 
-// While one hash runs, every other is refused at once: a login, the
-// completion of setup, a change of password, and the issue of a setup code,
-// whose hash is as costly as a password's.
+// While one hash runs, every attempt from the network that would hash is
+// refused at once: a login, the completion of setup, and a change of
+// password.
 func TestOnePasswordHashAtATime(t *testing.T) {
 	f := newFixture(t)
 	code := f.issueCode(t)
 	f.setPassword(t, "correct horse")
 
-	hashing, release := make(chan struct{}), make(chan struct{})
-	held := make(chan error, 1)
-	go func() {
-		held <- f.svc.gate.run(func() error {
-			close(hashing)
-			<-release
-			return nil
-		})
-	}()
-	<-hashing
-
+	release := f.holdGate(t)
 	_, err := f.svc.Login("correct horse", addrA)
 	wantBusy(t, "Login", err)
 	wantBusy(t, "CompleteSetup", f.svc.CompleteSetup(code, "battery staple", addrB))
 	wantBusy(t, "ChangePassword", f.svc.ChangePassword("correct horse", "battery staple", addrC))
-	_, err = f.svc.IssueSetupCode()
-	wantBusy(t, "IssueSetupCode", err)
+	release()
 
-	close(release)
-	if err := <-held; err != nil {
-		t.Fatal(err)
-	}
 	// The attempts refused while the gate was held were released, neither
 	// failed nor left in flight: their addresses may try again at once.
 	if _, err := f.svc.Login("correct horse", addrA); err != nil {
 		t.Fatalf("Login once the hash is done, from the address refused while it ran = %v", err)
+	}
+}
+
+// IssueSetupCode, a local call that only root makes (homestead init and
+// homestead reset-password), is not refused while another hash runs, so no
+// flood of logins can lock the admin out: it waits for that hash, and then
+// issues its code. A login meanwhile is still refused at once.
+func TestIssueSetupCodeWaitsForTheHashUnderWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		f.setPassword(t, "correct horse")
+		release := f.holdGate(t)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var code string
+		issued := make(chan error, 1)
+		go func() {
+			var err error
+			code, err = f.svc.IssueSetupCode(ctx)
+			issued <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-issued:
+			t.Fatalf("IssueSetupCode while another hash runs = %v; want it to wait for that hash", err)
+		default:
+		}
+		_, err := f.svc.Login("correct horse", addrA)
+		wantBusy(t, "Login while IssueSetupCode waits", err)
+
+		release()
+		if err := <-issued; err != nil {
+			t.Fatalf("IssueSetupCode once the hash under way is done = %v", err)
+		}
+		if err := f.svc.CompleteSetup(code, "battery staple", addrB); err != nil {
+			t.Fatalf("CompleteSetup with the code IssueSetupCode issued after its wait = %v", err)
+		}
+	})
+}
+
+// IssueSetupCode waits for the hash under way only while its context lasts:
+// once the context ends, it returns the context's error and issues no code.
+// A context that has ended already is refused at once, even with no hash
+// under way.
+func TestIssueSetupCodeWaitsOnlyWhileItsContextLasts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		release := f.holdGate(t)
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, err := f.svc.IssueSetupCode(ctx) // the bubble's clock passes the deadline as it waits
+		wantErr(t, "IssueSetupCode whose context's deadline passes as it waits", err, context.DeadlineExceeded)
+
+		ended, end := context.WithCancel(context.Background())
+		end()
+		_, err = f.svc.IssueSetupCode(ended)
+		wantErr(t, "IssueSetupCode with a context that ended, while another hash runs", err, context.Canceled)
+		release()
+		_, err = f.svc.IssueSetupCode(ended)
+		wantErr(t, "IssueSetupCode with a context that ended, with no hash under way", err, context.Canceled)
+
+		wantSetupNeeded(t, f.svc, false)
+	})
+}
+
+// A Service reads its node's store only through the node (Node.WithStore),
+// at each call, so it never uses a store its node no longer holds, as after
+// a demotion: every call fails with the node's error.
+func TestServiceOnANodeThatHoldsNoStore(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.login(t)
+	token, rec := f.createToken(t, "ci", ScopeRead)
+	code := f.issueCode(t)
+	f.node.released = true
+
+	for name, call := range map[string]func() error{
+		"Authenticate with a session": func() error { _, err := f.svc.Authenticate(cookieHeader(cookie)); return err },
+		"Authenticate with a token":   func() error { _, err := f.svc.Authenticate(bearerHeader(token)); return err },
+		"SetupNeeded":                 func() error { _, err := f.svc.SetupNeeded(); return err },
+		"IssueSetupCode":              func() error { _, err := f.svc.IssueSetupCode(t.Context()); return err },
+		"CompleteSetup":               func() error { return f.svc.CompleteSetup(code, "battery staple", addrA) },
+		"Login":                       func() error { _, err := f.svc.Login("correct horse", addrA); return err },
+		"ChangePassword":              func() error { return f.svc.ChangePassword("correct horse", "battery staple", addrA) },
+		"Logout":                      func() error { return f.svc.Logout(cookie.Value) },
+		"SweepSessions":               func() error { return f.svc.SweepSessions() },
+		"CreateToken":                 func() error { _, _, err := f.svc.CreateToken("other", ScopeRead); return err },
+		"RevokeToken":                 func() error { return f.svc.RevokeToken(rec.GetId()) },
+	} {
+		wantErr(t, name+" on a node that holds no store", call(), errNoStore)
 	}
 }
 
@@ -1297,7 +1423,7 @@ func TestConcurrentLoginsCannotBothHash(t *testing.T) {
 			continue
 		}
 		_, second := f.svc.Login("correct horse", addrB)
-		conclusive := f.svc.gate.busy.Load()
+		conclusive := gateHeld(f.svc)
 		if err := <-first; err != nil {
 			t.Fatalf("the first Login = %v", err)
 		}
@@ -1313,7 +1439,7 @@ func TestConcurrentLoginsCannotBothHash(t *testing.T) {
 // the login that is to hold it ends first, and reports false. The login's
 // result is then left on done.
 func hashingBegins(svc *Service, done chan error) bool {
-	for !svc.gate.busy.Load() {
+	for !gateHeld(svc) {
 		select {
 		case err := <-done:
 			done <- err
