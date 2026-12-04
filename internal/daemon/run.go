@@ -1,0 +1,207 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// Run runs this member until ctx ends: it serves its one port, exchanges
+// heartbeats, keeps its store in step with its peers' (replicator), samples
+// its usage, and keeps what it holds in memory in step with its store. It
+// returns nil once ctx has ended and everything it started has stopped.
+// Anything that stops on its own is an error, and stops the rest: a store
+// record the node cannot take in, a peer refusing it as removed
+// (transport.ErrRemoved), or the port failing.
+func (c *Core) Run(ctx context.Context) error {
+	if c.id == nil {
+		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
+	}
+	// Subscribe before reloading, so no record stored since NewCore or
+	// Bootstrap loaded the node's state is missed.
+	stored, unsubscribe := c.store.Subscribe()
+	defer unsubscribe()
+	if err := c.reload(); err != nil {
+		return err
+	}
+	usage, err := c.sampler.Sample(ctx)
+	if err != nil {
+		return fmt.Errorf("daemon: run: the first usage sample: %w", err)
+	}
+	c.setUsage(usage)
+	ln, err := c.cfg.Listen(c.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
+	}
+
+	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
+	rpc := connect.NewServer()
+	pbconnect.RegisterPeerServiceHandler(rpc, peerService{
+		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner: runner,
+	})
+	nodeMux := http.NewServeMux()
+	connecthttp.Mount(nodeMux, rpc)
+	srv := &http.Server{
+		// Everything on the node server name is behind the peer checks, as
+		// a whole. A call that accepts an expired certificate (renewal,
+		// Task 14) gets its own handler, with allowExpired, beside this one.
+		Handler:   transport.RequireNode(c.verify, false, nodeMux),
+		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
+		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	tasks := &taskGroup{cancel: cancel}
+	tasks.start(func() error {
+		if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("daemon: serve on %s: %w", c.cfg.ListenAddr, err)
+		}
+		return nil
+	})
+	tasks.start(func() error {
+		if err := runner.Run(ctx); ctx.Err() == nil {
+			return err
+		}
+		return nil
+	})
+	tasks.start(func() error { return c.watchStore(ctx, stored) })
+	tasks.start(func() error { return c.sampleUsage(ctx) })
+	tasks.start(func() error { c.replicate(ctx); return nil })
+
+	<-ctx.Done()
+	closeErr := srv.Close()
+	err = tasks.wait()
+	c.client.CloseIdleConnections()
+	if closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("daemon: close the server: %w", closeErr))
+	}
+	return err
+}
+
+// taskGroup runs a running node's goroutines. The first that fails cancels
+// the rest.
+type taskGroup struct {
+	cancel context.CancelFunc
+
+	wg   sync.WaitGroup
+	once sync.Once
+	err  error
+}
+
+// start runs task in its own goroutine.
+func (g *taskGroup) start(task func() error) {
+	g.wg.Go(func() {
+		if err := task(); err != nil {
+			g.once.Do(func() {
+				g.err = err
+				g.cancel()
+			})
+		}
+	})
+}
+
+// wait waits for every task to return, and returns the first error.
+func (g *taskGroup) wait() error {
+	g.wg.Wait()
+	return g.err
+}
+
+// peerService is PeerService: replication's calls, and the Runner's
+// heartbeat.
+type peerService struct {
+	*replication.Server
+	runner *membership.Runner
+}
+
+func (p peerService) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+	return p.runner.ServeHeartbeat(ctx, req)
+}
+
+// peerClient returns the PeerService client for the node at addr, over the
+// node client.
+func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
+	return pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(c.client, "https://"+addr)))
+}
+
+// heartbeatStatus is this node's Status as its heartbeats carry it: the
+// status of leader choice, with the leader it chooses and its latest usage.
+// Resyncing stays false until the clock-ahead resync (Task 15) sets it.
+func (c *Core) heartbeatStatus() membership.Status {
+	s := c.status()
+	if leader, ok := c.table.Leader(s); ok {
+		s.Leader = leader
+	}
+	s.Usage = c.latestUsage()
+	return s
+}
+
+// watchStore takes in every record stored while the node runs (applied),
+// until ctx ends. A record it cannot take in is an error: the node's member
+// view, keyring, or probation period would no longer match its store.
+func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case r, ok := <-stored:
+			if !ok {
+				return errors.New("daemon: the store stopped announcing its records while the node runs")
+			}
+			if err := c.applied(r); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// sampleUsage samples this node's usage every nodeinfo.SampleInterval until
+// ctx ends. A failed sample is logged, and the heartbeats carry on with the
+// latest sample, whose time says how old it is.
+func (c *Core) sampleUsage(ctx context.Context) error {
+	tick := c.cfg.Clock.NewTicker(nodeinfo.SampleInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C():
+		}
+		usage, err := c.sampler.Sample(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			c.cfg.Log.Warn("usage sample failed", "err", err)
+			continue
+		}
+		c.setUsage(usage)
+	}
+}
+
+func (c *Core) setUsage(u nodeinfo.Usage) {
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+	c.usage = u
+}
+
+func (c *Core) latestUsage() nodeinfo.Usage {
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+	return c.usage
+}

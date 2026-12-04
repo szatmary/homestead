@@ -1,0 +1,162 @@
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// The errors with which a write fails on a node that does not lead (spec §7,
+// "Writes").
+var (
+	// ErrNoLeader means no node is eligible to lead, so no node accepts
+	// writes.
+	ErrNoLeader = errors.New("daemon: no leader: no node is eligible to lead, so no write can be accepted")
+	// ErrNotLeader means another node leads; the error names it.
+	ErrNotLeader = errors.New("daemon: this node is not leader")
+)
+
+// Write stores value at k with a fresh stamp, if this node leads, and returns
+// once the record is on this node's disk. sticky must be true exactly for a
+// REMOVED node record (records.CheckSticky), and a node record must pass
+// records.CheckNodeRecord; a record that breaks either rule is an error, and
+// nothing is written.
+func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
+	return c.requireMember("Write").write(store.Record{Key: k, Value: value, Sticky: sticky})
+}
+
+// Delete stores a deletion marker at k with a fresh stamp, under the rules of
+// Write.
+func (c *Core) Delete(k store.Key) error {
+	return c.requireMember("Delete").write(store.Record{Key: k, Deleted: true})
+}
+
+// write stores r, as Write and Delete describe, and brings this node's
+// in-memory state up to date with it before returning, so a caller that
+// changed a node record sees the leader it now chooses.
+func (c *Core) write(r store.Record) error {
+	if err := c.checkLeading(); err != nil {
+		return err
+	}
+	stored, err := put(c.store, c.hlc, r)
+	if err != nil {
+		return err
+	}
+	return c.applied(stored)
+}
+
+// checkLeading returns nil if this node leads, and ErrNoLeader or
+// ErrNotLeader otherwise.
+func (c *Core) checkLeading() error {
+	leader, ok := c.Leader()
+	switch {
+	case !ok:
+		return ErrNoLeader
+	case leader != c.id.ID:
+		return fmt.Errorf("%w: node %s leads", ErrNotLeader, leader)
+	}
+	return nil
+}
+
+// put checks r against the rules every record written must follow, and
+// stores it in s with a fresh stamp from stamps: the value if r is live, a
+// deletion marker if r.Deleted. It returns the record stored. Every write a
+// node makes goes through it, Bootstrap's included.
+func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error) {
+	if err := records.CheckSticky(r); err != nil {
+		return store.Record{}, err
+	}
+	if err := records.CheckNodeRecord(r); err != nil {
+		return store.Record{}, err
+	}
+	var stored store.Record
+	var err error
+	if r.Deleted {
+		stored, err = s.Delete(stamps, r.Key)
+	} else {
+		stored, err = s.Put(stamps, r.Key, r.Value, r.Sticky)
+	}
+	if err != nil {
+		return store.Record{}, fmt.Errorf("daemon: write %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	}
+	return stored, nil
+}
+
+// applied brings what this node keeps in memory up to date with r, a record
+// now in its store, from this node's own write or from a peer: the member
+// view for a node record, the keyring for a key wrap, and the probation
+// period for its setting. Records of any other kind change nothing here. It
+// is safe to call more than once for the same record.
+func (c *Core) applied(r store.Record) error {
+	switch r.Key.Kind {
+	case store.KindNode:
+		return c.reloadMembers()
+	case store.KindKeyWrap:
+		return c.keyring.Refresh(c.store)
+	case store.KindSetting:
+		if r.Key.ID == records.SettingProbationSeconds {
+			return c.reloadProbation()
+		}
+	}
+	return nil
+}
+
+// reload reloads everything applied keeps up to date.
+func (c *Core) reload() error {
+	if err := c.reloadMembers(); err != nil {
+		return err
+	}
+	if err := c.keyring.Refresh(c.store); err != nil {
+		return err
+	}
+	return c.reloadProbation()
+}
+
+// reloadMembers reloads the member view from the store, forgets the nodes it
+// records as removed, and wakes the replicator: the Table does not announce
+// a change of the view, so leader choice and the store peers must be asked
+// again (membership.Table.OnChange).
+func (c *Core) reloadMembers() error {
+	if err := c.view.load(c.store); err != nil {
+		return err
+	}
+	c.forgetRemoved()
+	select {
+	case c.viewChanged <- struct{}{}:
+	default: // a wake-up is already pending
+	}
+	return nil
+}
+
+// forgetRemoved makes the Table forget every node recorded as removed. Removal
+// is permanent, so forgetting a node again changes nothing.
+func (c *Core) forgetRemoved() {
+	for _, id := range c.view.removed() {
+		c.table.Forget(id)
+	}
+}
+
+// reloadProbation reloads the cluster's probation period from the store.
+func (c *Core) reloadProbation() error {
+	c.probationMu.Lock()
+	defer c.probationMu.Unlock()
+	p, err := probationOf(c.store)
+	if err != nil {
+		return err
+	}
+	c.probation.Store(int64(p))
+	return nil
+}
+
+// probationOf returns the probation period that s records.
+func probationOf(s *store.Store) (time.Duration, error) {
+	p, err := records.Probation(s)
+	if err != nil {
+		return 0, fmt.Errorf("daemon: load the probation period: %w", err)
+	}
+	return p, nil
+}

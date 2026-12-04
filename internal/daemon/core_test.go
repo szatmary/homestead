@@ -1,0 +1,430 @@
+package daemon
+
+import (
+	"context"
+	"crypto"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+// tier2 are the facts of a machine of capability tier 2.
+var tier2 = &pb.Facts{Cores: 4, MemBytes: 4 << 30}
+
+// testConfig is the configuration of a node in dir that these tests never
+// run: it can neither listen nor dial.
+func testConfig(dir string, c clock.Clock) Config {
+	return Config{
+		DataDir:    dir,
+		ListenAddr: "node.test:7443",
+		Hostname:   "node",
+		Facts:      tier2,
+		Clock:      c,
+		Dialer:     noNetwork{},
+		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
+		GPU:        noGPU{},
+		Log:        slog.New(slog.DiscardHandler),
+	}
+}
+
+var errNoNetwork = errors.New("these tests have no network")
+
+type noNetwork struct{}
+
+func (noNetwork) DialContext(context.Context, string, string) (net.Conn, error) {
+	return nil, errNoNetwork
+}
+
+type noGPU struct{}
+
+func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+
+// newCore returns the Core for dir, closed when the test ends.
+func newCore(t *testing.T, dir string, c clock.Clock) *Core {
+	t.Helper()
+	core, err := NewCore(testConfig(dir, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := core.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return core
+}
+
+// bootstrapped returns a new cluster's first node, in a directory of its own.
+func bootstrapped(t *testing.T, c clock.Clock) (*Core, string) {
+	t.Helper()
+	dir := t.TempDir()
+	core := newCore(t, dir, c)
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	return core, dir
+}
+
+func TestBootstrapMakesTheFirstMember(t *testing.T) {
+	core, dir := bootstrapped(t, clock.NewFake(start))
+	id, err := nodefiles.LoadIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.ID != core.ID() || id.Name != "first" {
+		t.Fatalf("saved identity %s %q, want %s %q", id.ID, id.Name, core.ID(), "first")
+	}
+	certs, err := nodefiles.LoadCerts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fp, err := ca.Fingerprint(certs.CA); err != nil || fp != core.ClusterFingerprint() {
+		t.Fatalf("the saved CA's fingerprint is %s (%v), the core's %s", fp, err, core.ClusterFingerprint())
+	}
+
+	own, ok, err := records.Node(core.Store(), id.ID)
+	if err != nil || !ok {
+		t.Fatalf("no record of the first node: %v", err)
+	}
+	keys, err := id.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.NodeRecord{
+		Id: id.ID.String(), Name: "first",
+		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
+		State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL, Facts: tier2,
+	}
+	if !proto.Equal(own, want) {
+		t.Errorf("the first node's record is %v, want %v", own, want)
+	}
+	if r, _, err := core.Store().Get(store.Key{Kind: store.KindNode, ID: id.ID.String()}); err != nil || r.Sticky {
+		t.Errorf("the first node's record is sticky (%v), which only a removal may be", err)
+	}
+
+	dk, err := core.Keyring().Current(core.Store())
+	if err != nil {
+		t.Fatalf("the first node holds no current data key: %v", err)
+	}
+	if _, ok, err := core.Store().Get(store.Key{Kind: store.KindKeyWrap, ID: secrets.WrapID(dk.ID, id.ID)}); err != nil || !ok {
+		t.Errorf("no wrap of data key %s for the first node: %v", dk.ID, err)
+	}
+	checkCAKey(t, core, secrets.SecretCAKey, certs.CA)
+	checkCAKey(t, core, secrets.SecretWebCAKey, certs.WebCA)
+
+	verify, err := ca.VerifyPeer(certs.CA, func(uuid.UUID) ca.Membership { return ca.Approved(keys.Cert) }, func() time.Time { return start }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verify([][]byte{der(t, certs.Node)}); err != nil {
+		t.Errorf("the first node's certificate does not pass the peer checks: %v", err)
+	}
+	if !core.IsLeader() {
+		t.Error("the first node does not lead at once: init is exempt from probation")
+	}
+}
+
+// checkCAKey checks that the secret called name opens to the private key of
+// the CA certificate caPEM.
+func checkCAKey(t *testing.T, core *Core, name string, caPEM []byte) {
+	t.Helper()
+	keyDER, err := core.Keyring().OpenSecret(core.Store(), name)
+	if err != nil {
+		t.Fatalf("open secret %s: %v", name, err)
+	}
+	key, err := x509.ParsePKCS8PrivateKey(keyDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der(t, caPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !pub.Equal(key.(crypto.Signer).Public()) {
+		t.Errorf("secret %s does not hold the key of its CA certificate", name)
+	}
+}
+
+func der(t *testing.T, certPEM []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatalf("not PEM: %q", certPEM)
+	}
+	return block.Bytes
+}
+
+func TestBootstrapRefusesANodeThatHasAClusterAlready(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	if err := core.Bootstrap("again"); err == nil || !strings.Contains(err.Error(), "already member") {
+		t.Errorf("a second Bootstrap = %v, want a refusal", err)
+	}
+
+	// A directory with a store left over, and no identity.
+	leftover := t.TempDir()
+	s, err := store.Open(nodefiles.StorePath(leftover))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := newCore(t, leftover, fake).Bootstrap("again"); err == nil || !strings.Contains(err.Error(), "store.db exists") {
+		t.Errorf("Bootstrap over a leftover store = %v, want a refusal naming store.db", err)
+	}
+	if _, err := nodefiles.LoadIdentity(leftover); !errors.Is(err, nodefiles.ErrNoIdentity) {
+		t.Errorf("the refused Bootstrap left an identity behind: %v", err)
+	}
+}
+
+// The exemption from probation is init's alone: a node that restarts serves
+// its probation like any other.
+func TestRestartedNodeServesProbation(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newCore(t, dir, fake)
+	if err := restarted.Write(store.Key{Kind: store.KindSetting, ID: "x"}, nil, false); !errors.Is(err, ErrNoLeader) {
+		t.Fatalf("Write during probation = %v, want ErrNoLeader", err)
+	}
+	fake.Advance(59 * time.Second)
+	if restarted.IsLeader() {
+		t.Fatal("the restarted node leads 59s after it started")
+	}
+	fake.Advance(time.Second)
+	if !restarted.IsLeader() {
+		t.Fatal("the restarted node does not lead once its probation has passed")
+	}
+}
+
+func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	id := core.ID()
+	own, ok, err := records.Node(core.Store(), id)
+	if err != nil || !ok {
+		t.Fatalf("no record of the node itself: %v", err)
+	}
+	encode := func(edit func(n *pb.NodeRecord)) []byte {
+		n := proto.Clone(own).(*pb.NodeRecord)
+		edit(n)
+		b, err := proto.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before, err := core.Store().Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		value  []byte
+		sticky bool
+		want   string
+	}{
+		{"a sticky approved node record", encode(func(*pb.NodeRecord) {}), true, "sticky"},
+		{"a REMOVED node record that is not sticky", encode(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_REMOVED }), false, "sticky"},
+		{"a node record with no priority", encode(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), false, "invalid priority"},
+		{"an approved node record with no certificate key", encode(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), false, "cert_public_key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := core.Write(nodeKey(id), tc.value, tc.sticky); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Write = %v, want a refusal saying %q", err, tc.want)
+			}
+		})
+	}
+	after, err := core.Store().Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("the refused writes changed the store: %d records, then %d", len(before), len(after))
+	}
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("the refused writes changed the store at %+v: now %+v", before[i], after[i])
+		}
+	}
+}
+
+// A certificate saved for another key than the node's is refused at start,
+// naming the file.
+func TestNewCoreRefusesACertificateForAnotherKey(t *testing.T) {
+	fake := clock.NewFake(start)
+	_, other := bootstrapped(t, fake)
+	for _, file := range []string{"node.crt", "web.crt"} {
+		t.Run(file, func(t *testing.T) {
+			first, dir := bootstrapped(t, fake)
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			foreign, err := os.ReadFile(filepath.Join(other, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), foreign, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), file) {
+				t.Fatalf("NewCore = %v, want an error naming %s", err, file)
+			}
+		})
+	}
+}
+
+func TestNewCoreRefusesAMemberWithoutAStore(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nodefiles.StorePath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), "store.db") {
+		t.Fatalf("NewCore = %v, want an error naming store.db", err)
+	}
+}
+
+// refusedCore returns the error with which NewCore refuses dir, and fails the
+// test if it does not.
+func refusedCore(t *testing.T, dir string, c clock.Clock) error {
+	t.Helper()
+	core, err := NewCore(testConfig(dir, c))
+	if err == nil {
+		if err := core.Close(); err != nil {
+			t.Error(err)
+		}
+		t.Fatal("NewCore accepted the directory")
+	}
+	return err
+}
+
+// approve writes, through core, an APPROVED node record for a new identity,
+// and returns the identity.
+func approve(t *testing.T, core *Core, state pb.NodeState) *nodefiles.Identity {
+	t.Helper()
+	id, err := nodefiles.NewIdentity("peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := id.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := proto.Marshal(&pb.NodeRecord{
+		Id: id.ID.String(), Name: id.Name,
+		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
+		State: state, Priority: pb.Priority_PRIORITY_NORMAL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(nodeKey(id.ID), value, false); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestIssueCertsSignsTheRecordedKeys(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	certs, err := core.IssueCerts(peer.ID, "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := peer.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify, err := ca.VerifyPeer(certs.CA, func(uuid.UUID) ca.Membership { return ca.Approved(keys.Cert) }, fake.Now, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verify([][]byte{der(t, certs.Node)}); err != nil {
+		t.Errorf("the issued node certificate does not pass the peer checks: %v", err)
+	}
+	if _, err := keyPair(certs.Node, peer.CertKey, "node.crt"); err != nil {
+		t.Error(err)
+	}
+	if _, err := keyPair(certs.Web, peer.WebKey, "web.crt"); err != nil {
+		t.Error(err)
+	}
+	web, err := x509.ParseCertificate(der(t, certs.Web))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webCA, err := x509.ParseCertificate(der(t, certs.WebCA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := web.CheckSignatureFrom(webCA); err != nil {
+		t.Errorf("the issued web certificate is not signed by the web CA: %v", err)
+	}
+}
+
+func TestIssueCertsRefusesANodeThatIsNotAMember(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING)
+	for name, id := range map[string]uuid.UUID{"no record": uuid.New(), "a PENDING record": pending.ID} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := core.IssueCerts(id, "peer"); err == nil || !strings.Contains(err.Error(), "not an approved member") {
+				t.Fatalf("IssueCerts = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
+// When a node's record says it was removed, the Table forgets the node, and
+// never holds it again.
+func TestRemovedNodeIsForgotten(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
+	if _, ok := core.Table().Peer(peer.ID); !ok {
+		t.Fatal("the table holds no heartbeat of the peer")
+	}
+	core.eligibility.MarkMerged(peer.ID) // as if the two had merged, so the node still leads
+
+	removed, err := proto.Marshal(nodeRecord(peer.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(nodeKey(peer.ID), removed, true); err != nil {
+		t.Fatal(err)
+	}
+	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
+	if _, ok := core.Table().Peer(peer.ID); ok {
+		t.Fatal("the table still holds the removed node")
+	}
+}
