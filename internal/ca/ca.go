@@ -278,6 +278,18 @@ func CheckLabel(label string) error {
 	return nil
 }
 
+// HostnameLabel returns a machine's hostname as the one DNS label that its
+// certificates name: with a trailing dot, then one trailing ".local" in any
+// case, removed, as macOS may report it. A hostname that is not one label once
+// they are removed is an error naming it.
+func HostnameLabel(hostname string) (string, error) {
+	label := bareHostname(hostname)
+	if err := CheckLabel(label); err != nil {
+		return "", fmt.Errorf("ca: the hostname %q is not one DNS label, as a node's must be: %w", hostname, err)
+	}
+	return label, nil
+}
+
 // bareHostname removes a trailing dot, then one trailing ".local" in any case.
 func bareHostname(hostname string) string {
 	name := strings.TrimSuffix(hostname, ".")

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -1089,6 +1090,26 @@ func TestCheckLabel(t *testing.T) {
 	} {
 		if err := CheckLabel(label); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("CheckLabel(%q) = %v, want an error saying %q", label, err, says)
+		}
+	}
+}
+
+func TestHostnameLabel(t *testing.T) {
+	for hostname, want := range map[string]string{
+		"kitchen":           "kitchen",
+		"kitchen.":          "kitchen",
+		"kitchen.local":     "kitchen",
+		"Kitchen.LOCAL.":    "Kitchen",
+		"MacBook-Pro.local": "MacBook-Pro",
+	} {
+		if got, err := HostnameLabel(hostname); err != nil || got != want {
+			t.Errorf("HostnameLabel(%q) = %q, %v; want %q", hostname, got, err, want)
+		}
+	}
+	for _, hostname := range []string{"", ".local", "nas.example.com", "my mac.local", "-nas"} {
+		_, err := HostnameLabel(hostname)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", hostname)) {
+			t.Errorf("HostnameLabel(%q) = %v, want an error naming the hostname", hostname, err)
 		}
 	}
 }
