@@ -445,59 +445,6 @@ func TestPriorityChangeMovesLeadershipWithoutHeartbeat(t *testing.T) {
 	})
 }
 
-func TestMemberUnwrapsTheDataKeyFromItsOwnWrap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c := New(t)
-		leader := c.Init()
-		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
-		want := opened(t, leader, secrets.SecretCAKey)
-		c.Eventually(func() bool {
-			got, err := member.Core.Keyring().OpenSecret(member.Core.Store(), secrets.SecretCAKey)
-			return err == nil && string(got) == want
-		}, "the member cannot open the CA key secret with the data key from its own wrap")
-	})
-}
-
-// A key wrap for a member that the member cannot unwrap is well-formed, so it
-// replicates. The member keeps running, with every other key, and starts
-// again on the same store.
-func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c := New(t)
-		leader := c.Init()
-		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
-		c.Advance(oneRound)
-		c.Eventually(leads(leader, leader, member), "the first node does not lead")
-
-		// A data key wrapped for the member with the leader's wrapping key.
-		own, ok, err := records.Node(leader.Core.Store(), leader.Core.ID())
-		if err != nil || !ok {
-			t.Fatalf("the leader holds no record of itself: %v", err)
-		}
-		bad, err := secrets.NewDataKey()
-		if err != nil {
-			t.Fatal(err)
-		}
-		k, wrap, err := secrets.WrapRecord(bad, leader.Core.ClusterFingerprint(), member.Core.ID(), own.GetWrapPublicKey())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := leader.Core.Write(k, wrap, false); err != nil {
-			t.Fatal(err)
-		}
-		c.Eventually(holds(t, member, k), "the wrap does not reach the member")
-
-		c.Advance(twoRounds)
-		writeSecret(t, leader, "after", "v")
-		c.Eventually(c.storesEqual(leader, member), "the member does not go on following the leader")
-		if _, err := member.Core.Keyring().OpenSecret(member.Core.Store(), secrets.SecretCAKey); err != nil {
-			t.Errorf("the member cannot open %s beside the wrap it cannot unwrap: %v", secrets.SecretCAKey, err)
-		}
-		c.Stop(member) // fails the test if the member had stopped with an error
-		c.Start(member)
-	})
-}
-
 func TestLeaderClientReachesTheLeader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)

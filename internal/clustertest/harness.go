@@ -33,7 +33,6 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -105,12 +104,12 @@ func (c *Cluster) Init() *Node {
 }
 
 // AddMember starts a new member, with priority and a machine of tier. The
-// leader writes its APPROVED node record and a wrap of the current data key
-// for it, and issues its certificates; its store is seeded with the
-// cluster's node records, copied from the leader's with their stamps, so
-// that it can merge with its peers. Task 14's join replaces this. Until
-// then priority must be a ranked one: a worker needs the member list that
-// joining brings.
+// leader writes its APPROVED node record, and issues its certificates; the
+// leader's housekeeping then writes its wrap of the data key (spec §8), which
+// reaches it by replication. Its store is seeded with the cluster's node
+// records, copied from the leader's with their stamps, so that it can merge
+// with its peers. Task 14's join replaces this. Until then priority must be
+// a ranked one: a worker needs the member list that joining brings.
 func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node {
 	c.t.Helper()
 	if _, ranked, err := rank.PriorityValue(priority); err != nil || !ranked {
@@ -143,17 +142,6 @@ func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node {
 		c.t.Fatal(err)
 	}
 	if err := leader.Core.Write(store.Key{Kind: store.KindNode, ID: id.ID.String()}, record, false); err != nil {
-		c.t.Fatal(err)
-	}
-	dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	wrapKey, wrap, err := secrets.WrapRecord(dk, leader.Core.ClusterFingerprint(), id.ID, keys.Wrap)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	if err := leader.Core.Write(wrapKey, wrap, false); err != nil {
 		c.t.Fatal(err)
 	}
 	certs, err := leader.Core.IssueCerts(id.ID, n.Name)

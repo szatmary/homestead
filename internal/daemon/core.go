@@ -12,6 +12,8 @@
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
 //   - replicator.go: merge on connect, following the leader, and hand-off;
+//   - housekeeping.go: keeping the key wraps in step with the
+//     leader-eligible nodes, while this node leads;
 //   - tls.go: certificates and peer checks for the transport.
 package daemon
 
@@ -130,6 +132,10 @@ type Core struct {
 	// viewChanged wakes the replicator when the member view changes, which
 	// the Table does not announce (membership.Table.OnChange).
 	viewChanged chan struct{}
+	// housekeepingDue wakes housekeeping after a store change to a node
+	// record or a key wrap, which may leave the wraps out of step with the
+	// leader-eligible nodes (wakeHousekeeping).
+	housekeepingDue chan struct{}
 	// wroteLeading is set by each write this node makes while leading, and
 	// taken by the replicator's next look, which counts it as having led
 	// (the hand-off, replicate).
@@ -152,9 +158,10 @@ func NewCore(cfg Config) (*Core, error) {
 			Battery:  cfg.Facts.GetBattery(),
 			Wired:    cfg.Facts.GetWired(),
 		}),
-		viewChanged: make(chan struct{}, 1),
-		samples:     newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
-		keyFailures: newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
+		viewChanged:     make(chan struct{}, 1),
+		housekeepingDue: make(chan struct{}, 1),
+		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

@@ -22,12 +22,14 @@ import (
 )
 
 // Run runs this member until ctx ends: it serves its one port, exchanges
-// heartbeats, keeps its store in step with its peers' (replicator), samples
-// its usage, and keeps what it holds in memory in step with its store. It
-// returns nil once ctx has ended and everything it started has stopped, the
-// calls it was serving included. Anything that stops on its own is an
-// error, and stops the rest: a store record the node cannot take in, a peer
-// refusing it as removed (transport.ErrRemoved), or the port failing.
+// heartbeats, keeps its store in step with its peers' (replicator), keeps the
+// key wraps in step with the leader-eligible nodes while it leads
+// (housekeep), samples its usage, and keeps what it holds in memory in step
+// with its store. It returns nil once ctx has ended and everything it started
+// has stopped, the calls it was serving included. Anything that stops on its
+// own is an error, and stops the rest: a store record the node cannot take
+// in, a peer refusing it as removed (transport.ErrRemoved), or the port
+// failing.
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
@@ -86,6 +88,7 @@ func (c *Core) Run(ctx context.Context) error {
 	tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
 	tasks.start("replication", func() error { c.replicate(ctx); return nil })
+	tasks.start("wrap housekeeping", func() error { return c.housekeep(ctx) })
 
 	<-ctx.Done()
 	closeErr := srv.Close()
@@ -172,7 +175,8 @@ func (c *Core) heartbeatStatus() membership.Status {
 }
 
 // watchStore takes in every record stored while the node runs (applied),
-// until ctx ends. A record it cannot take in is an error: the node's member
+// until ctx ends, and wakes housekeeping after each change to a node record
+// or a key wrap. A record it cannot take in is an error: the node's member
 // view, keyring, or probation period would no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
@@ -185,6 +189,9 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			}
 			if err := c.applied(r); err != nil {
 				return err
+			}
+			if r.Key.Kind == store.KindNode || r.Key.Kind == store.KindKeyWrap {
+				c.wakeHousekeeping()
 			}
 		}
 	}
