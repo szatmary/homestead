@@ -665,6 +665,42 @@ func TestLeaveTheLastNode(t *testing.T) {
 	}
 }
 
+// A leader whose removal is written, but which no peer has confirmed, is
+// asked through the local socket to leave again. It no longer leads, its own
+// record being REMOVED, and no peer can confirm the removal, so it answers
+// as the first Leave did (local.proto): OK, neither confirmed nor forced. It
+// stays a member, and keeps its files.
+//
+// The removal is written as the first Leave's hand-off writes it, but with
+// no peer brought up to date, as a test of one daemon has none: a peer's
+// record, at no address the node knows, keeps the node from being the last
+// leader-eligible one.
+func TestLeaveAgainBeforeTheRemovalIsConfirmed(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	r.initialized(t)
+	core := r.member(t)
+	approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	if err := core.UpdateNode(core.ID(), func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		current.State = pb.NodeState_NODE_STATE_REMOVED
+		return current, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := r.client.Leave(t.Context(), &pb.LocalServiceLeaveRequest{})
+	if err != nil || resp.GetConfirmed() || resp.GetForced() {
+		t.Fatalf("Leave again before the removal is confirmed = confirmed %v, forced %v, %v; want OK, neither confirmed nor forced", resp.GetConfirmed(), resp.GetForced(), err)
+	}
+	if r.d.State() != Member {
+		t.Errorf("after Leave, the state is %v, want MEMBER", r.d.State())
+	}
+	for _, name := range []string{"node.key", "node.json", "store.db"} {
+		if !exists(t, filepath.Join(r.cfg.DataDir, name)) {
+			t.Errorf("after Leave, %s is gone", name)
+		}
+	}
+}
+
 // The calls that need a member are refused, naming the state, on a node
 // that is not one.
 func TestMemberCallsRefusedWhenUninitialized(t *testing.T) {
