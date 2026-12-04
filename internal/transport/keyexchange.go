@@ -73,15 +73,16 @@ const (
 	refusalLogCapacity = 1024
 )
 
-// refusalLog logs the clients that a server refuses at the handshake, at most
-// once per IP address per refusalLogInterval, so that a client that keeps
-// trying does not flood the log. It holds at most refusalLogCapacity
-// addresses. While it is full, a refusal of an address it does not hold is
-// not logged; instead, at most once per refusalLogInterval, it logs that it
-// is full.
+// refusalLog logs the clients whose TLS handshakes a server refuses, or that
+// fail, at most once per IP address per refusalLogInterval, so that a client
+// that keeps trying does not flood the log. It holds at most
+// refusalLogCapacity addresses. While it is full, a refusal of an address it
+// does not hold is not logged; instead, at most once per refusalLogInterval,
+// it logs that it is full.
 type refusalLog struct {
 	log   *slog.Logger
 	clock clock.Clock
+	what  refusalMessages
 
 	mu sync.Mutex
 	// logged holds each address logged within the last refusalLogInterval,
@@ -99,9 +100,29 @@ type loggedRefusal struct {
 	at   time.Time
 }
 
-func newRefusalLog(log *slog.Logger, c clock.Clock) *refusalLog {
-	return &refusalLog{log: log, clock: c, logged: map[netip.Addr]struct{}{}}
+func newRefusalLog(log *slog.Logger, c clock.Clock, what refusalMessages) *refusalLog {
+	return &refusalLog{log: log, clock: c, what: what, logged: map[netip.Addr]struct{}{}}
 }
+
+// refusalMessages are the messages of a refusalLog's Warns.
+type refusalMessages struct {
+	client string // names one client, and the reason
+	full   string // says that further clients go unnamed
+}
+
+// The messages of the two refusalLogs of a daemon's server: ServerTLS's,
+// which logs the clients it refuses as unable to make a post-quantum key
+// exchange, and ServerErrorLog's, which logs every other failed handshake.
+var (
+	keyExchangeRefusals = refusalMessages{
+		client: "refused a client at the TLS handshake",
+		full:   "refused clients at the TLS handshake from more addresses than are logged one by one; until older ones expire, further addresses are refused without being logged",
+	}
+	handshakeFailures = refusalMessages{
+		client: "a client's TLS handshake failed",
+		full:   "clients' TLS handshakes failed from more addresses than are logged one by one; until older ones expire, further addresses are not logged",
+	}
+)
 
 // refusalEntry is what a refusal logs.
 type refusalEntry int
@@ -112,15 +133,14 @@ const (
 	logFull                 // a Warn that further clients go unnamed
 )
 
-// refused logs at Warn that the client at addr was refused for reason, or
-// that the log is full, as record decides.
+// refused logs at Warn that the handshake of the client at addr was refused,
+// or failed, for reason, or that the log is full, as record decides.
 func (l *refusalLog) refused(addr netip.Addr, reason error) {
 	switch l.record(addr) {
 	case logClient:
-		l.log.Warn("refused a client at the TLS handshake", "client", addr, "reason", reason)
+		l.log.Warn(l.what.client, "client", addr, "reason", reason)
 	case logFull:
-		l.log.Warn("refused clients at the TLS handshake from more addresses than are logged one by one; until older ones expire, further addresses are refused without being logged",
-			"limit", refusalLogCapacity, "interval", refusalLogInterval)
+		l.log.Warn(l.what.full, "limit", refusalLogCapacity, "interval", refusalLogInterval)
 	}
 }
 

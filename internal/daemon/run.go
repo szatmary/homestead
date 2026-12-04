@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -98,7 +97,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	srv := &http.Server{
 		Handler:   served.handler(c.handler(runner, h)),
 		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
-		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
+		ErrorLog:  transport.ServerErrorLog(c.cfg.Log, c.cfg.Clock),
+		HTTP2:     transport.HTTP2Config(),
 		// Each call ends when the node stops, a stream included.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnState:   served.connState,
