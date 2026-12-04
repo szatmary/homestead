@@ -67,22 +67,6 @@ func KeyWrapID(dataKeyID string, node uuid.UUID) string {
 	return dataKeyID + "/" + node.String()
 }
 
-// ParseNodeID parses s as a node's id, as records hold it: a UUID in
-// canonical text form, other than the nil UUID, which names no node.
-func ParseNodeID(s string) (uuid.UUID, error) {
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("%q is not a UUID: %w", s, err)
-	}
-	if id.String() != s {
-		return uuid.Nil, fmt.Errorf("%q is not a UUID in canonical form, %s", s, id)
-	}
-	if id == uuid.Nil {
-		return uuid.Nil, errors.New("the nil UUID names no node")
-	}
-	return id, nil
-}
-
 // Nodes returns every live node record. A record that Check refuses is an
 // error naming its key.
 func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
@@ -412,7 +396,7 @@ func CheckedNode(r store.Record) (*pb.NodeRecord, error) {
 
 // checkNode applies Check's rules of node records to n, stored under key id.
 func checkNode(id string, n *pb.NodeRecord) error {
-	if _, err := ParseNodeID(id); err != nil {
+	if _, err := ca.ParseNodeID(id); err != nil {
 		return fmt.Errorf("the key: %w", err)
 	}
 	if n.GetId() != id {

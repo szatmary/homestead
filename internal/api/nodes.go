@@ -17,6 +17,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -180,9 +181,9 @@ func (s nodesService) requireState(id uuid.UUID, states ...pb.NodeState) error {
 }
 
 // nodeID parses s, the id of a node that a request names: any but a node's
-// id, as records hold it (records.ParseNodeID), is InvalidArgument.
+// id (ca.ParseNodeID) is InvalidArgument.
 func nodeID(s string) (uuid.UUID, error) {
-	id, err := records.ParseNodeID(s)
+	id, err := ca.ParseNodeID(s)
 	if err != nil {
 		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "api: the node's id: %v", err)
 	}

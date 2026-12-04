@@ -466,6 +466,19 @@ func TestParseClusterCARequiresMLDSA65(t *testing.T) {
 	}
 }
 
+// A node's id is a UUID in canonical text form, and never the nil UUID.
+func TestParseNodeID(t *testing.T) {
+	id := uuid.New()
+	if got, err := ParseNodeID(id.String()); err != nil || got != id {
+		t.Fatalf("ParseNodeID(%s) = %v, %v; want the id", id, got, err)
+	}
+	for _, bad := range []string{"kitchen", strings.ToUpper(id.String()), "urn:uuid:" + id.String(), uuid.Nil.String()} {
+		if got, err := ParseNodeID(bad); err == nil {
+			t.Errorf("ParseNodeID(%q) = %v, want an error", bad, got)
+		}
+	}
+}
+
 func TestPeerIDRejectsNonUUIDSubject(t *testing.T) {
 	caPEM, _ := newCA(t)
 	if _, err := PeerID(parsePEM(t, caPEM)); err == nil {

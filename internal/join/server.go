@@ -614,9 +614,9 @@ func invalid(format string, args ...any) *connect.Error {
 	return connect.NewError(connect.CodeInvalidArgument, "join: "+fmt.Sprintf(format, args...))
 }
 
-// parseJoinID parses a join_id: a node's id (records.ParseNodeID).
+// parseJoinID parses a join_id: a node's id (ca.ParseNodeID).
 func parseJoinID(s string) (uuid.UUID, error) {
-	id, err := records.ParseNodeID(s)
+	id, err := ca.ParseNodeID(s)
 	if err != nil {
 		return uuid.Nil, invalid("join_id: %v", err)
 	}
