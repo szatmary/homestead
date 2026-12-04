@@ -15,7 +15,8 @@ import (
 
 // A member that does not lead relays each JoinService call to the leader,
 // over its node client (Deps.LeaderClient), and keeps no state of its own:
-// the joining node calls again, through the same member, after any failure.
+// the joining node calls again, through the same member, after any failure
+// that calling again may mend (mendable).
 // The leader serves JoinService to its members' node connections, so a call
 // a member relays arrives there behind the peer checks. A node that gets a
 // relayed call but does not lead, because leadership has moved on, fails it
@@ -97,13 +98,22 @@ func leaderService(ctx context.Context, d Deps) (pbconnect.JoinServiceClient, er
 	return pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(client, baseURL))), nil
 }
 
-// relayed returns err, the leader's answer to a relayed call, as this node's
-// own, with the same code and message. Connect never passes on another
-// server's error as a handler's: it would send Internal, saying nothing.
+// relayed returns err, the error of a relayed call, as this node's own, with
+// the same message. Connect never passes on another server's error as a
+// handler's: it would send Internal, saying nothing. The code is err's, but
+// for an error that calling again may mend (mendable), which is Unavailable:
+// an error of this node's own client means that the leader gave no answer,
+// as when the connection to it is lost, and the joining node must hear that
+// calling again may mend it, not take the code, Internal say, for the
+// leader's answer.
 func relayed(err error) *connect.Error {
 	msg := err.Error()
 	if ce, ok := errors.AsType[*connect.Error](err); ok {
 		msg = ce.Message()
 	}
-	return connect.NewError(connect.CodeOf(err), "join: relayed to the leader: "+msg).WithCause(err)
+	code := connect.CodeOf(err)
+	if mendable(err) {
+		code = connect.CodeUnavailable
+	}
+	return connect.NewError(code, "join: relayed to the leader: "+msg).WithCause(err)
 }

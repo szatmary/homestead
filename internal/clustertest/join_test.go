@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -323,6 +324,42 @@ func TestJoinSurvivesALeaderChangeWhilePending(t *testing.T) {
 	})
 }
 
+// A member that loses its connection to the leader while it relays a wait
+// answers Unavailable: the leader gave no answer, and the joining node calls
+// again.
+func TestJoinWaitsOnWhenTheRelayLosesTheLeader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, member), "the first node does not lead")
+
+		n := c.newNode(2)
+		progress, id := c.join(t.Context(), n, member.addr)
+		shown := c.pending(progress)
+		synctest.Wait() // the joining node's JoinAwait reaches the leader, through the member
+		if err := c.net.setCut(member.addr, leader.addr, true); err != nil {
+			t.Fatal(err)
+		}
+		p := c.nextProgress(progress)
+		if p.State != pb.JoinState_JOIN_STATE_PENDING || connect.CodeOf(p.Err) != connect.CodeUnavailable {
+			t.Fatalf("the joining node reports %v, %v; want the lost wait reported as %v, still PENDING", p.State, p.Err, connect.CodeUnavailable)
+		}
+		if err := c.net.setCut(member.addr, leader.addr, false); err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(5 * time.Second) // past the joining node's pause
+		if p := c.pending(progress); p.Code != shown.Code {
+			t.Fatalf("the joining node shows code %s once it calls again, want %s", p.Code, shown.Code)
+		}
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+	})
+}
+
 // relaying is what a relay in the middle of the join does to the calls it
 // passes on.
 type relaying struct {
@@ -336,6 +373,10 @@ type relaying struct {
 	// revealed, if set, runs once the member has answered a JoinReveal,
 	// before the relay passes the answer on.
 	revealed func()
+	// answer, if set, may answer the relay's JoinAwait calls in the place of
+	// the member: call counts them, from 1. It returns false to pass the call
+	// on.
+	answer func(call int, stream pbconnect.JoinServiceJoinAwaitServerStream) (answered bool, err error)
 }
 
 // A relay sits between the joining node and the leader, and substitutes, in
@@ -487,6 +528,7 @@ func (c *Cluster) startRelay(t *testing.T, member *Node, how relaying) string {
 type relay struct {
 	relaying
 	start, rest pbconnect.JoinServiceClient
+	awaits      atomic.Int32 // the JoinAwait calls taken
 }
 
 func (r *relay) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.JoinStartResponse, error) {
@@ -515,6 +557,12 @@ func (r *relay) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb.
 }
 
 func (r *relay) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
+	call := int(r.awaits.Add(1))
+	if r.answer != nil {
+		if answered, err := r.answer(call, stream); answered {
+			return err
+		}
+	}
 	upstream, err := r.rest.JoinAwait(ctx, req)
 	if err != nil {
 		return relayed(err)
@@ -587,6 +635,145 @@ func TestLostRevealReplyStillJoins(t *testing.T) {
 			t.Fatalf("the joining node reports APPROVED with code %q, want the code it showed, %s", outcome.Code, p.Code)
 		}
 	})
+}
+
+// A joining node whose JoinReveal answer is lost, and whose JoinAwait then
+// finds no record, begins the exchange again. The leader refuses that
+// JoinStart with AlreadyExists, as it holds the node's PENDING record: the
+// joining node goes on with the first exchange, and its code.
+func TestJoinStartRefusedForItsOwnRecordGoesOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		n := c.newNode(2)
+		relay := c.startRelay(t, leader, relaying{
+			cert: nodeCertificate(t, leader),
+			revealed: func() {
+				if err := c.net.setCut(n.addr, relayAddr, true); err != nil {
+					t.Error(err)
+				}
+			},
+			// The first JoinAwait finds no record, as when it reaches a
+			// leader that the PENDING record has not reached yet.
+			answer: func(call int, _ pbconnect.JoinServiceJoinAwaitServerStream) (bool, error) {
+				if call > 1 {
+					return false, nil
+				}
+				return true, connect.NewError(connect.CodeNotFound, "relay: the leader holds no record of this node")
+			},
+		})
+		progress, id := c.join(t.Context(), n, relay)
+		c.Eventually(holds(t, leader, nodeKey(id)), "the leader does not write the PENDING record")
+		written := held(t, leader, nodeKey(id))
+		if err := c.net.setCut(n.addr, relayAddr, false); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, step := range []string{"JoinReveal", "beginning the exchange again", "JoinStart: the leader holds a record of this node"} {
+			p := c.nextProgress(progress)
+			if p.Err == nil || !strings.Contains(p.Err.Error(), step) || p.State != pb.JoinState_JOIN_STATE_UNSPECIFIED || p.Code != "" {
+				t.Fatalf("the joining node reports %v, code %q, %v; want no state, no code, and an error saying %q", p.State, p.Code, p.Err, step)
+			}
+			c.Advance(5 * time.Second) // past the joining node's pause, where it makes one
+		}
+		p := c.pending(progress)
+		if want := pendingRecord(t, leader, id).GetJoinCode(); p.Code != want {
+			t.Fatalf("the joining node shows code %s, want the code of the leader's record, %s", p.Code, want)
+		}
+		if now := held(t, leader, nodeKey(id)); now.Stamp != written.Stamp {
+			t.Fatalf("the PENDING record was written again, at %v; want it as the reveal wrote it, at %v", now.Stamp, written.Stamp)
+		}
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		if outcome := c.approved(progress); outcome.Code != p.Code {
+			t.Fatalf("the joining node reports APPROVED with code %q, want the code it showed, %s", outcome.Code, p.Code)
+		}
+	})
+}
+
+// The joining node calls JoinAwait again only after a failure that calling
+// again may mend: Unavailable, NotFound once the leader has confirmed that it
+// holds the node's record, or a call that ended without an answer. Any other
+// answer ends the join, one the joining node cannot take included: calling
+// again would bring it again.
+func TestJoinAwaitIsCalledAgainOnlyWhenThatMayMend(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(c *Cluster, n *Node, stream pbconnect.JoinServiceJoinAwaitServerStream) error
+		// says is what the error that ends the join says, and code its code;
+		// a join that is not ended waits on.
+		says string
+		code connect.Code
+	}{
+		"Unavailable": {answer: func(*Cluster, *Node, pbconnect.JoinServiceJoinAwaitServerStream) error {
+			return connect.NewError(connect.CodeUnavailable, "relay: the leader changed")
+		}},
+		"NotFound, once the leader confirmed the record": {answer: func(*Cluster, *Node, pbconnect.JoinServiceJoinAwaitServerStream) error {
+			return connect.NewError(connect.CodeNotFound, "relay: the record has not reached the leader")
+		}},
+		"no answer": {answer: func(c *Cluster, n *Node, _ pbconnect.JoinServiceJoinAwaitServerStream) error {
+			// The link fails, and is mended, before the relay answers.
+			return errors.Join(c.net.setCut(n.addr, relayAddr, true), c.net.setCut(n.addr, relayAddr, false))
+		}},
+		"Internal": {
+			answer: func(*Cluster, *Node, pbconnect.JoinServiceJoinAwaitServerStream) error {
+				return connect.NewError(connect.CodeInternal, "relay: the leader's store is corrupt")
+			},
+			says: "the leader's store is corrupt", code: connect.CodeInternal,
+		},
+		"an end before the decision": {
+			answer: func(*Cluster, *Node, pbconnect.JoinServiceJoinAwaitServerStream) error { return nil },
+			says:   "ended before the decision", code: connect.CodeUnknown,
+		},
+		"an answer over the read limit": {
+			answer: func(_ *Cluster, _ *Node, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
+				return stream.Send(&pb.JoinAwaitResponse{State: pb.JoinState_JOIN_STATE_PENDING, Reason: strings.Repeat("x", 4<<20)})
+			},
+			says: "larger than configured max", code: connect.CodeResourceExhausted,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(t)
+				leader := c.Init()
+				n := c.newNode(2)
+				relay := c.startRelay(t, leader, relaying{
+					cert: nodeCertificate(t, leader),
+					answer: func(call int, stream pbconnect.JoinServiceJoinAwaitServerStream) (bool, error) {
+						if call > 1 {
+							return false, nil
+						}
+						return true, tc.answer(c, n, stream)
+					},
+				})
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				progress, _ := c.join(ctx, n, relay)
+				shown := c.pending(progress) // the reveal's answer confirms the record
+
+				p := c.nextProgress(progress)
+				if tc.says == "" {
+					if p.State != pb.JoinState_JOIN_STATE_PENDING || p.Code != shown.Code || p.Err == nil {
+						t.Fatalf("the joining node reports %v, code %q, %v; want the failure reported, still PENDING with code %s", p.State, p.Code, p.Err, shown.Code)
+					}
+					c.Advance(5 * time.Second) // past the joining node's pause
+					if p := c.pending(progress); p.Code != shown.Code {
+						t.Fatalf("the joining node shows code %s once it calls again, want %s", p.Code, shown.Code)
+					}
+					stop()
+					c.Eventually(c.joinEnded(progress), "the join does not end with its context")
+					return
+				}
+				if p.State != pb.JoinState_JOIN_STATE_UNSPECIFIED || p.Err == nil || !strings.Contains(p.Err.Error(), tc.says) || connect.CodeOf(p.Err) != tc.code {
+					t.Fatalf("the joining node reports %v, %v; want the join ended, with %v saying %q", p.State, p.Err, tc.code, tc.says)
+				}
+				c.Eventually(c.joinEnded(progress), "the join does not end after its outcome")
+				if _, err := nodefiles.LoadIdentity(n.dir); !errors.Is(err, nodefiles.ErrNoIdentity) {
+					t.Errorf("the identity of the ended join = %v, want it removed (nodefiles.ErrNoIdentity)", err)
+				}
+			})
+		})
+	}
 }
 
 // joinService returns a JoinService client that calls the node at addr from
