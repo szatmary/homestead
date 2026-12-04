@@ -76,7 +76,7 @@ func checkToken(id string, t *pb.TokenRecord) error {
 	if t.GetId() != id {
 		return fmt.Errorf("its id field %q is not the ID of its key", t.GetId())
 	}
-	if err := checkName(t.GetName()); err != nil {
+	if err := CheckName(t.GetName()); err != nil {
 		return err
 	}
 	switch t.GetScope() {

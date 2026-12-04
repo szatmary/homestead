@@ -606,12 +606,11 @@ func invalid(format string, args ...any) *connect.Error {
 	return connect.NewError(connect.CodeInvalidArgument, "join: "+fmt.Sprintf(format, args...))
 }
 
-// parseJoinID parses a join_id: a node's UUID, in canonical form, other than
-// the nil UUID.
+// parseJoinID parses a join_id: a node's id (records.ParseNodeID).
 func parseJoinID(s string) (uuid.UUID, error) {
-	id, err := uuid.Parse(s)
-	if err != nil || id == uuid.Nil || id.String() != s {
-		return uuid.Nil, invalid("join_id %q is not a node's UUID in canonical form", s)
+	id, err := records.ParseNodeID(s)
+	if err != nil {
+		return uuid.Nil, invalid("join_id: %v", err)
 	}
 	return id, nil
 }

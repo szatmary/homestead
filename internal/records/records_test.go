@@ -461,16 +461,64 @@ func TestCheckKeyWraps(t *testing.T) {
 }
 
 func TestCheckSecrets(t *testing.T) {
-	secret := func(dataKey string) store.Record {
-		return store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Value: encode(t, &pb.SecretRecord{Name: "app/password", Sealed: []byte("sealed"), DataKeyId: dataKey})}
+	// named returns the record of a secret called name, stored under name,
+	// as edit changes it.
+	named := func(name string, edit func(*pb.SecretRecord)) store.Record {
+		rec := &pb.SecretRecord{Name: name, Sealed: []byte("sealed"), DataKeyId: dataKeyID}
+		edit(rec)
+		return store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, rec)}
 	}
+	keep := func(*pb.SecretRecord) {}
+	secret := func(edit func(*pb.SecretRecord)) store.Record { return named("app/password", edit) }
+	withDataKey := func(id string) func(*pb.SecretRecord) { return func(rec *pb.SecretRecord) { rec.DataKeyId = id } }
+	sealedOf := func(n int) func(*pb.SecretRecord) { return func(rec *pb.SecretRecord) { rec.Sealed = make([]byte, n) } }
 	runCheckCases(t, map[string]checkCase{
-		"a secret":                      {r: secret(dataKeyID)},
+		"a secret":                      {r: secret(keep)},
 		"a deleted secret":              {r: store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Deleted: true}},
 		"a secret that does not decode": {r: store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode secret record"},
-		"a malformed data key ID":       {r: secret("k"), wantErr: "data key ID"},
-		"no data key ID":                {r: secret(""), wantErr: "data key ID"},
+		"a malformed data key ID":       {r: secret(withDataKey("k")), wantErr: "data key ID"},
+		"no data key ID":                {r: secret(withDataKey("")), wantErr: "data key ID"},
+		"a name field not its key":      {r: secret(func(rec *pb.SecretRecord) { rec.Name = "app/other" }), wantErr: "name field"},
+
+		// The name: 1 to 128 bytes of a-z, 0-9, ".", "_", "-" and "/", with
+		// no "/" first or last, and no "//". The cluster's own names, under
+		// "system/", follow the rule too.
+		"a system secret":              {r: named("system/ca-key", keep)},
+		"every character a name takes": {r: named("az09._-/x", keep)},
+		"a name of 128 bytes":          {r: named(strings.Repeat("a", 128), keep)},
+		"a name of 129 bytes":          {r: named(strings.Repeat("a", 129), keep), wantErr: "128"},
+		"an upper-case name":           {r: named("App", keep), wantErr: "'A'"},
+		"a name with a space":          {r: named("my secret", keep), wantErr: "' '"},
+		"a name beyond ASCII":          {r: named("café", keep), wantErr: "'é'"},
+		"a name starting with /":       {r: named("/app", keep), wantErr: "starts with"},
+		"a name ending with /":         {r: named("app/", keep), wantErr: "ends with"},
+		"a name holding //":            {r: named("app//password", keep), wantErr: "//"},
+
+		// The value: at most MaxSecretBytes, sealed with its nonce and tag.
+		"a value of 16 KiB":   {r: secret(sealedOf(MaxSecretBytes + sealOverhead))},
+		"a value over 16 KiB": {r: secret(sealedOf(MaxSecretBytes + sealOverhead + 1)), wantErr: "16384"},
 	})
+}
+
+// A secret over the size limit is refused with ErrSecretSize, which the
+// public API reports as an invalid argument; CheckSecretName applies the
+// name rule alone, as to a name a caller sends.
+func TestSecretRuleErrors(t *testing.T) {
+	big := MaxSecretBytes + sealOverhead + 1
+	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "big"}, Value: encode(t, &pb.SecretRecord{Name: "big", Sealed: make([]byte, big), DataKeyId: dataKeyID})}
+	if err := Check(r); !errors.Is(err, ErrSecretSize) {
+		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
+	}
+	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", strings.Repeat("a", 129)} {
+		if err := CheckSecretName(name); err == nil {
+			t.Errorf("CheckSecretName(%q) = nil, want an error", name)
+		}
+	}
+	for _, name := range []string{"a", "system/ca-key", "app/db.password_2-x"} {
+		if err := CheckSecretName(name); err != nil {
+			t.Errorf("CheckSecretName(%q) = %v, want nil", name, err)
+		}
+	}
 }
 
 func TestCheckUnknownKind(t *testing.T) {

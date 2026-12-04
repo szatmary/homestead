@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -64,6 +65,22 @@ func checkDataKeyID(id string) error {
 // that builds the ID.
 func KeyWrapID(dataKeyID string, node uuid.UUID) string {
 	return dataKeyID + "/" + node.String()
+}
+
+// ParseNodeID parses s as a node's id, as records hold it: a UUID in
+// canonical text form, other than the nil UUID, which names no node.
+func ParseNodeID(s string) (uuid.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("%q is not a UUID: %w", s, err)
+	}
+	if id.String() != s {
+		return uuid.Nil, fmt.Errorf("%q is not a UUID in canonical form, %s", s, id)
+	}
+	if id == uuid.Nil {
+		return uuid.Nil, errors.New("the nil UUID names no node")
+	}
+	return id, nil
 }
 
 // Nodes returns every live node record. A record that Check refuses is an
@@ -289,7 +306,9 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //   - keywrap: its value decodes; its data_key_id is a data key's ID and its
 //     node_id a UUID other than the nil UUID; and it is stored under the
 //     KeyWrapID of the two.
-//   - secret: its value decodes, and names a data key's ID.
+//   - secret: its value decodes; it is stored under its name, which follows
+//     CheckSecretName; it names a data key's ID; and the value it seals is
+//     at most MaxSecretBytes (ErrSecretSize).
 //   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
 //     and it is stored under its id; its name follows the rule of node
 //     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
@@ -393,14 +412,13 @@ func CheckedNode(r store.Record) (*pb.NodeRecord, error) {
 
 // checkNode applies Check's rules of node records to n, stored under key id.
 func checkNode(id string, n *pb.NodeRecord) error {
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed == uuid.Nil || parsed.String() != id {
-		return fmt.Errorf("the key is not a node's UUID in canonical form")
+	if _, err := ParseNodeID(id); err != nil {
+		return fmt.Errorf("the key: %w", err)
 	}
 	if n.GetId() != id {
 		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
 	}
-	if err := checkName(n.GetName()); err != nil {
+	if err := CheckName(n.GetName()); err != nil {
 		return err
 	}
 	if _, _, err := rank.PriorityValue(n.GetPriority()); err != nil {
@@ -423,10 +441,10 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
-// checkName applies Check's rule of display names to name, the name of a node
-// record or of a token record, which decoding has found to be UTF-8: not
+// CheckName applies Check's rule of display names to name, the name of a
+// node record or of a token record, which decoding has found to be UTF-8: not
 // empty, at most maxNameBytes bytes, and no control character.
-func checkName(name string) error {
+func CheckName(name string) error {
 	if name == "" {
 		return errors.New("it has no name: a name may not be empty")
 	}
@@ -550,8 +568,69 @@ func checkedSecret(r store.Record) (*pb.SecretRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkDataKeyID(rec.GetDataKeyId()); err != nil {
-		return nil, fmt.Errorf("records: secret record %q: data_key_id: %w", r.Key.ID, err)
+	if err := checkSecret(r.Key.ID, rec); err != nil {
+		return nil, fmt.Errorf("records: secret record %q: %w", r.Key.ID, err)
 	}
 	return rec, nil
+}
+
+// checkSecret applies Check's rules of secrets to rec, stored under id.
+func checkSecret(id string, rec *pb.SecretRecord) error {
+	if err := CheckSecretName(id); err != nil {
+		return err
+	}
+	if rec.GetName() != id {
+		return fmt.Errorf("its name field %q is not the name it is stored under", rec.GetName())
+	}
+	if err := checkDataKeyID(rec.GetDataKeyId()); err != nil {
+		return fmt.Errorf("data_key_id: %w", err)
+	}
+	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSecretBytes {
+		return fmt.Errorf("%w: it seals a value of %d bytes, more than the %d a secret may hold", ErrSecretSize, n, MaxSecretBytes)
+	}
+	return nil
+}
+
+// MaxSecretBytes is the most bytes a secret's value may hold: the cap of a
+// node record, which keeps merges well under Connect's message limit.
+const MaxSecretBytes = 16 << 10
+
+// sealOverhead is how many bytes sealing adds to a secret's value: the nonce
+// and the tag of XChaCha20-Poly1305 (secrets.Seal).
+const sealOverhead = chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
+
+// ErrSecretSize means a secret's value is more than MaxSecretBytes.
+var ErrSecretSize = errors.New("records: the secret's value is too large")
+
+// maxSecretNameBytes is the most bytes a secret's name may hold.
+const maxSecretNameBytes = 128
+
+// CheckSecretName returns an error, saying what is wrong, unless name follows
+// the rule of secret names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".",
+// "_", "-" and "/", with no "/" first or last, and no "//". The cluster's own
+// secrets, under "system/", follow it too.
+func CheckSecretName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("it has no name: a secret's name may not be empty")
+	case len(name) > maxSecretNameBytes:
+		return fmt.Errorf("its name is %d bytes, more than the %d a secret's name may hold", len(name), maxSecretNameBytes)
+	case strings.HasPrefix(name, "/"):
+		return fmt.Errorf("its name %q starts with \"/\"", name)
+	case strings.HasSuffix(name, "/"):
+		return fmt.Errorf("its name %q ends with \"/\"", name)
+	case strings.Contains(name, "//"):
+		return fmt.Errorf("its name %q holds \"//\"", name)
+	}
+	for _, c := range name {
+		if !isSecretNameChar(c) {
+			return fmt.Errorf("its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", name, c)
+		}
+	}
+	return nil
+}
+
+// isSecretNameChar reports whether c may appear in a secret's name.
+func isSecretNameChar(c rune) bool {
+	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.ContainsRune("._-/", c)
 }
