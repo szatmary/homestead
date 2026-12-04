@@ -552,6 +552,10 @@ A node is eligible to lead when all of these hold:
 - It has completed a store merge with every leader-eligible peer it is
   connected to, not counting skewed peers.
 - It is not waiting to re-sync after a clock correction ("Clock skew").
+- It holds the data key: its own wrap unwraps (section 8). Only the leader
+  writes wraps and opens the CA key, so a leader without the key could
+  neither sign certificates nor give the key to anyone, and nothing could
+  repair that. A promoted node therefore waits for its wrap.
 
 One exemption: the node that runs `homestead init` is eligible at once,
 since there is nothing to sync with.
