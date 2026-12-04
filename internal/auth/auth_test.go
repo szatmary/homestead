@@ -625,6 +625,28 @@ func TestTokenScopes(t *testing.T) {
 	}
 }
 
+// Each scope has one name, as a token record holds it, and one TokenScope, as
+// the public API calls it; the three convert both ways.
+func TestScopeNamesAndTokenScopes(t *testing.T) {
+	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeShell} {
+		if named, err := ScopeNamed(s.String()); err != nil || named != s {
+			t.Errorf("ScopeNamed(%q) = %v, %v; want %v", s.String(), named, err, s)
+		}
+		if of, ok := ScopeOf(s.TokenScope()); !ok || of != s {
+			t.Errorf("ScopeOf(%v) = %v, %v; want %v", s.TokenScope(), of, ok, s)
+		}
+	}
+	if s, ok := ScopeOf(pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED); ok {
+		t.Errorf("ScopeOf(UNSPECIFIED) = %v, true; want no scope", s)
+	}
+	if s, err := ScopeNamed("admin"); err == nil {
+		t.Errorf("ScopeNamed(\"admin\") = %v, nil; want an error", s)
+	}
+	if got := Scope(0).TokenScope(); got != pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED {
+		t.Errorf("Scope(0).TokenScope() = %v, want UNSPECIFIED", got)
+	}
+}
+
 func TestCreateTokenRefusesWhatCheckRefuses(t *testing.T) {
 	f := newFixture(t)
 	if _, _, err := f.svc.CreateToken(strings.Repeat("a", 65), ScopeRead); err == nil || !strings.Contains(err.Error(), "name") {

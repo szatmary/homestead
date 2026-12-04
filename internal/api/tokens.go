@@ -20,25 +20,11 @@ type tokenService struct {
 	auth *auth.Service
 }
 
-// scopes ties each scope a caller may ask for to the auth.Scope it is.
-var scopes = map[pb.TokenScope]auth.Scope{
-	pb.TokenScope_TOKEN_SCOPE_READ:  auth.ScopeRead,
-	pb.TokenScope_TOKEN_SCOPE_WRITE: auth.ScopeWrite,
-	pb.TokenScope_TOKEN_SCOPE_SHELL: auth.ScopeShell,
-}
-
-// recordScopes ties each scope a token record holds to the TokenScope it is.
-var recordScopes = map[string]pb.TokenScope{
-	records.ScopeRead:  pb.TokenScope_TOKEN_SCOPE_READ,
-	records.ScopeWrite: pb.TokenScope_TOKEN_SCOPE_WRITE,
-	records.ScopeShell: pb.TokenScope_TOKEN_SCOPE_SHELL,
-}
-
 func (s tokenService) Create(_ context.Context, req *pb.TokenServiceCreateRequest) (*pb.TokenServiceCreateResponse, error) {
 	if err := records.CheckName(req.GetName()); err != nil {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the token's name: %v", err)
 	}
-	scope, ok := scopes[req.GetScope()]
+	scope, ok := auth.ScopeOf(req.GetScope())
 	if !ok {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "api: the token's scope %v is not one a token may have", req.GetScope())
 	}
@@ -84,9 +70,9 @@ func (s tokenService) Revoke(_ context.Context, req *pb.TokenServiceRevokeReques
 // tokenOf returns the Token that rec, a token record that passed
 // records.Check, describes: never the token, nor its hash.
 func tokenOf(rec *pb.TokenRecord) (*pb.Token, error) {
-	scope, ok := recordScopes[rec.GetScope()]
-	if !ok {
-		return nil, fmt.Errorf("api: token %s has the scope %q, which no token may have", rec.GetId(), rec.GetScope())
+	scope, err := auth.ScopeNamed(rec.GetScope())
+	if err != nil {
+		return nil, fmt.Errorf("api: token %s: %w", rec.GetId(), err)
 	}
-	return &pb.Token{Id: rec.GetId(), Name: rec.GetName(), Scope: scope, Created: rec.GetCreated()}, nil
+	return &pb.Token{Id: rec.GetId(), Name: rec.GetName(), Scope: scope.TokenScope(), Created: rec.GetCreated()}, nil
 }
