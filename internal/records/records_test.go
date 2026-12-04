@@ -199,6 +199,20 @@ func TestCheckNodeRecords(t *testing.T) {
 	withState := func(s pb.NodeState) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.State = s } }
 	withPriority := func(p pb.Priority) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Priority = p } }
 	withHostname := func(h string) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Hostname = h } }
+	withName := func(name string) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Name = name } }
+	// withEncodedSize pads the record's facts until it is size bytes
+	// encoded.
+	withEncodedSize := func(size int) func(*pb.NodeRecord) {
+		return func(n *pb.NodeRecord) {
+			n.Facts = &pb.Facts{CpuModel: strings.Repeat("x", size-proto.Size(n))}
+			for proto.Size(n) > size {
+				n.Facts.CpuModel = n.Facts.CpuModel[1:]
+			}
+			if got := proto.Size(n); got != size {
+				t.Fatalf("the padded record is %d bytes encoded, want %d", got, size)
+			}
+		}
+	}
 	withJoinCode := func(code string) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.JoinCode = code } }
 	withPendingSince := func(ts *timestamppb.Timestamp) func(*pb.NodeRecord) {
 		return func(n *pb.NodeRecord) { n.PendingSince = ts }
@@ -236,6 +250,27 @@ func TestCheckNodeRecords(t *testing.T) {
 		"approved, a hostname with a hyphen": {r: approved(withHostname("nuc-office"))},
 		"removed, with no hostname":          {r: removed(withHostname(""))},
 
+		// The display name: UTF-8, of 64 bytes at most, and no control
+		// characters, in every state.
+		"approved, a name of 64 bytes": {r: approved(withName(strings.Repeat("é", 32)))},
+		"approved, no name":            {r: approved(withName(""))},
+		"approved, a name of 65 bytes": {r: approved(withName(strings.Repeat("a", 65))), wantErr: "name"},
+		"pending, a name of 65 bytes":  {r: pending(withName(strings.Repeat("a", 65))), wantErr: "name"},
+		"removed, a name of 65 bytes":  {r: removed(withName(strings.Repeat("a", 65))), wantErr: "name"},
+		// Decoding refuses it, as proto3 refuses any string that is not UTF-8.
+		"approved, a name that is not UTF-8":     {r: store.Record{Key: nodeKey, Value: nonUTF8Name(t, id)}, wantErr: "UTF-8"},
+		"approved, a name with a newline":        {r: approved(withName("the\nkitchen")), wantErr: "control character"},
+		"approved, a name with a NUL":            {r: approved(withName("the\x00kitchen")), wantErr: "control character"},
+		"approved, a name with DEL":              {r: approved(withName("the\x7fkitchen")), wantErr: "control character"},
+		"approved, a name with a C1 control":     {r: approved(withName("the\u0085kitchen")), wantErr: "control character"},
+		"approved, a name with letters and tabs": {r: approved(withName("the\tkitchen")), wantErr: "control character"},
+
+		// The encoded record: 16 KiB at most, in every state.
+		"approved, 16 KiB encoded":       {r: approved(withEncodedSize(16 << 10))},
+		"approved, 16 KiB and 1 encoded": {r: approved(withEncodedSize(16<<10 + 1)), wantErr: "16384"},
+		"pending, 16 KiB and 1 encoded":  {r: pending(withEncodedSize(16<<10 + 1)), wantErr: "16384"},
+		"removed, 16 KiB and 1 encoded":  {r: removed(withEncodedSize(16<<10 + 1)), wantErr: "16384"},
+
 		// A pending join's code and the time it began, which only a PENDING
 		// record carries.
 		"pending, no join code":                   {r: pending(withJoinCode("")), wantErr: "join_code"},
@@ -250,6 +285,17 @@ func TestCheckNodeRecords(t *testing.T) {
 		"approved, with a join code":     {r: approved(withJoinCode("123456")), wantErr: "join_code"},
 		"approved, with a pending_since": {r: approved(withPendingSince(timestamppb.New(time.Unix(0, 0)))), wantErr: "pending_since"},
 	})
+}
+
+// nonUTF8Name returns the encoding of the APPROVED fixture of node id, with a
+// name that is not UTF-8, which proto.Marshal refuses to encode: the name is
+// spliced into the encoding by hand.
+func nonUTF8Name(t *testing.T, id uuid.UUID) []byte {
+	t.Helper()
+	n := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	n.Name = ""
+	// Field 2, name, of wire type 2 (length-delimited), holding 2 bytes.
+	return append(encode(t, n), 2<<3|2, 2, 'a', 0xff)
 }
 
 // wrongKeys are public keys of every kind a node record's keys could be

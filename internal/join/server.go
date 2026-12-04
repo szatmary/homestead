@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -41,8 +42,11 @@ import (
 
 // The leader's limits on joins (spec §11). Anyone on the network can start
 // one, so the leader bounds what they can make it hold, in memory and in the
-// store.
+// store. records.Check bounds the size of the record a join writes.
 const (
+	// maxCallBytes is the most bytes of a JoinService request the leader
+	// reads.
+	maxCallBytes = 64 << 10
 	// maxExchanges is the most exchanges the leader holds between JoinStart
 	// and JoinReveal.
 	maxExchanges = 16
@@ -73,9 +77,9 @@ type Deps interface {
 
 // Server is a member's JoinService, and the decisions on a pending join. On
 // the leader it answers the calls; on any other member it relays them to the
-// leader (relay.go). JoinService is a public service: it must be served on
-// the public mux, and never behind transport.RequireNode alone, since the
-// joining node has no certificate.
+// leader (relay.go). JoinService is a public service: it must be served, with
+// Mount, on the public mux, and never behind transport.RequireNode alone,
+// since the joining node has no certificate.
 type Server struct {
 	d Deps
 
@@ -89,11 +93,25 @@ type Server struct {
 // exchange is one join between JoinStart and JoinReveal, as the leader holds
 // it.
 type exchange struct {
-	record      *pb.NodeRecord // the PENDING record to write, less its code and pending_since
+	record      *pb.NodeRecord // the PENDING record that the reveal writes, less its code
 	commit      [32]byte
 	leaderNonce joincode.Nonce
 	started     time.Time
 }
+
+// pendingRecord returns the PENDING record that the exchange's reveal
+// writes, with code.
+func (ex *exchange) pendingRecord(code string) *pb.NodeRecord {
+	rec := proto.Clone(ex.record).(*pb.NodeRecord)
+	rec.JoinCode = code
+	return rec
+}
+
+// codeStandIn stands in for a join code in the record that JoinStart checks:
+// the code is the one part of the record that the reveal writes not known
+// before it, and every code is six digits long (joincode.Code), so the record
+// checked and the record written are the same size.
+const codeStandIn = "000000"
 
 // NewServer returns the Server of the node d.
 func NewServer(d Deps) *Server {
@@ -101,6 +119,14 @@ func NewServer(d Deps) *Server {
 }
 
 var _ pbconnect.JoinServiceHandler = (*Server)(nil)
+
+// Mount serves s, as JoinService, on mux, reading at most maxCallBytes of
+// each request.
+func (s *Server) Mount(mux connecthttp.ServeMux) {
+	rpc := connect.NewServer()
+	pbconnect.RegisterJoinServiceHandler(rpc, s)
+	connecthttp.Mount(mux, rpc, connecthttp.WithReadMaxBytes(maxCallBytes))
+}
 
 // JoinStart begins an exchange: see join.proto. A member that does not lead
 // relays it to the leader.
@@ -133,9 +159,9 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 }
 
 // newExchange returns the exchange that req begins at now, for the node id.
-// Every part of req is checked before anything is kept of it: the keys with
-// the records parsers, and the hostname as one DNS label
-// (records.CheckMachine).
+// Before anything is kept of req, it checks the PENDING record that the
+// exchange's reveal writes, the join's code aside, with records.Check: the
+// keys, the hostname, the name, and the record's size.
 func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchange, error) {
 	ex := &exchange{started: now}
 	if len(req.GetCommit()) != len(ex.commit) {
@@ -155,8 +181,13 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 		State:         pb.NodeState_NODE_STATE_PENDING,
 		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery()),
 		Facts:         req.GetFacts(),
+		PendingSince:  timestamppb.New(now),
 	}
-	if err := records.CheckMachine(ex.record); err != nil {
+	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn))
+	if err != nil {
+		return nil, invalid("encode the node record: %v", err)
+	}
+	if err := records.Check(store.Record{Key: nodeKey(id), Value: candidate}); err != nil {
 		return nil, invalid("%v", err)
 	}
 	nonce, err := joincode.NewNonce()
@@ -205,9 +236,7 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: "+err.Error()).WithCause(err)
 	}
-	rec := proto.Clone(ex.record).(*pb.NodeRecord)
-	rec.JoinCode, rec.PendingSince = code, timestamppb.New(now)
-	if err := s.writeNode(rec); err != nil {
+	if err := s.writeNode(ex.pendingRecord(code)); err != nil {
 		return nil, s.leaderError("JoinReveal", err)
 	}
 	return &pb.JoinRevealResponse{}, nil

@@ -161,7 +161,8 @@ func lookup(t *testing.T, core *daemon.Core, k store.Key) (store.Record, bool) {
 
 // The leader answers JoinStart with both CA certificates and its nonce, and
 // writes, on JoinReveal, the PENDING record: the joiner's keys, names, and
-// facts, its default priority, the code, and when the join began.
+// facts, its default priority, the code, and when the join began, at
+// JoinStart.
 func TestRevealWritesThePendingRecord(t *testing.T) {
 	core, fake := newLeader(t)
 	j := newJoiner(t)
@@ -208,8 +209,8 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 		Facts:         j.facts,
 		JoinCode:      joincode.Code(j.keys.Cert, j.keys.Wrap, j.keys.Web, caFP, webCAFP, j.nonce, joincode.Nonce(resp.GetLeaderNonce())),
 	}
-	if got := rec.GetPendingSince().AsTime(); !got.Equal(start.Add(time.Minute)) {
-		t.Errorf("pending_since = %v, want the time of the reveal, %v", got, start.Add(time.Minute))
+	if got := rec.GetPendingSince().AsTime(); !got.Equal(start) {
+		t.Errorf("pending_since = %v, want the time of JoinStart, %v", got, start)
 	}
 	rec.PendingSince = nil
 	if !proto.Equal(rec, want) {
@@ -316,6 +317,10 @@ func TestJoinStartRefusesMalformedRequests(t *testing.T) {
 		"no hostname":                           {func(r *pb.JoinStartRequest) { r.Hostname = "" }, "hostname"},
 		"no facts":                              {func(r *pb.JoinStartRequest) { r.Facts = nil }, "facts"},
 		"a short commitment":                    {func(r *pb.JoinStartRequest) { r.Commit = r.Commit[:31] }, "commit"},
+		"a name of 65 bytes":                    {func(r *pb.JoinStartRequest) { r.Name = strings.Repeat("a", 65) }, "name"},
+		"a name with a control character":       {func(r *pb.JoinStartRequest) { r.Name = "the\njoiner" }, "name"},
+		// The record that the reveal would write, its facts padded.
+		"a record over 16 KiB": {func(r *pb.JoinStartRequest) { r.Facts.CpuModel = strings.Repeat("x", 16<<10) }, "16384"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			j := newJoiner(t)
@@ -327,6 +332,20 @@ func TestJoinStartRefusesMalformedRequests(t *testing.T) {
 			wantCode(t, err, connect.CodeNotFound, "JoinStart")
 		})
 	}
+}
+
+// The leader reads at most 64 KiB of a JoinService request (spec §11): a
+// larger JoinStart fails at the read limit, and nothing is kept of it.
+func TestJoinCallsAreReadUpTo64KiB(t *testing.T) {
+	core, _ := newLeader(t)
+	service := joinService(t, core)
+	j := newJoiner(t)
+	req := j.startRequest()
+	req.Facts.CpuModel = strings.Repeat("x", 64<<10)
+	_, err := service.JoinStart(t.Context(), req)
+	wantCode(t, err, connect.CodeResourceExhausted, "65536")
+	_, err = core.Joins().JoinReveal(t.Context(), j.revealRequest())
+	wantCode(t, err, connect.CodeNotFound, "JoinStart")
 }
 
 // The leader holds at most 16 exchanges between JoinStart and JoinReveal,
@@ -463,14 +482,13 @@ func TestExpirePendingDeletesJoinsAnHourOld(t *testing.T) {
 }
 
 // joinService returns a client of core's JoinService, which a test server
-// serves over HTTP until the test ends. A stream of it must be closed before
+// serves over HTTP, as the daemon mounts it (join.Server.Mount), until the
+// test ends. A stream of it must be closed before
 // then.
 func joinService(t *testing.T, core *daemon.Core) pbconnect.JoinServiceClient {
 	t.Helper()
-	rpc := connect.NewServer()
-	pbconnect.RegisterJoinServiceHandler(rpc, core.Joins())
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpc)
+	core.Joins().Mount(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))

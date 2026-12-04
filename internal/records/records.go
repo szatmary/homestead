@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -73,7 +74,7 @@ func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
 	}
 	nodes := make([]*pb.NodeRecord, len(recs))
 	for i, r := range recs {
-		if nodes[i], err = checkedNode(r); err != nil {
+		if nodes[i], err = CheckedNode(r); err != nil {
 			return nil, err
 		}
 	}
@@ -87,7 +88,7 @@ func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	n, err := checkedNode(r)
+	n, err := CheckedNode(r)
 	if err != nil {
 		return nil, false, err
 	}
@@ -189,8 +190,10 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 // permanent; a sticky record of any other kind could never be corrected.
 //
 // A live record must follow the rules of its kind:
-//   - node: its value decodes, and its id is the UUID of its key, in
-//     canonical form; its state is PENDING, APPROVED or REMOVED, and its
+//   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
+//     and its id is the UUID of its key, in canonical form; its name, the
+//     display name, is at most 64 bytes (maxNameBytes), with no control
+//     character; its state is PENDING, APPROVED or REMOVED, and its
 //     priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED record
 //     names the machine's hostname, one DNS label (ca.CheckLabel), and
 //     carries all three of the node's public keys, which signing its
@@ -219,7 +222,7 @@ func Check(r store.Record) error {
 	var err error
 	switch r.Key.Kind {
 	case store.KindNode:
-		_, err = checkedNode(r)
+		_, err = CheckedNode(r)
 	case store.KindSetting:
 		err = checkSetting(r)
 	case store.KindKeyWrap:
@@ -270,9 +273,23 @@ func decodeNode(r store.Record) (*pb.NodeRecord, error) {
 	return n, nil
 }
 
-// checkedNode decodes r, a live node record, and returns it if it passes
+// The limits on a node record, which anyone on the network can make the
+// leader store, by joining (spec §11): every leader-eligible node stores it,
+// and sends it to its peers.
+const (
+	// maxNodeRecordBytes is the most bytes a node record's value may hold.
+	maxNodeRecordBytes = 16 << 10
+	// maxNameBytes is the most bytes a node's display name may hold, in
+	// UTF-8.
+	maxNameBytes = 64
+)
+
+// CheckedNode decodes r, a live node record, and returns it if it passes
 // Check.
-func checkedNode(r store.Record) (*pb.NodeRecord, error) {
+func CheckedNode(r store.Record) (*pb.NodeRecord, error) {
+	if len(r.Value) > maxNodeRecordBytes {
+		return nil, fmt.Errorf("records: node record %q is %d bytes encoded, more than the %d a node record may hold", r.Key.ID, len(r.Value), maxNodeRecordBytes)
+	}
 	n, err := decodeNode(r)
 	if err != nil {
 		return nil, err
@@ -292,6 +309,9 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	if n.GetId() != id {
 		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
 	}
+	if err := checkName(n.GetName()); err != nil {
+		return err
+	}
 	if _, _, err := rank.PriorityValue(n.GetPriority()); err != nil {
 		return err
 	}
@@ -302,14 +322,29 @@ func checkNode(id string, n *pb.NodeRecord) error {
 		if err := checkPendingJoin(n); err != nil {
 			return err
 		}
-		return CheckMachine(n)
+		return checkMachine(n)
 	case pb.NodeState_NODE_STATE_APPROVED:
 		if n.GetJoinCode() != "" || n.GetPendingSince() != nil {
 			return errors.New("an APPROVED record carries the join_code and pending_since of a pending join")
 		}
-		return CheckMachine(n)
+		return checkMachine(n)
 	}
 	return fmt.Errorf("invalid state %v", n.GetState())
+}
+
+// checkName applies Check's rule of display names to name, a node record's
+// name, which decoding has found to be UTF-8: at most maxNameBytes bytes, and
+// no control character.
+func checkName(name string) error {
+	if len(name) > maxNameBytes {
+		return fmt.Errorf("its name is %d bytes, more than the %d a name may hold", len(name), maxNameBytes)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("its name %q holds the control character %U", name, r)
+		}
+	}
+	return nil
 }
 
 // joinCodeDigits is the length of a join code, joincode.Code.
@@ -331,13 +366,12 @@ func checkPendingJoin(n *pb.NodeRecord) error {
 	return nil
 }
 
-// CheckMachine returns an error, saying what is wrong, unless n names a
+// checkMachine returns an error, saying what is wrong, unless n names a
 // machine as Check requires of a PENDING or APPROVED node record: its three
 // public keys parse, each as its kind (CertPublicKey, WebPublicKey,
 // WrapPublicKey), and its hostname, which its certificates name, is one DNS
-// label (ca.CheckLabel). The join exchange checks a joining node's details
-// with it before the leader keeps anything of them.
-func CheckMachine(n *pb.NodeRecord) error {
+// label (ca.CheckLabel).
+func checkMachine(n *pb.NodeRecord) error {
 	if err := checkNodeKeys(n); err != nil {
 		return err
 	}

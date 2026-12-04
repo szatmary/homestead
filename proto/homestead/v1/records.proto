@@ -50,8 +50,8 @@ message NodeRecord {
   // A PENDING record's six-digit join code, which the user compares with the
   // one the joining node shows; empty once the node is approved.
   string join_code = 8;
-  // When the leader wrote the PENDING record; a pending join expires an hour
-  // later. Unset once the node is approved.
+  // When the join began, at JoinStart; a pending join expires an hour later.
+  // Unset once the node is approved.
   google.protobuf.Timestamp pending_since = 9;
   // The PKIX DER of the node's ECDSA P-256 web key. As for cert_public_key,
   // the leader signs web certificates only for this key, and a node keeps the

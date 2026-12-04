@@ -101,10 +101,8 @@ func (c *Core) Run(ctx context.Context) error {
 //
 // runner is the heartbeat runner, which answers Heartbeat.
 func (c *Core) handler(runner *membership.Runner) http.Handler {
-	public := connect.NewServer()
-	pbconnect.RegisterJoinServiceHandler(public, c.joins)
 	publicMux := http.NewServeMux()
-	connecthttp.Mount(publicMux, public)
+	c.joins.Mount(publicMux)
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, peerService{

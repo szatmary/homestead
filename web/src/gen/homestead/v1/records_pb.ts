@@ -155,8 +155,8 @@ export type NodeRecord = Message<"homestead.v1.NodeRecord"> & {
   joinCode: string;
 
   /**
-   * When the leader wrote the PENDING record; a pending join expires an hour
-   * later. Unset once the node is approved.
+   * When the join began, at JoinStart; a pending join expires an hour later.
+   * Unset once the node is approved.
    *
    * @generated from field: google.protobuf.Timestamp pending_since = 9;
    */
