@@ -236,6 +236,20 @@ func TestBootstrapRefusesANodeThatCannotCheckForAStore(t *testing.T) {
 	}
 }
 
+// A hostname that is not one DNS label, which certificates name, is refused
+// at start, naming it, as the join refuses it.
+func TestNewCoreRefusesAHostnameThatIsNotALabel(t *testing.T) {
+	for _, hostname := range []string{"node.local", "two words", "-node"} {
+		t.Run(hostname, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.Hostname = hostname
+			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), "Hostname") || !strings.Contains(err.Error(), hostname) {
+				t.Fatalf("NewCore = %v, want an error naming Config.Hostname and %q", err, hostname)
+			}
+		})
+	}
+}
+
 // The exemption from probation is init's alone: a node that restarts serves
 // its probation like any other.
 func TestRestartedNodeServesProbation(t *testing.T) {

@@ -57,7 +57,8 @@ type Config struct {
 	DataDir string
 	// ListenAddr is the address the node's one port listens on, host:port.
 	ListenAddr string
-	// Hostname is the machine's hostname, which certificates name.
+	// Hostname is the machine's hostname, one DNS label (ca.CheckLabel),
+	// which certificates name.
 	Hostname string
 	// Facts are the machine's fixed facts, as nodeinfo.ReadFacts reads them.
 	// The capability tier is computed from them once, when the Core is made.
@@ -77,7 +78,8 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// check returns an error naming the first required field that is unset.
+// check returns an error naming the first required field that is unset, or
+// Hostname if it is not one DNS label.
 func (cfg Config) check() error {
 	for _, f := range []struct {
 		name  string
@@ -96,6 +98,9 @@ func (cfg Config) check() error {
 		if f.unset {
 			return fmt.Errorf("daemon: Config.%s is required", f.name)
 		}
+	}
+	if err := ca.CheckLabel(cfg.Hostname); err != nil {
+		return fmt.Errorf("daemon: Config.Hostname: %w", err)
 	}
 	return nil
 }
