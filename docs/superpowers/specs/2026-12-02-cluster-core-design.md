@@ -611,11 +611,11 @@ records, and neither can tell which of them is wrong.
 
 ### Role changes
 
-- **Worker to leader-eligible** (priority changed from `never`): in the same
-  operation as the priority change, the leader writes a wrap of the current
-  data key for that node. The node creates its store, merges with its
-  peers, unwraps the data key from its own record, and starts probation.
-  No key is sent to it directly.
+- **Worker to leader-eligible** (priority changed from `never`): the
+  stored priority change starts the leader's housekeeping (section 8), which
+  writes the node's wrap of the data key. The node creates its store,
+  merges with its peers, unwraps the data key from its own record, and
+  starts probation. No key is sent to it directly.
 - **Leader-eligible to worker:** the node deletes `store.db`, subject to
   the two rules below, and housekeeping deletes its wrap (section 8).
 
