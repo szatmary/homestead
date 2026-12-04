@@ -89,8 +89,10 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A worker, which is given no store.
-	own, err := proto.Marshal(recordstest.NodeOf(t, identity, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER))
+	// A leader-eligible node, whose store the approval seeds: a worker's
+	// approval would need the certificates of the member that sent it, which
+	// this plain HTTP server presents none of.
+	own, err := proto.Marshal(recordstest.NodeOf(t, identity, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	if err != nil {
 		t.Fatal(err)
 	}

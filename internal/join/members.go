@@ -170,7 +170,7 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 
 // memberEntries returns the APPROVED and REMOVED members among nodes, node
 // records by node, as members.json holds them, in order of UUID, with no
-// address known.
+// address known: a worker's first list adds one (saveFirstMembers).
 func memberEntries(nodes map[uuid.UUID]*pb.NodeRecord) []nodefiles.Member {
 	var members []nodefiles.Member
 	for id, n := range nodes {

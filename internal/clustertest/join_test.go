@@ -985,8 +985,9 @@ func TestRankedJoinerStartsWithSeededStore(t *testing.T) {
 }
 
 // A worker holds no store (spec §13): an approved NEVER node is given none,
-// and saves the member list the approval carries as members.json, with no
-// address known yet.
+// and saves the member list the approval carries as members.json, with the
+// address of the member it joined through, so that it can reach the cluster
+// again before it hears from any member.
 func TestWorkerJoinerGetsNoStore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -1011,10 +1012,44 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 		if len(members) != len(want) {
 			t.Fatalf("the worker's members.json holds %d members, want %d", len(members), len(want))
 		}
+		addrs := map[uuid.UUID]string{leader.Core.ID(): leader.addr}
 		for _, m := range members {
-			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != "" {
-				t.Errorf("the worker's members.json holds %+v; want the leader and the worker, APPROVED, each at its priority, with no address", m)
+			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != addrs[m.ID] {
+				t.Errorf("the worker's members.json holds %s, %v at %v, at %q; want the leader and the worker, APPROVED, each at its priority, and the leader at %s", m.ID, m.State, m.Priority, m.Addr, leader.addr)
 			}
+		}
+	})
+}
+
+// A worker that joins through a member that does not lead records that
+// member's address, the one it reached, and no other.
+func TestWorkerJoinedThroughAMemberRecordsItsAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, member), "the first node does not lead")
+
+		n := c.newNode(4)
+		progress, id := c.join(t.Context(), n, member.addr)
+		c.pending(progress)
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NEVER); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+		members, err := nodefiles.LoadMembers(n.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addrs := map[uuid.UUID]string{member.Core.ID(): member.addr}
+		for _, m := range members {
+			if m.Addr != addrs[m.ID] {
+				t.Errorf("the worker's members.json holds %s at %q, want %q", m.ID, m.Addr, addrs[m.ID])
+			}
+		}
+		if len(members) != 3 {
+			t.Errorf("the worker's members.json holds %d members, want 3", len(members))
 		}
 	})
 }

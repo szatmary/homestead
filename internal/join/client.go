@@ -116,8 +116,9 @@ type Progress struct {
 //     case Join begins the exchange again, with a new code;
 //   - last, the outcome. APPROVED: Join has saved the node's certificates,
 //     the cluster's node records: for a leader-eligible node as its store,
-//     and for a worker as its member list (members.json), and the node's
-//     priority, in node.json. REJECTED,
+//     and for a worker as its member list (members.json), with the address
+//     of the member it joined through, and the node's priority, in
+//     node.json. REJECTED,
 //     with an error that satisfies errors.Is(err, ErrRejected). Or the error
 //     that ended the join.
 //
@@ -470,6 +471,8 @@ func (j *joiner) await(ctx context.Context, t *trusted, confirmed bool) (outcome
 // returns the outcome it delivers, or the error with which it ended before
 // one.
 func (j *joiner) awaitOnce(ctx context.Context, w *wait) (Progress, error) {
+	// The call's own CallInfo, from which decision reads who answered.
+	ctx, _ = connect.NewClientContext(ctx)
 	stream, err := w.t.service.JoinAwait(ctx, &pb.JoinAwaitRequest{JoinId: j.id.ID.String(), Signature: w.t.proof})
 	if err != nil {
 		return Progress{}, err
@@ -490,7 +493,9 @@ func (j *joiner) awaitOnce(ctx context.Context, w *wait) (Progress, error) {
 // outcome. A PENDING confirms that the leader holds the node's record, and
 // is reported unless it was the last Progress. A stream that the server ends
 // before the decision, with no error, ends the join: the server answered,
-// and with nothing the join can go on with.
+// and with nothing the join can go on with. ctx is the call's, which
+// connect.NewClientContext made, so that the member that sends APPROVED is
+// known by the certificates it presented (answerer).
 func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinServiceJoinAwaitClientStream) (Progress, error) {
 	for {
 		msg, err := stream.Receive()
@@ -509,7 +514,7 @@ func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinSer
 			}
 		case pb.JoinState_JOIN_STATE_APPROVED:
 			w.confirmed = true
-			if err := j.approved(w.t, msg); err != nil {
+			if err := j.approved(w.t, msg, answerer(ctx)); err != nil {
 				return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, err), nil
 			}
 			return w.progress(pb.JoinState_JOIN_STATE_APPROVED, nil), nil
@@ -521,14 +526,26 @@ func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinSer
 	}
 }
 
+// answerer returns the certificates that the member answering the call of
+// ctx presented, once its answer has arrived, or nil if it presented none.
+// ctx must be one that connect.NewClientContext made for the call.
+func answerer(ctx context.Context) []*x509.Certificate {
+	info, ok := connecthttp.ClientInfoForContext(ctx)
+	if !ok || info.TLS() == nil {
+		return nil
+	}
+	return info.TLS().PeerCertificates
+}
+
 // approved checks APPROVED, and saves what it delivers: the node's
 // certificates; the cluster's node records: for a leader-eligible node as
 // its store, and for a worker, which holds no store, as its member list,
-// members.json; and last, the node's priority, in node.json, which tells the
-// node as it starts which of the two it holds (spec §6). The node's own
-// record must be APPROVED with its keys; its certificates must pass
-// issuedTo's checks against the cluster's CAs and those records.
-func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
+// members.json (firstMembers); and last, the node's priority, in node.json,
+// which tells the node as it starts which of the two it holds (spec §6). The
+// node's own record must be APPROVED with its keys; its certificates must
+// pass issuedTo's checks against the cluster's CAs and those records.
+// sender is the certificates that the member that sent APPROVED presented.
+func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse, sender []*x509.Certificate) error {
 	members, nodes, err := checkMembers("APPROVED carries", msg.GetMembers())
 	if err != nil {
 		return err
@@ -550,7 +567,7 @@ func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
 		return err
 	}
 	if own.GetPriority() == pb.Priority_PRIORITY_NEVER {
-		err = nodefiles.SaveMembers(j.cfg.Dir, memberEntries(nodes))
+		err = j.saveFirstMembers(t, nodes, sender)
 	} else {
 		err = j.seed(members)
 	}
@@ -558,6 +575,41 @@ func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
 		return err
 	}
 	return nodefiles.SavePriority(j.cfg.Dir, own.GetPriority())
+}
+
+// saveFirstMembers saves a worker's first member list, members.json: nodes,
+// the node records APPROVED carries, as memberEntries gives them, with the
+// address the join called, j.addr, as the last known address of the member
+// that answered there and sent APPROVED, so that a worker that starts again
+// before it hears from any member reaches the cluster through it. That
+// member is the one whose node certificate, of sender, passes the peer
+// checks against nodes: an approved member, with its recorded key.
+func (j *joiner) saveFirstMembers(t *trusted, nodes map[uuid.UUID]*pb.NodeRecord, sender []*x509.Certificate) error {
+	if len(sender) == 0 {
+		return fmt.Errorf("join: APPROVED came from the member at %s with no certificate of it", j.addr)
+	}
+	verify, err := ca.VerifyPeer(t.caPEM, lookupIn(nodes), j.cfg.Clock.Now, false)
+	if err != nil {
+		return fmt.Errorf("join: %w", err)
+	}
+	raw := make([][]byte, len(sender))
+	for i, cert := range sender {
+		raw[i] = cert.Raw
+	}
+	if err := verify(raw); err != nil {
+		return fmt.Errorf("join: the member at %s that sent APPROVED: %w", j.addr, err)
+	}
+	via, err := ca.PeerID(sender[0])
+	if err != nil {
+		return fmt.Errorf("join: the member at %s that sent APPROVED: %w", j.addr, err)
+	}
+	members := memberEntries(nodes)
+	for i := range members {
+		if members[i].ID == via {
+			members[i].Addr = j.addr
+		}
+	}
+	return nodefiles.SaveMembers(j.cfg.Dir, members)
 }
 
 // checkMembers checks node records that where says came, as in "APPROVED
