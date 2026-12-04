@@ -189,6 +189,22 @@ func TestLoginWithWrongPassword(t *testing.T) {
 	}
 }
 
+// A login that the cluster refuses for its rate limit says what the cluster
+// says, as it came.
+func TestLoginRateLimitedSaysWhatTheClusterSays(t *testing.T) {
+	const limited = "too many failed logins from 127.0.0.1: try again in 59s"
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c, login: connect.NewError(connect.CodeResourceExhausted, limited)})
+	})
+	r := s.login(t, userOn(t, t.TempDir()))
+	if r.code != 1 || !strings.Contains(r.stderr, limited) {
+		t.Errorf("homestead login, rate limited = %v, want exit 1 with the cluster's message", r)
+	}
+	if got := s.calls.String(); got != "Login" {
+		t.Errorf("homestead login, rate limited, called %q, want only Login", got)
+	}
+}
+
 // When the token cannot be made, login ends the session it opened, and saves
 // nothing.
 func TestLoginEndsTheSessionWhenNoTokenIsMade(t *testing.T) {
@@ -442,6 +458,43 @@ func TestNodesListsUsage(t *testing.T) {
 		t.Errorf("the leader's row is %q, want its CPU, and its memory used of 4.0 GiB", row)
 	}
 	wantIn(t, "nodes' output", r.stdout, "Leader: leader")
+}
+
+// node remove and node set say how the hand-off of a leader went, for each
+// answer that public.proto gives Remove and Update: Aborted, a hand-off that
+// timed out and changed nothing; and success with confirmed false, a change
+// that is written, but that no leader-eligible node has confirmed yet.
+func TestNodeRemoveAndSetSayHowTheHandoffWent(t *testing.T) {
+	const id = "4f9d3a8e-7b1c-4f0e-9a2d-6c5b8e1f0a3d"
+	timedOut := connect.NewError(connect.CodeAborted, "the hand-off timed out after 30s")
+	for _, tc := range []struct {
+		args      []string
+		confirmed bool
+		err       error
+		exit      int
+		stdout    []string
+		stderr    []string
+	}{
+		{args: []string{"node", "remove", id}, confirmed: true, stdout: []string{"Removed node " + id}},
+		{args: []string{"node", "remove", id}, stdout: []string{"not yet confirmed", "no need to retry"}},
+		{args: []string{"node", "remove", id}, err: timedOut, exit: 1, stderr: []string{"timed out", "nothing changed", "retry", "the hand-off timed out after 30s"}},
+		{args: []string{"node", "set", id, "--priority", "never"}, confirmed: true, stdout: []string{"Changed node " + id}},
+		{args: []string{"node", "set", id, "--name", "attic"}, stdout: []string{"not yet confirmed", "no need to retry"}},
+		{args: []string{"node", "set", id, "--priority", "never"}, err: timedOut, exit: 1, stderr: []string{"timed out", "nothing changed", "retry", "the hand-off timed out after 30s"}},
+	} {
+		s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+			pbconnect.RegisterNodesServiceHandler(rpc, stubNodes{calls: c, confirmed: tc.confirmed, err: tc.err})
+		})
+		u := userOn(t, t.TempDir())
+		s.loggedIn(t, u, stubToken, stubTokenID)
+		r := u.run("", tc.args...)
+		what := "homestead " + strings.Join(tc.args, " ")
+		if r.code != tc.exit {
+			t.Errorf("%s, answered confirmed %v and %v = %v, want exit %d", what, tc.confirmed, tc.err, r, tc.exit)
+		}
+		wantIn(t, what+"'s output", r.stdout, tc.stdout...)
+		wantIn(t, what+"'s error", r.stderr, tc.stderr...)
+	}
 }
 
 // secret set reads the value from standard input, and it is never shown: not
