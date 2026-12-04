@@ -31,12 +31,35 @@ function keepDevOnlyOutOfTheBuild(): Plugin {
   };
 }
 
+// web/dist/.gitkeep is committed, so that the Go code can embed web/dist
+// before any web build. Vite empties web/dist on every build, then copies
+// web/public into it, and web/public/.gitkeep puts the placeholder back. This
+// check fails the build if it ever does not, which would leave the tree dirty.
+function keepTheDistPlaceholder(): Plugin {
+  return {
+    name: "homestead:keep-the-dist-placeholder",
+    apply: "build",
+    async writeBundle(options) {
+      if (options.dir === undefined) this.error("the build has no output directory");
+      const placeholder = `${options.dir}/.gitkeep`;
+      try {
+        await this.fs.stat(placeholder);
+      } catch (err) {
+        this.error(`the build left no ${placeholder} (${String(err)}); web/public/.gitkeep puts it there`);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   // Svelte 5 reads `lang="ts"` itself, so the plugin needs no svelte.config.js.
-  plugins: [svelte({ configFile: false }), svelteTesting(), keepDevOnlyOutOfTheBuild()],
+  plugins: [svelte({ configFile: false }), svelteTesting(), keepDevOnlyOutOfTheBuild(), keepTheDistPlaceholder()],
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
     setupFiles: ["src/testing/setup.ts"],
+    // Vitest's speed hints all suggest sharing a jsdom across test files. The
+    // tests keep one per file on purpose, so the hints are only noise.
+    experimental: { diagnostics: false },
   },
 });
