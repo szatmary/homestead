@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -194,11 +195,34 @@ func TestBootstrapRefusesANodeThatHasAClusterAlready(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := newCore(t, leftover, fake).Bootstrap("again"); err == nil || !strings.Contains(err.Error(), "store.db exists") {
-		t.Errorf("Bootstrap over a leftover store = %v, want a refusal naming store.db", err)
+	err = newCore(t, leftover, fake).Bootstrap("again")
+	if want := fmt.Sprintf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", nodefiles.StorePath(leftover)); err == nil || err.Error() != want {
+		t.Errorf("Bootstrap over a leftover store = %v, want %q", err, want)
 	}
 	if _, err := nodefiles.LoadIdentity(leftover); !errors.Is(err, nodefiles.ErrNoIdentity) {
 		t.Errorf("the refused Bootstrap left an identity behind: %v", err)
+	}
+}
+
+// A node that cannot tell whether a store is left over is not bootstrapped
+// either, and is told why.
+func TestBootstrapRefusesANodeThatCannotCheckForAStore(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	dir := t.TempDir()
+	core := newCore(t, dir, clock.NewFake(start))
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	err := core.Bootstrap("unsure")
+	if !errors.Is(err, os.ErrPermission) || !strings.HasPrefix(err.Error(), "daemon: bootstrap: check for a store left from an earlier cluster: ") {
+		t.Errorf("Bootstrap of a node that cannot check for a store = %v, want it to say so, with the permission error", err)
 	}
 }
 

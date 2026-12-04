@@ -46,8 +46,11 @@ func (c *Core) Bootstrap(name string) error {
 		return fmt.Errorf("daemon: bootstrap: this node is already member %s of a cluster", c.id.ID)
 	}
 	storePath := nodefiles.StorePath(c.cfg.DataDir)
-	if _, err := os.Stat(storePath); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first (stat: %v)", storePath, err)
+	switch _, err := os.Stat(storePath); {
+	case err == nil:
+		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", storePath)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("daemon: bootstrap: check for a store left from an earlier cluster: %w", err)
 	}
 	id, err := nodefiles.NewIdentity(name)
 	if err != nil {
