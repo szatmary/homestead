@@ -47,14 +47,6 @@ func (n *network) listen(addr string) (net.Listener, error) {
 	return l, nil
 }
 
-// listening reports whether a node listens on addr: a running node does,
-// except between runs of its tasks (daemon.Core.Run).
-func (n *network) listening(addr string) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.listeners[addr] != nil
-}
-
 // dialer returns the Dialer of the node at address from.
 func (n *network) dialer(from string) dialer { return dialer{network: n, from: from} }
 
