@@ -186,6 +186,36 @@ func TestHousekeepingFailureIsLoggedOnceAndItsRecovery(t *testing.T) {
 	})
 }
 
+// A failure logged at Error while this node led is closed at Info once it no
+// longer leads: the job stops, and the node that leads now runs its own.
+func TestHousekeepingFailureIsClosedWhenTheLeadIsLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, lines := newLoggingCore(t, t.TempDir(), fake)
+		if err := core.Bootstrap("first"); err != nil {
+			t.Fatal(err)
+		}
+		peer := withPeer(t, core, fake)
+		startStoreWatch(t, core)
+		startTask(t, "housekeep", core.housekeep)
+		dk, err := core.Keyring().Current(core.Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Without its own wrap, the leader does not hold the data key.
+		if err := core.Delete(wrapKeyFor(t, core, core.ID())); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		wantLines(t, lines, "ERROR wrap housekeeping failed err=secrets: data key not held: "+dk.ID)
+
+		promote(t, core, peer)
+		synctest.Wait()
+		wantLines(t, lines, "INFO wrap housekeeping stopped: this node does not lead")
+	})
+}
+
 // A run on a node that does not lead, here one serving its probation, is cut
 // short by the write path, as a run is when its node stops leading under it.
 // That is housekeeping stopping as it should, not a failure, and it is not

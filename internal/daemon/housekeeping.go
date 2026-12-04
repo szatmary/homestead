@@ -24,8 +24,9 @@ const housekeepingInterval = 60 * time.Second
 // It runs every job when this node begins leading and every
 // housekeepingInterval, and wrap housekeeping after every store change to a
 // node record or a key wrap too (wakeHousekeeping). It runs none while this
-// node does not lead: the node that leads runs its own. Nothing announces that
-// this node begins leading, as when its probation passes, so it looks every
+// node does not lead: the node that leads runs its own, and a failure a job
+// logged while this node led is closed (stopped). Nothing announces that this
+// node begins leading, as when its probation passes, so it looks every
 // membership.Interval, as the replicator does.
 //
 // Rounds never overlap. A round covers every change announced before it
@@ -44,6 +45,9 @@ func (c *Core) housekeep(ctx context.Context) error {
 		leading := c.IsLeader()
 		if leading && (!led || timed || changed) {
 			leading = hk.round(ctx, !led || timed)
+		}
+		if !leading {
+			hk.stopped()
 		}
 		led, changed, timed = leading, false, false
 		select {
@@ -102,6 +106,14 @@ func (hk *housekeeping) round(ctx context.Context, all bool) (leading bool) {
 		}
 	}
 	return true
+}
+
+// stopped closes, at Info, the failure of every job whose last run failed:
+// this node does not lead, so the job no longer runs here.
+func (hk *housekeeping) stopped() {
+	for _, j := range hk.jobs {
+		j.failures.recovered(struct{}{}, j.name+" stopped: this node does not lead")
+	}
 }
 
 // runOnce runs the job once. A failing run is logged at Error when the

@@ -130,24 +130,48 @@ func TestFollowEndings(t *testing.T) {
 	}
 }
 
-// leadingWithPeer returns a node that leads, and its peer: an approved
-// member at a known address, of a lower rank, that the node has heard from
-// and merged with.
+// A merge started again while the peer's address is unknown stops the merge
+// under way, which would otherwise run on unseen: the next reconcile starts
+// one once the address is known.
+func TestRestartedMergeWithoutAnAddressStopsTheOneUnderWay(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := heardFrom(t, core, fake) // at no known address
+	r := newTestReplicator(t, core)
+	cancelled := false
+	r.merges[peer] = &run{peer: peer, cancel: func() { cancelled = true }}
+
+	r.startMerge(peer)
+	if _, kept := r.merges[peer]; kept || !cancelled {
+		t.Fatalf("the merge under way is kept: %v, and cancelled: %v; want it cancelled and forgotten", kept, cancelled)
+	}
+}
+
+// leadingWithPeer returns a node that leads, and its peer (withPeer).
 func leadingWithPeer(t *testing.T) (*Core, uuid.UUID) {
 	t.Helper()
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
+	peer := withPeer(t, core, fake)
+	core.wroteLeading.Store(false) // the replicator's last look took the writes above
+	return core, peer
+}
+
+// withPeer gives core, which leads, a peer, and returns it: an approved
+// member at a known address, of a lower rank, that core has heard from and
+// merged with.
+func withPeer(t *testing.T, core *Core, c clock.Clock) uuid.UUID {
+	t.Helper()
 	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED).ID
 	if err := core.Table().Hint(membership.PeerAddr{ID: peer, Addr: "peer.test:7443"}); err != nil {
 		t.Fatal(err)
 	}
-	core.Table().Observe(membership.Heartbeat{From: peer, Report: membership.Report{Tier: 3, Eligible: true}, Wall: fake.Now()})
+	core.Table().Observe(membership.Heartbeat{From: peer, Report: membership.Report{Tier: 3, Eligible: true}, Wall: c.Now()})
 	core.eligibility.MarkMerged(peer)
 	if !core.IsLeader() {
 		t.Fatal("the node does not lead its peer of a lower rank")
 	}
-	core.wroteLeading.Store(false) // the replicator's last look took the writes above
-	return core, peer
+	return peer
 }
 
 // promotedRecord returns peer's record in core's store, made PREFER.

@@ -180,18 +180,18 @@ func (r *replicator) drop(peer uuid.UUID) {
 	r.core.eligibility.ForgetMerged(peer)
 }
 
-// startMerge starts a merge with peer, in place of any run before it. A peer
-// whose address the table does not know cannot be called; the next
-// reconcile tries again.
+// startMerge starts a merge with peer, in place of any run before it, which
+// it stops. A peer whose address the table does not know cannot be called;
+// the next reconcile tries again.
 func (r *replicator) startMerge(peer uuid.UUID) {
 	c := r.core
-	addr, ok := c.addressOf(peer)
-	if !ok {
-		delete(r.merges, peer)
-		return
-	}
 	if m := r.merges[peer]; m != nil {
 		m.cancel()
+		delete(r.merges, peer)
+	}
+	addr, ok := c.addressOf(peer)
+	if !ok {
+		return
 	}
 	m := r.start(peer, false, func(ctx context.Context) error {
 		return replication.MergeWith(ctx, c.store, c.hlc, peer, c.peerClient(addr))
