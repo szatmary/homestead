@@ -129,6 +129,43 @@ func TestExpiredCertRenews(t *testing.T) {
 	})
 }
 
+// A worker whose certificates expired while it was off renews them as it
+// starts, from members.json: its expired certificate takes no heartbeat and
+// no member list, so it asks the members whose addresses members.json keeps,
+// and checks them against the list there. Renewed, it heartbeats again.
+func TestExpiredWorkerRenewsFromItsMemberList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 4)
+		both := []*Node{leader, worker}
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, both...), "the worker does not take the first node to lead")
+		c.Eventually(func() bool { return cachedMembers(t, worker)[leader.Core.ID()].Addr == leader.addr },
+			"the worker's members.json does not hold the leader's address")
+
+		for _, n := range both {
+			c.Stop(n)
+		}
+		c.JumpWallClock(31 * day)
+		c.Start(leader)
+		c.Advance(probation + oneRound)
+		c.Eventually(func() bool { return leader.Core.IsLeader() && c.validNow(leader)() },
+			"the leader does not renew its own expired certificates once it leads")
+
+		// Start tells the worker where the leader is only once its first
+		// renewal has run, and a failed renewal is tried again only once
+		// time passes: renewed now, the worker reached the leader through
+		// members.json.
+		c.Start(worker)
+		if !c.validNow(worker)() {
+			t.Fatal("the worker does not renew its expired certificates as it starts, from the addresses in members.json")
+		}
+		c.Advance(twoRounds)
+		c.Eventually(leads(leader, both...), "the renewed worker does not heartbeat with the leader")
+	})
+}
+
 // Once two thirds of their 30 days have passed, each node renews its
 // certificates at its next hourly look, for the keys it holds: the leader
 // its own, and the others, a worker among them, from the leader.

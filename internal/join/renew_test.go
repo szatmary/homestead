@@ -20,6 +20,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -67,17 +68,10 @@ func TestReissueRefuses(t *testing.T) {
 		{"an unknown node", uuid.New(), "node", connect.CodeFailedPrecondition, "no APPROVED record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before, err := core.Store().Digest()
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = core.Joins().Reissue(tc.id, tc.hostname)
+			before := storeDigest(t, core)
+			_, err := core.Joins().Reissue(tc.id, tc.hostname)
 			wantCode(t, err, tc.code, tc.says)
-			after, err := core.Store().Digest()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(before, after) {
+			if !reflect.DeepEqual(before, storeDigest(t, core)) {
 				t.Error("a refused Reissue changed the store")
 			}
 		})
@@ -216,6 +210,39 @@ func TestRenewStopsWhenTheNodeIsRemoved(t *testing.T) {
 	if want := []string{r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
 		t.Errorf("Renew called %v, want %v alone", called.called(), want)
 	}
+}
+
+// RenewCert refuses a node of a UUID that is not a member's. The peer checks
+// refuse one the member list does not know, as RequireNode does on every
+// call; and one that passed them, but of which the leader's store holds no
+// record, RenewCert refuses as not an approved member. Neither writes.
+func TestRenewCertRefusesAnUnknownNode(t *testing.T) {
+	r := newRenewing(t)
+	unlisted := r.nodes.AddNode(t)
+	r.nodes.Forget(unlisted)
+	unrecorded := r.nodes.AddNode(t) // the peer checks know it; the leader's store does not
+	before := storeDigest(t, r.core)
+
+	toLeader := transport.WithPeer(t.Context(), r.leader.ID)
+	_, err := peerClient(t, unlisted, r.leaderAddr).RenewCert(toLeader, &pb.RenewCertRequest{Hostname: "unlisted"})
+	if !errors.Is(err, transport.ErrNotMember) {
+		t.Errorf("RenewCert from a node the member list does not know = %v, want transport.ErrNotMember", err)
+	}
+	_, err = peerClient(t, unrecorded, r.leaderAddr).RenewCert(toLeader, &pb.RenewCertRequest{Hostname: "unrecorded"})
+	wantCode(t, err, connect.CodeFailedPrecondition, "no APPROVED record")
+	if !reflect.DeepEqual(before, storeDigest(t, r.core)) {
+		t.Error("a refused RenewCert changed the store")
+	}
+}
+
+// storeDigest returns the digest of core's store.
+func storeDigest(t *testing.T, core *daemon.Core) []store.DigestEntry {
+	t.Helper()
+	d, err := core.Store().Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // With no member to ask, Renew says so.
