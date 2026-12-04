@@ -25,33 +25,47 @@ const SessionLifetime = 30 * 24 * time.Hour
 // Login checks password, from a caller at addr, against the admin password,
 // and if it matches begins a session, and returns the cookie that carries its
 // ID: sent only over HTTPS, never to scripts, and never on a cross-site
-// request. With no admin password set it is ErrSetupNeeded; while addr waits
-// after a failure, or too many attempts were made, or another password is
-// being checked, ErrRateLimited; and with a wrong password ErrBadPassword,
-// which addr waits after (Limiter).
+// request. It fails as checkAdminPassword does.
 func (s *Service) Login(password, addr string) (*http.Cookie, error) {
-	stored, err := s.adminPassword()
-	if err != nil {
+	if err := s.checkAdminPassword(password, addr, nil); err != nil {
 		return nil, err
 	}
+	return s.beginSession()
+}
+
+// checkAdminPassword checks password, from a caller at addr, against the
+// admin password, through the Limiter and the hashGate, and if it matches
+// runs then, unless then is nil, in the same hold of the gate: the hashing
+// that a match leads to. With no admin password set it is ErrSetupNeeded;
+// while addr waits after a failure, or too many attempts were made, or
+// another password is being checked, ErrRateLimited; and with a wrong
+// password ErrBadPassword, which addr waits after. An error from then is
+// returned as it is, after the match counts as a success for addr.
+func (s *Service) checkAdminPassword(password, addr string, then func() error) error {
+	stored, err := s.adminPassword()
+	if err != nil {
+		return err
+	}
 	if !s.limiter.Allow(addr) {
-		return nil, tooManyAttempts(addr)
+		return tooManyAttempts(addr)
 	}
 	var match bool
 	err = s.gate.run(func() error {
 		var err error
-		match, err = VerifyPassword(stored, password)
-		return err
+		if match, err = VerifyPassword(stored, password); err != nil || !match || then == nil {
+			return err
+		}
+		return then()
 	})
-	if err != nil {
-		return nil, err
-	}
 	if !match {
+		if err != nil {
+			return err
+		}
 		s.limiter.Fail(addr)
-		return nil, ErrBadPassword
+		return ErrBadPassword
 	}
 	s.limiter.Succeed(addr)
-	return s.beginSession()
+	return err
 }
 
 // tooManyAttempts is the error of an attempt from addr that the Limiter
@@ -118,13 +132,27 @@ func (s *Service) Logout(plain string) error {
 // SweepSessions deletes the record of every session that has expired. The
 // first error ends the sweep.
 func (s *Service) SweepSessions() error {
+	now := s.clock.Now()
+	return s.deleteSessions(func(rec *pb.SessionRecord) bool { return expired(rec, now) })
+}
+
+// endSessions deletes the record of every session, as a change of the admin
+// password does: the old password may be known to someone else. API tokens
+// are separate credentials, revoked one at a time, and stay valid. The first
+// error ends it.
+func (s *Service) endSessions() error {
+	return s.deleteSessions(func(*pb.SessionRecord) bool { return true })
+}
+
+// deleteSessions deletes the record of every session for which ends is true.
+// The first error ends it.
+func (s *Service) deleteSessions(ends func(*pb.SessionRecord) bool) error {
 	sessions, err := records.Sessions(s.store)
 	if err != nil {
 		return err
 	}
-	now := s.clock.Now()
 	for _, rec := range sessions {
-		if !expired(rec, now) {
+		if !ends(rec) {
 			continue
 		}
 		if err := s.writer.Delete(sessionKey(rec.GetSha256())); err != nil {

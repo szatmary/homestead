@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"strings"
 
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -78,12 +79,13 @@ func (s *Service) IssueSetupCode() (string, error) {
 }
 
 // CompleteSetup sets password as the admin password, in place of any that
-// was, if code, from a caller at addr, is the setup code outstanding, and
-// then ends the code. With no code outstanding it is ErrSetupDone; while
-// addr waits after a failure, or too many attempts were made, or another
-// password is being checked, ErrRateLimited; with a wrong code ErrBadCode,
-// which addr waits after (Limiter); and with an empty password
-// ErrEmptyPassword, which leaves the code outstanding.
+// was, if code, from a caller at addr, is the setup code outstanding, in
+// either case; ends every session (setAdminPassword); and then ends the
+// code. With no code outstanding it is ErrSetupDone; while addr waits after
+// a failure, or too many attempts were made, or another password is being
+// checked, ErrRateLimited; with a wrong code ErrBadCode, which addr waits
+// after (Limiter); and with an empty password ErrEmptyPassword, which leaves
+// the code outstanding.
 func (s *Service) CompleteSetup(code, password, addr string) error {
 	want, ok, err := s.openSecret(secrets.SecretSetupCode)
 	if err != nil {
@@ -95,7 +97,9 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 	if !s.limiter.Allow(addr) {
 		return tooManyAttempts(addr)
 	}
-	if subtle.ConstantTimeCompare(setupCodeHash(code), want) != 1 {
+	// The alphabet is upper case, and has no letters that case could
+	// confuse, so a code typed in lower case is the same code.
+	if subtle.ConstantTimeCompare(setupCodeHash(strings.ToUpper(code)), want) != 1 {
 		s.limiter.Fail(addr)
 		return ErrBadCode
 	}
@@ -109,37 +113,35 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
+	if err := s.setAdminPassword(encoded); err != nil {
 		return err
 	}
 	return s.writer.Delete(setupCodeKey)
 }
 
-// ChangePassword sets newPassword as the admin password, if oldPassword is
-// the admin password. With no admin password set it is ErrSetupNeeded; with
-// a wrong old password ErrBadPassword; with an empty new one
-// ErrEmptyPassword; and while another password is being checked,
-// ErrRateLimited. The caller is the admin, by a session, so the Limiter does
-// not count it.
-func (s *Service) ChangePassword(oldPassword, newPassword string) error {
-	stored, err := s.adminPassword()
-	if err != nil {
-		return err
-	}
+// ChangePassword sets newPassword as the admin password, if oldPassword,
+// from a caller at addr, is the admin password, and ends every session
+// (setAdminPassword). It fails as checkAdminPassword does, and with an empty
+// new password ErrEmptyPassword.
+func (s *Service) ChangePassword(oldPassword, newPassword, addr string) error {
 	var encoded string
-	err = s.gate.run(func() error {
-		match, err := VerifyPassword(stored, oldPassword)
-		if err != nil {
-			return err
-		}
-		if !match {
-			return ErrBadPassword
-		}
+	err := s.checkAdminPassword(oldPassword, addr, func() error {
+		var err error
 		encoded, err = HashPassword(newPassword)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.putSecret(secrets.SecretAdminPassword, []byte(encoded))
+	return s.setAdminPassword(encoded)
+}
+
+// setAdminPassword stores encoded, a password hash, as the admin password,
+// and ends every session (endSessions): one begun with the old password must
+// not outlast it.
+func (s *Service) setAdminPassword(encoded string) error {
+	if err := s.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
+		return err
+	}
+	return s.endSessions()
 }

@@ -208,6 +208,17 @@ func TestSetupWrongCode(t *testing.T) {
 	wantSetupNeeded(t, f.svc, false)
 }
 
+// CompleteSetup takes the code in either case: the alphabet has no letters
+// that case could confuse (controller's ruling).
+func TestCompleteSetupAcceptsTheCodeInLowerCase(t *testing.T) {
+	f := newFixture(t)
+	code := f.issueCode(t)
+	if err := f.svc.CompleteSetup(strings.ToLower(code), "correct horse", addrA); err != nil {
+		t.Fatalf("CompleteSetup with %q, the code in lower case = %v", strings.ToLower(code), err)
+	}
+	wantSetupNeeded(t, f.svc, false)
+}
+
 func TestCompleteSetupRefusesAnEmptyPassword(t *testing.T) {
 	f := newFixture(t)
 	code := f.issueCode(t)
@@ -352,7 +363,7 @@ func TestLoginWithNoPassword(t *testing.T) {
 	f.issueCode(t)
 	_, err := f.svc.Login("anything", addrA)
 	wantNoPassword(t, "Login", err)
-	wantNoPassword(t, "ChangePassword", f.svc.ChangePassword("anything", "else"))
+	wantNoPassword(t, "ChangePassword", f.svc.ChangePassword("anything", "else", addrA))
 	// It is not a failed attempt: the address need not wait.
 	_, err = f.svc.Login("anything", addrA)
 	wantNoPassword(t, "Login again", err)
@@ -576,16 +587,77 @@ func TestChangePassword(t *testing.T) {
 	f := newFixture(t)
 	f.setPassword(t, "old password")
 
-	wantErr(t, "ChangePassword with a wrong old password", f.svc.ChangePassword("wrong", "new password"), ErrBadPassword)
-	wantErr(t, "ChangePassword to an empty password", f.svc.ChangePassword("old password", ""), ErrEmptyPassword)
-	if err := f.svc.ChangePassword("old password", "new password"); err != nil {
+	wantErr(t, "ChangePassword with a wrong old password", f.svc.ChangePassword("wrong", "new password", addrA), ErrBadPassword)
+	wantErr(t, "ChangePassword to an empty password", f.svc.ChangePassword("old password", "", addrB), ErrEmptyPassword)
+	if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
 		t.Fatalf("ChangePassword = %v", err)
 	}
-	if _, err := f.svc.Login("new password", addrA); err != nil {
+	f.clock.Advance(time.Second) // out of the overall limit's window
+	if _, err := f.svc.Login("new password", addrB); err != nil {
 		t.Fatalf("Login with the new password = %v", err)
 	}
-	_, err := f.svc.Login("old password", addrB)
+	_, err := f.svc.Login("old password", addrC)
 	wantErr(t, "Login with the old password", err, ErrBadPassword)
+}
+
+// A wrong old password counts as a failure for its address, as a wrong
+// password to Login does (controller's ruling).
+func TestChangePasswordWithWrongOldPasswordsIsRateLimited(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "old password")
+
+	wantErr(t, "ChangePassword with a wrong old password", f.svc.ChangePassword("wrong", "new password", addrA), ErrBadPassword)
+	wantErr(t, "ChangePassword from the same address at once", f.svc.ChangePassword("wrong again", "new password", addrA), ErrRateLimited)
+	f.clock.Advance(time.Second)
+	wantErr(t, "ChangePassword with a second wrong old password", f.svc.ChangePassword("wrong again", "new password", addrA), ErrBadPassword)
+	f.clock.Advance(time.Second) // the wait after a second failure is 2 seconds
+	wantErr(t, "ChangePassword a second after the second failure", f.svc.ChangePassword("old password", "new password", addrA), ErrRateLimited)
+	if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
+		t.Fatalf("ChangePassword from another address = %v", err)
+	}
+}
+
+// A change of the admin password ends every session, which the old password
+// may have begun, and leaves API tokens valid: each is revoked on its own
+// (controller's ruling).
+func TestChangePasswordEndsSessionsNotTokens(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.login(t)
+	token, _ := f.createToken(t, "laptop", ScopeWrite)
+
+	if err := f.svc.ChangePassword("correct horse", "battery staple", addrA); err != nil {
+		t.Fatalf("ChangePassword = %v", err)
+	}
+	wantSessionEndedTokenKept(t, f, cookie, token)
+}
+
+// Completing a reset ends every session, and leaves API tokens valid
+// (controller's ruling).
+func TestCompletingAResetEndsSessionsNotTokens(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.login(t)
+	token, _ := f.createToken(t, "laptop", ScopeWrite)
+
+	code := f.issueCode(t)
+	if _, err := f.svc.Authenticate(cookieHeader(cookie)); err != nil {
+		t.Fatalf("Authenticate with a session while a reset is outstanding = %v", err)
+	}
+	if err := f.svc.CompleteSetup(code, "battery staple", addrA); err != nil {
+		t.Fatalf("CompleteSetup = %v", err)
+	}
+	wantSessionEndedTokenKept(t, f, cookie, token)
+}
+
+func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, token string) {
+	t.Helper()
+	_, err := f.svc.Authenticate(cookieHeader(cookie))
+	wantErr(t, "Authenticate with a session begun before the change", err, ErrUnauthenticated)
+	if sessions, err := records.Sessions(f.store.Store); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions after the change = %v, %v; want none", sessions, err)
+	}
+	if _, err := f.svc.Authenticate(bearerHeader(token)); err != nil {
+		t.Fatalf("Authenticate with a token made before the change = %v", err)
+	}
 }
 
 func TestHashPassword(t *testing.T) {
@@ -796,7 +868,7 @@ func TestOnePasswordHashAtATime(t *testing.T) {
 	_, err := f.svc.Login("correct horse", addrA)
 	wantBusy(t, "Login", err)
 	wantBusy(t, "CompleteSetup", f.svc.CompleteSetup(code, "battery staple", addrB))
-	wantBusy(t, "ChangePassword", f.svc.ChangePassword("correct horse", "battery staple"))
+	wantBusy(t, "ChangePassword", f.svc.ChangePassword("correct horse", "battery staple", addrC))
 
 	close(release)
 	if err := <-held; err != nil {
