@@ -479,6 +479,20 @@ deleted.
   most 16 exchanges at once, each forgotten if not completed within 5
   minutes, and at most 16 pending records. Past a limit the call fails with
   an error naming it. (Designer's call, 2026-12-03.)
+- Sizes are bounded too, since anything a joining machine sends ends up in
+  a record that every leader-eligible node stores and sends to peers:
+  - a join call is at most 64 KiB;
+  - a node record is at most 16 KiB once encoded;
+  - a display name is at most 64 bytes of UTF-8 with no control
+    characters.
+  (Designer's call, 2026-12-03, after the Task 14a review.)
+- A joining machine that missed the approval answer asks again and gets its
+  certificates. The request is signed with the machine's own key, so
+  answering it again grants nothing that member does not already hold.
+- The deletion left by a rejected or expired join is kept for good. It is
+  how the leader knows that machine ID was rejected, and why it never
+  accepts that ID again. Anything that later clears old deletions must keep
+  these.
 
 ### The short-code exchange
 
