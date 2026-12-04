@@ -1,0 +1,208 @@
+// Package service makes `homestead daemon` this machine's system service
+// (spec §5, `homestead install` and `homestead uninstall`): a systemd unit
+// on Linux, and a launchd daemon on macOS. The service runs the daemon as
+// root, from boot, once the network is up, and starts it again whenever it
+// stops.
+//
+// The files split it by system: this one holds what both share, and the
+// text of both units, which every system's tests check; service_linux.go
+// and service_darwin.go hold where each system keeps its unit, and how each
+// installs and uninstalls the service.
+package service
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"github.com/szatmary/homestead/internal/nodefiles"
+)
+
+// label is the launchd daemon's name.
+const label = "org.homestead.daemon"
+
+// unitMode is the unit file's mode: root writes it, and every system may
+// read it, as launchd requires.
+const unitMode = 0o644
+
+// writtenBy heads each unit, for whoever opens the file.
+const writtenBy = "Written by homestead install. homestead uninstall removes it."
+
+// Install writes the service's unit, which runs the daemon at binaryPath
+// with the data directory dataDir, and starts the service. It makes dataDir
+// first, mode 0700 (nodefiles.PrepareDir). Both paths must be absolute. It
+// must run as root, and is refused where the service is installed already:
+// Uninstall it first.
+func Install(binaryPath, dataDir string) error {
+	if err := checkPath("the homestead binary", binaryPath); err != nil {
+		return err
+	}
+	if err := checkPath("the data directory", dataDir); err != nil {
+		return err
+	}
+	if info, err := os.Stat(binaryPath); err != nil {
+		return fmt.Errorf("service: the homestead binary: %w", err)
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("service: the homestead binary, %s, is not a file", binaryPath)
+	}
+	if err := checkRoot("install"); err != nil {
+		return err
+	}
+	switch _, err := os.Stat(unitPath); {
+	case err == nil:
+		return fmt.Errorf("service: the service is installed already, at %s: run homestead uninstall first", unitPath)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("service: check for an installed service: %w", err)
+	}
+	if err := nodefiles.PrepareDir(dataDir); err != nil {
+		return err
+	}
+	return install(unitFile(binaryPath, dataDir))
+}
+
+// Uninstall stops the service, and removes its unit. It leaves the data
+// directory, and everything in it. It must run as root.
+func Uninstall() error {
+	if err := checkRoot("uninstall"); err != nil {
+		return err
+	}
+	switch _, err := os.Stat(unitPath); {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
+	case err != nil:
+		return fmt.Errorf("service: check for an installed service: %w", err)
+	}
+	return uninstall()
+}
+
+// writeUnit writes unit, the service's unit, at unitPath.
+func writeUnit(unit string) error {
+	if err := os.WriteFile(unitPath, []byte(unit), unitMode); err != nil {
+		return fmt.Errorf("service: write the unit: %w", err)
+	}
+	return nil
+}
+
+// removeUnit removes the service's unit.
+func removeUnit() error {
+	if err := os.Remove(unitPath); err != nil {
+		return fmt.Errorf("service: remove the unit: %w", err)
+	}
+	return nil
+}
+
+// checkPath refuses a path, of what, that is not absolute, or that holds a
+// control character, which no unit can hold.
+func checkPath(what, path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("service: the path of %s, %q, is not absolute", what, path)
+	}
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		return fmt.Errorf("service: the path of %s, %q, holds a control character", what, path)
+	}
+	return nil
+}
+
+// checkRoot refuses command unless it runs as root, which alone may change
+// the machine's services.
+func checkRoot(command string) error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("service: homestead %s changes the machine's services, and must run as root: run it with sudo", command)
+	}
+	return nil
+}
+
+// run runs the system's command name with args, and returns an error that
+// names it, with what it printed, if it fails.
+func run(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("service: %s %s: %w: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// systemdUnit is the systemd unit that runs `homestead daemon --data-dir
+// dataDir`, with the binary at binaryPath, as root, from boot, after the
+// network is up, and again five seconds after it stops, however it stopped.
+// The pause keeps a daemon that fails as it starts from reaching systemd's
+// start limit, after which systemd would stop restarting it.
+func systemdUnit(binaryPath, dataDir string) string {
+	return "# " + writtenBy + `
+[Unit]
+Description=Homestead cluster node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=root
+ExecStart=` + systemdWord(binaryPath) + " daemon --data-dir " + systemdWord(dataDir) + `
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+`
+}
+
+// systemdWord returns s as one word of a systemd command line, which systemd
+// reads back as s: its specifiers (%) and variables ($) escaped, and quoted,
+// if it holds a space, a quote, a backslash or a semicolon.
+func systemdWord(s string) string {
+	s = strings.NewReplacer("%", "%%", "$", "$$").Replace(s)
+	if !strings.ContainsAny(s, " \t\"'\\;") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// launchdPlist is the launchd daemon that runs `homestead daemon --data-dir
+// dataDir`, with the binary at binaryPath, as root, from boot, and again
+// whenever it stops. Its output goes to /Library/Logs/homestead.log: launchd
+// discards a daemon's output unless it is told where to write it.
+func launchdPlist(binaryPath, dataDir string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ` + writtenBy + ` -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + label + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + xmlText(binaryPath) + `</string>
+		<string>daemon</string>
+		<string>--data-dir</string>
+		<string>` + xmlText(dataDir) + `</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/homestead.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/homestead.log</string>
+</dict>
+</plist>
+`
+}
+
+// xmlText returns s escaped as XML character data.
+func xmlText(s string) string {
+	var b strings.Builder
+	// xml.EscapeText fails only if its writer does; a strings.Builder never
+	// does.
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		panic(err)
+	}
+	return b.String()
+}
