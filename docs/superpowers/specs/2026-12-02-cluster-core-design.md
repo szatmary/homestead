@@ -194,7 +194,7 @@ Kinds in the core:
 | `keywrap` | data key and leader-eligible node | The data key wrapped for that node. |
 | `token` | API token | Name, scope, SHA-256 of the token, created time. |
 | `session` | browser session | SHA-256 of the session id, expiry. |
-| `setting` | cluster setting | Probation length, the current data key's id, and similar. |
+| `setting` | cluster setting | Probation length, the data key's id, and similar. |
 
 Live status and usage are not records.
 
@@ -274,9 +274,8 @@ store, wrapped separately for each leader-eligible node.
 - A node obtains the data key by unwrapping its own record. The only secret
   file on any machine is its own `node.key`, which is unique to that
   machine and never copied anywhere.
-- A data key is identified by a random id, not a counter, so two leaders
-  that each create a key during a network split cannot collide.
-- A `setting` record names the current data key. New writes use it.
+- A data key is identified by a random id. A `setting` record names the
+  cluster's data key; secret records and wraps carry the same id.
 
 `homestead init` creates the two CAs (section 9), then creates the first
 data key and wraps it for the first node, binding the cluster CA's
