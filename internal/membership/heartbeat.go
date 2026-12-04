@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
@@ -159,13 +160,13 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	if m == nil {
 		return Heartbeat{}, errors.New("heartbeat: missing")
 	}
-	from, err := parseNodeID(m.GetFrom())
+	from, err := ca.ParseNodeID(m.GetFrom())
 	if err != nil {
 		return Heartbeat{}, fieldError("from", err)
 	}
 	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
 	if l := m.GetLeader(); l != "" {
-		if hb.Leader, err = parseNodeID(l); err != nil {
+		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
 			return Heartbeat{}, fieldError("leader", err)
 		}
 	}
@@ -176,7 +177,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 		return Heartbeat{}, err
 	}
 	for i, p := range m.GetPeers() {
-		id, err := parseNodeID(p.GetId())
+		id, err := ca.ParseNodeID(p.GetId())
 		if err != nil {
 			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].id", i), err)
 		}
@@ -188,7 +189,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	}
 	for i, s := range m.GetSkewedPeers() {
 		field := fmt.Sprintf("skewed_peers[%d]", i)
-		id, err := parseNodeID(s)
+		id, err := ca.ParseNodeID(s)
 		if err != nil {
 			return Heartbeat{}, fieldError(field, err)
 		}
@@ -225,22 +226,6 @@ func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
 		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Used: d.GetUsed(), Total: d.GetTotal()})
 	}
 	return u, nil
-}
-
-// parseNodeID parses a node's UUID in canonical text form, as records hold
-// it. The nil UUID names no node.
-func parseNodeID(s string) (uuid.UUID, error) {
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("%q is not a UUID: %w", s, err)
-	}
-	if id.String() != s {
-		return uuid.Nil, fmt.Errorf("%q is not a UUID in canonical form, %s", s, id)
-	}
-	if id == uuid.Nil {
-		return uuid.Nil, errors.New("the nil UUID names no node")
-	}
-	return id, nil
 }
 
 func decodeTime(ts *timestamppb.Timestamp) (time.Time, error) {

@@ -522,12 +522,20 @@ func TestLogoutInvalidatesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.svc.Logout(gone.Value); err != nil {
+	cleared, err := f.svc.Logout(gone.Value)
+	if err != nil {
 		t.Fatalf("Logout = %v", err)
+	}
+	// The cookie Logout returns clears the session's from the browser: the
+	// same cookie, by its name, path and attributes, with no value, expired.
+	if cleared.Name != SessionCookie || cleared.Value != "" || cleared.MaxAge >= 0 ||
+		cleared.Path != gone.Path || cleared.HttpOnly != gone.HttpOnly || cleared.Secure != gone.Secure || cleared.SameSite != gone.SameSite {
+		t.Fatalf("Logout's cookie = %v; want %s, empty, expired, with the attributes of %v", cleared, SessionCookie, gone)
 	}
 	_, err = f.svc.Authenticate(cookieHeader(gone))
 	wantErr(t, "Authenticate after Logout", err, ErrUnauthenticated)
-	wantErr(t, "Logout again", f.svc.Logout(gone.Value), ErrUnauthenticated)
+	_, err = f.svc.Logout(gone.Value)
+	wantErr(t, "Logout again", err, ErrUnauthenticated)
 	if _, err := f.svc.Authenticate(cookieHeader(kept)); err != nil {
 		t.Fatalf("Authenticate with another session = %v", err)
 	}
@@ -614,6 +622,28 @@ func TestTokenScopes(t *testing.T) {
 	}
 	if !p.Allows(ScopeRead) || !p.Allows(ScopeWrite) || p.Allows(ScopeShell) {
 		t.Fatalf("a write token allows read %v, write %v, shell %v; want read and write", p.Allows(ScopeRead), p.Allows(ScopeWrite), p.Allows(ScopeShell))
+	}
+}
+
+// Each scope has one name, as a token record holds it, and one TokenScope, as
+// the public API calls it; the three convert both ways.
+func TestScopeNamesAndTokenScopes(t *testing.T) {
+	for _, s := range []Scope{ScopeRead, ScopeWrite, ScopeShell} {
+		if named, err := ScopeNamed(s.String()); err != nil || named != s {
+			t.Errorf("ScopeNamed(%q) = %v, %v; want %v", s.String(), named, err, s)
+		}
+		if of, ok := ScopeOf(s.TokenScope()); !ok || of != s {
+			t.Errorf("ScopeOf(%v) = %v, %v; want %v", s.TokenScope(), of, ok, s)
+		}
+	}
+	if s, ok := ScopeOf(pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED); ok {
+		t.Errorf("ScopeOf(UNSPECIFIED) = %v, true; want no scope", s)
+	}
+	if s, err := ScopeNamed("admin"); err == nil {
+		t.Errorf("ScopeNamed(\"admin\") = %v, nil; want an error", s)
+	}
+	if got := Scope(0).TokenScope(); got != pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED {
+		t.Errorf("Scope(0).TokenScope() = %v, want UNSPECIFIED", got)
 	}
 }
 
@@ -1378,7 +1408,7 @@ func TestServiceOnANodeThatHoldsNoStore(t *testing.T) {
 		"CompleteSetup":               func() error { return f.svc.CompleteSetup(code, "battery staple", addrA) },
 		"Login":                       func() error { _, err := f.svc.Login("correct horse", addrA); return err },
 		"ChangePassword":              func() error { return f.svc.ChangePassword("correct horse", "battery staple", addrA) },
-		"Logout":                      func() error { return f.svc.Logout(cookie.Value) },
+		"Logout":                      func() error { _, err := f.svc.Logout(cookie.Value); return err },
 		"SweepSessions":               func() error { return f.svc.SweepSessions() },
 		"CreateToken":                 func() error { _, _, err := f.svc.CreateToken("other", ScopeRead); return err },
 		"RevokeToken":                 func() error { return f.svc.RevokeToken(rec.GetId()) },

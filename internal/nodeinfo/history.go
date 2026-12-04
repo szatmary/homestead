@@ -21,15 +21,17 @@ func NewHistory() *History {
 	return &History{samples: map[uuid.UUID][]Usage{}}
 }
 
-// Add appends u to the node's history, dropping it when its At equals the
-// newest sample's (a repeated report of the same sample). Once the history
-// is full, the oldest sample makes room. The history keeps u's Disks slice;
-// the caller must not change it afterwards.
+// Add appends u to the node's history, dropping it when its At is not after
+// the newest sample's: a repeated report of the same sample, or an older one
+// that arrived late, as a heartbeat's reply and an inbound heartbeat can. So
+// the history stays in order, and Latest never goes backwards. Once the
+// history is full, the oldest sample makes room. The history keeps u's Disks
+// slice; the caller must not change it afterwards.
 func (h *History) Add(node uuid.UUID, u Usage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.samples[node]
-	if n := len(s); n > 0 && s[n-1].At.Equal(u.At) {
+	if n := len(s); n > 0 && !u.At.After(s[n-1].At) {
 		return
 	}
 	switch len(s) {
@@ -50,8 +52,34 @@ func (h *History) Get(node uuid.UUID) []Usage {
 	s := h.samples[node]
 	out := make([]Usage, len(s))
 	for i, u := range s {
-		u.Disks = slices.Clone(u.Disks)
-		out[i] = u
+		out[i] = u.clone()
 	}
 	return out
+}
+
+// Latest returns a copy of the node's newest sample, and ok false if the
+// history holds none of the node's. The copy shares no memory with the
+// history.
+func (h *History) Latest(node uuid.UUID) (u Usage, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.samples[node]
+	if len(s) == 0 {
+		return Usage{}, false
+	}
+	return s[len(s)-1].clone(), true
+}
+
+// Forget drops every sample of the node, as when it is removed from the
+// cluster.
+func (h *History) Forget(node uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.samples, node)
+}
+
+// clone returns u with a Disks slice of its own.
+func (u Usage) clone() Usage {
+	u.Disks = slices.Clone(u.Disks)
+	return u
 }

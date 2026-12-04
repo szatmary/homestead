@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -57,9 +58,10 @@ type state struct {
 //
 // A Table is safe for concurrent use.
 type Table struct {
-	self   uuid.UUID
-	clock  clock.Clock
-	member func(uuid.UUID) (pb.Priority, bool)
+	self    uuid.UUID
+	clock   clock.Clock
+	member  func(uuid.UUID) (pb.Priority, bool)
+	history *nodeinfo.History // see NewTable
 
 	mu        sync.Mutex
 	peers     map[uuid.UUID]*entry
@@ -118,12 +120,14 @@ func (e *entry) peer() Peer {
 // address hints for members only, and ranks a peer by member's answer each
 // time it is asked (Leader, StorePeers, Connected, Peer), never by what the
 // peer says. member is called from several goroutines at once, never while
-// the table holds its lock.
-func NewTable(self uuid.UUID, c clock.Clock, member func(id uuid.UUID) (p pb.Priority, ok bool)) *Table {
+// the table holds its lock. Each heartbeat the table records adds its usage
+// sample to history (Observe), and Forget drops the samples of a peer.
+func NewTable(self uuid.UUID, c clock.Clock, member func(id uuid.UUID) (p pb.Priority, ok bool), history *nodeinfo.History) *Table {
 	return &Table{
 		self:      self,
 		clock:     c,
 		member:    member,
+		history:   history,
 		peers:     map[uuid.UUID]*entry{},
 		forgotten: map[uuid.UUID]bool{},
 		changed:   newSignal(),
@@ -133,7 +137,8 @@ func NewTable(self uuid.UUID, c clock.Clock, member func(id uuid.UUID) (p pb.Pri
 
 // Observe records a heartbeat that arrived from its sender now: LastSeen is
 // now, and the peer is Skewed if hb says it is Resyncing, or if hb.Wall is
-// more than SkewLimit from now.
+// more than SkewLimit from now. hb's usage sample is added to the table's
+// history.
 // Each of hb.Peers is then an address hint, as for Hint. Observe takes the
 // sender as the transport proved it, so the member view is not consulted for
 // it here; it decides the sender's rank whenever the table is asked. The
@@ -166,6 +171,7 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 	if t.forgotten[hb.From] {
 		return
 	}
+	t.history.Add(hb.From, hb.Usage)
 	now := t.clock.Now()
 	e := t.peers[hb.From]
 	if e == nil {
@@ -315,9 +321,12 @@ func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 	return e.peer(), true
 }
 
-// Forget removes node id and its address from the table, as when it is
-// removed from the cluster, and the table never holds id again: a hint for
-// it, or a heartbeat from it, that was under way at its removal is ignored.
+// Forget removes node id, its address and the usage samples its heartbeats
+// carried from the table and its history, as when it is removed from the
+// cluster, and the table never holds id again: a hint for it, or a heartbeat
+// from it, that was under way at its removal is ignored. Forgetting this
+// node itself, as when its own record leaves the member view, leaves its own
+// samples, which the table never adds, in the history.
 // No skewed pair names id any longer, though a peer reports it.
 func (t *Table) Forget(id uuid.UUID) {
 	t.mu.Lock()
@@ -327,6 +336,9 @@ func (t *Table) Forget(id uuid.UUID) {
 	t.forgotten[id] = true
 	e := t.peers[id]
 	delete(t.peers, id)
+	if id != t.self { // this node's own samples are its daemon's, not the table's
+		t.history.Forget(id)
+	}
 	if e != nil || !slices.Equal(t.skewedPairs(now), pairs) {
 		t.changed.fire()
 	}

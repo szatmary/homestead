@@ -151,9 +151,10 @@ func (c *Core) runRole(ctx context.Context) error {
 //   - A node connection's goes to the node services, behind the peer
 //     checks (transport.RequireNode): PeerService, and then the public
 //     services, which a member reaches the leader's through, to relay a
-//     joining node's calls (join.Server).
-//   - Any other goes to the public services alone: JoinService for now.
-//     The node-only services are not served on it.
+//     joining node's calls (join.Server), and to forward a public API call
+//     (api.Forwarder).
+//   - Any other goes to the public services alone: JoinService, and the
+//     public API (mountAPI). The node-only services are not served on it.
 //
 // Every node call needs a certificate valid now, but RenewCert: a node whose
 // certificate expired while it was off renews with it (spec §9). The TLS
@@ -168,6 +169,7 @@ func (c *Core) runRole(ctx context.Context) error {
 func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
+	c.mountAPI(publicMux, h)
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
@@ -341,14 +343,16 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 	}
 }
 
-func (c *Core) setUsage(u nodeinfo.Usage) {
-	c.usageMu.Lock()
-	defer c.usageMu.Unlock()
-	c.usage = u
-}
+// setUsage keeps u, this node's latest usage sample, in its history.
+func (c *Core) setUsage(u nodeinfo.Usage) { c.history.Add(c.id.ID, u) }
 
+// latestUsage is this node's latest usage sample. Each run of its tasks takes
+// one before it starts them, so a node with none is a programming error, and
+// latestUsage panics.
 func (c *Core) latestUsage() nodeinfo.Usage {
-	c.usageMu.Lock()
-	defer c.usageMu.Unlock()
-	return c.usage
+	u, ok := c.history.Latest(c.id.ID)
+	if !ok {
+		panic("daemon: this node's latest usage sample was asked for before Run took its first")
+	}
+	return u
 }

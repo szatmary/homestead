@@ -228,6 +228,23 @@ func TestHistoryDropsDuplicateTimestamp(t *testing.T) {
 	}
 }
 
+// A sample older than the newest, as when a heartbeat's reply and an inbound
+// heartbeat arrive out of order, is dropped: the history stays in order, and
+// Latest never goes backwards.
+func TestHistoryDropsAnOlderSample(t *testing.T) {
+	h := NewHistory()
+	id := uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(id, Usage{At: at.Add(SampleInterval), CPUPercent: 2})
+	h.Add(id, Usage{At: at, CPUPercent: 1})
+	if got := h.Get(id); len(got) != 1 || got[0].CPUPercent != 2 {
+		t.Fatalf("got %+v, want only the newer sample", got)
+	}
+	if got, _ := h.Latest(id); got.CPUPercent != 2 {
+		t.Fatalf("Latest = %+v, want the newer sample", got)
+	}
+}
+
 func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()
@@ -258,6 +275,41 @@ func TestHistoryGetDoesNotShareDisks(t *testing.T) {
 
 	if got := h.Get(id)[0].Disks[0].Used; got != 1 {
 		t.Fatalf("stored disk Used = %d after changing a copy, want 1", got)
+	}
+}
+
+func TestHistoryLatestIsTheNewestSampleCopied(t *testing.T) {
+	h := NewHistory()
+	a, b := uuid.New(), uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(a, Usage{At: at, CPUPercent: 1})
+	h.Add(a, Usage{At: at.Add(SampleInterval), CPUPercent: 2, Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}})
+
+	got, ok := h.Latest(a)
+	if !ok || !got.At.Equal(at.Add(SampleInterval)) || got.CPUPercent != 2 {
+		t.Fatalf("Latest = %+v, %v, want the second sample", got, ok)
+	}
+	got.Disks[0].Used = 99
+	if again, _ := h.Latest(a); again.Disks[0].Used != 1 {
+		t.Fatal("Latest returned the history's own Disks")
+	}
+	if got, ok := h.Latest(b); ok {
+		t.Fatalf("Latest of a node with no samples = %+v, true", got)
+	}
+}
+
+func TestHistoryForgetDropsTheNodesSamples(t *testing.T) {
+	h := NewHistory()
+	a, b := uuid.New(), uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(a, Usage{At: at})
+	h.Add(b, Usage{At: at})
+	h.Forget(a)
+	if got := h.Get(a); len(got) != 0 {
+		t.Fatalf("a's samples after Forget = %+v, want none", got)
+	}
+	if got := h.Get(b); len(got) != 1 {
+		t.Fatalf("b's samples after a's Forget = %+v, want its one", got)
 	}
 }
 

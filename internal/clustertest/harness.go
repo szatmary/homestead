@@ -70,6 +70,7 @@ type Node struct {
 	dir      string
 	addr     string
 	facts    *pb.Facts
+	gpu      nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
 	clock    *nodeClock
 	log      *nodeLog
 	stop     context.CancelFunc // nil while the node is stopped
@@ -234,6 +235,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		dir:      c.t.TempDir(),
 		addr:     net.JoinHostPort(name+".test", fmt.Sprint(transport.DefaultPort)),
 		facts:    factsForTier(c.t, tier),
+		gpu:      noGPU{},
 		clock:    &nodeClock{fake: c.clock},
 		log:      &nodeLog{t: c.t},
 	}
@@ -251,7 +253,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.net.listen,
-		GPU:        noGPU{},
+		GPU:        n.gpu,
 		Log:        n.logger(),
 	}
 }

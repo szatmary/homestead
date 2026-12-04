@@ -250,6 +250,20 @@ func TestNewCoreRefusesAHostnameThatIsNotALabel(t *testing.T) {
 	}
 }
 
+// A listen address that names no port is refused at start, naming it: the
+// port is where the node's own web page is, which the public API reports.
+func TestNewCoreRefusesAListenAddrWithNoPort(t *testing.T) {
+	for _, addr := range []string{"node.test", "node.test:"} {
+		t.Run(addr, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.ListenAddr = addr
+			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), "ListenAddr") || !strings.Contains(err.Error(), addr) {
+				t.Fatalf("NewCore = %v, want an error naming Config.ListenAddr and %q", err, addr)
+			}
+		})
+	}
+}
+
 // The exemption from probation is init's alone: a node that restarts serves
 // its probation like any other.
 func TestRestartedNodeServesProbation(t *testing.T) {
@@ -264,12 +278,12 @@ func TestRestartedNodeServesProbation(t *testing.T) {
 		t.Fatalf("Write during probation = %v, want ErrNoLeader", err)
 	}
 	fake.Advance(59 * time.Second)
-	if restarted.IsLeader() {
-		t.Fatal("the restarted node leads 59s after it started")
+	if restarted.IsLeader() || restarted.Eligible() {
+		t.Fatal("the restarted node leads, or is eligible, 59s after it started")
 	}
 	fake.Advance(time.Second)
-	if !restarted.IsLeader() {
-		t.Fatal("the restarted node does not lead once its probation has passed")
+	if !restarted.IsLeader() || !restarted.Eligible() {
+		t.Fatal("the restarted node does not lead, or is not eligible, once its probation has passed")
 	}
 }
 

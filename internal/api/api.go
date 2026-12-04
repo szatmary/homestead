@@ -1,0 +1,161 @@
+// Package api serves the cluster's public API (spec §15), as
+// proto/homestead/v1/public.proto defines it: what browsers, the
+// command-line tool and scripts call, on every node's one port.
+//
+// Every call is served behind Forwarder, which sends what this node cannot
+// serve to the leader, and behind two Connect interceptors: errorCodes, which
+// gives each error its code, and NewInterceptor, which lets a call through
+// only if its caller has the access its policy states (Policies).
+//
+// The files split it by responsibility:
+//   - api.go: what the API needs of its node, and Mount, which serves it;
+//   - policy.go: what each call needs of its caller, and whether it writes;
+//   - interceptor.go: authenticating callers, and the codes of errors;
+//   - forward.go: forwarding to the leader, and the caller's address;
+//   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go:
+//     one service each;
+//   - view.go: the cluster as a node sees it, which NodesService reports;
+//   - watch.go: NodesService.Watch, and the events between two views;
+//   - convert.go: a node's facts and usage, as the API's messages.
+package api
+
+import (
+	"log/slog"
+	"net/http"
+	"reflect"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// Node is the node the API runs on, as daemon.Core gives it; declared here
+// because the daemon mounts the API, and so cannot be imported by it.
+//
+// Its handlers run only where Forwarder serves a call: on a node that holds a
+// store (HoldsStore), and for a call that writes, on the leader. The node drains
+// every call before a change of its role releases its store, so a handler may
+// use Store and Keyring for as long as its call lasts, and no longer.
+type Node interface {
+	Cluster
+	ID() uuid.UUID
+	// Leader returns the node that leads, as this node sees it; ok is false
+	// when no node is eligible.
+	Leader() (id uuid.UUID, ok bool)
+	// Eligible reports whether this node may lead now.
+	Eligible() bool
+	Clock() clock.Clock
+	// ClusterFingerprint is the SHA-256 of the cluster CA certificate, in
+	// hex.
+	ClusterFingerprint() string
+	CACertificates() (caPEM, webCAPEM []byte)
+	Store() *store.Store
+	Keyring() *secrets.Keyring
+	Table() *membership.Table
+	// Write and Delete write a record of any kind but a node record, only if
+	// it passes records.Check and this node leads.
+	Write(k store.Key, value []byte, sticky bool) error
+	Delete(k store.Key) error
+	// UpdateMember sets the name, the priority, or both, of an APPROVED
+	// member, whichever is not nil, in one write. A change that breaks a
+	// rule is Errors.InvalidChange, and a node that is not an APPROVED
+	// member, Errors.NotApproved.
+	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error
+	// RemoveNode records an APPROVED member as REMOVED. Any other node is
+	// Errors.NotApproved.
+	RemoveNode(id uuid.UUID) error
+}
+
+// Errors are the errors of the node, the daemon's, that the API answers with
+// a code of their own; given here because the API cannot import the daemon.
+// Each is matched with errors.Is, and none may be nil (Mount).
+type Errors struct {
+	// NoLeader means no node leads, and NotLeader that this node does not,
+	// as a write finds: Unavailable, for the caller to call again.
+	NoLeader, NotLeader error
+	// InvalidChange means a change of a member breaks a rule: it changes
+	// nothing, or a name or priority it sets is invalid: InvalidArgument.
+	InvalidChange error
+	// NotApproved means a call that changes a member named a node that is
+	// not an APPROVED member: NotFound.
+	NotApproved error
+	// LastEligible means a change would leave the cluster no leader-eligible
+	// node: FailedPrecondition.
+	LastEligible error
+	// HandoffTimeout means a leader that ends its own eligibility brought no
+	// peer up to date in time, and changed nothing: Aborted.
+	HandoffTimeout error
+	// HandoffUnconfirmed means such a leader wrote the change, but no peer
+	// confirmed it in time: the call succeeds, unconfirmed.
+	HandoffUnconfirmed error
+}
+
+// Config is what Mount serves the API with.
+type Config struct {
+	Node Node
+	// Auth is the node's one authentication service.
+	Auth *auth.Service
+	// Joins decides the cluster's pending joins.
+	Joins *join.Server
+	// History holds the usage samples of this node and its peers.
+	History *nodeinfo.History
+	Errors  Errors
+	// Port is the port this node's own web page is at, which Node.address
+	// names.
+	Port string
+	// Log is where a call that fails for a reason no caller is told is
+	// logged, and a call that could not be forwarded to the leader.
+	Log *slog.Logger
+}
+
+// maxRequestBytes is the most bytes the API reads of a request's message: a
+// larger one is ResourceExhausted, as Connect answers it, and is read no
+// further, which matters most on the calls anyone may make. The largest a
+// caller may send is a SecretsService.Set of a value of
+// records.MaxSecretBytes, 16 KiB, named in up to 128 bytes, which the
+// base64 of the JSON encoding makes some 22 KiB. A value over 16 KiB that
+// the limit admits reaches records.Check, which refuses it as
+// InvalidArgument (records.ErrSecretSize).
+const maxRequestBytes = 64 << 10
+
+// Mount serves the public API on mux, each of its services under its path,
+// behind Forwarder. It panics, naming the field, if a field of cfg.Errors is
+// nil: errors.Is matches a nil target only to a nil error, so the error the
+// field stands for would be answered as Internal.
+func Mount(mux *http.ServeMux, cfg Config) {
+	cfg.Errors.mustBeSet()
+	rpc := connect.NewServer(errorCodes(cfg.Errors, cfg.Log), NewInterceptor(cfg.Auth))
+	pbconnect.RegisterSetupServiceHandler(rpc, setupService{auth: cfg.Auth})
+	pbconnect.RegisterAuthServiceHandler(rpc, authService{auth: cfg.Auth})
+	pbconnect.RegisterTokenServiceHandler(rpc, tokenService{node: cfg.Node, auth: cfg.Auth})
+	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
+	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
+	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
+	services := http.NewServeMux()
+	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
+	forwarded := Forwarder(cfg.Node, cfg.Log, services)
+	all := pb.File_homestead_v1_public_proto.Services()
+	for i := range all.Len() {
+		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)
+	}
+}
+
+// mustBeSet panics, naming the field, if a field of errs is nil.
+func (errs Errors) mustBeSet() {
+	v := reflect.ValueOf(errs)
+	for i := range v.NumField() {
+		if v.Field(i).IsNil() {
+			panic("api: Errors." + v.Type().Field(i).Name + " is nil")
+		}
+	}
+}

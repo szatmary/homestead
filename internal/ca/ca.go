@@ -309,6 +309,23 @@ func NamesHostname(certPEM []byte, hostname string) (bool, error) {
 	return slices.Equal(cert.DNSNames, dnsNames(bareHostname(hostname))), nil
 }
 
+// ParseNodeID parses s as a node's id, as the cluster writes it in records,
+// heartbeats and requests: a UUID in canonical text form, other than the nil
+// UUID, which names no node.
+func ParseNodeID(s string) (uuid.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("%q is not a UUID: %w", s, err)
+	}
+	if id.String() != s {
+		return uuid.Nil, fmt.Errorf("%q is not a UUID in canonical form, %s", s, id)
+	}
+	if id == uuid.Nil {
+		return uuid.Nil, errors.New("the nil UUID names no node")
+	}
+	return id, nil
+}
+
 // PeerID returns the node UUID carried in the certificate's subject.
 func PeerID(cert *x509.Certificate) (uuid.UUID, error) {
 	id, err := uuid.Parse(cert.Subject.CommonName)
