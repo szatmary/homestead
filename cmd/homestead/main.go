@@ -19,6 +19,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/service"
@@ -26,9 +27,11 @@ import (
 )
 
 const usage = `usage:
-  homestead daemon [--data-dir DIR] [--listen HOST:PORT]   run this machine's node
-  homestead install [--data-dir DIR]                       run it as the system service (as root)
-  homestead uninstall                                      stop running it as the system service (as root)
+  homestead daemon [--data-dir DIR] [--listen HOST:PORT] [--log-file FILE]
+                                       run this machine's node, logging to stderr,
+                                       or to FILE, which it rotates at 10 MiB
+  homestead install [--data-dir DIR]   run it as the system service (as root)
+  homestead uninstall                  stop running it as the system service (as root)
 `
 
 func main() {
@@ -96,19 +99,30 @@ func dataDirFlag(flags *flag.FlagSet, dir *string) {
 
 // runDaemon is `homestead daemon`: it runs this machine's node until it is
 // interrupted or terminated.
-func runDaemon(args []string) error {
-	var dataDir, listen string
+func runDaemon(args []string) (err error) {
+	var dataDir, listen, logFile string
 	if err := parse("daemon", args, func(flags *flag.FlagSet) {
 		dataDirFlag(flags, &dataDir)
 		flags.StringVar(&listen, "listen", fmt.Sprintf(":%d", transport.DefaultPort), "the address of the node's one port")
+		flags.StringVar(&logFile, "log-file", "", "the file to log to in place of stderr, which the daemon rotates by size")
 	}); err != nil {
 		return err
 	}
-	dataDir, err := filepath.Abs(dataDir)
-	if err != nil {
+	if dataDir, err = filepath.Abs(dataDir); err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	var logTo io.Writer = os.Stderr
+	if logFile != "" {
+		// A rotation that fails once the log is open is reported on
+		// stderr, which launchd writes to the crash log.
+		f, openErr := logfile.Open(logFile, logfile.Limit, os.Stderr)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { err = errors.Join(err, f.Close()) }()
+		logTo = f
+	}
+	log := slog.New(slog.NewTextHandler(logTo, nil))
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read the machine's hostname: %w", err)

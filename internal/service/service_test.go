@@ -25,8 +25,9 @@ var unitTexts = []struct {
 }
 
 // Each system's unit runs `homestead daemon --data-dir <dir>` as root, at
-// boot, after the network is up, and again whenever it stops. unitFile is
-// this system's.
+// boot, after the network is up, and again whenever it stops: on macOS with
+// --log-file, and its stderr in a crash log of its own. unitFile is this
+// system's.
 func TestUnitFileContents(t *testing.T) {
 	for _, c := range unitTexts {
 		t.Run(c.goos, func(t *testing.T) {
@@ -62,22 +63,6 @@ func TestUnitFileQuotesPaths(t *testing.T) {
 		if got := c.text(binary, dataDir); !strings.Contains(got, c.want) {
 			t.Errorf("the %s unit for %q and %q is\n%s\nwant it to hold\n%s", c.goos, binary, dataDir, got, c.want)
 		}
-	}
-}
-
-// On macOS, newsyslog rotates the daemon's log, which launchd writes, at
-// 10 MiB, and keeps five old ones, uncompressed; it signals no process.
-func TestNewsyslogEntryContents(t *testing.T) {
-	const golden = "testdata/org.homestead.daemon.newsyslog.conf"
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := newsyslogEntry(); got != string(want) {
-		t.Errorf("the newsyslog entry is\n%s\nwant %s:\n%s", got, golden, want)
-	}
-	if !strings.Contains(launchdPlist("/usr/local/bin/homestead", "/var/lib/homestead"), "<string>"+logPath+"</string>") {
-		t.Errorf("the launchd daemon does not write its output to %s, which the newsyslog entry rotates", logPath)
 	}
 }
 

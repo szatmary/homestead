@@ -29,16 +29,26 @@ import (
 const label = "org.homestead.daemon"
 
 // fileMode is the mode of the files Install writes: root writes them, and
-// every system may read them, as launchd and newsyslog require.
+// every user may read them, as launchd requires.
 const fileMode = 0o644
 
 // writtenBy heads each file Install writes, for whoever opens it.
 const writtenBy = "Written by homestead install. homestead uninstall removes it."
 
-// logPath is the daemon's log on macOS, where launchd writes its output
-// (launchdPlist), and which newsyslog rotates (newsyslogEntry). On Linux,
-// the journal keeps the daemon's output.
+// logPath is the daemon's log on macOS, which the daemon writes, and
+// rotates by size, itself (--log-file, package logfile): launchd opens a
+// daemon's output once, as it starts it, so nothing outside the daemon
+// could rotate it. On Linux, the journal keeps the daemon's output, and
+// rotates it.
 const logPath = "/Library/Logs/homestead.log"
+
+// crashLogPath is where launchd writes the macOS daemon's stderr: why the
+// daemon stopped, if it stopped with an error; the Go runtime's own output
+// as the daemon crashes, which no logger writes; and a rotation of the log
+// that failed. Nothing rotates it: the daemon writes to it only as it
+// stops, or once for each limit's worth of log (package logfile) while its
+// rotation fails.
+const crashLogPath = "/Library/Logs/homestead.crash.log"
 
 // Install writes the service's unit, which runs the daemon at binaryPath
 // with the data directory dataDir, and starts the service. It makes dataDir
@@ -203,9 +213,10 @@ func systemdWord(s string) string {
 }
 
 // launchdPlist is the launchd daemon that runs `homestead daemon --data-dir
-// dataDir`, with the binary at binaryPath, as root, from boot, and again
-// whenever it stops. Its output goes to logPath: launchd discards a daemon's
-// output unless it is told where to write it.
+// dataDir --log-file logPath`, with the binary at binaryPath, as root, from
+// boot, and again whenever it stops. Its stderr goes to crashLogPath:
+// launchd discards a daemon's output unless it is told where to write it.
+// The daemon writes nothing to stdout, so launchd is given no file for it.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -220,6 +231,8 @@ func launchdPlist(binaryPath, dataDir string) string {
 		<string>daemon</string>
 		<string>--data-dir</string>
 		<string>` + xmlText(dataDir) + `</string>
+		<string>--log-file</string>
+		<string>` + logPath + `</string>
 	</array>
 	<key>UserName</key>
 	<string>root</string>
@@ -227,29 +240,10 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
-	<key>StandardOutPath</key>
-	<string>` + logPath + `</string>
 	<key>StandardErrorPath</key>
-	<string>` + logPath + `</string>
+	<string>` + crashLogPath + `</string>
 </dict>
 </plist>
-`
-}
-
-// newsyslogEntry is the newsyslog entry that rotates logPath, the macOS
-// daemon's log, with the system's own rotation: once it reaches 10 MiB, it
-// is renamed, and five old logs are kept, uncompressed.
-//
-// launchd opened the log as the daemon's output when it started it, so the
-// daemon writes on to the renamed log until it starts again: no process is
-// signalled (N), and none could reopen the log. Compressing the renamed log
-// would delete the file the daemon still writes.
-func newsyslogEntry() string {
-	return "# " + writtenBy + `
-# newsyslog rotates the Homestead daemon's log once it reaches 10 MiB, and
-# keeps five old logs. launchd writes the log, so no process is signalled.
-# logfilename                [owner:group]  mode  count  size   when  flags
-` + logPath + `  root:wheel     644   5      10240  *     N
 `
 }
 

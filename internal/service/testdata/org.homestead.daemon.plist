@@ -11,6 +11,8 @@
 		<string>daemon</string>
 		<string>--data-dir</string>
 		<string>/Library/Application Support/Homestead</string>
+		<string>--log-file</string>
+		<string>/Library/Logs/homestead.log</string>
 	</array>
 	<key>UserName</key>
 	<string>root</string>
@@ -18,9 +20,7 @@
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
-	<key>StandardOutPath</key>
-	<string>/Library/Logs/homestead.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Library/Logs/homestead.log</string>
+	<string>/Library/Logs/homestead.crash.log</string>
 </dict>
 </plist>
