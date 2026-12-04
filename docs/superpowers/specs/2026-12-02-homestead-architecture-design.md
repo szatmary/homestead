@@ -650,6 +650,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Resource usage per workload, and long-term usage history (for instance
   an endpoint a Prometheus server can read).
 - Using live usage in placement decisions.
+- Keeping node clocks in step, NTP-style (owner, 2026-12-03). At minimum,
+  each node measures its clock's offset from its peers or the leader, from
+  heartbeat round trips, and corrects for it, even if only as a delta it
+  applies to its own idea of the time. That keeps a Pi with no
+  battery-backed clock from booting far off and being cut out as skewed
+  (cluster-core spec §12).
 - Windows nodes.
 
 ## 18. Decisions and who made them
