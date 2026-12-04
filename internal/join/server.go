@@ -8,7 +8,9 @@
 //     pending join: Approve, Reject and ExpirePending;
 //   - relay.go: how a member that does not lead passes JoinService's calls
 //     on to the leader;
-//   - client.go: the joining machine's side, Join.
+//   - client.go: the joining machine's side, Join;
+//   - proof.go: the proof of its key that JoinAwait asks of the joining
+//     node.
 package join
 
 import (
@@ -66,6 +68,7 @@ type Deps interface {
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	Clock() clock.Clock
 	CACertificates() (caPEM, webCAPEM []byte)
+	ClusterFingerprint() string
 }
 
 // Server is a member's JoinService, and the decisions on a pending join. On
@@ -270,9 +273,11 @@ func (s *Server) forgetOldExchanges(now time.Time) {
 //
 // On the leader it looks at the joining node's record when the call begins,
 // at every store change, and every membership.Interval, when it also looks
-// whether this node still leads: nothing else tells it. It delivers APPROVED
-// with the certificates it issues then (Deps.IssueCerts), so a leader change
-// between approval and delivery needs nothing carried over.
+// whether this node still leads: nothing else tells it. Each look at a live
+// record checks the caller's proof of the record's key (checkAwaitProof)
+// first. It delivers APPROVED with the certificates it issues then
+// (Deps.IssueCerts), so a leader change between approval and delivery needs
+// nothing carried over.
 func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
 	if !s.d.IsLeader() {
 		return relayAwait(ctx, s.d, req, stream)
@@ -291,7 +296,7 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 		if !s.d.IsLeader() {
 			return connect.NewError(connect.CodeUnavailable, "join: the node answering JoinAwait no longer leads: call it again")
 		}
-		state, err := s.joinState(id)
+		state, err := s.joinState(id, req.GetSignature())
 		if err != nil {
 			return err
 		}
@@ -319,8 +324,10 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 // joinState returns the state of node id's join, as JoinAwait sends it: for
 // an APPROVED node, with its certificates and the cluster's node records.
 // A node of which the store holds no record, live or deleted, is NotFound:
-// its PENDING record may not have reached this leader yet.
-func (s *Server) joinState(id uuid.UUID) (*pb.JoinAwaitResponse, error) {
+// its PENDING record may not have reached this leader yet. For a live record,
+// signature must prove its key (checkAwaitProof), or nothing is returned but
+// PermissionDenied.
+func (s *Server) joinState(id uuid.UUID, signature []byte) (*pb.JoinAwaitResponse, error) {
 	rec, ok, err := records.Node(s.d.Store(), id)
 	if err != nil {
 		return nil, storeError(err)
@@ -338,6 +345,9 @@ func (s *Server) joinState(id uuid.UUID) (*pb.JoinAwaitResponse, error) {
 		}
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf(
 			"join: the leader's store holds no record of node %s: its join has not begun, or has not reached this leader yet", id))
+	}
+	if err := checkAwaitProof(id, rec, s.d.ClusterFingerprint(), signature); err != nil {
+		return nil, err
 	}
 	switch rec.GetState() {
 	case pb.NodeState_NODE_STATE_PENDING:

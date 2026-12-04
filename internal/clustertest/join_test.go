@@ -66,13 +66,15 @@ func (c *Cluster) pending(progress <-chan join.Progress) join.Progress {
 }
 
 // approved waits for the join's outcome, which must be APPROVED, and for its
-// progress to end.
-func (c *Cluster) approved(progress <-chan join.Progress) {
+// progress to end. It returns the outcome.
+func (c *Cluster) approved(progress <-chan join.Progress) join.Progress {
 	c.t.Helper()
-	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_APPROVED || p.Err != nil {
+	p := c.nextProgress(progress)
+	if p.State != pb.JoinState_JOIN_STATE_APPROVED || p.Err != nil {
 		c.t.Fatalf("the joining node reports %v, %v; want APPROVED", p.State, p.Err)
 	}
 	c.Eventually(c.joinEnded(progress), "the join's progress does not end after APPROVED")
+	return p
 }
 
 // rejected waits for the join's outcome, which must be REJECTED, saying why,
@@ -321,21 +323,28 @@ func TestJoinSurvivesALeaderChangeWhilePending(t *testing.T) {
 	})
 }
 
-// The changes a relay in the middle of the join exchange can make, each of
-// which the codes must show.
-type tampering struct {
+// relaying is what a relay in the middle of the join does to the calls it
+// passes on.
+type relaying struct {
 	// cert is the node certificate the relay presents: one from the
 	// cluster CA, or from a CA of its own when it substitutes the cluster CA.
-	cert     *tls.Certificate
+	cert *tls.Certificate
+	// request and response, if set, change a JoinStart and its answer: the
+	// substitutions that the codes must show.
 	request  func(*pb.JoinStartRequest)
 	response func(*pb.JoinStartResponse)
+	// revealed, if set, runs once the member has answered a JoinReveal,
+	// before the relay passes the answer on.
+	revealed func()
 }
 
 // A relay sits between the joining node and the leader, and substitutes, in
 // turn, each of the joining node's three public keys, the cluster CA, and
 // the web CA: each time the code the joining node shows differs from the
 // code in the leader's PENDING record. A relay that substitutes nothing
-// leaves them equal.
+// leaves them equal. When the relay substitutes the certificate key, or the
+// cluster CA, the leader also refuses the joining node's JoinAwait: its proof
+// is by a key other than the record's, or names another CA.
 func TestTamperedExchangeShowsDifferentCodes(t *testing.T) { // spec §17 [7]
 	attacker, err := nodefiles.NewIdentity("attacker")
 	if err != nil {
@@ -346,25 +355,29 @@ func TestTamperedExchangeShowsDifferentCodes(t *testing.T) { // spec §17 [7]
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
-		tamper func(t *testing.T, leader *Node) tampering
-		equal  bool
+		tamper       func(t *testing.T, leader *Node) relaying
+		equal        bool
+		proofRefused bool
 	}{
 		"nothing substituted": {
-			tamper: func(t *testing.T, leader *Node) tampering {
-				return tampering{cert: nodeCertificate(t, leader)}
+			tamper: func(t *testing.T, leader *Node) relaying {
+				return relaying{cert: nodeCertificate(t, leader)}
 			},
 			equal: true,
 		},
-		"the certificate key": {tamper: func(t *testing.T, leader *Node) tampering {
-			return tampering{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.CertPublicKey = keys.Cert }}
+		"the certificate key": {
+			tamper: func(t *testing.T, leader *Node) relaying {
+				return relaying{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.CertPublicKey = keys.Cert }}
+			},
+			proofRefused: true,
+		},
+		"the wrapping key": {tamper: func(t *testing.T, leader *Node) relaying {
+			return relaying{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.WrapPublicKey = keys.Wrap }}
 		}},
-		"the wrapping key": {tamper: func(t *testing.T, leader *Node) tampering {
-			return tampering{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.WrapPublicKey = keys.Wrap }}
+		"the web key": {tamper: func(t *testing.T, leader *Node) relaying {
+			return relaying{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.WebPublicKey = keys.Web }}
 		}},
-		"the web key": {tamper: func(t *testing.T, leader *Node) tampering {
-			return tampering{cert: nodeCertificate(t, leader), request: func(r *pb.JoinStartRequest) { r.WebPublicKey = keys.Web }}
-		}},
-		"the cluster CA": {tamper: func(t *testing.T, leader *Node) tampering {
+		"the cluster CA": {proofRefused: true, tamper: func(t *testing.T, leader *Node) relaying {
 			now := leader.clock.Now()
 			caPEM, caKey, err := ca.Create(now)
 			if err != nil {
@@ -378,17 +391,17 @@ func TestTamperedExchangeShowsDifferentCodes(t *testing.T) { // spec §17 [7]
 			if err != nil {
 				t.Fatal(err)
 			}
-			return tampering{
+			return relaying{
 				cert:     &tls.Certificate{Certificate: [][]byte{certDER(t, certPEM)}, PrivateKey: key},
 				response: func(r *pb.JoinStartResponse) { r.CaCertPem = caPEM },
 			}
 		}},
-		"the web CA": {tamper: func(t *testing.T, leader *Node) tampering {
+		"the web CA": {tamper: func(t *testing.T, leader *Node) relaying {
 			webCAPEM, _, err := ca.CreateWebCA(leader.clock.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
-			return tampering{cert: nodeCertificate(t, leader), response: func(r *pb.JoinStartResponse) { r.WebCaCertPem = webCAPEM }}
+			return relaying{cert: nodeCertificate(t, leader), response: func(r *pb.JoinStartResponse) { r.WebCaCertPem = webCAPEM }}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -404,6 +417,12 @@ func TestTamperedExchangeShowsDifferentCodes(t *testing.T) { // spec §17 [7]
 				if code := pendingRecord(t, leader, id).GetJoinCode(); (code == p.Code) != tc.equal {
 					t.Errorf("the joining node shows code %s, the leader's PENDING record %s; want them equal: %v", p.Code, code, tc.equal)
 				}
+				if tc.proofRefused {
+					if p := c.nextProgress(progress); connect.CodeOf(p.Err) != connect.CodePermissionDenied || p.State != pb.JoinState_JOIN_STATE_UNSPECIFIED {
+						t.Errorf("the joining node reports %v, %v; want the leader's refusal of its proof (%v) to end the join", p.State, p.Err, connect.CodePermissionDenied)
+					}
+					c.Eventually(c.joinEnded(progress), "the join does not end once its proof is refused")
+				}
 				stop()
 				c.Eventually(c.joinEnded(progress), "the join does not end with its context")
 			})
@@ -415,9 +434,9 @@ func TestTamperedExchangeShowsDifferentCodes(t *testing.T) { // spec §17 [7]
 const relayAddr = "relay.test:7443"
 
 // startRelay starts, at relayAddr, a relay in the middle of the join
-// exchange with member, which changes JoinStart as tm says, and passes on
-// everything else, until the test ends. It returns the relay's address.
-func (c *Cluster) startRelay(t *testing.T, member *Node, tm tampering) string {
+// exchange with member, which passes the calls on as how says, until the
+// test ends. It returns the relay's address.
+func (c *Cluster) startRelay(t *testing.T, member *Node, how relaying) string {
 	t.Helper()
 	caPEM, _ := member.Core.CACertificates()
 	trusted, err := transport.PublicClient(c.net.dialer(relayAddr), caPEM, member.clock.Now)
@@ -429,12 +448,12 @@ func (c *Cluster) startRelay(t *testing.T, member *Node, tm tampering) string {
 		return pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(client, "https://"+member.addr)))
 	}
 	rpc := connect.NewServer()
-	pbconnect.RegisterJoinServiceHandler(rpc, &relay{tampering: tm, start: toMember(bootstrap), rest: toMember(trusted)})
+	pbconnect.RegisterJoinServiceHandler(rpc, &relay{relaying: how, start: toMember(bootstrap), rest: toMember(trusted)})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 
 	log := slog.New(slog.NewTextHandler(&nodeLog{t: t}, nil)).With("node", "relay")
-	source := func() (*tls.Certificate, error) { return tm.cert, nil }
+	source := func() (*tls.Certificate, error) { return how.cert, nil }
 	takesNoNodes := func([][]byte) (uuid.UUID, *x509.Certificate, error) {
 		return uuid.Nil, nil, errors.New("the relay takes no node connections")
 	}
@@ -463,10 +482,10 @@ func (c *Cluster) startRelay(t *testing.T, member *Node, tm tampering) string {
 }
 
 // relay is the JoinService of startRelay: it passes JoinStart on with the
-// bootstrap client, changed as its tampering says, and the other calls with
-// a client that trusts the cluster CA.
+// bootstrap client, and the other calls with a client that trusts the
+// cluster CA, as its relaying says.
 type relay struct {
-	tampering
+	relaying
 	start, rest pbconnect.JoinServiceClient
 }
 
@@ -488,6 +507,9 @@ func (r *relay) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb.
 	resp, err := r.rest.JoinReveal(ctx, req)
 	if err != nil {
 		return nil, relayed(err)
+	}
+	if r.revealed != nil {
+		r.revealed()
 	}
 	return resp, nil
 }
@@ -515,6 +537,56 @@ func (r *relay) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream 
 // relayed is err, from the member, as the relay's own error.
 func relayed(err error) error {
 	return connect.NewError(connect.CodeOf(err), "relay: "+err.Error()).WithCause(err)
+}
+
+// A JoinReveal whose answer is lost after the leader wrote the PENDING record
+// does not end the join: the joining node asks JoinAwait, with the proof of
+// its key, finds its record, and goes on with the code it computed. The
+// leader writes no second record.
+func TestLostRevealReplyStillJoins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		n := c.newNode(2)
+		relay := c.startRelay(t, leader, relaying{
+			cert: nodeCertificate(t, leader),
+			// The leader has answered: the relay cuts its link with the
+			// joining node, which closes the call before the answer is sent.
+			revealed: func() {
+				if err := c.net.setCut(n.addr, relayAddr, true); err != nil {
+					t.Error(err)
+				}
+			},
+		})
+		progress, id := c.join(t.Context(), n, relay)
+		c.Eventually(holds(t, leader, nodeKey(id)), "the leader does not write the PENDING record")
+		written := held(t, leader, nodeKey(id))
+		if err := c.net.setCut(n.addr, relayAddr, false); err != nil {
+			t.Fatal(err)
+		}
+
+		p := c.nextProgress(progress)
+		if p.Err == nil || !strings.Contains(p.Err.Error(), "JoinReveal") {
+			t.Fatalf("the joining node reports %v, %v; want the loss of JoinReveal's answer", p.State, p.Err)
+		}
+		for ; p.Err != nil; p = c.nextProgress(progress) {
+			if p.State != pb.JoinState_JOIN_STATE_UNSPECIFIED || p.Code != "" {
+				t.Fatalf("the joining node reports %v, code %q, %v; want no state and no code until it finds its record", p.State, p.Code, p.Err)
+			}
+		}
+		if p.State != pb.JoinState_JOIN_STATE_PENDING || p.Code != pendingRecord(t, leader, id).GetJoinCode() {
+			t.Fatalf("the joining node reports %v, code %q; want PENDING with the code of the leader's record, %s", p.State, p.Code, pendingRecord(t, leader, id).GetJoinCode())
+		}
+		if now := held(t, leader, nodeKey(id)); now.Stamp != written.Stamp {
+			t.Fatalf("the PENDING record was written again, at %v; want it as the reveal wrote it, at %v", now.Stamp, written.Stamp)
+		}
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		if outcome := c.approved(progress); outcome.Code != p.Code {
+			t.Fatalf("the joining node reports APPROVED with code %q, want the code it showed, %s", outcome.Code, p.Code)
+		}
+	})
 }
 
 // An approved leader-eligible node starts with a store that holds every node

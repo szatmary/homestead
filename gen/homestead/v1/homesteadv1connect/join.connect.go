@@ -71,15 +71,25 @@ type JoinServiceClient interface {
 	// JoinReveal reveals the joining node's nonce. The leader checks it against
 	// the commitment, computes the code, and writes the node's PENDING record
 	// holding the code. Refused with NotFound when the leader holds no exchange
-	// for join_id, because it was forgotten or another node led when it began:
-	// the caller starts again with JoinStart. Refused with PermissionDenied
-	// when the nonce does not match the commitment, which ends the exchange.
+	// for join_id: it was forgotten, another node led when it began, or an
+	// earlier JoinReveal ended it, whose answer the caller may have lost. The
+	// caller then asks JoinAwait whether the leader holds its PENDING record,
+	// and starts again with JoinStart only if it does not. Refused with
+	// PermissionDenied when the nonce does not match the commitment, which ends
+	// the exchange.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream
 	// ends with Unavailable when the answering node stops leading, and the call
 	// fails with NotFound when the leader's store holds no record for join_id
 	// yet: the caller calls again.
+	//
+	// While the store holds a live record for join_id, the leader answers only
+	// the holder of its certificate key: a signature that does not prove it
+	// (JoinAwaitRequest.signature) is refused with PermissionDenied, before
+	// anything is sent. A join that was rejected or expired, whose record is
+	// deleted, and one of which the store holds no record, hold no key: they
+	// are answered without the proof, and say no more than that.
 	JoinAwait(context.Context, *v1.JoinAwaitRequest) (JoinServiceJoinAwaitClientStream, error)
 }
 
@@ -124,15 +134,25 @@ type JoinServiceHandler interface {
 	// JoinReveal reveals the joining node's nonce. The leader checks it against
 	// the commitment, computes the code, and writes the node's PENDING record
 	// holding the code. Refused with NotFound when the leader holds no exchange
-	// for join_id, because it was forgotten or another node led when it began:
-	// the caller starts again with JoinStart. Refused with PermissionDenied
-	// when the nonce does not match the commitment, which ends the exchange.
+	// for join_id: it was forgotten, another node led when it began, or an
+	// earlier JoinReveal ended it, whose answer the caller may have lost. The
+	// caller then asks JoinAwait whether the leader holds its PENDING record,
+	// and starts again with JoinStart only if it does not. Refused with
+	// PermissionDenied when the nonce does not match the commitment, which ends
+	// the exchange.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream
 	// ends with Unavailable when the answering node stops leading, and the call
 	// fails with NotFound when the leader's store holds no record for join_id
 	// yet: the caller calls again.
+	//
+	// While the store holds a live record for join_id, the leader answers only
+	// the holder of its certificate key: a signature that does not prove it
+	// (JoinAwaitRequest.signature) is refused with PermissionDenied, before
+	// anything is sent. A join that was rejected or expired, whose record is
+	// deleted, and one of which the store holds no record, hold no key: they
+	// are answered without the proof, and say no more than that.
 	JoinAwait(context.Context, *v1.JoinAwaitRequest, JoinServiceJoinAwaitServerStream) error
 }
 

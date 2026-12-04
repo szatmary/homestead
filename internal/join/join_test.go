@@ -2,19 +2,24 @@ package join_test
 
 import (
 	"context"
+	"crypto/mldsa"
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
@@ -455,4 +460,142 @@ func TestExpirePendingDeletesJoinsAnHourOld(t *testing.T) {
 	if _, ok, err := records.Node(core.Store(), core.ID()); err != nil || !ok {
 		t.Errorf("the approved member's record is gone: %v, %v", ok, err)
 	}
+}
+
+// joinService returns a client of core's JoinService, which a test server
+// serves over HTTP until the test ends. A stream of it must be closed before
+// then.
+func joinService(t *testing.T, core *daemon.Core) pbconnect.JoinServiceClient {
+	t.Helper()
+	rpc := connect.NewServer()
+	pbconnect.RegisterJoinServiceHandler(rpc, core.Joins())
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+}
+
+// awaitMessage is the message a JoinAwait proof signs, as join.proto
+// describes it.
+func awaitMessage(id uuid.UUID, caFingerprint string) []byte {
+	msg := append([]byte("homestead join-await v1\x00"), id[:]...)
+	return append(msg, caFingerprint...)
+}
+
+// sign returns key's signature of msg.
+func sign(t *testing.T, key *mldsa.PrivateKey, msg []byte) []byte {
+	t.Helper()
+	sig, err := key.Sign(nil, msg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+// firstAwait calls JoinAwait with req, and returns its first message, or the
+// error the stream ends with before one.
+func firstAwait(t *testing.T, service pbconnect.JoinServiceClient, req *pb.JoinAwaitRequest) (*pb.JoinAwaitResponse, error) {
+	t.Helper()
+	stream, err := service.JoinAwait(t.Context(), req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err := stream.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	return stream.Receive()
+}
+
+// While the leader holds a live record of a node, JoinAwait answers only the
+// holder of the node's certificate key, who signs the node's ID and the
+// cluster CA fingerprint with it: any other caller is refused with
+// PermissionDenied, and is sent nothing, neither the node records nor
+// certificates.
+func TestJoinAwaitWithoutProofIsRefused(t *testing.T) {
+	core, _ := newLeader(t)
+	service := joinService(t, core)
+	j, _ := joinPending(t, core)
+	caPEM, _ := core.CACertificates()
+	caFP, err := ca.Fingerprint(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCA, _, err := ca.Create(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCAFP, err := ca.Fingerprint(otherCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := newJoiner(t)
+	id := j.id.ID
+	proofs := map[string][]byte{
+		"a signature by another key":              sign(t, stranger.id.CertKey, awaitMessage(id, caFP)),
+		"a signature over another node's ID":      sign(t, j.id.CertKey, awaitMessage(stranger.id.ID, caFP)),
+		"a signature over another CA":             sign(t, j.id.CertKey, awaitMessage(id, otherCAFP)),
+		"a signature with a context":              must(j.id.CertKey.Sign(nil, awaitMessage(id, caFP), &mldsa.Options{Context: "homestead"})),
+		"garbage":                                 []byte("not a signature"),
+		"no signature":                            nil,
+		"the signature, but one byte longer":      append(sign(t, j.id.CertKey, awaitMessage(id, caFP)), 0),
+		"the signature of the message, unlabeled": sign(t, j.id.CertKey, append(id[:], caFP...)),
+	}
+
+	for _, state := range []pb.JoinState{pb.JoinState_JOIN_STATE_PENDING, pb.JoinState_JOIN_STATE_APPROVED} {
+		if state == pb.JoinState_JOIN_STATE_APPROVED {
+			if err := core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, proof := range proofs {
+			t.Run(state.String()+", "+name, func(t *testing.T) {
+				msg, err := firstAwait(t, service, &pb.JoinAwaitRequest{JoinId: id.String(), Signature: proof})
+				if msg != nil {
+					t.Errorf("JoinAwait sent %v, with %d node records and certificates of %d and %d bytes; want nothing",
+						msg.GetState(), len(msg.GetMembers()), len(msg.GetNodeCertPem()), len(msg.GetWebCertPem()))
+				}
+				wantCode(t, err, connect.CodePermissionDenied, "certificate key")
+			})
+		}
+		t.Run(state.String()+", the proof", func(t *testing.T) {
+			msg, err := firstAwait(t, service, &pb.JoinAwaitRequest{JoinId: id.String(), Signature: sign(t, j.id.CertKey, awaitMessage(id, caFP))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg.GetState() != state {
+				t.Fatalf("JoinAwait sent %v, want %v", msg.GetState(), state)
+			}
+		})
+	}
+}
+
+// A join of which the store holds no live record has no key to prove: a
+// rejected one is told REJECTED, and an unknown one NotFound, without the
+// proof.
+func TestJoinAwaitWithoutALiveRecordNeedsNoProof(t *testing.T) {
+	core, _ := newLeader(t)
+	service := joinService(t, core)
+	rejected, _ := joinPending(t, core)
+	if err := core.Joins().Reject(rejected.id.ID); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := firstAwait(t, service, &pb.JoinAwaitRequest{JoinId: rejected.id.ID.String()})
+	if err != nil || msg.GetState() != pb.JoinState_JOIN_STATE_REJECTED || len(msg.GetMembers()) != 0 || len(msg.GetNodeCertPem()) != 0 {
+		t.Fatalf("JoinAwait for a rejected join = %v with %d node records, %v; want REJECTED alone", msg.GetState(), len(msg.GetMembers()), err)
+	}
+	unknown := uuid.New()
+	_, err = firstAwait(t, service, &pb.JoinAwaitRequest{JoinId: unknown.String()})
+	wantCode(t, err, connect.CodeNotFound, unknown.String())
+}
+
+// must returns v, and panics if err is not nil. It is for values a test
+// builds that cannot fail.
+func must[V any](v V, err error) V {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

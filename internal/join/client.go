@@ -87,7 +87,8 @@ func (cfg Config) check() (addr string, err error) {
 // Progress is where a join stands.
 type Progress struct {
 	// Code is the six-digit code, which the user compares with the code the
-	// cluster shows, once the exchange has given it.
+	// cluster shows, once the leader has confirmed that it holds the node's
+	// PENDING record, with the code.
 	Code string
 	// State is the join's state: PENDING once the code is known, then
 	// APPROVED or REJECTED. It is UNSPECIFIED before the code is known, and
@@ -101,12 +102,13 @@ type Progress struct {
 // Join joins this machine to a cluster, through the member at cfg.Addr. It
 // makes and saves the node's identity in cfg.Dir before it returns, runs the
 // join exchange (spec §11), and reports each step on the channel it returns:
-//   - PENDING with the code, once the leader holds the node's PENDING
-//     record, and again whenever the wait goes on after a problem;
+//   - PENDING with the code, once the leader confirms that it holds the
+//     node's PENDING record, and again whenever the wait goes on after a
+//     problem;
 //   - a Progress with an error for each problem that Join works around, by
-//     calling again: no member answers, the leader changes, or the leader
-//     forgets the exchange, in which case Join begins it again, with a new
-//     code;
+//     calling again: no member answers, the leader changes, an answer is
+//     lost, or the leader holds no record of the join, in which case Join
+//     begins the exchange again, with a new code;
 //   - last, the outcome. APPROVED: Join has saved the node's certificates,
 //     and for a leader-eligible node its store, which holds the cluster's
 //     node records. REJECTED, with an error that satisfies
@@ -120,7 +122,14 @@ type Progress struct {
 // Join trusts the member it calls only for JoinStart, with
 // transport.BootstrapClient; from then on it trusts only the cluster CA and
 // web CA that JoinStart returned. The code tells the user whether the member
-// it called was the cluster's.
+// it called was the cluster's. It proves to JoinAwait that it holds the
+// node's certificate key (proof.go).
+//
+// A JoinReveal that ends without an answer, or is answered NotFound, need not
+// end the exchange: the leader may hold the PENDING record, and the answer
+// may be what was lost. Join asks JoinAwait, and goes on with the exchange's
+// code if the leader holds the record; it begins the exchange again only
+// when JoinAwait finds none.
 func Join(ctx context.Context, cfg Config) (<-chan Progress, error) {
 	addr, err := cfg.check()
 	if err != nil {
@@ -189,38 +198,51 @@ func (j *joiner) pause(ctx context.Context) bool {
 	}
 }
 
-// join runs the exchange, beginning it again whenever the leader has
-// forgotten it, then waits for the user's decision, and returns the outcome.
+// join runs the exchange until the leader holds the node's PENDING record,
+// beginning it again whenever the leader holds no record of it, then waits
+// for the user's decision, and returns the outcome.
 func (j *joiner) join(ctx context.Context) Progress {
 	bootstrap := transport.BootstrapClient(j.cfg.Dialer)
 	defer bootstrap.CloseIdleConnections()
-	for {
-		ex, err := j.exchange(ctx, bootstrap)
-		if errors.Is(err, errBeginAgain) {
-			j.report(ctx, Progress{Err: err})
-			if !j.pause(ctx) {
-				return Progress{Err: ctx.Err()}
-			}
-			continue
+	// sent is the exchange this node revealed last: the leader may hold its
+	// PENDING record, though no answer said so.
+	var sent *trusted
+	defer func() {
+		if sent != nil {
+			sent.public.CloseIdleConnections()
 		}
+	}()
+	for {
+		t, confirmed, err := j.exchange(ctx, bootstrap, sent)
 		if err != nil {
 			return Progress{Err: err}
 		}
-		defer ex.public.CloseIdleConnections()
-		j.report(ctx, Progress{Code: ex.code, State: pb.JoinState_JOIN_STATE_PENDING})
-		return j.await(ctx, ex)
+		if sent != nil && sent != t {
+			sent.public.CloseIdleConnections()
+		}
+		sent = t
+		outcome, again := j.await(ctx, t, confirmed)
+		if again == nil {
+			return outcome
+		}
+		j.report(ctx, Progress{Err: again})
+		if !j.pause(ctx) {
+			return Progress{Err: ctx.Err()}
+		}
 	}
 }
 
-// errBeginAgain means the leader holds no exchange for the join, as when
-// another node has begun to lead since JoinStart.
-var errBeginAgain = errors.New("join: the leader holds no exchange for this join, as when another node has begun to lead: beginning it again, with a new code")
+// errBeginAgain means the leader holds no record of the node's join, though
+// the node has revealed an exchange: Join begins the exchange again.
+var errBeginAgain = errors.New("join: the leader holds no record of this node's join: beginning the exchange again, with a new code")
 
 // trusted is what the join trusts once JoinStart has answered: the two CA
 // certificates, and a JoinService client of the member that trusts the
-// cluster CA alone.
+// cluster CA alone. It holds the exchange's code, and the proof of the
+// node's key that JoinAwait asks for, made for that cluster CA.
 type trusted struct {
 	code            string
+	proof           []byte
 	caPEM, webCAPEM []byte
 	webCA           *x509.Certificate
 	public          *http.Client
@@ -228,17 +250,22 @@ type trusted struct {
 }
 
 // exchange runs JoinStart, with the bootstrap client, and JoinReveal, with a
-// client that trusts the cluster CA that JoinStart returned. It returns
-// errBeginAgain if the leader no longer holds the exchange at JoinReveal.
-func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client) (*trusted, error) {
+// client that trusts the cluster CA that JoinStart returned. It returns the
+// exchange, and whether the leader confirmed that it holds the node's
+// PENDING record: it did not when JoinReveal ended without an answer, or
+// was answered NotFound, as when another node has begun to lead. A JoinStart
+// refused because the leader holds a record of this node, which only an
+// exchange revealed before, sent, can have written, returns sent,
+// unconfirmed.
+func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client, sent *trusted) (*trusted, bool, error) {
 	nonce, err := joincode.NewNonce()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	commit := joincode.Commit(nonce)
 	start := pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(bootstrap, "https://"+j.addr)))
 	var resp *pb.JoinStartResponse
-	if err := j.retry(ctx, func() (err error) {
+	err = j.retry(ctx, func() (err error) {
 		resp, err = start.JoinStart(ctx, &pb.JoinStartRequest{
 			JoinId:        j.id.ID.String(),
 			CertPublicKey: j.keys.Cert,
@@ -250,32 +277,47 @@ func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client) (*trusted
 			Commit:        commit[:],
 		})
 		return err
-	}); err != nil {
-		return nil, fmt.Errorf("join: JoinStart: %w", err)
+	})
+	if code, answered := verdict(err); answered && code == connect.CodeAlreadyExists && sent != nil {
+		j.report(ctx, Progress{Err: fmt.Errorf("join: JoinStart: the leader holds a record of this node, from an exchange whose answer was lost: %w", err)})
+		return sent, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("join: JoinStart: %w", err)
 	}
 
 	t, err := j.trust(resp, nonce)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	err = j.retry(ctx, func() error {
-		_, err := t.service.JoinReveal(ctx, &pb.JoinRevealRequest{JoinId: j.id.ID.String(), NodeNonce: nonce[:]})
-		return err
-	})
-	switch {
-	case connect.CodeOf(err) == connect.CodeNotFound:
-		t.public.CloseIdleConnections()
-		return nil, fmt.Errorf("%w: %w", errBeginAgain, err)
-	case err != nil:
-		t.public.CloseIdleConnections()
-		return nil, fmt.Errorf("join: JoinReveal: %w", err)
+	_, err = t.service.JoinReveal(ctx, &pb.JoinRevealRequest{JoinId: j.id.ID.String(), NodeNonce: nonce[:]})
+	if err == nil {
+		return t, true, nil
 	}
-	return t, nil
+	code, answered := verdict(err)
+	if ctx.Err() != nil || (answered && code != connect.CodeNotFound && code != connect.CodeUnavailable) {
+		t.public.CloseIdleConnections()
+		return nil, false, fmt.Errorf("join: JoinReveal: %w", err)
+	}
+	j.report(ctx, Progress{Err: fmt.Errorf("join: JoinReveal ended without the leader's word that it holds this node's record: %w", err)})
+	return t, false, nil
+}
+
+// verdict returns err's code, and true, if err is the answer of the server
+// called, and false if it is the client's own: the call failed without an
+// answer, as when the connection is lost.
+func verdict(err error) (connect.Code, bool) {
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok || !ce.IsRemote() {
+		return 0, false
+	}
+	return ce.Code(), true
 }
 
 // trust parses what JoinStart returned: the cluster CA, which must be one
 // (ca.ParseClusterCA), the web CA, and the leader's nonce. It returns the
-// code of the exchange, and a client that trusts the cluster CA alone.
+// code of the exchange, the proof for JoinAwait, and a client that trusts
+// the cluster CA alone.
 func (j *joiner) trust(resp *pb.JoinStartResponse, nonce joincode.Nonce) (*trusted, error) {
 	if _, err := ca.ParseClusterCA(resp.GetCaCertPem()); err != nil {
 		return nil, fmt.Errorf("join: JoinStart returned %w", err)
@@ -293,12 +335,21 @@ func (j *joiner) trust(resp *pb.JoinStartResponse, nonce joincode.Nonce) (*trust
 	if err != nil {
 		return nil, fmt.Errorf("join: JoinStart returned %w", err)
 	}
+	caFingerprint, err := ca.Fingerprint(resp.GetCaCertPem())
+	if err != nil {
+		return nil, fmt.Errorf("join: JoinStart returned %w", err)
+	}
+	proof, err := proveAwait(j.id.CertKey, j.id.ID, caFingerprint)
+	if err != nil {
+		return nil, err
+	}
 	public, err := transport.PublicClient(j.cfg.Dialer, resp.GetCaCertPem(), j.cfg.Clock.Now)
 	if err != nil {
 		return nil, err
 	}
 	return &trusted{
 		code:     code,
+		proof:    proof,
 		caPEM:    resp.GetCaCertPem(),
 		webCAPEM: resp.GetWebCaCertPem(),
 		webCA:    webCA,
@@ -323,35 +374,79 @@ func (j *joiner) retry(ctx context.Context, call func() error) error {
 	}
 }
 
+// wait is one wait for the user's decision on the exchange t: what the
+// leader has confirmed, and what the node has reported, of it.
+type wait struct {
+	t *trusted
+	// confirmed is whether the leader has confirmed that it holds the node's
+	// PENDING record, by its answer to JoinReveal or a PENDING from
+	// JoinAwait.
+	confirmed bool
+	// shown is whether the last Progress reported was PENDING, with no
+	// error.
+	shown bool
+}
+
+// progress returns a Progress of state, with err, and with the exchange's
+// code once the leader has confirmed it holds the node's record: before
+// then the code may be one that the leader never saw.
+func (w *wait) progress(state pb.JoinState, err error) Progress {
+	p := Progress{State: state, Err: err}
+	if w.confirmed {
+		p.Code = w.t.code
+	}
+	return p
+}
+
 // await waits for the user's decision with JoinAwait, through the member,
-// calling it again after any failure, and returns the outcome.
-func (j *joiner) await(ctx context.Context, t *trusted) Progress {
-	waiting := true // whether the last Progress reported was PENDING, with no error
+// calling it again after a failure that calling again may mend, and returns
+// the outcome. Until the leader has confirmed that it holds the node's
+// PENDING record (confirmed), it may hold none: a JoinAwait answered
+// NotFound means it does not, and await returns no outcome, but again,
+// wrapping errBeginAgain. Once it has, NotFound means only that the record
+// has not reached the leader, as when another node has begun to lead.
+func (j *joiner) await(ctx context.Context, t *trusted, confirmed bool) (outcome Progress, again error) {
+	w := &wait{t: t, confirmed: confirmed}
+	if confirmed {
+		j.report(ctx, w.progress(pb.JoinState_JOIN_STATE_PENDING, nil))
+		w.shown = true
+	}
 	for {
-		outcome, err := j.awaitOnce(ctx, t, &waiting)
+		p, err := j.awaitOnce(ctx, w)
 		if err == nil {
-			return outcome
+			return p, nil
 		}
 		if ctx.Err() != nil {
-			return Progress{Code: t.code, Err: ctx.Err()}
+			return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, ctx.Err()), nil
 		}
-		j.report(ctx, Progress{Code: t.code, State: pb.JoinState_JOIN_STATE_PENDING, Err: fmt.Errorf("join: waiting for the decision: %w", err)})
-		waiting = false
+		switch code, answered := verdict(err); {
+		case answered && code == connect.CodeNotFound && !w.confirmed:
+			return Progress{}, fmt.Errorf("%w: %w", errBeginAgain, err)
+		case answered && (code == connect.CodePermissionDenied || code == connect.CodeInvalidArgument):
+			return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, fmt.Errorf("join: JoinAwait: %w", err)), nil
+		}
+		err = fmt.Errorf("join: waiting for the decision: %w", err)
+		if w.confirmed {
+			j.report(ctx, w.progress(pb.JoinState_JOIN_STATE_PENDING, err))
+		} else {
+			j.report(ctx, w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, err))
+		}
+		w.shown = false
 		if !j.pause(ctx) {
-			return Progress{Code: t.code, Err: ctx.Err()}
+			return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, ctx.Err()), nil
 		}
 	}
 }
 
-// awaitOnce calls JoinAwait once, and returns the outcome it delivers, or the
-// error with which it ended before one. It reports PENDING when the wait
-// goes on after a problem, as *waiting says.
-func (j *joiner) awaitOnce(ctx context.Context, t *trusted, waiting *bool) (Progress, error) {
-	stream, err := t.service.JoinAwait(ctx, &pb.JoinAwaitRequest{JoinId: j.id.ID.String()})
+// awaitOnce calls JoinAwait once, with the proof of the node's key, and
+// returns the outcome it delivers, or the error with which it ended before
+// one.
+func (j *joiner) awaitOnce(ctx context.Context, w *wait) (Progress, error) {
+	stream, err := w.t.service.JoinAwait(ctx, &pb.JoinAwaitRequest{JoinId: j.id.ID.String(), Signature: w.t.proof})
 	if err != nil {
 		return Progress{}, err
 	}
-	outcome, err := j.decision(ctx, t, stream, waiting)
+	outcome, err := j.decision(ctx, w, stream)
 	if closeErr := stream.Close(); closeErr != nil && err == nil {
 		err = fmt.Errorf("close the stream: %w", closeErr)
 	}
@@ -359,8 +454,9 @@ func (j *joiner) awaitOnce(ctx context.Context, t *trusted, waiting *bool) (Prog
 }
 
 // decision receives stream's messages until the decision, and returns the
-// outcome.
-func (j *joiner) decision(ctx context.Context, t *trusted, stream pbconnect.JoinServiceJoinAwaitClientStream, waiting *bool) (Progress, error) {
+// outcome. A PENDING confirms that the leader holds the node's record, and
+// is reported unless it was the last Progress.
+func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinServiceJoinAwaitClientStream) (Progress, error) {
 	for {
 		msg, err := stream.Receive()
 		if err != nil {
@@ -371,19 +467,21 @@ func (j *joiner) decision(ctx context.Context, t *trusted, stream pbconnect.Join
 		}
 		switch msg.GetState() {
 		case pb.JoinState_JOIN_STATE_PENDING:
-			if !*waiting {
-				j.report(ctx, Progress{Code: t.code, State: pb.JoinState_JOIN_STATE_PENDING})
-				*waiting = true
+			w.confirmed = true
+			if !w.shown {
+				j.report(ctx, w.progress(pb.JoinState_JOIN_STATE_PENDING, nil))
+				w.shown = true
 			}
 		case pb.JoinState_JOIN_STATE_APPROVED:
-			if err := j.approved(t, msg); err != nil {
-				return Progress{Code: t.code, Err: err}, nil
+			w.confirmed = true
+			if err := j.approved(w.t, msg); err != nil {
+				return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, err), nil
 			}
-			return Progress{Code: t.code, State: pb.JoinState_JOIN_STATE_APPROVED}, nil
+			return w.progress(pb.JoinState_JOIN_STATE_APPROVED, nil), nil
 		case pb.JoinState_JOIN_STATE_REJECTED:
-			return Progress{Code: t.code, State: pb.JoinState_JOIN_STATE_REJECTED, Err: fmt.Errorf("%w: %s", ErrRejected, msg.GetReason())}, nil
+			return w.progress(pb.JoinState_JOIN_STATE_REJECTED, fmt.Errorf("%w: %s", ErrRejected, msg.GetReason())), nil
 		default:
-			return Progress{Code: t.code, Err: fmt.Errorf("join: JoinAwait sent the state %v", msg.GetState())}, nil
+			return w.progress(pb.JoinState_JOIN_STATE_UNSPECIFIED, fmt.Errorf("join: JoinAwait sent the state %v", msg.GetState())), nil
 		}
 	}
 }

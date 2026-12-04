@@ -325,8 +325,20 @@ func (*JoinRevealResponse) Descriptor() ([]byte, []int) {
 }
 
 type JoinAwaitRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	JoinId        string                 `protobuf:"bytes,1,opt,name=join_id,json=joinId,proto3" json:"join_id,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	JoinId string                 `protobuf:"bytes,1,opt,name=join_id,json=joinId,proto3" json:"join_id,omitempty"`
+	// The proof that the caller holds the certificate key of node join_id: an
+	// ML-DSA-65 signature (FIPS 204, the message signed directly, with an
+	// empty context) by that key, of the message
+	//
+	//	"homestead join-await v1" 0x00 || id || ca_fingerprint
+	//
+	// where id is the node's UUID as its 16 bytes, and ca_fingerprint the
+	// cluster CA fingerprint that the joining node took from JoinStart's
+	// ca_cert_pem: the SHA-256 of the certificate's DER, as 64 lowercase hex
+	// digits, in ASCII. The message is 104 bytes long. The leader checks it
+	// against the cert_public_key of the node's record, and its own cluster CA.
+	Signature     []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -366,6 +378,13 @@ func (x *JoinAwaitRequest) GetJoinId() string {
 		return x.JoinId
 	}
 	return ""
+}
+
+func (x *JoinAwaitRequest) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
 }
 
 type JoinAwaitResponse struct {
@@ -472,9 +491,10 @@ const file_homestead_v1_join_proto_rawDesc = "" +
 	"\ajoin_id\x18\x01 \x01(\tR\x06joinId\x12\x1d\n" +
 	"\n" +
 	"node_nonce\x18\x02 \x01(\fR\tnodeNonce\"\x14\n" +
-	"\x12JoinRevealResponse\"+\n" +
+	"\x12JoinRevealResponse\"I\n" +
 	"\x10JoinAwaitRequest\x12\x17\n" +
-	"\ajoin_id\x18\x01 \x01(\tR\x06joinId\"\xd0\x01\n" +
+	"\ajoin_id\x18\x01 \x01(\tR\x06joinId\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xd0\x01\n" +
 	"\x11JoinAwaitResponse\x12-\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x17.homestead.v1.JoinStateR\x05state\x12\"\n" +
 	"\rnode_cert_pem\x18\x02 \x01(\fR\vnodeCertPem\x12 \n" +

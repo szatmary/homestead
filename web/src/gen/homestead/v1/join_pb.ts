@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/join.proto.
  */
 export const file_homestead_v1_join: GenFile = /*@__PURE__*/
-  fileDesc("Chdob21lc3RlYWQvdjEvam9pbi5wcm90bxIMaG9tZXN0ZWFkLnYxIsEBChBKb2luU3RhcnRSZXF1ZXN0Eg8KB2pvaW5faWQYASABKAkSFwoPY2VydF9wdWJsaWNfa2V5GAIgASgMEhcKD3dyYXBfcHVibGljX2tleRgDIAEoDBIWCg53ZWJfcHVibGljX2tleRgEIAEoDBIMCgRuYW1lGAUgASgJEhAKCGhvc3RuYW1lGAYgASgJEiIKBWZhY3RzGAcgASgLMhMuaG9tZXN0ZWFkLnYxLkZhY3RzEg4KBmNvbW1pdBgIIAEoDCJXChFKb2luU3RhcnRSZXNwb25zZRITCgtjYV9jZXJ0X3BlbRgBIAEoDBIXCg93ZWJfY2FfY2VydF9wZW0YAiABKAwSFAoMbGVhZGVyX25vbmNlGAMgASgMIjgKEUpvaW5SZXZlYWxSZXF1ZXN0Eg8KB2pvaW5faWQYASABKAkSEgoKbm9kZV9ub25jZRgCIAEoDCIUChJKb2luUmV2ZWFsUmVzcG9uc2UiIwoQSm9pbkF3YWl0UmVxdWVzdBIPCgdqb2luX2lkGAEgASgJIp8BChFKb2luQXdhaXRSZXNwb25zZRImCgVzdGF0ZRgBIAEoDjIXLmhvbWVzdGVhZC52MS5Kb2luU3RhdGUSFQoNbm9kZV9jZXJ0X3BlbRgCIAEoDBIUCgx3ZWJfY2VydF9wZW0YAyABKAwSJQoHbWVtYmVycxgEIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSDgoGcmVhc29uGAUgASgJKnEKCUpvaW5TdGF0ZRIaChZKT0lOX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSSk9JTl9TVEFURV9QRU5ESU5HEAESFwoTSk9JTl9TVEFURV9BUFBST1ZFRBACEhcKE0pPSU5fU1RBVEVfUkVKRUNURUQQAzL8AQoLSm9pblNlcnZpY2USTAoJSm9pblN0YXJ0Eh4uaG9tZXN0ZWFkLnYxLkpvaW5TdGFydFJlcXVlc3QaHy5ob21lc3RlYWQudjEuSm9pblN0YXJ0UmVzcG9uc2USTwoKSm9pblJldmVhbBIfLmhvbWVzdGVhZC52MS5Kb2luUmV2ZWFsUmVxdWVzdBogLmhvbWVzdGVhZC52MS5Kb2luUmV2ZWFsUmVzcG9uc2USTgoJSm9pbkF3YWl0Eh4uaG9tZXN0ZWFkLnYxLkpvaW5Bd2FpdFJlcXVlc3QaHy5ob21lc3RlYWQudjEuSm9pbkF3YWl0UmVzcG9uc2UwAUKqAQoQY29tLmhvbWVzdGVhZC52MUIJSm9pblByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_homestead_v1_peer, file_homestead_v1_records]);
+  fileDesc("Chdob21lc3RlYWQvdjEvam9pbi5wcm90bxIMaG9tZXN0ZWFkLnYxIsEBChBKb2luU3RhcnRSZXF1ZXN0Eg8KB2pvaW5faWQYASABKAkSFwoPY2VydF9wdWJsaWNfa2V5GAIgASgMEhcKD3dyYXBfcHVibGljX2tleRgDIAEoDBIWCg53ZWJfcHVibGljX2tleRgEIAEoDBIMCgRuYW1lGAUgASgJEhAKCGhvc3RuYW1lGAYgASgJEiIKBWZhY3RzGAcgASgLMhMuaG9tZXN0ZWFkLnYxLkZhY3RzEg4KBmNvbW1pdBgIIAEoDCJXChFKb2luU3RhcnRSZXNwb25zZRITCgtjYV9jZXJ0X3BlbRgBIAEoDBIXCg93ZWJfY2FfY2VydF9wZW0YAiABKAwSFAoMbGVhZGVyX25vbmNlGAMgASgMIjgKEUpvaW5SZXZlYWxSZXF1ZXN0Eg8KB2pvaW5faWQYASABKAkSEgoKbm9kZV9ub25jZRgCIAEoDCIUChJKb2luUmV2ZWFsUmVzcG9uc2UiNgoQSm9pbkF3YWl0UmVxdWVzdBIPCgdqb2luX2lkGAEgASgJEhEKCXNpZ25hdHVyZRgCIAEoDCKfAQoRSm9pbkF3YWl0UmVzcG9uc2USJgoFc3RhdGUYASABKA4yFy5ob21lc3RlYWQudjEuSm9pblN0YXRlEhUKDW5vZGVfY2VydF9wZW0YAiABKAwSFAoMd2ViX2NlcnRfcGVtGAMgASgMEiUKB21lbWJlcnMYBCADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEg4KBnJlYXNvbhgFIAEoCSpxCglKb2luU3RhdGUSGgoWSk9JTl9TVEFURV9VTlNQRUNJRklFRBAAEhYKEkpPSU5fU1RBVEVfUEVORElORxABEhcKE0pPSU5fU1RBVEVfQVBQUk9WRUQQAhIXChNKT0lOX1NUQVRFX1JFSkVDVEVEEAMy/AEKC0pvaW5TZXJ2aWNlEkwKCUpvaW5TdGFydBIeLmhvbWVzdGVhZC52MS5Kb2luU3RhcnRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkpvaW5TdGFydFJlc3BvbnNlEk8KCkpvaW5SZXZlYWwSHy5ob21lc3RlYWQudjEuSm9pblJldmVhbFJlcXVlc3QaIC5ob21lc3RlYWQudjEuSm9pblJldmVhbFJlc3BvbnNlEk4KCUpvaW5Bd2FpdBIeLmhvbWVzdGVhZC52MS5Kb2luQXdhaXRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkpvaW5Bd2FpdFJlc3BvbnNlMAFCqgEKEGNvbS5ob21lc3RlYWQudjFCCUpvaW5Qcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_homestead_v1_peer, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.JoinStartRequest
@@ -161,6 +161,23 @@ export type JoinAwaitRequest = Message<"homestead.v1.JoinAwaitRequest"> & {
    * @generated from field: string join_id = 1;
    */
   joinId: string;
+
+  /**
+   * The proof that the caller holds the certificate key of node join_id: an
+   * ML-DSA-65 signature (FIPS 204, the message signed directly, with an
+   * empty context) by that key, of the message
+   *
+   *   "homestead join-await v1" 0x00 || id || ca_fingerprint
+   *
+   * where id is the node's UUID as its 16 bytes, and ca_fingerprint the
+   * cluster CA fingerprint that the joining node took from JoinStart's
+   * ca_cert_pem: the SHA-256 of the certificate's DER, as 64 lowercase hex
+   * digits, in ASCII. The message is 104 bytes long. The leader checks it
+   * against the cert_public_key of the node's record, and its own cluster CA.
+   *
+   * @generated from field: bytes signature = 2;
+   */
+  signature: Uint8Array;
 };
 
 /**
@@ -294,9 +311,12 @@ export const JoinService: GenService<{
    * JoinReveal reveals the joining node's nonce. The leader checks it against
    * the commitment, computes the code, and writes the node's PENDING record
    * holding the code. Refused with NotFound when the leader holds no exchange
-   * for join_id, because it was forgotten or another node led when it began:
-   * the caller starts again with JoinStart. Refused with PermissionDenied
-   * when the nonce does not match the commitment, which ends the exchange.
+   * for join_id: it was forgotten, another node led when it began, or an
+   * earlier JoinReveal ended it, whose answer the caller may have lost. The
+   * caller then asks JoinAwait whether the leader holds its PENDING record,
+   * and starts again with JoinStart only if it does not. Refused with
+   * PermissionDenied when the nonce does not match the commitment, which ends
+   * the exchange.
    *
    * @generated from rpc homestead.v1.JoinService.JoinReveal
    */
@@ -311,6 +331,13 @@ export const JoinService: GenService<{
    * ends with Unavailable when the answering node stops leading, and the call
    * fails with NotFound when the leader's store holds no record for join_id
    * yet: the caller calls again.
+   *
+   * While the store holds a live record for join_id, the leader answers only
+   * the holder of its certificate key: a signature that does not prove it
+   * (JoinAwaitRequest.signature) is refused with PermissionDenied, before
+   * anything is sent. A join that was rejected or expired, whose record is
+   * deleted, and one of which the store holds no record, hold no key: they
+   * are answered without the proof, and say no more than that.
    *
    * @generated from rpc homestead.v1.JoinService.JoinAwait
    */
