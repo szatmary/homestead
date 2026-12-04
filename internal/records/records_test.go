@@ -1,6 +1,13 @@
 package records
 
 import (
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hpke"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/x509"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -17,10 +25,10 @@ import (
 func TestNodesAndNode(t *testing.T) {
 	f := storetest.New(t)
 	a, b := uuid.New(), uuid.New()
-	alpha := validNode(a, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	alpha := recordstest.Node(t, a, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	alpha.Name = "alpha"
 	f.Put(t, store.Key{Kind: store.KindNode, ID: a.String()}, alpha)
-	f.Put(t, store.Key{Kind: store.KindNode, ID: b.String()}, validNode(b, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NEVER))
+	f.Put(t, store.Key{Kind: store.KindNode, ID: b.String()}, recordstest.Node(t, b, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NEVER))
 
 	nodes, err := Nodes(f.Store)
 	if err != nil || len(nodes) != 2 {
@@ -157,8 +165,8 @@ func TestCheckStickiness(t *testing.T) {
 	id := uuid.New()
 	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
 	settingKey := store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}
-	removed := encode(t, validNode(id, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
-	approved := encode(t, validNode(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	removed := encode(t, recordstest.Node(t, id, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	approved := encode(t, recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	setting := encode(t, &pb.SettingRecord{Name: SettingProbationSeconds, Value: "90"})
 
 	runCheckCases(t, map[string]checkCase{
@@ -174,26 +182,11 @@ func TestCheckStickiness(t *testing.T) {
 	})
 }
 
-// validNode returns a node record of id that Check accepts in any state: it
-// carries all three public keys. The keys are placeholders, since the check
-// asks only that they are present.
-func validNode(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
-	return &pb.NodeRecord{
-		Id:            id.String(),
-		Name:          "node",
-		State:         state,
-		Priority:      priority,
-		CertPublicKey: []byte("cert key"),
-		WrapPublicKey: []byte("wrap key"),
-		WebPublicKey:  []byte("web key"),
-	}
-}
-
 func TestCheckNodeRecords(t *testing.T) {
 	id := uuid.New()
 	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
 	record := func(edit func(n *pb.NodeRecord)) store.Record {
-		n := validNode(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+		n := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 		edit(n)
 		return store.Record{Key: nodeKey, Value: encode(t, n), Sticky: n.GetState() == pb.NodeState_NODE_STATE_REMOVED}
 	}
@@ -226,6 +219,93 @@ func TestCheckNodeRecords(t *testing.T) {
 			r:       record(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_PENDING; n.CertPublicKey = nil }),
 			wantErr: "cert_public_key",
 		},
+	})
+}
+
+// wrongKeys are public keys of every kind a node record's keys could be
+// mistaken for, encoded as a record would hold them, and bytes that are no
+// key at all.
+type wrongKeys struct {
+	garbage, mldsa44, mldsa65, p256, p384, x25519 []byte
+}
+
+func newWrongKeys(t *testing.T) wrongKeys {
+	t.Helper()
+	pkix := func(pub any) []byte {
+		der, err := x509.MarshalPKIXPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	mldsaKey := func(params mldsa.Parameters) []byte {
+		key, err := mldsa.GenerateKey(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkix(key.PublicKey())
+	}
+	ecdsaKey := func(curve elliptic.Curve) []byte {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkix(&key.PublicKey)
+	}
+	x25519, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wrongKeys{
+		garbage: []byte("not a key"),
+		mldsa44: mldsaKey(mldsa.MLDSA44()),
+		mldsa65: mldsaKey(mldsa.MLDSA65()),
+		p256:    ecdsaKey(elliptic.P256()),
+		p384:    ecdsaKey(elliptic.P384()),
+		x25519:  x25519.PublicKey().Bytes(),
+	}
+}
+
+// Check parses each public key of a PENDING or APPROVED node record as its
+// kind, and refuses a key that does not parse, or is of another kind. The
+// keys of a REMOVED record are not checked.
+func TestCheckNodeRecordKeys(t *testing.T) {
+	id := uuid.New()
+	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
+	record := func(state pb.NodeState, edit func(n *pb.NodeRecord)) store.Record {
+		n := recordstest.Node(t, id, state, pb.Priority_PRIORITY_NORMAL)
+		edit(n)
+		return store.Record{Key: nodeKey, Value: encode(t, n), Sticky: state == pb.NodeState_NODE_STATE_REMOVED}
+	}
+	approved := func(edit func(n *pb.NodeRecord)) store.Record { return record(pb.NodeState_NODE_STATE_APPROVED, edit) }
+	cert := func(b []byte) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.CertPublicKey = b } }
+	web := func(b []byte) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.WebPublicKey = b } }
+	wrap := func(b []byte) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.WrapPublicKey = b } }
+	wrong := newWrongKeys(t)
+
+	runCheckCases(t, map[string]checkCase{
+		"valid keys": {r: approved(func(*pb.NodeRecord) {})},
+
+		"a certificate key that does not parse": {r: approved(cert(wrong.garbage)), wantErr: "cert_public_key: it does not parse"},
+		"an ECDSA certificate key":              {r: approved(cert(wrong.p256)), wantErr: "cert_public_key: it is a *ecdsa.PublicKey"},
+		"an ML-DSA-44 certificate key":          {r: approved(cert(wrong.mldsa44)), wantErr: "cert_public_key: it is ML-DSA-44"},
+		"a wrapping key as certificate key":     {r: approved(cert(wrong.x25519)), wantErr: "cert_public_key: it does not parse"},
+
+		"a web key that does not parse": {r: approved(web(wrong.garbage)), wantErr: "web_public_key: it does not parse"},
+		"an ML-DSA-65 web key":          {r: approved(web(wrong.mldsa65)), wantErr: "web_public_key: it is a *mldsa.PublicKey"},
+		"a P-384 web key":               {r: approved(web(wrong.p384)), wantErr: "web_public_key: it is ECDSA P-384"},
+
+		"a wrapping key that does not parse": {r: approved(wrap(wrong.garbage)), wantErr: "wrap_public_key: it does not parse"},
+		"an X25519 wrapping key":             {r: approved(wrap(wrong.x25519)), wantErr: "wrap_public_key: it does not parse"},
+		"an ECDSA wrapping key":              {r: approved(wrap(wrong.p256)), wantErr: "wrap_public_key: it does not parse"},
+
+		"pending, a wrapping key that does not parse": {
+			r:       record(pb.NodeState_NODE_STATE_PENDING, wrap(wrong.garbage)),
+			wantErr: "wrap_public_key: it does not parse",
+		},
+		"removed, with keys that do not parse": {r: record(pb.NodeState_NODE_STATE_REMOVED, func(n *pb.NodeRecord) {
+			n.CertPublicKey, n.WrapPublicKey, n.WebPublicKey = wrong.garbage, wrong.garbage, wrong.garbage
+		})},
 	})
 }
 
@@ -311,11 +391,11 @@ func TestKeyWrapIDIsDataKeyIDSlashNode(t *testing.T) {
 func TestNodeReadersCheckEachRecord(t *testing.T) {
 	f := storetest.New(t)
 	good, bad := uuid.New(), uuid.New()
-	f.Put(t, store.Key{Kind: store.KindNode, ID: good.String()}, validNode(good, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, store.Key{Kind: store.KindNode, ID: good.String()}, recordstest.Node(t, good, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	if _, err := Nodes(f.Store); err != nil {
 		t.Fatalf("Nodes = %v with only a valid record", err)
 	}
-	f.Put(t, store.Key{Kind: store.KindNode, ID: bad.String()}, validNode(bad, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED))
+	f.Put(t, store.Key{Kind: store.KindNode, ID: bad.String()}, recordstest.Node(t, bad, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED))
 	if _, err := Nodes(f.Store); err == nil || !strings.Contains(err.Error(), bad.String()) || !strings.Contains(err.Error(), "invalid priority") {
 		t.Fatalf("Nodes = %v; want an error naming %s and its invalid priority", err, bad)
 	}
@@ -327,7 +407,7 @@ func TestNodeReadersCheckEachRecord(t *testing.T) {
 func TestCheckReplicator(t *testing.T) {
 	node := func(state pb.NodeState, priority pb.Priority) func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
 		return func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
-			m := validNode(id, state, priority)
+			m := recordstest.Node(t, id, state, priority)
 			b, err := proto.Marshal(m)
 			if err != nil {
 				t.Fatal(err)

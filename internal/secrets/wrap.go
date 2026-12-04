@@ -67,15 +67,12 @@ func Wrap(dk DataKey, to hpke.PublicKey, wc WrapContext) ([]byte, error) {
 	return wrapped, nil
 }
 
-// WrapRecord wraps dk for node, bound to cluster, and returns the key-wrap
-// record that holds the wrap: its store key, under records.KeyWrapID, and its
-// encoded value. wrapPublicKey is the node's wrapping public key as its node
-// record holds it; one that is not a WrapKEM key is an error naming the node.
-func WrapRecord(dk DataKey, cluster string, node uuid.UUID, wrapPublicKey []byte) (store.Key, []byte, error) {
-	to, err := nodefiles.WrapKEM().NewPublicKey(wrapPublicKey)
-	if err != nil {
-		return store.Key{}, nil, fmt.Errorf("secrets: the wrapping public key of node %s: %w", node, err)
-	}
+// WrapRecord wraps dk for node, to its wrapping public key, bound to cluster,
+// and returns the key-wrap record that holds the wrap: its store key, under
+// records.KeyWrapID, and its encoded value. The key of a node record is
+// records.WrapPublicKey's. A key of any other KEM than Wrap's is an error
+// naming the node.
+func WrapRecord(dk DataKey, cluster string, node uuid.UUID, to hpke.PublicKey) (store.Key, []byte, error) {
 	wrapped, err := Wrap(dk, to, WrapContext{Cluster: cluster, KeyID: dk.ID, Node: node})
 	if err != nil {
 		return store.Key{}, nil, err

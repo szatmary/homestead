@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 	"github.com/szatmary/homestead/internal/transport"
@@ -245,26 +246,11 @@ func putSecret(t *testing.T, n testNode, name, value string) store.Record {
 	return put(t, n, secretKey(name), secret(name, value), false)
 }
 
-// nodeRecord returns a node record of id in state with priority, which
-// records.Check accepts: it carries all three public keys, as
-// placeholders, since the check asks only that they are present.
-func nodeRecord(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
-	return &pb.NodeRecord{
-		Id:            id.String(),
-		Name:          "node",
-		State:         state,
-		Priority:      priority,
-		CertPublicKey: []byte("cert key"),
-		WrapPublicKey: []byte("wrap key"),
-		WebPublicKey:  []byte("web key"),
-	}
-}
-
 // putNode writes the node record of id on n. A REMOVED record is sticky, as
 // it must be.
 func putNode(t *testing.T, n testNode, id uuid.UUID, state pb.NodeState, priority pb.Priority) store.Record {
 	t.Helper()
-	return put(t, n, nodeKey(id), nodeRecord(id, state, priority), state == pb.NodeState_NODE_STATE_REMOVED)
+	return put(t, n, nodeKey(id), recordstest.Node(t, id, state, priority), state == pb.NodeState_NODE_STATE_REMOVED)
 }
 
 // deleteRecord writes a deletion marker at k on n.
@@ -625,7 +611,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 			Key: secretKey("sticky"), Value: secretValue(t, "sticky", "v"), Sticky: true,
 		},
 		"a REMOVED node record that is not sticky": {
-			Key: nodeKey(other), Value: encode(t, nodeRecord(other, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)),
+			Key: nodeKey(other), Value: encode(t, recordstest.Node(t, other, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)),
 		},
 	}
 	for name, r := range bad {
@@ -679,6 +665,8 @@ func refusedFor(err error, r store.Record, word string) bool {
 func TestRecordContentIsCheckedAtIntake(t *testing.T) {
 	other := uuid.New()
 	noKeys := &pb.NodeRecord{Id: other.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}
+	badWrapKey := recordstest.Node(t, other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	badWrapKey.WrapPublicKey = []byte("not a key")
 	setting := func(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
 	wrap := func(id string) store.Key { return store.Key{Kind: store.KindKeyWrap, ID: id} }
 	for name, tc := range map[string]struct {
@@ -686,8 +674,9 @@ func TestRecordContentIsCheckedAtIntake(t *testing.T) {
 		value proto.Message
 		word  string // the refusal must say it
 	}{
-		"a node record with no priority":       {nodeKey(other), nodeRecord(other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED), "invalid priority"},
-		"an approved node record with no keys": {nodeKey(other), noKeys, "cert_public_key"},
+		"a node record with no priority":                            {nodeKey(other), recordstest.Node(t, other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED), "invalid priority"},
+		"an approved node record with no keys":                      {nodeKey(other), noKeys, "cert_public_key"},
+		"an approved node record whose wrapping key does not parse": {nodeKey(other), badWrapKey, "wrap_public_key: it does not parse"},
 		"a setting no one defines": {
 			setting("colour"), &pb.SettingRecord{Name: "colour", Value: "blue"}, "not a setting of the cluster",
 		},
@@ -1058,8 +1047,8 @@ func TestFromProto(t *testing.T) {
 	valid := map[string]store.Record{
 		"a secret":          {Key: secretKey("s"), Value: secretValue(t, "s", "v"), Stamp: stamp},
 		"a deletion marker": {Key: secretKey("s"), Stamp: stamp, Deleted: true},
-		"a sticky removal":  {Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp, Sticky: true},
-		"an approved node":  {Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp},
+		"a sticky removal":  {Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp, Sticky: true},
+		"an approved node":  {Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp},
 		// A token, which has no content rules yet, may be empty.
 		"an empty live value": {Key: store.Key{Kind: store.KindToken, ID: "t"}, Stamp: stamp},
 	}
@@ -1096,11 +1085,11 @@ func TestFromProto(t *testing.T) {
 			"data key ID",
 		},
 		"a REMOVED node that is not sticky": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp}),
 			"not sticky",
 		},
 		"a node with no priority": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED)), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED)), Stamp: stamp}),
 			"invalid priority",
 		},
 		"an approved node with no certificate key": {

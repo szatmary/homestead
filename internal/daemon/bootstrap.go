@@ -114,7 +114,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 	if err != nil {
 		return nil, err
 	}
-	wrapKey, wrap, err := secrets.WrapRecord(dk, fingerprint, id.ID, keys.Wrap)
+	wrapKey, wrap, err := secrets.WrapRecord(dk, fingerprint, id.ID, id.WrapKey.PublicKey())
 	if err != nil {
 		return nil, err
 	}
@@ -175,11 +175,11 @@ func (c *Core) IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error
 	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
 		return nodefiles.Certs{}, fmt.Errorf("daemon: issue certificates for node %s: it is not an approved member", id)
 	}
-	certKey, err := parsePublicKey[*mldsa.PublicKey](rec.GetCertPublicKey(), "certificate", id)
+	certKey, err := records.CertPublicKey(rec)
 	if err != nil {
 		return nodefiles.Certs{}, err
 	}
-	webKey, err := parsePublicKey[*ecdsa.PublicKey](rec.GetWebPublicKey(), "web", id)
+	webKey, err := records.WebPublicKey(rec)
 	if err != nil {
 		return nodefiles.Certs{}, err
 	}
@@ -188,21 +188,6 @@ func (c *Core) IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error
 		return nodefiles.Certs{}, err
 	}
 	return auth.sign(id, hostname, certKey, webKey, c.cfg.Clock.Now())
-}
-
-// parsePublicKey parses der, the PKIX public key that node id's record holds
-// as its key of the named kind, which must be a K.
-func parsePublicKey[K any](der []byte, kind string, id uuid.UUID) (K, error) {
-	var zero K
-	key, err := x509.ParsePKIXPublicKey(der)
-	if err != nil {
-		return zero, fmt.Errorf("daemon: the %s public key of node %s: %w", kind, id, err)
-	}
-	k, ok := key.(K)
-	if !ok {
-		return zero, fmt.Errorf("daemon: the %s public key of node %s is a %T, want a %T", kind, id, key, zero)
-	}
-	return k, nil
 }
 
 // authorities are the cluster CA and the web CA, with their keys.

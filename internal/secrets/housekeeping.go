@@ -65,11 +65,10 @@ func (h *Housekeeper) Run(ctx context.Context) error {
 	return h.deleteOthers(ctx, eligible, wraps)
 }
 
-// eligibleNode is a leader-eligible node: its UUID, and its wrapping public
-// key as its node record holds it.
+// eligibleNode is a leader-eligible node: its UUID, and its node record.
 type eligibleNode struct {
-	id            uuid.UUID
-	wrapPublicKey []byte
+	id     uuid.UUID
+	record *pb.NodeRecord
 }
 
 // leaderEligible returns the leader-eligible nodes of s, in store order: each
@@ -86,7 +85,7 @@ func leaderEligible(s *store.Store) ([]eligibleNode, error) {
 		id := uuid.MustParse(n.GetId())
 		switch err := records.CheckReplicator(s, id); {
 		case err == nil:
-			eligible = append(eligible, eligibleNode{id: id, wrapPublicKey: n.GetWrapPublicKey()})
+			eligible = append(eligible, eligibleNode{id: id, record: n})
 		case !errors.Is(err, records.ErrNotReplicator):
 			return nil, err
 		}
@@ -111,7 +110,11 @@ func (h *Housekeeper) wrapMissing(ctx context.Context, dk DataKey, eligible []el
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		k, value, err := WrapRecord(dk, h.Cluster, n.id, n.wrapPublicKey)
+		to, err := records.WrapPublicKey(n.record)
+		if err != nil {
+			return err
+		}
+		k, value, err := WrapRecord(dk, h.Cluster, n.id, to)
 		if err != nil {
 			return err
 		}

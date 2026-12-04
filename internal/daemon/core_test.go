@@ -26,6 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -280,6 +281,7 @@ func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 		{"a REMOVED node record that is not sticky", nodeKey(id), node(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_REMOVED }), false, "sticky"},
 		{"a node record with no priority", nodeKey(id), node(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), false, "invalid priority"},
 		{"an approved node record with no certificate key", nodeKey(id), node(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), false, "cert_public_key"},
+		{"an approved node record whose wrapping key does not parse", nodeKey(id), node(func(n *pb.NodeRecord) { n.WrapPublicKey = []byte("not a key") }), false, "wrap_public_key: it does not parse"},
 		{"a probation of 0 seconds", settingKey(records.SettingProbationSeconds), setting(records.SettingProbationSeconds, "0"), false, records.SettingProbationSeconds},
 		{"a setting no one defines", settingKey("colour"), setting("colour", "blue"), false, "not a setting of the cluster"},
 		{
@@ -378,15 +380,7 @@ func approve(t *testing.T, core *Core, state pb.NodeState) *nodefiles.Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := id.PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := encode(t, &pb.NodeRecord{
-		Id: id.ID.String(), Name: id.Name,
-		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
-		State: state, Priority: pb.Priority_PRIORITY_NORMAL,
-	})
+	value := encode(t, recordstest.NodeOf(t, id, state, pb.Priority_PRIORITY_NORMAL))
 	if err := core.Write(nodeKey(id.ID), value, false); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +445,7 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 	// in state.
 	writeRecord := func(state pb.NodeState, sticky bool) func(*testing.T, *Core, uuid.UUID) {
 		return func(t *testing.T, core *Core, peer uuid.UUID) {
-			if err := core.Write(nodeKey(peer), encode(t, nodeRecord(peer, state, pb.Priority_PRIORITY_NORMAL)), sticky); err != nil {
+			if err := core.Write(nodeKey(peer), encode(t, recordstest.Node(t, peer, state, pb.Priority_PRIORITY_NORMAL)), sticky); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -508,15 +502,11 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherKeys, err := other.PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
 	bad, err := secrets.NewDataKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, wrap, err := secrets.WrapRecord(bad, core.ClusterFingerprint(), core.ID(), otherKeys.Wrap)
+	k, wrap, err := secrets.WrapRecord(bad, core.ClusterFingerprint(), core.ID(), other.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,15 +522,11 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	}
 	// Another key wrap, which refreshes the keyring again: the bad wrap is
 	// not logged again.
-	ownKeys, err := core.id.PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
 	good, err := secrets.NewDataKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	gk, gwrap, err := secrets.WrapRecord(good, core.ClusterFingerprint(), core.ID(), ownKeys.Wrap)
+	gk, gwrap, err := secrets.WrapRecord(good, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}

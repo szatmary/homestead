@@ -58,7 +58,11 @@ func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		k, wrap, err := secrets.WrapRecord(bad, leader.Core.ClusterFingerprint(), member.Core.ID(), own.GetWrapPublicKey())
+		to, err := records.WrapPublicKey(own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, wrap, err := secrets.WrapRecord(bad, leader.Core.ClusterFingerprint(), member.Core.ID(), to)
 		if err != nil {
 			t.Fatal(err)
 		}

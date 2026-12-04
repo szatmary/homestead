@@ -11,22 +11,10 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
-
-// nodeRecord is a node record that passes records.Check, with
-// placeholder public keys: certificate key "cert-<id>".
-func nodeRecord(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
-	return &pb.NodeRecord{
-		Id:            id.String(),
-		CertPublicKey: []byte("cert-" + id.String()),
-		WrapPublicKey: []byte("wrap"),
-		WebPublicKey:  []byte("web"),
-		State:         state,
-		Priority:      priority,
-	}
-}
 
 func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID: id.String()} }
 
@@ -43,10 +31,11 @@ func viewOf(t *testing.T, self uuid.UUID, f storetest.Fixture) *memberView {
 func TestMemberViewAnswersFromTheNodeRecords(t *testing.T) {
 	f := storetest.New(t)
 	self, approved, pending, removed, unknown := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	f.Put(t, nodeKey(self), nodeRecord(self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
-	f.Put(t, nodeKey(approved), nodeRecord(approved, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
-	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
-	f.Put(t, nodeKey(removed), nodeRecord(removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_PREFER))
+	f.Put(t, nodeKey(self), recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	approvedRecord := recordstest.Node(t, approved, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
+	f.Put(t, nodeKey(approved), approvedRecord)
+	f.Put(t, nodeKey(pending), recordstest.Node(t, pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(removed), recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_PREFER))
 	v := viewOf(t, self, f)
 
 	for _, tc := range []struct {
@@ -59,7 +48,7 @@ func TestMemberViewAnswersFromTheNodeRecords(t *testing.T) {
 		{"no record", unknown, ca.NotMember(), pb.Priority_PRIORITY_UNSPECIFIED, false},
 		{"a PENDING record", pending, ca.NotMember(), pb.Priority_PRIORITY_UNSPECIFIED, false},
 		{"a REMOVED record", removed, ca.Removed(), pb.Priority_PRIORITY_UNSPECIFIED, false},
-		{"an APPROVED record", approved, ca.Approved([]byte("cert-" + approved.String())), pb.Priority_PRIORITY_AVOID, true},
+		{"an APPROVED record", approved, ca.Approved(approvedRecord.GetCertPublicKey()), pb.Priority_PRIORITY_AVOID, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := v.lookup(tc.id); !reflect.DeepEqual(got, tc.lookup) {
@@ -78,20 +67,20 @@ func TestMemberViewReportsTheNodesThatLeftTheMemberList(t *testing.T) {
 	f := storetest.New(t)
 	self, removed, deleted, demoted, stays, pending := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, id := range []uuid.UUID{self, removed, deleted, demoted, stays} {
-		f.Put(t, nodeKey(id), nodeRecord(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+		f.Put(t, nodeKey(id), recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	}
-	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(pending), recordstest.Node(t, pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
 	v := viewOf(t, self, f)
 
-	f.Put(t, nodeKey(removed), nodeRecord(removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(removed), recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
 	if _, err := f.Store.Delete(f.Clock, nodeKey(deleted)); err != nil {
 		t.Fatal(err)
 	}
-	f.Put(t, nodeKey(demoted), nodeRecord(demoted, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
-	f.Put(t, nodeKey(stays), nodeRecord(stays, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
-	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(demoted), recordstest.Node(t, demoted, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(stays), recordstest.Node(t, stays, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
+	f.Put(t, nodeKey(pending), recordstest.Node(t, pending, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
 	newcomer := uuid.New()
-	f.Put(t, nodeKey(newcomer), nodeRecord(newcomer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(newcomer), recordstest.Node(t, newcomer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 
 	left, err := v.load(f.Store)
 	if err != nil {
@@ -128,7 +117,7 @@ func TestMemberViewOwnStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
 			self := uuid.New()
-			f.Put(t, nodeKey(self), nodeRecord(self, tc.state, tc.priority))
+			f.Put(t, nodeKey(self), recordstest.Node(t, self, tc.state, tc.priority))
 			if priority, ranked := viewOf(t, self, f).own(); priority != tc.priority || ranked != tc.ranked {
 				t.Errorf("own = %v, %v; want %v, %v", priority, ranked, tc.priority, tc.ranked)
 			}
@@ -164,8 +153,8 @@ func TestMemberViewRefusesWhatItCannotLoad(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
 			self, peer := uuid.New(), uuid.New()
-			f.Put(t, nodeKey(self), nodeRecord(self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
-			f.Put(t, nodeKey(peer), nodeRecord(peer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
+			f.Put(t, nodeKey(self), recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+			f.Put(t, nodeKey(peer), recordstest.Node(t, peer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
 			v := viewOf(t, self, f)
 
 			tc.spoil(t, f, self)

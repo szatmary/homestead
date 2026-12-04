@@ -13,6 +13,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -97,19 +98,7 @@ func (hk *housekeeping) run(t *testing.T) (written, deleted []store.Key) {
 // its three public keys. A REMOVED record is sticky, as a removal is.
 func (f fixture) putNode(t *testing.T, id *nodefiles.Identity, state pb.NodeState, priority pb.Priority) {
 	t.Helper()
-	keys, err := id.PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.putNodeRecord(t, &pb.NodeRecord{
-		Id: id.ID.String(), Name: id.Name,
-		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
-		State: state, Priority: priority,
-	})
-}
-
-func (f fixture) putNodeRecord(t *testing.T, n *pb.NodeRecord) {
-	t.Helper()
+	n := recordstest.NodeOf(t, id, state, priority)
 	value, err := proto.Marshal(n)
 	if err != nil {
 		t.Fatal(err)
@@ -301,29 +290,5 @@ func TestRunStopsWhenItsContextEnds(t *testing.T) {
 	}
 	if len(hk.written) != 0 || len(hk.deleted) != 0 {
 		t.Fatalf("Run with an ended context wrote %v and deleted %v; want nothing", hk.written, hk.deleted)
-	}
-}
-
-// records.Check takes any wrapping key that is not empty, so a node record
-// may hold one that is not a key at all. Run cannot wrap for that node, and
-// returns the error naming it.
-func TestRunFailsForANodeWhoseWrappingKeyDoesNotParse(t *testing.T) {
-	hk := newHousekeeping(t)
-	id := mustIdentity(t)
-	keys, err := id.PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hk.putNodeRecord(t, &pb.NodeRecord{
-		Id: id.ID.String(), Name: id.Name,
-		CertPublicKey: keys.Cert, WrapPublicKey: []byte("not a key"), WebPublicKey: keys.Web,
-		State: approved, Priority: normal,
-	})
-
-	if err := hk.h.Run(t.Context()); err == nil || !strings.Contains(err.Error(), id.ID.String()) {
-		t.Fatalf("Run = %v, want an error naming node %s, whose wrapping key does not parse", err, id.ID)
-	}
-	if len(hk.written) != 0 || len(hk.deleted) != 0 {
-		t.Fatalf("Run wrote %v and deleted %v; want nothing", hk.written, hk.deleted)
 	}
 }

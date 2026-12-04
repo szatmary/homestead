@@ -1,7 +1,8 @@
 // Package records decodes the typed records the cluster keeps in the store,
-// and checks the rules their contents must follow: Check, the one check of
-// every record a node takes in, and CheckReplicator. It only reads; writers go
-// through the store with the same encodings.
+// parses the public keys a node record carries, and checks the rules their
+// contents must follow: Check, the one check of every record a node takes
+// in, and CheckReplicator. It only reads; writers go through the store with
+// the same encodings.
 package records
 
 import (
@@ -191,7 +192,9 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 //     canonical form; its state is PENDING, APPROVED or REMOVED, and its
 //     priority NEVER, PREFER, NORMAL or AVOID; a PENDING or APPROVED record
 //     carries all three of the node's public keys, which signing its
-//     certificates, checking its peers, and wrapping the data key for it need.
+//     certificates, checking its peers, and wrapping the data key for it need,
+//     and each parses as its kind (CertPublicKey, WebPublicKey,
+//     WrapPublicKey).
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
@@ -292,19 +295,7 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	case pb.NodeState_NODE_STATE_REMOVED:
 		return nil
 	case pb.NodeState_NODE_STATE_PENDING, pb.NodeState_NODE_STATE_APPROVED:
-		for _, key := range []struct {
-			field string
-			value []byte
-		}{
-			{"cert_public_key", n.GetCertPublicKey()},
-			{"wrap_public_key", n.GetWrapPublicKey()},
-			{"web_public_key", n.GetWebPublicKey()},
-		} {
-			if len(key.value) == 0 {
-				return fmt.Errorf("it is %v but has no %s", n.GetState(), key.field)
-			}
-		}
-		return nil
+		return checkNodeKeys(n)
 	}
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
