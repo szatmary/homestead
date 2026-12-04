@@ -68,7 +68,7 @@ func (c *Core) writeRecord(r store.Record) error {
 // A change that would leave the cluster with no leader-eligible node, its
 // last one demoted or removed, is refused with ErrLastEligible (spec §12),
 // and nothing is written. UpdateNode makes no hand-off: a leader ends its own
-// eligibility with SetPriority, RemoveNode or Leave, which hand off first.
+// eligibility with UpdateMember, RemoveNode or Leave, which hand off first.
 //
 // An error from change is returned as it is, and nothing is written. change
 // runs under writeMu, and must neither write nor call anything that does.

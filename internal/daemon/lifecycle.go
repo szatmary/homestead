@@ -53,9 +53,42 @@ var (
 // itself, all of its steps together (handOff).
 const HandoffTimeout = 30 * time.Second
 
-// SetPriority sets the priority of node id, an APPROVED member, to p, if this
-// node leads. It is an error if the store holds no record of id, or one that
-// is not APPROVED, or if p is not a valid priority.
+// ErrNotApproved means UpdateMember named a node that is not an APPROVED
+// member: the store holds no record of it, or one that is PENDING or
+// REMOVED. The error says which.
+var ErrNotApproved = errors.New("daemon: not an APPROVED member")
+
+// MemberChange is a change of an APPROVED member's record that UpdateMember
+// makes: each field that is set replaces the record's.
+type MemberChange struct {
+	// Name is the member's new display name, which follows records.CheckName.
+	Name *string
+	// Priority is the member's new priority, a valid one (rank.PriorityValue).
+	Priority *pb.Priority
+}
+
+// check returns an error saying what is wrong with m, if anything: it changes
+// nothing, or a field it sets breaks its rule.
+func (m MemberChange) check() error {
+	if m.Name == nil && m.Priority == nil {
+		return errors.New("it sets neither a name nor a priority")
+	}
+	if m.Name != nil {
+		if err := records.CheckName(*m.Name); err != nil {
+			return err
+		}
+	}
+	if m.Priority != nil {
+		if _, _, err := rank.PriorityValue(*m.Priority); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpdateMember makes change of the record of node id, an APPROVED member, in
+// one write, if this node leads. A change that breaks a rule (check) is an
+// error, and so is a node that is not an APPROVED member (ErrNotApproved).
 //
 // Setting NEVER on a leader-eligible node makes it a worker, under both
 // rules of spec §12: it is refused with ErrLastEligible, and nothing is
@@ -64,25 +97,30 @@ const HandoffTimeout = 30 * time.Second
 // ErrHandoffTimeout or ErrHandoffUnconfirmed. The node deletes its store once
 // a leader-eligible peer confirms the change, and the leader's housekeeping
 // deletes its wrap. Setting a rank on a worker promotes it (takeMembers).
-func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error {
-	c.requireMember("SetPriority")
-	if _, _, err := rank.PriorityValue(p); err != nil {
-		return fmt.Errorf("daemon: set the priority of node %s: %w", id, err)
+func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
+	c.requireMember("UpdateMember")
+	if err := change.check(); err != nil {
+		return fmt.Errorf("daemon: update node %s: %w", id, err)
 	}
-	change := func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+	update := func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if current == nil {
-			return nil, fmt.Errorf("daemon: set the priority of node %s: the store holds no record of it", id)
+			return nil, fmt.Errorf("%w: update node %s: the store holds no record of it", ErrNotApproved, id)
 		}
 		if current.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-			return nil, fmt.Errorf("daemon: set the priority of node %s: it is %v; only an APPROVED member's priority may change", id, current.GetState())
+			return nil, fmt.Errorf("%w: update node %s: it is %v; only an APPROVED member's record may change", ErrNotApproved, id, current.GetState())
 		}
-		current.Priority = p
+		if change.Name != nil {
+			current.Name = *change.Name
+		}
+		if change.Priority != nil {
+			current.Priority = *change.Priority
+		}
 		return current, nil
 	}
-	if p == pb.Priority_PRIORITY_NEVER {
-		return c.endEligibility(context.Background(), id, change)
+	if change.Priority != nil && *change.Priority == pb.Priority_PRIORITY_NEVER {
+		return c.endEligibility(context.Background(), id, update)
 	}
-	return c.updateNode(id, change)
+	return c.updateNode(id, update)
 }
 
 // RemoveNode records node id, an APPROVED or REMOVED member, as REMOVED, if
@@ -92,7 +130,7 @@ func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error {
 // the leader's housekeeping deletes its wrap. A node already REMOVED is left
 // as it is.
 //
-// It is under both rules of spec §12, as SetPriority's NEVER is. A PENDING
+// It is under both rules of spec §12, as UpdateMember's NEVER is. A PENDING
 // node is not a member: its join is rejected (join.Server.Reject), and
 // RemoveNode refuses it, as it does a node the store holds no record of.
 func (c *Core) RemoveNode(id uuid.UUID) error {

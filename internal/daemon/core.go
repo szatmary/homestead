@@ -11,8 +11,9 @@
 //     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
-//   - lifecycle.go: changing a node's priority, removing a node, leaving the
-//     cluster, and the hand-off of a leader that does either to itself;
+//   - lifecycle.go: changing a member's name and priority, removing a node,
+//     leaving the cluster, and the hand-off of a leader that ends its own
+//     eligibility;
 //   - role.go: a node's own role changes, which Run makes between runs of
 //     its tasks: promotion to leader-eligible, demotion to worker, and the
 //     end of a removed node;

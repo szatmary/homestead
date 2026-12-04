@@ -48,7 +48,7 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 // made.
 func promotion(t *testing.T, first, worker *Core) *roleChange {
 	t.Helper()
-	if err := first.SetPriority(worker.ID(), pb.Priority_PRIORITY_AVOID); err != nil {
+	if err := first.UpdateMember(worker.ID(), MemberChange{Priority: new(pb.Priority_PRIORITY_AVOID)}); err != nil {
 		t.Fatal(err)
 	}
 	var change *roleChange
@@ -240,38 +240,74 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 	}
 }
 
-// A change of a node record that SetPriority or RemoveNode cannot make is an
-// error that says why, and writes nothing.
+// A change of a node record that UpdateMember or RemoveNode cannot make is an
+// error that says why, and writes nothing. UpdateMember refuses a node that
+// is not an APPROVED member with ErrNotApproved, saying what it is.
 func TestNodeChangesThatAreRefused(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	pending := approve(t, first, pb.NodeState_NODE_STATE_PENDING).ID
 	approved := approve(t, first, pb.NodeState_NODE_STATE_APPROVED).ID
+	removed := approve(t, first, pb.NodeState_NODE_STATE_REMOVED).ID
 	unknown := uuid.New()
+	priority := func(p pb.Priority) MemberChange { return MemberChange{Priority: &p} }
 	for _, tc := range []struct {
 		name   string
 		change func() error
 		says   string
+		is     error // the error it wraps, if any
 	}{
-		{"an invalid priority", func() error { return first.SetPriority(approved, pb.Priority(99)) }, "invalid priority"},
-		{"the priority of a PENDING node", func() error { return first.SetPriority(pending, pb.Priority_PRIORITY_AVOID) }, "only an APPROVED member's priority may change"},
-		{"the priority of an unknown node", func() error { return first.SetPriority(unknown, pb.Priority_PRIORITY_AVOID) }, "holds no record"},
-		{"NEVER for an unknown node", func() error { return first.SetPriority(unknown, pb.Priority_PRIORITY_NEVER) }, "holds no record"},
-		{"the removal of a PENDING node", func() error { return first.RemoveNode(pending) }, "reject its join instead"},
-		{"the removal of an unknown node", func() error { return first.RemoveNode(unknown) }, "holds no record"},
+		{"no change", func() error { return first.UpdateMember(approved, MemberChange{}) }, "neither", nil},
+		{"an invalid priority", func() error { return first.UpdateMember(approved, priority(99)) }, "invalid priority", nil},
+		{"a malformed name", func() error { return first.UpdateMember(approved, MemberChange{Name: new("bad\nname")}) }, "control character", nil},
+		{"the priority of a PENDING node", func() error { return first.UpdateMember(pending, priority(pb.Priority_PRIORITY_AVOID)) }, "PENDING", ErrNotApproved},
+		{"the name of a REMOVED node", func() error { return first.UpdateMember(removed, MemberChange{Name: new("gone")}) }, "REMOVED", ErrNotApproved},
+		{"the priority of an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_AVOID)) }, "holds no record", ErrNotApproved},
+		{"NEVER for an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_NEVER)) }, "holds no record", ErrNotApproved},
+		{"the removal of a PENDING node", func() error { return first.RemoveNode(pending) }, "reject its join instead", nil},
+		{"the removal of an unknown node", func() error { return first.RemoveNode(unknown) }, "holds no record", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before, err := first.Store().Digest()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := tc.change(); err == nil || !strings.Contains(err.Error(), tc.says) {
-				t.Fatalf("the change = %v, want an error saying %q", err, tc.says)
+			err = tc.change()
+			if err == nil || !strings.Contains(err.Error(), tc.says) || tc.is != nil && !errors.Is(err, tc.is) {
+				t.Fatalf("the change = %v, want an error saying %q that is %v", err, tc.says, tc.is)
 			}
 			if after, err := first.Store().Digest(); err != nil || !slices.Equal(after, before) {
 				t.Fatalf("the refused change changed the store (%v)", err)
 			}
 		})
+	}
+}
+
+// UpdateMember changes an APPROVED node's name, its priority, or both, and
+// keeps what it is not asked to change.
+func TestUpdateMemberChangesWhatItIsAsked(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	peer := approve(t, first, pb.NodeState_NODE_STATE_APPROVED).ID
+	for _, tc := range []struct {
+		change   MemberChange
+		name     string
+		priority pb.Priority
+	}{
+		{MemberChange{Name: new("kitchen")}, "kitchen", pb.Priority_PRIORITY_NORMAL},
+		{MemberChange{Priority: new(pb.Priority_PRIORITY_PREFER)}, "kitchen", pb.Priority_PRIORITY_PREFER},
+		{MemberChange{Name: new("attic"), Priority: new(pb.Priority_PRIORITY_AVOID)}, "attic", pb.Priority_PRIORITY_AVOID},
+	} {
+		if err := first.UpdateMember(peer, tc.change); err != nil {
+			t.Fatalf("UpdateMember(%+v) = %v", tc.change, err)
+		}
+		rec, ok, err := records.Node(first.Store(), peer)
+		if err != nil || !ok {
+			t.Fatalf("the record of the node = %v, %v", ok, err)
+		}
+		if rec.GetName() != tc.name || rec.GetPriority() != tc.priority {
+			t.Errorf("after UpdateMember(%+v) the node is %q, %v; want %q, %v", tc.change, rec.GetName(), rec.GetPriority(), tc.name, tc.priority)
+		}
 	}
 }
 
@@ -397,7 +433,7 @@ func TestHandOffSkipsAPeerWithoutTheDataKey(t *testing.T) {
 
 // No change of a node record ends the eligibility of the cluster's last
 // leader-eligible node, whoever makes it: UpdateNode refuses it with
-// ErrLastEligible, as SetPriority and RemoveNode do, and writes nothing.
+// ErrLastEligible, as UpdateMember and RemoveNode do, and writes nothing.
 func TestNoChangeEndsTheLastEligibility(t *testing.T) {
 	first, _ := bootstrapped(t, clock.NewFake(start))
 	for name, change := range map[string]func(own *pb.NodeRecord){
@@ -455,9 +491,9 @@ func TestNodeChangesNeedTheLeader(t *testing.T) {
 	peer := withPeer(t, first, fake)
 	promote(t, first, peer)
 	for name, change := range map[string]func() error{
-		"SetPriority": func() error { return first.SetPriority(peer, pb.Priority_PRIORITY_AVOID) },
-		"SetPriority NEVER of itself": func() error {
-			return first.SetPriority(first.ID(), pb.Priority_PRIORITY_NEVER)
+		"UpdateMember": func() error { return first.UpdateMember(peer, MemberChange{Priority: new(pb.Priority_PRIORITY_AVOID)}) },
+		"UpdateMember NEVER of itself": func() error {
+			return first.UpdateMember(first.ID(), MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
 		},
 		"RemoveNode":        func() error { return first.RemoveNode(peer) },
 		"RemoveNode itself": func() error { return first.RemoveNode(first.ID()) },
