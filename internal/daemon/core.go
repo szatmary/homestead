@@ -31,7 +31,10 @@
 //   - leader.go: this node's status, leader choice, and the leader client;
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
-//   - run.go: the port and the goroutines of a running node;
+//   - run.go: the goroutines of a running node, and the handler of its port;
+//   - port.go: the server of the port for one run, and its graceful stop;
+//   - inflight.go: the count of the port's connections and calls, which the
+//     end of a run waits for;
 //   - api.go: the public API, as the port serves it (package api);
 //   - page.go: the web page, which the port serves at "/";
 //   - replicator.go: merge on connect, following the leader, and hand-off;
@@ -39,7 +42,9 @@
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
 //     and sweeping expired sessions;
 //   - tls.go: this node's certificates, and the peer checks, for the
-//     transport.
+//     transport;
+//   - failurelog.go: the log of work retried again and again, which logs a
+//     failure once, not once for each try.
 package daemon
 
 import (

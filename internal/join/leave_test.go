@@ -37,6 +37,25 @@ func TestLeaveAsksTheLeaderThatARefusalNames(t *testing.T) {
 	}
 }
 
+// A node whose record turns REMOVED after the leader's peer checks let its
+// Leave in, and before the leader removes it, as when the user removes it
+// on the web page as it leaves, has left all the same: the leader answers
+// its Leave as a removal it made, OK.
+func TestLeaveOfANodeRemovedMeanwhileCompletes(t *testing.T) {
+	r := newRenewing(t)
+	// The leader's store records the asker as REMOVED, while the member list
+	// of the peer checks, a step behind, still approves it.
+	if err := r.core.RemoveNode(r.asker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peerClient(t, r.asker, r.leaderAddr).Leave(transport.WithPeer(t.Context(), r.leader.ID), &pb.LeaveRequest{}); err != nil {
+		t.Fatalf("Leave of a node the leader's store records as REMOVED = %v, want OK", err)
+	}
+	if n, ok, err := records.Node(r.core.Store(), r.asker.ID); err != nil || !ok || n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		t.Fatalf("the leader records the node that left as %v (%v, %v), want REMOVED", n.GetState(), ok, err)
+	}
+}
+
 // A refusal of the node as removed ends Leave at once: the node is removed
 // already.
 func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {

@@ -19,7 +19,9 @@ type secretsService struct {
 	node Node
 }
 
-// Set seals the value under the current data key, and writes it.
+// Set seals the value under the current data key, and writes it. A name
+// that breaks the rule of secret names is refused as sealing finds it, with
+// records.ErrInvalidName, which codes maps, before intake would.
 func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest) (*pb.SecretsServiceSetResponse, error) {
 	if err := callersSecret(req.GetName()); err != nil {
 		return nil, err
@@ -38,7 +40,13 @@ func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest)
 	return &pb.SecretsServiceSetResponse{}, nil
 }
 
+// Delete deletes the secret. Intake does not check a deletion's name, so
+// Delete applies the rule of secret names itself (records.CheckSecretName,
+// whose error wraps records.ErrInvalidName, which codes maps).
 func (s secretsService) Delete(_ context.Context, req *pb.SecretsServiceDeleteRequest) (*pb.SecretsServiceDeleteResponse, error) {
+	if err := records.CheckSecretName(req.GetName()); err != nil {
+		return nil, err
+	}
 	if err := callersSecret(req.GetName()); err != nil {
 		return nil, err
 	}
@@ -72,13 +80,10 @@ func (s secretsService) ListNames(context.Context, *pb.SecretsServiceListNamesRe
 	return resp, nil
 }
 
-// callersSecret returns nil if name is one a caller may set or delete: it
-// follows the rule of secret names (InvalidArgument), and is not the
-// cluster's own, under secrets.SystemPrefix (PermissionDenied).
+// callersSecret returns nil unless name is one of the cluster's own
+// secrets, under secrets.SystemPrefix, which no caller may set or delete
+// (PermissionDenied).
 func callersSecret(name string) error {
-	if err := records.CheckSecretName(name); err != nil {
-		return connect.Errorf(connect.CodeInvalidArgument, "api: the secret's name: %v", err)
-	}
 	if strings.HasPrefix(name, secrets.SystemPrefix) {
 		return connect.Errorf(connect.CodePermissionDenied, "api: %q is one of the cluster's own secrets, under %q, which no caller may set or delete", name, secrets.SystemPrefix)
 	}
