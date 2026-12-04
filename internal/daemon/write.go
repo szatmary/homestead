@@ -7,6 +7,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -91,7 +92,7 @@ func (c *Core) applied(r store.Record) error {
 	case store.KindNode:
 		return c.reloadMembers()
 	case store.KindKeyWrap:
-		return c.keyring.Refresh(c.store)
+		return c.refreshKeyring()
 	case store.KindSetting:
 		if r.Key.ID == records.SettingProbationSeconds {
 			return c.reloadProbation()
@@ -105,10 +106,38 @@ func (c *Core) reload() error {
 	if err := c.reloadMembers(); err != nil {
 		return err
 	}
-	if err := c.keyring.Refresh(c.store); err != nil {
+	if err := c.refreshKeyring(); err != nil {
 		return err
 	}
 	return c.reloadProbation()
+}
+
+// refreshKeyring refreshes the keyring from the store, and reports the wraps
+// for this node that do not unwrap (reportUnusable). They are not an error:
+// only the addressee can tell a wrap is bad, so one bad wrap from a faulty
+// leader would otherwise stop the node, and stop it again at every start.
+func (c *Core) refreshKeyring() error {
+	c.keyringMu.Lock()
+	defer c.keyringMu.Unlock()
+	unusable, err := c.keyring.Refresh(c.store)
+	if err != nil {
+		return err
+	}
+	c.reportUnusable(unusable)
+	return nil
+}
+
+// reportUnusable logs, at Error, each wrap for this node that does not
+// unwrap: once, until its error changes, and again when it unwraps or is gone.
+// The secrets under its data key cannot be opened meanwhile (secrets.ErrNoKey).
+func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
+	failing := make(map[string]error, len(unusable))
+	for _, u := range unusable {
+		failing[u.KeyID] = u.Err
+	}
+	c.keyFailures.settle(failing,
+		"a key wrap for this node does not unwrap: the secrets under its data key cannot be opened",
+		"the key wrap for this node no longer fails to unwrap")
 }
 
 // reloadMembers reloads the member view from the store, makes the Table

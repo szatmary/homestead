@@ -463,3 +463,102 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 		})
 	}
 }
+
+// A key wrap addressed to this node that it cannot unwrap is well-formed, so
+// intake takes it, and only this node can tell it is bad. The node logs it,
+// once, and goes on with every other key; it starts again on the same store.
+func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
+	fake := clock.NewFake(start)
+	dir := t.TempDir()
+	lines := &logLines{}
+	cfg := testConfig(dir, fake)
+	cfg.Log = slog.New(lines)
+	core, err := NewCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := nodefiles.NewIdentity("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKeys, err := other.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, err := secrets.NewDataKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, wrap, err := secrets.WrapRecord(bad, core.ClusterFingerprint(), core.ID(), otherKeys.Wrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(k, wrap, false); err != nil {
+		t.Fatalf("Write of a wrap this node cannot unwrap = %v, want it stored and reported", err)
+	}
+	sk, sv, err := secrets.SealRecord(bad, "app/x", []byte("v"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(sk, sv, false); err != nil {
+		t.Fatal(err)
+	}
+	// Another key wrap, which refreshes the keyring again: the bad wrap is
+	// not logged again.
+	ownKeys, err := core.id.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := secrets.NewDataKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gk, gwrap, err := secrets.WrapRecord(good, core.ClusterFingerprint(), core.ID(), ownKeys.Wrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(gk, gwrap, false); err != nil {
+		t.Fatal(err)
+	}
+
+	wantOneLogLine(t, lines, "ERROR", bad.ID)
+	if _, err := core.Keyring().OpenSecret(core.Store(), "app/x"); !errors.Is(err, secrets.ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
+		t.Errorf("OpenSecret under the key of the bad wrap = %v, want ErrNoKey naming %s", err, bad.ID)
+	}
+	if _, err := core.Keyring().OpenSecret(core.Store(), secrets.SecretCAKey); err != nil {
+		t.Errorf("OpenSecret(%s) beside the bad wrap = %v, want the other keys usable", secrets.SecretCAKey, err)
+	}
+	if _, err := core.Keyring().Get(good.ID); err != nil {
+		t.Errorf("Get(%s) = %v, want the key wrapped after the bad wrap held", good.ID, err)
+	}
+
+	if err := core.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewCore(cfg)
+	if err != nil {
+		t.Fatalf("NewCore on the store with the bad wrap = %v, want it to start", err)
+	}
+	if err := restarted.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantOneLogLine(t, lines, "ERROR", bad.ID) // the restarted node's own report
+}
+
+// wantOneLogLine fails the test unless lines logged exactly one line since
+// the last look, at level, containing word.
+func wantOneLogLine(t *testing.T, lines *logLines, level, word string) {
+	t.Helper()
+	var matching []string
+	for _, line := range lines.take() {
+		if strings.HasPrefix(line, level+" ") && strings.Contains(line, word) {
+			matching = append(matching, line)
+		}
+	}
+	if len(matching) != 1 {
+		t.Errorf("logged %q at %s naming %s, want one line", matching, level, word)
+	}
+}

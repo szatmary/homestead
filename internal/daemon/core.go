@@ -120,6 +120,9 @@ type Core struct {
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
+	keyringMu   sync.Mutex          // serializes refreshKeyring, so its log follows the refreshes in order
+	keyFailures *failureLog[string] // of the key wraps for this node, by data key
+
 	usageMu sync.Mutex
 	usage   nodeinfo.Usage        // the latest usage sample
 	samples *failureLog[struct{}] // of the usage samples after the first
@@ -147,6 +150,7 @@ func NewCore(cfg Config) (*Core, error) {
 		}),
 		viewChanged: make(chan struct{}, 1),
 		samples:     newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		keyFailures: newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -215,7 +219,8 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 		return err
 	}
 	keyring := secrets.NewKeyring(id, fingerprint)
-	if err := keyring.Refresh(s); err != nil {
+	unusable, err := keyring.Refresh(s)
+	if err != nil {
 		return err
 	}
 	probation, err := probationOf(s)
@@ -231,6 +236,7 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
+	c.reportUnusable(unusable)
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }

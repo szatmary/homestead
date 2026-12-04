@@ -421,10 +421,13 @@ func (f fixture) putSecret(t *testing.T, dk DataKey, name, value string) {
 	f.PutRaw(t, k, rec)
 }
 
+// mustRefresh refreshes k from s, and fails the test unless every wrap for
+// k's node unwraps.
 func mustRefresh(t *testing.T, k *Keyring, s *store.Store) {
 	t.Helper()
-	if err := k.Refresh(s); err != nil {
-		t.Fatal(err)
+	unusable, err := k.Refresh(s)
+	if err != nil || len(unusable) != 0 {
+		t.Fatalf("Refresh = %v, %v; want every wrap for this node to unwrap", unusable, err)
 	}
 }
 
@@ -445,16 +448,42 @@ func TestKeyringRefreshFindsOwnWrapsOnly(t *testing.T) {
 	}
 }
 
-func TestKeyringRefreshFailsOnTamperedOwnWrap(t *testing.T) {
-	f := newFixture(t)
-	me, other := mustIdentity(t), mustIdentity(t)
-	dk := mustDataKey(t)
-	wrapped := mustWrap(t, dk, other.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
+// putUnusableWrap stores a wrap of dk addressed to me that me cannot unwrap:
+// it was made with another node's key, as a tampered or corrupt wrap would
+// be, for all that me can tell.
+func (f fixture) putUnusableWrap(t *testing.T, dk DataKey, me *nodefiles.Identity) {
+	t.Helper()
+	wrapped := mustWrap(t, dk, mustIdentity(t).WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
 	f.putWrap(t, records.KeyWrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: me.ID.String(), Wrapped: wrapped})
+}
 
-	err := NewKeyring(me, cluster).Refresh(f.Store)
-	if err == nil || !strings.Contains(err.Error(), dk.ID) {
-		t.Fatalf("Refresh = %v, want error naming %s", err, dk.ID)
+// A wrap for this node that does not unwrap is reported, naming its data key
+// and why, and its key is not held; every other key is.
+func TestKeyringRefreshReportsAWrapThatDoesNotUnwrap(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	held, bad, added := mustDataKey(t), mustDataKey(t), mustDataKey(t)
+	f.wrapFor(t, held, me)
+	k := NewKeyring(me, cluster)
+	mustRefresh(t, k, f.Store)
+
+	f.putUnusableWrap(t, bad, me)
+	f.wrapFor(t, added, me)
+	f.putSecret(t, bad, "s", "v")
+	unusable, err := k.Refresh(f.Store)
+	if err != nil {
+		t.Fatalf("Refresh = %v, want a report of the wrap that does not unwrap, not an error", err)
+	}
+	if len(unusable) != 1 || unusable[0].KeyID != bad.ID || !strings.Contains(unusable[0].Err.Error(), "unwrap") {
+		t.Fatalf("Refresh reports %v, want the wrap of %s and why it does not unwrap", unusable, bad.ID)
+	}
+	for _, dk := range []DataKey{held, added} {
+		if got, err := k.Get(dk.ID); err != nil || got != dk {
+			t.Errorf("Get(%s) = %v, %v; want the key, held beside the unusable wrap", dk.ID, got, err)
+		}
+	}
+	if _, err := k.OpenSecret(f.Store, "s"); !errors.Is(err, ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
+		t.Errorf("OpenSecret under the key of the unusable wrap = %v, want ErrNoKey naming %s", err, bad.ID)
 	}
 }
 
@@ -478,7 +507,7 @@ func TestKeyringRefreshFailsOnMalformedNodeID(t *testing.T) {
 	dk := mustDataKey(t)
 	f.putWrap(t, dk.ID+"/not-a-uuid", &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: "not-a-uuid", Wrapped: []byte("w")})
 
-	err := NewKeyring(mustIdentity(t), cluster).Refresh(f.Store)
+	_, err := NewKeyring(mustIdentity(t), cluster).Refresh(f.Store)
 	if err == nil || !strings.Contains(err.Error(), dk.ID) || !strings.Contains(err.Error(), "not-a-uuid") {
 		t.Fatalf("Refresh = %v, want an error naming the wrap for %s and its node id", err, dk.ID)
 	}
@@ -502,18 +531,19 @@ func TestKeyringRefreshDropsKeyWhoseWrapWasDeleted(t *testing.T) {
 	}
 }
 
+// A Refresh that fails, here over a record that does not decode, keeps the
+// keys held before it.
 func TestKeyringFailedRefreshKeepsPreviousKeys(t *testing.T) {
 	f := newFixture(t)
-	me, other := mustIdentity(t), mustIdentity(t)
+	me := mustIdentity(t)
 	held, bad := mustDataKey(t), mustDataKey(t)
 	f.wrapFor(t, held, me)
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
 
-	tampered := mustWrap(t, bad, other.WrapKey.PublicKey(), WrapContext{cluster, bad.ID, me.ID})
-	f.putWrap(t, records.KeyWrapID(bad.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: bad.ID, NodeId: me.ID.String(), Wrapped: tampered})
-	if err := k.Refresh(f.Store); err == nil {
-		t.Fatal("Refresh succeeded over a tampered wrap")
+	f.PutRaw(t, store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(bad.ID, me.ID)}, []byte{0xff, 0xff, 0xff})
+	if _, err := k.Refresh(f.Store); err == nil {
+		t.Fatal("Refresh succeeded over a wrap that does not decode")
 	}
 
 	if got, err := k.Get(held.ID); err != nil || got != held {
@@ -532,8 +562,8 @@ func TestKeyringConcurrentRefreshAndGet(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 10 {
-				if err := k.Refresh(f.Store); err != nil {
-					t.Error(err)
+				if unusable, err := k.Refresh(f.Store); err != nil || len(unusable) != 0 {
+					t.Error(unusable, err)
 					return
 				}
 				if _, err := k.Get(dk.ID); err != nil {

@@ -61,37 +61,47 @@ func (k Keyring) heldIDs() []string {
 	return slices.Sorted(maps.Keys(k.held.keys))
 }
 
+// UnusableWrap is a key wrap addressed to this node that does not unwrap:
+// corrupt, tampered with, or made with another node's key. Only its
+// addressee can tell, so no check at intake catches it. Its data key is not
+// held, and a secret under that key does not open (ErrNoKey).
+type UnusableWrap struct {
+	KeyID string // the data key the wrap holds
+	Err   error  // why it does not unwrap
+}
+
 // Refresh replaces the held keys with those of every key-wrap record
-// addressed to this node; on error the held keys are unchanged. A wrap whose
-// node ID is not a UUID is an error naming the record. A wrap for this node
-// that does not unwrap means corruption or tampering, and is an error naming
-// the key. Wraps for other nodes are ignored.
-func (k *Keyring) Refresh(s *store.Store) error {
+// addressed to this node, and returns the wraps for this node that do not
+// unwrap. It leaves their keys out and holds every other: one bad wrap must
+// not cost the node the rest of its keys. Wraps for other nodes are ignored.
+// It is an error, and the held keys are unchanged, only if the store cannot
+// be read, or a key-wrap record does not pass records.Check, which intake
+// makes unreachable.
+func (k *Keyring) Refresh(s *store.Store) ([]UnusableWrap, error) {
 	k.held.refresh.Lock()
 	defer k.held.refresh.Unlock()
 	wraps, err := records.KeyWraps(s)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	held := map[string]DataKey{}
+	var unusable []UnusableWrap
 	for _, w := range wraps {
-		node, err := uuid.Parse(w.GetNodeId())
-		if err != nil {
-			return fmt.Errorf("secrets: key wrap for data key %s names node %q, which is not a UUID: %w", w.GetDataKeyId(), w.GetNodeId(), err)
-		}
-		if node != k.id.ID {
+		// records.KeyWraps checked that the node ID is a UUID.
+		if uuid.MustParse(w.GetNodeId()) != k.id.ID {
 			continue
 		}
 		dk, err := Unwrap(w.GetWrapped(), k.id.WrapKey, WrapContext{Cluster: k.cluster, KeyID: w.GetDataKeyId(), Node: k.id.ID})
 		if err != nil {
-			return fmt.Errorf("secrets: key wrap for data key %s addressed to this node is unusable: %w", w.GetDataKeyId(), err)
+			unusable = append(unusable, UnusableWrap{KeyID: w.GetDataKeyId(), Err: err})
+			continue
 		}
 		held[dk.ID] = dk
 	}
 	k.held.mu.Lock()
 	defer k.held.mu.Unlock()
 	k.held.keys = held
-	return nil
+	return unusable, nil
 }
 
 // Get returns the held data key with the given ID, or ErrNoKey.
