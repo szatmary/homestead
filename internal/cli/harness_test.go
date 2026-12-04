@@ -122,13 +122,21 @@ func (n *node) shutdown(t *testing.T) {
 // stops meanwhile.
 func (n *node) await(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(patience); !cond(); time.Sleep(10 * time.Millisecond) {
+	waitFor(t, what, func() bool {
 		select {
 		case err := <-n.done:
 			n.stop = nil
 			t.Fatalf("the daemon stopped, with %v, before %s", err, what)
 		default:
 		}
+		return cond()
+	})
+}
+
+// waitFor fails the test unless cond holds within patience.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); !cond(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: not within %v", what, patience)
 		}
@@ -416,7 +424,7 @@ var joinCodeLine = regexp.MustCompile(`(?m)^Join code: ([0-9]{6})$`)
 // joining starts homestead join, through the member at addr, as u, and
 // returns its standard output, as it writes it, and the run's result, once
 // it ends.
-func (u *user) joining(addr string) (*syncBuffer, <-chan result) {
+func (u *user) joining(addr string) (*syncBuffer, running) {
 	var stdout, stderr syncBuffer
 	ended := make(chan result, 1)
 	go func() {
@@ -424,6 +432,36 @@ func (u *user) joining(addr string) (*syncBuffer, <-chan result) {
 		ended <- result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 	}()
 	return &stdout, ended
+}
+
+// running is a run of the tool that has not ended: its result comes once it
+// does.
+type running <-chan result
+
+// await returns the result of r, what, and fails the test unless it ends
+// within patience.
+func (r running) await(t *testing.T, what string) result {
+	t.Helper()
+	select {
+	case res := <-r:
+		return res
+	case <-time.After(patience):
+		t.Fatalf("%s: did not end within %v", what, patience)
+		panic("unreachable")
+	}
+}
+
+// interrupt sends this process an interrupt, as Ctrl-C does, which a run of
+// homestead join takes, once it has printed its join code.
+func interrupt(t *testing.T) {
+	t.Helper()
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := self.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // joinedWorker joins a new machine, named hostname, to c's cluster as a
@@ -436,18 +474,18 @@ func (c cluster) joinedWorker(t *testing.T, hostname string) (*node, *user) {
 	stdout, ended := u.joining(c.n.cfg.ListenAddr)
 	n.await(t, "homestead join prints the join code", func() bool { return joinCodeLine.MatchString(stdout.String()) })
 	c.admin.succeeds(t, "", "node", "approve", c.admin.pendingNode(t, c.n).GetId(), "--priority", "never")
-	if r := <-ended; r.code != 0 {
+	if r := ended.await(t, "homestead join, approved"); r.code != 0 {
 		t.Fatalf("homestead join, approved = %v, want exit 0", r)
 	}
 	return n, u
 }
 
-// stubDaemon serves LocalService on the local socket in a new data
-// directory, with leave answering its Leave calls, and returns the directory.
-// It stands in for a daemon in the cases that a test cannot make one reach on
-// demand: a hand-off that times out after 30 seconds, and a removal that no
-// peer confirms within them.
-func stubDaemon(t *testing.T, leave func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)) string {
+// stubDaemon serves local, as LocalService, on the local socket in a new
+// data directory, and returns the directory. It stands in for a daemon in the
+// cases that a test cannot make one reach on demand: a hand-off that times
+// out after 30 seconds, a removal that no peer confirms within them, and an
+// approval that arrives as a join is interrupted.
+func stubDaemon(t *testing.T, local stubLocal) string {
 	t.Helper()
 	dir := shortDir(t)
 	ln, err := net.Listen("unix", nodefiles.SocketPath(dir))
@@ -455,7 +493,7 @@ func stubDaemon(t *testing.T, leave func(*pb.LocalServiceLeaveRequest) (*pb.Loca
 		t.Fatal(err)
 	}
 	rpc := connect.NewServer()
-	pbconnect.RegisterLocalServiceHandler(rpc, stubLocal{leave: leave})
+	pbconnect.RegisterLocalServiceHandler(rpc, local)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	srv := &http.Server{Handler: mux}
@@ -472,14 +510,32 @@ func stubDaemon(t *testing.T, leave func(*pb.LocalServiceLeaveRequest) (*pb.Loca
 	return dir
 }
 
-// stubLocal is the LocalService of stubDaemon.
+// stubLocal is the LocalService of stubDaemon: its Leave answers as leave
+// says; its Join sends a join code, and then waits for the caller to go away;
+// and its Status reports states, one a call, and the last of them from then
+// on.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
-	leave func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
+	leave    func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
+	states   []pb.DaemonState
+	statuses *atomic.Int32 // the Status calls taken
 }
 
 func (s stubLocal) Leave(_ context.Context, req *pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error) {
 	return s.leave(req)
+}
+
+func (s stubLocal) Join(ctx context.Context, _ *pb.LocalServiceJoinRequest, stream pbconnect.LocalServiceJoinServerStream) error {
+	if err := stream.Send(&pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Code{Code: "123456"}}); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (s stubLocal) Status(context.Context, *pb.LocalServiceStatusRequest) (*pb.LocalServiceStatusResponse, error) {
+	n := int(s.statuses.Add(1))
+	return &pb.LocalServiceStatusResponse{State: s.states[min(n, len(s.states))-1]}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

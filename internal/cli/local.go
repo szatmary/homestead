@@ -171,7 +171,7 @@ func (d *daemonClient) leaveError(err error) error {
 // join is `homestead join [ADDRESS]`: it asks to join the cluster of the
 // member at ADDRESS, prints the join code, and waits for the outcome. The
 // join lasts as long as the call: an interrupt, Ctrl-C, ends the call, and so
-// abandons the join (local.proto).
+// abandons the join, unless an approval arrives as it ends (local.proto).
 func (c *invocation) join(args []string) (err error) {
 	d, address, err := c.localDaemon("join", args, Operand{Name: "ADDRESS", Optional: true}, noFlags)
 	if err != nil {
@@ -182,7 +182,7 @@ func (c *invocation) join(args []string) (err error) {
 	defer stop()
 	stream, err := d.local.Join(ctx, &pb.LocalServiceJoinRequest{Address: address})
 	if err != nil {
-		return d.joinError(ctx, err)
+		return d.joinError(ctx, stop, err)
 	}
 	defer func() { err = errors.Join(err, stream.Close()) }()
 	codes := 0
@@ -192,7 +192,7 @@ func (c *invocation) join(args []string) (err error) {
 		case errors.Is(err, io.EOF):
 			return errors.New("the daemon ended the join with no outcome")
 		case err != nil:
-			return d.joinError(ctx, err)
+			return d.joinError(ctx, stop, err)
 		}
 		switch event := msg.GetEvent().(type) {
 		case *pb.LocalServiceJoinResponse_Code:
@@ -236,10 +236,51 @@ func clustersFound(found *pb.ClustersFound) error {
 }
 
 // joinError is the error of a join that ended without an outcome, as the
-// user is told it.
-func (d *daemonClient) joinError(ctx context.Context, err error) error {
+// user is told it: err, unless ctx ended, as an interrupt ends it, which stop
+// stops taking.
+func (d *daemonClient) joinError(ctx context.Context, stop context.CancelFunc, err error) error {
 	if ctx.Err() != nil {
-		return errors.New("interrupted: the join is abandoned, and this node is uninitialized again")
+		stop() // a second interrupt ends the tool, as it ends any other
+		return d.interrupted()
 	}
 	return d.fail(err)
+}
+
+// interrupted is the error of a join that an interrupt ended. The join is
+// abandoned, unless an approval arrived as it ended, which completes it all
+// the same (local.proto): so it says the state that the daemon is in once it
+// has ended the join.
+func (d *daemonClient) interrupted() error {
+	state, err := d.stateAfterJoin()
+	if err != nil {
+		return fmt.Errorf("interrupted, and this node's state cannot be read: %w", d.fail(err))
+	}
+	switch state {
+	case pb.DaemonState_DAEMON_STATE_UNINITIALIZED:
+		return errors.New("interrupted: the join is abandoned, and this node is uninitialized")
+	case pb.DaemonState_DAEMON_STATE_MEMBER:
+		return errors.New("interrupted, but the approval arrived as the join ended: this node is a member of the cluster")
+	case pb.DaemonState_DAEMON_STATE_JOINING:
+		return fmt.Errorf("interrupted, and the daemon is still JOINING %v later. homestead status shows how the join ends: uninitialized, or a member if an approval arrives meanwhile", joinEnding)
+	default:
+		return fmt.Errorf("interrupted, and the daemon reports the state %v, which local.proto never sends", state)
+	}
+}
+
+// joinEnding bounds the wait for the daemon to end a join whose call ended,
+// which it does in moments.
+const joinEnding = 10 * time.Second
+
+// stateAfterJoin returns the daemon's state once it is no longer JOINING,
+// or, after joinEnding, JOINING.
+func (d *daemonClient) stateAfterJoin() (pb.DaemonState, error) {
+	for deadline := time.Now().Add(joinEnding); ; time.Sleep(50 * time.Millisecond) {
+		status, err := d.local.Status(context.Background(), &pb.LocalServiceStatusRequest{})
+		if err != nil {
+			return pb.DaemonState_DAEMON_STATE_UNSPECIFIED, err
+		}
+		if status.GetState() != pb.DaemonState_DAEMON_STATE_JOINING || time.Now().After(deadline) {
+			return status.GetState(), nil
+		}
+	}
 }

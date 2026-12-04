@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -562,13 +563,54 @@ func TestJoinPrintsCodeAndWaits(t *testing.T) {
 
 	approve := c.admin.succeeds(t, "", "node", "approve", pending.GetId())
 	wantIn(t, "node approve's output", approve.stdout, "normal") // a machine with no battery
-	r := <-ended
+	r := ended.await(t, "homestead join, approved")
 	if r.code != 0 {
 		t.Fatalf("homestead join, approved = %v, want exit 0", r)
 	}
 	wantIn(t, "join's output", r.stdout, "Approved")
 	if got := joiner.state(t); got != pb.DaemonState_DAEMON_STATE_MEMBER {
 		t.Errorf("after its join was approved, the node is %v, want MEMBER", got)
+	}
+}
+
+// Ctrl-C ends homestead join, which abandons the join: the node is
+// uninitialized again, and join says so, with no error of its own from the
+// call it ended.
+func TestJoinInterruptedAbandonsTheJoin(t *testing.T) {
+	c := newCluster(t, noGPU)
+	joiner := startNode(t, "joiner", noGPU)
+	stdout, ended := userOf(t, joiner).joining(c.n.cfg.ListenAddr)
+	joiner.await(t, "homestead join prints the join code", func() bool { return joinCodeLine.MatchString(stdout.String()) })
+	interrupt(t)
+	r := ended.await(t, "homestead join, interrupted")
+	if r.code != 1 || !strings.Contains(r.stderr, "interrupted: the join is abandoned, and this node is uninitialized") || strings.Contains(r.stderr, "cancel") {
+		t.Errorf("homestead join, interrupted = %v, want exit 1, saying the join is abandoned, and no error of the ended call", r)
+	}
+	joiner.await(t, "the joining node is uninitialized again", func() bool {
+		return joiner.state(t) == pb.DaemonState_DAEMON_STATE_UNINITIALIZED
+	})
+}
+
+// An approval that arrives as the join is interrupted completes it all the
+// same (local.proto): so an interrupted join asks the daemon its state, once
+// it is no longer JOINING, and says the one it is in.
+func TestJoinInterruptedSaysTheDaemonsState(t *testing.T) {
+	joining, uninitialized, member := pb.DaemonState_DAEMON_STATE_JOINING, pb.DaemonState_DAEMON_STATE_UNINITIALIZED, pb.DaemonState_DAEMON_STATE_MEMBER
+	for _, tc := range []struct {
+		states []pb.DaemonState
+		says   string
+	}{
+		{states: []pb.DaemonState{uninitialized}, says: "interrupted: the join is abandoned, and this node is uninitialized"},
+		{states: []pb.DaemonState{joining, joining, uninitialized}, says: "interrupted: the join is abandoned, and this node is uninitialized"},
+		{states: []pb.DaemonState{joining, member}, says: "interrupted, but the approval arrived as the join ended: this node is a member of the cluster"},
+	} {
+		stdout, ended := userOn(t, stubDaemon(t, stubLocal{states: tc.states, statuses: &atomic.Int32{}})).joining("192.0.2.1:7443")
+		waitFor(t, "homestead join prints the join code", func() bool { return joinCodeLine.MatchString(stdout.String()) })
+		interrupt(t)
+		r := ended.await(t, "homestead join, interrupted")
+		if r.code != 1 || r.stderr != "homestead: "+tc.says+"\n" {
+			t.Errorf("homestead join, interrupted, with the daemon %v = %v, want exit 1, saying %q alone", tc.states, r, tc.says)
+		}
 	}
 }
 
@@ -637,13 +679,13 @@ func TestLeaveOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got *pb.LocalServiceLeaveRequest
-			dir := stubDaemon(t, func(req *pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error) {
+			dir := stubDaemon(t, stubLocal{leave: func(req *pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error) {
 				got = req
 				if tc.resp != nil {
 					return tc.resp, nil
 				}
 				return nil, connect.NewError(tc.code, "daemon: leave: the daemon is UNINITIALIZED, and leave needs it MEMBER")
-			})
+			}})
 			u := &user{env: Env{DataDir: dir, ConfigDir: t.TempDir(), Dialer: &dials{}}}
 			r := u.run("", append([]string{"leave"}, tc.args...)...)
 			if r.code != tc.exit {
