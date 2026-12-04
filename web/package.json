@@ -1,0 +1,29 @@
+{
+  "name": "homestead-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build": "npm run check && vite build",
+    "test": "vitest run",
+    "preview:fixtures": "vite"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-web": "2.3.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@testing-library/svelte": "5.4.2",
+    "jsdom": "31.0.1",
+    "svelte": "5.60.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "fsevents": false
+  }
+}

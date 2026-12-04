@@ -1,0 +1,43 @@
+import { Code, ConnectError } from "@connectrpc/connect";
+import { describe, expect, it } from "vitest";
+import { errorText, unconfirmed } from "./outcomes";
+
+describe("errorText", () => {
+  it("says what the code means for the call, then gives the server's message", () => {
+    const err = new ConnectError("auth: wrong password", Code.PermissionDenied);
+    expect(errorText(err, { [Code.PermissionDenied]: "Wrong password." })).toBe(
+      "Wrong password. (auth: wrong password)",
+    );
+  });
+
+  it("explains ResourceExhausted for every call", () => {
+    const err = new ConnectError("auth: too many attempts", Code.ResourceExhausted);
+    expect(errorText(err)).toBe("Too many attempts; wait a while and try again. (auth: too many attempts)");
+  });
+
+  it("explains Unavailable for every call: no leader is known", () => {
+    const err = new ConnectError("no leader", Code.Unavailable);
+    expect(errorText(err)).toBe("No leader is known, so the cluster cannot do this now. (no leader)");
+  });
+
+  it("gives the server's message alone when the call's table has no meaning for the code", () => {
+    expect(errorText(new ConnectError("node is PENDING", Code.NotFound))).toBe("node is PENDING");
+  });
+
+  it("names the code when the server sent no message", () => {
+    expect(errorText(new ConnectError("", Code.Internal))).toBe("The call failed (Internal).");
+  });
+
+  it("gives the message of an error that is not from a call", () => {
+    expect(errorText(new Error("the server left token unset"))).toBe("the server left token unset");
+  });
+});
+
+describe("unconfirmed", () => {
+  it("says the change is recorded and finishes on its own", () => {
+    expect(unconfirmed("removal")).toBe(
+      "The removal is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.",
+    );
+    expect(unconfirmed("change")).toMatch(/^The change is recorded and waiting for another node to confirm it\./);
+  });
+});
