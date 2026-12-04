@@ -155,7 +155,9 @@ func TestLocalCallsAcrossRoleChanges(t *testing.T) {
 		c.Advance(probation + oneRound)
 		c.Eventually(leads(leader, leader, follower), "the first node does not lead the promoted follower")
 
-		done := c.inBackground(func() error { return leader.Core.SetPriority(leader.Core.ID(), pb.Priority_PRIORITY_NEVER) })
+		done := c.inBackground(func() error {
+			return leader.Core.UpdateMember(leader.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
+		})
 		c.Advance(twoRounds)
 		if err := c.returned(done, "the leader's demotion"); err != nil {
 			t.Fatal(err)

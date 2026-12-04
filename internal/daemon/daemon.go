@@ -84,7 +84,7 @@ type Daemon struct {
 // New returns the daemon that cfg describes. It reads nothing, and checks
 // only cfg: Run opens the node's files and its socket.
 func New(cfg Config) (*Daemon, error) {
-	if err := cfg.check(); err != nil {
+	if _, err := cfg.check(); err != nil {
 		return nil, err
 	}
 	return &Daemon{cfg: cfg, wake: make(chan struct{}, 1)}, nil

@@ -171,6 +171,15 @@ func TestAuthOfANodeThatReleasedItsStore(t *testing.T) {
 	if _, err := svc.SetupNeeded(); !errors.Is(err, ErrNoStore) {
 		t.Errorf("SetupNeeded, by the service Auth gave before, once the node released its store = %v, want ErrNoStore", err)
 	}
+	// A write that found the node leading before the release refuses for the
+	// same reason as the reads: one condition, one error, and still
+	// ErrNotLeader for the node's own writers.
+	core.writeMu.Lock()
+	_, err = core.writable()
+	core.writeMu.Unlock()
+	if !errors.Is(err, ErrNoStore) || !errors.Is(err, ErrNotLeader) {
+		t.Errorf("writable once the node released its store = %v, want ErrNoStore and ErrNotLeader", err)
+	}
 }
 
 // Close releases the store as a demotion does, waiting for the uses under

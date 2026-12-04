@@ -1,9 +1,9 @@
 // Package daemon is the cluster engine of a member node: its identity and
 // certificates, its store, its member view, heartbeats and leader choice,
-// replication, and the one port that serves its peers; and the daemon that
-// runs it, in each of the node's states, with the local socket through which
-// the machine's own commands drive it. The command line, mDNS and the public
-// API are built on it, not in it.
+// replication, and the one port that serves its peers, the public API
+// (package api) and the web page; and the daemon that runs it, in each of
+// the node's states, with the local socket through which the machine's own
+// commands drive it. The command line and mDNS are built on it, not in it.
 //
 // The files split it by responsibility:
 //   - daemon.go: the daemon's states, and the run of each;
@@ -18,8 +18,9 @@
 //     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
-//   - lifecycle.go: changing a node's priority, removing a node, leaving the
-//     cluster, and the hand-off of a leader that does either to itself;
+//   - lifecycle.go: changing a member's name and priority, removing a node,
+//     leaving the cluster, and the hand-off of a leader that ends its own
+//     eligibility;
 //   - role.go: a node's own role changes, which Run makes between runs of
 //     its tasks: promotion to leader-eligible, demotion to worker, and the
 //     end of a removed node;
@@ -31,6 +32,7 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
+//   - api.go: the public API, as the port serves it (package api);
 //   - page.go: the web page, which the port serves at "/";
 //   - replicator.go: merge on connect, following the leader, and hand-off;
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
@@ -97,9 +99,10 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// check returns an error naming the first required field that is unset, or
-// Hostname if it is not one DNS label.
-func (cfg Config) check() error {
+// check returns the port ListenAddr names, which this node's own web page is
+// at; or an error naming the first required field that is unset, ListenAddr
+// if it names no port, or Hostname if it is not one DNS label.
+func (cfg Config) check() (port string, err error) {
 	for _, f := range []struct {
 		name  string
 		unset bool
@@ -115,13 +118,17 @@ func (cfg Config) check() error {
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
-			return fmt.Errorf("daemon: Config.%s is required", f.name)
+			return "", fmt.Errorf("daemon: Config.%s is required", f.name)
 		}
 	}
-	if err := ca.CheckLabel(cfg.Hostname); err != nil {
-		return fmt.Errorf("daemon: Config.Hostname: %w", err)
+	port, err = listenPort(cfg.ListenAddr)
+	if err != nil {
+		return "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
-	return nil
+	if err := ca.CheckLabel(cfg.Hostname); err != nil {
+		return "", fmt.Errorf("daemon: Config.Hostname: %w", err)
+	}
+	return port, nil
 }
 
 // Core is one node's cluster engine. A Core made for a data directory with no
@@ -137,6 +144,9 @@ func (cfg Config) check() error {
 type Core struct {
 	cfg  Config
 	tier int // rank.Tier of cfg.Facts
+	// port is the port cfg.ListenAddr names, which this node's own web page
+	// is at (Config.check).
+	port string
 
 	// A member's state, set once by NewCore or Bootstrap, before Run.
 	id          *nodefiles.Identity
@@ -190,8 +200,10 @@ type Core struct {
 	ownRecord  *failureLog[struct{}] // of this node's own node record, missing from its store
 	promotions *failureLog[struct{}] // of this worker's promotions to leader-eligible
 
-	usageMu sync.Mutex
-	usage   nodeinfo.Usage        // the latest usage sample
+	// history holds the usage samples of this node and of its peers: its
+	// own, as it takes them (setUsage), and its peers', as their heartbeats
+	// carry them (membership.NewTable).
+	history *nodeinfo.History
 	samples *failureLog[struct{}] // of the usage samples after the first
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
@@ -231,11 +243,13 @@ type Core struct {
 // removed. A store that holds no node record of this node is not an error:
 // the node runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
-	if err := cfg.check(); err != nil {
+	port, err := cfg.check()
+	if err != nil {
 		return nil, err
 	}
 	c := &Core{
-		cfg: cfg,
+		cfg:  cfg,
+		port: port,
 		tier: rank.Tier(rank.TierInput{
 			Cores:    int(cfg.Facts.GetCores()),
 			MemBytes: cfg.Facts.GetMemBytes(),
@@ -402,7 +416,8 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.priority = newOwnPriority(c.cfg.DataDir, priority, c.cfg.Log)
 	c.certs.Store(m.certs)
 	c.chain, c.verify = m.chain, m.verify
-	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member)
+	c.history = nodeinfo.NewHistory()
+	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)

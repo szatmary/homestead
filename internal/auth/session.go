@@ -57,31 +57,44 @@ func (s *Service) beginSession() (*http.Cookie, error) {
 	if err := s.node.Write(sessionKey(sum[:]), value, false); err != nil {
 		return nil, err
 	}
+	c := sessionCookie(plain)
+	c.Expires, c.MaxAge = expires, int(SessionLifetime/time.Second)
+	return c, nil
+}
+
+// sessionCookie returns the cookie that carries a session ID, value, with no
+// lifetime set: sent only over HTTPS, never to scripts, and never on a
+// cross-site request.
+func sessionCookie(value string) *http.Cookie {
 	return &http.Cookie{
 		Name:     SessionCookie,
-		Value:    plain,
+		Value:    value,
 		Path:     "/",
-		Expires:  expires,
-		MaxAge:   int(SessionLifetime / time.Second),
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
-	}, nil
+	}
 }
 
-// Logout ends the session whose ID is plain. A plain that names no session
-// is ErrUnauthenticated.
-func (s *Service) Logout(plain string) error {
+// Logout ends the session whose ID is plain, and returns the cookie that
+// clears it from the browser. A plain that names no session is
+// ErrUnauthenticated.
+func (s *Service) Logout(plain string) (*http.Cookie, error) {
 	sum := opaqueSum(plain)
 	k := sessionKey(sum[:])
 	ok, err := s.holds(k)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !ok {
-		return fmt.Errorf("%w: the session ID names no session: it was logged out, or never was one", ErrUnauthenticated)
+		return nil, fmt.Errorf("%w: the session ID names no session: it was logged out, or never was one", ErrUnauthenticated)
 	}
-	return s.node.Delete(k)
+	if err := s.node.Delete(k); err != nil {
+		return nil, err
+	}
+	cleared := sessionCookie("")
+	cleared.MaxAge = -1
+	return cleared, nil
 }
 
 // SweepSessions deletes the record of every session that has expired. The

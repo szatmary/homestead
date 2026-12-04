@@ -39,7 +39,7 @@ const handedOff = "this node's change of its own record is written: confirming i
 // setPriority has leader, which must lead, set n's priority to p.
 func setPriority(t *testing.T, leader, n *Node, p pb.Priority) {
 	t.Helper()
-	if err := leader.Core.SetPriority(n.Core.ID(), p); err != nil {
+	if err := leader.Core.UpdateMember(n.Core.ID(), daemon.MemberChange{Priority: &p}); err != nil {
 		t.Fatalf("%s sets the priority of %s to %v: %v", leader.Name, n.Name, p, err)
 	}
 }
@@ -388,7 +388,7 @@ func TestDemoteLeaderHandsOffFirst(t *testing.T) {
 
 		writeSetting(t, leader, records.SettingProbationSeconds, "60")
 		setting := held(t, leader, store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds})
-		if err := leader.Core.SetPriority(leader.Core.ID(), pb.Priority_PRIORITY_NEVER); err != nil {
+		if err := leader.Core.UpdateMember(leader.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)}); err != nil {
 			t.Fatal(err)
 		}
 		if got := held(t, next, setting.Key); got.Stamp != setting.Stamp {
@@ -514,7 +514,7 @@ func TestDemotedSplitLeaderLogsTheWritesItLoses(t *testing.T) {
 // (spec §17 [14]): nothing changes, and it leads on.
 func TestDemoteLastEligibleRefused(t *testing.T) {
 	testLastEligibleRefused(t, func(n *Node) error {
-		return n.Core.SetPriority(n.Core.ID(), pb.Priority_PRIORITY_NEVER)
+		return n.Core.UpdateMember(n.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
 	})
 }
 
@@ -582,7 +582,7 @@ func TestHandOffWaitsForAPeerHoldingTheDataKey(t *testing.T) {
 		}
 
 		demoted := c.inBackground(func() error {
-			return leader.Core.SetPriority(leader.Core.ID(), pb.Priority_PRIORITY_NEVER)
+			return leader.Core.UpdateMember(leader.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
 		})
 		c.Advance(twoRounds)
 		if err := c.returned(demoted, "the demotion"); err != nil {
@@ -663,7 +663,9 @@ func TestHandoffTimeoutChangesNothing(t *testing.T) {
 		c.Eventually(leads(leader, leader), "the first node does not lead its side of the cut")
 		own := held(t, leader, nodeKey(leader.Core.ID()))
 
-		done := c.inBackground(func() error { return leader.Core.SetPriority(leader.Core.ID(), pb.Priority_PRIORITY_NEVER) })
+		done := c.inBackground(func() error {
+			return leader.Core.UpdateMember(leader.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
+		})
 		c.Advance(daemon.HandoffTimeout - time.Second)
 		select {
 		case err := <-done:
@@ -696,7 +698,9 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 		// done waits for what follows the peer's confirmation.
 		done func(c *Cluster, n *Node)
 	}{
-		{"demotion", func(n *Node) error { return n.Core.SetPriority(n.Core.ID(), pb.Priority_PRIORITY_NEVER) }, pb.NodeState_NODE_STATE_APPROVED,
+		{"demotion", func(n *Node) error {
+			return n.Core.UpdateMember(n.Core.ID(), daemon.MemberChange{Priority: new(pb.Priority_PRIORITY_NEVER)})
+		}, pb.NodeState_NODE_STATE_APPROVED,
 			func(c *Cluster, n *Node) {
 				c.Eventually(isWorker(c.t, n), "the old leader does not delete its store once the peer confirms its demotion")
 			}},

@@ -15,6 +15,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -48,7 +49,7 @@ func newOverTransport(t *testing.T) *overTransport {
 	o := &overTransport{cluster: nodetest.New(t), clock: clock.NewFake(start), callerLog: newLogRecorder()}
 	o.server, o.caller = o.cluster.AddNode(t), o.cluster.AddNode(t)
 
-	o.serverTable = NewTable(o.server.ID, o.clock, everyone)
+	o.serverTable = NewTable(o.server.ID, o.clock, everyone, nodeinfo.NewHistory())
 	noCalls := func(addr string) pbconnect.PeerServiceClient {
 		panic("the server's Runner does not run, so it calls nobody; asked for " + addr)
 	}
@@ -59,7 +60,7 @@ func newOverTransport(t *testing.T) *overTransport {
 	connecthttp.Mount(mux, rpc)
 	o.serverAddr = o.server.Serve(t, mux)
 
-	o.callerTable = NewTable(o.caller.ID, o.clock, everyone)
+	o.callerTable = NewTable(o.caller.ID, o.clock, everyone, nodeinfo.NewHistory())
 	o.callerRunner = NewRunner(o.callerTable, o.clock, o.clients, func() Status { return worker }, slog.New(o.callerLog))
 	mustHint(t, o.callerTable, PeerAddr{ID: o.server.ID, Addr: o.serverAddr})
 	return o

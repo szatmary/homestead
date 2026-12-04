@@ -496,14 +496,15 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 }
 
 // Approve makes the pending join of node id an approved member, with
-// priority p, which may be any valid priority, NEVER included. It writes no
-// key wrap and issues no certificate: the leader's housekeeping wraps the
-// data key for a leader-eligible node, and JoinAwait issues the certificates
-// as it delivers the approval. Only the leader approves: Deps.UpdateNode
-// refuses any other node, naming the leader, before it reads anything.
+// priority p, which may be any valid priority, NEVER included; any other is
+// ErrInvalidPriority. It writes no key wrap and issues no certificate: the
+// leader's housekeeping wraps the data key for a leader-eligible node, and
+// JoinAwait issues the certificates as it delivers the approval. Only the
+// leader approves: Deps.UpdateNode refuses any other node, naming the
+// leader, before it reads anything.
 func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 	if _, _, err := rank.PriorityValue(p); err != nil {
-		return fmt.Errorf("join: approve node %s: %w", id, err)
+		return fmt.Errorf("%w: approve node %s: %w", ErrInvalidPriority, id, err)
 	}
 	err := s.d.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if err := checkPending(rec); err != nil {
@@ -566,11 +567,23 @@ func expired(rec *pb.NodeRecord, now time.Time) bool {
 	return rec.GetState() == pb.NodeState_NODE_STATE_PENDING && !now.Before(rec.GetPendingSince().AsTime().Add(pendingTimeout))
 }
 
+// ErrNotPending means Approve or Reject named a node that is not a pending
+// join: the store holds no PENDING record of it.
+var ErrNotPending = errors.New("join: not a pending join: the store holds no PENDING record of the node")
+
+// ErrInvalidPriority means Approve was given a priority that no node may
+// have (rank.PriorityValue): UNSPECIFIED, or one that is unknown.
+var ErrInvalidPriority = errors.New("join: not a priority a node may have")
+
 // checkPending returns nil if rec, a node record or nil for none, is
-// PENDING, and an error saying it is not a pending join otherwise.
+// PENDING, and an error wrapping ErrNotPending, which says what the store
+// holds of the node instead, otherwise.
 func checkPending(rec *pb.NodeRecord) error {
-	if rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
-		return errors.New("the store holds no PENDING record of it: it is not a pending join")
+	switch {
+	case rec == nil:
+		return fmt.Errorf("%w: it holds no record of it", ErrNotPending)
+	case rec.GetState() != pb.NodeState_NODE_STATE_PENDING:
+		return fmt.Errorf("%w: the node is %v", ErrNotPending, rec.GetState())
 	}
 	return nil
 }
@@ -610,12 +623,11 @@ func invalid(format string, args ...any) *connect.Error {
 	return connect.NewError(connect.CodeInvalidArgument, "join: "+fmt.Sprintf(format, args...))
 }
 
-// parseJoinID parses a join_id: a node's UUID, in canonical form, other than
-// the nil UUID.
+// parseJoinID parses a join_id: a node's id (ca.ParseNodeID).
 func parseJoinID(s string) (uuid.UUID, error) {
-	id, err := uuid.Parse(s)
-	if err != nil || id == uuid.Nil || id.String() != s {
-		return uuid.Nil, invalid("join_id %q is not a node's UUID in canonical form", s)
+	id, err := ca.ParseNodeID(s)
+	if err != nil {
+		return uuid.Nil, invalid("join_id: %v", err)
 	}
 	return id, nil
 }

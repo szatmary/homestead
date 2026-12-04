@@ -28,30 +28,59 @@ const (
 	ScopeShell
 )
 
-// scopeNames are the names of the scopes, as a token record holds them.
-var scopeNames = map[Scope]string{
-	ScopeRead:  records.ScopeRead,
-	ScopeWrite: records.ScopeWrite,
-	ScopeShell: records.ScopeShell,
+// scopes is the one table of scopes: each Scope, with its name, as a token
+// record holds it, and the TokenScope the public API calls it by.
+var scopes = []struct {
+	scope Scope
+	name  string
+	token pb.TokenScope
+}{
+	{ScopeRead, records.ScopeRead, pb.TokenScope_TOKEN_SCOPE_READ},
+	{ScopeWrite, records.ScopeWrite, pb.TokenScope_TOKEN_SCOPE_WRITE},
+	{ScopeShell, records.ScopeShell, pb.TokenScope_TOKEN_SCOPE_SHELL},
 }
 
 // String is s's name, as a token record holds it, or Scope(<n>) for a value
 // that is no scope.
 func (s Scope) String() string {
-	if name, ok := scopeNames[s]; ok {
-		return name
+	for _, e := range scopes {
+		if e.scope == s {
+			return e.name
+		}
 	}
 	return fmt.Sprintf("Scope(%d)", int(s))
 }
 
-// scopeNamed returns the scope called name.
-func scopeNamed(name string) (Scope, error) {
-	for s, n := range scopeNames {
-		if n == name {
-			return s, nil
+// TokenScope is s as the public API calls it, or TOKEN_SCOPE_UNSPECIFIED for
+// a value that is no scope.
+func (s Scope) TokenScope() pb.TokenScope {
+	for _, e := range scopes {
+		if e.scope == s {
+			return e.token
+		}
+	}
+	return pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED
+}
+
+// ScopeNamed returns the scope called name, as a token record holds it.
+func ScopeNamed(name string) (Scope, error) {
+	for _, e := range scopes {
+		if e.name == name {
+			return e.scope, nil
 		}
 	}
 	return 0, fmt.Errorf("auth: %q names no scope", name)
+}
+
+// ScopeOf returns the scope that t, a TokenScope of the public API, names;
+// ok is false for one that names none, as TOKEN_SCOPE_UNSPECIFIED.
+func ScopeOf(t pb.TokenScope) (s Scope, ok bool) {
+	for _, e := range scopes {
+		if e.token == t {
+			return e.scope, true
+		}
+	}
+	return 0, false
 }
 
 // Allows reports whether a token of scope s may make a call that needs scope
@@ -86,7 +115,7 @@ func (s *Service) authenticateToken(plain string) (Principal, error) {
 		if subtle.ConstantTimeCompare(t.GetSha256(), sum[:]) != 1 {
 			continue
 		}
-		scope, err := scopeNamed(t.GetScope())
+		scope, err := ScopeNamed(t.GetScope())
 		if err != nil {
 			return Principal{}, fmt.Errorf("auth: token %s: %w", t.GetId(), err)
 		}
