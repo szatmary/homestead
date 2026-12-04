@@ -7,8 +7,8 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 )
 
-// The limits on attempts to log in or complete setup (spec §15, "Setup and
-// login").
+// The limits on attempts to log in, complete setup or change the password
+// (spec §15, "Setup and login").
 const (
 	// firstDelay is how long an address waits after its first failure. Each
 	// further failure doubles the wait, up to maxDelay.
@@ -24,17 +24,21 @@ const (
 	maxAttemptsPerSecond = 5
 )
 
-// Limiter slows down attempts to log in or complete setup, as the node that
-// checks the password or code counts them, in memory. Each address waits
-// after a failure, 1 second after its first and twice as long after each
-// further one, up to 5 minutes, until it succeeds or an hour passes with no
-// failure. And at most 5 attempts a second are allowed overall. It is safe
-// for concurrent use.
+// Limiter slows down attempts to log in, complete setup or change the
+// password, as the node that checks the password or code counts them, in
+// memory. Each address has at most one attempt in flight, from Allow to the
+// Fail, Succeed or Release that ends it (controller's ruling), so its wait
+// holds for attempts made at once. Each address waits after a failure, 1
+// second after its first and twice as long after each further one, up to 5
+// minutes, until it succeeds or an hour passes with no failure. And at most 5
+// attempts a second are allowed overall. It is safe for concurrent use.
 type Limiter struct {
 	clock clock.Clock
 
 	mu    sync.Mutex
 	addrs map[string]failures
+	// inFlight holds each address with an attempt allowed and not yet ended.
+	inFlight map[string]bool
 	// recent holds the times of the last maxAttemptsPerSecond attempts
 	// allowed, oldest at next.
 	recent [maxAttemptsPerSecond]time.Time
@@ -51,17 +55,19 @@ type failures struct {
 // NewLimiter returns a Limiter that has seen no attempt, which reads the time
 // from c.
 func NewLimiter(c clock.Clock) *Limiter {
-	return &Limiter{clock: c, addrs: map[string]failures{}}
+	return &Limiter{clock: c, addrs: map[string]failures{}, inFlight: map[string]bool{}}
 }
 
-// Allow reports whether an attempt from addr may be made now, and counts it
-// if so. It is false while addr waits after a failure, which counts nothing,
-// and while maxAttemptsPerSecond attempts were allowed in the last second.
+// Allow reports whether an attempt from addr may be made now, and if so
+// counts it and holds it in flight until Fail, Succeed or Release ends it:
+// the caller ends every attempt allowed. It is false, and counts nothing,
+// while addr has an attempt in flight or waits after a failure; and false
+// while maxAttemptsPerSecond attempts were allowed in the last second.
 func (l *Limiter) Allow(addr string) bool {
 	now := l.clock.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if now.Before(l.addrs[addr].until) {
+	if l.inFlight[addr] || now.Before(l.addrs[addr].until) {
 		return false
 	}
 	if now.Sub(l.recent[l.next]) < time.Second {
@@ -69,15 +75,18 @@ func (l *Limiter) Allow(addr string) bool {
 	}
 	l.recent[l.next] = now
 	l.next = (l.next + 1) % len(l.recent)
+	l.inFlight[addr] = true
 	return true
 }
 
-// Fail records a failed attempt from addr, which must wait before its next.
-// It forgets every address whose last failure is forgetAfter or more ago.
+// Fail ends an attempt from addr as a failure: addr must wait before its
+// next. It forgets every address whose last failure is forgetAfter or more
+// ago.
 func (l *Limiter) Fail(addr string) {
 	now := l.clock.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	delete(l.inFlight, addr)
 	for a, f := range l.addrs {
 		if now.Sub(f.last) >= forgetAfter {
 			delete(l.addrs, a)
@@ -90,12 +99,22 @@ func (l *Limiter) Fail(addr string) {
 	l.addrs[addr] = f
 }
 
-// Succeed records a successful attempt from addr, which forgets its
+// Succeed ends an attempt from addr as a success, which forgets its
 // failures.
 func (l *Limiter) Succeed(addr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	delete(l.inFlight, addr)
 	delete(l.addrs, addr)
+}
+
+// Release ends an attempt from addr that was neither a failure nor a
+// success, because nothing could be checked: another hash ran, or the stored
+// hash did not parse. addr's failures stand as they were.
+func (l *Limiter) Release(addr string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.inFlight, addr)
 }
 
 // backoff is how long an address waits after its count-th failure in a row:

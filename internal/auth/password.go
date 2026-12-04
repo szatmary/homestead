@@ -89,14 +89,17 @@ func (p argonParams) encode() string {
 
 // parsePasswordHash parses encoded, a hash in the encoding of
 // passwordHash.encode. Its parameters must be in the canonical form encode
-// writes, with at least one pass and one lane.
+// writes, with at least one pass and one lane. A stored hash is part of a
+// system secret, and its salt and key are derived from what it hashes, so
+// an error names the field that is wrong and its length, never what the
+// field holds (controller's ruling).
 func parsePasswordHash(encoded string) (passwordHash, error) {
 	fields := strings.Split(encoded, "$")
 	if len(fields) != 6 || fields[0] != "" || fields[1] != "argon2id" {
-		return passwordHash{}, errors.New("auth: the password hash is not an encoded Argon2id hash: $argon2id$v=...$m=...,t=...,p=...$<salt>$<key>")
+		return passwordHash{}, errors.New("auth: the stored hash is not an encoded Argon2id hash: $argon2id$v=...$m=...,t=...,p=...$<salt>$<key>")
 	}
 	if want := "v=" + strconv.Itoa(argon2.Version); fields[2] != want {
-		return passwordHash{}, fmt.Errorf("auth: the password hash is of Argon2 version %q, want %q", fields[2], want)
+		return passwordHash{}, fmt.Errorf("auth: the stored hash's version field, of %d bytes, is not %s", len(fields[2]), want)
 	}
 	params, err := parseArgonParams(fields[3])
 	if err != nil {
@@ -104,46 +107,46 @@ func parsePasswordHash(encoded string) (passwordHash, error) {
 	}
 	salt, err := hashEncoding.DecodeString(fields[4])
 	if err != nil || len(salt) == 0 {
-		return passwordHash{}, fmt.Errorf("auth: the password hash's salt %q is not unpadded base64 of at least one byte", fields[4])
+		return passwordHash{}, fmt.Errorf("auth: the stored hash's salt field, of %d bytes, is not unpadded base64 of at least one byte", len(fields[4]))
 	}
 	key, err := hashEncoding.DecodeString(fields[5])
 	if err != nil || len(key) == 0 {
-		return passwordHash{}, fmt.Errorf("auth: the password hash's key %q is not unpadded base64 of at least one byte", fields[5])
+		return passwordHash{}, fmt.Errorf("auth: the stored hash's key field, of %d bytes, is not unpadded base64 of at least one byte", len(fields[5]))
 	}
 	return passwordHash{params: params, salt: salt, key: key}, nil
 }
 
-// parseArgonParams parses field, the parameters of an encoded hash.
+// parseArgonParams parses field, the parameters of an encoded hash. Its
+// errors do not quote field, as parsePasswordHash's do not.
 func parseArgonParams(field string) (argonParams, error) {
 	var p argonParams
 	if _, err := fmt.Sscanf(field, "m=%d,t=%d,p=%d", &p.memoryKiB, &p.passes, &p.lanes); err != nil || p.encode() != field {
-		return argonParams{}, fmt.Errorf("auth: the password hash's parameters %q are not m=<memory in KiB>,t=<passes>,p=<lanes>, as whole numbers that fit", field)
+		return argonParams{}, fmt.Errorf("auth: the stored hash's parameters field, of %d bytes, is not m=<memory in KiB>,t=<passes>,p=<lanes> as whole numbers that fit", len(field))
 	}
 	if p.passes == 0 || p.lanes == 0 {
-		return argonParams{}, fmt.Errorf("auth: the password hash's parameters %q have no pass or no lane", field)
+		return argonParams{}, errors.New("auth: the stored hash's parameters field gives no pass or no lane")
 	}
 	return p, nil
 }
 
 // HashPassword returns an Argon2id hash of password, with a fresh random
-// salt, encoded with its parameters (passwordHash.encode). Every new password
-// is hashed here, so it refuses one outside the bounds (checkPasswordLength).
-// It takes 64 MiB while it runs: a Service lets one hash run at a time
-// (hashGate).
-func HashPassword(password string) (string, error) {
-	if err := checkPasswordLength(password); err != nil {
-		return "", err
-	}
+// salt, encoded with its parameters (passwordHash.encode). The store keeps
+// the admin password and an outstanding setup code as such hashes. It applies
+// no rule of length: CompleteSetup and ChangePassword apply a new password's
+// (checkPasswordLength) before any hash runs. It takes 64 MiB while it runs: a
+// Service lets one hash run at a time (hashGate).
+func HashPassword(password string) string {
 	params := argonParams{memoryKiB: hashMemoryKiB, passes: hashPasses, lanes: hashLanes}
 	salt := make([]byte, hashSaltBytes)
 	rand.Read(salt) // never fails: a failing system random source crashes the program
-	return passwordHash{params: params, salt: salt, key: params.key(password, salt, hashKeyBytes)}.encode(), nil
+	return passwordHash{params: params, salt: salt, key: params.key(password, salt, hashKeyBytes)}.encode()
 }
 
-// VerifyPassword reports whether password is the password that encoded, a
-// hash from HashPassword, hashes. It reads the parameters from encoded, so a
-// hash made with other parameters still verifies. A hash that does not parse
-// is an error, saying what is wrong with it. It compares in constant time.
+// VerifyPassword reports whether password, or a setup code, is what encoded,
+// a hash from HashPassword, hashes. It reads the parameters from encoded, so
+// a hash made with other parameters still verifies. A hash that does not
+// parse is an error, saying which field is wrong. It compares in constant
+// time.
 func VerifyPassword(encoded, password string) (bool, error) {
 	h, err := parsePasswordHash(encoded)
 	if err != nil {
@@ -153,13 +156,14 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	return subtle.ConstantTimeCompare(key, h.key) == 1, nil
 }
 
-// hashGate lets one password hash, made or verified, run at a time on a node.
+// hashGate lets one hash, of a password or a setup code, made or verified,
+// run at a time on a node.
 // A hash takes 64 MiB, and a Pi Zero 2 W has 415 MiB (task 16 addendum,
 // section 1). A hash that would start while another runs is refused at once:
 // it does not queue.
 type hashGate struct{ busy atomic.Bool }
 
-// run runs hash, which makes or verifies password hashes, unless another
+// run runs hash, which makes or verifies hashes, unless another
 // hash runs: then it returns an error satisfying errors.Is(err,
 // ErrRateLimited) at once, saying another login is being checked.
 func (g *hashGate) run(hash func() error) error {

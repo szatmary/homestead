@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 
@@ -67,6 +68,27 @@ func (s Scope) Allows(need Scope) bool {
 	return false
 }
 
+// authenticateToken returns the Principal of the token plain, if a live token
+// record holds its SHA-256. It reads every token record: a cluster has few.
+func (s *Service) authenticateToken(plain string) (Principal, error) {
+	sum := opaqueSum(plain)
+	tokens, err := records.Tokens(s.store)
+	if err != nil {
+		return Principal{}, err
+	}
+	for _, t := range tokens {
+		if subtle.ConstantTimeCompare(t.GetSha256(), sum[:]) != 1 {
+			continue
+		}
+		scope, err := scopeNamed(t.GetScope())
+		if err != nil {
+			return Principal{}, fmt.Errorf("auth: token %s: %w", t.GetId(), err)
+		}
+		return Principal{Scope: scope, TokenID: t.GetId()}, nil
+	}
+	return Principal{}, fmt.Errorf("%w: the bearer token is not a token of this cluster: it was revoked, or never was one", ErrUnauthenticated)
+}
+
 // tokenIDBytes is the number of random bytes of a token's ID: 16 hex digits,
 // short enough to type when revoking it.
 const tokenIDBytes = 8
@@ -77,10 +99,7 @@ const tokenIDBytes = 8
 // is what RevokeToken takes. A name or scope that records.Check refuses is
 // an error, and no token is issued.
 func (s *Service) CreateToken(name string, scope Scope) (plain string, rec *pb.TokenRecord, err error) {
-	plain, sum, err := NewOpaque()
-	if err != nil {
-		return "", nil, err
-	}
+	plain, sum := NewOpaque()
 	var id [tokenIDBytes]byte
 	rand.Read(id[:]) // never fails: a failing system random source crashes the program
 	rec = &pb.TokenRecord{

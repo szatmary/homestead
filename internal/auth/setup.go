@@ -2,8 +2,6 @@ package auth
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"fmt"
 	"strings"
 
@@ -23,17 +21,14 @@ const (
 	unbiasedBytes = 256 - 256%len(setupCodeAlphabet)
 )
 
-// NewSetupCode returns a new random setup code, and hash, its SHA-256
-// (setupCodeHash), which the store keeps in its place. The error is always
-// nil: crypto/rand.Read never returns one (a failing system random source
-// crashes the program instead).
-func NewSetupCode() (code string, hash []byte, err error) {
+// NewSetupCode returns a new random setup code. IssueSetupCode stores its
+// hash.
+func NewSetupCode() string {
 	chars := make([]byte, setupCodeLength)
 	for i := range chars {
 		chars[i] = setupCodeAlphabet[randomAlphabetIndex()]
 	}
-	code = string(chars)
-	return code, setupCodeHash(code), nil
+	return string(chars)
 }
 
 // randomAlphabetIndex returns a uniformly random index into
@@ -48,10 +43,13 @@ func randomAlphabetIndex() int {
 	}
 }
 
-// setupCodeHash is the SHA-256 of code, a setup code.
-func setupCodeHash(code string) []byte {
-	sum := sha256.Sum256([]byte(code))
-	return sum[:]
+// setupCode is the setup code, as a credential: its hash is the system
+// secret SecretSetupCode, while a code is outstanding.
+var setupCode = credential{
+	secret:  secrets.SecretSetupCode,
+	missing: ErrSetupDone,
+	wrong:   ErrBadCode,
+	changed: fmt.Errorf("%w: the setup code was used, or replaced by a newer one, while this one was checked", ErrSetupDone),
 }
 
 // setupCodeKey is the store key of the setup code's secret.
@@ -66,18 +64,24 @@ func (s *Service) SetupNeeded() (bool, error) {
 }
 
 // IssueSetupCode makes a new setup code outstanding, in place of any that
-// was, and returns it. The store keeps only its hash, as a system secret.
-// The admin password, if one is set, stands until CompleteSetup replaces it.
-// It writes the code under passwordMu, so the code cannot change between a
-// CompleteSetup's last look at it and its deletion of it.
+// was, and returns it. The store keeps only its Argon2id hash, as a system
+// secret, with the parameters of a password's (controller's ruling): a
+// machine removed from the cluster keeps its copy of the store and the data
+// key (spec §8), and must not recover an outstanding code from it quickly.
+// The hash runs through the hashGate, so while another hash runs it is
+// ErrRateLimited. The admin password, if one is set, stands until
+// CompleteSetup replaces it. It writes the code under passwordMu, so the code
+// cannot change between a CompleteSetup's last look at it and its deletion
+// of it.
 func (s *Service) IssueSetupCode() (string, error) {
-	code, hash, err := NewSetupCode()
-	if err != nil {
+	code := NewSetupCode()
+	var encoded string
+	if err := s.gate.run(func() error { encoded = HashPassword(code); return nil }); err != nil {
 		return "", err
 	}
 	s.passwordMu.Lock()
 	defer s.passwordMu.Unlock()
-	if err := s.putSecret(secrets.SecretSetupCode, hash); err != nil {
+	if err := s.putSecret(secrets.SecretSetupCode, []byte(encoded)); err != nil {
 		return "", err
 	}
 	return code, nil
@@ -88,82 +92,27 @@ func (s *Service) IssueSetupCode() (string, error) {
 // either case; ends every session (setAdminPassword); and then ends the
 // code. A password outside the bounds of one is ErrPasswordLength, before
 // anything else is checked: it leaves the code outstanding, and is not an
-// attempt. With no code outstanding it is ErrSetupDone; while addr waits
-// after a failure, or too many attempts were made, or another password is
-// being checked, ErrRateLimited; and with a wrong code ErrBadCode, which
-// addr waits after (Limiter). A setup code is single-use (controller's
-// ruling): if the code was used, or replaced by a newer one, while it was
-// checked, it is ErrSetupDone, and nothing is written (whileSecretIs).
+// attempt. Otherwise it fails as check does: with no code outstanding,
+// ErrSetupDone; and with a wrong code, ErrBadCode. A setup code is
+// single-use (controller's ruling): if the code was used, or replaced by a
+// newer one, while it was checked, it is ErrSetupDone, and nothing is
+// written (whileUnchanged). A write that fails leaves the code outstanding,
+// so the same call can be made again.
 func (s *Service) CompleteSetup(code, password, addr string) error {
 	if err := checkPasswordLength(password); err != nil {
 		return err
 	}
-	want, ok, err := s.openSecret(secrets.SecretSetupCode)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrSetupDone
-	}
-	if !s.limiter.Allow(addr) {
-		return tooManyAttempts(addr)
-	}
 	// The alphabet is upper case, and has no letters that case could
 	// confuse, so a code typed in lower case is the same code.
-	if subtle.ConstantTimeCompare(setupCodeHash(strings.ToUpper(code)), want) != 1 {
-		s.limiter.Fail(addr)
-		return ErrBadCode
-	}
-	s.limiter.Succeed(addr)
 	var encoded string
-	err = s.gate.run(func() error {
-		var err error
-		encoded, err = HashPassword(password)
-		return err
-	})
+	checked, err := s.check(setupCode, strings.ToUpper(code), addr, func() { encoded = HashPassword(password) })
 	if err != nil {
 		return err
 	}
-	s.afterCheck()
-	spent := fmt.Errorf("%w: the setup code was used, or replaced by a newer one, while this one was checked", ErrSetupDone)
-	return s.whileSecretIs(secrets.SecretSetupCode, want, spent, func() error {
+	return s.whileUnchanged(setupCode, checked, func() error {
 		if err := s.setAdminPassword(encoded); err != nil {
 			return err
 		}
 		return s.writer.Delete(setupCodeKey)
 	})
-}
-
-// ChangePassword sets newPassword as the admin password, if oldPassword,
-// from a caller at addr, is the admin password, and ends every session
-// (setAdminPassword). A new password outside the bounds of one is
-// ErrPasswordLength, before the old one is checked, and is not an attempt.
-// Otherwise it fails as checkAdminPassword does; and if the admin password
-// changes while oldPassword is checked, with ErrBadPassword
-// (whilePasswordIs).
-func (s *Service) ChangePassword(oldPassword, newPassword, addr string) error {
-	if err := checkPasswordLength(newPassword); err != nil {
-		return err
-	}
-	var encoded string
-	stored, err := s.checkAdminPassword(oldPassword, addr, func() error {
-		var err error
-		encoded, err = HashPassword(newPassword)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	return s.whilePasswordIs(stored, func() error { return s.setAdminPassword(encoded) })
-}
-
-// setAdminPassword stores encoded, a password hash, as the admin password,
-// and ends every session (endSessions): one begun with the old password must
-// not outlast it. The caller holds passwordMu, so no session is begun
-// between the two.
-func (s *Service) setAdminPassword(encoded string) error {
-	if err := s.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
-		return err
-	}
-	return s.endSessions()
 }

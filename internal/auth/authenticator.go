@@ -1,25 +1,18 @@
 // Package auth proves who calls the cluster's public API (spec §15): the
 // admin, by a password set up with a one-time setup code, who logs in for a
 // browser session; and scripts, by API tokens of a scope. The store holds the
-// password's hash and the setup code's hash as system secrets, and the
+// password's and the setup code's Argon2id hashes as system secrets, and the
 // SHA-256 of each session ID and token, never the credential itself.
 package auth
 
 import (
-	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -41,9 +34,12 @@ var (
 	ErrBadCode = errors.New("auth: wrong setup code")
 	// ErrBadPassword means a password is not the admin password.
 	ErrBadPassword = errors.New("auth: wrong password")
-	// ErrRateLimited means an attempt to log in or complete setup was refused
-	// unchecked: its address failed too recently, too many attempts were made
-	// in the last second, or another password is being checked.
+	// ErrRateLimited means a call was refused before anything was checked:
+	// an attempt to log in, complete setup or change the password whose
+	// address failed too recently or has another attempt in progress, or
+	// that would exceed the attempts allowed in a second (Limiter); or any
+	// call that hashes, IssueSetupCode among them, while another hash runs
+	// (hashGate).
 	ErrRateLimited = errors.New("auth: too many attempts")
 	// ErrUnknownToken means no token has the ID given.
 	ErrUnknownToken = errors.New("auth: no such token")
@@ -72,7 +68,7 @@ type Service struct {
 	// passwordMu orders the writes of the admin password, the setup code and
 	// sessions against each other (controller's rulings): a write that a
 	// checked password or setup code allows is made under it, only if that
-	// credential is still the one checked (whileSecretIs), and a new setup
+	// credential is still the one checked (whileUnchanged), and a new setup
 	// code is written under it too. It is never held during a hash.
 	passwordMu sync.Mutex
 	// credentialChecked, if set, runs when a password or a setup code has
@@ -137,107 +133,4 @@ func bearerToken(h http.Header) (token string, ok bool, err error) {
 		return "", false, fmt.Errorf("%w: the Authorization header is not \"Bearer <token>\"", ErrUnauthenticated)
 	}
 	return token, true, nil
-}
-
-// authenticateSession returns the Principal of the session whose ID is
-// plain, if it is live and has not expired.
-func (s *Service) authenticateSession(plain string) (Principal, error) {
-	sum := opaqueSum(plain)
-	rec, ok, err := records.Session(s.store, records.SessionID(sum[:]))
-	if err != nil {
-		return Principal{}, err
-	}
-	if !ok {
-		return Principal{}, fmt.Errorf("%w: the session cookie names no session: it was logged out, or never was one", ErrUnauthenticated)
-	}
-	if expired(rec, s.clock.Now()) {
-		return Principal{}, fmt.Errorf("%w: the session expired at %s; log in again", ErrUnauthenticated, rec.GetExpires().AsTime().Format(time.RFC3339))
-	}
-	return Principal{Session: true}, nil
-}
-
-// authenticateToken returns the Principal of the token plain, if a live token
-// record holds its SHA-256. It reads every token record: a cluster has few.
-func (s *Service) authenticateToken(plain string) (Principal, error) {
-	sum := opaqueSum(plain)
-	tokens, err := records.Tokens(s.store)
-	if err != nil {
-		return Principal{}, err
-	}
-	for _, t := range tokens {
-		if subtle.ConstantTimeCompare(t.GetSha256(), sum[:]) != 1 {
-			continue
-		}
-		scope, err := scopeNamed(t.GetScope())
-		if err != nil {
-			return Principal{}, fmt.Errorf("auth: token %s: %w", t.GetId(), err)
-		}
-		return Principal{Scope: scope, TokenID: t.GetId()}, nil
-	}
-	return Principal{}, fmt.Errorf("%w: the bearer token is not a token of this cluster: it was revoked, or never was one", ErrUnauthenticated)
-}
-
-// opaqueBytes is the number of random bytes of a session ID or token.
-const opaqueBytes = 32
-
-// NewOpaque returns a new session ID or token: plain, 32 random bytes in
-// unpadded base64url, which only its holder keeps, and sum, its SHA-256
-// (opaqueSum), which the store keeps. The error is always nil:
-// crypto/rand.Read never returns one (a failing system random source crashes
-// the program instead).
-func NewOpaque() (plain string, sum [32]byte, err error) {
-	var raw [opaqueBytes]byte
-	rand.Read(raw[:])
-	plain = base64.RawURLEncoding.EncodeToString(raw[:])
-	return plain, opaqueSum(plain), nil
-}
-
-// opaqueSum is the SHA-256 of plain, a session ID or token as its holder
-// presents it.
-func opaqueSum(plain string) [32]byte { return sha256.Sum256([]byte(plain)) }
-
-// openSecret returns the value of the system secret called name; ok is false
-// if there is none.
-func (s *Service) openSecret(name string) ([]byte, bool, error) {
-	if _, ok, err := records.Secret(s.store, name); err != nil || !ok {
-		return nil, false, err
-	}
-	value, err := s.keyring.OpenSecret(s.store, name)
-	if err != nil {
-		return nil, false, err
-	}
-	return value, true, nil
-}
-
-// putSecret seals value as the system secret called name, with the cluster's
-// current data key, and writes it.
-func (s *Service) putSecret(name string, value []byte) error {
-	dk, err := s.keyring.Current(s.store)
-	if err != nil {
-		return err
-	}
-	k, rec, err := secrets.SealRecord(dk, name, value)
-	if err != nil {
-		return err
-	}
-	return s.writer.Write(k, rec, false)
-}
-
-// whileSecretIs runs write, a write that a credential checked against
-// checked, the value of the system secret called name, allows. It runs it
-// under passwordMu, and only if the secret still holds checked: if the secret
-// changed, or is gone, since the check, it returns changed and does not run
-// write. So no write rests on a credential that another write replaced or
-// spent while it was checked (controller's ruling).
-func (s *Service) whileSecretIs(name string, checked []byte, changed error, write func() error) error {
-	s.passwordMu.Lock()
-	defer s.passwordMu.Unlock()
-	current, ok, err := s.openSecret(name)
-	if err != nil {
-		return err
-	}
-	if !ok || !bytes.Equal(current, checked) {
-		return changed
-	}
-	return write()
 }

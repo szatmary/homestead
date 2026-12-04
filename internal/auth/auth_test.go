@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,9 +42,10 @@ const (
 // fixture is a Service on a node that leads. The node's store holds the
 // cluster's data key, wrapped for the node, and its keyring holds the key.
 type fixture struct {
-	store storetest.Fixture
-	clock *clock.Fake
-	svc   *Service
+	store  storetest.Fixture
+	clock  *clock.Fake
+	writer *leader
+	svc    *Service
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -67,14 +70,29 @@ func newFixture(t *testing.T) *fixture {
 	if unusable, err := keyring.Refresh(f.Store); err != nil || len(unusable) != 0 {
 		t.Fatalf("Refresh = %v, %v", unusable, err)
 	}
-	return &fixture{store: f, clock: wall, svc: NewService(f.Store, keyring, leader{f}, wall)}
+	w := &leader{f: f}
+	return &fixture{store: f, clock: wall, writer: w, svc: NewService(f.Store, keyring, w, wall)}
 }
 
 // leader is the write path of a node that leads, as daemon.Core's is: it
 // stores a record, or a deletion marker, only if records.Check accepts it.
-type leader struct{ f storetest.Fixture }
+// A test sets fail to make chosen writes fail, as they do on a node that
+// stops leading or whose disk fails: a write or delete of a key for which
+// fail returns an error fails with it, and changes nothing.
+type leader struct {
+	f    storetest.Fixture
+	fail func(k store.Key, deleting bool) error
+}
 
-func (l leader) Write(k store.Key, value []byte, sticky bool) error {
+// errWriteFailed is the error of a write that a test makes fail.
+var errWriteFailed = errors.New("the test failed this write")
+
+func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
+	if l.fail != nil {
+		if err := l.fail(k, false); err != nil {
+			return err
+		}
+	}
 	if err := records.Check(store.Record{Key: k, Value: value, Sticky: sticky}); err != nil {
 		return err
 	}
@@ -82,12 +100,33 @@ func (l leader) Write(k store.Key, value []byte, sticky bool) error {
 	return err
 }
 
-func (l leader) Delete(k store.Key) error {
+func (l *leader) Delete(k store.Key) error {
+	if l.fail != nil {
+		if err := l.fail(k, true); err != nil {
+			return err
+		}
+	}
 	if err := records.Check(store.Record{Key: k, Deleted: true}); err != nil {
 		return err
 	}
 	_, err := l.f.Store.Delete(l.f.Clock, k)
 	return err
+}
+
+// failSessionDeletes fails every delete of a session record.
+func failSessionDeletes(k store.Key, deleting bool) error {
+	if deleting && k.Kind == store.KindSession {
+		return errWriteFailed
+	}
+	return nil
+}
+
+// failAdminPasswordWrites fails every write of the admin password's secret.
+func failAdminPasswordWrites(k store.Key, deleting bool) error {
+	if !deleting && k == (store.Key{Kind: store.KindSecret, ID: secrets.SecretAdminPassword}) {
+		return errWriteFailed
+	}
+	return nil
 }
 
 // cheapHash returns a hash of password made with Argon2id parameters far
@@ -306,15 +345,9 @@ func TestNewSetupCode(t *testing.T) {
 	seen := map[rune]bool{}
 	codes := map[string]bool{}
 	for range 400 {
-		code, hash, err := NewSetupCode()
-		if err != nil {
-			t.Fatal(err)
-		}
+		code := NewSetupCode()
 		if !format.MatchString(code) {
 			t.Fatalf("code %q is not 8 characters of %s", code, alphabet)
-		}
-		if sum := sha256.Sum256([]byte(code)); !bytes.Equal(hash, sum[:]) {
-			t.Fatalf("the hash of code %q is %x, want its SHA-256 %x", code, hash, sum)
 		}
 		for _, r := range code {
 			seen[r] = true
@@ -326,6 +359,25 @@ func TestNewSetupCode(t *testing.T) {
 	}
 	if len(codes) != 400 {
 		t.Fatalf("400 codes hold %d distinct ones", len(codes))
+	}
+}
+
+// The store keeps an outstanding setup code as an Argon2id hash, with the
+// parameters and encoding of a password's (controller's ruling): a machine
+// removed from the cluster keeps its copy of the store and the data key, and
+// must not recover the code from it quickly.
+func TestIssueSetupCodeStoresAnArgon2idHash(t *testing.T) {
+	f := newFixture(t)
+	code := f.issueCode(t)
+	stored, err := f.svc.keyring.OpenSecret(f.store.Store, secrets.SecretSetupCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !argon2idFormat.Match(stored) {
+		t.Fatalf("the setup code's secret = %q, want %v", stored, argon2idFormat)
+	}
+	if ok, err := VerifyPassword(string(stored), code); !ok || err != nil {
+		t.Fatalf("VerifyPassword(the stored hash, the code) = %v, %v; want true", ok, err)
 	}
 }
 
@@ -770,11 +822,48 @@ func TestCompleteSetupWithACodeUsedWhileItIsChecked(t *testing.T) {
 
 	err := f.svc.CompleteSetup(code, "second password", addrA)
 	wantErr(t, "the second CompleteSetup, with the code the first used as it was checked", err, ErrSetupDone)
+	if strings.Contains(err.Error(), "no secret named") {
+		t.Fatalf("the second CompleteSetup = %v; want ErrSetupDone, not the keyring's error", err)
+	}
 	if _, err := f.svc.Login("first password", addrA); err != nil {
 		t.Fatalf("Login with the first password = %v", err)
 	}
 	_, err = f.svc.Login("second password", addrC)
 	wantErr(t, "Login with the second password", err, ErrBadPassword)
+}
+
+// Of CompleteSetups made at once with the same code, one sets the password,
+// and every other is refused as setup done, or as an attempt made while
+// another was checked: never with an error of the store's or the keyring's,
+// such as one saying the code's secret is missing (controller's ruling). It
+// is a property of every interleaving, so it is checked over many.
+func TestConcurrentCompleteSetupsWithOneCode(t *testing.T) {
+	f := newFixture(t)
+	for round := range 5 {
+		f.clock.Advance(time.Second) // out of the overall limit's window
+		code := f.issueCode(t)
+		errs := make(chan error, 4)
+		begin := make(chan struct{})
+		for i := range cap(errs) {
+			go func() {
+				<-begin
+				errs <- f.svc.CompleteSetup(code, "correct horse", fmt.Sprintf("198.51.100.%d", i))
+			}()
+		}
+		close(begin)
+		succeeded := 0
+		for range cap(errs) {
+			switch err := <-errs; {
+			case err == nil:
+				succeeded++
+			case !errors.Is(err, ErrSetupDone) && !errors.Is(err, ErrRateLimited):
+				t.Fatalf("round %d: CompleteSetup = %v; want success, ErrSetupDone or ErrRateLimited", round, err)
+			}
+		}
+		if succeeded != 1 {
+			t.Fatalf("round %d: %d CompleteSetups with one code succeeded, want 1", round, succeeded)
+		}
+	}
 }
 
 // A CompleteSetup whose code a newer reset replaced while it was checked gets
@@ -802,6 +891,74 @@ func TestCompleteSetupWithACodeReplacedWhileItIsChecked(t *testing.T) {
 	}
 }
 
+// A change of the admin password ends every session before it stores the new
+// hash, so a change that fails partway fails closed (controller's ruling).
+// If ending the sessions fails, the password is unchanged, and the error is
+// returned.
+func TestChangePasswordThatCannotEndSessionsKeepsThePassword(t *testing.T) {
+	f := newFixture(t)
+	f.login(t)
+	f.writer.fail = failSessionDeletes
+
+	err := f.svc.ChangePassword("correct horse", "battery staple", addrA)
+	wantErr(t, "ChangePassword whose session delete fails", err, errWriteFailed)
+	f.writer.fail = nil
+	if _, err := f.svc.Login("correct horse", addrA); err != nil {
+		t.Fatalf("Login with the unchanged password = %v", err)
+	}
+	_, err = f.svc.Login("battery staple", addrB)
+	wantErr(t, "Login with the password of the failed change", err, ErrBadPassword)
+}
+
+// If storing the new hash fails after the sessions ended, they stay ended:
+// the admin logs in again with the old password (controller's ruling).
+func TestChangePasswordThatCannotStoreTheHashEndsSessions(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.login(t)
+	f.writer.fail = failAdminPasswordWrites
+
+	err := f.svc.ChangePassword("correct horse", "battery staple", addrA)
+	wantErr(t, "ChangePassword whose hash write fails", err, errWriteFailed)
+	f.writer.fail = nil
+	_, err = f.svc.Authenticate(cookieHeader(cookie))
+	wantErr(t, "Authenticate with a session begun before the failed change", err, ErrUnauthenticated)
+	if sessions, err := records.Sessions(f.store.Store); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions after the failed change = %v, %v; want none", sessions, err)
+	}
+	if _, err := f.svc.Login("correct horse", addrA); err != nil {
+		t.Fatalf("Login with the unchanged password = %v", err)
+	}
+	_, err = f.svc.Login("battery staple", addrB)
+	wantErr(t, "Login with the password of the failed change", err, ErrBadPassword)
+}
+
+// CompleteSetup sets the password through the same helper: a failed hash
+// write leaves the sessions ended and the old password in place, and the
+// code outstanding, so the same call can be made again.
+func TestCompleteSetupThatCannotStoreTheHashCanBeRetried(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.login(t)
+	code := f.issueCode(t)
+	f.writer.fail = failAdminPasswordWrites
+
+	err := f.svc.CompleteSetup(code, "battery staple", addrA)
+	wantErr(t, "CompleteSetup whose hash write fails", err, errWriteFailed)
+	f.writer.fail = nil
+	_, err = f.svc.Authenticate(cookieHeader(cookie))
+	wantErr(t, "Authenticate with a session begun before the failed setup", err, ErrUnauthenticated)
+	if _, err := f.svc.Login("correct horse", addrA); err != nil {
+		t.Fatalf("Login with the unchanged password = %v", err)
+	}
+	wantSetupNeeded(t, f.svc, true)
+	f.clock.Advance(time.Second) // out of the overall limit's window
+	if err := f.svc.CompleteSetup(code, "battery staple", addrA); err != nil {
+		t.Fatalf("CompleteSetup again with the same code = %v", err)
+	}
+	if _, err := f.svc.Login("battery staple", addrA); err != nil {
+		t.Fatalf("Login with the new password = %v", err)
+	}
+}
+
 func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, token string) {
 	t.Helper()
 	_, err := f.svc.Authenticate(cookieHeader(cookie))
@@ -814,45 +971,38 @@ func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, to
 	}
 }
 
+// argon2idFormat is the form of every hash the package makes: Argon2id with
+// 64 MiB, 2 passes and 2 lanes; a 16-byte salt and a 32-byte key.
+var argon2idFormat = regexp.MustCompile(`^\$argon2id\$v=19\$m=65536,t=2,p=2\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`)
+
 func TestHashPassword(t *testing.T) {
-	encoded, err := HashPassword("correct horse")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 64 MiB, 2 passes, 2 lanes; a 16-byte salt and a 32-byte key.
-	format := regexp.MustCompile(`^\$argon2id\$v=19\$m=65536,t=2,p=2\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`)
-	if !format.MatchString(encoded) {
-		t.Fatalf("HashPassword = %q, want %v", encoded, format)
+	encoded := HashPassword("correct horse")
+	if !argon2idFormat.MatchString(encoded) {
+		t.Fatalf("HashPassword = %q, want %v", encoded, argon2idFormat)
 	}
 	for password, want := range map[string]bool{"correct horse": true, "correct horse ": false, "": false} {
 		if got, err := VerifyPassword(encoded, password); err != nil || got != want {
 			t.Errorf("VerifyPassword(%q) = %v, %v; want %v", password, got, err, want)
 		}
 	}
-	again, err := HashPassword("correct horse")
-	if err != nil || again == encoded {
-		t.Fatalf("a second hash of the same password = %q, %v; want another salt", again, err)
+	if again := HashPassword("correct horse"); again == encoded {
+		t.Fatalf("a second hash of the same password = %q; want another salt", again)
 	}
 }
 
-// HashPassword makes the hash of every new password, so it applies the bounds
-// of one: at least 8 code points and at most 1024 bytes (controller's
-// ruling). The refusal names the rule.
-func TestHashPasswordLength(t *testing.T) {
+// The bounds of a new password are at least 8 code points and at most 1024
+// bytes (controller's ruling), and the refusal names the rule.
+func TestCheckPasswordLength(t *testing.T) {
 	for name, password := range map[string]string{"7 code points": tooShortPassword, "1025 bytes": tooLongPassword, "no password": ""} {
-		_, err := HashPassword(password)
-		wantErr(t, "HashPassword of "+name, err, ErrPasswordLength)
+		err := checkPasswordLength(password)
+		wantErr(t, "checkPasswordLength of "+name, err, ErrPasswordLength)
 		if !strings.Contains(err.Error(), "at least 8 characters") || !strings.Contains(err.Error(), "at most 1024 bytes") {
-			t.Fatalf("HashPassword of %s = %v, want an error naming the rule", name, err)
+			t.Fatalf("checkPasswordLength of %s = %v, want an error naming the rule", name, err)
 		}
 	}
 	for name, password := range map[string]string{"8 code points": shortestPassword, "1024 bytes": longestPassword} {
-		encoded, err := HashPassword(password)
-		if err != nil {
-			t.Fatalf("HashPassword of %s = %v", name, err)
-		}
-		if ok, err := VerifyPassword(encoded, password); !ok || err != nil {
-			t.Fatalf("VerifyPassword of %s = %v, %v; want true", name, ok, err)
+		if err := checkPasswordLength(password); err != nil {
+			t.Fatalf("checkPasswordLength of %s = %v", name, err)
 		}
 	}
 }
@@ -896,18 +1046,24 @@ func TestVerifyPasswordRefusesAMalformedHash(t *testing.T) {
 		"an extra field":             valid + "$x",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if ok, err := VerifyPassword(encoded, "pw"); err == nil || ok {
+			ok, err := VerifyPassword(encoded, "pw")
+			if err == nil || ok {
 				t.Fatalf("VerifyPassword(%q) = %v, %v; want an error", encoded, ok, err)
+			}
+			// The hash is part of a system secret, and its salt and key are
+			// derived from the password: the error names a field and its
+			// length, never what the field holds (controller's ruling).
+			for i, field := range strings.Split(encoded, "$") {
+				if i >= 2 && len(field) >= 4 && strings.Contains(err.Error(), field) {
+					t.Fatalf("VerifyPassword's error %q quotes the field %q of the hash", err, field)
+				}
 			}
 		})
 	}
 }
 
 func TestNewOpaque(t *testing.T) {
-	plain, sum, err := NewOpaque()
-	if err != nil {
-		t.Fatal(err)
-	}
+	plain, sum := NewOpaque()
 	raw, err := base64.RawURLEncoding.DecodeString(plain)
 	if err != nil || len(raw) != 32 {
 		t.Fatalf("NewOpaque = %q: %d bytes, %v; want 32 bytes in unpadded base64url", plain, len(raw), err)
@@ -915,7 +1071,7 @@ func TestNewOpaque(t *testing.T) {
 	if sum != sha256.Sum256([]byte(plain)) {
 		t.Fatalf("NewOpaque's sum is not the SHA-256 of %q", plain)
 	}
-	if other, _, _ := NewOpaque(); other == plain {
+	if other, _ := NewOpaque(); other == plain {
 		t.Fatalf("two opaque credentials are both %q", plain)
 	}
 }
@@ -995,6 +1151,54 @@ func TestLimiterForgetsOldFailures(t *testing.T) {
 	}
 }
 
+// An address has at most one attempt in flight (controller's ruling): Allow
+// reserves it, and Fail, Succeed or Release ends it. So an address's wait
+// after a failure holds even for attempts made at once.
+func TestLimiterOneAttemptInFlightPerAddress(t *testing.T) {
+	c := clock.NewFake(start)
+	l := NewLimiter(c)
+
+	var allowed atomic.Int32
+	var wg sync.WaitGroup
+	begin := make(chan struct{})
+	for range 2 {
+		wg.Go(func() {
+			<-begin
+			if l.Allow(addrA) {
+				allowed.Add(1)
+			}
+		})
+	}
+	close(begin)
+	wg.Wait()
+	if n := allowed.Load(); n != 1 {
+		t.Fatalf("two attempts at once from one address: %d allowed, want 1", n)
+	}
+	if !l.Allow(addrB) {
+		t.Fatal("Allow for another address while the first has an attempt in flight = false")
+	}
+
+	l.Fail(addrA) // ends the attempt; the address now waits a second
+	if l.Allow(addrA) {
+		t.Fatal("Allow during the wait after a failure = true")
+	}
+	c.Advance(time.Second)
+	if !l.Allow(addrA) {
+		t.Fatal("Allow once the wait passes = false")
+	}
+	l.Succeed(addrA)
+	if !l.Allow(addrA) {
+		t.Fatal("Allow after a success = false")
+	}
+	l.Release(addrA) // the attempt could not be checked: neither failure nor success
+	if !l.Allow(addrA) {
+		t.Fatal("Allow after a release = false")
+	}
+	if l.Allow(addrA) {
+		t.Fatal("Allow while the address has an attempt in flight = true")
+	}
+}
+
 func TestLimiterGlobalCap(t *testing.T) {
 	c := clock.NewFake(start)
 	l := NewLimiter(c)
@@ -1020,8 +1224,9 @@ func TestLimiterGlobalCap(t *testing.T) {
 	}
 }
 
-// While one password hash runs, every other is refused at once: a login,
-// the completion of setup, and a change of password.
+// While one hash runs, every other is refused at once: a login, the
+// completion of setup, a change of password, and the issue of a setup code,
+// whose hash is as costly as a password's.
 func TestOnePasswordHashAtATime(t *testing.T) {
 	f := newFixture(t)
 	code := f.issueCode(t)
@@ -1042,13 +1247,17 @@ func TestOnePasswordHashAtATime(t *testing.T) {
 	wantBusy(t, "Login", err)
 	wantBusy(t, "CompleteSetup", f.svc.CompleteSetup(code, "battery staple", addrB))
 	wantBusy(t, "ChangePassword", f.svc.ChangePassword("correct horse", "battery staple", addrC))
+	_, err = f.svc.IssueSetupCode()
+	wantBusy(t, "IssueSetupCode", err)
 
 	close(release)
 	if err := <-held; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Login("correct horse", addrC); err != nil {
-		t.Fatalf("Login once the hash is done = %v", err)
+	// The attempts refused while the gate was held were released, neither
+	// failed nor left in flight: their addresses may try again at once.
+	if _, err := f.svc.Login("correct horse", addrA); err != nil {
+		t.Fatalf("Login once the hash is done, from the address refused while it ran = %v", err)
 	}
 }
 
@@ -1065,10 +1274,7 @@ func wantBusy(t *testing.T, what string, err error) {
 // with ErrRateLimited.
 func TestConcurrentLoginsCannotBothHash(t *testing.T) {
 	f := newFixture(t)
-	encoded, err := HashPassword("correct horse") // as slow to verify as a real one
-	if err != nil {
-		t.Fatal(err)
-	}
+	encoded := HashPassword("correct horse") // as slow to verify as a real one
 	if err := f.svc.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
 		t.Fatal(err)
 	}
