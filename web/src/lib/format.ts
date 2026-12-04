@@ -64,10 +64,25 @@ export function clockTime(t: Timestamp): string {
   return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
 }
 
+// The local date, as YYYY-MM-DD.
+export function calendarDate(t: Timestamp): string {
+  const d = timestampDate(t);
+  return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())}`;
+}
+
 // The local date and time, as YYYY-MM-DD HH:MM.
 export function dateTime(t: Timestamp): string {
-  const d = timestampDate(t);
-  return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())} ${clockTime(t)}`;
+  return `${calendarDate(t)} ${clockTime(t)}`;
+}
+
+// How the page says a node is offline: since when the node serving the page
+// last heard from it, with the full date as a tooltip, or that it has not
+// heard from it since it started (public.proto, Node.last_heard).
+export function offline(lastHeard: Timestamp | undefined): { text: string; title: string | undefined } {
+  if (lastHeard === undefined) {
+    return { text: "offline, not heard from since the node serving this page started", title: undefined };
+  }
+  return { text: `offline since ${clockTime(lastHeard)}`, title: `last heard ${dateTime(lastHeard)}` };
 }
 
 // A node's machine in one line: system, architecture, cores and memory.

@@ -10,8 +10,9 @@ function renderSetup(complete: (req: SetupServiceCompleteRequest) => object = ()
   const spy = vi.fn(complete);
   const { setup } = createClients(fixtureTransport({ setupNeeded: true, loggedIn: false }, { setup: { complete: spy } }));
   const oncomplete = vi.fn();
-  render(Setup, { props: { setup, oncomplete } });
-  return { complete: spy, oncomplete };
+  const onstale = vi.fn();
+  render(Setup, { props: { setup, oncomplete, onstale } });
+  return { complete: spy, oncomplete, onstale };
 }
 
 async function fill(code: string, password: string, again = password): Promise<void> {
@@ -54,6 +55,16 @@ describe("Setup", () => {
     await fill("abcd2345", "correct horse");
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong setup code. (auth: wrong setup code)");
     expect(oncomplete).not.toHaveBeenCalled();
+  });
+
+  it("hands a missing setup code to App, to ask Status again, rather than show an error", async () => {
+    const { oncomplete, onstale } = renderSetup(() => {
+      throw new ConnectError("no setup code is waiting to be used", Code.FailedPrecondition);
+    });
+    await fill("abcd2345", "correct horse");
+    await vi.waitFor(() => expect(onstale).toHaveBeenCalledTimes(1));
+    expect(oncomplete).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a rate limit's message", async () => {

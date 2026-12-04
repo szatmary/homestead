@@ -3,7 +3,8 @@
      names. -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { errorText, type Clients } from "../lib/api";
+  import type { Clients } from "../lib/api";
+  import { Call } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
   import { parseRoute } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -30,20 +31,13 @@
   const route = $derived(parseRoute(hash));
   const health = $derived(clusterHealth(store));
 
-  let loggingOut = $state(false);
-  let logoutError = $state<string | null>(null);
+  const logoutCall = new Call();
 
-  async function logout(): Promise<void> {
-    loggingOut = true;
-    logoutError = null;
-    try {
-      await clients.auth.logout({});
-      onsessionend("You are logged out.");
-    } catch (err) {
-      logoutError = errorText(err);
-    } finally {
-      loggingOut = false;
-    }
+  function logout(): void {
+    void logoutCall.run(
+      () => clients.auth.logout({}),
+      () => onsessionend("You are logged out."),
+    );
   }
 </script>
 
@@ -53,7 +47,7 @@
     <span class="status" class:healthy={health.healthy} role="status" aria-label="Cluster status">
       <span class="dot" aria-hidden="true"></span>{health.text}
     </span>
-    <button type="button" class="logout" disabled={loggingOut} onclick={logout}>Log out</button>
+    <button type="button" class="logout" disabled={logoutCall.running} onclick={logout}>Log out</button>
   </header>
 
   <nav class="side" aria-label="Areas">
@@ -65,7 +59,7 @@
   <main class="page">
     {#if !store.live}<p class="notice">Live updates paused; reconnecting…</p>{/if}
     {#if store.error}<p class="error" role="alert"><bdi>{store.error}</bdi></p>{/if}
-    {#if logoutError}<p class="error" role="alert"><bdi>{logoutError}</bdi></p>{/if}
+    {#if logoutCall.error}<p class="error" role="alert"><bdi>{logoutCall.error}</bdi></p>{/if}
 
     {#if route.page === "overview"}
       <Overview {store} nodes={clients.nodes} />

@@ -8,7 +8,7 @@ import {
   SetupService,
   TokenService,
 } from "../gen/homestead/v1/public_pb";
-import { createClients, errorText, required } from "./api";
+import { createClients, required } from "./api";
 
 function clientsWith(fail: Code) {
   return createClients(
@@ -79,37 +79,6 @@ describe("createClients", () => {
     stop();
     await expect(clients.tokens.list({})).rejects.toMatchObject({ code: Code.Unauthenticated });
     expect(listener).not.toHaveBeenCalled();
-  });
-});
-
-describe("errorText", () => {
-  it("says what the code means for the call, then gives the server's message", () => {
-    const err = new ConnectError("auth: wrong password", Code.PermissionDenied);
-    expect(errorText(err, { [Code.PermissionDenied]: "Wrong password." })).toBe(
-      "Wrong password. (auth: wrong password)",
-    );
-  });
-
-  it("explains ResourceExhausted for every call", () => {
-    const err = new ConnectError("auth: too many attempts", Code.ResourceExhausted);
-    expect(errorText(err)).toBe("Too many attempts; wait a while and try again. (auth: too many attempts)");
-  });
-
-  it("explains Unavailable for every call: no leader is known", () => {
-    const err = new ConnectError("no leader", Code.Unavailable);
-    expect(errorText(err)).toBe("No leader is known, so the cluster cannot do this now. (no leader)");
-  });
-
-  it("gives the server's message alone when the call's table has no meaning for the code", () => {
-    expect(errorText(new ConnectError("node is PENDING", Code.NotFound))).toBe("node is PENDING");
-  });
-
-  it("names the code when the server sent no message", () => {
-    expect(errorText(new ConnectError("", Code.Internal))).toBe("The call failed (Internal).");
-  });
-
-  it("gives the message of an error that is not from a call", () => {
-    expect(errorText(new Error("the server left token unset"))).toBe("the server left token unset");
   });
 });
 

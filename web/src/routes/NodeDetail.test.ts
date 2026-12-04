@@ -1,11 +1,13 @@
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
-import type { NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
+import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { nodeHref } from "../lib/route";
+import { held } from "../testing/dialog";
 import {
   fixtureSnapshot,
   fixtureTransport,
@@ -78,6 +80,31 @@ describe("NodeDetail", () => {
     await renderNode(WORKER_ID, { nodes: { remove: () => ({ confirmed: true }) } });
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(location.hash).toBe("#/nodes"));
+  });
+
+  it("keeps the Remove dialog until its call answers, though Watch shows the node gone first", async () => {
+    const leftFirst = held<void>();
+    const answer = held<{ confirmed: boolean }>();
+    await renderNode(WORKER_ID, {
+      nodes: {
+        async *watch(_req, ctx) {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await leftFirst.promise;
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "nodeLeftId", value: WORKER_ID } });
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+        },
+        remove: () => answer.promise,
+      },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+    leftFirst.resolve();
+    expect(await screen.findByRole("heading", { name: "No such node" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Remove pi-attic?" })).toBeTruthy();
+
+    answer.resolve({ confirmed: true });
     await vi.waitFor(() => expect(location.hash).toBe("#/nodes"));
   });
 

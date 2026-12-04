@@ -2,38 +2,32 @@
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
   import type { AuthService } from "../gen/homestead/v1/public_pb";
-  import { errorText, type Meanings } from "../lib/api";
+  import { Call, staleOn } from "../lib/call.svelte";
+  import { LOGIN } from "../lib/outcomes";
 
   let {
     auth,
     note,
     onloggedin,
-  }: { auth: Client<typeof AuthService>; note: string | null; onloggedin: () => void } = $props();
-
-  // public.proto: AuthService.Login's codes.
-  const MEANINGS: Meanings = {
-    [Code.PermissionDenied]: "Wrong password.",
-    [Code.FailedPrecondition]:
-      "No admin password is set yet. Set one with the setup code that homestead init or homestead reset-password printed.",
-  };
+    onstale,
+  }: {
+    auth: Client<typeof AuthService>;
+    note: string | null;
+    onloggedin: () => void;
+    onstale: () => void;
+  } = $props();
 
   const uid = $props.id();
+  const call = new Call(LOGIN);
   let password = $state("");
-  let busy = $state(false);
-  let error = $state<string | null>(null);
 
-  async function submit(event: SubmitEvent): Promise<void> {
+  function submit(event: SubmitEvent): void {
     event.preventDefault();
-    busy = true;
-    error = null;
-    try {
-      await auth.login({ password });
-      onloggedin();
-    } catch (err) {
-      error = errorText(err, MEANINGS);
-    } finally {
-      busy = false;
-    }
+    // FailedPrecondition: no admin password is set yet, so setup is needed.
+    void call.run(
+      () => staleOn(Code.FailedPrecondition, () => auth.login({ password })),
+      (answer) => (answer === "stale" ? onstale() : onloggedin()),
+    );
   }
 </script>
 
@@ -43,9 +37,9 @@
   <form onsubmit={submit}>
     <label for="{uid}-password">Password</label>
     <input id="{uid}-password" type="password" bind:value={password} autocomplete="current-password" required />
-    {#if error}<p class="error" role="alert"><bdi>{error}</bdi></p>{/if}
+    {#if call.error}<p class="error" role="alert"><bdi>{call.error}</bdi></p>{/if}
     <div class="actions">
-      <button type="submit" class="primary" disabled={busy}>Log in</button>
+      <button type="submit" class="primary" disabled={call.running}>{call.running ? "Logging in…" : "Log in"}</button>
     </div>
   </form>
   <p class="hint">

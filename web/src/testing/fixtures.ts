@@ -256,8 +256,10 @@ export function fixtureTokens(): Token[] {
 
 export const CREATED_TOKEN_PLAINTEXT = "hst_8Jq2vX0dLr5sNw3pYc7eTb9uKm4aHf6g";
 export const CA_FINGERPRINT = "5e0c3a9f7d21b4e86a1f0c9d3b7e5a2f4c8d6b0e1a3f5c7e9d2b4a6c8e0f1a3b";
+export const CLUSTER_CA_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\nMIIBclusterCAfixtureclusterCAfixture\n-----END CERTIFICATE-----\n";
 export const WEB_CA_CERT_PEM =
-  "-----BEGIN CERTIFICATE-----\nMIIBfixturefixturefixturefixture\n-----END CERTIFICATE-----\n";
+  "-----BEGIN CERTIFICATE-----\nMIIBwebCAfixturewebCAfixturewebCA\n-----END CERTIFICATE-----\n";
 
 export interface FixtureStart {
   // SetupService.Status says the setup form is to be shown.
@@ -358,7 +360,7 @@ export function fixtureTransport(
           caFingerprint: CA_FINGERPRINT,
           leaderId: LEADER_ID,
           leaderName: "nuc-office",
-          caCertPem: WEB_CA_CERT_PEM,
+          caCertPem: CLUSTER_CA_CERT_PEM,
           webCaCertPem: WEB_CA_CERT_PEM,
         }),
       ...overrides.cluster,

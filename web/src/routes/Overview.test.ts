@@ -1,9 +1,17 @@
 import { create } from "@bufbuild/protobuf";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vitest";
-import { ClusterSnapshotSchema, SkewedPairSchema, type ClusterSnapshot } from "../gen/homestead/v1/public_pb";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ClusterSnapshotSchema,
+  NodeSchema,
+  NodesServiceWatchResponseSchema,
+  SkewedPairSchema,
+  type ClusterSnapshot,
+} from "../gen/homestead/v1/public_pb";
+import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
 import App from "../App.svelte";
 import { createClients } from "../lib/api";
+import { held } from "../testing/dialog";
 import {
   ELIGIBLE_ID,
   fixtureSnapshot,
@@ -33,6 +41,39 @@ describe("Overview", () => {
     expect(within(banner).getByText("482913")).toBeTruthy();
     await fireEvent.click(within(banner).getByRole("button", { name: "Review mac-studio" }));
     expect(screen.getByRole("dialog", { name: "Approve mac-studio?" })).toBeTruthy();
+  });
+
+  it("keeps the Approve dialog until its call answers, though Watch shows the node approved first", async () => {
+    const approvedFirst = held<void>();
+    const answer = held<object>();
+    const approved = create(NodeSchema, {
+      ...pendingNode(),
+      state: NodeState.APPROVED,
+      priority: Priority.NORMAL,
+      joinCode: "",
+      defaultPriority: Priority.UNSPECIFIED,
+    });
+    const transport = fixtureTransport(undefined, {
+      nodes: {
+        async *watch(_req, ctx) {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await approvedFirst.promise;
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "node", value: approved } });
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+        },
+        approve: () => answer.promise,
+      },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Review mac-studio" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    approvedFirst.resolve();
+    await vi.waitFor(() => expect(screen.queryByText(/Waiting for approval/)).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Approve mac-studio?" })).toBeTruthy();
+
+    answer.resolve({});
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("lists the approved nodes, and not the pending one", async () => {

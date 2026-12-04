@@ -1,0 +1,78 @@
+// How each call's outcome reads to the user: what its error codes mean, from
+// its table in public.proto, and the words several screens share. Each piece
+// of wording lives here once.
+
+import { Code, ConnectError } from "@connectrpc/connect";
+
+// What a code means for one call.
+export type Meanings = Partial<Record<Code, string>>;
+
+// What a code means for every call (public.proto, the file's header).
+const EVERY_CALL: Meanings = {
+  [Code.ResourceExhausted]: "Too many attempts; wait a while and try again.",
+  [Code.Unavailable]: "No leader is known, so the cluster cannot do this now.",
+};
+
+// The words the page shows for a failed call: what the code means for the
+// call, when its table says, then the server's own message.
+export function errorText(err: unknown, meanings: Meanings = {}): string {
+  const e = ConnectError.from(err);
+  const meaning = meanings[e.code] ?? EVERY_CALL[e.code];
+  const server = e.rawMessage;
+  if (meaning !== undefined) return server === "" ? meaning : `${meaning} (${server})`;
+  if (server !== "") return server;
+  return `The call failed (${Code[e.code]}).`;
+}
+
+// SetupService.Complete. Its FailedPrecondition, no setup code waiting, is
+// not an error to show: the page asks Status again (App.svelte).
+export const SETUP_COMPLETE: Meanings = {
+  [Code.PermissionDenied]: "Wrong setup code.",
+  [Code.InvalidArgument]: "The cluster refused the password.",
+};
+
+// AuthService.Login. Its FailedPrecondition, no admin password yet, is not
+// an error to show either: the page asks Status again, which leads to Setup.
+export const LOGIN: Meanings = {
+  [Code.PermissionDenied]: "Wrong password.",
+};
+
+export const CHANGE_PASSWORD: Meanings = {
+  [Code.PermissionDenied]: "The current password is wrong.",
+  [Code.InvalidArgument]: "The cluster refused the new password.",
+};
+
+export const TOKEN_CREATE: Meanings = {
+  [Code.InvalidArgument]: "The cluster refused the token's name or scope.",
+};
+
+export const TOKEN_REVOKE: Meanings = {
+  [Code.NotFound]: "No token has this id any more.",
+};
+
+// NodesService.Approve and NodesService.Reject.
+export const APPROVE_OR_REJECT: Meanings = {
+  [Code.NotFound]: "This node is no longer waiting for approval.",
+};
+
+const HAND_OFF_TIMED_OUT = "The leader's hand-off timed out, so nothing changed. You can try again.";
+const NOT_APPROVED = "This node is no longer an approved member.";
+
+export const REMOVE: Meanings = {
+  [Code.Aborted]: HAND_OFF_TIMED_OUT,
+  [Code.FailedPrecondition]: "This is the last leader-eligible node, so it cannot be removed.",
+  [Code.NotFound]: NOT_APPROVED,
+};
+
+export const UPDATE: Meanings = {
+  [Code.Aborted]: HAND_OFF_TIMED_OUT,
+  [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",
+  [Code.NotFound]: NOT_APPROVED,
+  [Code.InvalidArgument]: "The cluster refused the name or the priority.",
+};
+
+// What confirmed=false means, for Remove and Update (public.proto): the
+// leader wrote the change, and no other node has confirmed it yet.
+export function unconfirmed(what: "removal" | "change"): string {
+  return `The ${what} is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.`;
+}

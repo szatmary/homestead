@@ -4,25 +4,21 @@
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
   import type { SetupService } from "../gen/homestead/v1/public_pb";
-  import { errorText, type Meanings } from "../lib/api";
+  import { Call, staleOn } from "../lib/call.svelte";
+  import { SETUP_COMPLETE } from "../lib/outcomes";
   import { newPasswordProblem, setupCodeProblem } from "../lib/rules";
 
-  let { setup, oncomplete }: { setup: Client<typeof SetupService>; oncomplete: () => void } = $props();
-
-  // public.proto: SetupService.Complete's codes.
-  const MEANINGS: Meanings = {
-    [Code.PermissionDenied]: "Wrong setup code.",
-    [Code.FailedPrecondition]:
-      "No setup code is waiting to be used. Run homestead reset-password on a leader-eligible node to get one.",
-    [Code.InvalidArgument]: "The cluster refused the password.",
-  };
+  let {
+    setup,
+    oncomplete,
+    onstale,
+  }: { setup: Client<typeof SetupService>; oncomplete: () => void; onstale: () => void } = $props();
 
   const uid = $props.id();
+  const call = new Call(SETUP_COMPLETE);
   let code = $state("");
   let password = $state("");
   let again = $state("");
-  let busy = $state(false);
-  let error = $state<string | null>(null);
 
   // The server takes the code in either case; the form shows it as printed.
   function upperCase(event: Event & { currentTarget: HTMLInputElement }): void {
@@ -33,19 +29,19 @@
     code = input.value;
   }
 
-  async function submit(event: SubmitEvent): Promise<void> {
+  function submit(event: SubmitEvent): void {
     event.preventDefault();
-    error = setupCodeProblem(code) ?? newPasswordProblem(password, again);
-    if (error !== null) return;
-    busy = true;
-    try {
-      await setup.complete({ code, password });
-      oncomplete();
-    } catch (err) {
-      error = errorText(err, MEANINGS);
-    } finally {
-      busy = false;
+    const problem = setupCodeProblem(code) ?? newPasswordProblem(password, again);
+    if (problem !== null) {
+      call.error = problem;
+      return;
     }
+    // FailedPrecondition: no setup code is waiting, as when setup finished in
+    // another tab or on another device.
+    void call.run(
+      () => staleOn(Code.FailedPrecondition, () => setup.complete({ code, password })),
+      (answer) => (answer === "stale" ? onstale() : oncomplete()),
+    );
   }
 </script>
 
@@ -74,9 +70,11 @@
     <label for="{uid}-again">New password, again</label>
     <input id="{uid}-again" type="password" bind:value={again} autocomplete="new-password" />
 
-    {#if error}<p class="error" role="alert"><bdi>{error}</bdi></p>{/if}
+    {#if call.error}<p class="error" role="alert"><bdi>{call.error}</bdi></p>{/if}
     <div class="actions">
-      <button type="submit" class="primary" disabled={busy}>Set the password</button>
+      <button type="submit" class="primary" disabled={call.running}>
+        {call.running ? "Setting the password…" : "Set the password"}
+      </button>
     </div>
   </form>
 </main>

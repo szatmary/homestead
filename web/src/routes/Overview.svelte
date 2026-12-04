@@ -7,21 +7,22 @@
   import PendingBanner from "../components/PendingBanner.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
-  import type { ClusterStore } from "../lib/state.svelte";
+  import type { ClusterStore, HeldNode } from "../lib/state.svelte";
   import Nodes from "./Nodes.svelte";
 
   let { store, nodes }: { store: ClusterStore; nodes: Client<typeof NodesService> } = $props();
 
   const pending = $derived(store.ordered.filter((n) => n.state === NodeState.PENDING));
-  let reviewingId = $state<string | null>(null);
-  // The dialog closes by itself once its node is no longer PENDING.
-  const reviewing = $derived(pending.find((n) => n.id === reviewingId));
+  // The node as it was when the user chose Review. The dialog keeps it until
+  // it closes, even once Watch shows the node approved, rejected or gone, so
+  // that the outcome of its call is always shown.
+  let reviewing = $state.raw<HeldNode | null>(null);
 </script>
 
 <h1 class="visually-hidden">Overview</h1>
 
 {#each pending as node (node.id)}
-  <PendingBanner {node} onreview={() => (reviewingId = node.id)} />
+  <PendingBanner {node} onreview={() => (reviewing = node)} />
 {/each}
 
 {#if store.leaderId === "" || store.skewedPairs.length > 0}
@@ -44,7 +45,7 @@
 <Nodes {store} heading="h2" />
 
 {#if reviewing}
-  <ApproveDialog node={reviewing} {nodes} onclose={() => (reviewingId = null)} />
+  <ApproveDialog node={reviewing} {nodes} onclose={() => (reviewing = null)} />
 {/if}
 
 <style>

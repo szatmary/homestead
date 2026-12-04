@@ -1,7 +1,7 @@
 <!-- One APPROVED node in the node list: its state, name and role, then its
      live usage with a CPU sparkline, or when it was last heard from. -->
 <script lang="ts">
-  import { bytes, clockTime, dateTime, fullestDisk, gpu, percent, role } from "../lib/format";
+  import { bytes, fullestDisk, gpu, offline, percent, role } from "../lib/format";
   import { nodeHref } from "../lib/route";
   import type { HeldNode, Usage } from "../lib/state.svelte";
   import Sparkline from "./Sparkline.svelte";
@@ -26,11 +26,8 @@
   <span class="name"><bdi>{node.name}</bdi></span>
   <span class="role">{role(node)}</span>
   {#if !node.connected}
-    {#if node.lastHeard}
-      <span class="offline" title="last heard {dateTime(node.lastHeard)}">offline since {clockTime(node.lastHeard)}</span>
-    {:else}
-      <span class="offline">offline, not heard from since this node started</span>
-    {/if}
+    {@const since = offline(node.lastHeard)}
+    <span class="offline" title={since.title}>{since.text}</span>
   {:else if node.usage}
     <span class="usage">
       <span>CPU {percent(node.usage.cpuPercent)}</span>

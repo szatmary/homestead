@@ -1,5 +1,5 @@
 import { Code, ConnectError } from "@connectrpc/connect";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import {
   TokenScope,
@@ -7,8 +7,10 @@ import {
   type TokenServiceRevokeRequest,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
+import { held, pressEscape } from "../testing/dialog";
 import {
   CA_FINGERPRINT,
+  CLUSTER_CA_CERT_PEM,
   CREATED_TOKEN_PLAINTEXT,
   fixtureTokens,
   fixtureTransport,
@@ -30,13 +32,19 @@ async function createToken(name: string): Promise<void> {
 }
 
 describe("Settings", () => {
-  it("shows the CA fingerprint as `homestead status` does, and offers the web CA certificate", async () => {
+  it("shows the cluster CA's fingerprint, labelled as that CA's", async () => {
     renderSettings();
-    expect(await screen.findByText(CA_FINGERPRINT)).toBeTruthy();
-    const link = screen.getByRole("link", { name: "Download the CA certificate" });
-    expect(decodeURIComponent(link.getAttribute("href") ?? "")).toBe(
-      `data:application/x-x509-ca-cert;charset=utf-8,${WEB_CA_CERT_PEM}`,
-    );
+    const fingerprint = await screen.findByText(CA_FINGERPRINT);
+    expect(fingerprint.closest("section")?.textContent).toContain("Cluster CA fingerprint");
+  });
+
+  it("offers the web CA certificate, not the cluster CA's, labelled as the web CA's", async () => {
+    renderSettings();
+    const link = await screen.findByRole("link", { name: "Download the web CA certificate" });
+    const href = link.getAttribute("href");
+    if (href === null) throw new Error("the download link has no href");
+    expect(decodeURIComponent(href)).toBe(`data:application/x-x509-ca-cert;charset=utf-8,${WEB_CA_CERT_PEM}`);
+    expect(decodeURIComponent(href)).not.toContain(CLUSTER_CA_CERT_PEM);
   });
 
   it("lists the tokens, names inside <bdi>", async () => {
@@ -67,7 +75,7 @@ describe("Settings", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("revokes a token, then lists the tokens again", async () => {
+  it("asks before revoking a token, then revokes it and lists the tokens again", async () => {
     const revoke = vi.fn((_req: TokenServiceRevokeRequest) => ({}));
     let tokens = fixtureTokens();
     renderSettings({
@@ -81,8 +89,34 @@ describe("Settings", () => {
       },
     });
     await fireEvent.click(await screen.findByRole("button", { name: "Revoke backup-script" }));
+    expect(screen.getByRole("dialog", { name: "Revoke backup-script?" })).toBeTruthy();
+    expect(revoke).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     expect(await screen.findByText("No API tokens.")).toBeTruthy();
+    expect(revoke).toHaveBeenCalledTimes(1);
     expect(revoke.mock.calls[0]?.[0]).toMatchObject({ id: "tok_5d2e8a1f" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("holds the revoke dialog while its call is in flight, and then shows the call's error", async () => {
+    const answer = held<object>();
+    const revoke = vi.fn(() => answer.promise);
+    renderSettings({ tokens: { revoke } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Revoke backup-script" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalled());
+
+    const dialog = screen.getByRole("dialog", { name: "Revoke backup-script?" });
+    for (const name of ["Cancel", "Revoking…"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
+    }
+    expect(pressEscape(dialog)).toBe(true);
+
+    answer.reject(new ConnectError("no token tok_5d2e8a1f", Code.NotFound));
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "No token has this id any more. (no token tok_5d2e8a1f)",
+    );
+    expect(revoke).toHaveBeenCalledTimes(1);
   });
 
   it("shows why creating a token failed", async () => {

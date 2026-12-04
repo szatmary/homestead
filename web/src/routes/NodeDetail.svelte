@@ -2,73 +2,26 @@
      history, its name and priority, and removal. A PENDING node shows its
      facts and the Approve dialog instead. -->
 <script lang="ts">
-  import { Code, type Client } from "@connectrpc/connect";
+  import type { Client } from "@connectrpc/connect";
   import ApproveDialog from "../components/ApproveDialog.svelte";
   import RemoveDialog from "../components/RemoveDialog.svelte";
   import Sparkline from "../components/Sparkline.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
-  import { errorText, type Meanings } from "../lib/api";
-  import {
-    bytes,
-    clockTime,
-    dateTime,
-    gpu,
-    machine,
-    percent,
-    priorityChoices,
-    priorityMeaning,
-    priorityName,
-    role,
-  } from "../lib/format";
-  import type { ClusterStore } from "../lib/state.svelte";
+  import { NodeState } from "../gen/homestead/v1/records_pb";
+  import { bytes, dateTime, gpu, machine, offline, percent, role } from "../lib/format";
+  import type { ClusterStore, HeldNode } from "../lib/state.svelte";
+  import NameAndPriority from "./node/NameAndPriority.svelte";
 
   let { store, nodes, id }: { store: ClusterStore; nodes: Client<typeof NodesService>; id: string } = $props();
 
-  // public.proto: NodesService.Update's table of outcomes.
-  const MEANINGS: Meanings = {
-    [Code.Aborted]: "The leader's hand-off timed out, so nothing changed. You can try again.",
-    [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",
-    [Code.NotFound]: "This node is no longer an approved member.",
-    [Code.InvalidArgument]: "The cluster refused the name or the priority.",
-  };
-
-  const uid = $props.id();
   const node = $derived(store.nodes.get(id));
   const samples = $derived(store.samplesOf(id));
 
-  // The form shows the node's own values until the user changes one.
-  let draftName = $state<string | null>(null);
-  let draftPriority = $state<Priority | null>(null);
-  const nameChange = $derived(node && draftName !== null && draftName !== node.name ? draftName : undefined);
-  const priorityChange = $derived(
-    node && draftPriority !== null && draftPriority !== node.priority ? draftPriority : undefined,
-  );
-  let saving = $state(false);
-  let saveError = $state<string | null>(null);
-  let saved = $state<string | null>(null);
-
-  let reviewing = $state(false);
-  let removing = $state(false);
-
-  async function save(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    saving = true;
-    saveError = null;
-    saved = null;
-    try {
-      const { confirmed } = await nodes.update({ id, name: nameChange, priority: priorityChange });
-      draftName = null;
-      draftPriority = null;
-      saved = confirmed
-        ? "Saved."
-        : "The change is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.";
-    } catch (err) {
-      saveError = errorText(err, MEANINGS);
-    } finally {
-      saving = false;
-    }
-  }
+  // The node as it was when the user opened a dialog. The dialog keeps it
+  // until it closes, even once Watch shows the node changed or gone, so that
+  // the outcome of its call is always shown.
+  let reviewing = $state.raw<HeldNode | null>(null);
+  let removing = $state.raw<HeldNode | null>(null);
 </script>
 
 <p class="back"><a href="#/nodes">← All nodes</a></p>
@@ -85,10 +38,9 @@
       <li>{role(node)}</li>
       {#if node.connected}
         <li>online</li>
-      {:else if node.lastHeard}
-        <li title="last heard {dateTime(node.lastHeard)}">offline since {clockTime(node.lastHeard)}</li>
       {:else}
-        <li>offline, not heard from since this node started</li>
+        {@const since = offline(node.lastHeard)}
+        <li title={since.title}>{since.text}</li>
       {/if}
       {#if node.inProbation}<li>in probation</li>{/if}
       {#if node.missingDataKey}<li class="flag">missing the data key</li>{/if}
@@ -99,11 +51,11 @@
   {#if node.state === NodeState.PENDING}
     <p>
       Its join code is <span class="code">{node.joinCode}</span>.
-      <button type="button" onclick={() => (reviewing = true)}>Review</button>
+      <button type="button" onclick={() => (reviewing = node)}>Review</button>
     </p>
   {/if}
 
-  <section>
+  <section class="page-section">
     <h2>Machine</h2>
     <dl>
       <dt>Address</dt>
@@ -144,7 +96,7 @@
   </section>
 
   {#if node.state === NodeState.APPROVED}
-    <section>
+    <section class="page-section">
       <h2>Usage</h2>
       {#if node.usage}
         <dl>
@@ -164,7 +116,7 @@
           </dd>
         </dl>
       {:else}
-        <p class="hint">No usage reported since this node started.</p>
+        <p class="hint">No usage reported since the node serving this page started.</p>
       {/if}
 
       <h3>CPU, last hour</h3>
@@ -182,48 +134,31 @@
       {/if}
     </section>
 
-    <section>
-      <h2>Settings</h2>
-      <form onsubmit={save}>
-        <label for="{uid}-name">Name</label>
-        <input id="{uid}-name" bind:value={() => draftName ?? node.name, (v) => (draftName = v)} />
-        <label for="{uid}-priority">Priority</label>
-        <select id="{uid}-priority" bind:value={() => draftPriority ?? node.priority, (v) => (draftPriority = v)}>
-          {#each priorityChoices as choice (choice)}
-            <option value={choice}>{priorityName(choice)}</option>
-          {/each}
-        </select>
-        <p class="hint">{priorityMeaning(draftPriority ?? node.priority)}</p>
-        {#if saveError}<p class="error" role="alert"><bdi>{saveError}</bdi></p>{/if}
-        {#if saved}<p role="status">{saved}</p>{/if}
-        <button
-          type="submit"
-          class="primary"
-          disabled={saving || (nameChange === undefined && priorityChange === undefined)}>Save</button
-        >
-      </form>
+    <section class="page-section">
+      <h2>Name and priority</h2>
+      <NameAndPriority {node} {nodes} />
     </section>
 
-    <section>
+    <section class="page-section">
       <h2>Removal</h2>
       <p>Take this node out of the cluster for good.</p>
-      <button type="button" class="danger" onclick={() => (removing = true)}>Remove…</button>
+      <button type="button" class="danger" onclick={() => (removing = node)}>Remove…</button>
     </section>
   {/if}
+{/if}
 
-  {#if reviewing && node.state === NodeState.PENDING}
-    <ApproveDialog {node} {nodes} onclose={() => (reviewing = false)} />
-  {/if}
-  {#if removing && node.state === NodeState.APPROVED}
-    <RemoveDialog
-      {node}
-      {nodes}
-      onclose={() => (removing = false)}
-      onremoved={() => {
-        location.hash = "#/nodes";
-      }}
-    />
-  {/if}
+{#if reviewing}
+  <ApproveDialog node={reviewing} {nodes} onclose={() => (reviewing = null)} />
+{/if}
+{#if removing}
+  <RemoveDialog
+    node={removing}
+    {nodes}
+    onclose={() => (removing = null)}
+    onremoved={() => {
+      location.hash = "#/nodes";
+    }}
+  />
 {/if}
 
 <style>
@@ -252,14 +187,6 @@
   .code {
     font-family: var(--mono);
     letter-spacing: 0.1em;
-  }
-
-  section {
-    margin-top: 1.5rem;
-  }
-
-  h2 {
-    font-size: 1.125rem;
   }
 
   h3 {

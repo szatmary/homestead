@@ -44,7 +44,7 @@ describe("NodeRow", () => {
   it("says offline without a time when the answering node has not heard from it", () => {
     const node = checkedNode({ ...offlineWorkerNode(), lastHeard: undefined });
     render(NodeRow, { props: { node, history: [] } });
-    expect(screen.getByText("offline, not heard from since this node started")).toBeTruthy();
+    expect(screen.getByText("offline, not heard from since the node serving this page started")).toBeTruthy();
   });
 
   it("names the problem a node has", () => {

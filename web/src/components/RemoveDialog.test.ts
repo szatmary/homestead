@@ -3,9 +3,12 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import { createClients } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
+import { forceClose, held, pressEscape } from "../testing/dialog";
 import { eligibleNode, fixtureTransport, leaderNode, offlineWorkerNode } from "../testing/fixtures";
 import RemoveDialog from "./RemoveDialog.svelte";
 
+const UNCONFIRMED =
+  "The removal is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.";
 const SECRETS = /still knows every secret value/;
 const CA_KEY = /still knows the CA key/;
 
@@ -44,13 +47,51 @@ describe("RemoveDialog", () => {
     const p = props(checkedNode(leaderNode()), () => ({ confirmed: false }));
     render(RemoveDialog, { props: p });
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(
-      await screen.findByText(
-        "The removal is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText(UNCONFIRMED)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
     expect(p.onremoved).not.toHaveBeenCalled();
+  });
+
+  it("cannot be dismissed while removing, and then says the removal waits for confirmation", async () => {
+    const answer = held<{ confirmed: boolean }>();
+    const remove = vi.fn(() => answer.promise);
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { remove } }));
+    const p = { node: checkedNode(leaderNode()), nodes, onclose: vi.fn(), onremoved: vi.fn() };
+    render(RemoveDialog, { props: p });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+
+    const dialog = screen.getByRole("dialog", { name: "Remove nuc-office?" });
+    for (const name of ["Cancel", "Removing…"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
+    }
+    expect(pressEscape(dialog)).toBe(true);
+    forceClose(dialog);
+    expect((dialog as HTMLDialogElement).open).toBe(true);
+
+    answer.resolve({ confirmed: false });
+    expect(await screen.findByText(UNCONFIRMED)).toBeTruthy();
+    expect(p.onclose).not.toHaveBeenCalled();
+    expect(p.onremoved).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(p.onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot be dismissed while removing, and then shows the call's error", async () => {
+    const answer = held<{ confirmed: boolean }>();
+    const remove = vi.fn(() => answer.promise);
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { remove } }));
+    const p = { node: checkedNode(leaderNode()), nodes, onclose: vi.fn(), onremoved: vi.fn() };
+    render(RemoveDialog, { props: p });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    expect(pressEscape(screen.getByRole("dialog"))).toBe(true);
+
+    answer.reject(new ConnectError("hand-off timed out", Code.Aborted));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The leader's hand-off timed out, so nothing changed. You can try again. (hand-off timed out)",
+    );
+    expect(p.onclose).not.toHaveBeenCalled();
   });
 
   it("explains a refusal from the call's code table, with the server's message", async () => {

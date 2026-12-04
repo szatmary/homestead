@@ -2,13 +2,15 @@
      machine shows, to choose its priority, and to approve or reject it
      (spec §11). -->
 <script lang="ts">
-  import { Code, type Client } from "@connectrpc/connect";
-  import { onMount, untrack } from "svelte";
+  import type { Client } from "@connectrpc/connect";
+  import { untrack } from "svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { Priority } from "../gen/homestead/v1/records_pb";
-  import { errorText, type Meanings } from "../lib/api";
+  import { Call } from "../lib/call.svelte";
   import { machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
+  import { APPROVE_OR_REJECT } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
+  import CallDialog from "./CallDialog.svelte";
 
   let {
     node,
@@ -16,36 +18,27 @@
     onclose,
   }: { node: HeldNode; nodes: Client<typeof NodesService>; onclose: () => void } = $props();
 
-  // public.proto: Approve and Reject are NotFound when no PENDING node has the id.
-  const MEANINGS: Meanings = {
-    [Code.NotFound]: "This node is no longer waiting for approval.",
-  };
-
   const uid = $props.id();
-  let dialog: HTMLDialogElement;
+  const call = new Call(APPROVE_OR_REJECT);
+  let frame: ReturnType<typeof CallDialog>;
   // The dialog offers the server's default first (spec §11, "Default priority").
   let priority = $state(untrack(() => node.defaultPriority));
-  let busy = $state(false);
-  let error = $state<string | null>(null);
+  // The decision on its way, for its button's label.
+  let deciding = $state<"approve" | "reject" | null>(null);
 
-  onMount(() => dialog.showModal());
-
-  async function decide(call: () => Promise<unknown>): Promise<void> {
-    busy = true;
-    error = null;
-    try {
-      await call();
-      dialog.close();
-    } catch (err) {
-      error = errorText(err, MEANINGS);
-    } finally {
-      busy = false;
-    }
+  function decide(decision: "approve" | "reject"): void {
+    deciding = decision;
+    const send = async (): Promise<void> => {
+      if (decision === "approve") await nodes.approve({ id: node.id, priority });
+      else await nodes.reject({ id: node.id });
+    };
+    void call.run(send, () => frame.close());
   }
 </script>
 
-<dialog bind:this={dialog} {onclose} aria-labelledby="{uid}-title">
-  <h2 id="{uid}-title">Approve <bdi>{node.name}</bdi>?</h2>
+<CallDialog bind:this={frame} {call} {onclose}>
+  {#snippet title()}Approve <bdi>{node.name}</bdi>?{/snippet}
+
   <p>Approve it only if the joining machine shows the same code:</p>
   <p class="join-code">{node.joinCode}</p>
   <p class="machine">
@@ -53,7 +46,7 @@
   </p>
 
   <label for="{uid}-priority">Priority</label>
-  <select id="{uid}-priority" bind:value={priority} disabled={busy}>
+  <select id="{uid}-priority" bind:value={priority} disabled={call.running}>
     {#each priorityChoices as choice (choice)}
       <option value={choice}>{priorityName(choice)}</option>
     {/each}
@@ -66,23 +59,16 @@
     </p>
   {/if}
 
-  {#if error}<p class="error" role="alert"><bdi>{error}</bdi></p>{/if}
-
-  <div class="actions">
-    <button type="button" disabled={busy} onclick={() => dialog.close()}>Cancel</button>
-    <button type="button" class="danger" disabled={busy} onclick={() => decide(() => nodes.reject({ id: node.id }))}>
-      Reject
+  {#snippet actions()}
+    <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
+    <button type="button" class="danger" disabled={call.running} onclick={() => decide("reject")}>
+      {call.running && deciding === "reject" ? "Rejecting…" : "Reject"}
     </button>
-    <button
-      type="button"
-      class="primary"
-      disabled={busy}
-      onclick={() => decide(() => nodes.approve({ id: node.id, priority }))}
-    >
-      Approve
+    <button type="button" class="primary" disabled={call.running} onclick={() => decide("approve")}>
+      {call.running && deciding === "approve" ? "Approving…" : "Approve"}
     </button>
-  </div>
-</dialog>
+  {/snippet}
+</CallDialog>
 
 <style>
   .join-code {

@@ -1,10 +1,12 @@
 <!-- The page. It decides which screen shows, in one place: Setup while
      SetupService.Status says setup is needed; Login once any call is
-     Unauthenticated; otherwise the Frame. -->
+     Unauthenticated; otherwise the Frame. A screen that finds the server's
+     state has moved on asks for Status again (check). -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import Frame from "./components/Frame.svelte";
-  import { errorText, type Clients } from "./lib/api";
+  import type { Clients } from "./lib/api";
+  import { errorText } from "./lib/outcomes";
   import { ClusterStore } from "./lib/state.svelte";
   import Login from "./routes/Login.svelte";
   import Setup from "./routes/Setup.svelte";
@@ -19,21 +21,28 @@
     | { name: "frame"; store: ClusterStore };
 
   let screen = $state.raw<Screen>({ name: "checking" });
+  // Calls that answer after the page is gone change nothing: above all, they
+  // start no store, which nothing would stop.
+  let destroyed = false;
 
   async function check(): Promise<void> {
     screen = { name: "checking" };
+    let needed: boolean;
     try {
-      const { needed } = await clients.setup.status({});
-      if (needed) screen = { name: "setup" };
-      else showFrame();
+      ({ needed } = await clients.setup.status({}));
     } catch (err) {
-      screen = { name: "unreachable", error: errorText(err) };
+      if (!destroyed) screen = { name: "unreachable", error: errorText(err) };
+      return;
     }
+    if (destroyed) return;
+    if (needed) screen = { name: "setup" };
+    else showFrame();
   }
 
   // The Frame reads the Watch store, which also proves the session: Watch
   // is Unauthenticated without one, and that leads to Login.
   function showFrame(): void {
+    if (destroyed) return;
     const store = new ClusterStore(clients.nodes);
     store.start();
     screen = { name: "frame", store };
@@ -53,6 +62,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     if (screen.name === "frame") screen.store.stop();
   });
 
@@ -71,9 +81,13 @@
       <button type="button" class="primary" onclick={check}>Try again</button>
     </main>
   {:else if screen.name === "setup"}
-    <Setup setup={clients.setup} oncomplete={() => showLogin("The password is set. Log in with it.")} />
+    <Setup
+      setup={clients.setup}
+      oncomplete={() => showLogin("The password is set. Log in with it.")}
+      onstale={() => void check()}
+    />
   {:else if screen.name === "login"}
-    <Login auth={clients.auth} note={screen.note} onloggedin={showFrame} />
+    <Login auth={clients.auth} note={screen.note} onloggedin={showFrame} onstale={() => void check()} />
   {:else if screen.store.loaded}
     <Frame {clients} store={screen.store} onsessionend={showLogin} />
   {:else}
@@ -219,6 +233,21 @@
 
   :global(.notice) {
     color: var(--muted);
+  }
+
+  /* A form on a page sends from the left, under its fields. */
+  :global(form > button[type="submit"]) {
+    display: block;
+    margin-top: 0.75rem;
+  }
+
+  /* A section of a page: the node page's and Settings' parts. */
+  :global(.page-section) {
+    margin-top: 1.5rem;
+  }
+
+  :global(.page-section > h2) {
+    font-size: 1.125rem;
   }
 
   :global(.actions) {

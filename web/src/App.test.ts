@@ -1,9 +1,17 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.svelte";
 import { createClients } from "./lib/api";
-import { fixtureTransport, type FixtureOverrides, type FixtureStart } from "./testing/fixtures";
+import { RECONNECT_DELAY_MS } from "./lib/state.svelte";
+import { held } from "./testing/dialog";
+import {
+  fixtureSnapshot,
+  fixtureTransport,
+  snapshotThenHold,
+  type FixtureOverrides,
+  type FixtureStart,
+} from "./testing/fixtures";
 
 function renderApp(start: FixtureStart, overrides: FixtureOverrides = {}) {
   return render(App, { props: { clients: createClients(fixtureTransport(start, overrides)) } });
@@ -16,6 +24,7 @@ const loginHeading = () => screen.findByRole("heading", { name: "Log in to Homes
 
 afterEach(() => {
   location.hash = "";
+  vi.useRealTimers();
 });
 
 describe("routing", () => {
@@ -69,14 +78,6 @@ describe("routing", () => {
 });
 
 describe("the session", () => {
-  it("logs in, then shows the Frame", async () => {
-    renderApp(LOGGED_OUT);
-    await loginHeading();
-    await fireEvent.input(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-    expect(await screen.findByRole("banner")).toBeTruthy();
-  });
-
   it("leads from completing setup to Login, saying the password is set", async () => {
     renderApp({ setupNeeded: true, loggedIn: false });
     await screen.findByRole("heading", { name: "Set up Homestead" });
@@ -88,6 +89,28 @@ describe("the session", () => {
     expect(screen.getByText("The password is set. Log in with it.")).toBeTruthy();
   });
 
+  it("asks Status again when Complete finds no setup code waiting, as when setup finished elsewhere", async () => {
+    let needed = true;
+    renderApp(
+      { setupNeeded: true, loggedIn: false },
+      {
+        setup: {
+          status: () => ({ needed }),
+          complete: () => {
+            needed = false;
+            throw new ConnectError("no setup code is waiting to be used", Code.FailedPrecondition);
+          },
+        },
+      },
+    );
+    await screen.findByRole("heading", { name: "Set up Homestead" });
+    await fireEvent.input(screen.getByLabelText("Setup code"), { target: { value: "abcd2345" } });
+    await fireEvent.input(screen.getByLabelText("New password"), { target: { value: "correct horse" } });
+    await fireEvent.input(screen.getByLabelText("New password, again"), { target: { value: "correct horse" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Set the password" }));
+    expect(await loginHeading()).toBeTruthy();
+  });
+
   it("logs out to Login", async () => {
     renderApp(LOGGED_IN);
     await screen.findByRole("banner");
@@ -95,18 +118,43 @@ describe("the session", () => {
     await loginHeading();
     expect(screen.getByText("You are logged out.")).toBeTruthy();
   });
+});
 
-  it("leads from a password change to Login, saying why", async () => {
-    location.hash = "#/settings";
-    renderApp(LOGGED_IN);
-    await screen.findByRole("heading", { name: "Change the password" });
-    await fireEvent.input(screen.getByLabelText("Current password"), { target: { value: "old password" } });
-    await fireEvent.input(screen.getByLabelText("New password"), { target: { value: "new password" } });
-    await fireEvent.input(screen.getByLabelText("New password, again"), { target: { value: "new password" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Change the password" }));
+describe("once App is destroyed", () => {
+  function counting(watch: () => void): FixtureOverrides["nodes"] {
+    return {
+      async *watch(_req, ctx) {
+        watch();
+        yield* snapshotThenHold(fixtureSnapshot(), ctx.signal);
+      },
+    };
+  }
+
+  it("starts no store when SetupService.Status answers late", async () => {
+    vi.useFakeTimers();
+    const status = held<{ needed: boolean }>();
+    const watch = vi.fn();
+    const { unmount } = renderApp(LOGGED_IN, { setup: { status: () => status.promise }, nodes: counting(watch) });
+    await vi.advanceTimersByTimeAsync(0);
+    unmount();
+    status.resolve({ needed: false });
+    await vi.advanceTimersByTimeAsync(10 * RECONNECT_DELAY_MS);
+    expect(watch).not.toHaveBeenCalled();
+  });
+
+  it("starts no store when Login answers late", async () => {
+    const login = held<object>();
+    const watch = vi.fn(() => {
+      if (watch.mock.calls.length === 1) throw new ConnectError("no valid session", Code.Unauthenticated);
+    });
+    const { unmount } = renderApp(LOGGED_IN, { auth: { login: () => login.promise }, nodes: counting(watch) });
     await loginHeading();
-    expect(
-      screen.getByText("The password was changed, which ended every session. Log in with the new password."),
-    ).toBeTruthy();
+    vi.useFakeTimers();
+    await fireEvent.input(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    unmount();
+    login.resolve({});
+    await vi.advanceTimersByTimeAsync(10 * RECONNECT_DELAY_MS);
+    expect(watch).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,6 +5,7 @@ import type { NodesServiceApproveRequest } from "../gen/homestead/v1/public_pb";
 import { Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
+import { forceClose, held, pressEscape } from "../testing/dialog";
 import { fixtureTransport, PENDING_ID, pendingNode } from "../testing/fixtures";
 import ApproveDialog from "./ApproveDialog.svelte";
 
@@ -51,19 +52,32 @@ describe("ApproveDialog", () => {
     expect(reject).toHaveBeenCalledTimes(1);
   });
 
-  it("holds every button while the decision is on its way", async () => {
-    let answer: (() => void) | undefined;
-    const approve = () => new Promise<object>((resolve) => (answer = () => resolve({})));
+  it("cannot be dismissed while its decision is on its way, and then shows the call's error", async () => {
+    const answer = held<object>();
+    const approve = vi.fn(() => answer.promise);
     const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
     const onclose = vi.fn();
     render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose } });
     await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await vi.waitFor(() => expect(answer).toBeDefined());
-    for (const name of ["Cancel", "Reject", "Approve"]) {
+    await vi.waitFor(() => expect(approve).toHaveBeenCalled());
+
+    const dialog = screen.getByRole("dialog", { name: "Approve mac-studio?" });
+    expect(screen.getByRole("button", { name: "Approving…" })).toBeTruthy();
+    for (const name of ["Cancel", "Reject", "Approving…"]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
     }
-    answer?.();
-    await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
+    expect(pressEscape(dialog)).toBe(true);
+    forceClose(dialog);
+    expect((dialog as HTMLDialogElement).open).toBe(true);
+    expect(onclose).not.toHaveBeenCalled();
+
+    answer.reject(new ConnectError("node e1a3 is APPROVED", Code.NotFound));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This node is no longer waiting for approval. (node e1a3 is APPROVED)",
+    );
+    expect(onclose).not.toHaveBeenCalled();
+    expect(pressEscape(dialog)).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
   });
 
   it("shows why approving failed, with the server's message, and stays open", async () => {

@@ -12,8 +12,10 @@ import {
 import { Priority } from "../gen/homestead/v1/records_pb";
 import {
   bytes,
+  calendarDate,
   clockTime,
   dateTime,
+  offline,
   fullestDisk,
   gpu,
   machine,
@@ -101,8 +103,28 @@ describe("times", () => {
     expect(clockTime(at)).toBe("09:04");
   });
 
+  it("shows the local date", () => {
+    expect(calendarDate(at)).toBe("2026-12-04");
+  });
+
   it("shows the local date and time", () => {
     expect(dateTime(at)).toBe("2026-12-04 09:04");
+  });
+});
+
+describe("offline", () => {
+  it("says since when the node serving the page last heard from it, with the date in full", () => {
+    expect(offline(timestampFromDate(new Date(2026, 11, 4, 9, 14)))).toEqual({
+      text: "offline since 09:14",
+      title: "last heard 2026-12-04 09:14",
+    });
+  });
+
+  it("says when the node serving the page has not heard from it since that node started", () => {
+    expect(offline(undefined)).toEqual({
+      text: "offline, not heard from since the node serving this page started",
+      title: undefined,
+    });
   });
 });
 

@@ -15,7 +15,8 @@ import type {
   SkewedPair,
 } from "../gen/homestead/v1/public_pb";
 import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
-import { contractError, errorText, required } from "./api";
+import { contractError, required } from "./api";
+import { errorText } from "./outcomes";
 
 export const RECONNECT_DELAY_MS = 2_000;
 
