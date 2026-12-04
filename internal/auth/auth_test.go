@@ -710,8 +710,8 @@ func TestCompletingAResetEndsSessionsNotTokens(t *testing.T) {
 func TestLoginRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.T) {
 	f := newFixture(t)
 	f.setPassword(t, "old password")
-	f.svc.passwordChecked = func() {
-		f.svc.passwordChecked = nil
+	f.svc.credentialChecked = func() {
+		f.svc.credentialChecked = nil
 		if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
 			t.Fatalf("ChangePassword while Login checks = %v", err)
 		}
@@ -737,8 +737,8 @@ func TestLoginRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.T) {
 func TestChangePasswordRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.T) {
 	f := newFixture(t)
 	f.setPassword(t, "old password")
-	f.svc.passwordChecked = func() {
-		f.svc.passwordChecked = nil
+	f.svc.credentialChecked = func() {
+		f.svc.credentialChecked = nil
 		if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
 			t.Fatalf("ChangePassword while another checks = %v", err)
 		}
@@ -751,6 +751,55 @@ func TestChangePasswordRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.
 	}
 	_, err = f.svc.Login("newer password", addrC)
 	wantErr(t, "Login with the password of the refused change", err, ErrBadPassword)
+}
+
+// A setup code is single-use (controller's ruling). Of two CompleteSetups
+// with the same code, interleaved so that the second has checked the code
+// before the first writes, the second gets ErrSetupDone and writes nothing:
+// only the first password logs in. The hook runs the first at the moment the
+// second has checked the code, so the order is fixed, not left to timing.
+func TestCompleteSetupWithACodeUsedWhileItIsChecked(t *testing.T) {
+	f := newFixture(t)
+	code := f.issueCode(t)
+	f.svc.credentialChecked = func() {
+		f.svc.credentialChecked = nil
+		if err := f.svc.CompleteSetup(code, "first password", addrB); err != nil {
+			t.Fatalf("the first CompleteSetup, while the second checks = %v", err)
+		}
+	}
+
+	err := f.svc.CompleteSetup(code, "second password", addrA)
+	wantErr(t, "the second CompleteSetup, with the code the first used as it was checked", err, ErrSetupDone)
+	if _, err := f.svc.Login("first password", addrA); err != nil {
+		t.Fatalf("Login with the first password = %v", err)
+	}
+	_, err = f.svc.Login("second password", addrC)
+	wantErr(t, "Login with the second password", err, ErrBadPassword)
+}
+
+// A CompleteSetup whose code a newer reset replaced while it was checked gets
+// ErrSetupDone and writes nothing, and the newer code stays outstanding
+// (controller's ruling).
+func TestCompleteSetupWithACodeReplacedWhileItIsChecked(t *testing.T) {
+	f := newFixture(t)
+	first := f.issueCode(t)
+	var second string
+	f.svc.credentialChecked = func() {
+		f.svc.credentialChecked = nil
+		second = f.issueCode(t)
+	}
+
+	err := f.svc.CompleteSetup(first, "first password", addrA)
+	wantErr(t, "CompleteSetup with the code a reset replaced as it was checked", err, ErrSetupDone)
+	_, err = f.svc.Login("first password", addrA)
+	wantNoPassword(t, "Login after the refused CompleteSetup", err)
+	wantSetupNeeded(t, f.svc, true)
+	if err := f.svc.CompleteSetup(second, "second password", addrA); err != nil {
+		t.Fatalf("CompleteSetup with the newer code = %v", err)
+	}
+	if _, err := f.svc.Login("second password", addrA); err != nil {
+		t.Fatalf("Login with the second password = %v", err)
+	}
 }
 
 func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, token string) {

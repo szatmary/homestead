@@ -77,29 +77,26 @@ func (s *Service) checkAdminPassword(password, addr string, then func() error) (
 	if err != nil {
 		return "", err
 	}
-	if s.passwordChecked != nil {
-		s.passwordChecked()
-	}
+	s.afterCheck()
 	return stored, nil
 }
 
+// afterCheck runs credentialChecked, the hook of tests, if it is set.
+func (s *Service) afterCheck() {
+	if s.credentialChecked != nil {
+		s.credentialChecked()
+	}
+}
+
 // whilePasswordIs runs write, a write that a password checked against
-// stored allows, under passwordMu, if the admin password's hash is still
-// stored. If the password changed after the check, it fails with
+// stored allows, if the admin password's hash is still stored
+// (whileSecretIs). If the password changed after the check, it fails with
 // ErrBadPassword and does not run write: a session begun, or a password set,
 // with the old password must not outlast the change. The password was right
 // when it was checked, so it is not a failed attempt for the Limiter.
 func (s *Service) whilePasswordIs(stored string, write func() error) error {
-	s.passwordMu.Lock()
-	defer s.passwordMu.Unlock()
-	current, err := s.adminPassword()
-	if err != nil {
-		return err
-	}
-	if current != stored {
-		return fmt.Errorf("%w: the admin password changed while this one was checked", ErrBadPassword)
-	}
-	return write()
+	changed := fmt.Errorf("%w: the admin password changed while this one was checked", ErrBadPassword)
+	return s.whileSecretIs(secrets.SecretAdminPassword, []byte(stored), changed, write)
 }
 
 // tooManyAttempts is the error of an attempt from addr that the Limiter

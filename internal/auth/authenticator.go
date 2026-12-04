@@ -6,6 +6,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -68,16 +69,17 @@ type Service struct {
 	limiter *Limiter
 	gate    hashGate
 
-	// passwordMu orders writes of the admin password against writes of
-	// sessions (controller's ruling): a write that a checked password allows
-	// is made under it, only if the password is still the one checked
-	// (whilePasswordIs); a new password is stored, and every session ended,
-	// under it too. It is never held during a hash.
+	// passwordMu orders the writes of the admin password, the setup code and
+	// sessions against each other (controller's rulings): a write that a
+	// checked password or setup code allows is made under it, only if that
+	// credential is still the one checked (whileSecretIs), and a new setup
+	// code is written under it too. It is never held during a hash.
 	passwordMu sync.Mutex
-	// passwordChecked, if set, runs when a password has matched, after the
-	// hashGate is released and before what the match allows is written. It is
-	// a hook for tests, which change the password at that moment.
-	passwordChecked func()
+	// credentialChecked, if set, runs when a password or a setup code has
+	// matched, after the hashGate is released and before what the match
+	// allows is written (afterCheck). It is a hook for tests, which change the
+	// credential at that moment.
+	credentialChecked func()
 }
 
 // NewService returns the Service of a node: it reads s, opens and seals the
@@ -219,4 +221,23 @@ func (s *Service) putSecret(name string, value []byte) error {
 		return err
 	}
 	return s.writer.Write(k, rec, false)
+}
+
+// whileSecretIs runs write, a write that a credential checked against
+// checked, the value of the system secret called name, allows. It runs it
+// under passwordMu, and only if the secret still holds checked: if the secret
+// changed, or is gone, since the check, it returns changed and does not run
+// write. So no write rests on a credential that another write replaced or
+// spent while it was checked (controller's ruling).
+func (s *Service) whileSecretIs(name string, checked []byte, changed error, write func() error) error {
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
+	current, ok, err := s.openSecret(name)
+	if err != nil {
+		return err
+	}
+	if !ok || !bytes.Equal(current, checked) {
+		return changed
+	}
+	return write()
 }

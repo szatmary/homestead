@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"fmt"
 	"strings"
 
 	"github.com/szatmary/homestead/internal/records"
@@ -67,11 +68,15 @@ func (s *Service) SetupNeeded() (bool, error) {
 // IssueSetupCode makes a new setup code outstanding, in place of any that
 // was, and returns it. The store keeps only its hash, as a system secret.
 // The admin password, if one is set, stands until CompleteSetup replaces it.
+// It writes the code under passwordMu, so the code cannot change between a
+// CompleteSetup's last look at it and its deletion of it.
 func (s *Service) IssueSetupCode() (string, error) {
 	code, hash, err := NewSetupCode()
 	if err != nil {
 		return "", err
 	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	if err := s.putSecret(secrets.SecretSetupCode, hash); err != nil {
 		return "", err
 	}
@@ -86,7 +91,9 @@ func (s *Service) IssueSetupCode() (string, error) {
 // attempt. With no code outstanding it is ErrSetupDone; while addr waits
 // after a failure, or too many attempts were made, or another password is
 // being checked, ErrRateLimited; and with a wrong code ErrBadCode, which
-// addr waits after (Limiter).
+// addr waits after (Limiter). A setup code is single-use (controller's
+// ruling): if the code was used, or replaced by a newer one, while it was
+// checked, it is ErrSetupDone, and nothing is written (whileSecretIs).
 func (s *Service) CompleteSetup(code, password, addr string) error {
 	if err := checkPasswordLength(password); err != nil {
 		return err
@@ -117,12 +124,14 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 	if err != nil {
 		return err
 	}
-	s.passwordMu.Lock()
-	defer s.passwordMu.Unlock()
-	if err := s.setAdminPassword(encoded); err != nil {
-		return err
-	}
-	return s.writer.Delete(setupCodeKey)
+	s.afterCheck()
+	spent := fmt.Errorf("%w: the setup code was used, or replaced by a newer one, while this one was checked", ErrSetupDone)
+	return s.whileSecretIs(secrets.SecretSetupCode, want, spent, func() error {
+		if err := s.setAdminPassword(encoded); err != nil {
+			return err
+		}
+		return s.writer.Delete(setupCodeKey)
+	})
 }
 
 // ChangePassword sets newPassword as the admin password, if oldPassword,
