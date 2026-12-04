@@ -183,8 +183,10 @@ export type JoinOutcome = Message<"homestead.v1.JoinOutcome"> & {
   state: JoinState;
 
   /**
-   * REJECTED only: why, as the leader said it, which tells a user's
-   * rejection from an expired join. Empty when APPROVED.
+   * REJECTED: why, as the leader said it, which tells a user's rejection
+   * from an expired join. APPROVED: empty, unless the node could not note
+   * the address of the member it joined through; it then says so, and the
+   * node waits for a member to reach it.
    *
    * @generated from field: string reason = 2;
    */
@@ -578,12 +580,16 @@ export const LocalService: GenService<{
    *
    * Otherwise it sends the code once the leader holds this node's PENDING
    * record, and again, with a new code, if the join starts over; then the
-   * outcome as the stream's last message. Any other failure ends the stream
-   * with an error, and the daemon is UNINITIALIZED again.
+   * outcome as the stream's last message. Once the node is approved, the
+   * outcome is always that last message, APPROVED, and the daemon is a
+   * MEMBER. Any other failure ends the stream with an error, and the daemon
+   * is UNINITIALIZED again.
    *
    * The join lasts as long as the call: a caller that ends the call abandons
-   * the join, and the daemon returns to UNINITIALIZED. Refused unless the
-   * daemon is UNINITIALIZED.
+   * the join, and the daemon returns to UNINITIALIZED. So does a restart of
+   * the daemon, which ends the call. An approval that arrives as the caller
+   * goes away completes the join all the same: the daemon is a MEMBER, as
+   * its cluster records it. Refused unless the daemon is UNINITIALIZED.
    *
    * @generated from rpc homestead.v1.LocalService.Join
    */

@@ -30,6 +30,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/store"
@@ -555,6 +556,35 @@ func (announced) Announce(context.Context, discovery.Announcement) error {
 
 func (announced) AnnounceClusterName(context.Context, net.IP) error {
 	return errors.New("daemon test: a joining node announces no name")
+}
+
+// A node approved, which cannot note the address of the member it joined
+// through, has still joined: its join's outcome is APPROVED, and its reason,
+// also logged at Warn, says why the node waits for a member to reach it.
+// So does one whose join's outcome was lost as its caller went away.
+func TestApprovedJoinThatCannotNoteItsMemberSaysWhy(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	for _, tc := range []struct {
+		name string
+		last join.Progress
+		addr string
+		want string // in the reason
+	}{
+		{"address refused", join.Progress{State: pb.JoinState_JOIN_STATE_APPROVED, Via: uuid.New()}, "no port", "no port"},
+		{"outcome lost", join.Progress{State: pb.JoinState_JOIN_STATE_PENDING}, "member.example:7443", "caller went away"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := &logLines{}
+			d := &Daemon{cfg: Config{Log: slog.New(lines)}}
+			outcome := d.approved(core, tc.last, tc.addr)
+			if outcome.GetState() != pb.JoinState_JOIN_STATE_APPROVED || !strings.Contains(outcome.GetReason(), tc.want) || !strings.Contains(outcome.GetReason(), "waits for a member to reach it") {
+				t.Errorf("the outcome is %v, want APPROVED, with a reason that says %q, and that the node waits for a member to reach it", outcome, tc.want)
+			}
+			if got := lines.take(); len(got) != 1 || !strings.HasPrefix(got[0], "WARN ") || !strings.Contains(got[0], outcome.GetReason()) {
+				t.Errorf("the daemon logged %q, want the reason once, at Warn", got)
+			}
+		})
+	}
 }
 
 // A join through a member's address sends the code, then, once the leader

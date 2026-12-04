@@ -112,7 +112,7 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 	}
 	switch {
 	case core.id != nil:
-		return core, &pb.JoinOutcome{State: pb.JoinState_JOIN_STATE_APPROVED}, d.reachVia(core, last, addr)
+		return core, d.approved(core, last, addr), nil
 	case last.State == pb.JoinState_JOIN_STATE_REJECTED:
 		return nil, &pb.JoinOutcome{State: pb.JoinState_JOIN_STATE_REJECTED, Reason: last.Reason}, nil
 	case sendErr != nil:
@@ -147,19 +147,26 @@ func (d *Daemon) follow(progress <-chan join.Progress, send func(*pb.LocalServic
 	return last, sendErr
 }
 
-// reachVia gives a node that joined through the member at addr that
-// member's address: it knows no other, and reaches the cluster through it.
-// A node whose join's outcome was lost, as its caller went away, knows not
-// which member it joined through, and waits for its cluster to reach it.
-func (d *Daemon) reachVia(core *Core, last join.Progress, addr string) error {
+// approved returns the outcome of a join, through the member at addr, that
+// made core a member: APPROVED, whatever follows. It gives core that
+// member's address, last's Via: the node knows no other, and reaches the
+// cluster through it. A node that cannot, as one whose join's outcome was
+// lost as its caller went away, which knows not which member it joined
+// through, has joined all the same: it waits for a member to reach it, and
+// the outcome's reason says why, which the daemon logs at Warn.
+func (d *Daemon) approved(core *Core, last join.Progress, addr string) *pb.JoinOutcome {
+	outcome := &pb.JoinOutcome{State: pb.JoinState_JOIN_STATE_APPROVED}
+	var problem string
 	if last.State != pb.JoinState_JOIN_STATE_APPROVED {
-		d.cfg.Log.Warn("this node's join was approved as its caller went away, so it knows no member's address: it waits for a member to reach it", "via", addr)
-		return nil
+		problem = "this node's join was approved as its caller went away, so it knows not which member it joined through"
+	} else if err := core.Table().Hint(membership.PeerAddr{ID: last.Via, Addr: addr}); err != nil {
+		problem = fmt.Sprintf("this node could not note the address of the member it joined through: %v", err)
 	}
-	if err := core.Table().Hint(membership.PeerAddr{ID: last.Via, Addr: addr}); err != nil {
-		return fmt.Errorf("daemon: join: %w", err)
+	if problem != "" {
+		outcome.Reason = problem + ": it waits for a member to reach it"
+		d.cfg.Log.Warn(outcome.Reason, "via", addr)
 	}
-	return nil
+	return outcome
 }
 
 // discover looks for clusters on the local network for browseWindow, or

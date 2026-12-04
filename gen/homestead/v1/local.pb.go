@@ -462,8 +462,10 @@ type JoinOutcome struct {
 	// or its join expired, and the daemon is UNINITIALIZED again. Never
 	// PENDING, which a code stands for, or UNSPECIFIED.
 	State JoinState `protobuf:"varint,1,opt,name=state,proto3,enum=homestead.v1.JoinState" json:"state,omitempty"`
-	// REJECTED only: why, as the leader said it, which tells a user's
-	// rejection from an expired join. Empty when APPROVED.
+	// REJECTED: why, as the leader said it, which tells a user's rejection
+	// from an expired join. APPROVED: empty, unless the node could not note
+	// the address of the member it joined through; it then says so, and the
+	// node waits for a member to reach it.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
