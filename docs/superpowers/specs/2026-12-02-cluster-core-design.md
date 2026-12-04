@@ -653,11 +653,18 @@ or leaves:
   fails with an error saying so. Doing it would destroy the CA key and the
   whole store.
 - **A leader hands off before it goes.** If the node being demoted or
-  removed is the current leader, it first writes the change, waits until
-  another leader-eligible node confirms it holds every record up to and
-  including that change, and only then stops leading and deletes its
-  files. If no peer confirms within 30 seconds, the call fails and nothing
-  changes.
+  removed is the current leader, all of this has 30 seconds:
+  1. It brings one other leader-eligible node up to date. If none can be
+     brought up to date in time, the call fails and nothing changes.
+  2. It writes the change, which ends its own eligibility.
+  3. It waits until that node confirms it holds the change.
+  4. Only then does it delete its files.
+
+  If the confirmation in step 3 does not come in time, the call reports
+  that the change is written but not yet confirmed. The node keeps its
+  files and keeps trying, and deletes them only once a peer confirms.
+  (The change cannot be taken back after step 2: a node that has given up
+  leading cannot write the undo. Designer's call, 2026-12-03.)
 
 ### Leaving and removal
 

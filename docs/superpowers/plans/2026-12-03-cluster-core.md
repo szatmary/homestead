@@ -755,7 +755,7 @@ Task 14 of the original plan, split by the controller (2026-12-03) into 14a (joi
   func (c *Core) OnRemoved()                                    // called when a verified member answers with ca.ErrRemoved: WipeCluster, return to uninitialized
   func (c *Core) ResyncIfAhead() error                          // spec §12 "A clock that was ahead"
   ```
-  Hand-off: write the change, run `replication.MergeWith` against one connected eligible peer with a 30s deadline, and only on success stop leading and delete local files. Promotion: the node sees its own record become ranked (via `Members`), opens a store, merges, refreshes its keyring, restarts probation. Eligibility also requires holding the data key (spec §12): a promoted node is not eligible until housekeeping's wrap for it arrives and unwraps. Demotion: the node sees its record become `NEVER`, closes and deletes `store.db`.
+  Hand-off (spec §12, one 30s deadline): bring one connected eligible peer up to date with `replication.MergeWith` (failure → `ErrHandoffTimeout`, nothing written); write the change; `MergeWith` that peer again so it confirms the change; only then delete local files. An unconfirmed change keeps the files and keeps trying. Promotion: the node sees its own record become ranked (via `Members`), opens a store, merges, refreshes its keyring, restarts probation. Eligibility also requires holding the data key (spec §12): a promoted node is not eligible until housekeeping's wrap for it arrives and unwraps. Demotion: the node sees its record become `NEVER`, closes and deletes `store.db`.
 
 - [ ] **tests:**
   - `TestPromotedNodeIsNotEligibleUntilItsWrapArrives` — housekeeping held back: the promoted node never reports eligible; once its wrap arrives it becomes eligible after probation.
@@ -765,6 +765,7 @@ Task 14 of the original plan, split by the controller (2026-12-03) into 14a (joi
   - `TestDemoteLeaderHandsOffFirst` [14] — write a setting, demote the leader immediately: the new leader holds that setting and the demotion; the old leader has no `store.db`.
   - `TestDemoteLastEligibleRefused` and `TestRemoveLastEligibleRefused` [14] → `ErrLastEligible`, nothing changed.
   - `TestHandoffTimeoutChangesNothing` — leader cut off from all eligible peers: `SetPriority(self, NEVER)` → `ErrHandoffTimeout`; still leader, store intact.
+  - `TestUnconfirmedHandoffKeepsFiles` — the link to the chosen peer is cut right after the write: the call reports the change as written but unconfirmed, the node keeps `store.db`, and deletes it once the peer confirms after the link returns.
   - `TestLeaveThenJoinIsNewNode` [15] — new UUID; the old record stays REMOVED.
   - `TestLeaveUnreachableNeedsForce`; `TestLeaveLastEligibleNeedsDestroyCluster`.
   - `TestRemovedNodeWipesItself` — after removal the node's data dir holds no cluster files and its state is uninitialized.
