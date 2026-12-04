@@ -86,7 +86,9 @@ type Env struct {
 	// daemon's, whose local socket the local commands call.
 	DataDir string
 	// ConfigDir is the user's config directory, which holds the saved login
-	// (config.go); empty when the system names none for the user.
+	// (config.go). Empty: the one os.UserConfigDir names, asked for only by
+	// a command that needs the login, which fails with its error when it
+	// names none.
 	ConfigDir string
 	// Dialer opens every connection the tool makes: to the local socket, and
 	// to the cluster.

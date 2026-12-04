@@ -55,16 +55,12 @@ func run(args []string) int {
 }
 
 // toolEnv is the command-line tool's Env, from this process: the system's
-// data directory, the user's config directory, or none when the system names
-// none for the user (cli.Env), and whether standard input is a terminal.
+// data directory, the user's config directory, which the tool asks
+// os.UserConfigDir for when a command needs it (cli.Env), and whether
+// standard input is a terminal.
 func toolEnv() cli.Env {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		configDir = "" // a command that needs it says so (cli.Env)
-	}
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
-		ConfigDir:  configDir,
 		Dialer:     &net.Dialer{},
 		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
 	}

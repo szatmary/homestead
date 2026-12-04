@@ -34,16 +34,16 @@ const (
 	configFileMode = 0o600
 )
 
-// errNoConfigDir is the error of a command that needs the saved login, run
-// with no config directory, Env.ConfigDir empty: os.UserConfigDir names none
-// without $HOME, or on Linux with a relative $XDG_CONFIG_HOME.
-var errNoConfigDir = errors.New("this user has no config directory, where homestead login keeps its token: set $HOME, or on Linux an absolute $XDG_CONFIG_HOME")
-
 // configPath returns the path of the saved login in configDir, the user's
-// config directory.
+// config directory; when configDir is empty, in the one os.UserConfigDir
+// names, whose error says why when it names none.
 func configPath(configDir string) (string, error) {
 	if configDir == "" {
-		return "", errNoConfigDir
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", fmt.Errorf("find this user's config directory, which holds the saved login: %w", err)
+		}
+		configDir = dir
 	}
 	return filepath.Join(configDir, configDirName, configFileName), nil
 }

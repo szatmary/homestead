@@ -260,6 +260,23 @@ func TestConfigFileMode0600(t *testing.T) {
 	}
 }
 
+// With no config directory given, the saved login is in the one that
+// os.UserConfigDir names; when it names none, a command that needs the login
+// says why, in os.UserConfigDir's own words.
+func TestNoConfigDirSaysWhy(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	_, why := os.UserConfigDir()
+	if why == nil {
+		t.Fatal("os.UserConfigDir names a directory with no $HOME and no $XDG_CONFIG_HOME")
+	}
+	u := &user{env: Env{DataDir: t.TempDir(), Dialer: &dials{}}}
+	r := u.run("", "nodes")
+	if r.code != 1 || !strings.Contains(r.stderr, why.Error()) {
+		t.Errorf("homestead nodes with no config directory = %v, want exit 1, saying %q", r, why)
+	}
+}
+
 // nodes lists each node with its state, role and usage.
 func TestNodesListsUsage(t *testing.T) {
 	c := newCluster(t, gpuReading{Available: true, Percent: 42, MemUsed: 1 << 30})
