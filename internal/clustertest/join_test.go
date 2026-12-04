@@ -20,11 +20,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -271,6 +271,15 @@ func TestJoinViaNonLeaderIsRelayed(t *testing.T) {
 		if by := held(t, leader, nodeKey(id)).Stamp.Node; by != leader.Core.ID() {
 			t.Fatalf("the PENDING record was written by %s, want the leader, %s", by, leader.Core.ID())
 		}
+		// Only the leader decides on a join: the member refuses, naming it.
+		for name, decide := range map[string]func() error{
+			"Approve": func() error { return member.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL) },
+			"Reject":  func() error { return member.Core.Joins().Reject(id) },
+		} {
+			if err := decide(); !errors.Is(err, daemon.ErrNotLeader) || !strings.Contains(err.Error(), leader.Core.ID().String()) {
+				t.Errorf("%s on the member = %v, want daemon.ErrNotLeader naming the leader, %s", name, err, leader.Core.ID())
+			}
+		}
 		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
 			t.Fatal(err)
 		}
@@ -296,18 +305,7 @@ func TestJoinSurvivesALeaderChangeWhilePending(t *testing.T) {
 		c.pending(progress)
 		c.Eventually(holds(t, member, nodeKey(id)), "the PENDING record does not reach the member")
 
-		own, ok, err := records.Node(leader.Core.Store(), member.Core.ID())
-		if err != nil || !ok {
-			t.Fatalf("the leader holds no record of the member: %v", err)
-		}
-		own.Priority = pb.Priority_PRIORITY_PREFER
-		value, err := proto.Marshal(own)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := leader.Core.Write(nodeKey(member.Core.ID()), value, false); err != nil {
-			t.Fatal(err)
-		}
+		updateNode(t, leader, member, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
 		c.Eventually(leads(member, leader, member), "the member made PREFER does not lead")
 		c.Advance(oneRound) // the old leader looks, sees it no longer leads, and ends the wait
 
@@ -1037,7 +1035,7 @@ func TestRemovedNodeRefused(t *testing.T) {
 		removed := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, removed), "the first node does not lead")
-		markRemoved(t, leader, removed)
+		updateNode(t, leader, removed, func(rec *pb.NodeRecord) { rec.State = pb.NodeState_NODE_STATE_REMOVED })
 
 		peers := c.peerService(t, leader.addr, nodeCertificate(t, leader), leader, removed.addr)
 		ctx := transport.WithPeer(t.Context(), removed.Core.ID())
@@ -1050,23 +1048,6 @@ func TestRemovedNodeRefused(t *testing.T) {
 			t.Fatalf("the removed node stopped with %v, want transport.ErrRemoved", err)
 		}
 	})
-}
-
-// markRemoved has leader, which leads, record n as REMOVED.
-func markRemoved(t *testing.T, leader, n *Node) {
-	t.Helper()
-	rec, ok, err := records.Node(leader.Core.Store(), n.Core.ID())
-	if err != nil || !ok {
-		t.Fatalf("%s holds no record of %s: %v", leader.Name, n.Name, err)
-	}
-	rec.State = pb.NodeState_NODE_STATE_REMOVED
-	value, err := proto.Marshal(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := leader.Core.Write(nodeKey(n.Core.ID()), value, true); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A certificate that the cluster CA signed for an approved member's UUID,

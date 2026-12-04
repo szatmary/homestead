@@ -188,8 +188,11 @@ func promotedRecord(t *testing.T, core *Core, peer uuid.UUID) store.Record {
 // promote makes peer PREFER with a write of core's, which deposes core.
 func promote(t *testing.T, core *Core, peer uuid.UUID) {
 	t.Helper()
-	r := promotedRecord(t, core, peer)
-	if err := core.Write(r.Key, r.Value, false); err != nil {
+	err := core.UpdateNode(peer, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		rec.Priority = pb.Priority_PRIORITY_PREFER
+		return rec, nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if core.IsLeader() {

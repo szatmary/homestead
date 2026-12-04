@@ -97,7 +97,7 @@ func TestExpiredCertRenews(t *testing.T) {
 		c.Advance(probation + oneRound)
 		c.Eventually(func() bool { return leader.Core.IsLeader() && c.validNow(leader)() },
 			"the leader does not renew its own expired certificates once it leads")
-		markRemoved(t, leader, removed)
+		updateNode(t, leader, removed, func(rec *pb.NodeRecord) { rec.State = pb.NodeState_NODE_STATE_REMOVED })
 
 		// The member's expired certificate is refused on every call but
 		// RenewCert, and the removed node's on RenewCert too.

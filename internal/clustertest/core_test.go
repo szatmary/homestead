@@ -103,6 +103,22 @@ func writeSetting(t *testing.T, n *Node, name, value string) {
 	}
 }
 
+// updateNode has leader, which must lead, change its record of n, as change
+// says, with daemon.Core.UpdateNode.
+func updateNode(t *testing.T, leader, n *Node, change func(rec *pb.NodeRecord)) {
+	t.Helper()
+	err := leader.Core.UpdateNode(n.Core.ID(), func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if rec == nil {
+			return nil, fmt.Errorf("%s holds no record of %s", leader.Name, n.Name)
+		}
+		change(rec)
+		return rec, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // held returns the record at k in n's store.
 func held(t *testing.T, n *Node, k store.Key) store.Record {
 	t.Helper()
@@ -416,22 +432,7 @@ func TestPriorityChangeMovesLeadershipWithoutHeartbeat(t *testing.T) {
 		c.Eventually(leads(leader, all...), "the NORMAL node does not lead the two AVOID nodes")
 		c.Eventually(c.storesEqual(all...), "the stores differ")
 
-		r, ok, err := leader.Core.Store().Get(store.Key{Kind: store.KindNode, ID: promoted.Core.ID().String()})
-		if err != nil || !ok {
-			t.Fatalf("the leader holds no record of %s: %v", promoted.Name, err)
-		}
-		var rec pb.NodeRecord
-		if err := proto.Unmarshal(r.Value, &rec); err != nil {
-			t.Fatal(err)
-		}
-		rec.Priority = pb.Priority_PRIORITY_PREFER
-		value, err := proto.Marshal(&rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := leader.Core.Write(r.Key, value, false); err != nil {
-			t.Fatal(err)
-		}
+		updateNode(t, leader, promoted, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
 		if id, ok := leader.Core.Leader(); !ok || id != promoted.Core.ID() {
 			t.Fatalf("right after the write, the writer takes %v (%v) to lead, want %s", id, ok, promoted.Name)
 		}

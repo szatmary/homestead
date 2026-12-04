@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -127,7 +126,7 @@ func TestWorkerWhosePriorityChangesRunsOnAsAWorker(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 
-		setPriority(t, leader, worker, pb.Priority_PRIORITY_PREFER)
+		updateNode(t, leader, worker, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
 		c.Eventually(func() bool { return len(worker.logged(slog.LevelWarn, "not yet supported")) > 0 },
 			"the worker does not say that a change of its priority is not yet supported")
 		c.Advance(twoRounds)
@@ -145,21 +144,4 @@ func TestWorkerWhosePriorityChangesRunsOnAsAWorker(t *testing.T) {
 			t.Errorf("the leader's last heartbeat from the worker: %+v, %v; want one that does not say it is eligible", p.Heartbeat, ok)
 		}
 	})
-}
-
-// setPriority has leader, which leads, record n with priority.
-func setPriority(t *testing.T, leader, n *Node, priority pb.Priority) {
-	t.Helper()
-	rec, ok, err := records.Node(leader.Core.Store(), n.Core.ID())
-	if err != nil || !ok {
-		t.Fatalf("%s holds no record of %s: %v", leader.Name, n.Name, err)
-	}
-	rec.Priority = priority
-	value, err := proto.Marshal(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := leader.Core.Write(nodeKey(n.Core.ID()), value, false); err != nil {
-		t.Fatal(err)
-	}
 }

@@ -138,7 +138,7 @@ type Core struct {
 	certs    atomic.Pointer[heldCerts]
 	renewals *failureLog[struct{}] // of the renewals of this node's certificates
 
-	writeMu sync.Mutex // serializes this node's writes, each with its checks of the store (checkedPut)
+	writeMu sync.Mutex // serializes this node's writes, each with its reads of the store (write)
 
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation

@@ -16,7 +16,6 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
-	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -48,8 +47,8 @@ func (s *Server) RenewCert(ctx context.Context, req *pb.RenewCertRequest) (*pb.R
 // Reissue issues node id, an approved member, new node and web certificates
 // naming hostname (Deps.IssueCerts), and returns them with both CA
 // certificates. If hostname is not the one id's node record holds, it first
-// writes it to the record, through the write path and so records.Check.
-// Only the leader reissues: it is RenewCert's work for its caller, and the
+// writes it to the record, with Deps.UpdateNode and so records.Check. Only
+// the leader reissues: it is RenewCert's work for its caller, and the
 // leader's own renewal. Its errors are a call's: InvalidArgument for a
 // hostname that is not one DNS label, FailedPrecondition for a node that is
 // not an approved member, and leaderError's otherwise.
@@ -57,21 +56,16 @@ func (s *Server) Reissue(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	if err := ca.CheckLabel(hostname); err != nil {
 		return nodefiles.Certs{}, invalid("renew the certificates of node %s: hostname: %v", id, err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok, err := records.Node(s.d.Store(), id)
-	if err != nil {
-		return nodefiles.Certs{}, storeError(err)
-	}
-	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		return nodefiles.Certs{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf(
-			"join: renew the certificates of node %s: the leader's store holds no APPROVED record of it", id))
-	}
-	if rec.GetHostname() != hostname {
-		rec.Hostname = hostname
-		if err := s.writeNode(rec); err != nil {
-			return nodefiles.Certs{}, s.leaderError("RenewCert", err)
+	err := s.d.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf(
+				"join: renew the certificates of node %s: the leader's store holds no APPROVED record of it", id))
 		}
+		rec.Hostname = hostname // no change, and no write, if it names hostname already
+		return rec, nil
+	})
+	if err != nil {
+		return nodefiles.Certs{}, s.updateError("RenewCert", err)
 	}
 	certs, err := s.d.IssueCerts(id, hostname)
 	if err != nil {

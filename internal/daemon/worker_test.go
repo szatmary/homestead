@@ -48,9 +48,7 @@ func workerFiles(t *testing.T, first *Core, list func(worker *nodefiles.Identity
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(nodeKey(id.ID), encode(t, recordstest.NodeOf(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)), false); err != nil {
-		t.Fatal(err)
-	}
+	putNode(t, first, recordstest.NodeOf(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER))
 	certs, err := first.IssueCerts(id.ID, "node")
 	if err != nil {
 		t.Fatal(err)

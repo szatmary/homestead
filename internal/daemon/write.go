@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/hlc"
@@ -26,28 +27,102 @@ var (
 
 // Write stores value at k with a fresh stamp, if this node leads, and returns
 // once the record is on this node's disk. The record must pass records.Check;
-// one that does not is an error, and nothing is written.
+// one that does not is an error, and nothing is written. A node record is
+// refused (errNodeRecord): UpdateNode writes those.
 func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
-	return c.requireMember("Write").write(store.Record{Key: k, Value: value, Sticky: sticky})
+	return c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky})
 }
 
 // Delete stores a deletion marker at k with a fresh stamp, under the rules of
-// Write. A node record may be deleted only while it is PENDING: rejection
-// and expiry are the only reasons to delete one (spec §11). Deleting any
-// other is refused, and nothing is written.
+// Write.
 func (c *Core) Delete(k store.Key) error {
-	return c.requireMember("Delete").write(store.Record{Key: k, Deleted: true})
+	return c.requireMember("Delete").writeRecord(store.Record{Key: k, Deleted: true})
 }
 
-// write stores r, as Write and Delete describe, and brings this node's
-// in-memory state up to date with it before returning, so a caller that
-// changed a node record sees the leader it now chooses.
-func (c *Core) write(r store.Record) error {
+// errNodeRecord means Write or Delete was asked to write a node record, which
+// only UpdateNode writes.
+var errNodeRecord = errors.New("daemon: a node record is written only by UpdateNode, which changes the record the store holds")
+
+// writeRecord stores r, a record of any kind but a node record, as Write and
+// Delete describe.
+func (c *Core) writeRecord(r store.Record) error {
+	if r.Key.Kind == store.KindNode {
+		return fmt.Errorf("%w: refused the write of %s/%s", errNodeRecord, r.Key.Kind, r.Key.ID)
+	}
+	return c.write(func() (store.Record, bool, error) { return r, true, nil })
+}
+
+// UpdateNode changes the record of node id, if this node leads. It is the
+// one way this node writes a node record, so that no two changes of one
+// record interleave, and none is lost: under writeMu, it reads the live
+// record of id, and calls change with a copy of it, or with nil if the store
+// holds none. change returns the record the store is to hold for id in its
+// place, or nil for none:
+//   - a record is written, sticky if it is REMOVED, as records.Check
+//     requires; it must pass records.Check under id's key;
+//   - nil deletes the record, which must be PENDING (errDeleteNotPending):
+//     rejection and expiry are the only reasons to delete one (spec §11);
+//   - what the store holds already, the record unchanged or nil for none,
+//     writes nothing.
+//
+// An error from change is returned as it is, and nothing is written. change
+// runs under writeMu: it may read the store, which no write changes before
+// its record is written, and must not write.
+func (c *Core) UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error {
+	return c.requireMember("UpdateNode").write(func() (store.Record, bool, error) {
+		return c.nodeChange(id, change)
+	})
+}
+
+// errDeleteNotPending means a change would delete a node record that is not
+// PENDING.
+var errDeleteNotPending = errors.New("daemon: only a PENDING node record may be deleted, as a join is rejected or expires")
+
+// nodeChange returns the record that UpdateNode writes for change of node
+// id's record, and false if it writes none. writeMu must be held.
+func (c *Core) nodeChange(id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRecord, error)) (store.Record, bool, error) {
+	current, held, err := records.Node(c.store, id)
+	if err != nil {
+		return store.Record{}, false, err
+	}
+	var given *pb.NodeRecord
+	if held {
+		given = proto.Clone(current).(*pb.NodeRecord)
+	}
+	next, err := change(given)
+	if err != nil {
+		return store.Record{}, false, err
+	}
+	k := store.Key{Kind: store.KindNode, ID: id.String()}
+	switch {
+	case next == nil && !held:
+		return store.Record{}, false, nil
+	case next == nil && current.GetState() != pb.NodeState_NODE_STATE_PENDING:
+		return store.Record{}, false, fmt.Errorf("%w: node %s is %v", errDeleteNotPending, id, current.GetState())
+	case next == nil:
+		return store.Record{Key: k, Deleted: true}, true, nil
+	case held && proto.Equal(next, current):
+		return store.Record{}, false, nil
+	}
+	value, err := proto.Marshal(next)
+	if err != nil {
+		return store.Record{}, false, fmt.Errorf("daemon: encode the record of node %s: %w", id, err)
+	}
+	return store.Record{Key: k, Value: value, Sticky: next.GetState() == pb.NodeState_NODE_STATE_REMOVED}, true, nil
+}
+
+// write stores the record that next returns, if this node leads, and brings
+// this node's in-memory state up to date with it before returning, so a
+// caller that changed a node record sees the leader it now chooses. next
+// runs under writeMu, which serializes this node's writes, so no write comes
+// between its reads of the store and the write of the record it returns; it
+// returns false to write nothing.
+func (c *Core) write(next func() (store.Record, bool, error)) error {
 	if err := c.checkLeading(); err != nil {
 		return err
 	}
-	stored, err := c.checkedPut(r)
-	if err != nil {
+	stored, wrote, err := c.lockedPut(next)
+	if err != nil || !wrote {
 		return err
 	}
 	// Before applied, which may wake the replicator: it must see the write.
@@ -55,44 +130,20 @@ func (c *Core) write(r store.Record) error {
 	return c.applied(stored)
 }
 
-// checkedPut makes the checks of the store that r must pass, and stores r
-// with put, under writeMu: a deletion of a node record must find the record
-// PENDING (checkDeletable). Every write of this node goes through it, so no
-// write comes between that check and the deletion, and every writer of node
-// records, now or later, keeps the rule without a lock of its own.
-func (c *Core) checkedPut(r store.Record) (store.Record, error) {
+// lockedPut stores the record that next returns with put, under writeMu, and
+// returns it, and whether next returned one.
+func (c *Core) lockedPut(next func() (store.Record, bool, error)) (store.Record, bool, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if r.Deleted && r.Key.Kind == store.KindNode {
-		if err := c.checkDeletable(r.Key); err != nil {
-			return store.Record{}, err
-		}
+	r, ok, err := next()
+	if err != nil || !ok {
+		return store.Record{}, false, err
 	}
-	return put(c.store, c.hlc, r)
-}
-
-// errDeleteNotPending means a write would delete a node record that is not
-// PENDING.
-var errDeleteNotPending = errors.New("daemon: only a PENDING node record may be deleted, as a join is rejected or expires")
-
-// checkDeletable returns nil if the store holds a live PENDING record at k, a
-// node record's key, and errDeleteNotPending, saying what it holds,
-// otherwise. A key that is not a UUID in canonical form holds none.
-func (c *Core) checkDeletable(k store.Key) error {
-	id, err := uuid.Parse(k.ID)
-	if err != nil || id.String() != k.ID {
-		return fmt.Errorf("%w: %q is not a node's UUID in canonical form, under which no node record is held", errDeleteNotPending, k.ID)
+	stored, err := put(c.store, c.hlc, r)
+	if err != nil {
+		return store.Record{}, false, err
 	}
-	n, ok, err := records.Node(c.store, id)
-	switch {
-	case err != nil:
-		return err
-	case !ok:
-		return fmt.Errorf("%w: the store holds no live record of node %s", errDeleteNotPending, id)
-	case n.GetState() != pb.NodeState_NODE_STATE_PENDING:
-		return fmt.Errorf("%w: node %s is %v", errDeleteNotPending, id, n.GetState())
-	}
-	return nil
+	return stored, true, nil
 }
 
 // checkLeading returns nil if this node leads, and ErrNoLeader or

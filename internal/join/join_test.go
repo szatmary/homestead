@@ -245,14 +245,7 @@ func TestFalseRevealRejected(t *testing.T) {
 func TestJoinUnderAKnownNodeIDIsRefused(t *testing.T) {
 	core, _ := newLeader(t)
 	removed := uuid.New()
-	rec := recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
-	value, err := proto.Marshal(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Write(nodeKey(removed), value, true); err != nil {
-		t.Fatal(err)
-	}
+	putNode(t, core, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
 	rejected, _ := joinPending(t, core)
 	if err := core.Joins().Reject(rejected.id.ID); err != nil {
 		t.Fatal(err)
@@ -280,16 +273,9 @@ func TestJoinUnderAKnownNodeIDIsRefused(t *testing.T) {
 		if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
 			t.Fatal(err)
 		}
-		taken := recordstest.NodeOf(t, j.id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
-		value, err := proto.Marshal(taken)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := core.Write(nodeKey(j.id.ID), value, false); err != nil {
-			t.Fatal(err)
-		}
+		putNode(t, core, recordstest.NodeOf(t, j.id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 		before, _ := lookup(t, core, nodeKey(j.id.ID))
-		_, err = core.Joins().JoinReveal(t.Context(), j.revealRequest())
+		_, err := core.Joins().JoinReveal(t.Context(), j.revealRequest())
 		wantCode(t, err, connect.CodeAlreadyExists, j.id.ID.String())
 		if after, _ := lookup(t, core, nodeKey(j.id.ID)); !reflect.DeepEqual(after, before) {
 			t.Errorf("the record became %+v, want it as it was, %+v", after, before)

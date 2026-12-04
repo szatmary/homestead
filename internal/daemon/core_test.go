@@ -261,45 +261,52 @@ func TestRestartedNodeServesProbation(t *testing.T) {
 func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	id := core.ID()
-	own, ok, err := records.Node(core.Store(), id)
-	if err != nil || !ok {
-		t.Fatalf("no record of the node itself: %v", err)
-	}
-	node := func(edit func(n *pb.NodeRecord)) []byte {
-		n := proto.Clone(own).(*pb.NodeRecord)
-		edit(n)
-		return encode(t, n)
-	}
 	setting := func(name, value string) []byte { return encode(t, &pb.SettingRecord{Name: name, Value: value}) }
+	write := func(k store.Key, value []byte) func() error {
+		return func() error { return core.Write(k, value, false) }
+	}
+	ownChanged := func(edit func(n *pb.NodeRecord)) func() error {
+		return func() error {
+			return core.UpdateNode(id, func(own *pb.NodeRecord) (*pb.NodeRecord, error) {
+				edit(own)
+				return own, nil
+			})
+		}
+	}
 	settingKey := func(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
 	before, err := core.Store().Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name   string
-		key    store.Key
-		value  []byte
-		sticky bool
-		want   string
+		name  string
+		write func() error
+		want  string
 	}{
-		{"a sticky approved node record", nodeKey(id), node(func(*pb.NodeRecord) {}), true, "sticky"},
-		{"a REMOVED node record that is not sticky", nodeKey(id), node(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_REMOVED }), false, "sticky"},
-		{"a node record with no priority", nodeKey(id), node(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), false, "invalid priority"},
-		{"an approved node record with no certificate key", nodeKey(id), node(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), false, "cert_public_key"},
-		{"an approved node record whose wrapping key does not parse", nodeKey(id), node(func(n *pb.NodeRecord) { n.WrapPublicKey = []byte("not a key") }), false, "wrap_public_key: it does not parse"},
-		{"a probation of 0 seconds", settingKey(records.SettingProbationSeconds), setting(records.SettingProbationSeconds, "0"), false, records.SettingProbationSeconds},
-		{"a setting no one defines", settingKey("colour"), setting("colour", "blue"), false, "not a setting of the cluster"},
+		{"a node record with no priority", ownChanged(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), "invalid priority"},
+		{"an approved node record with no certificate key", ownChanged(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), "cert_public_key"},
+		{"an approved node record whose wrapping key does not parse", ownChanged(func(n *pb.NodeRecord) { n.WrapPublicKey = []byte("not a key") }), "wrap_public_key: it does not parse"},
+		{"a node record under another node's UUID", func() error {
+			return core.UpdateNode(uuid.New(), func(*pb.NodeRecord) (*pb.NodeRecord, error) {
+				return recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL), nil
+			})
+		}, "is not the UUID of its key"},
+		{"a probation of 0 seconds", write(settingKey(records.SettingProbationSeconds), setting(records.SettingProbationSeconds, "0")), records.SettingProbationSeconds},
+		{"a setting no one defines", write(settingKey("colour"), setting("colour", "blue")), "not a setting of the cluster"},
 		{
 			"a key wrap stored under another node's ID",
-			store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(strings.Repeat("ab", records.DataKeyIDBytes), uuid.New())},
-			encode(t, &pb.KeyWrapRecord{DataKeyId: strings.Repeat("ab", records.DataKeyIDBytes), NodeId: id.String(), Wrapped: []byte("w")}),
-			false, "key-wrap ID",
+			write(store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(strings.Repeat("ab", records.DataKeyIDBytes), uuid.New())},
+				encode(t, &pb.KeyWrapRecord{DataKeyId: strings.Repeat("ab", records.DataKeyIDBytes), NodeId: id.String(), Wrapped: []byte("w")})),
+			"key-wrap ID",
 		},
+		// Only UpdateNode writes a node record, from the record the store
+		// holds, so no change of it is lost.
+		{"a node record written by Write", write(nodeKey(id), encode(t, recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))), errNodeRecord.Error()},
+		{"a node record deleted by Delete", func() error { return core.Delete(nodeKey(id)) }, errNodeRecord.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := core.Write(tc.key, tc.value, tc.sticky); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Write = %v, want a refusal saying %q", err, tc.want)
+			if err := tc.write(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the write = %v, want a refusal saying %q", err, tc.want)
 			}
 		})
 	}
@@ -372,11 +379,17 @@ func approve(t *testing.T, core *Core, state pb.NodeState) *nodefiles.Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	value := encode(t, recordstest.NodeOf(t, id, state, pb.Priority_PRIORITY_NORMAL))
-	if err := core.Write(nodeKey(id.ID), value, false); err != nil {
+	putNode(t, core, recordstest.NodeOf(t, id, state, pb.Priority_PRIORITY_NORMAL))
+	return id
+}
+
+// putNode writes rec, through core, in place of the record the store holds of
+// its node, if any.
+func putNode(t *testing.T, core *Core, rec *pb.NodeRecord) {
+	t.Helper()
+	if err := core.UpdateNode(uuid.MustParse(rec.GetId()), func(*pb.NodeRecord) (*pb.NodeRecord, error) { return rec, nil }); err != nil {
 		t.Fatal(err)
 	}
-	return id
 }
 
 func TestIssueCertsSignsTheRecordedKeys(t *testing.T) {
@@ -430,50 +443,117 @@ func TestIssueCertsRefusesANodeThatIsNotAMember(t *testing.T) {
 	}
 }
 
+// deleted is the change of UpdateNode that deletes a node record.
+func deleted(*pb.NodeRecord) (*pb.NodeRecord, error) { return nil, nil }
+
 // Rejection and expiry are the only reasons to delete a node record (spec
-// §11): the write path deletes a PENDING one, and refuses to delete any
-// other, changing nothing.
+// §11): UpdateNode deletes a PENDING one, and refuses to delete any other,
+// changing nothing.
 func TestDeletingANonPendingNodeRecordIsRefused(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
 	approved := approve(t, core, pb.NodeState_NODE_STATE_APPROVED).ID
 	removed := uuid.New()
-	if err := core.Write(nodeKey(removed), encode(t, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), true); err != nil {
-		t.Fatal(err)
-	}
-	for name, k := range map[string]store.Key{
-		"this node's own record":   nodeKey(core.ID()),
-		"an APPROVED record":       nodeKey(approved),
-		"a REMOVED record":         nodeKey(removed),
-		"no record":                nodeKey(uuid.New()),
-		"a key that is not a UUID": {Kind: store.KindNode, ID: "not-a-node"},
+	putNode(t, core, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	for name, id := range map[string]uuid.UUID{
+		"this node's own record": core.ID(),
+		"an APPROVED record":     approved,
+		"a REMOVED record":       removed,
 	} {
 		t.Run(name, func(t *testing.T) {
-			before, held, err := core.Store().Lookup(k)
-			if err != nil {
-				t.Fatal(err)
+			before := heldRecord(t, core, id)
+			if err := core.UpdateNode(id, deleted); !errors.Is(err, errDeleteNotPending) {
+				t.Fatalf("UpdateNode to delete = %v, want %v", err, errDeleteNotPending)
 			}
-			if err := core.Delete(k); !errors.Is(err, errDeleteNotPending) {
-				t.Fatalf("Delete = %v, want %v", err, errDeleteNotPending)
-			}
-			after, heldAfter, err := core.Store().Lookup(k)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if heldAfter != held || !reflect.DeepEqual(after, before) {
-				t.Errorf("the refused Delete changed the store's %v from %+v (%v) to %+v (%v)", k, before, held, after, heldAfter)
+			if after := heldRecord(t, core, id); !reflect.DeepEqual(after, before) {
+				t.Errorf("the refused deletion changed the store's record from %+v to %+v", before, after)
 			}
 		})
 	}
-	t.Run("a PENDING record", func(t *testing.T) {
-		pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING).ID
-		if err := core.Delete(nodeKey(pending)); err != nil {
-			t.Fatalf("Delete = %v, want the PENDING record deleted", err)
+	t.Run("no record", func(t *testing.T) {
+		before, err := core.Store().Digest()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, ok, err := core.Store().Get(nodeKey(pending)); err != nil || ok {
-			t.Errorf("after Delete the store holds the PENDING record: %v, %v", ok, err)
+		if err := core.UpdateNode(uuid.New(), deleted); err != nil {
+			t.Fatalf("UpdateNode to delete no record = %v, want nothing to do", err)
+		}
+		if after, err := core.Store().Digest(); err != nil || !slices.Equal(after, before) {
+			t.Errorf("UpdateNode with nothing to do changed the store (%v)", err)
 		}
 	})
+	t.Run("a PENDING record", func(t *testing.T) {
+		pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING).ID
+		if err := core.UpdateNode(pending, deleted); err != nil {
+			t.Fatalf("UpdateNode to delete = %v, want the PENDING record deleted", err)
+		}
+		if _, ok, err := core.Store().Get(nodeKey(pending)); err != nil || ok {
+			t.Errorf("after the deletion the store holds the PENDING record: %v, %v", ok, err)
+		}
+	})
+}
+
+// heldRecord returns the record the store of core holds at node id's key,
+// live or a deletion marker, and fails the test if it holds none.
+func heldRecord(t *testing.T, core *Core, id uuid.UUID) store.Record {
+	t.Helper()
+	r, ok, err := core.Store().Lookup(nodeKey(id))
+	if err != nil || !ok {
+		t.Fatalf("the store holds no record of node %s: %v", id, err)
+	}
+	return r
+}
+
+// Two changes of different fields of one node record, made at once, both
+// survive: each change reads the record that the last write left, so no
+// change is lost (UpdateNode).
+func TestUpdateNodeLosesNoConcurrentChange(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED).ID
+	const changes = 50
+	// count returns a change that counts up, by one, the number at the end
+	// of the field that field points to, and writes it after prefix.
+	count := func(prefix string, field func(*pb.NodeRecord) *string) func(*pb.NodeRecord) (*pb.NodeRecord, error) {
+		return func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+			n := 0
+			if v, ok := strings.CutPrefix(*field(rec), prefix); ok {
+				if _, err := fmt.Sscan(v, &n); err != nil {
+					return nil, err
+				}
+			}
+			*field(rec) = fmt.Sprintf("%s%d", prefix, n+1)
+			return rec, nil
+		}
+	}
+	hostname := count("host", func(r *pb.NodeRecord) *string { return &r.Hostname })
+	name := count("name", func(r *pb.NodeRecord) *string { return &r.Name })
+	errs := make(chan error, 2)
+	for _, change := range []func(*pb.NodeRecord) (*pb.NodeRecord, error){hostname, name} {
+		go func() {
+			for range changes {
+				if err := core.UpdateNode(peer, change); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, ok, err := records.Node(core.Store(), peer)
+	if err != nil || !ok {
+		t.Fatalf("no record of the peer: %v", err)
+	}
+	if want := fmt.Sprint("host", changes); rec.GetHostname() != want {
+		t.Errorf("the hostname is %q after %d changes, want %q: a change was lost", rec.GetHostname(), changes, want)
+	}
+	if want := fmt.Sprint("name", changes); rec.GetName() != want {
+		t.Errorf("the name is %q after %d changes, want %q: a change was lost", rec.GetName(), changes, want)
+	}
 }
 
 // When a node leaves the APPROVED member list, the Table forgets the node, and
@@ -481,19 +561,17 @@ func TestDeletingANonPendingNodeRecordIsRefused(t *testing.T) {
 func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 	// writeRecord returns a way to leave: write, through core, peer's record
 	// in state.
-	writeRecord := func(state pb.NodeState, sticky bool) func(*testing.T, *Core, uuid.UUID) {
+	writeRecord := func(state pb.NodeState) func(*testing.T, *Core, uuid.UUID) {
 		return func(t *testing.T, core *Core, peer uuid.UUID) {
-			if err := core.Write(nodeKey(peer), encode(t, recordstest.Node(t, peer, state, pb.Priority_PRIORITY_NORMAL)), sticky); err != nil {
-				t.Fatal(err)
-			}
+			putNode(t, core, recordstest.Node(t, peer, state, pb.Priority_PRIORITY_NORMAL))
 		}
 	}
 	for _, tc := range []struct {
 		name  string
 		leave func(t *testing.T, core *Core, peer uuid.UUID)
 	}{
-		{"removed", writeRecord(pb.NodeState_NODE_STATE_REMOVED, true)},
-		{"set back to PENDING", writeRecord(pb.NodeState_NODE_STATE_PENDING, false)},
+		{"removed", writeRecord(pb.NodeState_NODE_STATE_REMOVED)},
+		{"set back to PENDING", writeRecord(pb.NodeState_NODE_STATE_PENDING)},
 		// The write path deletes no APPROVED record, but a deletion may
 		// still arrive from a peer.
 		{"its record deleted", func(t *testing.T, core *Core, peer uuid.UUID) {

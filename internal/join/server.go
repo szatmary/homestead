@@ -76,14 +76,15 @@ const (
 // Deps is what the Server needs of its node, a *daemon.Core, whose methods
 // of the same names describe each. It is declared here because the daemon
 // serves the Server. Store is called only on the leader, and for Members on
-// a node that holds a store: a worker holds none.
+// a node that holds a store: a worker holds none. UpdateNode, the one way a
+// node record is written, refuses a node that does not lead, naming the
+// leader (daemon.ErrNotLeader, daemon.ErrNoLeader), before it reads anything.
 type Deps interface {
 	IsLeader() bool
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
-	Write(k store.Key, value []byte, sticky bool) error
-	Delete(k store.Key) error
+	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	Clock() clock.Clock
 	CACertificates() (caPEM, webCAPEM []byte)
@@ -98,10 +99,7 @@ type Deps interface {
 type Server struct {
 	d Deps
 
-	// mu guards exchanges, and serializes the Server's decisions on node
-	// records: JoinReveal's checks and write, Approve, Reject and
-	// ExpirePending.
-	mu        sync.Mutex
+	mu        sync.Mutex              // guards exchanges
 	exchanges map[uuid.UUID]*exchange // by join_id
 
 	awaitsMu sync.Mutex                 // guards awaits
@@ -172,12 +170,14 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 	if err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// A first look, so that a join that cannot go on is refused before the
+	// node shows a code; JoinReveal looks again as it writes.
 	if err := s.checkNewJoin(id); err != nil {
 		return nil, err
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.forgetOldExchanges(ex.started)
 	if _, ok := s.exchanges[id]; !ok && len(s.exchanges) >= maxExchanges {
 		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
@@ -243,7 +243,33 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 	}
 	copy(nonce[:], req.GetNodeNonce())
 	now := s.d.Clock().Now()
+	ex, err := s.takeExchange(id, nonce, now)
+	if err != nil {
+		return nil, err
+	}
+	_, webCAPEM := s.d.CACertificates()
+	webCAFingerprint, err := ca.Fingerprint(webCAPEM)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: the web CA certificate: "+err.Error()).WithCause(err)
+	}
+	code := joincode.Code(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(),
+		s.d.ClusterFingerprint(), webCAFingerprint, nonce, ex.leaderNonce)
+	err = s.d.UpdateNode(id, func(*pb.NodeRecord) (*pb.NodeRecord, error) {
+		if err := s.checkNewJoin(id); err != nil {
+			return nil, err
+		}
+		// A join waits pendingTimeout from now, when its record is written.
+		return ex.pendingRecord(code, now), nil
+	})
+	if err != nil {
+		return nil, s.updateError("JoinReveal", err)
+	}
+	return &pb.JoinRevealResponse{}, nil
+}
 
+// takeExchange ends the exchange of node id, at now, and returns it if nonce
+// is the nonce that its JoinStart's commit was made from.
+func (s *Server) takeExchange(id uuid.UUID, nonce joincode.Nonce, now time.Time) (*exchange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.forgetOldExchanges(now)
@@ -257,27 +283,15 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
 			"join: the nonce revealed for %s is not the one its JoinStart's commit was made from: the exchange is ended", id))
 	}
-	if err := s.checkNewJoin(id); err != nil {
-		return nil, err
-	}
-	_, webCAPEM := s.d.CACertificates()
-	webCAFingerprint, err := ca.Fingerprint(webCAPEM)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: the web CA certificate: "+err.Error()).WithCause(err)
-	}
-	code := joincode.Code(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(),
-		s.d.ClusterFingerprint(), webCAFingerprint, nonce, ex.leaderNonce)
-	// A join waits pendingTimeout from now, when its record is written.
-	if err := s.writeNode(ex.pendingRecord(code, now)); err != nil {
-		return nil, s.leaderError("JoinReveal", err)
-	}
-	return &pb.JoinRevealResponse{}, nil
+	return ex, nil
 }
 
 // checkNewJoin returns nil if a join of node id may go on: the store holds
 // no record of id, live or deleted, and fewer than maxPending PENDING
 // records. A join never replaces a node record, nor takes the ID of a node
-// that was removed or rejected. s.mu must be held.
+// that was removed or rejected. JoinReveal checks it within UpdateNode, so
+// no other write comes between the check and the write of the PENDING
+// record.
 func (s *Server) checkNewJoin(id uuid.UUID) error {
 	_, held, err := s.d.Store().Lookup(nodeKey(id))
 	if err != nil {
@@ -480,24 +494,20 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 // priority p, which may be any valid priority, NEVER included. It writes no
 // key wrap and issues no certificate: the leader's housekeeping wraps the
 // data key for a leader-eligible node, and JoinAwait issues the certificates
-// as it delivers the approval. Only the leader approves: any other node
-// refuses with errNotLeading, before it reads anything, and the write path
-// refuses a node that stops leading meanwhile (daemon.ErrNotLeader).
+// as it delivers the approval. Only the leader approves: Deps.UpdateNode
+// refuses any other node, naming the leader, before it reads anything.
 func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 	if _, _, err := rank.PriorityValue(p); err != nil {
 		return fmt.Errorf("join: approve node %s: %w", id, err)
 	}
-	if !s.d.IsLeader() {
-		return fmt.Errorf("join: approve node %s: %w", id, errNotLeading)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, err := s.pending(id)
+	err := s.d.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if err := checkPending(rec); err != nil {
+			return nil, err
+		}
+		rec.State, rec.Priority, rec.JoinCode, rec.PendingSince = pb.NodeState_NODE_STATE_APPROVED, p, "", nil
+		return rec, nil
+	})
 	if err != nil {
-		return fmt.Errorf("join: approve node %s: %w", id, err)
-	}
-	rec.State, rec.Priority, rec.JoinCode, rec.PendingSince = pb.NodeState_NODE_STATE_APPROVED, p, "", nil
-	if err := s.writeNode(rec); err != nil {
 		return fmt.Errorf("join: approve node %s: %w", id, err)
 	}
 	return nil
@@ -507,15 +517,10 @@ func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 // record, and JoinAwait tells the waiting node REJECTED. Only the leader
 // rejects, as only it approves.
 func (s *Server) Reject(id uuid.UUID) error {
-	if !s.d.IsLeader() {
-		return fmt.Errorf("join: reject node %s: %w", id, errNotLeading)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.pending(id); err != nil {
-		return fmt.Errorf("join: reject node %s: %w", id, err)
-	}
-	if err := s.d.Delete(nodeKey(id)); err != nil {
+	err := s.d.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		return nil, checkPending(rec) // no record in its place: it is deleted
+	})
+	if err != nil {
 		return fmt.Errorf("join: reject node %s: %w", id, err)
 	}
 	return nil
@@ -523,54 +528,56 @@ func (s *Server) Reject(id uuid.UUID) error {
 
 // ExpirePending deletes each PENDING record written pendingTimeout or more
 // before now (pending_since), as Reject does. Only the leader's housekeeping
-// calls it, which runs only while its node leads; the write path refuses a
-// node that stops leading meanwhile (daemon.ErrNotLeader). It tries every
-// one, and returns the errors of those it could not delete.
+// calls it, which runs only while its node leads; Deps.UpdateNode refuses a
+// node that stops leading meanwhile. It tries every one, and returns the
+// errors of those it could not delete.
 func (s *Server) ExpirePending(now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	nodes, err := records.Nodes(s.d.Store())
 	if err != nil {
 		return fmt.Errorf("join: expire pending joins: %w", err)
 	}
 	var errs []error
 	for _, n := range nodes {
-		if n.GetState() != pb.NodeState_NODE_STATE_PENDING || now.Before(n.GetPendingSince().AsTime().Add(pendingTimeout)) {
+		if !expired(n, now) {
 			continue
 		}
 		// records.Nodes checked that the id is a UUID in canonical form.
-		if err := s.d.Delete(store.Key{Kind: store.KindNode, ID: n.GetId()}); err != nil {
+		err := s.d.UpdateNode(uuid.MustParse(n.GetId()), func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+			if !expired(rec, now) {
+				return rec, nil // decided on since the look: left as it is
+			}
+			return nil, nil
+		})
+		if err != nil {
 			errs = append(errs, fmt.Errorf("join: expire the pending join of node %s: %w", n.GetId(), err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// errNotLeading means a decision on a join was asked of a node that does not
-// lead: only the leader decides, and only it reads the store for it, which a
-// worker does not hold.
-var errNotLeading = errors.New("this node does not lead: only the leader decides on joins")
-
-// pending returns the PENDING record of node id, and an error saying so if
-// the store holds none. s.mu must be held.
-func (s *Server) pending(id uuid.UUID) (*pb.NodeRecord, error) {
-	rec, ok, err := records.Node(s.d.Store(), id)
-	if err != nil {
-		return nil, err
-	}
-	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
-		return nil, errors.New("the store holds no PENDING record of it: it is not a pending join")
-	}
-	return rec, nil
+// expired reports whether rec, a node record or nil for none, is PENDING,
+// and was written pendingTimeout or more before now (pending_since).
+func expired(rec *pb.NodeRecord, now time.Time) bool {
+	return rec.GetState() == pb.NodeState_NODE_STATE_PENDING && !now.Before(rec.GetPendingSince().AsTime().Add(pendingTimeout))
 }
 
-// writeNode writes rec, a node record, through the node's write path.
-func (s *Server) writeNode(rec *pb.NodeRecord) error {
-	value, err := proto.Marshal(rec)
-	if err != nil {
-		return fmt.Errorf("encode the record of node %s: %w", rec.GetId(), err)
+// checkPending returns nil if rec, a node record or nil for none, is
+// PENDING, and an error saying it is not a pending join otherwise.
+func checkPending(rec *pb.NodeRecord) error {
+	if rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
+		return errors.New("the store holds no PENDING record of it: it is not a pending join")
 	}
-	return s.d.Write(store.Key{Kind: store.KindNode, ID: rec.GetId()}, value, false)
+	return nil
+}
+
+// updateError returns err, from Deps.UpdateNode during call, as the call's
+// error: a refusal that the change made, a *connect.Error, as it is, and any
+// other as leaderError says.
+func (s *Server) updateError(call string, err error) *connect.Error {
+	if refusal, ok := errors.AsType[*connect.Error](err); ok {
+		return refusal
+	}
+	return s.leaderError(call, err)
 }
 
 // leaderError returns err, from the node's write path or IssueCerts during

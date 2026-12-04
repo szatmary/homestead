@@ -9,7 +9,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -102,8 +101,7 @@ func (d notLeading) LeaderAddr() (uuid.UUID, string, bool) {
 }
 
 // recordNode writes, through core, the node record of a new identity for
-// node id, in state and with priority, and returns the identity. A REMOVED
-// record is sticky, as every removal is.
+// node id, in state and with priority, and returns the identity.
 func recordNode(t *testing.T, core *daemon.Core, id uuid.UUID, state pb.NodeState, priority pb.Priority) *nodefiles.Identity {
 	t.Helper()
 	identity, err := nodefiles.NewIdentity("node")
@@ -111,14 +109,17 @@ func recordNode(t *testing.T, core *daemon.Core, id uuid.UUID, state pb.NodeStat
 		t.Fatal(err)
 	}
 	identity.ID = id
-	value, err := proto.Marshal(recordstest.NodeOf(t, identity, state, priority))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Write(nodeKey(id), value, state == pb.NodeState_NODE_STATE_REMOVED); err != nil {
-		t.Fatal(err)
-	}
+	putNode(t, core, recordstest.NodeOf(t, identity, state, priority))
 	return identity
+}
+
+// putNode writes rec, through core, in place of the record the store holds of
+// its node, if any.
+func putNode(t *testing.T, core *daemon.Core, rec *pb.NodeRecord) {
+	t.Helper()
+	if err := core.UpdateNode(uuid.MustParse(rec.GetId()), func(*pb.NodeRecord) (*pb.NodeRecord, error) { return rec, nil }); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // storeLookup is the member lookup of the peer checks, as core's store
