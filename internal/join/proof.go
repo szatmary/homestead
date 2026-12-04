@@ -42,6 +42,29 @@ func proveAwait(key *mldsa.PrivateKey, id uuid.UUID, caFingerprint string) ([]by
 	return sig, nil
 }
 
+// awaitProof is the proof that a JoinAwait call carries. It is checked once
+// per call, at the first look at a live record: the key of a live record
+// cannot change while the call is open, since a join never writes over a
+// node record (checkNewJoin), and Approve keeps its keys.
+type awaitProof struct {
+	signature []byte
+	proven    bool // whether signature has proven the key of the node's record
+}
+
+// check returns nil if the proof proves the key of rec, node id's live
+// record, in the cluster whose CA fingerprint is caFingerprint, and
+// PermissionDenied otherwise (checkAwaitProof). Once it has, it returns nil.
+func (p *awaitProof) check(id uuid.UUID, rec *pb.NodeRecord, caFingerprint string) error {
+	if p.proven {
+		return nil
+	}
+	if err := checkAwaitProof(id, rec, caFingerprint, p.signature); err != nil {
+		return err
+	}
+	p.proven = true
+	return nil
+}
+
 // checkAwaitProof returns nil if signature proves that the caller holds the
 // certificate key of rec, node id's live record, in the cluster whose CA
 // fingerprint is caFingerprint, and PermissionDenied otherwise.

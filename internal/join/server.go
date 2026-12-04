@@ -58,6 +58,11 @@ const (
 	// pendingTimeout is how long a join may wait for the user's decision
 	// before it expires.
 	pendingTimeout = time.Hour
+	// maxAwaits is the most JoinAwait calls the leader serves at once for
+	// one node: the node's own, and one more, for when the node calls again
+	// before the leader sees its last call end. maxPending bounds how many
+	// nodes there are to wait for.
+	maxAwaits = 2
 )
 
 // Deps is what the Server needs of its node, a *daemon.Core, whose methods
@@ -88,6 +93,9 @@ type Server struct {
 	// ExpirePending.
 	mu        sync.Mutex
 	exchanges map[uuid.UUID]*exchange // by join_id
+
+	awaitsMu sync.Mutex        // guards awaits
+	awaits   map[uuid.UUID]int // the JoinAwait calls open, by node
 }
 
 // exchange is one join between JoinStart and JoinReveal, as the leader holds
@@ -115,7 +123,7 @@ const codeStandIn = "000000"
 
 // NewServer returns the Server of the node d.
 func NewServer(d Deps) *Server {
-	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}}
+	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}, awaits: map[uuid.UUID]int{}}
 }
 
 var _ pbconnect.JoinServiceHandler = (*Server)(nil)
@@ -300,13 +308,13 @@ func (s *Server) forgetOldExchanges(now time.Time) {
 // JoinAwait streams the state of a join: see join.proto. A member that does
 // not lead relays it to the leader.
 //
-// On the leader it looks at the joining node's record when the call begins,
-// at every store change, and every membership.Interval, when it also looks
-// whether this node still leads: nothing else tells it. Each look at a live
-// record checks the caller's proof of the record's key (checkAwaitProof)
-// first. It delivers APPROVED with the certificates it issues then
-// (Deps.IssueCerts), so a leader change between approval and delivery needs
-// nothing carried over.
+// On the leader it serves at most maxAwaits calls for a node at once. It
+// looks at the joining node's record when the call begins, at every store
+// change, and every membership.Interval, when it also looks whether this
+// node still leads: nothing else tells it. The first look at a live record
+// checks the caller's proof of the record's key (awaitProof). It delivers
+// APPROVED with the certificates it issues then (Deps.IssueCerts), so a
+// leader change between approval and delivery needs nothing carried over.
 func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
 	if !s.d.IsLeader() {
 		return relayAwait(ctx, s.d, req, stream)
@@ -315,6 +323,12 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 	if err != nil {
 		return err
 	}
+	end, err := s.beginAwait(id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	proof := &awaitProof{signature: req.GetSignature()}
 	// Subscribe before the first look, so no change is missed.
 	stored, unsubscribe := s.d.Store().Subscribe()
 	defer unsubscribe()
@@ -325,7 +339,7 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 		if !s.d.IsLeader() {
 			return connect.NewError(connect.CodeUnavailable, "join: the node answering JoinAwait no longer leads: call it again")
 		}
-		state, err := s.joinState(id, req.GetSignature())
+		state, err := s.joinState(id, proof)
 		if err != nil {
 			return err
 		}
@@ -350,44 +364,65 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 	}
 }
 
-// joinState returns the state of node id's join, as JoinAwait sends it: for
-// an APPROVED node, with its certificates and the cluster's node records.
-// A node of which the store holds no record, live or deleted, is NotFound:
-// its PENDING record may not have reached this leader yet. For a live record,
-// signature must prove its key (checkAwaitProof), or nothing is returned but
-// PermissionDenied.
-func (s *Server) joinState(id uuid.UUID, signature []byte) (*pb.JoinAwaitResponse, error) {
-	rec, ok, err := records.Node(s.d.Store(), id)
-	if err != nil {
-		return nil, storeError(err)
+// beginAwait counts a JoinAwait call for node id, and returns the function
+// that ends it, or ResourceExhausted when maxAwaits are open already.
+func (s *Server) beginAwait(id uuid.UUID) (end func(), err error) {
+	s.awaitsMu.Lock()
+	defer s.awaitsMu.Unlock()
+	if s.awaits[id] >= maxAwaits {
+		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
+			"join: %d JoinAwait calls for node %s are open, the most the leader serves at once: call again once one ends", maxAwaits, id))
 	}
-	if !ok {
-		_, held, err := s.d.Store().Lookup(nodeKey(id))
-		switch {
-		case err != nil:
-			return nil, storeError(err)
-		case held:
-			return &pb.JoinAwaitResponse{
-				State:  pb.JoinState_JOIN_STATE_REJECTED,
-				Reason: fmt.Sprintf("the join of node %s was rejected, or expired after %v pending", id, pendingTimeout),
-			}, nil
+	s.awaits[id]++
+	return func() {
+		s.awaitsMu.Lock()
+		defer s.awaitsMu.Unlock()
+		if s.awaits[id]--; s.awaits[id] == 0 {
+			delete(s.awaits, id)
 		}
+	}, nil
+}
+
+// joinState returns the state of node id's join, as JoinAwait sends it: for
+// an APPROVED node, with its certificates and the cluster's node records. It
+// reads the node's record once. A deletion marker is REJECTED: the join was
+// rejected or expired. No record at all is NotFound: the PENDING record may
+// not have reached this leader yet. A live record must pass records.Check,
+// and proof must prove its key, or nothing is returned but the error.
+func (s *Server) joinState(id uuid.UUID, proof *awaitProof) (*pb.JoinAwaitResponse, error) {
+	r, ok, err := s.d.Store().Lookup(nodeKey(id))
+	switch {
+	case err != nil:
+		return nil, storeError(err)
+	case !ok:
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf(
 			"join: the leader's store holds no record of node %s: its join has not begun, or has not reached this leader yet", id))
+	case r.Deleted:
+		return &pb.JoinAwaitResponse{
+			State:  pb.JoinState_JOIN_STATE_REJECTED,
+			Reason: fmt.Sprintf("the join of node %s was rejected, or expired after %v pending", id, pendingTimeout),
+		}, nil
 	}
-	if err := checkAwaitProof(id, rec, s.d.ClusterFingerprint(), signature); err != nil {
+	rec, err := records.CheckedNode(r)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "join: "+err.Error()).WithCause(err)
+	}
+	if err := proof.check(id, rec, s.d.ClusterFingerprint()); err != nil {
 		return nil, err
 	}
 	switch rec.GetState() {
 	case pb.NodeState_NODE_STATE_PENDING:
 		return &pb.JoinAwaitResponse{State: pb.JoinState_JOIN_STATE_PENDING}, nil
+	case pb.NodeState_NODE_STATE_APPROVED:
+		return s.approval(id, rec)
 	case pb.NodeState_NODE_STATE_REMOVED:
 		return &pb.JoinAwaitResponse{
 			State:  pb.JoinState_JOIN_STATE_REJECTED,
 			Reason: fmt.Sprintf("node %s was removed from the cluster", id),
 		}, nil
 	}
-	return s.approval(id, rec)
+	return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf(
+		"join: the record of node %s is in state %v, which JoinAwait has no answer for", id, rec.GetState()))
 }
 
 // approval returns APPROVED for node id, whose record is rec: the
