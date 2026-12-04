@@ -289,13 +289,14 @@ func addressed(members, held []nodefiles.Member, addrs []membership.PeerAddr) []
 
 // sameMember reports whether a and b say the same of a member.
 func sameMember(a, b nodefiles.Member) bool {
-	return a.ID == b.ID && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers
-// heartbeats, and refuses RenewCert and Leave, as a node that does not lead,
-// naming the leader (join.Server). It holds no store, so it refuses the
-// calls that carry store records, and Members, with FailedPrecondition.
+// heartbeats, and refuses RenewCert, Leave and IssueSetupCode, as a node that
+// does not lead, naming the leader (join.Server). It holds no store, so it
+// refuses the calls that carry store records, and Members, with
+// FailedPrecondition.
 type workerPeerService struct {
 	id     uuid.UUID
 	runner *membership.Runner
@@ -330,6 +331,10 @@ func (w workerPeerService) Members(context.Context, *pb.MembersRequest, pbconnec
 
 func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	return w.joins.Leave(ctx, req)
+}
+
+func (w workerPeerService) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
+	return w.joins.IssueSetupCode(ctx, req)
 }
 
 // holdsNoStore is a worker's refusal of call, which needs a store.

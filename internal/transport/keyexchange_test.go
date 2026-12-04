@@ -184,7 +184,7 @@ func TestClientIPPanicsOffTCP(t *testing.T) {
 
 func TestRefusalLogLimitsEachAddressToOncePerHour(t *testing.T) {
 	logged, clk := &logRecorder{}, clock.NewFake(time.Now())
-	refusals := newRefusalLog(slog.New(logged), clk)
+	refusals := newRefusalLog(slog.New(logged), clk, keyExchangeRefusals)
 	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")
 	wantLogged := func(clients ...string) {
 		t.Helper()
@@ -257,7 +257,7 @@ func wantWarnings(t *testing.T, logged *logRecorder, perAddress, full int) {
 
 func TestRefusalLogKeepsAtMost1024Addresses(t *testing.T) {
 	logged, clk := &logRecorder{}, clock.NewFake(time.Now())
-	refusals := newRefusalLog(slog.New(logged), clk)
+	refusals := newRefusalLog(slog.New(logged), clk, keyExchangeRefusals)
 	next := 0
 	refuse := func(n int) {
 		for range n {

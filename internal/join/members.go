@@ -227,7 +227,7 @@ func memberEntries(nodes map[uuid.UUID]*pb.NodeRecord) []nodefiles.Member {
 	var members []nodefiles.Member
 	for id, n := range nodes {
 		if s := n.GetState(); s == pb.NodeState_NODE_STATE_APPROVED || s == pb.NodeState_NODE_STATE_REMOVED {
-			members = append(members, nodefiles.Member{ID: id, CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
+			members = append(members, nodefiles.Member{ID: id, Name: n.GetName(), CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
 		}
 	}
 	slices.SortFunc(members, func(a, b nodefiles.Member) int { return slices.Compare(a.ID[:], b.ID[:]) })

@@ -181,3 +181,26 @@ func TestAuthOfANodeThatReleasedItsStore(t *testing.T) {
 		t.Errorf("writable once the node released its store = %v, want ErrNoStore and ErrNotLeader", err)
 	}
 }
+
+// Close releases the store as a demotion does, waiting for the uses under
+// way: once it returns, WithStore and Auth refuse with ErrNoStore, and never
+// lend the closed store. A second Close has nothing left to close.
+func TestCloseReleasesTheStore(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	if err := core.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := core.WithStore(func(*store.Store, *secrets.Keyring) error {
+		t.Error("WithStore lent the store of a closed node")
+		return nil
+	})
+	if !errors.Is(err, ErrNoStore) {
+		t.Errorf("WithStore once the node is closed = %v, want ErrNoStore", err)
+	}
+	if svc, err := core.Auth(); !errors.Is(err, ErrNoStore) {
+		t.Errorf("Auth once the node is closed = %v, %v; want ErrNoStore", svc, err)
+	}
+	if err := core.Close(); err != nil {
+		t.Errorf("a second Close = %v, want nil", err)
+	}
+}

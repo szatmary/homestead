@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -590,5 +591,32 @@ func TestOpenCorruptFile(t *testing.T) {
 	}
 	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("Open corrupt file: %v; want error naming %s", err, path)
+	}
+}
+
+// A store file cut short, with its header intact, refuses to open, naming
+// the file, where bbolt alone would read past its end and crash the process.
+func TestOpenTruncatedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "truncated.db")
+	s := openStore(t, path)
+	c := newClock(clock.NewFake(epoch))
+	value := strings.Repeat("v", 1024)
+	for i := range 200 {
+		mustPut(t, s, c, Key{KindSetting, fmt.Sprintf("s%03d", i)}, value, false)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, info.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Open(path)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("Open truncated file: %v; want an error naming %s as truncated", err, path)
 	}
 }

@@ -96,13 +96,15 @@ type Local struct {
 }
 
 // Member is one entry of the cached member list, members.json: what a node
-// that holds no store, a worker, needs of one member for its member view and
-// its peer checks. CertPublicKey is the PKIX DER of the member's ML-DSA-65
-// certificate key, and State and Priority are as its node record holds them:
-// a REMOVED member stays in the list, so the node can tell it so. Addr is its
-// last known address, host:port, or empty if none is known.
+// that holds no store, a worker, needs of one member for its member view,
+// its peer checks, and its status. Name is the member's display name.
+// CertPublicKey is the PKIX DER of the member's ML-DSA-65 certificate key,
+// and Name, State and Priority are as its node record holds them: a REMOVED
+// member stays in the list, so the node can tell it so. Addr is its last
+// known address, host:port, or empty if none is known.
 type Member struct {
 	ID            uuid.UUID    `json:"id"`
+	Name          string       `json:"name"`
 	CertPublicKey []byte       `json:"cert_public_key"`
 	State         pb.NodeState `json:"state"`
 	Priority      pb.Priority  `json:"priority"`
@@ -379,15 +381,64 @@ func LoadMembers(dir string) ([]Member, error) {
 	return m, nil
 }
 
+// dirMode is the data directory's mode (spec §6): root's alone. It holds the
+// node's keys, and the local socket, whose access is the local commands'
+// credential.
+const dirMode = 0o700
+
+// PrepareDir makes dir, the data directory, with mode 0700, if it does not
+// exist; its parent must. A directory that group or others may open is
+// refused, naming it.
+func PrepareDir(dir string) error {
+	if err := os.Mkdir(dir, dirMode); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("nodefiles: make the data directory: %w", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("nodefiles: the data directory: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("nodefiles: the data directory %s is not a directory", dir)
+	}
+	if info.Mode().Perm()&insecureModeMask != 0 {
+		return fmt.Errorf("nodefiles: the data directory %s is open to group or others (mode %04o): run chmod 700 on it", dir, info.Mode().Perm())
+	}
+	return nil
+}
+
+// clusterFiles are the node's cluster state: its identity, which
+// SaveIdentity writes first, and then its certificates, member list, and
+// store.
+var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile}
+
+// isIdentityFile reports whether f is one of the identity's files.
+func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
+
 // WipeCluster removes the node's cluster state: identity, certificates,
 // member list, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {
-	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile} {
+	for _, f := range clusterFiles {
 		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("nodefiles: wipe: %w", err)
 		}
 	}
 	return nil
+}
+
+// IdentityAlone reports whether dir holds a node identity, both its files,
+// and none of the node's other cluster files: what a join leaves until it is
+// approved, and an init that stopped before it made its store (spec §6).
+func IdentityAlone(dir string) (bool, error) {
+	for _, f := range clusterFiles {
+		_, err := os.Lstat(f.in(dir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("nodefiles: check %s for the files of a node: %w", dir, err)
+		}
+		if exists := err == nil; exists != isIdentityFile(f) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // encodeKeys returns node.key's contents: the certificate key and then the

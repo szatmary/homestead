@@ -137,6 +137,10 @@ func (peerService) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, 
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no leaving")
 }
 
+func (peerService) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests issue no setup codes")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

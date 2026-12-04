@@ -16,7 +16,10 @@
 //     node;
 //   - certs.go: a node's checks of the certificates the leader issues it;
 //   - renew.go: certificate renewal, RenewCert and Renew;
-//   - members.go: a worker's member list, Members and FollowMembers.
+//   - members.go: a worker's member list, Members and FollowMembers;
+//   - leave.go: leaving, Leave;
+//   - setupcode.go: a new setup code for a leader-eligible node that does
+//     not lead, IssueSetupCode and SetupCode.
 package join
 
 import (
@@ -87,6 +90,7 @@ type Deps interface {
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	RemoveNode(id uuid.UUID) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
+	IssueSetupCode(ctx context.Context) (string, error)
 	Clock() clock.Clock
 	CACertificates() (caPEM, webCAPEM []byte)
 	ClusterFingerprint() string

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -626,10 +627,14 @@ func TestLeaderLeavesWithForceWhenItsHandOffFails(t *testing.T) {
 				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
 				tc.fail(c, leader, peer)
 
-				done := c.inBackground(func() error { return leader.Core.Leave(t.Context(), true, false) })
+				var forced bool
+				done := c.inBackground(func() (err error) {
+					forced, err = leader.Core.Leave(t.Context(), true, false)
+					return err
+				})
 				c.Advance(daemon.HandoffTimeout)
-				if err := c.returned(done, "the leave"); err != nil {
-					t.Fatalf("the leader leaving with force = %v, want nil", err)
+				if err := c.returned(done, "the leave"); err != nil || !forced {
+					t.Fatalf("the leader leaving with force = forced %v, %v; want forced, and no error", forced, err)
 				}
 				if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
 					t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -742,6 +747,218 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 	}
 }
 
+// A leader whose removal is written, but which no peer has confirmed, is
+// asked to leave again (local.proto's Leave). It no longer leads, since its
+// own record is REMOVED, so it asks its peers to remove it, as any member
+// that does not lead does, and finds none. Without force it answers as it
+// did the first time: its removal is written, but not confirmed. It keeps
+// its files until the peer confirms the removal, once the link is back.
+// With force it leaves at once.
+func TestLeaveAgainBeforeTheRemovalIsConfirmed(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(t)
+				leader := c.Init() // NORMAL, tier 2
+				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+				c.Advance(probation + oneRound)
+				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+
+				leader.onLogged(handedOff, func() {
+					if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
+						t.Error(err)
+					}
+				})
+				var forced bool
+				leave := func(force bool) <-chan error {
+					return c.inBackground(func() error {
+						var err error
+						forced, err = leader.Core.Leave(t.Context(), force, false)
+						return err
+					})
+				}
+				done := leave(false)
+				c.Advance(daemon.HandoffTimeout)
+				if err := c.returned(done, "the first leave"); !errors.Is(err, daemon.ErrHandoffUnconfirmed) || forced {
+					t.Fatalf("the first leave = forced %v, %v; want daemon.ErrHandoffUnconfirmed", forced, err)
+				}
+				if leader.Core.IsLeader() {
+					t.Fatal("a leader whose own record is REMOVED still leads")
+				}
+
+				done = leave(force)
+				c.Advance(oneRound)
+				err := c.returned(done, "the second leave")
+				if force {
+					if err != nil || !forced {
+						t.Fatalf("the second leave, with force = forced %v, %v; want forced, and no error", forced, err)
+					}
+					if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+						t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
+					}
+					c.wiped(leader)
+					return
+				}
+				if !errors.Is(err, daemon.ErrHandoffUnconfirmed) || forced {
+					t.Fatalf("the second leave = forced %v, %v; want daemon.ErrHandoffUnconfirmed, as the first", forced, err)
+				}
+				c.Advance(twoRounds)
+				if !hasStoreFile(t, leader) {
+					t.Fatal("the leader deleted its store with no peer confirming its removal")
+				}
+				stillRunning(t, leader)
+
+				c.Heal(leader, peer)
+				c.Advance(twoRounds)
+				if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+					t.Fatalf("the leader stopped with %v once the peer confirmed its removal, want daemon.ErrNodeRemoved", err)
+				}
+				c.wiped(leader)
+			})
+		})
+	}
+}
+
+// A leader that leaves holds its role through its hand-off. Once the peer
+// it hands off to holds its REMOVED record, the peer refuses the leader's
+// calls as removed, which ends the leader's run before the hand-off confirms
+// the removal; but the end of the run, which releases the store and deletes
+// the files, waits for the leave. The leave then answers that the cluster
+// confirmed the removal, and the files go only once it has returned.
+func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init() // NORMAL, tier 2
+		peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+
+		written, proceed := make(chan struct{}), make(chan struct{})
+		defer close(proceed) // so that a failing test leaves no hand-off waiting
+		leader.onLogged(handedOff, func() {
+			close(written)
+			<-proceed
+		})
+		var forced bool
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			forced, err = leader.Core.Leave(t.Context(), false, false)
+			done <- err
+		}()
+
+		// Once the removal is written, the end of the leader's run may wait
+		// on a mutex for the leave, which synctest.Wait (Advance, Eventually)
+		// would wait for for ever. So, until the leave goes on, this spins
+		// without it, for spinLimit of real time at most each time, and calls
+		// tick, if it is not nil, once each realTick.
+		spin := func(what string, until func() bool, tick func()) {
+			for ticks := 0; !until(); runtime.Gosched() {
+				if len(leader.done) > 0 {
+					t.Fatalf("the leader's run ended while its leave was handing off; its directory holds a store: %v", hasStoreFile(t, leader))
+				}
+				select {
+				case <-realTicks:
+					if ticks++; time.Duration(ticks)*realTick >= spinLimit {
+						t.Fatalf("still waiting, after %v, for %s", spinLimit, what)
+					}
+					if tick != nil {
+						tick()
+					}
+				default:
+				}
+			}
+		}
+		spin("the leave's hand-off to write the leader's removal", closed(written), nil)
+		spin("the peer to hold the leader's REMOVED record", func() bool {
+			return recordOf(t, peer, leader.Core.ID()).GetState() == pb.NodeState_NODE_STATE_REMOVED
+		}, nil)
+		// The peer refuses the leader's calls as removed once its member
+		// view, which its peer checks read, holds the REMOVED record. Its
+		// store holds it first: the view takes it in after, in a goroutine
+		// of its own (watchStore), and the calls that come in between are
+		// refused, but not as removed. So this moves the clock a second each
+		// realTick, so that the leader calls again, until a refusal as
+		// removed ends its run, whose end then waits for the leave: at most
+		// moveLimit, well within the hand-off's timeout, which the leave
+		// still runs under.
+		var moved time.Duration
+		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits, func() {
+			if moved < moveLimit {
+				c.clock.Advance(time.Second)
+				moved += time.Second
+			}
+		})
+		if !hasStoreFile(t, leader) {
+			t.Fatal("the leader deleted its files while its leave was handing off")
+		}
+
+		proceed <- struct{}{}
+		if err := c.returned(done, "the leave"); err != nil || forced {
+			t.Fatalf("the leader's leave = forced %v, %v; want the removal confirmed, and no error", forced, err)
+		}
+		if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the leader stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
+		c.wiped(leader)
+	})
+}
+
+// spinLimit bounds each wait of a test that spins, in real time: a wait for
+// what synctest.Wait would wait for for ever (a goroutine that waits on a
+// mutex is not durably blocked), so a fake clock cannot bound it. A wait
+// that outlasts it fails, naming what it waited for, long before go test's
+// own timeout would end the tests.
+const spinLimit = time.Minute
+
+// moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
+// the clock while it spins: ten rounds of heartbeats, two thirds of the
+// hand-off's timeout.
+const moveLimit = 10 * oneRound
+
+// realTick is the period of realTicks.
+const realTick = 100 * time.Millisecond
+
+// realTicks ticks each realTick of real time. It is made as the package
+// starts, outside every synctest bubble, so no bubble's fake clock governs
+// it: a bubble's clock stands still while its goroutines spin.
+var realTicks = time.Tick(realTick)
+
+// releaseWaits reports whether a goroutine waits, in daemon.Core.release, for
+// a node's role (its roleMu): a release that a holder of the role holds off.
+// Nothing the package exports shows it, so this reads it from the stacks of
+// every goroutine.
+func releaseWaits() bool {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for g := range strings.SplitSeq(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "[sync.RWMutex.Lock") && strings.Contains(g, "daemon.(*Core).release(") {
+			return true
+		}
+	}
+	return false
+}
+
+// closed returns a condition that holds once ch is closed.
+func closed(ch <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
 // A node that leaves is recorded as REMOVED, deletes its cluster files, and
 // is uninitialized: joining again makes it a new node, with a new UUID,
 // while its old record stays REMOVED (spec §17 [15]).
@@ -754,8 +971,8 @@ func TestLeaveThenJoinIsNewNode(t *testing.T) {
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
 		old := member.Core.ID()
 
-		if err := member.Core.Leave(t.Context(), false, false); err != nil {
-			t.Fatal(err)
+		if forced, err := member.Core.Leave(t.Context(), false, false); err != nil || forced {
+			t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(member); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -790,8 +1007,8 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 		c.Cut(worker, leader)
 		c.Advance(11 * time.Second)
 
-		if err := worker.Core.Leave(t.Context(), false, false); err == nil || !strings.Contains(err.Error(), "force") {
-			t.Fatalf("leaving an unreachable cluster = %v, want an error that names force", err)
+		if _, err := worker.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrNoLeaderAnswered) || !strings.Contains(err.Error(), "force") {
+			t.Fatalf("leaving an unreachable cluster = %v, want daemon.ErrNoLeaderAnswered, naming force", err)
 		}
 		c.Advance(oneRound)
 		stillRunning(t, worker)
@@ -799,8 +1016,8 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 			t.Fatalf("the worker that failed to leave lost its identity: %v", err)
 		}
 
-		if err := worker.Core.Leave(t.Context(), true, false); err != nil {
-			t.Fatal(err)
+		if forced, err := worker.Core.Leave(t.Context(), true, false); err != nil || !forced {
+			t.Fatalf("leaving an unreachable cluster with force = forced %v, %v; want forced, and no error", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(worker); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node forced out stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -826,18 +1043,18 @@ func TestLeaveLastEligibleNeedsDestroyCluster(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 
-		if err := worker.Core.Leave(t.Context(), false, true); err == nil || !strings.Contains(err.Error(), "destroyCluster") {
-			t.Fatalf("a worker leaving with destroyCluster = %v, want an error that names destroyCluster", err)
+		if _, err := worker.Core.Leave(t.Context(), false, true); !errors.Is(err, daemon.ErrNotLastEligible) || !strings.Contains(err.Error(), "destroyCluster") {
+			t.Fatalf("a worker leaving with destroyCluster = %v, want daemon.ErrNotLastEligible, naming destroyCluster", err)
 		}
-		if err := leader.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrLastEligible) {
+		if _, err := leader.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrLastEligible) {
 			t.Fatalf("the last leader-eligible node leaving = %v, want daemon.ErrLastEligible", err)
 		}
 		c.Advance(oneRound)
 		stillRunning(t, leader)
 		stillRunning(t, worker)
 
-		if err := leader.Core.Leave(t.Context(), false, true); err != nil {
-			t.Fatal(err)
+		if forced, err := leader.Core.Leave(t.Context(), false, true); err != nil || forced {
+			t.Fatalf("the last leader-eligible node leaving with destroyCluster = forced %v, %v; want no error, and not forced", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the last leader-eligible node, leaving, stopped with %v, want daemon.ErrNodeRemoved", err)

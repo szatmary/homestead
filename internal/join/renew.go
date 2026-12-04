@@ -74,9 +74,9 @@ func (s *Server) Reissue(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	return certs, nil
 }
 
-// notLeader returns the refusal of call, RenewCert or Leave, by a node that
-// does not lead: FailedPrecondition, with a NotLeader detail naming the
-// leader this node knows of, and its address, or neither.
+// notLeader returns the refusal of call, RenewCert, Leave or IssueSetupCode,
+// by a node that does not lead: FailedPrecondition, with a NotLeader detail
+// naming the leader this node knows of, and its address, or neither.
 func (s *Server) notLeader(call string) *connect.Error {
 	leader, addr, ok := s.d.LeaderAddr()
 	detail := &pb.NotLeader{}
@@ -92,8 +92,8 @@ func (s *Server) notLeader(call string) *connect.Error {
 	return connect.NewError(connect.CodeFailedPrecondition, msg).WithDetail(d)
 }
 
-// NotLeaderError is the refusal of RenewCert or Leave by a node that does
-// not lead, as AsNotLeader finds it in a call's error.
+// NotLeaderError is the refusal of RenewCert, Leave or IssueSetupCode by a
+// node that does not lead, as AsNotLeader finds it in a call's error.
 type NotLeaderError struct {
 	Leader uuid.UUID // the leader the refusing node knows of; uuid.Nil if none
 	Addr   string    // its address; empty if the node knows of no leader, or not its address
@@ -106,9 +106,10 @@ func (e *NotLeaderError) Error() string {
 	return fmt.Sprintf("join: the node does not lead: node %s leads, at the address %q", e.Leader, e.Addr)
 }
 
-// AsNotLeader returns the refusal that err, the error of a RenewCert or
-// Leave call, carries if the node called does not lead: the server's FailedPrecondition with a
-// NotLeader detail. A detail that does not parse is no refusal of this kind.
+// AsNotLeader returns the refusal that err, the error of a RenewCert, Leave
+// or IssueSetupCode call, carries if the node called does not lead: the
+// server's FailedPrecondition with a NotLeader detail. A detail that does not
+// parse is no refusal of this kind.
 func AsNotLeader(err error) (*NotLeaderError, bool) {
 	ce, ok := errors.AsType[*connect.Error](err)
 	if !ok || !ce.IsRemote() || ce.Code() != connect.CodeFailedPrecondition {

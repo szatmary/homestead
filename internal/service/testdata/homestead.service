@@ -1,0 +1,14 @@
+# Written by homestead install. homestead uninstall removes it.
+[Unit]
+Description=Homestead cluster node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=root
+ExecStart=/usr/local/bin/homestead daemon --data-dir /var/lib/homestead
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -94,12 +94,16 @@ type LocalServiceClient interface {
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
 	// record, and again, with a new code, if the join starts over; then the
-	// outcome as the stream's last message. Any other failure ends the stream
-	// with an error, and the daemon is UNINITIALIZED again.
+	// outcome as the stream's last message. Once the node is approved, the
+	// outcome is always that last message, APPROVED, and the daemon is a
+	// MEMBER. Any other failure ends the stream with an error, and the daemon
+	// is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
-	// the join, and the daemon returns to UNINITIALIZED. Refused unless the
-	// daemon is UNINITIALIZED.
+	// the join, and the daemon returns to UNINITIALIZED. So does a restart of
+	// the daemon, which ends the call. An approval that arrives as the caller
+	// goes away completes the join all the same: the daemon is a MEMBER, as
+	// its cluster records it. Refused unless the daemon is UNINITIALIZED.
 	Join(context.Context, *v1.LocalServiceJoinRequest) (LocalServiceJoinClientStream, error)
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its
@@ -185,12 +189,16 @@ type LocalServiceHandler interface {
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
 	// record, and again, with a new code, if the join starts over; then the
-	// outcome as the stream's last message. Any other failure ends the stream
-	// with an error, and the daemon is UNINITIALIZED again.
+	// outcome as the stream's last message. Once the node is approved, the
+	// outcome is always that last message, APPROVED, and the daemon is a
+	// MEMBER. Any other failure ends the stream with an error, and the daemon
+	// is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
-	// the join, and the daemon returns to UNINITIALIZED. Refused unless the
-	// daemon is UNINITIALIZED.
+	// the join, and the daemon returns to UNINITIALIZED. So does a restart of
+	// the daemon, which ends the call. An approval that arrives as the caller
+	// goes away completes the join all the same: the daemon is a MEMBER, as
+	// its cluster records it. Refused unless the daemon is UNINITIALIZED.
 	Join(context.Context, *v1.LocalServiceJoinRequest, LocalServiceJoinServerStream) error
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -98,7 +97,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	srv := &http.Server{
 		Handler:   served.handler(c.handler(runner, h)),
 		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
-		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
+		ErrorLog:  transport.ServerErrorLog(c.cfg.Log, c.cfg.Clock),
+		HTTP2:     transport.HTTP2Config(),
 		// Each call ends when the node stops, a stream included.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnState:   served.connState,
@@ -153,8 +153,9 @@ func (c *Core) runRole(ctx context.Context) error {
 //     services, which a member reaches the leader's through, to relay a
 //     joining node's calls (join.Server), and to forward a public API call
 //     (api.Forwarder).
-//   - Any other goes to the public services alone: JoinService, and the
-//     public API (mountAPI). The node-only services are not served on it.
+//   - Any other goes to the public services alone: JoinService, the public
+//     API (mountAPI), and the web page at "/" (webPage). The node-only
+//     services are not served on it.
 //
 // Every node call needs a certificate valid now, but RenewCert: a node whose
 // certificate expired while it was off renews with it (spec §9). The TLS
@@ -170,6 +171,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
 	c.mountAPI(publicMux, h)
+	publicMux.Handle("/", webPage)
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
@@ -249,7 +251,7 @@ func (g *taskGroup) wait() error {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, and join.Server's RenewCert,
-// Members, and Leave.
+// Members, Leave, and IssueSetupCode.
 type storePeerService struct {
 	*replication.Server
 	runner *membership.Runner
@@ -272,6 +274,10 @@ func (p storePeerService) Members(ctx context.Context, req *pb.MembersRequest, s
 
 func (p storePeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	return p.joins.Leave(ctx, req)
+}
+
+func (p storePeerService) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
+	return p.joins.IssueSetupCode(ctx, req)
 }
 
 // peerClient returns the PeerService client for the node at addr, over the

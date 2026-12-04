@@ -24,10 +24,12 @@ const (
 	// handshakeTimeout bounds the TLS handshake.
 	handshakeTimeout = 5 * time.Second
 	// silenceBeforePing is how long an HTTP/2 connection may go without a
-	// frame from the peer before the client pings it.
+	// frame from the peer before the client, or the server, pings it
+	// (HTTP2Config).
 	silenceBeforePing = 10 * time.Second
-	// pingTimeout is how long the client waits for the answer to that ping
-	// before it closes the connection, failing every call and stream on it.
+	// pingTimeout is how long the pinging side waits for the answer to that
+	// ping before it closes the connection, failing every call and stream on
+	// it.
 	pingTimeout = 5 * time.Second
 )
 
@@ -347,9 +349,17 @@ func newTransport(d Dialer, config *tls.Config) *http.Transport {
 		TLSClientConfig:     config,
 		TLSHandshakeTimeout: handshakeTimeout,
 		Protocols:           &protocols,
-		HTTP2: &http.HTTP2Config{
-			SendPingTimeout: silenceBeforePing,
-			PingTimeout:     pingTimeout,
-		},
+		HTTP2:               HTTP2Config(),
 	}
+}
+
+// HTTP2Config is the HTTP/2 configuration of the connections that a node
+// makes, with its clients, and of those it serves, as its server's: a side
+// that hears nothing from the other for silenceBeforePing pings it, and
+// closes the connection if no answer comes within pingTimeout, failing every
+// call and stream on it. On the server, that ends the streams of a client
+// that went away without closing its connection, which would otherwise last
+// until TCP gives up.
+func HTTP2Config() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: silenceBeforePing, PingTimeout: pingTimeout}
 }

@@ -258,9 +258,33 @@ func (c *Cluster) config(n *Node) daemon.Config {
 	}
 }
 
-// logger is the logger of n, which writes to n.log.
+// logger is the logger of n, which writes to n.log, and calls n's hooks
+// (onLogged).
 func (n *Node) logger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(n.log, nil)).With("node", n.Name)
+	return slog.New(hookHandler{Handler: slog.NewTextHandler(n.log, nil), log: n.log}).With("node", n.Name)
+}
+
+// hookHandler writes each line with Handler, and then calls the hooks of log
+// that the line's message is due (onLogged), with no lock of Handler's held:
+// the text handler writes under a lock, which a hook that blocks would hold,
+// and stop every other line of the node.
+type hookHandler struct {
+	slog.Handler
+	log *nodeLog
+}
+
+func (h hookHandler) Handle(ctx context.Context, r slog.Record) error {
+	err := h.Handler.Handle(ctx, r)
+	h.log.callHooks(r.Message)
+	return err
+}
+
+func (h hookHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return hookHandler{Handler: h.Handler.WithAttrs(attrs), log: h.log}
+}
+
+func (h hookHandler) WithGroup(name string) slog.Handler {
+	return hookHandler{Handler: h.Handler.WithGroup(name), log: h.log}
 }
 
 // Start starts n, stopped, again, from its files.
@@ -496,7 +520,8 @@ type nodeLog struct {
 	hooks []logHook // of onLogged, not yet called
 }
 
-// logHook is a function to call as a node logs a line that contains msg.
+// logHook is a function to call as a node logs a line whose message
+// contains msg.
 type logHook struct {
 	msg string
 	f   func()
@@ -506,10 +531,17 @@ func (l *nodeLog) Write(p []byte) (int, error) {
 	line := strings.TrimSuffix(string(p), "\n")
 	l.t.Log(line)
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)
+	return len(p), nil
+}
+
+// callHooks calls, and drops, the hooks that a line with message msg is due.
+func (l *nodeLog) callHooks(msg string) {
+	l.mu.Lock()
 	var due []logHook
 	l.hooks = slices.DeleteFunc(l.hooks, func(h logHook) bool {
-		if strings.Contains(line, h.msg) {
+		if strings.Contains(msg, h.msg) {
 			due = append(due, h)
 			return true
 		}
@@ -519,12 +551,13 @@ func (l *nodeLog) Write(p []byte) (int, error) {
 	for _, h := range due {
 		h.f()
 	}
-	return len(p), nil
 }
 
-// onLogged calls f, once, as n next logs a line that contains msg: in the
-// goroutine that logs it, before the line's log call returns, so that f
-// comes between what the node does before the line and what it does after.
+// onLogged calls f, once, as n next logs a line whose message contains msg:
+// in the goroutine that logs it, once the line is written, before its log
+// call returns, so that f comes between what the node does before the line
+// and what it does after. f may block: the node's other goroutines log on
+// meanwhile.
 func (n *Node) onLogged(msg string, f func()) {
 	n.log.mu.Lock()
 	defer n.log.mu.Unlock()

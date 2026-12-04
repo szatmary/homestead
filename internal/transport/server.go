@@ -168,7 +168,7 @@ func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c cl
 		ClientAuth: tls.NoClientCert,
 		NextProtos: nextProtos,
 	})
-	refusals := newRefusalLog(log, c)
+	refusals := newRefusalLog(log, c, keyExchangeRefusals)
 	return postQuantum(&tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if err := checkKeyExchange(hello); err != nil {

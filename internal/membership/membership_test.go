@@ -243,6 +243,10 @@ func (clientFunc) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, e
 	panic("membership test: a Runner sends only heartbeats, but it called Leave")
 }
 
+func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called IssueSetupCode")
+}
+
 // handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names.
 func handlerOf(r *Runner) handler {

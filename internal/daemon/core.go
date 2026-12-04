@@ -1,9 +1,16 @@
 // Package daemon is the cluster engine of a member node: its identity and
 // certificates, its store, its member view, heartbeats and leader choice,
-// replication, and the one port that serves its peers and the public API
-// (package api). The command line and mDNS are built on it, not in it.
+// replication, and the one port that serves its peers, the public API
+// (package api) and the web page; and the daemon that runs it, in each of
+// the node's states, with the local socket through which the machine's own
+// commands drive it. The command line and mDNS are built on it, not in it.
 //
 // The files split it by responsibility:
+//   - daemon.go: the daemon's states, and the run of each;
+//   - local.go: the local socket, and LocalService on it;
+//   - joining.go: the daemon's join, and finding the cluster to join;
+//   - status.go: a member's status, as the local socket reports it;
+//   - setupcode.go: a new setup code, from the leader, for reset-password;
 //   - core.go: Config, loading a member's state, and its accessors;
 //   - bootstrap.go: creating a cluster, and issuing a member's certificates;
 //   - members.go: the member view that answers who is a member;
@@ -26,6 +33,7 @@
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
 //   - api.go: the public API, as the port serves it (package api);
+//   - page.go: the web page, which the port serves at "/";
 //   - replicator.go: merge on connect, following the leader, and hand-off;
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
@@ -80,9 +88,11 @@ type Config struct {
 	Clock  clock.Clock
 	Dialer transport.Dialer
 	Listen func(addr string) (net.Listener, error)
-	// Discoverer finds peers on the local network. The Core does not use it
-	// until announcements are taken (Task 18); until then a node learns its
-	// peers' addresses from Table hints and its peers' heartbeats.
+	// Discoverer finds clusters and peers on the local network. A join with
+	// no address looks for clusters with it (Daemon); with none, such a join
+	// is refused, and asks for an address. The Core does not use it until
+	// announcements are taken (Task 18); until then a node learns its peers'
+	// addresses from Table hints and its peers' heartbeats.
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
@@ -157,9 +167,9 @@ type Core struct {
 	// roleMu holds the node's role for a caller outside the node's tasks and
 	// the calls served on its port, which Run does not drain before a role
 	// change: such a caller uses the store under roleMu held for reading
-	// (WithStore), and the release of the store (release) holds it for
-	// writing, so no store is released while such a caller uses it. It is
-	// taken before writeMu, never after.
+	// (WithStore, Leave), and the release of the store (release) holds it
+	// for writing, so no store is released while such a caller uses it. It
+	// is taken before writeMu, never after.
 	roleMu sync.RWMutex
 
 	// auth is this node's one authentication service, for its whole run,
@@ -454,7 +464,7 @@ func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 
 // ErrNoStore means a node was asked for its store, or for what needs one, and
 // holds none.
-var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster")
+var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster, or it has stopped")
 
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
@@ -534,11 +544,13 @@ func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
 // record is back.
 func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
-// Close closes the store of a member, which must not be running. An
-// uninitialized Core, a worker, and a node whose Run ended with
-// ErrNodeRemoved hold nothing to close.
+// Close closes the store of a member, which must not be running. It releases
+// the store first (release), as a demotion does: it waits for the uses of it
+// under way through WithStore, and every later one is ErrNoStore. An
+// uninitialized Core, a worker, a node whose Run ended with ErrNodeRemoved,
+// and a Core already closed hold nothing to close.
 func (c *Core) Close() error {
-	h := c.held.Load()
+	h := c.release()
 	if h == nil {
 		return nil
 	}

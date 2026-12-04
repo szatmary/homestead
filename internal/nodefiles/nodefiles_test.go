@@ -815,6 +815,48 @@ func TestWipeClusterRemovesEverything(t *testing.T) {
 	}
 }
 
+// IdentityAlone holds for both identity files and no other cluster file,
+// whatever else the directory holds, and for nothing less or more.
+func TestIdentityAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// make changes the directory, which holds a saved identity.
+		make func(t *testing.T, dir string)
+		want bool
+	}{
+		{"empty", func(t *testing.T, dir string) { removeFile(t, LocalPath(dir)); removeFile(t, nodeKeyFile.in(dir)) }, false},
+		{"identity", func(*testing.T, string) {}, true},
+		{"identity and socket", func(t *testing.T, dir string) { writeFile(t, SocketPath(dir)) }, true},
+		{"node.key alone", func(t *testing.T, dir string) { removeFile(t, LocalPath(dir)) }, false},
+		{"node.json alone", func(t *testing.T, dir string) { removeFile(t, nodeKeyFile.in(dir)) }, false},
+		{"identity and a certificate", func(t *testing.T, dir string) { writeFile(t, caCertFile.in(dir)) }, false},
+		{"identity and members", func(t *testing.T, dir string) { writeFile(t, MembersPath(dir)) }, false},
+		{"identity and store", func(t *testing.T, dir string) { writeFile(t, StorePath(dir)) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := savedIdentity(t)
+			tc.make(t, dir)
+			if got, err := IdentityAlone(dir); err != nil || got != tc.want {
+				t.Fatalf("IdentityAlone = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWipeClusterOnEmptyDir(t *testing.T) {
 	if err := WipeCluster(t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -828,5 +870,48 @@ func TestDefaultDir(t *testing.T) {
 	}[runtime.GOOS]
 	if got := DefaultDir(); got != want {
 		t.Fatalf("DefaultDir() on %s = %q, want %q", runtime.GOOS, got, want)
+	}
+}
+
+// PrepareDir makes a missing data directory root's alone (spec §6), and
+// keeps one that is already so as it is.
+func TestPrepareDirMakesTheDirectory0700(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	for range 2 {
+		if err := PrepareDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("the data directory's mode is %v, want a directory of mode 0700", info.Mode())
+		}
+	}
+}
+
+// A data directory that group or others may open is refused, naming it: it
+// holds the node's keys, and the local socket, whose access is the local
+// commands' credential.
+func TestPrepareDirRefusesAnOpenDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { // whatever the umask
+		t.Fatal(err)
+	}
+	err := PrepareDir(dir)
+	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "chmod 700") {
+		t.Fatalf("PrepareDir of a directory of mode 0755 = %v, want an error naming it, and chmod 700", err)
+	}
+}
+
+// A data directory whose parent is missing is not made: the path is wrong.
+func TestPrepareDirNeedsTheParent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing", "data")
+	if err := PrepareDir(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PrepareDir of a directory whose parent is missing = %v, want os.ErrNotExist", err)
 	}
 }
