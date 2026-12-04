@@ -19,8 +19,8 @@ type logLines struct {
 }
 
 func (l *logLines) Enabled(context.Context, slog.Level) bool { return true }
-func (l *logLines) WithAttrs([]slog.Attr) slog.Handler      { panic("logLines: WithAttrs is not used") }
-func (l *logLines) WithGroup(string) slog.Handler           { panic("logLines: WithGroup is not used") }
+func (l *logLines) WithAttrs([]slog.Attr) slog.Handler       { panic("logLines: WithAttrs is not used") }
+func (l *logLines) WithGroup(string) slog.Handler            { panic("logLines: WithGroup is not used") }
 
 func (l *logLines) Handle(_ context.Context, r slog.Record) error {
 	line := []string{r.Level.String(), r.Message}
