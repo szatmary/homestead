@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
@@ -62,6 +63,8 @@ func run(args []string) int {
 	case errors.As(err, new(usageError)):
 		fmt.Fprintf(os.Stderr, "homestead: %v\n%s", err, usage)
 		return 2
+	case errors.Is(err, errLogged):
+		return 1
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "homestead: %v\n", err)
 		return 1
@@ -97,6 +100,10 @@ func dataDirFlag(flags *flag.FlagSet, dir *string) {
 	flags.StringVar(dir, "data-dir", nodefiles.DefaultDir(), "the node's data directory")
 }
 
+// errLogged marks an error that runDaemon has written to its log file: run
+// exits 1 with it, and does not print it to stderr again.
+var errLogged = errors.New("homestead: the daemon wrote the error to its log file")
+
 // runDaemon is `homestead daemon`: it runs this machine's node until it is
 // interrupted or terminated.
 func runDaemon(args []string) (err error) {
@@ -112,17 +119,36 @@ func runDaemon(args []string) (err error) {
 		return err
 	}
 	var logTo io.Writer = os.Stderr
+	var f *logfile.File
 	if logFile != "" {
 		// A rotation that fails once the log is open is reported on
 		// stderr, which launchd writes to the crash log.
-		f, openErr := logfile.Open(logFile, logfile.Limit, os.Stderr)
-		if openErr != nil {
-			return openErr
+		if f, err = logfile.Open(logFile, logfile.Limit, os.Stderr); err != nil {
+			return err
 		}
-		defer func() { err = errors.Join(err, f.Close()) }()
 		logTo = f
 	}
 	log := slog.New(slog.NewTextHandler(logTo, nil))
+	if f != nil {
+		// The error the daemon exits with goes to the log file, which is
+		// rotated, and not to stderr, the crash log, which nothing rotates
+		// (errLogged); unless it cannot be written there, or the file
+		// cannot be closed: then run prints it all. It goes through the
+		// handler, not log.Error, which drops the error of a failed write.
+		defer func() {
+			if err == nil {
+				err = f.Close()
+				return
+			}
+			exit := slog.NewRecord(time.Now(), slog.LevelError, "the daemon exits", 0)
+			exit.Add("err", err)
+			if failed := errors.Join(log.Handler().Handle(context.Background(), exit), f.Close()); failed != nil {
+				err = errors.Join(err, failed)
+				return
+			}
+			err = fmt.Errorf("%w: %w", errLogged, err)
+		}()
+	}
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read the machine's hostname: %w", err)
