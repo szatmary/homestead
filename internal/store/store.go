@@ -122,6 +122,17 @@ func (s *Store) ensureBuckets() error {
 
 // Get returns the live record at k; ok is false if k is absent or deleted.
 func (s *Store) Get(k Key) (Record, bool, error) {
+	rec, ok, err := s.Lookup(k)
+	if err != nil || !ok || rec.Deleted {
+		return Record{}, false, err
+	}
+	return rec, true, nil
+}
+
+// Lookup returns the record at k, live or a deletion marker; ok is false if
+// k is absent. Unlike Get, it tells a key that was deleted from one that
+// never held a record.
+func (s *Store) Lookup(k Key) (Record, bool, error) {
 	var rec Record
 	var found bool
 	err := s.view(func(tx *bbolt.Tx) error {
@@ -136,7 +147,7 @@ func (s *Store) Get(k Key) (Record, bool, error) {
 		if rec, err = decode(k, raw); err != nil {
 			return err
 		}
-		found = !rec.Deleted
+		found = true
 		return nil
 	})
 	if err != nil || !found {

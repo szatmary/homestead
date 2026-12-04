@@ -87,6 +87,30 @@ func TestPutGetList(t *testing.T) {
 	}
 }
 
+// Lookup, unlike Get, finds a deletion marker: it tells a record that was
+// deleted from one that never was.
+func TestLookupFindsDeletionMarkers(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	live, deleted := Key{KindSetting, "live"}, Key{KindSetting, "deleted"}
+	stored := mustPut(t, s, c, live, "one", false)
+	mustPut(t, s, c, deleted, "two", false)
+	marker, err := s.Delete(c, deleted)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, ok, err := s.Lookup(live); err != nil || !ok || !reflect.DeepEqual(got, stored) {
+		t.Errorf("Lookup(live) = %+v, %v, %v; want %+v", got, ok, err, stored)
+	}
+	if got, ok, err := s.Lookup(deleted); err != nil || !ok || !reflect.DeepEqual(got, marker) || !got.Deleted {
+		t.Errorf("Lookup(deleted) = %+v, %v, %v; want the deletion marker %+v", got, ok, err, marker)
+	}
+	if got, ok, err := s.Lookup(Key{KindSetting, "never"}); err != nil || ok {
+		t.Errorf("Lookup(never written) = %+v, %v, %v; want nothing", got, ok, err)
+	}
+}
+
 func TestPutUnknownKind(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))
@@ -432,6 +456,7 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 
 	for name, call := range map[string]func() error{
 		"Get":        func() error { _, _, err := s.Get(k); return err },
+		"Lookup":     func() error { _, _, err := s.Lookup(k); return err },
 		"List":       func() error { _, err := s.List(KindSetting); return err },
 		"Digest":     func() error { _, err := s.Digest(); return err },
 		"Latest":     func() error { _, err := s.Latest(); return err },
