@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -44,7 +45,9 @@ type Cluster interface {
 // included, which the leader checks itself, with the caller's address in
 // ForwardedForHeader; the leader's answer comes back as it is, but for
 // transport.RefusalHeader, which is the forwarding node's business alone.
-// When no leader is known, the call is Unavailable.
+// When no leader is known, or the call cannot be forwarded, it is
+// Unavailable: the node logs why, to log, and tells the caller nothing of
+// the leader's address or of the transport.
 //
 // A call that came on a node connection was forwarded to this node already,
 // or a node made it itself, and is never forwarded again: a node that holds
@@ -53,7 +56,7 @@ type Cluster interface {
 // Every call next serves carries its caller's address (callerAddr): the
 // ForwardedForHeader of a call on a node connection that has one, and
 // otherwise the connection's remote address.
-func Forwarder(c Cluster, next http.Handler) http.Handler {
+func Forwarder(c Cluster, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, onNode := transport.NodeFromContext(r.Context())
 		caller := r.Header.Get(ForwardedForHeader)
@@ -61,7 +64,7 @@ func Forwarder(c Cluster, next http.Handler) http.Handler {
 			r.Header.Del(ForwardedForHeader)
 			host, _, err := net.SplitHostPort(r.RemoteAddr)
 			if err != nil {
-				writeError(w, r, connect.NewError(connect.CodeInternal, fmt.Sprintf("api: the connection's remote address %q is not host:port: %v", r.RemoteAddr, err)))
+				failed(w, r, log, fmt.Errorf("api: the connection's remote address %q is not host:port: %w", r.RemoteAddr, err))
 				return
 			}
 			caller = host
@@ -73,14 +76,19 @@ func Forwarder(c Cluster, next http.Handler) http.Handler {
 		case onNode || c.HoldsStore() && (!Policies[r.URL.Path].Mutates || c.IsLeader()):
 			next.ServeHTTP(w, r)
 		default:
-			forward(c, w, r, caller)
+			forward(c, log, w, r, caller)
 		}
 	})
 }
 
+// notForwarded is the message of a call that could not be forwarded to the
+// leader, which names neither the leader nor what failed: the forwarding
+// node logs that.
+const notForwarded = "api: the call could not be forwarded to the leader: call again"
+
 // forward sends r, from the caller at address caller, to the leader, and
 // copies the leader's answer to w, as Forwarder describes.
-func forward(c Cluster, w http.ResponseWriter, r *http.Request, caller string) {
+func forward(c Cluster, log *slog.Logger, w http.ResponseWriter, r *http.Request, caller string) {
 	client, baseURL, ok := c.LeaderClient()
 	if !ok {
 		writeError(w, r, connect.NewError(connect.CodeUnavailable, "api: no leader is known, so the call cannot be served: call again"))
@@ -88,7 +96,7 @@ func forward(c Cluster, w http.ResponseWriter, r *http.Request, caller string) {
 	}
 	leader, err := url.Parse(baseURL)
 	if err != nil {
-		writeError(w, r, connect.NewError(connect.CodeInternal, fmt.Sprintf("api: the leader's base URL %q: %v", baseURL, err)))
+		failed(w, r, log, fmt.Errorf("api: the leader's base URL %q: %w", baseURL, err))
 		return
 	}
 	proxy := &httputil.ReverseProxy{
@@ -99,14 +107,26 @@ func forward(c Cluster, w http.ResponseWriter, r *http.Request, caller string) {
 		Transport:     client.Transport,
 		FlushInterval: -1, // a stream's messages go on as they come
 		ModifyResponse: func(resp *http.Response) error {
+			// The node client's transport turns the leader's refusal of this
+			// node into an error already (transport/client.go, refusalError),
+			// so no response that reaches here carries the header: deleting
+			// it states, at this layer, that a refusal is never the caller's.
 			resp.Header.Del(transport.RefusalHeader)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			writeError(w, r, connect.NewError(connect.CodeUnavailable, fmt.Sprintf("api: the call could not be forwarded to the leader: call again: %v", err)))
+			log.Warn("forwarding a public API call to the leader failed", "procedure", r.URL.Path, "leader", baseURL, "err", err)
+			writeError(w, r, connect.NewError(connect.CodeUnavailable, notForwarded))
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// failed answers r Internal, saying only "internal error", and logs err, to
+// log, as errorCodes does a handler's error.
+func failed(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	log.Error("public API call failed", "procedure", r.URL.Path, "err", err)
+	writeError(w, r, connect.NewError(connect.CodeInternal, internalError))
 }
 
 // errorWriter writes an error in the protocol the call came in.

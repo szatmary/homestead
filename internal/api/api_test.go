@@ -1,13 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -123,7 +126,7 @@ func TestForwarderForwardsTheCallAsItCame(t *testing.T) {
 		io.WriteString(w, "the leader's answer")
 	}))
 	t.Cleanup(leader.Close)
-	worker := Forwarder(leaderAt{client: leader.Client(), url: leader.URL}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	worker := Forwarder(leaderAt{client: leader.Client(), url: leader.URL}, slog.New(slog.DiscardHandler), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("a worker served a call itself")
 	}))
 
@@ -152,6 +155,31 @@ func TestForwarderForwardsTheCallAsItCame(t *testing.T) {
 	}
 }
 
+// A call that cannot be forwarded is Unavailable, with a message that names
+// neither the leader nor what failed: the forwarding node logs both.
+func TestForwardFailureIsLoggedNotTold(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close() // nothing listens at its address now
+	host := strings.TrimPrefix(gone.URL, "http://")
+	var logged bytes.Buffer
+	worker := Forwarder(leaderAt{client: gone.Client(), url: gone.URL}, slog.New(slog.NewTextHandler(&logged, nil)), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a worker served a call itself")
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, pbconnect.NodesServiceListProcedure, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "192.0.2.7:40000"
+	resp := httptest.NewRecorder()
+	worker.ServeHTTP(resp, req)
+
+	if body := resp.Body.String(); resp.Code != http.StatusServiceUnavailable || !strings.Contains(body, notForwarded) || strings.Contains(body, host) {
+		t.Errorf("the caller got %d %q; want Unavailable, saying only %q", resp.Code, body, notForwarded)
+	}
+	if line := logged.String(); !strings.Contains(line, "level=WARN") || !strings.Contains(line, pbconnect.NodesServiceListProcedure) || !strings.Contains(line, "connection refused") {
+		t.Errorf("the node logged %q; want a warning naming the call, with the error", line)
+	}
+}
+
 // A node that holds a store and does not lead forwards only the calls that
 // write.
 func TestStoreHolderForwardsOnlyWrites(t *testing.T) {
@@ -159,7 +187,7 @@ func TestStoreHolderForwardsOnlyWrites(t *testing.T) {
 	leader := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded++ }))
 	t.Cleanup(leader.Close)
 	served := 0
-	node := Forwarder(leaderAt{holds: true, client: leader.Client(), url: leader.URL}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	node := Forwarder(leaderAt{holds: true, client: leader.Client(), url: leader.URL}, slog.New(slog.DiscardHandler), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
 	for _, procedure := range []string{pbconnect.NodesServiceListProcedure, pbconnect.NodesServiceApproveProcedure} {
 		req := httptest.NewRequest(http.MethodPost, procedure, nil)
 		req.RemoteAddr = "192.0.2.7:40000"

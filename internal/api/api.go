@@ -114,7 +114,7 @@ type Config struct {
 	// names.
 	Port string
 	// Log is where a call that fails for a reason no caller is told is
-	// logged.
+	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
 }
 
@@ -133,7 +133,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc)
-	forwarded := Forwarder(cfg.Node, services)
+	forwarded := Forwarder(cfg.Node, cfg.Log, services)
 	all := pb.File_homestead_v1_public_proto.Services()
 	for i := range all.Len() {
 		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)
