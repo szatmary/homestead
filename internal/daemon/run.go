@@ -171,8 +171,9 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 }
 
 // sampleUsage samples this node's usage every nodeinfo.SampleInterval until
-// ctx ends. A failed sample is logged, and the heartbeats carry on with the
-// latest sample, whose time says how old it is.
+// ctx ends. A sample that fails is logged when the samples start failing,
+// or fail in a new way, and when they work again; meanwhile the heartbeats
+// carry on with the latest sample, whose time says how old it is.
 func (c *Core) sampleUsage(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(nodeinfo.SampleInterval)
 	defer tick.Stop()
@@ -187,9 +188,10 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			c.cfg.Log.Warn("usage sample failed", "err", err)
+			c.samples.failed(struct{}{}, "usage sample failed", err)
 			continue
 		}
+		c.samples.recovered(struct{}{}, "usage samples work again")
 		c.setUsage(usage)
 	}
 }

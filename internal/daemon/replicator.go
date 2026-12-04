@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 
 	"github.com/google/uuid"
@@ -68,13 +69,16 @@ type replicator struct {
 	follow   *run      // the follow under way, if any
 	pausedOn uuid.UUID // the leader whose follow failed, until the next tick
 
-	failing map[uuid.UUID]string // by peer: the error of a merge now failing
+	failures *failureLog[uuid.UUID] // of the merges, by peer
 }
 
 // newReplicator returns c's replicator, whose merges and follow run until ctx
 // ends.
 func newReplicator(ctx context.Context, c *Core) *replicator {
-	return &replicator{core: c, ctx: ctx, ended: make(chan ending), merges: map[uuid.UUID]*run{}, failing: map[uuid.UUID]string{}}
+	return &replicator{
+		core: c, ctx: ctx, ended: make(chan ending), merges: map[uuid.UUID]*run{},
+		failures: newFailureLog[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer"),
+	}
 }
 
 // run is one merge or follow.
@@ -219,17 +223,17 @@ func (r *replicator) mergeEnded(e ending) {
 	case e.err == nil:
 		e.run.state = done
 		c.eligibility.MarkMerged(peer)
-		r.recovered(peer)
+		r.failures.recovered(peer, "merge with peer recovered")
 	case errors.Is(e.err, hlc.ErrFuture):
 		// The peer is skewed, so no longer a store peer. Dropping the
 		// merge means that if its next heartbeat clears the mark before
 		// it re-syncs, the next reconcile merges again, and marks it again.
 		r.drop(peer)
 		c.table.MarkSkewed(peer)
-		r.failed(peer, "merge with peer refused its records as stamped too far ahead; marked it skewed", e.err)
+		r.failures.failed(peer, "merge with peer refused its records as stamped too far ahead; marked it skewed", e.err)
 	default:
 		e.run.state = failed
-		r.failed(peer, "merge with peer failed", e.err)
+		r.failures.failed(peer, "merge with peer failed", e.err)
 	}
 }
 
@@ -261,23 +265,4 @@ func (r *replicator) retry() {
 		}
 	}
 	r.pausedOn = uuid.Nil
-}
-
-// failed logs err for the merge with peer, unless it is the error already
-// logged for it.
-func (r *replicator) failed(peer uuid.UUID, msg string, err error) {
-	if r.failing[peer] == err.Error() {
-		return
-	}
-	r.failing[peer] = err.Error()
-	r.core.cfg.Log.Warn(msg, "peer", peer, "err", err)
-}
-
-// recovered logs that the merge with peer works again, if it was failing.
-func (r *replicator) recovered(peer uuid.UUID) {
-	if _, ok := r.failing[peer]; !ok {
-		return
-	}
-	delete(r.failing, peer)
-	r.core.cfg.Log.Info("merge with peer recovered", "peer", peer)
 }

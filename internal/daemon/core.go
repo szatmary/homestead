@@ -121,7 +121,8 @@ type Core struct {
 	probationMu sync.Mutex   // serializes reloadProbation
 
 	usageMu sync.Mutex
-	usage   nodeinfo.Usage // the latest usage sample
+	usage   nodeinfo.Usage        // the latest usage sample
+	samples *failureLog[struct{}] // of the usage samples after the first
 
 	// viewChanged wakes the replicator when the member view changes, which
 	// the Table does not announce (membership.Table.OnChange).
@@ -145,6 +146,7 @@ func NewCore(cfg Config) (*Core, error) {
 			Wired:    cfg.Facts.GetWired(),
 		}),
 		viewChanged: make(chan struct{}, 1),
+		samples:     newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
