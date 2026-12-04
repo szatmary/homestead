@@ -747,6 +747,78 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 	}
 }
 
+// A leader whose removal is written, but which no peer has confirmed, is
+// asked to leave again (local.proto's Leave). It no longer leads, since its
+// own record is REMOVED, so it asks its peers to remove it, as any member
+// that does not lead does, and finds none. Without force it answers as it
+// did the first time: its removal is written, but not confirmed. It keeps
+// its files until the peer confirms the removal, once the link is back.
+// With force it leaves at once.
+func TestLeaveAgainBeforeTheRemovalIsConfirmed(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(t)
+				leader := c.Init() // NORMAL, tier 2
+				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+				c.Advance(probation + oneRound)
+				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+
+				leader.onLogged(handedOff, func() {
+					if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
+						t.Error(err)
+					}
+				})
+				var forced bool
+				leave := func(force bool) <-chan error {
+					return c.inBackground(func() error {
+						var err error
+						forced, err = leader.Core.Leave(t.Context(), force, false)
+						return err
+					})
+				}
+				done := leave(false)
+				c.Advance(daemon.HandoffTimeout)
+				if err := c.returned(done, "the first leave"); !errors.Is(err, daemon.ErrHandoffUnconfirmed) || forced {
+					t.Fatalf("the first leave = forced %v, %v; want daemon.ErrHandoffUnconfirmed", forced, err)
+				}
+				if leader.Core.IsLeader() {
+					t.Fatal("a leader whose own record is REMOVED still leads")
+				}
+
+				done = leave(force)
+				c.Advance(oneRound)
+				err := c.returned(done, "the second leave")
+				if force {
+					if err != nil || !forced {
+						t.Fatalf("the second leave, with force = forced %v, %v; want forced, and no error", forced, err)
+					}
+					if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+						t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
+					}
+					c.wiped(leader)
+					return
+				}
+				if !errors.Is(err, daemon.ErrHandoffUnconfirmed) || forced {
+					t.Fatalf("the second leave = forced %v, %v; want daemon.ErrHandoffUnconfirmed, as the first", forced, err)
+				}
+				c.Advance(twoRounds)
+				if !hasStoreFile(t, leader) {
+					t.Fatal("the leader deleted its store with no peer confirming its removal")
+				}
+				stillRunning(t, leader)
+
+				c.Heal(leader, peer)
+				c.Advance(twoRounds)
+				if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+					t.Fatalf("the leader stopped with %v once the peer confirmed its removal, want daemon.ErrNodeRemoved", err)
+				}
+				c.wiped(leader)
+			})
+		})
+	}
+}
+
 // A leader that leaves holds its role through its hand-off. Once the peer
 // it hands off to holds its REMOVED record, the peer refuses the leader's
 // calls as removed, which ends the leader's run before the hand-off confirms

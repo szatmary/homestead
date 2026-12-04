@@ -40,7 +40,8 @@ var (
 	// ErrHandoffUnconfirmed means a leader that demotes or removes itself
 	// wrote the change, but the peer it handed off to did not confirm that it
 	// holds it within HandoffTimeout. The node keeps its files, and deletes
-	// them once a leader-eligible peer confirms the change (watchRole).
+	// them once a leader-eligible peer confirms the change (watchRole). Leave
+	// returns it again while the removal stays unconfirmed.
 	ErrHandoffUnconfirmed = errors.New("daemon: the change is written, but no leader-eligible peer has confirmed it yet: this node keeps its files until one does")
 	// ErrNotLastEligible means Leave was asked to destroy the cluster on a
 	// node that is not the last leader-eligible node, which alone may.
@@ -369,7 +370,11 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // whose removal is written, but not confirmed by the peer it handed off to,
 // returns ErrHandoffUnconfirmed: it keeps its files until a peer confirms
 // the removal, and then Run ends so; a hand-off that brought no peer up to
-// date changes nothing, and returns ErrHandoffTimeout.
+// date changes nothing, and returns ErrHandoffTimeout. Asked to leave
+// again, such a node, which no longer leads, its own record being REMOVED,
+// asks the leader as any other does; if none can be reached, it returns
+// ErrHandoffUnconfirmed again, as its removal is still written and not
+// confirmed (removalWritten).
 //
 // If the cluster cannot be reached, so that nothing records the node as
 // REMOVED, Leave returns an error that satisfies errors.Is(err,
@@ -417,6 +422,8 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 		case err == nil, errors.Is(err, transport.ErrRemoved):
 			c.leave(fmt.Errorf("%w: the leader recorded it as REMOVED", errLeft))
 			return false, nil
+		case !force && c.removalWritten():
+			return false, fmt.Errorf("%w: this node's removal is written in its store, and no peer could be reached to confirm it: %w", ErrHandoffUnconfirmed, err)
 		case !force:
 			return false, fmt.Errorf("%w: no member recorded this node as REMOVED, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 		}
@@ -424,6 +431,15 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	c.cfg.Log.Warn("this node left its cluster with no member confirming that the cluster records it as REMOVED: remove it on the web page, where it shows as offline until then", "id", c.id.ID, "err", err)
 	c.leave(fmt.Errorf("%w: it was forced out, with no member confirming its removal", errLeft))
 	return true, nil
+}
+
+// removalWritten reports whether the store this node holds records the
+// node itself as REMOVED, as the hand-off of a leader that leaves writes it
+// before a peer confirms it. The role watch keeps asking a peer to confirm
+// it, and ends the node once one does (watchRole). A worker holds no store.
+func (c *Core) removalWritten() bool {
+	state, _, ok := c.view.ownState()
+	return ok && state == pb.NodeState_NODE_STATE_REMOVED && c.holdsStore()
 }
 
 // lastEligible reports whether this node is the last leader-eligible node in
