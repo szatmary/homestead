@@ -26,6 +26,10 @@ func (c *Core) status() membership.Status {
 	}
 }
 
+// Eligible reports whether this node may lead now, as its heartbeats say
+// (spec §12, "Eligibility and probation"; status).
+func (c *Core) Eligible() bool { return c.requireMember("Eligible").status().Eligible }
+
 // Leader returns the node that leads, as this node sees it now; ok is false
 // when no node is eligible.
 func (c *Core) Leader() (uuid.UUID, bool) {

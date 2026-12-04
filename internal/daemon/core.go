@@ -1,7 +1,7 @@
 // Package daemon is the cluster engine of a member node: its identity and
 // certificates, its store, its member view, heartbeats and leader choice,
-// replication, and the one port that serves its peers. The command line, mDNS
-// and the public API are built on it, not in it.
+// replication, and the one port that serves its peers and the public API
+// (package api). The command line and mDNS are built on it, not in it.
 //
 // The files split it by responsibility:
 //   - core.go: Config, loading a member's state, and its accessors;
@@ -25,6 +25,7 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
+//   - api.go: the public API, as the port serves it (package api);
 //   - replicator.go: merge on connect, following the leader, and hand-off;
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
@@ -88,8 +89,8 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// check returns an error naming the first required field that is unset, or
-// Hostname if it is not one DNS label.
+// check returns an error naming the first required field that is unset,
+// ListenAddr if it names no port, or Hostname if it is not one DNS label.
 func (cfg Config) check() error {
 	for _, f := range []struct {
 		name  string
@@ -108,6 +109,9 @@ func (cfg Config) check() error {
 		if f.unset {
 			return fmt.Errorf("daemon: Config.%s is required", f.name)
 		}
+	}
+	if _, err := listenPort(cfg.ListenAddr); err != nil {
+		return fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
 	if err := ca.CheckLabel(cfg.Hostname); err != nil {
 		return fmt.Errorf("daemon: Config.Hostname: %w", err)

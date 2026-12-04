@@ -1,0 +1,154 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// ForwardedForHeader carries, on a call one node forwards to another, the IP
+// address of the caller it came from. It is honoured only on a node
+// connection, whose node the transport proved (transport.RequireNode), and
+// is stripped from every call that arrives on a public one: no caller can
+// choose the address its attempts are counted by.
+const ForwardedForHeader = "X-Homestead-Forwarded-For"
+
+// Cluster is what Forwarder needs of the node it runs on, as daemon.Core
+// gives it; declared here, as Node is, because the daemon mounts the API.
+type Cluster interface {
+	// HoldsStore reports whether the node holds a store, and so serves reads
+	// itself: false on a worker.
+	HoldsStore() bool
+	// IsLeader reports whether the node leads, and so serves writes.
+	IsLeader() bool
+	// LeaderClient returns a node client aimed at the leader, and the
+	// leader's base URL; ok is false when no leader is known, or this node
+	// leads.
+	LeaderClient() (client *http.Client, baseURL string, ok bool)
+}
+
+// Forwarder serves the public API's calls with next where c can serve them,
+// and forwards the rest to the leader (spec §15): a worker, which holds no
+// store, forwards every call, and a node that holds one but does not lead
+// forwards each call whose policy Mutates. A forwarded call goes as it came, its cookie and Authorization
+// included, which the leader checks itself, with the caller's address in
+// ForwardedForHeader; the leader's answer comes back as it is, but for
+// transport.RefusalHeader, which is the forwarding node's business alone.
+// When no leader is known, the call is Unavailable.
+//
+// A call that came on a node connection was forwarded to this node already,
+// or a node made it itself, and is never forwarded again: a node that holds
+// a store serves it, and a worker refuses it as Unavailable.
+//
+// Every call next serves carries its caller's address (callerAddr): the
+// ForwardedForHeader of a call on a node connection that has one, and
+// otherwise the connection's remote address.
+func Forwarder(c Cluster, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, onNode := transport.NodeFromContext(r.Context())
+		caller := r.Header.Get(ForwardedForHeader)
+		if !onNode || caller == "" {
+			r.Header.Del(ForwardedForHeader)
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				writeError(w, r, connect.NewError(connect.CodeInternal, fmt.Sprintf("api: the connection's remote address %q is not host:port: %v", r.RemoteAddr, err)))
+				return
+			}
+			caller = host
+		}
+		r = r.WithContext(withCaller(r.Context(), caller))
+		switch {
+		case onNode && !c.HoldsStore():
+			writeError(w, r, connect.NewError(connect.CodeUnavailable, "api: this node is a worker, which holds no store, and a call forwarded to it is not forwarded again: call again"))
+		case onNode || c.HoldsStore() && (!Policies[r.URL.Path].Mutates || c.IsLeader()):
+			next.ServeHTTP(w, r)
+		default:
+			forward(c, w, r, caller)
+		}
+	})
+}
+
+// forward sends r, from the caller at address caller, to the leader, and
+// copies the leader's answer to w, as Forwarder describes.
+func forward(c Cluster, w http.ResponseWriter, r *http.Request, caller string) {
+	client, baseURL, ok := c.LeaderClient()
+	if !ok {
+		writeError(w, r, connect.NewError(connect.CodeUnavailable, "api: no leader is known, so the call cannot be served: call again"))
+		return
+	}
+	leader, err := url.Parse(baseURL)
+	if err != nil {
+		writeError(w, r, connect.NewError(connect.CodeInternal, fmt.Sprintf("api: the leader's base URL %q: %v", baseURL, err)))
+		return
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(out *httputil.ProxyRequest) {
+			out.SetURL(leader)
+			out.Out.Header.Set(ForwardedForHeader, caller)
+		},
+		Transport:     client.Transport,
+		FlushInterval: -1, // a stream's messages go on as they come
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(transport.RefusalHeader)
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			writeError(w, r, connect.NewError(connect.CodeUnavailable, fmt.Sprintf("api: the call could not be forwarded to the leader: call again: %v", err)))
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+// errorWriter writes an error in the protocol the call came in.
+var errorWriter = connecthttp.NewErrorWriter()
+
+// writeError answers r with err, as a Connect handler would have.
+func writeError(w http.ResponseWriter, r *http.Request, err *connect.Error) {
+	// The error, if any, is the caller's connection failing, which no other
+	// answer would reach either.
+	_ = errorWriter.Write(w, r, err)
+}
+
+// callerKey is the context key of the caller's address, as Forwarder found
+// it.
+type callerKey struct{}
+
+// withCaller returns ctx carrying caller, the address of the call's caller.
+func withCaller(ctx context.Context, caller string) context.Context {
+	return context.WithValue(ctx, callerKey{}, caller)
+}
+
+// callerAddr returns the address of the caller of the call whose context ctx
+// is, as the attempts to log in are counted by (auth.Limiter): its IP address
+// without a port, IPv4 as it is, and IPv6 as the /64 it is in, which a
+// household's devices share. A caller that is not an IP address is an error,
+// as is a call that Forwarder did not serve.
+func callerAddr(ctx context.Context) (string, error) {
+	caller, ok := ctx.Value(callerKey{}).(string)
+	if !ok {
+		return "", errors.New("api: the call has no caller address: it was not served behind Forwarder")
+	}
+	ip, err := netip.ParseAddr(caller)
+	if err != nil {
+		return "", fmt.Errorf("api: the caller's address %q is not an IP address: %w", caller, err)
+	}
+	ip = ip.Unmap().WithZone("")
+	if ip.Is4() {
+		return ip.String(), nil
+	}
+	group, err := ip.Prefix(64)
+	if err != nil {
+		return "", fmt.Errorf("api: the /64 of the caller's address %s: %w", ip, err)
+	}
+	return group.String(), nil
+}

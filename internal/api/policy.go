@@ -1,0 +1,92 @@
+package api
+
+import (
+	"fmt"
+
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
+)
+
+// Access is what a call needs of its caller (public.proto, "Access").
+type Access int
+
+// The zero Access is none of these, so a policy whose access is unset allows
+// no call (NewInterceptor).
+const (
+	// AccessNone allows anyone.
+	AccessNone Access = iota + 1
+	// AccessRead needs a session, or a token whose scope allows reads.
+	AccessRead
+	// AccessWrite needs a session, or a token whose scope allows writes.
+	AccessWrite
+	// AccessSession needs the browser session cookie: no token allows it.
+	AccessSession
+)
+
+func (a Access) String() string {
+	switch a {
+	case AccessNone:
+		return "none"
+	case AccessRead:
+		return "read"
+	case AccessWrite:
+		return "write"
+	case AccessSession:
+		return "session"
+	}
+	return fmt.Sprintf("Access(%d)", int(a))
+}
+
+// allows reports whether p, an authenticated caller, may make a call that
+// needs a, which is not AccessNone: such a call needs no caller.
+func (a Access) allows(p auth.Principal) bool {
+	switch a {
+	case AccessRead:
+		return p.Allows(auth.ScopeRead)
+	case AccessWrite:
+		return p.Allows(auth.ScopeWrite)
+	case AccessSession:
+		return p.Session
+	}
+	return false
+}
+
+// Policy is what one call needs and does.
+type Policy struct {
+	// Access is what the call needs of its caller.
+	Access Access
+	// Mutates says the call writes to the store, so only the leader can
+	// serve it: a node that does not lead forwards it (Forwarder).
+	Mutates bool
+}
+
+// Policies holds the policy of every call of the public API, by its Connect
+// procedure, as public.proto states each call's access. A call with no policy
+// is refused (NewInterceptor).
+var Policies = map[string]Policy{
+	pbconnect.SetupServiceStatusProcedure:   {Access: AccessNone},
+	pbconnect.SetupServiceCompleteProcedure: {Access: AccessNone, Mutates: true},
+
+	pbconnect.AuthServiceLoginProcedure:          {Access: AccessNone, Mutates: true},
+	pbconnect.AuthServiceLogoutProcedure:         {Access: AccessSession, Mutates: true},
+	pbconnect.AuthServiceChangePasswordProcedure: {Access: AccessSession, Mutates: true},
+
+	pbconnect.TokenServiceCreateProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.TokenServiceListProcedure:   {Access: AccessRead},
+	pbconnect.TokenServiceRevokeProcedure: {Access: AccessWrite, Mutates: true},
+
+	pbconnect.ClusterServiceInfoProcedure: {Access: AccessNone},
+
+	pbconnect.NodesServiceListProcedure:    {Access: AccessRead},
+	pbconnect.NodesServiceGetProcedure:     {Access: AccessRead},
+	pbconnect.NodesServiceWatchProcedure:   {Access: AccessRead},
+	pbconnect.NodesServiceHistoryProcedure: {Access: AccessRead},
+	pbconnect.NodesServiceApproveProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.NodesServiceRejectProcedure:  {Access: AccessWrite, Mutates: true},
+	pbconnect.NodesServiceRemoveProcedure:  {Access: AccessWrite, Mutates: true},
+	pbconnect.NodesServiceUpdateProcedure:  {Access: AccessWrite, Mutates: true},
+
+	pbconnect.SecretsServiceSetProcedure:       {Access: AccessWrite, Mutates: true},
+	pbconnect.SecretsServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},
+	pbconnect.SecretsServiceListNamesProcedure: {Access: AccessRead},
+}
