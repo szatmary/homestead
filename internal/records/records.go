@@ -435,8 +435,9 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
-// ErrInvalidName means a display name, of a node or of a token, breaks the
-// rule CheckName applies.
+// ErrInvalidName means a name breaks its rule: a display name, of a node or
+// of a token, the rule CheckName applies, or a secret's name, the rule
+// CheckSecretName applies.
 var ErrInvalidName = errors.New("records: invalid name")
 
 // CheckName applies Check's rule of display names to name, the name of a
@@ -604,26 +605,27 @@ var ErrSecretSize = errors.New("records: the secret's value is too large")
 // maxSecretNameBytes is the most bytes a secret's name may hold.
 const maxSecretNameBytes = 128
 
-// CheckSecretName returns an error, saying what is wrong, unless name follows
-// the rule of secret names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".",
-// "_", "-" and "/", with no "/" first or last, and no "//". The cluster's own
-// secrets, under "system/", follow it too.
+// CheckSecretName returns an error unless name follows the rule of secret
+// names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".", "_", "-" and "/",
+// with no "/" first or last, and no "//". The cluster's own secrets, under
+// "system/", follow it too. An error wraps ErrInvalidName, and says what is
+// wrong.
 func CheckSecretName(name string) error {
 	switch {
 	case name == "":
-		return errors.New("it has no name: a secret's name may not be empty")
+		return fmt.Errorf("%w: it has no name: a secret's name may not be empty", ErrInvalidName)
 	case len(name) > maxSecretNameBytes:
-		return fmt.Errorf("its name is %d bytes, more than the %d a secret's name may hold", len(name), maxSecretNameBytes)
+		return fmt.Errorf("%w: its name is %d bytes, more than the %d a secret's name may hold", ErrInvalidName, len(name), maxSecretNameBytes)
 	case strings.HasPrefix(name, "/"):
-		return fmt.Errorf("its name %q starts with \"/\"", name)
+		return fmt.Errorf("%w: its name %q starts with \"/\"", ErrInvalidName, name)
 	case strings.HasSuffix(name, "/"):
-		return fmt.Errorf("its name %q ends with \"/\"", name)
+		return fmt.Errorf("%w: its name %q ends with \"/\"", ErrInvalidName, name)
 	case strings.Contains(name, "//"):
-		return fmt.Errorf("its name %q holds \"//\"", name)
+		return fmt.Errorf("%w: its name %q holds \"//\"", ErrInvalidName, name)
 	}
 	for _, c := range name {
 		if !isSecretNameChar(c) {
-			return fmt.Errorf("its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", name, c)
+			return fmt.Errorf("%w: its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", ErrInvalidName, name, c)
 		}
 	}
 	return nil

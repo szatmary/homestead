@@ -500,18 +500,24 @@ func TestCheckSecrets(t *testing.T) {
 	})
 }
 
-// A secret over the size limit is refused with ErrSecretSize, which the
-// public API reports as an invalid argument; CheckSecretName applies the
-// name rule alone, as to a name a caller sends.
+// A secret over the size limit is refused with ErrSecretSize, and a secret's
+// name that breaks its rule with ErrInvalidName, both of which the public
+// API reports as an invalid argument, whether CheckSecretName applies the
+// name rule alone, as to a name a caller sends, or Check applies it to a
+// secret.
 func TestSecretRuleErrors(t *testing.T) {
 	big := MaxSecretBytes + sealOverhead + 1
 	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "big"}, Value: encode(t, &pb.SecretRecord{Name: "big", Sealed: make([]byte, big), DataKeyId: dataKeyID})}
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
 	}
-	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", strings.Repeat("a", 129)} {
-		if err := CheckSecretName(name); err == nil {
-			t.Errorf("CheckSecretName(%q) = nil, want an error", name)
+	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
+		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
+		}
+		r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, &pb.SecretRecord{Name: name, Sealed: make([]byte, sealOverhead), DataKeyId: dataKeyID})}
+		if err := Check(r); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Check of a secret named %q = %v, want ErrInvalidName", name, err)
 		}
 	}
 	for _, name := range []string{"a", "system/ca-key", "app/db.password_2-x"} {

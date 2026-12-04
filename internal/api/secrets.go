@@ -73,11 +73,18 @@ func (s secretsService) ListNames(context.Context, *pb.SecretsServiceListNamesRe
 }
 
 // callersSecret returns nil if name is one a caller may set or delete: it
-// follows the rule of secret names (InvalidArgument), and is not the
-// cluster's own, under secrets.SystemPrefix (PermissionDenied).
+// follows the rule of secret names (records.CheckSecretName, whose error
+// wraps records.ErrInvalidName, which codes maps), and is not the cluster's
+// own, under secrets.SystemPrefix (PermissionDenied).
+//
+// Intake checks the name of each record written, but neither call can leave
+// the name to it. Delete writes a deletion, whose name intake does not
+// check. Set seals the value before it writes, and sealing binds the name
+// into what it seals: it refuses a name with a NUL byte, which the rule
+// refuses too, with an error of its own, before intake sees the name.
 func callersSecret(name string) error {
 	if err := records.CheckSecretName(name); err != nil {
-		return connect.Errorf(connect.CodeInvalidArgument, "api: the secret's name: %v", err)
+		return err
 	}
 	if strings.HasPrefix(name, secrets.SystemPrefix) {
 		return connect.Errorf(connect.CodePermissionDenied, "api: %q is one of the cluster's own secrets, under %q, which no caller may set or delete", name, secrets.SystemPrefix)

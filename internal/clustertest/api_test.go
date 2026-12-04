@@ -321,8 +321,10 @@ func TestSystemSecretNamesRefused(t *testing.T) {
 	})
 }
 
-// The secrets service's rules: a malformed name, or a value over 16 KiB, is
-// InvalidArgument; deleting a secret that does not exist is NotFound. A
+// The secrets service's rules: a malformed name, to set or to delete, or a
+// value over 16 KiB, is InvalidArgument, a name with a NUL byte, which
+// sealing refuses as well, included; deleting a secret that does not exist
+// is NotFound. A
 // request larger than the API reads at all, 64 KiB, is ResourceExhausted.
 func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -332,6 +334,7 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		for name, req := range map[string]*pb.SecretsServiceSetRequest{
 			"a malformed name":                       {Name: "App//Password", Value: []byte("v")},
+			"a name with a NUL byte":                 {Name: "app/a\x00b", Value: []byte("v")},
 			"a value over 16 KiB":                    {Name: "app/big", Value: make([]byte, 16<<10+1)},
 			"a value of 48 KiB, which the API reads": {Name: "app/big", Value: make([]byte, 48<<10)},
 		} {
@@ -343,6 +346,8 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 		if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: "app/big", Value: make([]byte, 16<<10)}); err != nil {
 			t.Fatalf("SecretsService.Set of a value of 16 KiB = %v", err)
 		}
+		_, err = public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "App//Password"})
+		wantCode(t, "SecretsService.Delete of a malformed name", err, connect.CodeInvalidArgument)
 		_, err = public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "app/none"})
 		wantCode(t, "SecretsService.Delete of a secret that does not exist", err, connect.CodeNotFound)
 		if _, err := public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "app/big"}); err != nil {
