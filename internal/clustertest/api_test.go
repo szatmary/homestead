@@ -657,6 +657,11 @@ func TestNodeCallsAnswerTheirCodes(t *testing.T) {
 		} {
 			wantCode(t, tc.name, tc.err, tc.want)
 		}
+		for name, call := range map[string]func(string) error{"Get": get, "History": history} {
+			if err := call(removed); connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "REMOVED") {
+				t.Errorf("NodesService.%s of a REMOVED node = %v, want NotFound, naming the node's state", name, err)
+			}
+		}
 		if err := history(pending); err != nil {
 			t.Fatalf("NodesService.History of a PENDING node = %v, want its samples, none", err)
 		}

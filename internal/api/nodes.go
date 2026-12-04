@@ -34,9 +34,13 @@ func (s nodesService) List(context.Context, *pb.NodesServiceListRequest) (*pb.No
 	return &pb.NodesServiceListResponse{Nodes: v.nodes}, nil
 }
 
+// Get returns a PENDING or APPROVED node, as List does.
 func (s nodesService) Get(_ context.Context, req *pb.NodesServiceGetRequest) (*pb.NodesServiceGetResponse, error) {
 	id, err := nodeID(req.GetId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireState(id, pb.NodeState_NODE_STATE_PENDING, pb.NodeState_NODE_STATE_APPROVED); err != nil {
 		return nil, err
 	}
 	v, err := s.view()
@@ -45,7 +49,9 @@ func (s nodesService) Get(_ context.Context, req *pb.NodesServiceGetRequest) (*p
 	}
 	i := slices.IndexFunc(v.nodes, func(n *pb.Node) bool { return n.GetId() == id.String() })
 	if i < 0 {
-		return nil, connect.Errorf(connect.CodeNotFound, "api: no PENDING or APPROVED node is %s", id)
+		// It was PENDING or APPROVED as requireState read the store, and is
+		// neither as view read it.
+		return nil, connect.Errorf(connect.CodeNotFound, "api: node %s was rejected or removed as it was read", id)
 	}
 	return &pb.NodesServiceGetResponse{Node: v.nodes[i]}, nil
 }
