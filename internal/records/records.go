@@ -95,6 +95,22 @@ func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 	return n, true, nil
 }
 
+// Membership is what a node record in state, with certPublicKey, says of its
+// node to the peer checks (ca.MemberLookup): APPROVED is an approved member,
+// whose certificates must carry that key; REMOVED is Removed, which tells the
+// node it was removed; any other state, as PENDING, is NotMember. A lookup
+// that finds no record passes the zero state, NODE_STATE_UNSPECIFIED, which
+// is NotMember too.
+func Membership(state pb.NodeState, certPublicKey []byte) ca.Membership {
+	switch state {
+	case pb.NodeState_NODE_STATE_APPROVED:
+		return ca.Approved(certPublicKey)
+	case pb.NodeState_NODE_STATE_REMOVED:
+		return ca.Removed()
+	}
+	return ca.NotMember()
+}
+
 // Setting returns the value of the named cluster setting; ok is false if unset.
 func Setting(s *store.Store, name string) (string, bool, error) {
 	r, ok, err := s.Get(store.Key{Kind: store.KindSetting, ID: name})

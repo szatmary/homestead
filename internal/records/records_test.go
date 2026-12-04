@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
@@ -54,6 +56,25 @@ func TestNodesUndecodableRecordIsHardError(t *testing.T) {
 	}
 	if _, _, err := Node(f.Store, id); err == nil || !strings.Contains(err.Error(), id.String()) {
 		t.Fatalf("Node = %v; want error naming %s", err, id)
+	}
+}
+
+// Membership is what each state of a node record says of its node to the
+// peer checks; no record says what the zero state does.
+func TestMembership(t *testing.T) {
+	key := []byte("cert key")
+	for _, tc := range []struct {
+		state pb.NodeState
+		want  ca.Membership
+	}{
+		{pb.NodeState_NODE_STATE_APPROVED, ca.Approved(key)},
+		{pb.NodeState_NODE_STATE_REMOVED, ca.Removed()},
+		{pb.NodeState_NODE_STATE_PENDING, ca.NotMember()},
+		{pb.NodeState_NODE_STATE_UNSPECIFIED, ca.NotMember()},
+	} {
+		if got := Membership(tc.state, key); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Membership(%v) = %+v, want %+v", tc.state, got, tc.want)
+		}
 	}
 }
 

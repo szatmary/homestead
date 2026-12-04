@@ -100,22 +100,13 @@ func (v *memberView) member(id uuid.UUID) (pb.Priority, bool) {
 	return n.priority, true
 }
 
-// lookup is the member lookup of the peer checks (ca.VerifyPeer). Only a
-// REMOVED record says Removed, which tells the node it was removed; no
-// record, and a PENDING one, are NotMember.
+// lookup is the member lookup of the peer checks (ca.VerifyPeer), as
+// records.Membership answers it for the view's record of id, or for none.
 func (v *memberView) lookup(id uuid.UUID) ca.Membership {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	n, ok := v.nodes[id]
-	switch {
-	case !ok:
-		return ca.NotMember()
-	case n.state == pb.NodeState_NODE_STATE_APPROVED:
-		return ca.Approved(n.certPublicKey)
-	case n.state == pb.NodeState_NODE_STATE_REMOVED:
-		return ca.Removed()
-	}
-	return ca.NotMember()
+	n := v.nodes[id] // the zero memberRecord if none: NODE_STATE_UNSPECIFIED
+	return records.Membership(n.state, n.certPublicKey)
 }
 
 // own returns this node's recorded priority, and whether it is ranked: an

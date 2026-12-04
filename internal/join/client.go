@@ -24,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -590,20 +591,12 @@ func checkMembers(where string, members []*pb.Record) ([]store.Record, map[uuid.
 	return recs, nodes, nil
 }
 
-// lookupIn is the member lookup of the peer checks (ca.VerifyPeer), as nodes,
-// node records by node, answer it.
+// lookupIn is the member lookup of the peer checks (ca.VerifyPeer), as
+// records.Membership answers it for nodes, node records by node.
 func lookupIn(nodes map[uuid.UUID]*pb.NodeRecord) ca.MemberLookup {
 	return func(id uuid.UUID) ca.Membership {
-		n, ok := nodes[id]
-		switch {
-		case !ok:
-			return ca.NotMember()
-		case n.GetState() == pb.NodeState_NODE_STATE_APPROVED:
-			return ca.Approved(n.GetCertPublicKey())
-		case n.GetState() == pb.NodeState_NODE_STATE_REMOVED:
-			return ca.Removed()
-		}
-		return ca.NotMember()
+		n := nodes[id] // nil if none, whose state is NODE_STATE_UNSPECIFIED
+		return records.Membership(n.GetState(), n.GetCertPublicKey())
 	}
 }
 

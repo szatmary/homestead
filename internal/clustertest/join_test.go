@@ -93,19 +93,11 @@ func (c *Cluster) rejected(progress <-chan join.Progress) error {
 // n's store answers it.
 func memberLookup(t *testing.T, n *Node) ca.MemberLookup {
 	return func(id uuid.UUID) ca.Membership {
-		rec, ok, err := records.Node(n.Core.Store(), id)
-		switch {
-		case err != nil:
+		rec, _, err := records.Node(n.Core.Store(), id)
+		if err != nil {
 			t.Errorf("%s's record of %s: %v", n.Name, id, err)
-			return ca.NotMember()
-		case !ok:
-			return ca.NotMember()
-		case rec.GetState() == pb.NodeState_NODE_STATE_APPROVED:
-			return ca.Approved(rec.GetCertPublicKey())
-		case rec.GetState() == pb.NodeState_NODE_STATE_REMOVED:
-			return ca.Removed()
 		}
-		return ca.NotMember()
+		return records.Membership(rec.GetState(), rec.GetCertPublicKey())
 	}
 }
 

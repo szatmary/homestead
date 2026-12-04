@@ -126,16 +126,10 @@ func putNode(t *testing.T, core *daemon.Core, rec *pb.NodeRecord) {
 // answers it.
 func storeLookup(t *testing.T, core *daemon.Core) ca.MemberLookup {
 	return func(id uuid.UUID) ca.Membership {
-		rec, ok, err := records.Node(core.Store(), id)
-		switch {
-		case err != nil:
+		rec, _, err := records.Node(core.Store(), id)
+		if err != nil {
 			t.Errorf("the record of %s: %v", id, err)
-			return ca.NotMember()
-		case ok && rec.GetState() == pb.NodeState_NODE_STATE_APPROVED:
-			return ca.Approved(rec.GetCertPublicKey())
-		case ok && rec.GetState() == pb.NodeState_NODE_STATE_REMOVED:
-			return ca.Removed()
 		}
-		return ca.NotMember()
+		return records.Membership(rec.GetState(), rec.GetCertPublicKey())
 	}
 }
