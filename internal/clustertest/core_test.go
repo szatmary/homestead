@@ -3,6 +3,8 @@ package clustertest
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -10,10 +12,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/hlc"
@@ -120,6 +124,16 @@ func holds(t *testing.T, n *Node, k store.Key) func() bool {
 	}
 }
 
+// opened returns the value of the secret name in n's store.
+func opened(t *testing.T, n *Node, name string) string {
+	t.Helper()
+	v, err := n.Core.Keyring().OpenSecret(n.Core.Store(), name)
+	if err != nil {
+		t.Fatalf("%s cannot open the secret %s: %v", n.Name, name, err)
+	}
+	return string(v)
+}
+
 // skewed returns a condition that holds when n's table marks peer skewed.
 func skewed(n, peer *Node) func() bool {
 	return func() bool {
@@ -215,9 +229,9 @@ func TestSplitTwoLeadersThenConverge(t *testing.T) { // spec §17 [4]
 		c.Advance(time.Second)
 		writeSecret(t, a, "a", "written on a's side")
 		writeSecret(t, a, "only-a", "a")
-		winner := held(t, a, secretKey("a"))
-		if onB := held(t, b, secretKey("a")); onB.Stamp.Compare(winner.Stamp) > 0 {
-			winner = onB
+		winner := held(t, a, secretKey("a")) // the later write's
+		if onB := held(t, b, secretKey("a")); onB.Stamp.Compare(winner.Stamp) >= 0 {
+			t.Fatalf("a's write of a, 1s after b's, is stamped %+v, not after b's %+v", winner.Stamp, onB.Stamp)
 		}
 
 		c.HealAll()
@@ -225,8 +239,11 @@ func TestSplitTwoLeadersThenConverge(t *testing.T) { // spec §17 [4]
 		c.Eventually(c.storesEqual(all...), "the stores differ after the split heals")
 		c.Eventually(leads(b, all...), "the PREFER node does not lead after the split heals")
 		for _, n := range all {
-			if got := held(t, n, secretKey("a")); got.Stamp != winner.Stamp || string(got.Value) != string(winner.Value) {
+			if got := held(t, n, secretKey("a")); got.Stamp != winner.Stamp {
 				t.Errorf("%s holds the version of a stamped %+v, want the later stamp's, %+v", n.Name, got.Stamp, winner.Stamp)
+			}
+			if got := opened(t, n, "a"); got != "written on a's side" {
+				t.Errorf("%s holds a = %q, want the later write's, %q", n.Name, got, "written on a's side")
 			}
 			held(t, n, secretKey("only-a"))
 			held(t, n, secretKey("only-b"))
@@ -433,13 +450,10 @@ func TestMemberUnwrapsTheDataKeyFromItsOwnWrap(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
 		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
-		want, err := leader.Core.Keyring().OpenSecret(leader.Core.Store(), secrets.SecretCAKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		want := opened(t, leader, secrets.SecretCAKey)
 		c.Eventually(func() bool {
 			got, err := member.Core.Keyring().OpenSecret(member.Core.Store(), secrets.SecretCAKey)
-			return err == nil && string(got) == string(want)
+			return err == nil && string(got) == want
 		}, "the member cannot open the CA key secret with the data key from its own wrap")
 	})
 }
@@ -499,10 +513,26 @@ func TestLeaderClientReachesTheLeader(t *testing.T) {
 		if !ok {
 			t.Fatal("the follower has no client aimed at the leader")
 		}
+		var answeredBy []uuid.UUID // the node of each response's certificate
+		next := httpClient.Transport
+		httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp, err := next.RoundTrip(r)
+			if err == nil {
+				id, err := ca.PeerID(resp.TLS.PeerCertificates[0])
+				if err != nil {
+					t.Error(err)
+				}
+				answeredBy = append(answeredBy, id)
+			}
+			return resp, err
+		})
 		peers := pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL)))
 		res, err := peers.Merge(t.Context(), &pb.MergeRequest{})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if want := []uuid.UUID{leader.Core.ID()}; !slices.Equal(answeredBy, want) {
+			t.Fatalf("the leader client's call was answered by %v, want the leader, %v", answeredBy, want)
 		}
 		digest, err := leader.Core.Store().Digest()
 		if err != nil {
@@ -513,3 +543,7 @@ func TestLeaderClientReachesTheLeader(t *testing.T) {
 		}
 	})
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
