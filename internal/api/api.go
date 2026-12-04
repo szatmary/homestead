@@ -13,7 +13,10 @@
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
 //   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go:
-//     one service each.
+//     one service each;
+//   - view.go: the cluster as a node sees it, which NodesService reports;
+//   - watch.go: NodesService.Watch, and the events between two views;
+//   - convert.go: a node's facts and usage, as the API's messages.
 package api
 
 import (

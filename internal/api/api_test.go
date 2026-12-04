@@ -187,26 +187,26 @@ func TestWatchEventsComeInOrder(t *testing.T) {
 		leader: "a",
 	}
 	pair := &pb.SkewedPair{NodeAId: "d", NodeBId: "e"}
-	new := clusterView{
+	next := clusterView{
 		nodes:   []*pb.Node{node("a", false, 2, 5), node("b", true, 2, 7), node("d", false, 1, 9), node("e", false, 2, 5)},
 		leader:  "b",
 		skewed:  []*pb.SkewedPair{pair},
 		missing: []string{"e"},
 	}
 	want := []*pb.NodesServiceWatchResponse{
-		{Event: &pb.NodesServiceWatchResponse_Node{Node: new.nodes[0]}},
-		{Event: &pb.NodesServiceWatchResponse_Node{Node: new.nodes[1]}},
+		{Event: &pb.NodesServiceWatchResponse_Node{Node: next.nodes[0]}},
+		{Event: &pb.NodesServiceWatchResponse_Node{Node: next.nodes[1]}},
 		{Event: &pb.NodesServiceWatchResponse_LeaderId{LeaderId: "b"}},
 		{Event: &pb.NodesServiceWatchResponse_Skew{Skew: &pb.SkewChange{Pairs: []*pb.SkewedPair{pair}}}},
 		{Event: &pb.NodesServiceWatchResponse_MissingDataKey{MissingDataKey: &pb.MissingDataKeyChange{NodeIds: []string{"e"}}}},
 		{Event: &pb.NodesServiceWatchResponse_NodeLeftId{NodeLeftId: "c"}},
-		{Event: &pb.NodesServiceWatchResponse_Usage{Usage: &pb.UsageChange{NodeId: "d", Usage: new.nodes[2].GetUsage(), ReportedTime: at(1)}}},
+		{Event: &pb.NodesServiceWatchResponse_Usage{Usage: &pb.UsageChange{NodeId: "d", Usage: next.nodes[2].GetUsage(), ReportedTime: at(1)}}},
 	}
-	got := changes(old, new)
+	got := changes(old, next)
 	if !slices.EqualFunc(got, want, func(a, b *pb.NodesServiceWatchResponse) bool { return proto.Equal(a, b) }) {
 		t.Fatalf("the events =\n%v\nwant\n%v", got, want)
 	}
-	if got := changes(new, new); len(got) != 0 {
+	if got := changes(next, next); len(got) != 0 {
 		t.Errorf("no change brings the events %v, want none", got)
 	}
 }
