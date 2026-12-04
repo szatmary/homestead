@@ -137,6 +137,27 @@ func NewIdentity(name string) (*Identity, error) {
 	return &Identity{ID: uuid.New(), Name: name, CertKey: certKey, WebKey: webKey, WrapKey: wrapKey}, nil
 }
 
+// PublicKeys are the public halves of an identity's three keys, encoded as
+// its node record holds them.
+type PublicKeys struct {
+	Cert []byte // the certificate key, PKIX DER: the record's cert_public_key
+	Wrap []byte // the wrapping key, hpke.PublicKey.Bytes(): its wrap_public_key
+	Web  []byte // the web key, PKIX DER: its web_public_key
+}
+
+// PublicKeys returns the encodings of id's public keys.
+func (id *Identity) PublicKeys() (PublicKeys, error) {
+	cert, err := x509.MarshalPKIXPublicKey(id.CertKey.PublicKey())
+	if err != nil {
+		return PublicKeys{}, fmt.Errorf("nodefiles: encode the certificate public key of node %s: %w", id.ID, err)
+	}
+	web, err := x509.MarshalPKIXPublicKey(&id.WebKey.PublicKey)
+	if err != nil {
+		return PublicKeys{}, fmt.Errorf("nodefiles: encode the web public key of node %s: %w", id.ID, err)
+	}
+	return PublicKeys{Cert: cert, Wrap: id.WrapKey.PublicKey().Bytes(), Web: web}, nil
+}
+
 // checkKeys returns nil if each of id's keys is of the kind Identity gives,
 // and otherwise an error naming the first that is not and its kind.
 func checkKeys(id *Identity) error {

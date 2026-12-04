@@ -147,6 +147,38 @@ func TestNewIdentityKeyKinds(t *testing.T) {
 	}
 }
 
+func TestPublicKeysAreAsANodeRecordHoldsThem(t *testing.T) {
+	id, err := NewIdentity("kitchen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := id.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParsePKIXPublicKey(keys.Cert)
+	if err != nil {
+		t.Fatalf("the certificate key is not PKIX DER: %v", err)
+	}
+	if !id.CertKey.PublicKey().Equal(cert) {
+		t.Errorf("the certificate key is a %T that is not the identity's", cert)
+	}
+	web, err := x509.ParsePKIXPublicKey(keys.Web)
+	if err != nil {
+		t.Fatalf("the web key is not PKIX DER: %v", err)
+	}
+	if !id.WebKey.PublicKey.Equal(web) {
+		t.Errorf("the web key is a %T that is not the identity's", web)
+	}
+	wrap, err := WrapKEM().NewPublicKey(keys.Wrap)
+	if err != nil {
+		t.Fatalf("the wrapping key does not parse as a %v key: %v", WrapKEM().ID(), err)
+	}
+	if !bytes.Equal(wrap.Bytes(), id.WrapKey.PublicKey().Bytes()) {
+		t.Error("the wrapping key is not the identity's")
+	}
+}
+
 func TestLoadIdentityTellsTheKeysApartByType(t *testing.T) {
 	dir, id := savedIdentity(t)
 	blocks := keyBlocks(t, dir)

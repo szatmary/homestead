@@ -399,8 +399,11 @@ func (f fixture) setCurrent(t *testing.T, keyID string) {
 // wrapFor wraps dk for the node id and stores the wrap under its WrapID.
 func (f fixture) wrapFor(t *testing.T, dk DataKey, id *nodefiles.Identity) {
 	t.Helper()
-	wrapped := mustWrap(t, dk, id.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, id.ID})
-	f.putWrap(t, WrapID(dk.ID, id.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: id.ID.String(), Wrapped: wrapped})
+	k, value, err := WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.PutRaw(t, k, value)
 }
 
 func (f fixture) putWrap(t *testing.T, storeID string, rec *pb.KeyWrapRecord) {
@@ -410,7 +413,11 @@ func (f fixture) putWrap(t *testing.T, storeID string, rec *pb.KeyWrapRecord) {
 
 func (f fixture) putSecret(t *testing.T, dk DataKey, name, value string) {
 	t.Helper()
-	f.Put(t, store.Key{Kind: store.KindSecret, ID: name}, &pb.SecretRecord{Name: name, Sealed: mustSeal(t, dk, name, value), DataKeyId: dk.ID, System: strings.HasPrefix(name, SystemPrefix)})
+	k, rec, err := SealRecord(dk, name, []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.PutRaw(t, k, rec)
 }
 
 func mustRefresh(t *testing.T, k *Keyring, s *store.Store) {
@@ -607,6 +614,67 @@ func TestKeyringOpenSecret(t *testing.T) {
 	}
 	if _, err := k.OpenSecret(f.Store, "missing"); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("OpenSecret(missing) = %v", err)
+	}
+}
+
+func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	dk := mustDataKey(t)
+	k, value, err := WrapRecord(dk, cluster, me.ID, me.WrapKey.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (store.Key{Kind: store.KindKeyWrap, ID: WrapID(dk.ID, me.ID)}); k != want {
+		t.Fatalf("WrapRecord's key = %+v, want %+v", k, want)
+	}
+	f.PutRaw(t, k, value)
+
+	keyring := NewKeyring(me, cluster)
+	mustRefresh(t, keyring, f.Store)
+	if got, err := keyring.Get(dk.ID); err != nil || got != dk {
+		t.Fatalf("Get after storing WrapRecord's record = %v, %v; want the data key", got, err)
+	}
+	wraps, err := records.KeyWraps(f.Store)
+	if err != nil || len(wraps) != 1 || wraps[0].GetDataKeyId() != dk.ID || wraps[0].GetNodeId() != me.ID.String() {
+		t.Fatalf("KeyWraps = %v, %v; want one wrap of %s for %s", wraps, err, dk.ID, me.ID)
+	}
+}
+
+func TestWrapRecordRefusesAKeyThatIsNotAWrappingKey(t *testing.T) {
+	me := mustIdentity(t)
+	_, _, err := WrapRecord(mustDataKey(t), cluster, me.ID, []byte("not a key"))
+	if err == nil || !strings.Contains(err.Error(), me.ID.String()) {
+		t.Fatalf("WrapRecord = %v, want an error naming node %s", err, me.ID)
+	}
+}
+
+func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	dk := mustDataKey(t)
+	f.wrapFor(t, dk, me)
+	for name, system := range map[string]bool{SecretCAKey: true, "app/password": false} {
+		k, value, err := SealRecord(dk, name, []byte("value of "+name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (store.Key{Kind: store.KindSecret, ID: name}); k != want {
+			t.Fatalf("SealRecord's key = %+v, want %+v", k, want)
+		}
+		f.PutRaw(t, k, value)
+		rec, ok, err := records.Secret(f.Store, name)
+		if err != nil || !ok {
+			t.Fatalf("Secret(%s) = %v, %v", name, ok, err)
+		}
+		if rec.GetName() != name || rec.GetDataKeyId() != dk.ID || rec.GetSystem() != system {
+			t.Errorf("the record of %s = %v, want its name, data key %s, and system %v", name, rec, dk.ID, system)
+		}
+	}
+	keyring := NewKeyring(me, cluster)
+	mustRefresh(t, keyring, f.Store)
+	if got, err := keyring.OpenSecret(f.Store, SecretCAKey); err != nil || string(got) != "value of "+SecretCAKey {
+		t.Fatalf("OpenSecret = %q, %v", got, err)
 	}
 }
 

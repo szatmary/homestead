@@ -11,6 +11,10 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // SystemPrefix begins the name of every secret the cluster itself depends on.
@@ -101,6 +105,21 @@ func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: open secret %q with data key %s: %w", name, dk.ID, err)
 	}
 	return plaintext, nil
+}
+
+// SealRecord seals value under dk as the secret called name, and returns the
+// secret record that holds it: its store key and its encoded value. The
+// record is a system secret if name begins with SystemPrefix.
+func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error) {
+	sealed, err := Seal(dk, name, value)
+	if err != nil {
+		return store.Key{}, nil, err
+	}
+	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, SystemPrefix)})
+	if err != nil {
+		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
+	}
+	return store.Key{Kind: store.KindSecret, ID: name}, rec, nil
 }
 
 // sealAAD is name + NUL + key id. Names must not contain NUL, which keeps the

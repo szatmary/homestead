@@ -6,8 +6,11 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // WrapContext names what a wrapped data key is for. It is bound into the HPKE
@@ -67,6 +70,26 @@ func Wrap(dk DataKey, to hpke.PublicKey, wc WrapContext) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: wrap key %s for node %s: %w", dk.ID, wc.Node, err)
 	}
 	return wrapped, nil
+}
+
+// WrapRecord wraps dk for node, bound to cluster, and returns the key-wrap
+// record that holds the wrap: its store key, under WrapID, and its encoded
+// value. wrapPublicKey is the node's wrapping public key as its node record
+// holds it; one that is not a WrapKEM key is an error naming the node.
+func WrapRecord(dk DataKey, cluster string, node uuid.UUID, wrapPublicKey []byte) (store.Key, []byte, error) {
+	to, err := nodefiles.WrapKEM().NewPublicKey(wrapPublicKey)
+	if err != nil {
+		return store.Key{}, nil, fmt.Errorf("secrets: the wrapping public key of node %s: %w", node, err)
+	}
+	wrapped, err := Wrap(dk, to, WrapContext{Cluster: cluster, KeyID: dk.ID, Node: node})
+	if err != nil {
+		return store.Key{}, nil, err
+	}
+	value, err := proto.Marshal(&pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: node.String(), Wrapped: wrapped})
+	if err != nil {
+		return store.Key{}, nil, fmt.Errorf("secrets: encode the wrap of key %s for node %s: %w", dk.ID, node, err)
+	}
+	return store.Key{Kind: store.KindKeyWrap, ID: WrapID(dk.ID, node)}, value, nil
 }
 
 // Unwrap reverses Wrap. It fails unless wc matches the context used to wrap
