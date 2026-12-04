@@ -20,15 +20,18 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -212,6 +215,38 @@ func TestReadTokenCannotWrite(t *testing.T) {
 		}
 		_, err = public.auth.Logout(write, &pb.AuthServiceLogoutRequest{})
 		wantCode(t, "AuthService.Logout with a write token", err, connect.CodePermissionDenied)
+	})
+}
+
+// A token record in the store that fails its own check, as disk corruption
+// or a rule tightened since leaves one, is the node's failure, not the
+// caller's. Every call with a bearer token reads every token record, so each
+// is Internal, saying only "internal error", and the node logs what failed,
+// naming the record.
+func TestStoredTokenThatFailsItsCheckIsInternal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		public := c.publicAPI(t, browserAddr, leader)
+		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
+		const id = "corrupt-token"
+		bad, err := proto.Marshal(&pb.TokenRecord{Id: id, Name: "", Scope: records.ScopeRead, Sha256: make([]byte, 32), Created: timestamppb.New(start)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Straight into the store, as no write of a node's would take it.
+		if _, err := leader.Core.Store().Put(hlc.New(leader.Core.ID(), c.clock, hlc.Stamp{}), store.Key{Kind: store.KindToken, ID: id}, bad, false); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = public.nodes.List(read, &pb.NodesServiceListRequest{})
+		wantCode(t, "NodesService.List with a token, beside a token record that fails its check", err, connect.CodeInternal)
+		if ce, ok := errors.AsType[*connect.Error](err); !ok || ce.Message() != "internal error" {
+			t.Fatalf("NodesService.List = %v, want only %q", err, "internal error")
+		}
+		if lines := leader.logged(slog.LevelError, "public API call failed"); len(lines) != 1 || !strings.Contains(lines[0], id) {
+			t.Fatalf("the node logged %q at Error, want one line naming the record %s", lines, id)
+		}
 	})
 }
 

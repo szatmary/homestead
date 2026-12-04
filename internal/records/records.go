@@ -81,7 +81,7 @@ func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 
 // checkedList returns every live record of kind in s, each decoded by
 // checked, which returns it if it passes Check. The first record checked
-// refuses is the error.
+// refuses is the error (corrupt).
 func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Record) (M, error)) ([]M, error) {
 	recs, err := s.List(kind)
 	if err != nil {
@@ -90,7 +90,7 @@ func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Reco
 	out := make([]M, len(recs))
 	for i, r := range recs {
 		if out[i], err = checked(r); err != nil {
-			return nil, err
+			return nil, corrupt(err)
 		}
 	}
 	return out, nil
@@ -98,7 +98,7 @@ func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Reco
 
 // checkedGet returns the live record at k in s, decoded by checked, which
 // returns it if it passes Check; ok is false if there is none. A record
-// checked refuses is the error.
+// checked refuses is the error (corrupt).
 func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (M, error)) (M, bool, error) {
 	var zero M
 	r, ok, err := s.Get(k)
@@ -107,9 +107,19 @@ func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (
 	}
 	m, err := checked(r)
 	if err != nil {
-		return zero, false, err
+		return zero, false, corrupt(err)
 	}
 	return m, true, nil
+}
+
+// corrupt returns err, which says why a record read from the store fails
+// to decode or to pass Check, and names it, as the error of a store that
+// holds a record no node takes in: its disk is corrupt, or the record was
+// written before a rule that refuses it. It wraps none of err's errors: an
+// error of intake, as ErrInvalidName, means that the caller sent what the
+// rule refuses, and the caller sent nothing here.
+func corrupt(err error) error {
+	return fmt.Errorf("records: the store holds a record that no node takes in: its disk is corrupt, or the record was written before a rule that refuses it: %v", err)
 }
 
 // checkEncodedSize returns an error, naming r, if r's value is more than

@@ -730,6 +730,36 @@ func TestTokenAndSessionReadersCheckEachRecord(t *testing.T) {
 	}
 }
 
+// A stored record that fails its check, as disk corruption or a rule
+// tightened since leaves one, is an error of the store's, not of the caller
+// that wrote it: the readers, of a list or of one record, name it, and wrap
+// none of intake's errors, though Check of the same record wraps
+// ErrInvalidName.
+func TestReadersRefuseAStoredRecordAsCorruptNotAsIntake(t *testing.T) {
+	f := storetest.New(t)
+	tok := validToken()
+	tok.Name = ""
+	tokenKey := store.Key{Kind: store.KindToken, ID: tok.GetId()}
+	f.Put(t, tokenKey, tok)
+	node := uuid.New()
+	rec := recordstest.Node(t, node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	rec.Name = ""
+	nodeKey := store.Key{Kind: store.KindNode, ID: node.String()}
+	f.Put(t, nodeKey, rec)
+	if err := Check(store.Record{Key: tokenKey, Value: encode(t, tok)}); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("Check of the token record = %v, want ErrInvalidName", err)
+	}
+
+	_, err := Tokens(f.Store)
+	if err == nil || errors.Is(err, ErrInvalidName) || !strings.Contains(err.Error(), tokenID) {
+		t.Errorf("Tokens = %v; want an error naming %s, and not ErrInvalidName", err, tokenID)
+	}
+	_, _, err = Node(f.Store, node)
+	if err == nil || errors.Is(err, ErrInvalidName) || !strings.Contains(err.Error(), node.String()) {
+		t.Errorf("Node = %v; want an error naming %s, and not ErrInvalidName", err, node)
+	}
+}
+
 func TestKeyWrapIDIsDataKeyIDSlashNode(t *testing.T) {
 	node := uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 	if got := KeyWrapID(dataKeyID, node); got != dataKeyID+"/6ba7b810-9dad-11d1-80b4-00c04fd430c8" {
