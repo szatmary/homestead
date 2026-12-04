@@ -130,11 +130,12 @@ func TestResetPasswordRefusesAWorker(t *testing.T) {
 }
 
 // The local socket is not the node's port, which a role change drains: its
-// calls hold the node's role while they use the store (WithStore). Status
-// and reset-password, called all along on both nodes as a follower is
-// demoted and promoted again, and as the leader demotes itself, never use a
-// store the node released: each ends in a code, a status, or a refusal for
-// the role the node has.
+// calls hold the node's role while they use the store (WithStore, Leave).
+// Status and reset-password, called all along on both nodes as a follower
+// is demoted and promoted again, as the leader demotes itself, and as the
+// leader then leaves, never use a store the node released: each ends in a
+// code, a status, or a refusal for the role the node has; and the leave
+// ends with the cluster confirming the removal.
 func TestLocalCallsAcrossRoleChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -142,7 +143,8 @@ func TestLocalCallsAcrossRoleChanges(t *testing.T) {
 		follower := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
 		c.Advance(probation + oneRound)
 		c.Eventually(leads(leader, leader, follower), "the first node does not lead")
-		stops := []func(){c.localCallsAllAlong(t, leader), c.localCallsAllAlong(t, follower)}
+		// stopCalls stops the local calls of each node.
+		stopCalls := map[*Node]func(){leader: c.localCallsAllAlong(t, leader), follower: c.localCallsAllAlong(t, follower)}
 
 		setPriority(t, leader, follower, pb.Priority_PRIORITY_NEVER)
 		c.Advance(twoRounds)
@@ -161,9 +163,36 @@ func TestLocalCallsAcrossRoleChanges(t *testing.T) {
 		c.Eventually(isWorker(t, leader), "the demoted leader does not delete its store")
 		c.Advance(twoRounds)
 		c.Eventually(leads(follower, leader, follower), "the follower does not lead once the leader demoted itself")
-		for _, stop := range stops {
-			stop()
+
+		// The old leader, promoted again, is one the leader can hand off to
+		// once its probation has passed. Both are AVOID, of one tier, so
+		// either may lead by then (their UUIDs decide): the one that leads
+		// leaves.
+		setPriority(t, follower, leader, pb.Priority_PRIORITY_AVOID)
+		c.Advance(twoRounds)
+		c.Eventually(holdsAStore(t, leader), "the promoted old leader does not create its store")
+		c.Advance(probation + twoRounds)
+		leaving, staying := follower, leader
+		if c.leader() == leader {
+			leaving, staying = leader, follower
 		}
+		c.Eventually(leads(leaving, leader, follower), "the two nodes do not agree on their leader")
+		var forced bool
+		done = c.inBackground(func() (err error) {
+			forced, err = leaving.Core.Leave(t.Context(), false, false)
+			return err
+		})
+		c.Advance(twoRounds)
+		if err := c.returned(done, "the leader's leave"); err != nil || forced {
+			t.Fatalf("the leader's leave = forced %v, %v; want the removal confirmed, and no error", forced, err)
+		}
+		stopCalls[leaving]() // the daemon calls a node that has left no more
+		if err := c.stoppedOnItsOwn(leaving); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the leader stopped with %v once it left, want daemon.ErrNodeRemoved", err)
+		}
+		c.Advance(twoRounds)
+		c.Eventually(leads(staying, staying), "the node that stays does not lead once the leader left")
+		stopCalls[staying]()
 	})
 }
 

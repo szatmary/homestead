@@ -337,8 +337,17 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // unless destroyCluster is set: the node then deletes its cluster files
 // without asking anyone, which ends the cluster. destroyCluster on any other
 // node is ErrNotLastEligible.
+//
+// Leave holds the node's role while it runs, as WithStore does (roleMu): a
+// caller that Run does not drain, it uses the store throughout a hand-off.
+// So the end of a removed node (removed), which its own REMOVED record may
+// bring about before the hand-off confirms it, waits for Leave, and the
+// node's files stay until Leave has returned. Nothing Leave calls takes
+// roleMu.
 func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bool, err error) {
 	c.requireMember("Leave")
+	c.roleMu.RLock()
+	defer c.roleMu.RUnlock()
 	last, err := c.lastEligible()
 	switch {
 	case err != nil:

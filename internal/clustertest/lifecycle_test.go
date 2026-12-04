@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -739,6 +740,104 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 				tc.done(c, leader)
 			})
 		})
+	}
+}
+
+// A leader that leaves holds its role through its hand-off. Once the peer
+// it hands off to holds its REMOVED record, the peer refuses the leader's
+// calls as removed, which ends the leader's run before the hand-off confirms
+// the removal; but the end of the run, which releases the store and deletes
+// the files, waits for the leave. The leave then answers that the cluster
+// confirmed the removal, and the files go only once it has returned.
+func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init() // NORMAL, tier 2
+		peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+
+		written, proceed := make(chan struct{}), make(chan struct{})
+		defer close(proceed) // so that a failing test leaves no hand-off waiting
+		leader.onLogged(handedOff, func() {
+			close(written)
+			<-proceed
+		})
+		var forced bool
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			forced, err = leader.Core.Leave(t.Context(), false, false)
+			done <- err
+		}()
+
+		// Once the removal is written, the end of the leader's run may wait
+		// on a mutex for the leave, which synctest.Wait (Advance, Eventually)
+		// would wait for for ever. So, until the leave goes on, this moves
+		// the clock and spins without it.
+		spin := func(until func() bool) {
+			for !until() {
+				if len(leader.done) > 0 {
+					t.Fatalf("the leader's run ended while its leave was handing off; its directory holds a store: %v", hasStoreFile(t, leader))
+				}
+				runtime.Gosched()
+			}
+		}
+		spin(closed(written))
+		spin(func() bool {
+			return recordOf(t, peer, leader.Core.ID()).GetState() == pb.NodeState_NODE_STATE_REMOVED
+		})
+		// The peer refuses the leader's next heartbeat, if no call of the
+		// leader's has been refused already.
+		c.clock.Advance(oneRound)
+		spin(releaseWaits)
+		if !hasStoreFile(t, leader) {
+			t.Fatal("the leader deleted its files while its leave was handing off")
+		}
+
+		proceed <- struct{}{}
+		if err := c.returned(done, "the leave"); err != nil || forced {
+			t.Fatalf("the leader's leave = forced %v, %v; want the removal confirmed, and no error", forced, err)
+		}
+		if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the leader stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
+		c.wiped(leader)
+	})
+}
+
+// releaseWaits reports whether a goroutine waits, in daemon.Core.release, for
+// a node's role (its roleMu): a release that a holder of the role holds off.
+// Nothing the package exports shows it, so this reads it from the stacks of
+// every goroutine.
+func releaseWaits() bool {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for g := range strings.SplitSeq(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "[sync.RWMutex.Lock") && strings.Contains(g, "daemon.(*Core).release(") {
+			return true
+		}
+	}
+	return false
+}
+
+// closed returns a condition that holds once ch is closed.
+func closed(ch <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
 	}
 }
 

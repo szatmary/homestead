@@ -162,9 +162,9 @@ type Core struct {
 	// roleMu holds the node's role for a caller outside the node's tasks and
 	// the calls served on its port, which Run does not drain before a role
 	// change: such a caller uses the store under roleMu held for reading
-	// (WithStore), and the release of the store (release) holds it for
-	// writing, so no store is released while such a caller uses it. It is
-	// taken before writeMu, never after.
+	// (WithStore, Leave), and the release of the store (release) holds it
+	// for writing, so no store is released while such a caller uses it. It
+	// is taken before writeMu, never after.
 	roleMu sync.RWMutex
 
 	// auth is this node's one authentication service, for its whole run,
