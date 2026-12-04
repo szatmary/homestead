@@ -13,11 +13,11 @@ firewall is off (`socketfilterfw --getglobalstate` → `Firewall is disabled`).
 | Check | Result |
 |---|---|
 | Step 1, toolchain | go 1.27.3, node v26.13.0. `crypto/hpke` is in the standard library, so Task 4 uses it. `buf` is not installed. `go run github.com/bufbuild/buf/cmd/buf@v1.75.0` works. |
-| Risk 1, mDNS | **FAIL, open for the owner.** Both libraries announce and browse `_homestead._tcp`. With `brutella/dnssd`, `homestead.local` resolves. With `libp2p/zeroconf`, it does not. **Neither library can publish `homestead.local` as a shared record.** Both always mark it unique (cache-flush bit set). Other devices: PENDING-OWNER. |
-| Risk 2, TLS split | **PASS** on every machine check. Browsers: PENDING-OWNER. |
+| Risk 1, mDNS | **FAIL, open for the owner.** Both libraries announce and browse `_homestead._tcp`. With `brutella/dnssd`, `homestead.local` resolves. With `libp2p/zeroconf`, it does not. **Neither library can publish `homestead.local` as a shared record.** Both always mark it unique (cache-flush bit set). Other devices: not run yet. Linux runs on the Pi boards at Task 18's checkpoint. A phone is not available to run it. |
+| Risk 2, TLS split | **PASS** on every machine check. Browsers: Chromium (Chrome 158, and Chromium 150 in VS Code) and WebKit (Safari 26) loaded the public page from the production `ServerTLS` with no client-certificate request (see Risk check 5). |
 | Risk 3, Apple GPU | **PASS.** |
 | Risk 4, battery and wired | **PASS** on this Mac. Linux is unverified until Task 22. |
-| Risk check 5, post-quantum TLS (Task PQ2) | **PASS** on every machine check. The certificate is chosen by server name. Homestead's own client (`tool.homestead.internal`) is shown the ML-DSA-65 certificate. Every other name gets the ECDSA web certificate, even from clients that offer ML-DSA (Go, OpenSSL 4.1, curl). A client limited to classical groups, or to TLS 1.2, is refused. Browsers: PENDING-OWNER. |
+| Risk check 5, post-quantum TLS (Task PQ2) | **PASS** on every machine check. The certificate is chosen by server name. Homestead's own client (`tool.homestead.internal`) is shown the ML-DSA-65 certificate. Every other name gets the ECDSA web certificate, even from clients that offer ML-DSA (Go, OpenSSL 4.1, curl). A client limited to classical groups, or to TLS 1.2, is refused. Browsers: **PASS** for Chromium (Chrome 158 headless, Chromium 150) and WebKit (Safari 26 engine): `X25519MLKEM768` and the web certificate. Firefox is not run yet, and runs when Task 21 installs Playwright. |
 
 **Step 8 decision:** a pass condition failed: spec §10 requires a shared
 `homestead.local` record. The checks stopped at that point. `spikes/` is kept
@@ -434,7 +434,8 @@ Conclusion: the server tells the two kinds of client apart, and Connect unary
 and server-streaming calls between nodes run over HTTP/2. Browsers can be
 prompted for a certificate only if the server asks for one. The server asks
 only when the server name is `node.homestead.internal`, which a browser never
-sends. Real browsers are still PENDING-OWNER (step 5).
+sends. Real browsers were run under Risk check 5, against the production
+`ServerTLS`.
 
 ## Risk 3: Apple GPU usage through ioreg (step 6): PASS
 
@@ -504,9 +505,13 @@ No Linux machine was available. The spike cross-compiles statically with
 `CGO_ENABLED=0` for linux/amd64 and linux/arm64
 (`ELF 64-bit LSB executable, ... statically linked`), but it was not run.
 
-## PENDING-OWNER
+## Checks that need other devices
 
-These checks need a person and other devices. They do not count as failures.
+These checks need other devices. They do not count as failures. The owner
+asked (2026-12-03) not to be handed manual checks, so the controller runs
+them itself:
+- Linux runs on the Pi Zero 2 W boards over SSH, at Task 18's checkpoint.
+- A phone is not available, so the phone check is not run.
 Each recipe is self-contained, so it survives the removal of `spikes/`. Both
 recipes were run on this Mac before being written down.
 
@@ -908,45 +913,25 @@ and would fail. The server-name rule resolves it. Only a client that sends
 `tool.homestead.internal` is shown the node certificate, and Homestead's own
 client, which sends that name, pins the cluster CA.
 
-### PENDING-OWNER: browsers
+### Browsers
 
-On this Mac, from the repository root:
-
-1. `go run ./spikes/pqtls`. It prints `https://localhost:7443/` and
-   `spikes/pqtls/web-ca.crt`. The CAs are new on each run, so trust the file
-   that run wrote.
-2. Trust `spikes/pqtls/web-ca.crt` for websites.
-   - **Safari and Chrome** use the macOS keychain:
-
-     ```sh
-     security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db spikes/pqtls/web-ca.crt
-     ```
-
-     This asks for the login password.
-   - **Firefox:** Settings → Privacy & Security → Certificates → View
-     Certificates → Authorities → Import. Tick "Trust this CA to identify
-     websites".
-3. In each browser, open `https://localhost:7443/`.
-   - **Pass:**
-     - the page loads with no certificate warning;
-     - key exchange is a hybrid group, such as `X25519MLKEM768`;
-     - TLS version is `TLS 1.3`;
-     - certificate shown is `web certificate (ECDSA P-256, from the web CA)`.
-   - If the browser cannot make a hybrid ML-KEM key exchange, the page does
-     not load and the terminal logs `refused a client at the TLS handshake`
-     with the reason.
-4. Record, for each browser: the version and the page's rows, including
-   "ML-DSA signatures offered".
-5. Ctrl-C stops the spike. Then remove the trust:
-   - Safari and Chrome:
-     `security delete-certificate -c "Homestead cluster web CA" ~/Library/Keychains/login.keychain-db`;
-   - Firefox: delete it under Authorities.
-
-   The CA keys were only in the stopped process's memory, so the old
-   certificates are inert. Removing them keeps the trust store clean.
+Run 2026-12-03 by the controller, against `go run ./spikes/pqtls`, which
+serves the production `transport.ServerTLS`.
+- No trust store was changed. Each browser skipped certificate verification
+  for this throwaway CA: Chrome with `--ignore-certificate-errors` in a
+  throwaway profile, WebKit with Playwright's `ignoreHTTPSErrors`.
+- That does not affect what is checked here: the key exchange, and which
+  certificate is shown.
 
 | Browser | Version | Key exchange | Certificate shown | ML-DSA offered | Result |
 |---|---|---|---|---|---|
-| Safari | | | | | PENDING-OWNER |
-| Chrome | | | | | PENDING-OWNER |
-| Firefox | | | | | PENDING-OWNER |
+| Chrome (headless, installed app) | 158.0.8127.88 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
+| Chromium (VS Code's built-in browser) | Chrome 150 / Electron 43 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
+| WebKit (Playwright build, using macOS's WebKit networking process; Safari 26 user agent) | Safari 26.0 engine | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | no | **PASS** |
+| Firefox | | | | | Not run yet: no Firefox on this Mac. Runs when Task 21 installs Playwright. |
+
+Chrome already offers ML-DSA signatures. Under the earlier rule, choosing
+the certificate by the signature algorithms a client offers, Chrome would
+have been shown the ML-DSA node certificate from a CA it does not trust.
+Choosing by server name is what makes today's Chrome work, not only some
+future browser.
