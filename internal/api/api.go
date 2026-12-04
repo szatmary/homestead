@@ -118,6 +118,16 @@ type Config struct {
 	Log *slog.Logger
 }
 
+// maxRequestBytes is the most bytes the API reads of a request's message: a
+// larger one is ResourceExhausted, as Connect answers it, and is read no
+// further, which matters most on the calls anyone may make. The largest a
+// caller may send is a SecretsService.Set of a value of
+// records.MaxSecretBytes, 16 KiB, named in up to 128 bytes, which the
+// base64 of the JSON encoding makes some 22 KiB. A value over 16 KiB that
+// the limit admits reaches records.Check, which refuses it as
+// InvalidArgument (records.ErrSecretSize).
+const maxRequestBytes = 64 << 10
+
 // Mount serves the public API on mux, each of its services under its path,
 // behind Forwarder. It panics, naming the field, if a field of cfg.Errors is
 // nil: errors.Is matches a nil target only to a nil error, so the error the
@@ -132,7 +142,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	services := http.NewServeMux()
-	connecthttp.Mount(services, rpc)
+	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)
 	all := pb.File_homestead_v1_public_proto.Services()
 	for i := range all.Len() {
