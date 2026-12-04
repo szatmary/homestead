@@ -3,6 +3,7 @@ package transport
 import (
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -57,16 +58,79 @@ func TestServerErrorLogThrottlesHandshakeFailures(t *testing.T) {
 	wantFailures("192.0.2.1", "2001:db8::1", "192.0.2.1")
 }
 
+// The lines the HTTP/2 server writes for what a client did, which any
+// client can cause as often as it likes, are throttled as failed handshakes
+// are: a line that names the client's IP address is logged at most once per
+// address per hour, and one that names none, as the PING timeout, at most
+// once per kind of line per hour. A failed handshake whose address is not an
+// IP address and port is counted by its kind so. A flood of each logs one
+// line an hour.
+func TestServerErrorLogThrottlesClientCausedLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line func(i int) string // the ith line of the flood
+	}{
+		{"preface", func(i int) string {
+			return fmt.Sprintf("http2: server: error reading preface from client 192.0.2.1:%d: bogus greeting %q", 40000+i, "GET / HTTP/1.1")
+		}},
+		{"connection error", func(i int) string {
+			return fmt.Sprintf("http2: server connection error from [2001:db8::1]:%d: connection error: PROTOCOL_ERROR", 40000+i)
+		}},
+		{"SETTINGS timeout", func(i int) string {
+			return fmt.Sprintf("timeout waiting for SETTINGS frames from 192.0.2.3:%d", 40000+i)
+		}},
+		{"PING timeout", func(int) string { return "timeout waiting for PING response" }},
+		{"closing", func(i int) string {
+			return fmt.Sprintf("http2: server closing client connection: stream %d: unexpected frame", i)
+		}},
+		{"GOAWAY", func(i int) string {
+			return fmt.Sprintf("http2: received GOAWAY [FrameHeader GOAWAY len=8] LastStreamID=%d ErrCode=PROTOCOL_ERROR Debug=\"\", starting graceful shutdown", i)
+		}},
+		{"handshake from no IP address", func(i int) string { return handshakeErrorLine(fmt.Sprintf("pipe%d", i), "EOF") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logged, clk := &logRecorder{}, clock.NewFake(time.Now())
+			errorLog := ServerErrorLog(slog.New(logged), clk)
+			flood := func() {
+				for i := range 1000 {
+					errorLog.Print(tc.line(i))
+				}
+			}
+			flood()
+			if records := logged.all(); len(records) != 1 || records[0].level != slog.LevelWarn || !strings.Contains(records[0].attrs["reason"], tc.line(0)) {
+				t.Fatalf("a flood of %q logged %v, want one Warn, with the first line as its reason", tc.line(0), records)
+			}
+			clk.Advance(time.Hour)
+			flood()
+			if records := logged.all(); len(records) != 2 {
+				t.Fatalf("a flood an hour after the first logged %d lines in all, want 2", len(records))
+			}
+		})
+	}
+}
+
+// A flood of lines from ever new client addresses logs a bounded number of
+// lines: the addresses held are bounded, as ServerTLS's refusals' are.
+func TestServerErrorLogBoundsTheAddressesItLogs(t *testing.T) {
+	logged := &logRecorder{}
+	errorLog := ServerErrorLog(slog.New(logged), clock.NewFake(time.Now()))
+	for i := range 3 * refusalLogCapacity {
+		errorLog.Printf("http2: server: error reading preface from client 10.%d.%d.%d:40000: EOF from a reset", i>>16&0xff, i>>8&0xff, i&0xff)
+	}
+	if n := len(logged.all()); n != refusalLogCapacity+1 {
+		t.Fatalf("a flood from %d addresses logged %d lines, want %d: one per address held, and that the log is full", 3*refusalLogCapacity, n, refusalLogCapacity+1)
+	}
+}
+
 // Every other line the server writes is logged as it is, at Warn: they are
-// the server's own errors, and a handshake failure from an address that is
-// not an IP address and port cannot be counted by address.
+// the server's own errors.
 func TestServerErrorLogLogsOtherLinesAsTheyAre(t *testing.T) {
 	logged := &logRecorder{}
 	errorLog := ServerErrorLog(slog.New(logged), clock.NewFake(time.Now()))
 	lines := []string{
 		"http: panic serving 192.0.2.1:50000: boom",
 		"http: superfluous response.WriteHeader call from main.handler (main.go:12)",
-		handshakeErrorLine("pipe", "EOF"),
+		"http2: panic serving 192.0.2.1:50000: boom",
 	}
 	for _, line := range lines {
 		errorLog.Print(line)

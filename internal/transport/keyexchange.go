@@ -110,9 +110,11 @@ type refusalMessages struct {
 	full   string // says that further clients go unnamed
 }
 
-// The messages of the two refusalLogs of a daemon's server: ServerTLS's,
+// The messages of the three refusalLogs of a daemon's server: ServerTLS's,
 // which logs the clients it refuses as unable to make a post-quantum key
-// exchange, and ServerErrorLog's, which logs every other failed handshake.
+// exchange, and ServerErrorLog's two, which log every other failed
+// handshake, and the HTTP/2 connections that clients broke off, or broke
+// the protocol on.
 var (
 	keyExchangeRefusals = refusalMessages{
 		client: "refused a client at the TLS handshake",
@@ -121,6 +123,10 @@ var (
 	handshakeFailures = refusalMessages{
 		client: "a client's TLS handshake failed",
 		full:   "clients' TLS handshakes failed from more addresses than are logged one by one; until older ones expire, further addresses are not logged",
+	}
+	http2Failures = refusalMessages{
+		client: "a client's HTTP/2 connection failed",
+		full:   "clients' HTTP/2 connections failed from more addresses than are logged one by one; until older ones expire, further addresses are not logged",
 	}
 )
 
