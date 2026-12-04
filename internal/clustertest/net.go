@@ -94,9 +94,9 @@ func (n *network) connect(from, to string) (*listener, *conn, *conn, error) {
 	if l == nil {
 		return nil, nil, nil, syscall.ECONNREFUSED
 	}
-	clientEnd, serverEnd := net.Pipe()
-	client := &conn{Conn: clientEnd, network: n, link: lk, local: nodeAddr(from), remote: nodeAddr(to)}
-	server := &conn{Conn: serverEnd, network: n, link: lk, local: nodeAddr(to), remote: nodeAddr(from)}
+	clientEnd, serverEnd := pipe()
+	client := &conn{pipeEnd: clientEnd, network: n, link: lk, local: nodeAddr(from), remote: nodeAddr(to)}
+	server := &conn{pipeEnd: serverEnd, network: n, link: lk, local: nodeAddr(to), remote: nodeAddr(from)}
 	if n.conns[lk] == nil {
 		n.conns[lk] = map[*conn]bool{}
 	}
@@ -104,8 +104,9 @@ func (n *network) connect(from, to string) (*listener, *conn, *conn, error) {
 	return l, client, server, nil
 }
 
-// setCut cuts the link between the nodes at x and y, closing its
-// connections, or heals it.
+// setCut cuts the link between the nodes at x and y, closing both ends of
+// its connections, so that what was sent and not yet read is lost, or heals
+// it.
 func (n *network) setCut(x, y string, cut bool) error {
 	n.mu.Lock()
 	lk := linkOf(x, y)
@@ -170,7 +171,7 @@ func (l *listener) Addr() net.Addr { return nodeAddr(l.addr) }
 
 // conn is one end of a connection between two nodes.
 type conn struct {
-	net.Conn
+	*pipeEnd
 	network       *network
 	link          link
 	local, remote net.Addr
@@ -185,7 +186,7 @@ func (c *conn) RemoteAddr() net.Addr { return c.remote }
 func (c *conn) Close() error {
 	var err error
 	c.close.Do(func() {
-		err = c.Conn.Close()
+		err = c.pipeEnd.Close()
 		c.network.mu.Lock()
 		defer c.network.mu.Unlock()
 		delete(c.network.conns[c.link], c)
