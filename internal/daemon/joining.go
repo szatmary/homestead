@@ -40,7 +40,8 @@ var (
 // A caller that goes away, which ends ctx, abandons the join: join.Join
 // deletes what it wrote. Its files decide the daemon's state once it ends,
 // so a node whose approval was saved as the caller went away is a member,
-// as its cluster records it.
+// as its cluster records it. A restart of the daemon ends the call too: the
+// daemon deletes what the join wrote as it starts (abandonInterruptedJoin).
 func (d *Daemon) join(ctx context.Context, addr string, send func(*pb.LocalServiceJoinResponse) error) error {
 	d.mu.Lock()
 	if d.state != Uninitialized {

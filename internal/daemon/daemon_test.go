@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/web"
 )
 
@@ -776,6 +777,74 @@ func TestInsecureKeyFileRefusesToStart(t *testing.T) {
 	}
 	if err := refusesToStart(t, cfg); err == nil || !strings.Contains(err.Error(), "node.key") {
 		t.Errorf("Run with node.key of mode 0644 = %v, want an error naming node.key", err)
+	}
+}
+
+// withIdentity returns a configuration whose data directory holds a node
+// identity and nothing else of a cluster: what a join leaves until it is
+// approved (spec §6).
+func withIdentity(t *testing.T) Config {
+	t.Helper()
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	if err := nodefiles.PrepareDir(cfg.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	id, err := nodefiles.NewIdentity("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nodefiles.SaveIdentity(cfg.DataDir, id); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// A daemon restarted during a join, which the restart ends, abandons it: it
+// deletes the identity the join saved, says so at Warn, and starts
+// uninitialized (LocalService.Join, spec §6).
+func TestInterruptedJoinIsAbandoned(t *testing.T) {
+	cfg := withIdentity(t)
+	lines := &logLines{}
+	cfg.Log = slog.New(lines)
+	r := startDaemon(t, cfg)
+	if s := r.status(t).GetState(); s != pb.DaemonState_DAEMON_STATE_UNINITIALIZED {
+		t.Fatalf("a daemon started with an identity alone is %v, want UNINITIALIZED", s)
+	}
+	for _, path := range []string{nodefiles.LocalPath(cfg.DataDir), filepath.Join(cfg.DataDir, "node.key")} {
+		if exists(t, path) {
+			t.Errorf("%s is still there once the interrupted join was abandoned", path)
+		}
+	}
+	var warned []string
+	for _, line := range lines.take() {
+		if strings.HasPrefix(line, "WARN ") && strings.Contains(line, "interrupted join") {
+			warned = append(warned, line)
+		}
+	}
+	if len(warned) != 1 {
+		t.Errorf("the daemon logged %q at Warn about the interrupted join, want one line", warned)
+	}
+}
+
+// Files a join does not leave stay a hard error: an identity with a store
+// but no certificates stops the daemon as it starts, naming the missing
+// file, and nothing is deleted.
+func TestIdentityWithAStoreButNoCertificatesRefusesToStart(t *testing.T) {
+	cfg := withIdentity(t)
+	s, err := store.Open(nodefiles.StorePath(cfg.DataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := refusesToStart(t, cfg); err == nil || !strings.Contains(err.Error(), "node.crt") {
+		t.Errorf("Run with an identity and a store, but no certificates = %v, want an error naming node.crt", err)
+	}
+	for _, path := range []string{nodefiles.LocalPath(cfg.DataDir), nodefiles.StorePath(cfg.DataDir)} {
+		if !exists(t, path) {
+			t.Errorf("the daemon that refused to start deleted %s", path)
+		}
 	}
 }
 

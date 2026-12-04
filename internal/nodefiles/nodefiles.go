@@ -406,15 +406,39 @@ func PrepareDir(dir string) error {
 	return nil
 }
 
+// clusterFiles are the node's cluster state: its identity, which
+// SaveIdentity writes first, and then its certificates, member list, and
+// store.
+var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile}
+
+// isIdentityFile reports whether f is one of the identity's files.
+func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
+
 // WipeCluster removes the node's cluster state: identity, certificates,
 // member list, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {
-	for _, f := range []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile} {
+	for _, f := range clusterFiles {
 		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("nodefiles: wipe: %w", err)
 		}
 	}
 	return nil
+}
+
+// IdentityAlone reports whether dir holds a node identity, both its files,
+// and none of the node's other cluster files: what a join leaves until it is
+// approved, and an init that stopped before it made its store (spec §6).
+func IdentityAlone(dir string) (bool, error) {
+	for _, f := range clusterFiles {
+		_, err := os.Lstat(f.in(dir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("nodefiles: check %s for the files of a node: %w", dir, err)
+		}
+		if exists := err == nil; exists != isIdentityFile(f) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // encodeKeys returns node.key's contents: the certificate key and then the

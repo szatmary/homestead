@@ -101,9 +101,11 @@ func (d *Daemon) State() State {
 // Run runs the daemon until ctx ends. It makes the data directory if there
 // is none (nodefiles.PrepareDir), listens on the local socket in it, and
 // loads the node from its files (NewCore): a member runs (Core.Run), and an
-// uninitialized node waits for Init or Join. Any of those failing is an
-// error naming what failed: a corrupt store, a key file others can read, a
-// port in use, which Core.Run returns, and Run with it.
+// uninitialized node waits for Init or Join. The files a join leaves until
+// it is approved are abandoned first (abandonInterruptedJoin). Any of those
+// failing is an error naming what failed: a corrupt store, a key file
+// others can read, a certificate missing, a port in use, which Core.Run
+// returns, and Run with it.
 //
 // A member removed from its cluster, by Leave or by its peers, deletes its
 // cluster files (Core.Run), and the daemon serves on, uninitialized. Run
@@ -119,6 +121,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ln, err := listenLocal(d.cfg.DataDir)
 	if err != nil {
 		return err
+	}
+	if err := d.abandonInterruptedJoin(); err != nil {
+		return errors.Join(err, ln.Close())
 	}
 	core, err := NewCore(d.cfg)
 	if err != nil {
@@ -153,6 +158,24 @@ func (d *Daemon) Run(ctx context.Context) error {
 		err = errors.Join(err, d.core.Close())
 	}
 	return errors.Join(err, d.failed, shutdownErr)
+}
+
+// abandonInterruptedJoin deletes the files a join leaves until it is
+// approved, if the data directory holds exactly those: an identity alone
+// (nodefiles.IdentityAlone). A restart ends the Join call that made them,
+// and so abandons the join (LocalService.Join): the daemon starts
+// uninitialized, and says so at Warn. An init that stopped before it made
+// its store leaves the same files, and is abandoned too.
+func (d *Daemon) abandonInterruptedJoin() error {
+	alone, err := nodefiles.IdentityAlone(d.cfg.DataDir)
+	if err != nil || !alone {
+		return err
+	}
+	if err := nodefiles.WipeCluster(d.cfg.DataDir); err != nil {
+		return fmt.Errorf("daemon: abandon the interrupted join whose identity %s holds: %w", d.cfg.DataDir, err)
+	}
+	d.cfg.Log.Warn("an interrupted join was abandoned: the data directory held this node's identity with no certificates and no store, as a join leaves until it is approved, and the daemon deleted it: the node is uninitialized; join it again, and if the cluster approved the join meanwhile, remove the old node on the web page, where it shows as offline", "dir", d.cfg.DataDir)
+	return nil
 }
 
 // runMembers runs this daemon's member, whenever it has one, until ctx ends.

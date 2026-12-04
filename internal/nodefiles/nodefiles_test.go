@@ -815,6 +815,48 @@ func TestWipeClusterRemovesEverything(t *testing.T) {
 	}
 }
 
+// IdentityAlone holds for both identity files and no other cluster file,
+// whatever else the directory holds, and for nothing less or more.
+func TestIdentityAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// make changes the directory, which holds a saved identity.
+		make func(t *testing.T, dir string)
+		want bool
+	}{
+		{"empty", func(t *testing.T, dir string) { removeFile(t, LocalPath(dir)); removeFile(t, nodeKeyFile.in(dir)) }, false},
+		{"identity", func(*testing.T, string) {}, true},
+		{"identity and socket", func(t *testing.T, dir string) { writeFile(t, SocketPath(dir)) }, true},
+		{"node.key alone", func(t *testing.T, dir string) { removeFile(t, LocalPath(dir)) }, false},
+		{"node.json alone", func(t *testing.T, dir string) { removeFile(t, nodeKeyFile.in(dir)) }, false},
+		{"identity and a certificate", func(t *testing.T, dir string) { writeFile(t, caCertFile.in(dir)) }, false},
+		{"identity and members", func(t *testing.T, dir string) { writeFile(t, MembersPath(dir)) }, false},
+		{"identity and store", func(t *testing.T, dir string) { writeFile(t, StorePath(dir)) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := savedIdentity(t)
+			tc.make(t, dir)
+			if got, err := IdentityAlone(dir); err != nil || got != tc.want {
+				t.Fatalf("IdentityAlone = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWipeClusterOnEmptyDir(t *testing.T) {
 	if err := WipeCluster(t.TempDir()); err != nil {
 		t.Fatal(err)
