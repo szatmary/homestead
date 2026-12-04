@@ -45,6 +45,8 @@ func (c *Core) write(r store.Record) error {
 	if err != nil {
 		return err
 	}
+	// Before applied, which may wake the replicator: it must see the write.
+	c.wroteLeading.Store(true)
 	return c.applied(stored)
 }
 

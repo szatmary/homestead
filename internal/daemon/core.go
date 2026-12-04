@@ -130,6 +130,10 @@ type Core struct {
 	// viewChanged wakes the replicator when the member view changes, which
 	// the Table does not announce (membership.Table.OnChange).
 	viewChanged chan struct{}
+	// wroteLeading is set by each write this node makes while leading, and
+	// taken by the replicator's next look, which counts it as having led
+	// (the hand-off, replicate).
+	wroteLeading atomic.Bool
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is

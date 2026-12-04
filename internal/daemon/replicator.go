@@ -23,10 +23,14 @@ import (
 //     (replication.Follow). A follow that ends in an error is restarted at
 //     the next membership.Interval, or at once if the leader changes first.
 //   - Hand-off. When this node stops leading, it merges again with every
-//     store peer it had merged with. A leader stops streaming the moment it
-//     stops leading, so a record it wrote just before, such as the change
-//     of a node record that made another node leader, would otherwise reach
-//     its peers only when they next connect.
+//     store peer, whatever the state of its merge with the peer, replacing a
+//     merge under way, which may have read what it pushes before the last
+//     write. A leader stops streaming the moment it stops leading, so a
+//     record it wrote just before, such as the change of a node record that
+//     made another node leader, would otherwise reach its peers only when
+//     they next connect. A write made while leading counts as having led
+//     (Core.wroteLeading), so a node that began leading after the last look,
+//     wrote, and was deposed before the next, hands off too.
 //
 // It looks again whenever the Table changes, the member view changes, a merge
 // or a follow ends, and every membership.Interval.
@@ -120,11 +124,10 @@ func (r *replicator) reconcile() {
 
 	leader, ok := c.Leader()
 	leading := ok && leader == c.id.ID
-	if r.leading && !leading {
-		for id, m := range r.merges {
-			if m.state == done {
-				r.startMerge(id)
-			}
+	wrote := c.wroteLeading.Swap(false)
+	if (r.leading || wrote) && !leading {
+		for id := range r.merges {
+			r.startMerge(id)
 		}
 	}
 	r.leading = leading
