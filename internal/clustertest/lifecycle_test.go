@@ -849,10 +849,10 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 
 		// Once the removal is written, the end of the leader's run may wait
 		// on a mutex for the leave, which synctest.Wait (Advance, Eventually)
-		// would wait for for ever. So, until the leave goes on, this moves
-		// the clock and spins without it, for spinLimit of real time at most
-		// each time.
-		spin := func(what string, until func() bool) {
+		// would wait for for ever. So, until the leave goes on, this spins
+		// without it, for spinLimit of real time at most each time, and calls
+		// tick, if it is not nil, once each realTick.
+		spin := func(what string, until func() bool, tick func()) {
 			for ticks := 0; !until(); runtime.Gosched() {
 				if len(leader.done) > 0 {
 					t.Fatalf("the leader's run ended while its leave was handing off; its directory holds a store: %v", hasStoreFile(t, leader))
@@ -862,18 +862,33 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 					if ticks++; time.Duration(ticks)*realTick >= spinLimit {
 						t.Fatalf("still waiting, after %v, for %s", spinLimit, what)
 					}
+					if tick != nil {
+						tick()
+					}
 				default:
 				}
 			}
 		}
-		spin("the leave's hand-off to write the leader's removal", closed(written))
+		spin("the leave's hand-off to write the leader's removal", closed(written), nil)
 		spin("the peer to hold the leader's REMOVED record", func() bool {
 			return recordOf(t, peer, leader.Core.ID()).GetState() == pb.NodeState_NODE_STATE_REMOVED
+		}, nil)
+		// The peer refuses the leader's calls as removed once its member
+		// view, which its peer checks read, holds the REMOVED record. Its
+		// store holds it first: the view takes it in after, in a goroutine
+		// of its own (watchStore), and the calls that come in between are
+		// refused, but not as removed. So this moves the clock a second each
+		// realTick, so that the leader calls again, until a refusal as
+		// removed ends its run, whose end then waits for the leave: at most
+		// moveLimit, well within the hand-off's timeout, which the leave
+		// still runs under.
+		var moved time.Duration
+		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits, func() {
+			if moved < moveLimit {
+				c.clock.Advance(time.Second)
+				moved += time.Second
+			}
 		})
-		// The peer refuses the leader's next heartbeat, if no call of the
-		// leader's has been refused already.
-		c.clock.Advance(oneRound)
-		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits)
 		if !hasStoreFile(t, leader) {
 			t.Fatal("the leader deleted its files while its leave was handing off")
 		}
@@ -895,6 +910,11 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 // that outlasts it fails, naming what it waited for, long before go test's
 // own timeout would end the tests.
 const spinLimit = time.Minute
+
+// moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
+// the clock while it spins: ten rounds of heartbeats, two thirds of the
+// hand-off's timeout.
+const moveLimit = 10 * oneRound
 
 // realTick is the period of realTicks.
 const realTick = 100 * time.Millisecond
