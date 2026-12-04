@@ -275,40 +275,55 @@ func TestNodeChangesThatAreRefused(t *testing.T) {
 	}
 }
 
+// unheldKeys returns the keys of the records of core's store that it wrote
+// and that no store peer is known to hold (unheldWrites).
+func unheldKeys(t *testing.T, core *Core) []store.Key {
+	t.Helper()
+	entries, err := core.unheldWrites(core.held.Load())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]store.Key, len(entries))
+	for i, d := range entries {
+		keys[i] = d.Key
+	}
+	return keys
+}
+
 // The records a demoted node logs as lost (unheldWrites) are those it wrote,
 // their stamps naming it, stamped after the start of its last merge that
-// succeeded: no store peer is known to hold them. Records another node
-// wrote are not among them, nor is its own node record, which the peer that
-// confirmed its demotion holds.
+// succeeded: no store peer is known to hold them. The store keeps that mark,
+// so the node knows it as it starts again. Records another node wrote are
+// not among them, nor is its own node record, which the peer that confirmed
+// its demotion holds.
 func TestUnheldWritesAreThoseSinceTheLastMerge(t *testing.T) {
 	fake := clock.NewFake(start)
-	core, _ := bootstrapped(t, fake)
-	h := core.held.Load()
-	unheld := func() []store.Key {
-		t.Helper()
-		entries, err := core.unheldWrites(h)
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys := make([]store.Key, len(entries))
-		for i, d := range entries {
-			keys[i] = d.Key
-		}
-		return keys
-	}
-
-	bootstrap := unheld()
-	if !slices.Contains(bootstrap, wrapKeyFor(t, core, core.ID())) {
+	first, dir := bootstrapped(t, fake)
+	bootstrap := unheldKeys(t, first)
+	if !slices.Contains(bootstrap, wrapKeyFor(t, first, first.ID())) {
 		t.Fatalf("unheld before any merge = %v, want the node's bootstrap writes, its wrap among them", bootstrap)
 	}
-	if slices.Contains(bootstrap, nodeKey(core.ID())) {
+	if slices.Contains(bootstrap, nodeKey(first.ID())) {
 		t.Fatalf("unheld = %v, want the node's own node record left out", bootstrap)
 	}
 
-	h.merged.advance(core.stampedUpTo(h)) // as a merge that succeeded does
-	if got := unheld(); len(got) != 0 {
+	h := first.held.Load()
+	if err := h.store.AdvanceMergeMark(first.stampedUpTo(h)); err != nil { // as a merge that succeeded does
+		t.Fatal(err)
+	}
+	if got := unheldKeys(t, first); len(got) != 0 {
 		t.Fatalf("unheld after a merge = %v, want none", got)
 	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	core := newCore(t, dir, fake)
+	if got := unheldKeys(t, core); len(got) != 0 {
+		t.Fatalf("unheld after a merge, and a restart = %v, want none: the store keeps the mark", got)
+	}
+
+	fake.Advance(core.probationPeriod() + time.Second) // so that it leads again, and writes
+	h = core.held.Load()
 	theirs := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "theirs"}, Value: []byte("v"), Stamp: hlc.Stamp{Wall: fake.Now().UnixMilli() + 1, Node: uuid.New()}}
 	if err := h.store.ApplyBatch(h.hlc, []store.Record{theirs}); err != nil {
 		t.Fatal(err)
@@ -317,36 +332,66 @@ func TestUnheldWritesAreThoseSinceTheLastMerge(t *testing.T) {
 	if err := core.Write(setting, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "120"}), false); err != nil {
 		t.Fatal(err)
 	}
-	if got := unheld(); !slices.Equal(got, []store.Key{setting}) {
+	if got := unheldKeys(t, core); !slices.Equal(got, []store.Key{setting}) {
 		t.Fatalf("unheld after the merge, another node's write, and one of this node's = %v, want just this node's, %v", got, setting)
+	}
+}
+
+// A resync leaves the store with a peer's records only, so the merge mark is
+// the new clock's latest stamp: none of the records, this node's earlier
+// writes among them, is unheld, and every later write is.
+func TestResyncSetsTheMergeMarkToTheNewClock(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	if len(unheldKeys(t, core)) == 0 {
+		t.Fatal("the node's bootstrap writes are held before any merge")
+	}
+	copied, err := core.Store().NewerThan(nil) // what a peer holds of the node's writes
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := core.replaceStore(core.held.Load(), copied); err != nil {
+		t.Fatal(err)
+	}
+	h := core.held.Load()
+	if mark, err := h.store.MergeMark(); err != nil || mark != h.hlc.Latest() || mark == (hlc.Stamp{}) {
+		t.Fatalf("the merge mark after a resync = %+v, %v; want the new clock's latest stamp, %+v", mark, err, h.hlc.Latest())
+	}
+	if got := unheldKeys(t, core); len(got) != 0 {
+		t.Fatalf("unheld after a resync = %v, want none: every record is a peer's copy", got)
 	}
 }
 
 // A hand-off goes only to a store peer that holds the data key, one whose
 // wrap the store holds (spec §12, "Role changes", step 1). Before the
 // peer's wrap is written, the hand-off does not call it, and says why it
-// found no peer; once it is, the hand-off merges with it.
+// found no peer; once it is, the hand-off merges with it. A round's error
+// names every peer it passed over for having no wrap.
 func TestHandOffSkipsAPeerWithoutTheDataKey(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
-	peer := withPeer(t, core, fake)
+	wrapped := withPeer(t, core, fake)
 	ended, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("the test ends the hand-off after its first round"))
 
 	_, err := core.bringUpToDate(ended, core.held.Load())
-	if !errors.Is(err, ErrHandoffTimeout) || !strings.Contains(err.Error(), "no leader-eligible peer holds the data key") || strings.Contains(err.Error(), peer.String()) {
-		t.Fatalf("the hand-off to a peer with no wrap = %v, want ErrHandoffTimeout, saying that no peer holds the data key, with no call to the peer", err)
+	if !errors.Is(err, ErrHandoffTimeout) || !strings.Contains(err.Error(), "no leader-eligible peer holds the data key") ||
+		!strings.Contains(err.Error(), "passed over nodes ["+wrapped.String()+"]") || strings.Contains(err.Error(), "merge with node") {
+		t.Fatalf("the hand-off to a peer with no wrap = %v, want ErrHandoffTimeout, saying that no peer holds the data key, naming the peer, with no call to it", err)
 	}
 
 	if leading := newHousekeeping(core, core.held.Load()).round(t.Context(), true); !leading {
 		t.Fatal("the node does not lead, to run its housekeeping")
 	}
-	if !hasRecord(t, core, wrapKeyFor(t, core, peer)) {
+	if !hasRecord(t, core, wrapKeyFor(t, core, wrapped)) {
 		t.Fatal("the node's housekeeping wrote no wrap for its peer")
 	}
+	unwrapped := withPeer(t, core, fake)
 	_, err = core.bringUpToDate(ended, core.held.Load())
-	if !errors.Is(err, ErrHandoffTimeout) || strings.Contains(err.Error(), "holds the data key") || !strings.Contains(err.Error(), "merge with node "+peer.String()) {
-		t.Fatalf("the hand-off to a peer with a wrap = %v, want ErrHandoffTimeout, with the merge with the peer tried", err)
+	if !errors.Is(err, ErrHandoffTimeout) || strings.Contains(err.Error(), "no leader-eligible peer holds the data key") ||
+		!strings.Contains(err.Error(), "merge with node "+wrapped.String()) || !strings.Contains(err.Error(), "passed over nodes ["+unwrapped.String()+"]") {
+		t.Fatalf("the hand-off to a peer with a wrap, beside one without = %v, want ErrHandoffTimeout, with the merge with the first tried, and the second named as passed over", err)
 	}
 }
 

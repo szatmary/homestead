@@ -447,6 +447,29 @@ func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 	})
 }
 
+// A node demoted while it was stopped, with no split, finds out as it starts
+// again: its first merge is refused, and it demotes itself. Every record it
+// wrote while it led, the CA keys among them, its peer holds, and the store
+// remembers the merges that told it so: it logs nothing as discarded.
+func TestNodeDemotedWhileStoppedDiscardsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		a := c.Init() // NORMAL, tier 2: it writes the cluster's first records
+		b := c.AddMember(pb.Priority_PRIORITY_PREFER, 2)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(b, a, b), "the PREFER node does not lead")
+		c.Advance(twoRounds)
+
+		c.Stop(a)
+		setPriority(t, b, a, pb.Priority_PRIORITY_NEVER)
+		c.Start(a)
+		c.Advance(twoRounds)
+		c.Eventually(isWorker(t, a), "the node demoted while stopped does not become a worker")
+		stillRunning(t, a)
+		discardedNothing(t, a)
+	})
+}
+
 // A node that led its side of a split, and wrote there, and that the other
 // side's leader demoted, loses those writes once the split heals: no peer
 // takes records from a node set to never (spec §12, "A node demoted from the
@@ -579,19 +602,20 @@ func TestLeaderLeavesWithForceWhenItsHandOffFails(t *testing.T) {
 		name string
 		// fail makes leader's hand-off to peer fail, at the step it names.
 		fail func(c *Cluster, leader, peer *Node)
+		want error // the failure of the hand-off, which the leader logs
 	}{
 		{"timeout", func(c *Cluster, leader, peer *Node) {
 			c.Cut(leader, peer)
 			c.Advance(11 * time.Second)
 			c.Eventually(leads(leader, leader), "the first node does not lead its side of the cut")
-		}},
+		}, daemon.ErrHandoffTimeout},
 		{"unconfirmed", func(c *Cluster, leader, peer *Node) {
 			leader.onLogged(handedOff, func() {
 				if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
 					c.t.Error(err)
 				}
 			})
-		}},
+		}, daemon.ErrHandoffUnconfirmed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -611,8 +635,9 @@ func TestLeaderLeavesWithForceWhenItsHandOffFails(t *testing.T) {
 					t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
 				}
 				c.wiped(leader)
-				if got := leader.logged(slog.LevelWarn, "remove it on the web page"); len(got) != 1 {
-					t.Fatalf("the leader forced out says %q, want it to say once to remove it on the web page", got)
+				got := leader.logged(slog.LevelWarn, "remove it on the web page")
+				if len(got) != 1 || !strings.Contains(got[0], tc.want.Error()) {
+					t.Fatalf("the leader forced out says %q, want it to say once to remove it on the web page, for %q", got, tc.want)
 				}
 			})
 		})

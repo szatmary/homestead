@@ -109,11 +109,17 @@ func closedAs(err error) error {
 	return err
 }
 
+// ensureBuckets creates the bucket of each kind, and the metadata bucket,
+// that the file does not hold yet.
 func (s *Store) ensureBuckets() error {
+	names := [][]byte{metaBucket}
+	for _, k := range kinds {
+		names = append(names, []byte(k))
+	}
 	return s.update(func(tx *bbolt.Tx) error {
-		for _, k := range kinds {
-			if _, err := tx.CreateBucketIfNotExists([]byte(k)); err != nil {
-				return fmt.Errorf("create bucket %q: %w", k, err)
+		for _, name := range names {
+			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+				return fmt.Errorf("create bucket %q: %w", name, err)
 			}
 		}
 		return nil
@@ -221,6 +227,11 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 // than hlc.MaxDrift ahead of c, is an error, and the store and c are left as
 // they were. Of two records of recs at one key, the one that Wins is kept.
 //
+// The store then holds only another node's records, so in the same
+// transaction Replace sets the merge mark to c's latest stamp, which has
+// observed recs: every record up to it is one a peer holds, and c stamps
+// every later write after it.
+//
 // Once the transaction commits, it announces the records it stored to
 // subscribers, in batch order. It announces nothing of the records it
 // removed: a subscriber that keeps state from the store must load it again.
@@ -239,8 +250,10 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 			}
 		}
 		var err error
-		stored, err = putWinners(tx, recs)
-		return err
+		if stored, err = putWinners(tx, recs); err != nil {
+			return err
+		}
+		return putMergeMark(tx, c.Latest())
 	})
 	if err != nil {
 		return err
@@ -294,24 +307,24 @@ func bucket(tx *bbolt.Tx, kind Kind) (*bbolt.Bucket, error) {
 	return b, nil
 }
 
-// On disk a record is a fixed header followed by the value:
-// wall (8, big endian) | counter (4) | node (16) | flags (1) | value.
+// On disk a record is a fixed header followed by the value: its stamp, then
+// its flags (1), then the value. A stamp is wall (8, big endian) | counter
+// (4) | node (16).
 const (
-	headerSize  = 8 + 4 + 16 + 1
+	stampSize   = 8 + 4 + 16
+	headerSize  = stampSize + 1
 	flagDeleted = 1 << 0
 	flagSticky  = 1 << 1
 )
 
 func encode(r Record) []byte {
 	buf := make([]byte, headerSize, headerSize+len(r.Value))
-	binary.BigEndian.PutUint64(buf[0:8], uint64(r.Stamp.Wall))
-	binary.BigEndian.PutUint32(buf[8:12], r.Stamp.Counter)
-	copy(buf[12:28], r.Stamp.Node[:])
+	putStamp(buf, r.Stamp)
 	if r.Deleted {
-		buf[28] |= flagDeleted
+		buf[stampSize] |= flagDeleted
 	}
 	if r.Sticky {
-		buf[28] |= flagSticky
+		buf[stampSize] |= flagSticky
 	}
 	return append(buf, r.Value...)
 }
@@ -322,17 +335,29 @@ func decode(k Key, raw []byte) (Record, error) {
 		return Record{}, fmt.Errorf("store: record %s/%s is %d bytes, shorter than the %d byte header", k.Kind, k.ID, len(raw), headerSize)
 	}
 	r := Record{
-		Key: k,
-		Stamp: hlc.Stamp{
-			Wall:    int64(binary.BigEndian.Uint64(raw[0:8])),
-			Counter: binary.BigEndian.Uint32(raw[8:12]),
-			Node:    uuid.UUID(raw[12:28]),
-		},
-		Deleted: raw[28]&flagDeleted != 0,
-		Sticky:  raw[28]&flagSticky != 0,
+		Key:     k,
+		Stamp:   readStamp(raw),
+		Deleted: raw[stampSize]&flagDeleted != 0,
+		Sticky:  raw[stampSize]&flagSticky != 0,
 	}
 	if value := raw[headerSize:]; len(value) > 0 {
 		r.Value = append([]byte(nil), value...)
 	}
 	return r, nil
+}
+
+// putStamp writes s into buf's first stampSize bytes.
+func putStamp(buf []byte, s hlc.Stamp) {
+	binary.BigEndian.PutUint64(buf[0:8], uint64(s.Wall))
+	binary.BigEndian.PutUint32(buf[8:12], s.Counter)
+	copy(buf[12:stampSize], s.Node[:])
+}
+
+// readStamp reads the stamp in raw's first stampSize bytes.
+func readStamp(raw []byte) hlc.Stamp {
+	return hlc.Stamp{
+		Wall:    int64(binary.BigEndian.Uint64(raw[0:8])),
+		Counter: binary.BigEndian.Uint32(raw[8:12]),
+		Node:    uuid.UUID(raw[12:stampSize]),
+	}
 }

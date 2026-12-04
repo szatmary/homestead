@@ -221,12 +221,14 @@ func (c *Core) bringUpToDate(ctx context.Context, h *holding) (membership.PeerAd
 	for {
 		peers := c.storePeerAddrs()
 		var errs []error
+		var unwrapped []uuid.UUID
 		for _, p := range peers {
 			wrapped, err := holdsWrapFor(h, p.ID)
 			if err != nil {
 				return membership.PeerAddr{}, err
 			}
 			if !wrapped {
+				unwrapped = append(unwrapped, p.ID)
 				continue
 			}
 			err = c.mergeWith(ctx, h, p)
@@ -235,11 +237,15 @@ func (c *Core) bringUpToDate(ctx context.Context, h *holding) (membership.PeerAd
 			}
 			errs = append(errs, err)
 		}
-		switch {
-		case len(peers) == 0:
+		if len(peers) == 0 {
 			errs = append(errs, errors.New("no leader-eligible peer is connected"))
-		case len(errs) == 0:
-			errs = append(errs, errors.New("no leader-eligible peer holds the data key: a node just promoted or approved holds none until this node's housekeeping writes its wrap"))
+		}
+		if len(unwrapped) > 0 {
+			err := fmt.Errorf("passed over nodes %v, which hold no wrap of the data key yet: a node just promoted or approved holds none until this node's housekeeping writes its wrap", unwrapped)
+			if len(unwrapped) == len(peers) {
+				err = fmt.Errorf("no leader-eligible peer holds the data key: %w", err)
+			}
+			errs = append(errs, err)
 		}
 		select {
 		case <-ctx.Done():

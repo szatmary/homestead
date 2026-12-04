@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"context"
-	"sync"
+	"fmt"
 
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
@@ -25,45 +25,27 @@ import (
 // What a node knows its store peers hold of its writes comes from its own
 // merges with them (mergeWith), the one exchange whose success tells it: the
 // live stream carries no acknowledgement, so a leader never learns what its
-// followers applied.
-
-// mergeMark is how much of what this node wrote to a store its store peers
-// are known to hold: every record stamped by this node no later than upTo,
-// the latest stamp of its clock as its last merge that succeeded began
-// (mergeWith). Such a record was in the store as the merge read it, so the
-// peer holds it, or a record that won against it.
-type mergeMark struct {
-	mu   sync.Mutex
-	upTo hlc.Stamp
-}
-
-// advance moves the mark up to s, unless it is there already.
-func (m *mergeMark) advance(s hlc.Stamp) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if s.Compare(m.upTo) > 0 {
-		m.upTo = s
-	}
-}
-
-// covers reports whether a record this node wrote, stamped s, is known to be
-// held by a store peer.
-func (m *mergeMark) covers(s hlc.Stamp) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return s.Compare(m.upTo) <= 0
-}
+// followers applied. The store keeps it, as its merge mark
+// (store.Store.MergeMark), so that a node knows it as it starts again: every
+// record stamped by this node no later than the mark was in the store as a
+// merge that succeeded read it, so the peer holds it, or a record that won
+// against it. A resync sets the mark too (store.Store.Replace): its records
+// are all a peer's.
 
 // mergeWith merges h, the store this node holds, with peer
-// (replication.MergeWith), and once the merge succeeds, marks that peer
-// holds what this node had written as it began (mergeMark). Every merge this
-// node makes goes through it.
+// (replication.MergeWith), and once the merge succeeds, advances the store's
+// merge mark to the latest stamp of this node's clock as the merge began
+// (store.Store.AdvanceMergeMark). Every merge this node makes goes through
+// it. A crash before the mark is written leaves it lower, so it never says a
+// peer holds what it may not.
 func (c *Core) mergeWith(ctx context.Context, h *holding, peer membership.PeerAddr) error {
 	began := c.stampedUpTo(h)
 	if err := replication.MergeWith(ctx, h.store, h.hlc, peer.ID, c.peerClient(peer.Addr)); err != nil {
 		return err
 	}
-	h.merged.advance(began)
+	if err := h.store.AdvanceMergeMark(began); err != nil {
+		return fmt.Errorf("daemon: the merge with node %s succeeded, but recording it in the store failed: %w", peer.ID, err)
+	}
 	return nil
 }
 
@@ -77,12 +59,21 @@ func (c *Core) stampedUpTo(h *holding) hlc.Stamp {
 }
 
 // unheldWrites returns the records of h's store that this node wrote, their
-// stamps naming it, and that no store peer is known to hold (mergeMark),
-// deletion markers included. It leaves out this node's own node record: the
-// role watch demotes this node only once a store peer confirmed that it holds
-// a record of this node that ends its eligibility (confirmedBy), which is all
-// that record says.
+// stamps naming it, and that no store peer is known to hold: stamped after
+// the store's merge mark. Deletion markers are among them.
+//
+// It leaves out this node's own node record, which is no write the node
+// loses. The role watch demotes this node only once a store peer confirmed
+// that it holds a record of this node that ends its eligibility
+// (confirmedBy). Whatever that peer holds of this node is the cluster's
+// record of it, and what this node's own copy may add, its hostname, the
+// leader writes again at the node's next certificate renewal
+// (join.Server.Reissue).
 func (c *Core) unheldWrites(h *holding) ([]store.DigestEntry, error) {
+	mark, err := h.store.MergeMark()
+	if err != nil {
+		return nil, err
+	}
 	digest, err := h.store.Digest()
 	if err != nil {
 		return nil, err
@@ -90,7 +81,7 @@ func (c *Core) unheldWrites(h *holding) ([]store.DigestEntry, error) {
 	own := nodeKey(c.id.ID)
 	var unheld []store.DigestEntry
 	for _, d := range digest {
-		if d.Stamp.Node == c.id.ID && d.Key != own && !h.merged.covers(d.Stamp) {
+		if d.Stamp.Node == c.id.ID && d.Key != own && d.Stamp.Compare(mark) > 0 {
 			unheld = append(unheld, d)
 		}
 	}

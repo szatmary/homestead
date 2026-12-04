@@ -95,9 +95,9 @@ func (c *Core) resync(h *holding, peer uuid.UUID, recs []store.Record) error {
 
 // replaceStore replaces the records of h's store with recs (store.Replace),
 // stamped from here by a new clock, which starts from the wall clock, and
-// makes that clock the one h's writes are stamped by. What store peers were
-// known to hold of the old records says nothing of the new: no peer is yet
-// known to hold anything this node writes (newHolding). It holds writeMu, so
+// makes that clock the one h's writes are stamped by. Replace sets the
+// store's merge mark to that clock's latest stamp, in the same transaction:
+// every record of the store is then a copy of a peer's. It holds writeMu, so
 // that no write comes between the two.
 func (c *Core) replaceStore(h *holding, recs []store.Record) error {
 	c.writeMu.Lock()
@@ -106,6 +106,6 @@ func (c *Core) replaceStore(h *holding, recs []store.Record) error {
 	if err := h.store.Replace(stamps, recs); err != nil {
 		return err
 	}
-	c.held.Store(newHolding(h.store, stamps, h.keyring))
+	c.held.Store(&holding{store: h.store, hlc: stamps, keyring: h.keyring})
 	return nil
 }

@@ -316,7 +316,7 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 // hold makes s, whose writes stamps stamps, the store this node holds, with
 // a new keyring of node id's, which it fills from s (refreshKeyring).
 func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) error {
-	c.held.Store(newHolding(s, stamps, secrets.NewKeyring(id, c.fingerprint)))
+	c.held.Store(&holding{store: s, hlc: stamps, keyring: secrets.NewKeyring(id, c.fingerprint)})
 	return c.refreshKeyring()
 }
 
@@ -401,15 +401,6 @@ type holding struct {
 	store   *store.Store
 	hlc     *hlc.Clock       // stamps this node's writes to store
 	keyring *secrets.Keyring // the data keys this node unwraps from store
-	merged  *mergeMark       // how much of what this node wrote its store peers are known to hold
-}
-
-// newHolding returns the holding of s, whose writes stamps stamps, and
-// whose data keys keyring unwraps. No store peer is yet known to hold
-// anything this node wrote to s: only a merge this node makes tells
-// (mergeWith).
-func newHolding(s *store.Store, stamps *hlc.Clock, keyring *secrets.Keyring) *holding {
-	return &holding{store: s, hlc: stamps, keyring: keyring, merged: &mergeMark{}}
 }
 
 // requireStore returns what this member holds of its store, and panics with
