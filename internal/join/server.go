@@ -108,25 +108,32 @@ type awaitCall struct {
 // exchange is one join between JoinStart and JoinReveal, as the leader holds
 // it.
 type exchange struct {
-	record      *pb.NodeRecord // the PENDING record that the reveal writes, less its code
+	record      *pb.NodeRecord // the PENDING record that the reveal writes, less its code and pending_since
 	commit      [32]byte
 	leaderNonce joincode.Nonce
 	started     time.Time
 }
 
 // pendingRecord returns the PENDING record that the exchange's reveal
-// writes, with code.
-func (ex *exchange) pendingRecord(code string) *pb.NodeRecord {
+// writes, with code, and since as its pending_since.
+func (ex *exchange) pendingRecord(code string, since time.Time) *pb.NodeRecord {
 	rec := proto.Clone(ex.record).(*pb.NodeRecord)
-	rec.JoinCode = code
+	rec.JoinCode, rec.PendingSince = code, timestamppb.New(since)
 	return rec
 }
 
-// codeStandIn stands in for a join code in the record that JoinStart checks:
-// the code is the one part of the record that the reveal writes not known
-// before it, and every code is six digits long (joincode.Code), so the record
-// checked and the record written are the same size.
+// The record that JoinStart checks holds stand-ins for the two parts of the
+// record that the reveal writes not known before it, of the largest size
+// each can encode to, so that the record written is no larger than the
+// record checked:
+//   - codeStandIn for the join code: every code is six digits long
+//     (joincode.Code);
+//   - sinceStandIn for pending_since, the time of the reveal: a negative
+//     number of seconds encodes to ten bytes, the most a varint takes, and
+//     999,999,999 nanoseconds to five, the most a valid timestamp's take.
 const codeStandIn = "000000"
+
+var sinceStandIn = time.Date(1, time.January, 1, 0, 0, 0, 999_999_999, time.UTC)
 
 // NewServer returns the Server of the node d.
 func NewServer(d Deps) *Server {
@@ -175,8 +182,8 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 
 // newExchange returns the exchange that req begins at now, for the node id.
 // Before anything is kept of req, it checks the PENDING record that the
-// exchange's reveal writes, the join's code aside, with records.Check: the
-// keys, the hostname, the name, and the record's size.
+// exchange's reveal writes, its code and pending_since aside, with
+// records.Check: the keys, the hostname, the name, and the record's size.
 func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchange, error) {
 	ex := &exchange{started: now}
 	if len(req.GetCommit()) != len(ex.commit) {
@@ -196,9 +203,8 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 		State:         pb.NodeState_NODE_STATE_PENDING,
 		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery()),
 		Facts:         req.GetFacts(),
-		PendingSince:  timestamppb.New(now),
 	}
-	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn))
+	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn, sinceStandIn))
 	if err != nil {
 		return nil, invalid("encode the node record: %v", err)
 	}
@@ -253,7 +259,8 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 	}
 	code := joincode.Code(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(),
 		s.d.ClusterFingerprint(), webCAFingerprint, nonce, ex.leaderNonce)
-	if err := s.writeNode(ex.pendingRecord(code)); err != nil {
+	// A join waits pendingTimeout from now, when its record is written.
+	if err := s.writeNode(ex.pendingRecord(code, now)); err != nil {
 		return nil, s.leaderError("JoinReveal", err)
 	}
 	return &pb.JoinRevealResponse{}, nil
@@ -349,7 +356,10 @@ func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			// The daemon ends every call's context as it stops. Canceled
+			// would end the joining node's join (mendable); the join goes on
+			// once a leader answers again.
+			return connect.NewError(connect.CodeUnavailable, "join: this node is stopping: call again")
 		case <-waiting.replaced:
 			return connect.NewError(connect.CodeUnavailable, fmt.Sprintf(
 				"join: a newer JoinAwait call for node %s took the place of this one, as the leader keeps at most %d waiting for a node: call again", id, maxAwaits))
@@ -496,9 +506,10 @@ func (s *Server) Reject(id uuid.UUID) error {
 	return nil
 }
 
-// ExpirePending deletes each PENDING record whose join began pendingTimeout
-// or more before now, as Reject does. The leader's housekeeping calls it. It
-// tries every one, and returns the errors of those it could not delete.
+// ExpirePending deletes each PENDING record written pendingTimeout or more
+// before now (pending_since), as Reject does. The leader's housekeeping calls
+// it. It tries every one, and returns the errors of those it could not
+// delete.
 func (s *Server) ExpirePending(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

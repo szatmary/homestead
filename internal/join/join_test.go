@@ -161,8 +161,8 @@ func lookup(t *testing.T, core *daemon.Core, k store.Key) (store.Record, bool) {
 
 // The leader answers JoinStart with both CA certificates and its nonce, and
 // writes, on JoinReveal, the PENDING record: the joiner's keys, names, and
-// facts, its default priority, the code, and when the join began, at
-// JoinStart.
+// facts, its default priority, the code, and when the record was written, at
+// the reveal.
 func TestRevealWritesThePendingRecord(t *testing.T) {
 	core, fake := newLeader(t)
 	j := newJoiner(t)
@@ -209,8 +209,8 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 		Facts:         j.facts,
 		JoinCode:      joincode.Code(j.keys.Cert, j.keys.Wrap, j.keys.Web, caFP, webCAFP, j.nonce, joincode.Nonce(resp.GetLeaderNonce())),
 	}
-	if got := rec.GetPendingSince().AsTime(); !got.Equal(start) {
-		t.Errorf("pending_since = %v, want the time of JoinStart, %v", got, start)
+	if got, want := rec.GetPendingSince().AsTime(), start.Add(time.Minute); !got.Equal(want) {
+		t.Errorf("pending_since = %v, want the time of the reveal, %v", got, want)
 	}
 	rec.PendingSince = nil
 	if !proto.Equal(rec, want) {
@@ -338,7 +338,7 @@ func TestJoinStartRefusesMalformedRequests(t *testing.T) {
 // larger JoinStart fails at the read limit, and nothing is kept of it.
 func TestJoinCallsAreReadUpTo64KiB(t *testing.T) {
 	core, _ := newLeader(t)
-	service := joinService(t, core)
+	service := joinService(t, core, t.Context())
 	j := newJoiner(t)
 	req := j.startRequest()
 	req.Facts.CpuModel = strings.Repeat("x", 64<<10)
@@ -481,17 +481,84 @@ func TestExpirePendingDeletesJoinsAnHourOld(t *testing.T) {
 	}
 }
 
+// A pending join waits an hour from its reveal, which writes its record, for
+// the user's decision (spec §11), not from its JoinStart, which may be up to
+// 5 minutes before.
+func TestPendingJoinWaitsAnHourFromItsReveal(t *testing.T) {
+	core, fake := newLeader(t)
+	j := newJoiner(t)
+	if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
+		t.Fatal(err)
+	}
+	fake.Advance(4 * time.Minute)
+	if _, err := core.Joins().JoinReveal(t.Context(), j.revealRequest()); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.Advance(59 * time.Minute)
+	if err := core.Joins().ExpirePending(fake.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok, err := records.Node(core.Store(), j.id.ID); err != nil || !ok || rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
+		t.Fatalf("59 minutes after the reveal the join is held: %v, as %v (%v); want it still PENDING", ok, rec.GetState(), err)
+	}
+	fake.Advance(time.Minute)
+	if err := core.Joins().ExpirePending(fake.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := records.Node(core.Store(), j.id.ID); err != nil || ok {
+		t.Fatalf("an hour after the reveal the join is still held: %v, %v", ok, err)
+	}
+}
+
 // joinService returns a client of core's JoinService, which a test server
 // serves over HTTP, as the daemon mounts it (join.Server.Mount), until the
-// test ends. A stream of it must be closed before
-// then.
-func joinService(t *testing.T, core *daemon.Core) pbconnect.JoinServiceClient {
+// test ends. Each call is served under served, as the daemon serves each
+// under a context that ends when it stops. A stream of it must be closed
+// before the test ends.
+func joinService(t *testing.T, core *daemon.Core, served context.Context) pbconnect.JoinServiceClient {
 	t.Helper()
 	mux := http.NewServeMux()
 	core.Joins().Mount(mux)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.BaseContext = func(net.Listener) context.Context { return served }
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+}
+
+// A leader that stops while a JoinAwait call waits on it ends the call with
+// Unavailable, which the joining node mends by calling again, and not with
+// Canceled, which would end its join. The daemon ends the context of every
+// call it serves as it stops, and the answer may reach the joining node
+// before the connection closes.
+func TestJoinAwaitOnAStoppingLeaderAsksForAnotherCall(t *testing.T) {
+	core, _ := newLeader(t)
+	running, stop := context.WithCancel(t.Context())
+	defer stop()
+	service := joinService(t, core, running)
+	j, _ := joinPending(t, core)
+	caPEM, _ := core.CACertificates()
+	caFP, err := ca.Fingerprint(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := service.JoinAwait(t.Context(), &pb.JoinAwaitRequest{JoinId: j.id.ID.String(), Signature: sign(t, j.id.CertKey, awaitMessage(j.id.ID, caFP))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := stream.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if msg, err := stream.Receive(); err != nil || msg.GetState() != pb.JoinState_JOIN_STATE_PENDING {
+		t.Fatalf("JoinAwait = %v, %v; want PENDING", msg.GetState(), err)
+	}
+
+	stop()
+	_, err = stream.Receive()
+	wantCode(t, err, connect.CodeUnavailable, "call again")
 }
 
 // awaitMessage is the message a JoinAwait proof signs, as join.proto
@@ -534,7 +601,7 @@ func firstAwait(t *testing.T, service pbconnect.JoinServiceClient, req *pb.JoinA
 // certificates.
 func TestJoinAwaitWithoutProofIsRefused(t *testing.T) {
 	core, _ := newLeader(t)
-	service := joinService(t, core)
+	service := joinService(t, core, t.Context())
 	j, _ := joinPending(t, core)
 	caPEM, _ := core.CACertificates()
 	caFP, err := ca.Fingerprint(caPEM)
@@ -595,7 +662,7 @@ func TestJoinAwaitWithoutProofIsRefused(t *testing.T) {
 // proof.
 func TestJoinAwaitWithoutALiveRecordNeedsNoProof(t *testing.T) {
 	core, _ := newLeader(t)
-	service := joinService(t, core)
+	service := joinService(t, core, t.Context())
 	rejected, _ := joinPending(t, core)
 	if err := core.Joins().Reject(rejected.id.ID); err != nil {
 		t.Fatal(err)

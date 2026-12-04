@@ -200,7 +200,7 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 //     certificates, checking its peers, and wrapping the data key for it need,
 //     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
 //     A PENDING record carries its join code, six decimal digits, and the
-//     time the join began, pending_since; an APPROVED record carries
+//     time it was written, pending_since; an APPROVED record carries
 //     neither.
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,

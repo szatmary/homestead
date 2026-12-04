@@ -862,6 +862,91 @@ func TestJoinAwaitTakesThePlaceOfTheOldestOfTwoCalls(t *testing.T) {
 	})
 }
 
+// A JoinAwait call whose proof does not prove the node's key is refused
+// before it waits, so it cannot take the place of a call that does: only the
+// holder of the node's key can.
+func TestJoinAwaitWithAnInvalidProofDisplacesNoCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		n := c.newNode(2)
+		progress, id := c.join(t.Context(), n, leader.addr)
+		identity, err := nodefiles.LoadIdentity(n.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.pending(progress)
+		synctest.Wait() // the joining node's own call waits at the leader
+		service := c.joinService(t, "outsider.test:7443", leader, leader.addr)
+		waitingAwait(t, service, awaitRequest(t, identity, leader)) // two calls wait, the most for one node
+
+		stranger, err := nodefiles.NewIdentity("stranger")
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := awaitRequest(t, stranger, leader)
+		forged.JoinId = id.String()
+		for range 2 {
+			stream, err := service.JoinAwait(t.Context(), forged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg, err := stream.Receive(); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("a JoinAwait call with a proof by another key = %v, %v; want %v", msg.GetState(), err, connect.CodePermissionDenied)
+			}
+			if err := stream.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		select {
+		case p := <-progress:
+			t.Fatalf("the joining node reports %v, %v; want its call still waiting", p.State, p.Err)
+		default:
+		}
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+	})
+}
+
+// A leader that stops while a joining node waits on it ends the wait as one
+// that calling again may mend (Unavailable), not as Canceled, which would end
+// the join: the joining node calls again until the leader is back, and the
+// join goes on.
+func TestJoinWaitsOnWhenTheLeaderStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		n := c.newNode(2)
+		progress, id := c.join(t.Context(), n, leader.addr)
+		shown := c.pending(progress)
+		synctest.Wait() // the joining node's call waits at the leader
+
+		c.Stop(leader)
+		if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_PENDING || p.Err == nil {
+			t.Fatalf("the joining node reports %v, %v; want the end of its wait reported, still PENDING", p.State, p.Err)
+		}
+		c.Start(leader)
+		c.Advance(probation + oneRound) // the restarted leader serves its probation, then leads
+		for {
+			p := c.nextProgress(progress)
+			if p.State != pb.JoinState_JOIN_STATE_PENDING || p.Code != shown.Code {
+				t.Fatalf("the joining node reports %v, code %q, %v; want it still PENDING with code %s", p.State, p.Code, p.Err, shown.Code)
+			}
+			if p.Err == nil {
+				break // it waits at the leader again
+			}
+			c.Advance(5 * time.Second) // past the joining node's pause
+		}
+		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+	})
+}
+
 // An approved leader-eligible node starts with a store that holds every node
 // record of the cluster, before its first merge. The leader's housekeeping
 // then writes its wrap, and it opens the cluster's secrets.
