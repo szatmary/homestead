@@ -55,6 +55,10 @@ func TestPageServesIndexAndAssets(t *testing.T) {
 	if resp, body := get(t, h, http.MethodHead, "/"); resp.StatusCode != http.StatusOK || body != "" {
 		t.Errorf("HEAD / = %d %q, want 200 and no body", resp.StatusCode, body)
 	}
+	// The page has one address: /index.html sends the browser to it.
+	if resp, _ := get(t, h, http.MethodGet, "/index.html"); resp.StatusCode != http.StatusMovedPermanently || resp.Header.Get("Location") != "./" {
+		t.Errorf("GET /index.html = %d, Location %q; want 301, Location %q", resp.StatusCode, resp.Header.Get("Location"), "./")
+	}
 	// Nothing else: not the placeholder, not a directory listing, not a
 	// path the page does not hold.
 	for _, path := range []string{"/.gitkeep", "/assets/", "/assets", "/missing.js", "/assets/../.gitkeep"} {
