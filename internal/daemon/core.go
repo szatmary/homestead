@@ -180,8 +180,10 @@ type Core struct {
 	ownRecord  *failureLog[struct{}] // of this node's own node record, missing from its store
 	promotions *failureLog[struct{}] // of this worker's promotions to leader-eligible
 
-	usageMu sync.Mutex
-	usage   nodeinfo.Usage        // the latest usage sample
+	// history holds the usage samples of this node and of its peers: its
+	// own, as it takes them (setUsage), and its peers', as their heartbeats
+	// carry them (membership.NewTable).
+	history *nodeinfo.History
 	samples *failureLog[struct{}] // of the usage samples after the first
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
@@ -392,7 +394,8 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.priority = newOwnPriority(c.cfg.DataDir, priority, c.cfg.Log)
 	c.certs.Store(m.certs)
 	c.chain, c.verify = m.chain, m.verify
-	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member)
+	c.history = nodeinfo.NewHistory()
+	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)

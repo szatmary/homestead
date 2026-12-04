@@ -268,7 +268,7 @@ type testNode struct {
 // newNode makes node id with status s. If addr is not empty, the node
 // answers heartbeats there.
 func newNode(net *network, clk clock.Clock, id uuid.UUID, addr string, s Status) *testNode {
-	tb := NewTable(id, clk, everyone)
+	tb := NewTable(id, clk, everyone, nodeinfo.NewHistory())
 	log := newLogRecorder()
 	r := NewRunner(tb, clk, net.clients(id), func() Status { return s }, slog.New(log))
 	if addr != "" {

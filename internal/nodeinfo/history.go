@@ -50,8 +50,34 @@ func (h *History) Get(node uuid.UUID) []Usage {
 	s := h.samples[node]
 	out := make([]Usage, len(s))
 	for i, u := range s {
-		u.Disks = slices.Clone(u.Disks)
-		out[i] = u
+		out[i] = u.clone()
 	}
 	return out
+}
+
+// Latest returns a copy of the node's newest sample, and ok false if the
+// history holds none of the node's. The copy shares no memory with the
+// history.
+func (h *History) Latest(node uuid.UUID) (u Usage, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.samples[node]
+	if len(s) == 0 {
+		return Usage{}, false
+	}
+	return s[len(s)-1].clone(), true
+}
+
+// Forget drops every sample of the node, as when it is removed from the
+// cluster.
+func (h *History) Forget(node uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.samples, node)
+}
+
+// clone returns u with a Disks slice of its own.
+func (u Usage) clone() Usage {
+	u.Disks = slices.Clone(u.Disks)
+	return u
 }

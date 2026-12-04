@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 )
 
@@ -40,7 +41,7 @@ func wantLeader(t *testing.T, tb *Table, self Status, want uuid.UUID) {
 
 func TestPeerDownAfterTenSeconds(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	clk.Advance(DownAfter)
 	if !isConnected(tb, a) {
@@ -58,7 +59,7 @@ func TestPeerDownAfterTenSeconds(t *testing.T) {
 
 func TestLeaderIsLowestRankedEligible(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: normal, c: prefer, d: prefer}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: normal, c: prefer, d: prefer}).member, nodeinfo.NewHistory())
 	me := status(normal, 2, true)
 	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, self)
@@ -73,7 +74,7 @@ func TestLeaderIsLowestRankedEligible(t *testing.T) {
 
 func TestLeaderSkipsIneligibleAndUnranked(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never, d: avoid}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never, d: avoid}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(1, false), clk.Now()))
 	tb.Observe(heartbeat(b, report(1, false), clk.Now()))
 	wantLeader(t, tb, status(avoid, 4, true), self)
@@ -85,7 +86,7 @@ func TestLeaderSkipsIneligibleAndUnranked(t *testing.T) {
 
 func TestWorkerClaimingPriorityIsNeitherLeaderNorStorePeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: never}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: never}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 
 	if id, ok := tb.Leader(worker); ok {
@@ -104,7 +105,7 @@ func TestRecordedPriorityDecidesRank(t *testing.T) {
 	// a's lower UUID would win a tie, so only b's recorded priority can put
 	// it first.
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: prefer}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: avoid, b: prefer}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(2, true), clk.Now()))
 	tb.Observe(heartbeat(b, report(2, true), clk.Now()))
 
@@ -120,7 +121,7 @@ func TestRecordedPriorityDecidesRank(t *testing.T) {
 func TestPriorityChangeReRanks(t *testing.T) {
 	clk := clock.NewFake(start)
 	v := members(map[uuid.UUID]pb.Priority{a: avoid, b: prefer})
-	tb := NewTable(self, clk, v.member)
+	tb := NewTable(self, clk, v.member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(2, true), clk.Now()))
 	tb.Observe(heartbeat(b, report(2, true), clk.Now()))
 	wantLeader(t, tb, worker, b)
@@ -146,7 +147,7 @@ func TestPriorityChangeReRanks(t *testing.T) {
 func TestNonMemberStillIgnored(t *testing.T) {
 	clk := clock.NewFake(start)
 	v := members(map[uuid.UUID]pb.Priority{a: normal, b: normal})
-	tb := NewTable(self, clk, v.member)
+	tb := NewTable(self, clk, v.member, nodeinfo.NewHistory())
 
 	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 	mustHint(t, tb, PeerAddr{ID: d, Addr: "10.0.0.4:7443"})
@@ -184,7 +185,7 @@ func TestNonMemberStillIgnored(t *testing.T) {
 
 func TestLeaderSkipsSkewedPeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: prefer}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: prefer}).member, nodeinfo.NewHistory())
 	me := status(avoid, 4, true)
 	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(SkewLimit+time.Second)))
 	wantLeader(t, tb, me, self)
@@ -197,7 +198,7 @@ func TestLeaderSkipsSkewedPeer(t *testing.T) {
 
 func TestLeaderSkipsDownPeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer}).member, nodeinfo.NewHistory())
 	me := status(avoid, 4, true)
 	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	wantLeader(t, tb, me, a)
@@ -207,7 +208,7 @@ func TestLeaderSkipsDownPeer(t *testing.T) {
 
 func TestNoLeaderWhenNobodyEligible(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(1, false), clk.Now()))
 	tb.Observe(heartbeat(b, report(1, false), clk.Now()))
 	if id, ok := tb.Leader(status(normal, 2, false)); ok {
@@ -219,7 +220,7 @@ func TestNoLeaderWhenNobodyEligible(t *testing.T) {
 }
 
 func TestSelfLeadsWhenAlone(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+	tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 	wantLeader(t, tb, status(avoid, 4, true), self)
 }
 
@@ -235,7 +236,7 @@ func TestLeaderRefusesInvalidSelf(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tb := NewTable(self, clock.NewFake(start), everyone)
+			tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 			defer func() {
 				if recover() == nil {
 					t.Fatal("Leader accepted the status")
@@ -248,7 +249,7 @@ func TestLeaderRefusesInvalidSelf(t *testing.T) {
 
 func TestInvalidRecordedPriorityIsAHardError(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: pb.Priority_PRIORITY_UNSPECIFIED}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: pb.Priority_PRIORITY_UNSPECIFIED}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, report(1, true), clk.Now()))
 	defer func() {
 		r := recover()
@@ -276,7 +277,7 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clk := clock.NewFake(start)
-			tb := NewTable(self, clk, everyone)
+			tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 			tb.Observe(heartbeat(a, idle, clk.Now().Add(tt.offset)))
 			p, ok := tb.Peer(a)
 			if !ok || p.Skewed != tt.want {
@@ -288,7 +289,7 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 
 func TestResyncingPeerIsSkewed(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	resyncing := report(1, true)
 	resyncing.Resyncing = true
 	tb.Observe(heartbeat(a, resyncing, clk.Now()))
@@ -326,7 +327,7 @@ func TestResyncingPeerIsSkewed(t *testing.T) {
 
 func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: normal, b: never, c: normal, d: normal}).member)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: normal, b: never, c: normal, d: normal}).member, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(d, report(2, false), clk.Now()))
 	clk.Advance(DownAfter + time.Millisecond)
 	tb.Observe(heartbeat(a, report(2, false), clk.Now()))
@@ -339,7 +340,7 @@ func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
 
 func TestMarkSkewedHoldsUntilNextHeartbeat(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	tb.MarkSkewed(a)
 	if p, _ := tb.Peer(a); !p.Skewed {
@@ -373,7 +374,7 @@ func wantSkewedPairs(t *testing.T, tb *Table, want []SkewedPair, why string) {
 // reports the pair b–c once, though both report it.
 func TestSkewedPairsHoldThePairsPeersReport(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now(), c))
 	tb.Observe(reporting(c, clk.Now(), b))
 	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b and c each report the other")
@@ -383,7 +384,7 @@ func TestSkewedPairsHoldThePairsPeersReport(t *testing.T) {
 // pairs it reports, each with its UUIDs in order, and the pairs in order.
 func TestSkewedPairsHoldThisNodesOwn(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(d, idle, clk.Now().Add(SkewLimit+time.Second)))
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	tb.MarkSkewed(a)
@@ -396,7 +397,7 @@ func TestSkewedPairsHoldThisNodesOwn(t *testing.T) {
 // listing it.
 func TestSkewedPairGoesWhenTheReportStops(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now(), c))
 	tb.Observe(reporting(c, clk.Now()))
 	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b reports c")
@@ -409,7 +410,7 @@ func TestSkewedPairGoesWhenTheReportStops(t *testing.T) {
 // is still connected; a node the table has forgotten is in no pair.
 func TestSkewedPairsDropWhatIsNoLongerHeard(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now(), c, d))
 	tb.Forget(d)
 	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b reports c, and d, which is forgotten")
@@ -427,7 +428,7 @@ func TestSkewedPairsDropWhatIsNoLongerHeard(t *testing.T) {
 // nothing; and the report that drops the pair's last mention fires it.
 func TestOnChangeFiresWhenAReportChangesTheSkewedPairs(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now()))
 	tb.Observe(reporting(c, clk.Now()))
 
@@ -469,7 +470,7 @@ func TestOnChangeFiresWhenAReportChangesTheSkewedPairs(t *testing.T) {
 // OnChange, though the pair's other node is still connected.
 func TestOnChangeFiresWhenAReportingPeerGoesDown(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now(), c))
 	clk.Advance(DownAfter)
 	tb.Observe(reporting(c, clk.Now()))
@@ -488,7 +489,7 @@ func TestOnChangeFiresWhenAReportingPeerGoesDown(t *testing.T) {
 // of the node.
 func TestForgetFiresWhenItDropsASkewedPair(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(reporting(b, clk.Now(), d))
 
 	changed := tb.OnChange()
@@ -506,7 +507,7 @@ func TestForgetFiresWhenItDropsASkewedPair(t *testing.T) {
 }
 
 func TestMarkSkewedOnUnseenPeerChangesNothing(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+	tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	changed := tb.OnChange()
 	tb.MarkSkewed(a)
@@ -523,7 +524,7 @@ func TestMarkSkewedOnUnseenPeerChangesNothing(t *testing.T) {
 
 func TestHintRules(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 
 	mustHint(t, tb, PeerAddr{ID: self, Addr: "10.0.0.5:7443"})
 	if len(tb.KnownAddrs()) != 0 {
@@ -564,7 +565,7 @@ func TestStaleAddressHealsWhileThePeerCallsIn(t *testing.T) {
 	// a moved to another address. It still calls this node, so it is
 	// connected, but this node's own calls to its old address fail.
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
@@ -575,7 +576,7 @@ func TestStaleAddressHealsWhileThePeerCallsIn(t *testing.T) {
 
 func TestFreshRepliesKeepTheAddress(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	tb.observeReply(heartbeat(a, idle, clk.Now()), "10.0.0.1:7443")
 	clk.Advance(DownAfter)
@@ -596,7 +597,7 @@ func TestReplyFromReplacedAddressDoesNotCount(t *testing.T) {
 	// A reply from a call to the old address arrives after the address
 	// changed: it says nothing about the new one.
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.11:7443"})
 	tb.observeReply(heartbeat(a, idle, clk.Now()), "10.0.0.1:7443")
@@ -608,7 +609,7 @@ func TestReplyFromReplacedAddressDoesNotCount(t *testing.T) {
 
 func TestPeerListIsAddressHints(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 	tb.observeReply(heartbeat(b, idle, clk.Now()), "10.0.0.2:7443")
 	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{
@@ -623,7 +624,7 @@ func TestPeerListIsAddressHints(t *testing.T) {
 }
 
 func TestHintRefusesWhatIsNotANodeAddress(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+	tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 	for _, addr := range []string{"", "10.0.0.1", ":7443", "a/b:7443", "user@evil:7443", "host:abc", "10.0.0.1:99999", "ünï.local:7443"} {
 		err := tb.Hint(PeerAddr{ID: a, Addr: addr})
 		if err == nil || !strings.Contains(err.Error(), strconv.Quote(addr)) {
@@ -636,7 +637,7 @@ func TestHintRefusesWhatIsNotANodeAddress(t *testing.T) {
 }
 
 func TestHintKeepsTheCanonicalAddress(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+	tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "Kitchen.Local:07443"})
 	if got := addrOf(tb, a); got != "kitchen.local:7443" {
 		t.Fatalf("kept %q, want the canonical kitchen.local:7443", got)
@@ -645,7 +646,7 @@ func TestHintKeepsTheCanonicalAddress(t *testing.T) {
 
 func TestForgetRemovesPeerAndAddress(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	changed := tb.OnChange()
@@ -660,6 +661,39 @@ func TestForgetRemovesPeerAndAddress(t *testing.T) {
 	tb.Forget(a)
 	if closed(changed) {
 		t.Error("forgetting a peer the table does not hold fired OnChange")
+	}
+}
+
+// Every heartbeat the table records adds its usage sample to the history,
+// whichever way it came; one from a forgotten node adds nothing.
+func TestObserveAddsUsageToHistory(t *testing.T) {
+	clk := clock.NewFake(start)
+	history := nodeinfo.NewHistory()
+	tb := NewTable(self, clk, everyone, history)
+	sample := func(at time.Time, cpu float64) Heartbeat {
+		hb := heartbeat(a, idle, clk.Now())
+		hb.Usage = nodeinfo.Usage{At: at, CPUPercent: cpu}
+		return hb
+	}
+	tb.Observe(sample(start, 1))
+	tb.observeReply(sample(start.Add(nodeinfo.SampleInterval), 2), "")
+	got := history.Get(a)
+	if len(got) != 2 || got[0].CPUPercent != 1 || got[1].CPUPercent != 2 {
+		t.Fatalf("a's history = %+v, want the samples of both heartbeats", got)
+	}
+	tb.Forget(a)
+	tb.Observe(sample(start.Add(2*nodeinfo.SampleInterval), 3))
+	if got := history.Get(a); len(got) != 0 {
+		t.Fatalf("a's history after Forget and a late heartbeat = %+v, want none: a removed node's samples go with it", got)
+	}
+
+	// This node's own samples, which its daemon adds, are not the table's:
+	// they stay when the table forgets this node, as when its own record
+	// leaves the member view.
+	history.Add(self, nodeinfo.Usage{At: start})
+	tb.Forget(self)
+	if got := history.Get(self); len(got) != 1 {
+		t.Fatalf("this node's history after the table forgets it = %+v, want its one sample", got)
 	}
 }
 
@@ -688,7 +722,8 @@ func TestHintRacingForgetIsIgnored(t *testing.T) {
 					tb.Forget(b)
 				}
 				return normal, true
-			})
+			}, nodeinfo.NewHistory())
+
 			way.hint(t, tb, clk)
 			if !raced {
 				t.Fatal("the hint did not consult the member list")
@@ -713,7 +748,7 @@ func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
 	for _, way := range ways {
 		t.Run(way.name, func(t *testing.T) {
 			clk := clock.NewFake(start)
-			tb := NewTable(self, clk, everyone)
+			tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 			mustHint(t, tb, PeerAddr{ID: b, Addr: "10.0.0.2:7443"})
 			hb := Heartbeat{From: b, Report: report(1, true), Wall: clk.Now(), Peers: []PeerAddr{{ID: c, Addr: "10.0.0.3:7443"}}}
 			tb.Forget(b)
@@ -738,7 +773,7 @@ func TestHeartbeatInFlightAcrossForgetIsIgnored(t *testing.T) {
 
 func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	base := report(2, false)
 
 	changed := tb.OnChange()
@@ -800,7 +835,7 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 
 func TestSweepFiresOnChangeWhenPeerGoesDown(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 
 	clk.Advance(DownAfter)
@@ -827,7 +862,7 @@ func TestSweepFiresOnChangeWhenPeerGoesDown(t *testing.T) {
 
 func TestReturnWithoutSweepFiresOnChange(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	clk.Advance(DownAfter + time.Millisecond)
 	changed := tb.OnChange()
@@ -839,7 +874,7 @@ func TestReturnWithoutSweepFiresOnChange(t *testing.T) {
 
 func TestPeersAreCopies(t *testing.T) {
 	clk := clock.NewFake(start)
-	tb := NewTable(self, clk, everyone)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(Heartbeat{From: a, Report: idle, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}})
 	p, _ := tb.Peer(a)
 	p.Peers[0].Addr = "changed"
@@ -864,7 +899,7 @@ func TestObserveRefusesInvalidHeartbeats(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tb := NewTable(self, clock.NewFake(start), everyone)
+			tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 			defer func() {
 				if recover() == nil {
 					t.Fatal("Observe accepted the heartbeat")

@@ -16,6 +16,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -101,7 +102,7 @@ func TestServeHeartbeatNeedsCaller(t *testing.T) {
 }
 
 func TestNewRunnerNeedsTheTablesClock(t *testing.T) {
-	tb := NewTable(self, clock.NewFake(start), everyone)
+	tb := NewTable(self, clock.NewFake(start), everyone, nodeinfo.NewHistory())
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NewRunner accepted a clock other than its table's")

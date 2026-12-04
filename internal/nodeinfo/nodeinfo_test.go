@@ -261,6 +261,41 @@ func TestHistoryGetDoesNotShareDisks(t *testing.T) {
 	}
 }
 
+func TestHistoryLatestIsTheNewestSampleCopied(t *testing.T) {
+	h := NewHistory()
+	a, b := uuid.New(), uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(a, Usage{At: at, CPUPercent: 1})
+	h.Add(a, Usage{At: at.Add(SampleInterval), CPUPercent: 2, Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}})
+
+	got, ok := h.Latest(a)
+	if !ok || !got.At.Equal(at.Add(SampleInterval)) || got.CPUPercent != 2 {
+		t.Fatalf("Latest = %+v, %v, want the second sample", got, ok)
+	}
+	got.Disks[0].Used = 99
+	if again, _ := h.Latest(a); again.Disks[0].Used != 1 {
+		t.Fatal("Latest returned the history's own Disks")
+	}
+	if got, ok := h.Latest(b); ok {
+		t.Fatalf("Latest of a node with no samples = %+v, true", got)
+	}
+}
+
+func TestHistoryForgetDropsTheNodesSamples(t *testing.T) {
+	h := NewHistory()
+	a, b := uuid.New(), uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(a, Usage{At: at})
+	h.Add(b, Usage{At: at})
+	h.Forget(a)
+	if got := h.Get(a); len(got) != 0 {
+		t.Fatalf("a's samples after Forget = %+v, want none", got)
+	}
+	if got := h.Get(b); len(got) != 1 {
+		t.Fatalf("b's samples after a's Forget = %+v, want its one", got)
+	}
+}
+
 func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 	h := NewHistory()
 	a, b := uuid.New(), uuid.New()
