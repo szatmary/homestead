@@ -322,10 +322,10 @@ func TestSystemSecretNamesRefused(t *testing.T) {
 }
 
 // The secrets service's rules: a malformed name, to set or to delete, or a
-// value over 16 KiB, is InvalidArgument, a name with a NUL byte, which
-// sealing refuses as well, included; deleting a secret that does not exist
-// is NotFound. A
-// request larger than the API reads at all, 64 KiB, is ResourceExhausted.
+// value over 16 KiB, is InvalidArgument, a name with a NUL byte included,
+// which sealing refuses before intake sees it; deleting a secret that does
+// not exist is NotFound. A request larger than the API reads at all, 64 KiB,
+// is ResourceExhausted.
 func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
