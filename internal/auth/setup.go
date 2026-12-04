@@ -81,12 +81,16 @@ func (s *Service) IssueSetupCode() (string, error) {
 // CompleteSetup sets password as the admin password, in place of any that
 // was, if code, from a caller at addr, is the setup code outstanding, in
 // either case; ends every session (setAdminPassword); and then ends the
-// code. With no code outstanding it is ErrSetupDone; while addr waits after
-// a failure, or too many attempts were made, or another password is being
-// checked, ErrRateLimited; with a wrong code ErrBadCode, which addr waits
-// after (Limiter); and with an empty password ErrEmptyPassword, which leaves
-// the code outstanding.
+// code. A password outside the bounds of one is ErrPasswordLength, before
+// anything else is checked: it leaves the code outstanding, and is not an
+// attempt. With no code outstanding it is ErrSetupDone; while addr waits
+// after a failure, or too many attempts were made, or another password is
+// being checked, ErrRateLimited; and with a wrong code ErrBadCode, which
+// addr waits after (Limiter).
 func (s *Service) CompleteSetup(code, password, addr string) error {
+	if err := checkPasswordLength(password); err != nil {
+		return err
+	}
 	want, ok, err := s.openSecret(secrets.SecretSetupCode)
 	if err != nil {
 		return err
@@ -113,6 +117,8 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 	if err != nil {
 		return err
 	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	if err := s.setAdminPassword(encoded); err != nil {
 		return err
 	}
@@ -121,11 +127,17 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 
 // ChangePassword sets newPassword as the admin password, if oldPassword,
 // from a caller at addr, is the admin password, and ends every session
-// (setAdminPassword). It fails as checkAdminPassword does, and with an empty
-// new password ErrEmptyPassword.
+// (setAdminPassword). A new password outside the bounds of one is
+// ErrPasswordLength, before the old one is checked, and is not an attempt.
+// Otherwise it fails as checkAdminPassword does; and if the admin password
+// changes while oldPassword is checked, with ErrBadPassword
+// (whilePasswordIs).
 func (s *Service) ChangePassword(oldPassword, newPassword, addr string) error {
+	if err := checkPasswordLength(newPassword); err != nil {
+		return err
+	}
 	var encoded string
-	err := s.checkAdminPassword(oldPassword, addr, func() error {
+	stored, err := s.checkAdminPassword(oldPassword, addr, func() error {
 		var err error
 		encoded, err = HashPassword(newPassword)
 		return err
@@ -133,12 +145,13 @@ func (s *Service) ChangePassword(oldPassword, newPassword, addr string) error {
 	if err != nil {
 		return err
 	}
-	return s.setAdminPassword(encoded)
+	return s.whilePasswordIs(stored, func() error { return s.setAdminPassword(encoded) })
 }
 
 // setAdminPassword stores encoded, a password hash, as the admin password,
 // and ends every session (endSessions): one begun with the old password must
-// not outlast it.
+// not outlast it. The caller holds passwordMu, so no session is begun
+// between the two.
 func (s *Service) setAdminPassword(encoded string) error {
 	if err := s.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
 		return err

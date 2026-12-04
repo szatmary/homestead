@@ -245,10 +245,10 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 // A live record must follow the rules of its kind:
 //   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
 //     and its id is the UUID of its key, in canonical form; its name, the
-//     display name, is at most 64 bytes (maxNameBytes), with no control
-//     character; its state is PENDING, APPROVED or REMOVED, and its
-//     priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED record
-//     names the machine's hostname, one DNS label (ca.CheckLabel), and
+//     display name, is not empty, is at most 64 bytes (maxNameBytes), and
+//     has no control character; its state is PENDING, APPROVED or REMOVED,
+//     and its priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED
+//     record names the machine's hostname, one DNS label (ca.CheckLabel), and
 //     carries all three of the node's public keys, which signing its
 //     certificates, checking its peers, and wrapping the data key for it need,
 //     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
@@ -396,9 +396,12 @@ func checkNode(id string, n *pb.NodeRecord) error {
 }
 
 // checkName applies Check's rule of display names to name, the name of a node
-// record or of a token record, which decoding has found to be UTF-8: at most
-// maxNameBytes bytes, and no control character.
+// record or of a token record, which decoding has found to be UTF-8: not
+// empty, at most maxNameBytes bytes, and no control character.
 func checkName(name string) error {
+	if name == "" {
+		return errors.New("it has no name: a name may not be empty")
+	}
 	if len(name) > maxNameBytes {
 		return fmt.Errorf("its name is %d bytes, more than the %d a name may hold", len(name), maxNameBytes)
 	}

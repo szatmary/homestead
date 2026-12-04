@@ -672,7 +672,7 @@ func refusedFor(err error, r store.Record, word string) bool {
 // refuses its whole batch.
 func TestRecordContentIsCheckedAtIntake(t *testing.T) {
 	other := uuid.New()
-	noKeys := &pb.NodeRecord{Id: other.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}
+	noKeys := &pb.NodeRecord{Id: other.String(), Name: "other", State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}
 	badWrapKey := recordstest.Node(t, other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	badWrapKey.WrapPublicKey = []byte("not a key")
 	setting := func(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
@@ -1099,7 +1099,7 @@ func TestFromProto(t *testing.T) {
 			"invalid priority",
 		},
 		"an approved node with no certificate key": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, &pb.NodeRecord{Id: node.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, &pb.NodeRecord{Id: node.String(), Name: "node", State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}), Stamp: stamp}),
 			"cert_public_key",
 		},
 		"an empty live token": {

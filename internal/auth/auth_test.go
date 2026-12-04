@@ -219,13 +219,36 @@ func TestCompleteSetupAcceptsTheCodeInLowerCase(t *testing.T) {
 	wantSetupNeeded(t, f.svc, false)
 }
 
-func TestCompleteSetupRefusesAnEmptyPassword(t *testing.T) {
+// The bounds of a new password: at least 8 characters, counted as Unicode
+// code points, and at most 1024 bytes (controller's ruling). "é" is one code
+// point of two bytes, so each bound is tested where the other unit differs.
+var (
+	shortestPassword = strings.Repeat("é", 8)         // 8 code points, 16 bytes
+	tooShortPassword = strings.Repeat("é", 7)         // 7 code points, 14 bytes
+	longestPassword  = strings.Repeat("é", 512)       // 1024 bytes, 512 code points
+	tooLongPassword  = strings.Repeat("é", 512) + "a" // 1025 bytes, 513 code points
+)
+
+// CompleteSetup refuses a new password outside the bounds before it checks
+// the code: the refusal leaves the code outstanding, and is not a failed
+// attempt, so the address need not wait.
+func TestCompleteSetupPasswordLength(t *testing.T) {
 	f := newFixture(t)
 	code := f.issueCode(t)
-	wantErr(t, "CompleteSetup with an empty password", f.svc.CompleteSetup(code, "", addrA), ErrEmptyPassword)
+	for name, password := range map[string]string{"7 code points": tooShortPassword, "1025 bytes": tooLongPassword, "no password": ""} {
+		wantErr(t, "CompleteSetup with "+name, f.svc.CompleteSetup(code, password, addrA), ErrPasswordLength)
+	}
 	wantSetupNeeded(t, f.svc, true)
-	if err := f.svc.CompleteSetup(code, "correct horse", addrA); err != nil {
-		t.Fatalf("CompleteSetup with the same code and a password = %v", err)
+	if err := f.svc.CompleteSetup(code, shortestPassword, addrA); err != nil {
+		t.Fatalf("CompleteSetup with 8 code points = %v", err)
+	}
+
+	code = f.issueCode(t)
+	if err := f.svc.CompleteSetup(code, longestPassword, addrA); err != nil {
+		t.Fatalf("CompleteSetup with 1024 bytes = %v", err)
+	}
+	if _, err := f.svc.Login(longestPassword, addrA); err != nil {
+		t.Fatalf("Login with the 1024-byte password = %v", err)
 	}
 }
 
@@ -274,7 +297,7 @@ func TestResetPasswordIssuesNewCode(t *testing.T) {
 	}
 	_, err := f.svc.Login("forgotten", addrC)
 	wantErr(t, "Login with the old password", err, ErrBadPassword)
-	wantErr(t, "CompleteSetup with the reset code again", f.svc.CompleteSetup(second, "again", addrC), ErrSetupDone)
+	wantErr(t, "CompleteSetup with the reset code again", f.svc.CompleteSetup(second, "a third password", addrC), ErrSetupDone)
 }
 
 func TestNewSetupCode(t *testing.T) {
@@ -363,7 +386,7 @@ func TestLoginWithNoPassword(t *testing.T) {
 	f.issueCode(t)
 	_, err := f.svc.Login("anything", addrA)
 	wantNoPassword(t, "Login", err)
-	wantNoPassword(t, "ChangePassword", f.svc.ChangePassword("anything", "else", addrA))
+	wantNoPassword(t, "ChangePassword", f.svc.ChangePassword("anything", "something else", addrA))
 	// It is not a failed attempt: the address need not wait.
 	_, err = f.svc.Login("anything", addrA)
 	wantNoPassword(t, "Login again", err)
@@ -588,7 +611,6 @@ func TestChangePassword(t *testing.T) {
 	f.setPassword(t, "old password")
 
 	wantErr(t, "ChangePassword with a wrong old password", f.svc.ChangePassword("wrong", "new password", addrA), ErrBadPassword)
-	wantErr(t, "ChangePassword to an empty password", f.svc.ChangePassword("old password", "", addrB), ErrEmptyPassword)
 	if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
 		t.Fatalf("ChangePassword = %v", err)
 	}
@@ -598,6 +620,39 @@ func TestChangePassword(t *testing.T) {
 	}
 	_, err := f.svc.Login("old password", addrC)
 	wantErr(t, "Login with the old password", err, ErrBadPassword)
+}
+
+// ChangePassword refuses a new password outside the bounds before it checks
+// the old one: the refusal is not a failed attempt, so the address need not
+// wait.
+func TestChangePasswordPasswordLength(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "old password")
+	for name, password := range map[string]string{"7 code points": tooShortPassword, "1025 bytes": tooLongPassword, "no password": ""} {
+		wantErr(t, "ChangePassword to "+name, f.svc.ChangePassword("old password", password, addrA), ErrPasswordLength)
+		wantErr(t, "ChangePassword with a wrong old password to "+name, f.svc.ChangePassword("wrong", password, addrA), ErrPasswordLength)
+	}
+	if err := f.svc.ChangePassword("old password", shortestPassword, addrA); err != nil {
+		t.Fatalf("ChangePassword to 8 code points = %v", err)
+	}
+	if err := f.svc.ChangePassword(shortestPassword, longestPassword, addrA); err != nil {
+		t.Fatalf("ChangePassword to 1024 bytes = %v", err)
+	}
+	if _, err := f.svc.Login(longestPassword, addrA); err != nil {
+		t.Fatalf("Login with the 1024-byte password = %v", err)
+	}
+}
+
+// Login does not apply the bounds of a new password (controller's ruling): a
+// password is right or wrong, whatever its length.
+func TestLoginDoesNotCheckPasswordLength(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "short")
+	if _, err := f.svc.Login("short", addrA); err != nil {
+		t.Fatalf("Login with a stored 5-character password = %v", err)
+	}
+	_, err := f.svc.Login(tooLongPassword, addrB)
+	wantErr(t, "Login with a wrong 1025-byte password", err, ErrBadPassword)
 }
 
 // A wrong old password counts as a failure for its address, as a wrong
@@ -648,6 +703,56 @@ func TestCompletingAResetEndsSessionsNotTokens(t *testing.T) {
 	wantSessionEndedTokenKept(t, f, cookie, token)
 }
 
+// A Login that has checked the old password when a ChangePassword replaces
+// it begins no session: the session would outlive the change that ended every
+// other (controller's ruling). The hook runs the change at that moment, so the
+// order is fixed, not left to timing.
+func TestLoginRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "old password")
+	f.svc.passwordChecked = func() {
+		f.svc.passwordChecked = nil
+		if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
+			t.Fatalf("ChangePassword while Login checks = %v", err)
+		}
+	}
+
+	c, err := f.svc.Login("old password", addrA)
+	wantErr(t, "Login with the password a ChangePassword replaced as it was checked", err, ErrBadPassword)
+	if c != nil {
+		t.Fatalf("the refused Login set a cookie %v", c)
+	}
+	if sessions, err := records.Sessions(f.store.Store); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions after the refused Login = %v, %v; want none", sessions, err)
+	}
+	// The password was right when it was checked: the address need not wait.
+	if _, err := f.svc.Login("new password", addrA); err != nil {
+		t.Fatalf("Login with the new password = %v", err)
+	}
+}
+
+// Of two ChangePasswords that both checked the old password, the second to
+// write is refused, as a Login is: it would replace a password it never
+// checked.
+func TestChangePasswordRefusedWhenThePasswordChangesWhileItIsChecked(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "old password")
+	f.svc.passwordChecked = func() {
+		f.svc.passwordChecked = nil
+		if err := f.svc.ChangePassword("old password", "new password", addrB); err != nil {
+			t.Fatalf("ChangePassword while another checks = %v", err)
+		}
+	}
+
+	err := f.svc.ChangePassword("old password", "newer password", addrA)
+	wantErr(t, "ChangePassword from the password another replaced as it was checked", err, ErrBadPassword)
+	if _, err := f.svc.Login("new password", addrA); err != nil {
+		t.Fatalf("Login with the password the first change set = %v", err)
+	}
+	_, err = f.svc.Login("newer password", addrC)
+	wantErr(t, "Login with the password of the refused change", err, ErrBadPassword)
+}
+
 func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, token string) {
 	t.Helper()
 	_, err := f.svc.Authenticate(cookieHeader(cookie))
@@ -679,8 +784,27 @@ func TestHashPassword(t *testing.T) {
 	if err != nil || again == encoded {
 		t.Fatalf("a second hash of the same password = %q, %v; want another salt", again, err)
 	}
-	if _, err := HashPassword(""); !errors.Is(err, ErrEmptyPassword) {
-		t.Fatalf("HashPassword(\"\") = %v, want ErrEmptyPassword", err)
+}
+
+// HashPassword makes the hash of every new password, so it applies the bounds
+// of one: at least 8 code points and at most 1024 bytes (controller's
+// ruling). The refusal names the rule.
+func TestHashPasswordLength(t *testing.T) {
+	for name, password := range map[string]string{"7 code points": tooShortPassword, "1025 bytes": tooLongPassword, "no password": ""} {
+		_, err := HashPassword(password)
+		wantErr(t, "HashPassword of "+name, err, ErrPasswordLength)
+		if !strings.Contains(err.Error(), "at least 8 characters") || !strings.Contains(err.Error(), "at most 1024 bytes") {
+			t.Fatalf("HashPassword of %s = %v, want an error naming the rule", name, err)
+		}
+	}
+	for name, password := range map[string]string{"8 code points": shortestPassword, "1024 bytes": longestPassword} {
+		encoded, err := HashPassword(password)
+		if err != nil {
+			t.Fatalf("HashPassword of %s = %v", name, err)
+		}
+		if ok, err := VerifyPassword(encoded, password); !ok || err != nil {
+			t.Fatalf("VerifyPassword of %s = %v, %v; want true", name, ok, err)
+		}
 	}
 }
 

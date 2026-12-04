@@ -274,10 +274,12 @@ func TestCheckNodeRecords(t *testing.T) {
 		"approved, a hostname with a hyphen": {r: approved(withHostname("nuc-office"))},
 		"removed, with no hostname":          {r: removed(withHostname(""))},
 
-		// The display name: UTF-8, of 64 bytes at most, and no control
-		// characters, in every state.
+		// The display name: not empty, UTF-8, of 64 bytes at most, and no
+		// control characters, in every state.
 		"approved, a name of 64 bytes": {r: approved(withName(strings.Repeat("é", 32)))},
-		"approved, no name":            {r: approved(withName(""))},
+		"approved, no name":            {r: approved(withName("")), wantErr: "no name"},
+		"pending, no name":             {r: pending(withName("")), wantErr: "no name"},
+		"removed, no name":             {r: removed(withName("")), wantErr: "no name"},
 		"approved, a name of 65 bytes": {r: approved(withName(strings.Repeat("a", 65))), wantErr: "name"},
 		"pending, a name of 65 bytes":  {r: pending(withName(strings.Repeat("a", 65))), wantErr: "name"},
 		"removed, a name of 65 bytes":  {r: removed(withName(strings.Repeat("a", 65))), wantErr: "name"},
@@ -542,9 +544,9 @@ func TestCheckTokens(t *testing.T) {
 		"no created":             {r: token(withCreated(nil)), wantErr: "created"},
 		"a created out of range": {r: token(withCreated(&timestamppb.Timestamp{Seconds: 1, Nanos: -1})), wantErr: "created"},
 
-		// The name, by the rule of display names: UTF-8, of 64 bytes at most,
-		// and no control characters.
-		"no name":                  {r: token(withName(""))},
+		// The name, by the rule of display names: not empty, UTF-8, of 64
+		// bytes at most, and no control characters.
+		"no name":                  {r: token(withName("")), wantErr: "no name"},
 		"a name of 64 bytes":       {r: token(withName(strings.Repeat("é", 32)))},
 		"a name of 65 bytes":       {r: token(withName(strings.Repeat("a", 65))), wantErr: "name"},
 		"a name with a newline":    {r: token(withName("my\nlaptop")), wantErr: "control character"},

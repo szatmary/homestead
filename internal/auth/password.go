@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -25,9 +26,30 @@ const (
 	hashKeyBytes  = 32
 )
 
-// ErrEmptyPassword means a new password is empty, which would protect
-// nothing.
-var ErrEmptyPassword = errors.New("auth: the password is empty")
+// The bounds of a new password (controller's ruling): at least
+// minPasswordChars characters, counted as Unicode code points, and at most
+// maxPasswordBytes bytes. Only a new password is held to them: Login checks
+// any password against the stored hash.
+const (
+	minPasswordChars = 8
+	maxPasswordBytes = 1024
+)
+
+// ErrPasswordLength means a new password is outside the bounds of one.
+var ErrPasswordLength = fmt.Errorf("auth: a password must be at least %d characters and at most %d bytes", minPasswordChars, maxPasswordBytes)
+
+// checkPasswordLength refuses password, a new password, unless it is within
+// the bounds of one, with an error satisfying errors.Is(err,
+// ErrPasswordLength) that says how it misses them.
+func checkPasswordLength(password string) error {
+	if n := utf8.RuneCountInString(password); n < minPasswordChars {
+		return fmt.Errorf("%w; this one has %d characters", ErrPasswordLength, n)
+	}
+	if n := len(password); n > maxPasswordBytes {
+		return fmt.Errorf("%w; this one has %d bytes", ErrPasswordLength, n)
+	}
+	return nil
+}
 
 // argonParams are the cost parameters of an Argon2id hash.
 type argonParams struct {
@@ -104,12 +126,13 @@ func parseArgonParams(field string) (argonParams, error) {
 }
 
 // HashPassword returns an Argon2id hash of password, with a fresh random
-// salt, encoded with its parameters (passwordHash.encode). It refuses an
-// empty password with ErrEmptyPassword. It takes 64 MiB while it runs: a
-// Service lets one hash run at a time (hashGate).
+// salt, encoded with its parameters (passwordHash.encode). Every new password
+// is hashed here, so it refuses one outside the bounds (checkPasswordLength).
+// It takes 64 MiB while it runs: a Service lets one hash run at a time
+// (hashGate).
 func HashPassword(password string) (string, error) {
-	if password == "" {
-		return "", ErrEmptyPassword
+	if err := checkPasswordLength(password); err != nil {
+		return "", err
 	}
 	params := argonParams{memoryKiB: hashMemoryKiB, passes: hashPasses, lanes: hashLanes}
 	salt := make([]byte, hashSaltBytes)

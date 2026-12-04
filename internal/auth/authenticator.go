@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -66,6 +67,17 @@ type Service struct {
 	clock   clock.Clock
 	limiter *Limiter
 	gate    hashGate
+
+	// passwordMu orders writes of the admin password against writes of
+	// sessions (controller's ruling): a write that a checked password allows
+	// is made under it, only if the password is still the one checked
+	// (whilePasswordIs); a new password is stored, and every session ended,
+	// under it too. It is never held during a hash.
+	passwordMu sync.Mutex
+	// passwordChecked, if set, runs when a password has matched, after the
+	// hashGate is released and before what the match allows is written. It is
+	// a hook for tests, which change the password at that moment.
+	passwordChecked func()
 }
 
 // NewService returns the Service of a node: it reads s, opens and seals the
