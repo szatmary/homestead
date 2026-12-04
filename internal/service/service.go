@@ -15,6 +15,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,9 +42,10 @@ const logPath = "/Library/Logs/homestead.log"
 
 // Install writes the service's unit, which runs the daemon at binaryPath
 // with the data directory dataDir, and starts the service. It makes dataDir
-// first, mode 0700 (nodefiles.PrepareDir). Both paths must be absolute. It
-// must run as root, and is refused where the service is installed already:
-// Uninstall it first.
+// first, mode 0700 (nodefiles.PrepareDir). Both paths must be absolute, and
+// the binary one that group and others can neither change nor replace
+// (checkBinary). It must run as root, and is refused where the service is
+// installed already: Uninstall it first.
 func Install(binaryPath, dataDir string) error {
 	if err := checkPath("the homestead binary", binaryPath); err != nil {
 		return err
@@ -51,10 +53,8 @@ func Install(binaryPath, dataDir string) error {
 	if err := checkPath("the data directory", dataDir); err != nil {
 		return err
 	}
-	if info, err := os.Stat(binaryPath); err != nil {
-		return fmt.Errorf("service: the homestead binary: %w", err)
-	} else if !info.Mode().IsRegular() {
-		return fmt.Errorf("service: the homestead binary, %s, is not a file", binaryPath)
+	if err := checkBinary(binaryPath); err != nil {
+		return err
 	}
 	if err := checkRoot("install"); err != nil {
 		return err
@@ -112,6 +112,41 @@ func checkPath(what, path string) error {
 		return fmt.Errorf("service: the path of %s, %q, holds a control character", what, path)
 	}
 	return nil
+}
+
+// groupOrOtherWrite are the mode bits that let group or others write a file,
+// or add, rename and remove a directory's entries.
+const groupOrOtherWrite = 0o022
+
+// checkBinary refuses the homestead binary at path, which the service runs
+// as root, unless it is a file that only its owner may write, and no
+// directory on its path lets group or others put another file in its place
+// (writable by them, and not sticky: in a sticky directory, as /tmp, they
+// cannot rename or remove what they do not own). Each refusal names the
+// path, as key files others may read are refused.
+func checkBinary(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("service: the homestead binary: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("service: the homestead binary, %s, is not a file", path)
+	}
+	if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 {
+		return fmt.Errorf("service: the homestead binary %s, which the service runs as root, may be written by group or others (mode %04o): run chmod go-w on it", path, mode.Perm())
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("service: a directory on the homestead binary's path: %w", err)
+		}
+		if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 && mode&fs.ModeSticky == 0 {
+			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the homestead binary, which the service runs as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm())
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
 }
 
 // checkRoot refuses command unless it runs as root, which alone may change

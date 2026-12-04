@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -77,5 +78,63 @@ func TestNewsyslogEntryContents(t *testing.T) {
 	}
 	if !strings.Contains(launchdPlist("/usr/local/bin/homestead", "/var/lib/homestead"), "<string>"+logPath+"</string>") {
 		t.Errorf("the launchd daemon does not write its output to %s, which the newsyslog entry rotates", logPath)
+	}
+}
+
+// binaryIn makes a homestead binary, mode 0755, in a directory of mode
+// 0755 inside a fresh temporary directory, and returns its path.
+func binaryIn(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "bin")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "homestead")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Install runs the binary as root, so it refuses one that group or others
+// may write, or that lies in a directory they may write, where they could
+// put another in its place: the error names the path. The checks are made
+// on the binary alone (checkBinary): Install itself is never run here.
+func TestInstallRefusesAWritableBinary(t *testing.T) {
+	if err := checkBinary(binaryIn(t)); err != nil {
+		t.Fatalf("a binary only its owner may write, in such a directory, is refused: %v", err)
+	}
+	for _, mode := range []os.FileMode{0o775, 0o757} {
+		path := binaryIn(t)
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkBinary(path); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("a binary of mode %04o = %v, want it refused, naming %s", mode, err, path)
+		}
+	}
+}
+
+// Every directory on the binary's path counts: whoever may rename one may
+// put another tree, and another binary, in its place. A sticky directory,
+// as /tmp, lets nobody rename or remove what they do not own, and passes.
+func TestInstallRefusesABinaryInAWritableDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		mode    os.FileMode
+		refused bool
+	}{{0o775, true}, {0o757, true}, {0o777, true}, {0o777 | os.ModeSticky, false}} {
+		path := binaryIn(t)
+		for _, dir := range []string{filepath.Dir(path), filepath.Dir(filepath.Dir(path))} {
+			if err := os.Chmod(dir, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			err := checkBinary(path)
+			if refused := err != nil; refused != tc.refused || refused && !strings.Contains(err.Error(), dir+" ") {
+				t.Errorf("a binary in %s, of mode %04o, = %v; want it refused %v, naming the directory", dir, tc.mode, err, tc.refused)
+			}
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
