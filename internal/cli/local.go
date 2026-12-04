@@ -34,10 +34,10 @@ type daemonClient struct {
 // localDaemon parses the arguments of command, a local command, with
 // --data-dir among its flags, and returns the daemon whose data directory
 // that names, and the operand.
-func (c *invocation) localDaemon(command string, args []string, want operand, define func(*flag.FlagSet)) (*daemonClient, string, error) {
+func (c *invocation) localDaemon(command string, args []string, want Operand, define func(*flag.FlagSet)) (*daemonClient, string, error) {
 	var dir string
 	arg, err := c.parse(command, args, want, func(flags *flag.FlagSet) {
-		flags.StringVar(&dir, "data-dir", c.env.DataDir, "the daemon's data directory")
+		DataDirFlag(flags, &dir, c.env.DataDir)
 		define(flags)
 	})
 	if err != nil {
@@ -70,7 +70,7 @@ func (d *daemonClient) fail(err error) error {
 // initialize is `homestead init`: it makes a new cluster with this node its
 // first member, and prints the setup code.
 func (c *invocation) initialize(args []string) error {
-	d, _, err := c.localDaemon("init", args, noOperand, noFlags)
+	d, _, err := c.localDaemon("init", args, NoOperand, noFlags)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (c *invocation) initialize(args []string) error {
 
 // resetPassword is `homestead reset-password`: it prints a new setup code.
 func (c *invocation) resetPassword(args []string) error {
-	d, _, err := c.localDaemon("reset-password", args, noOperand, noFlags)
+	d, _, err := c.localDaemon("reset-password", args, NoOperand, noFlags)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (c *invocation) resetPassword(args []string) error {
 // status is `homestead status`: it prints this node's state, role, leader and
 // peers, and every problem the daemon reports (status.go).
 func (c *invocation) status(args []string) error {
-	d, _, err := c.localDaemon("status", args, noOperand, noFlags)
+	d, _, err := c.localDaemon("status", args, NoOperand, noFlags)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (c *invocation) status(args []string) error {
 // says what came of it, for each answer of local.proto's Leave table.
 func (c *invocation) leave(args []string) error {
 	var force, destroyCluster bool
-	d, _, err := c.localDaemon("leave", args, noOperand, func(flags *flag.FlagSet) {
+	d, _, err := c.localDaemon("leave", args, NoOperand, func(flags *flag.FlagSet) {
 		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached")
 		flags.BoolVar(&destroyCluster, "destroy-cluster", false, "on the last leader-eligible node, delete the cluster for good")
 	})
@@ -169,7 +169,7 @@ func (d *daemonClient) leaveError(err error) error {
 // join lasts as long as the call: an interrupt, Ctrl-C, ends the call, and so
 // abandons the join (local.proto).
 func (c *invocation) join(args []string) (err error) {
-	d, address, err := c.localDaemon("join", args, operand{name: "ADDRESS", optional: true}, noFlags)
+	d, address, err := c.localDaemon("join", args, Operand{Name: "ADDRESS", Optional: true}, noFlags)
 	if err != nil {
 		return err
 	}

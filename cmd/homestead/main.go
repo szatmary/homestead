@@ -35,10 +35,9 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-// run runs the command that args name, and returns the exit status: 0 for
-// success, 1 for a command that failed, and 2 for a command line that the
-// command does not take. A command line that names none of the node's own
-// commands is the tool's, whose exit status cli.Run returns.
+// run runs the command that args name, and returns the exit status, as
+// cli.Exit makes it from the command's error. A command line that names none
+// of the node's own commands is the tool's, which cli.Run runs.
 func run(args []string) int {
 	commands := map[string]func([]string) error{
 		"daemon":    runDaemon,
@@ -52,18 +51,7 @@ func run(args []string) int {
 	if command == nil {
 		return cli.Run(args, os.Stdin, os.Stdout, os.Stderr, toolEnv())
 	}
-	err := command(args[1:])
-	switch {
-	case errors.Is(err, flag.ErrHelp):
-		return 0
-	case errors.As(err, new(usageError)):
-		fmt.Fprintf(os.Stderr, "homestead: %v\n%s", err, cli.Usage)
-		return 2
-	case err != nil:
-		fmt.Fprintf(os.Stderr, "homestead: %v\n", err)
-		return 1
-	}
-	return 0
+	return cli.Exit(command(args[1:]), os.Stderr)
 }
 
 // toolEnv is the command-line tool's Env, from this process: the system's
@@ -82,32 +70,18 @@ func toolEnv() cli.Env {
 	}
 }
 
-// usageError is a command line that the command does not take.
-type usageError struct{ error }
-
-// parse parses args, the arguments of command, into the flags that define
-// sets, and refuses any argument besides them.
+// parse parses args, the arguments of command, one of the node's own
+// commands, none of which takes an operand, into the flags that define sets,
+// as every command of the binary is parsed (cli.Parse).
 func parse(command string, args []string, define func(*flag.FlagSet)) error {
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	define(flags)
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(os.Stdout, cli.Usage)
-			return err
-		}
-		return usageError{err}
-	}
-	if flags.NArg() > 0 {
-		return usageError{fmt.Errorf("%s takes no argument %q", command, flags.Arg(0))}
-	}
-	return nil
+	_, err := cli.Parse(os.Stdout, command, args, cli.NoOperand, define)
+	return err
 }
 
 // dataDirFlag defines --data-dir on flags, into dir, defaulting to this
 // system's data directory (spec §6).
 func dataDirFlag(flags *flag.FlagSet, dir *string) {
-	flags.StringVar(dir, "data-dir", nodefiles.DefaultDir(), "the node's data directory")
+	cli.DataDirFlag(flags, dir, nodefiles.DefaultDir())
 }
 
 // runDaemon is `homestead daemon`: it runs this machine's node until it is

@@ -42,7 +42,7 @@ const passwordPrompt = "Admin password: "
 // the CA (config.go).
 func (c *invocation) login(args []string) error {
 	var expected string
-	arg, err := c.parse("login", args, operand{name: "URL"}, func(flags *flag.FlagSet) {
+	arg, err := c.parse("login", args, Operand{Name: "URL"}, func(flags *flag.FlagSet) {
 		flags.StringVar(&expected, "ca-fingerprint", "", "the cluster CA's fingerprint, which login then does not ask to confirm")
 	})
 	if err != nil {

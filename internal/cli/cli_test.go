@@ -3,6 +3,9 @@ package cli
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +29,31 @@ func wantIn(t *testing.T, what, out string, phrases ...string) {
 	for _, p := range phrases {
 		if !strings.Contains(out, p) {
 			t.Errorf("%s = %q, want it to say %q", what, out, p)
+		}
+	}
+}
+
+// Exit maps the error of any command of the binary to its exit status, and
+// prints it as the user is to see it. An error marked ErrReported, which its
+// command reported already, as the daemon does to its log file, exits 1 and
+// is not printed again.
+func TestExit(t *testing.T) {
+	failure := errors.New("the store is corrupt")
+	for _, tc := range []struct {
+		name   string
+		err    error
+		exit   int
+		stderr string
+	}{
+		{name: "success", err: nil, exit: 0},
+		{name: "help", err: flag.ErrHelp, exit: 0},
+		{name: "reported", err: fmt.Errorf("%w: %w", ErrReported, failure), exit: 1},
+		{name: "usage", err: UsageError{errors.New("status takes no argument")}, exit: 2, stderr: "homestead: status takes no argument\n" + Usage},
+		{name: "failure", err: failure, exit: 1, stderr: "homestead: the store is corrupt\n"},
+	} {
+		var stderr strings.Builder
+		if got := Exit(tc.err, &stderr); got != tc.exit || stderr.String() != tc.stderr {
+			t.Errorf("%s: Exit(%v) = %d, printing %q; want %d, printing %q", tc.name, tc.err, got, stderr.String(), tc.exit, tc.stderr)
 		}
 	}
 }

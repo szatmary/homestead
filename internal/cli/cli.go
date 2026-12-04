@@ -1,8 +1,11 @@
 // Package cli is Homestead's command-line tool (spec §5): every command of
 // the homestead binary but the node's own, `homestead daemon`, `install` and
-// `uninstall`, which cmd/homestead runs. Its files:
-//   - cli.go: Run, the commands' table, the usage, and how a command line is
-//     parsed;
+// `uninstall`, which cmd/homestead runs. It also holds what every command of
+// the binary shares, the node's own too: the usage, the parser of a command
+// line, --data-dir, the usage error, and the exit status of an error. Its
+// files:
+//   - cli.go: Run, the commands' table, the usage, how a command line is
+//     parsed, and how a command's error makes the exit status;
 //   - input.go: what a command reads from standard input;
 //   - answer.go: how a command reads the error of a call it made;
 //   - local.go: the local commands, which call this machine's daemon on its
@@ -91,23 +94,40 @@ type Env struct {
 }
 
 // Run runs the tool's command that args name, with stdin as its standard
-// input, and returns the exit status: 0 for success, 1 for a command that
-// failed, which says why on stderr, and 2 for a command line that names no
-// command of the tool, or that its command does not take, which stderr shows
-// with the usage.
+// input, and returns the exit status, as Exit makes it from the command's
+// error: a command line that names no command of the tool is a usage error.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
 	c := &invocation{stdin: stdin, in: bufio.NewReader(stdin), out: stdout, env: env}
-	err := c.run(args)
+	return Exit(c.run(args), stderr)
+}
+
+// Exit returns the exit status of a command of the homestead binary whose
+// error is err, and prints err on stderr as the user is to see it:
+//   - 0 for success, and for -h or --help, flag.ErrHelp, whose usage is
+//     printed already;
+//   - 1 for an error marked ErrReported, which its command reported already,
+//     and which Exit does not print;
+//   - 2 for a UsageError, printed with the usage;
+//   - 1 for any other error, printed.
+func Exit(err error, stderr io.Writer) int {
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return 0
-	case errors.As(err, new(usageError)):
+	case errors.Is(err, ErrReported):
+		return 1
+	case errors.As(err, new(UsageError)):
 		fmt.Fprintf(stderr, "homestead: %v\n%s", err, Usage)
 		return 2
 	}
 	fmt.Fprintf(stderr, "homestead: %v\n", err)
 	return 1
 }
+
+// ErrReported marks the error of a command that has reported it already, as
+// the daemon does to its log file: Exit returns 1 for it, and does not print
+// it again. A command marks its error err with
+// fmt.Errorf("%w: %w", ErrReported, err).
+var ErrReported = errors.New("the error is reported already")
 
 // invocation is one run of the tool: its standard streams, and its Env.
 type invocation struct {
@@ -127,14 +147,14 @@ func (c *invocation) run(args []string) error {
 	}
 	switch {
 	case len(args) == 0:
-		return usageError{errors.New("name a command")}
+		return UsageError{errors.New("name a command")}
 	case args[0] == "-h", args[0] == "-help", args[0] == "--help":
 		fmt.Fprint(c.out, Usage)
 		return flag.ErrHelp
 	case len(args) > 1 && isGroup(commands, args[0]):
-		return usageError{fmt.Errorf("no command %q", args[0]+" "+args[1])}
+		return UsageError{fmt.Errorf("no command %q", args[0]+" "+args[1])}
 	}
-	return usageError{fmt.Errorf("no command %q", args[0])}
+	return UsageError{fmt.Errorf("no command %q", args[0])}
 }
 
 // commands are the tool's commands, by the one or two words that name them.
@@ -171,29 +191,32 @@ func isGroup(commands map[string]func([]string) error, word string) bool {
 	return false
 }
 
-// usageError is a command line that the command does not take.
-type usageError struct{ error }
+// UsageError is a command line that its command does not take.
+type UsageError struct{ Err error }
 
-// operand is the one argument besides its flags that a command takes, if
+func (e UsageError) Error() string { return e.Err.Error() }
+func (e UsageError) Unwrap() error { return e.Err }
+
+// Operand is the one argument besides its flags that a command takes, if
 // any.
-type operand struct {
-	// name is the operand's name, as the usage gives it: ID, for one. Empty
+type Operand struct {
+	// Name is the operand's name, as the usage gives it: ID, for one. Empty
 	// for a command that takes no operand.
-	name string
-	// optional says that the command may be given no operand.
-	optional bool
+	Name string
+	// Optional says that the command may be given no operand.
+	Optional bool
 }
 
-// noOperand is the operand of a command that takes none.
-var noOperand = operand{}
+// NoOperand is the operand of a command that takes none.
+var NoOperand = Operand{}
 
-// parse parses args, the arguments of command, into the flags that define
+// Parse parses args, the arguments of command, into the flags that define
 // sets, and returns the operand, the one argument that is not a flag, which
 // may stand before, among or after the flags; "" when an optional operand is
-// not given. It returns a usageError for a flag that define does not define,
-// and unless args hold the operand that command takes. -h or --help prints
-// the usage, and returns flag.ErrHelp.
-func (c *invocation) parse(command string, args []string, want operand, define func(*flag.FlagSet)) (string, error) {
+// not given. It returns a UsageError, which names command, for a flag that
+// define does not define, and unless args hold the operand that command
+// takes. -h or --help prints the usage on stdout, and returns flag.ErrHelp.
+func Parse(stdout io.Writer, command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	define(flags)
@@ -201,10 +224,10 @@ func (c *invocation) parse(command string, args []string, want operand, define f
 	for {
 		if err := flags.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprint(c.out, Usage)
+				fmt.Fprint(stdout, Usage)
 				return "", err
 			}
-			return "", usageError{fmt.Errorf("%s: %w", command, err)}
+			return "", UsageError{fmt.Errorf("%s: %w", command, err)}
 		}
 		if flags.NArg() == 0 {
 			break
@@ -213,17 +236,30 @@ func (c *invocation) parse(command string, args []string, want operand, define f
 		args = flags.Args()[1:]
 	}
 	switch {
-	case want.name == "" && len(operands) > 0:
-		return "", usageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
+	case want.Name == "" && len(operands) > 0:
+		return "", UsageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
 	case len(operands) > 1:
-		return "", usageError{fmt.Errorf("%s takes one %s, and was given %q too", command, want.name, operands[1])}
+		return "", UsageError{fmt.Errorf("%s takes one %s, and was given %q too", command, want.Name, operands[1])}
 	case len(operands) == 1:
 		return operands[0], nil
-	case want.name != "" && !want.optional:
-		return "", usageError{fmt.Errorf("%s needs its %s", command, want.name)}
+	case want.Name != "" && !want.Optional:
+		return "", UsageError{fmt.Errorf("%s needs its %s", command, want.Name)}
 	}
 	return "", nil
 }
 
+// parse parses the arguments of command, a command of the tool, as Parse
+// does, with the usage, for -h, on the invocation's standard output.
+func (c *invocation) parse(command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
+	return Parse(c.out, command, args, want, define)
+}
+
 // noFlags defines no flag.
 func noFlags(*flag.FlagSet) {}
+
+// DataDirFlag defines --data-dir on flags, into dir, by default def: the
+// node's data directory (spec §6), which the daemon keeps, and whose local
+// socket the local commands call.
+func DataDirFlag(flags *flag.FlagSet, dir *string, def string) {
+	flags.StringVar(dir, "data-dir", def, "the node's data directory")
+}

@@ -106,7 +106,7 @@ func callError(base string, err error) error {
 // message of NodesService.Watch, the snapshot, shows them (nodes.go): with
 // the leader, and every skewed pair, which no other call reports.
 func (c *invocation) nodes(args []string) (err error) {
-	if _, err := c.parse("nodes", args, noOperand, noFlags); err != nil {
+	if _, err := c.parse("nodes", args, NoOperand, noFlags); err != nil {
 		return err
 	}
 	r, err := c.connect()
@@ -131,7 +131,7 @@ func (c *invocation) nodes(args []string) (err error) {
 }
 
 // nodeOperand is the operand of the node commands.
-var nodeOperand = operand{name: "ID"}
+var nodeOperand = Operand{Name: "ID"}
 
 // approveNode is `homestead node approve ID [--priority PRIORITY]`: it admits
 // a pending node, with the priority given, or else the one its machine
@@ -227,7 +227,7 @@ func (c *invocation) setNode(args []string) error {
 		return err
 	}
 	if !named && !priority.set {
-		return usageError{errors.New("node set needs --name, --priority, or both")}
+		return UsageError{errors.New("node set needs --name, --priority, or both")}
 	}
 	req := &pb.NodesServiceUpdateRequest{Id: id}
 	if named {
@@ -270,7 +270,7 @@ func (r *remoteCluster) handoffError(err error) error {
 // setSecret is `homestead secret set NAME`: it stores the value that it reads
 // from standard input, which it never shows.
 func (c *invocation) setSecret(args []string) error {
-	name, err := c.parse("secret set", args, operand{name: "NAME"}, noFlags)
+	name, err := c.parse("secret set", args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {
 		return err
 	}
@@ -293,7 +293,7 @@ func (c *invocation) setSecret(args []string) error {
 // listSecrets is `homestead secret list`: it prints the secrets' names, one
 // a line.
 func (c *invocation) listSecrets(args []string) error {
-	if _, err := c.parse("secret list", args, noOperand, noFlags); err != nil {
+	if _, err := c.parse("secret list", args, NoOperand, noFlags); err != nil {
 		return err
 	}
 	r, err := c.connect()
@@ -313,7 +313,7 @@ func (c *invocation) listSecrets(args []string) error {
 
 // removeSecret is `homestead secret rm NAME`: it deletes a secret.
 func (c *invocation) removeSecret(args []string) error {
-	name, err := c.parse("secret rm", args, operand{name: "NAME"}, noFlags)
+	name, err := c.parse("secret rm", args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {
 		return err
 	}
@@ -333,14 +333,14 @@ func (c *invocation) removeSecret(args []string) error {
 // token, and prints it, the only time it is shown.
 func (c *invocation) createToken(args []string) error {
 	var scope scopeFlag
-	name, err := c.parse("token create", args, operand{name: "NAME"}, func(flags *flag.FlagSet) {
+	name, err := c.parse("token create", args, Operand{Name: "NAME"}, func(flags *flag.FlagSet) {
 		flags.Var(&scope, "scope", "what the token allows: read, write or shell")
 	})
 	if err != nil {
 		return err
 	}
 	if scope.value == pb.TokenScope_TOKEN_SCOPE_UNSPECIFIED {
-		return usageError{errors.New("token create needs --scope")}
+		return UsageError{errors.New("token create needs --scope")}
 	}
 	r, err := c.connect()
 	if err != nil {
@@ -359,7 +359,7 @@ func (c *invocation) createToken(args []string) error {
 // listTokens is `homestead token list`: it lists the API tokens, oldest
 // first, without the tokens themselves.
 func (c *invocation) listTokens(args []string) error {
-	if _, err := c.parse("token list", args, noOperand, noFlags); err != nil {
+	if _, err := c.parse("token list", args, NoOperand, noFlags); err != nil {
 		return err
 	}
 	r, err := c.connect()
@@ -381,7 +381,7 @@ func (c *invocation) listTokens(args []string) error {
 
 // revokeToken is `homestead token revoke ID`: it deletes an API token.
 func (c *invocation) revokeToken(args []string) error {
-	id, err := c.parse("token revoke", args, operand{name: "ID"}, noFlags)
+	id, err := c.parse("token revoke", args, Operand{Name: "ID"}, noFlags)
 	if err != nil {
 		return err
 	}
