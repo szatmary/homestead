@@ -10,7 +10,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// What status (status.go) and nodes (nodes.go) show alike: times, and the
+// What status (status.go) and nodes (nodelist.go) show alike: times, and the
 // pairs of nodes whose clocks are skewed.
 
 // skewedPairNames returns pairs, the skewed pairs of a report, by the names

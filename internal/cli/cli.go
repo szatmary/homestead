@@ -14,11 +14,14 @@
 //   - login.go: homestead login, which trusts a cluster by its CA's
 //     fingerprint and saves a token for it;
 //   - config.go: the saved login;
-//   - remote.go: the remote commands, which call the cluster's API with the
-//     saved token, over a client that trusts only the saved CA: nodes, node,
+//   - remote.go: how the remote commands call the cluster's API, with the
+//     saved token, over a client that trusts only the saved CA, and the
+//     errors that every call of it shares;
+//   - nodes.go, secrets.go, tokens.go: the remote commands: nodes and node,
 //     secret, token;
-//   - nodes.go: how nodes shows the cluster's nodes;
-//   - show.go: what status and nodes show alike.
+//   - nodelist.go: how nodes shows the cluster's nodes;
+//   - show.go: what status and nodes show alike;
+//   - enum.go: how the tool names the values of the protos' enums.
 package cli
 
 import (
