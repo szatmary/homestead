@@ -1,20 +1,29 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // firstAddr is the first node's last known address, as a worker's
@@ -246,6 +255,113 @@ func TestWorkerKeepsLastKnownAddresses(t *testing.T) {
 		t.Fatalf("members.json holds the new member at %q, want the address the table learned, %q", got, otherAddr)
 	}
 }
+
+// A worker that the node whose member list it follows refuses as removed
+// stops: followMembers ends with the refusal (transport.ErrRemoved), as
+// renewCerts does, whatever the heartbeat runner does. Here no heartbeat
+// runner runs at all.
+func TestFollowMembersStopsAWorkerRefusedAsRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return joinedList(t, first, w) })
+		peer := servedRemoving(t, first, fake)
+		cfg := testConfig(dir, fake)
+		cfg.Dialer = peer
+		worker, err := NewCore(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(worker.client.CloseIdleConnections)
+		worker.Table().Observe(membership.Heartbeat{From: first.ID(), Report: membership.Report{Tier: 2, Eligible: true}, Wall: fake.Now()})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- worker.followMembers(ctx) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, transport.ErrRemoved) {
+				t.Fatalf("followMembers = %v, want transport.ErrRemoved", err)
+			}
+		default:
+			cancel()
+			<-done
+			t.Fatal("followMembers runs on after the node it follows refused this worker as removed")
+		}
+	})
+}
+
+// servedRemoving serves, until the test ends, first's port as a node that
+// records every caller as removed, and returns the Dialer that reaches it,
+// whatever address is dialed.
+func servedRemoving(t *testing.T, first *Core, c clock.Clock) *pipeListener {
+	t.Helper()
+	caPEM, _ := first.CACertificates()
+	chain, verify, err := verifiers(caPEM, func(uuid.UUID) ca.Membership { return ca.Removed() }, c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	srv := &http.Server{
+		Handler:   transport.RequireNode(verify, false, http.NotFoundHandler()),
+		TLSConfig: transport.ServerTLS(first.nodeCertificate, first.webCertificate, chain, slog.New(slog.DiscardHandler), c),
+		ErrorLog:  slog.NewLogLogger(slog.DiscardHandler, slog.LevelWarn),
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("the server ended with %v", err)
+		}
+	})
+	return ln
+}
+
+// pipeListener is a net.Listener whose connections are the far ends of the
+// pipes that its DialContext makes: a network of one listener.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
 
 // savedAddrs returns the address of each member in dir's members.json, by
 // UUID.

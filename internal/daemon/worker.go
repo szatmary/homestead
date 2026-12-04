@@ -103,10 +103,11 @@ func lastKnownAddrs(self uuid.UUID, members []nodefiles.Member) []membership.Pee
 // stream sends (takeMembers). It moves to the leader whenever another node
 // leads. A stream that ends is followed again, from the node chosen then, at
 // the next membership.Interval; its error is logged at Warn when the errors
-// from that peer start or change, and the next list from it at Info. It
-// saves members.json whenever the table knows a new address for a member,
-// looking when the table or the member view changes and every
-// membership.Interval.
+// from that peer start or change, and the next list from it at Info. A peer
+// refusing this node as removed (transport.ErrRemoved) is an error, which
+// stops the node, as renewCerts's is. It saves members.json whenever the
+// table knows a new address for a member, looking when the table or the
+// member view changes and every membership.Interval.
 func (c *Core) followMembers(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
@@ -138,6 +139,9 @@ func (c *Core) followMembers(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ended:
+			if errors.Is(following.err, transport.ErrRemoved) {
+				return following.err
+			}
 			following, resting = nil, true
 		case <-tableChanged:
 		case <-c.viewChanged:
@@ -171,6 +175,7 @@ type membersRun struct {
 	peer   uuid.UUID
 	cancel context.CancelFunc
 	done   chan struct{} // closed once the run has ended, and takes in no list more
+	err    error         // the error the run ended with, set before done closes
 }
 
 // stop ends the run, and waits for it to end.
@@ -181,18 +186,20 @@ func (r *membersRun) stop() {
 
 // followMembersOf follows the Members stream of peer, at addr, in a
 // goroutine of its own, until ctx ends, the run is stopped, or the stream
-// ends, and logs to failures how it ended.
+// ends, and keeps in the run the error it ended with. It logs to failures
+// any such error but a refusal of this node as removed, which stops the node
+// (followMembers).
 func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string, failures *failureLog[uuid.UUID]) *membersRun {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &membersRun{peer: peer, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
-		err := join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(members []nodefiles.Member) {
+		r.err = join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(members []nodefiles.Member) {
 			failures.recovered(peer, "following the member list of peer works again")
 			c.takeMembers(members)
 		})
-		if err != nil {
-			failures.failed(peer, "following the member list of peer failed", err)
+		if r.err != nil && !errors.Is(r.err, transport.ErrRemoved) {
+			failures.failed(peer, "following the member list of peer failed", r.err)
 		}
 	}()
 	return r
