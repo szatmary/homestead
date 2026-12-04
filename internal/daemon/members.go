@@ -13,12 +13,13 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// memberView is this node's member list, in memory: the state, priority and
-// certificate key of every node record. On a node that holds a store it is
-// the store's node records, each checked by records.Check, and the owner
-// reloads it whenever a node record changes (load). On a worker it is the
-// member list the worker was last given (set). It answers the Table's member
-// queries and the peer checks, which therefore never read the store.
+// memberView is this node's member list, in memory: the name, state,
+// priority and certificate key of every node record. On a node that holds a
+// store it is the store's node records, each checked by records.Check, and
+// the owner reloads it whenever a node record changes (load). On a worker it
+// is the member list the worker was last given (set). It answers the Table's
+// member queries, the peer checks, and the names status reports, which
+// therefore never read the store.
 type memberView struct {
 	self uuid.UUID
 
@@ -30,6 +31,7 @@ type memberView struct {
 
 // memberRecord is what the view keeps of one node record.
 type memberRecord struct {
+	name          string // the display name
 	state         pb.NodeState
 	priority      pb.Priority
 	certPublicKey []byte // PKIX DER
@@ -54,7 +56,7 @@ func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 	nodes := make(map[uuid.UUID]memberRecord, len(recs))
 	for _, n := range recs {
 		// records.Nodes checked that the id is a UUID in canonical form.
-		nodes[uuid.MustParse(n.GetId())] = memberRecord{state: n.GetState(), priority: n.GetPriority(), certPublicKey: n.GetCertPublicKey()}
+		nodes[uuid.MustParse(n.GetId())] = memberRecord{name: n.GetName(), state: n.GetState(), priority: n.GetPriority(), certPublicKey: n.GetCertPublicKey()}
 	}
 	return v.replace(nodes), nil
 }
@@ -66,7 +68,7 @@ func (v *memberView) set(members []nodefiles.Member) (left []uuid.UUID) {
 	defer v.loading.Unlock()
 	nodes := make(map[uuid.UUID]memberRecord, len(members))
 	for _, m := range members {
-		nodes[m.ID] = memberRecord{state: m.State, priority: m.Priority, certPublicKey: m.CertPublicKey}
+		nodes[m.ID] = memberRecord{name: m.Name, state: m.State, priority: m.Priority, certPublicKey: m.CertPublicKey}
 	}
 	return v.replace(nodes)
 }
@@ -138,4 +140,32 @@ func (v *memberView) holdsOwn() bool {
 	defer v.mu.RUnlock()
 	_, ok := v.nodes[v.self]
 	return ok
+}
+
+// name returns the display name that the view records for node id; ok is
+// false if it holds no record of id.
+func (v *memberView) name(id uuid.UUID) (name string, ok bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	n, ok := v.nodes[id]
+	return n.name, ok
+}
+
+// namedMember is a member as the view names it.
+type namedMember struct {
+	id   uuid.UUID
+	name string
+}
+
+// approvedPeers returns every APPROVED member but this node, in no order.
+func (v *memberView) approvedPeers() []namedMember {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	var peers []namedMember
+	for id, n := range v.nodes {
+		if id != v.self && n.state == pb.NodeState_NODE_STATE_APPROVED {
+			peers = append(peers, namedMember{id: id, name: n.name})
+		}
+	}
+	return peers
 }
