@@ -381,6 +381,31 @@ func LoadMembers(dir string) ([]Member, error) {
 	return m, nil
 }
 
+// dirMode is the data directory's mode (spec §6): root's alone. It holds the
+// node's keys, and the local socket, whose access is the local commands'
+// credential.
+const dirMode = 0o700
+
+// PrepareDir makes dir, the data directory, with mode 0700, if it does not
+// exist; its parent must. A directory that group or others may open is
+// refused, naming it.
+func PrepareDir(dir string) error {
+	if err := os.Mkdir(dir, dirMode); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("nodefiles: make the data directory: %w", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("nodefiles: the data directory: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("nodefiles: the data directory %s is not a directory", dir)
+	}
+	if info.Mode().Perm()&insecureModeMask != 0 {
+		return fmt.Errorf("nodefiles: the data directory %s is open to group or others (mode %04o): run chmod 700 on it", dir, info.Mode().Perm())
+	}
+	return nil
+}
+
 // WipeCluster removes the node's cluster state: identity, certificates,
 // member list, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {

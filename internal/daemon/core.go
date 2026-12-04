@@ -1,9 +1,16 @@
 // Package daemon is the cluster engine of a member node: its identity and
 // certificates, its store, its member view, heartbeats and leader choice,
-// replication, and the one port that serves its peers. The command line, mDNS
-// and the public API are built on it, not in it.
+// replication, and the one port that serves its peers; and the daemon that
+// runs it, in each of the node's states, with the local socket through which
+// the machine's own commands drive it. The command line, mDNS and the public
+// API are built on it, not in it.
 //
 // The files split it by responsibility:
+//   - daemon.go: the daemon's states, and the run of each;
+//   - local.go: the local socket, and LocalService on it;
+//   - joining.go: the daemon's join, and finding the cluster to join;
+//   - status.go: a member's status, as the local socket reports it;
+//   - setupcode.go: a new setup code, from the leader, for reset-password;
 //   - core.go: Config, loading a member's state, and its accessors;
 //   - bootstrap.go: creating a cluster, and issuing a member's certificates;
 //   - members.go: the member view that answers who is a member;
@@ -80,9 +87,11 @@ type Config struct {
 	Clock  clock.Clock
 	Dialer transport.Dialer
 	Listen func(addr string) (net.Listener, error)
-	// Discoverer finds peers on the local network. The Core does not use it
-	// until announcements are taken (Task 18); until then a node learns its
-	// peers' addresses from Table hints and its peers' heartbeats.
+	// Discoverer finds clusters and peers on the local network. A join with
+	// no address looks for clusters with it (Daemon); with none, such a join
+	// is refused, and asks for an address. The Core does not use it until
+	// announcements are taken (Task 18); until then a node learns its peers'
+	// addresses from Table hints and its peers' heartbeats.
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
