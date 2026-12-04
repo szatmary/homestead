@@ -583,6 +583,14 @@ A better-ranked node that finishes probation takes over from the current
 leader. The current leader sees a lower-ranked eligible peer in its
 heartbeats and stops acting as leader.
 
+A node that stops leading merges once more with each of its store peers.
+- Its live stream to followers ends as soon as it stops leading.
+- A write can be what moves leadership, for example a priority change.
+  Without that last merge, such a write would never reach the other nodes,
+  so no node would know it should lead.
+- With it, every write the old leader made reaches its peers.
+(Designer's call, 2026-12-03, after Task 12 showed the stall.)
+
 Nodes can disagree during a partial network failure. That is the accepted
 two-leader case, and the merge rule resolves it.
 
