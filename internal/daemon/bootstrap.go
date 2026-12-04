@@ -223,7 +223,8 @@ func (c *Core) openAuthorities() (authorities, error) {
 	if err != nil {
 		return authorities{}, err
 	}
-	return authorities{caPEM: c.certs.CA, caKey: caKey, webCAPEM: c.certs.WebCA, webCAKey: webCAKey}, nil
+	caPEM, webCAPEM := c.CACertificates()
+	return authorities{caPEM: caPEM, caKey: caKey, webCAPEM: webCAPEM, webCAKey: webCAKey}, nil
 }
 
 // openPrivateKey opens the secret called name, a PKCS#8 private key, which

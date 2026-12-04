@@ -122,6 +122,9 @@ const identityExists = "nodefiles: %s already holds a node identity (%s exists);
 // StorePath is the location of the store database inside dir.
 func StorePath(dir string) string { return storeFile.in(dir) }
 
+// MembersPath is the path of the cached member list, members.json, in dir.
+func MembersPath(dir string) string { return membersFile.in(dir) }
+
 // SocketPath is the location of the control socket inside dir.
 func SocketPath(dir string) string { return socketFile.in(dir) }
 

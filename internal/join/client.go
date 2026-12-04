@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -115,9 +114,10 @@ type Progress struct {
 //     answer is lost; or a leader that holds no record of the join, in which
 //     case Join begins the exchange again, with a new code;
 //   - last, the outcome. APPROVED: Join has saved the node's certificates,
-//     and for a leader-eligible node its store, which holds the cluster's
-//     node records. REJECTED, with an error that satisfies
-//     errors.Is(err, ErrRejected). Or the error that ended the join.
+//     and the cluster's node records: for a leader-eligible node as its
+//     store, and for a worker as its member list (members.json). REJECTED,
+//     with an error that satisfies errors.Is(err, ErrRejected). Or the error
+//     that ended the join.
 //
 // Any other failed call ends the join. The channel closes after the
 // outcome. A join that ends other than APPROVED removes what it wrote to
@@ -520,13 +520,13 @@ func (j *joiner) decision(ctx context.Context, w *wait, stream pbconnect.JoinSer
 }
 
 // approved checks APPROVED, and saves what it delivers: the node's
-// certificates, and for a leader-eligible node its store, holding the
-// cluster's node records. The node's own record must be APPROVED with its
-// keys; its node certificate must pass the peer checks against the cluster
-// CA and those records, and name this node; its web certificate must come
-// from the web CA, for its web key.
+// certificates, and the cluster's node records: for a leader-eligible node
+// as its store, and for a worker, which holds no store, as its member list,
+// members.json. The node's own record must be APPROVED with its keys; its
+// certificates must pass issuedTo's checks against the cluster's CAs and
+// those records.
 func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
-	members, nodes, err := checkMembers(msg.GetMembers())
+	members, nodes, err := checkMembers("APPROVED carries", msg.GetMembers())
 	if err != nil {
 		return err
 	}
@@ -539,56 +539,54 @@ func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse) error {
 	case !bytes.Equal(own.GetCertPublicKey(), j.keys.Cert) || !bytes.Equal(own.GetWrapPublicKey(), j.keys.Wrap) || !bytes.Equal(own.GetWebPublicKey(), j.keys.Web):
 		return errors.New("join: APPROVED carries this node's record with keys other than this node's")
 	}
-	if err := j.checkNodeCert(t, msg.GetNodeCertPem(), nodes); err != nil {
-		return err
-	}
-	if err := j.checkWebCert(t, msg.GetWebCertPem()); err != nil {
+	to := issuedTo{id: j.id.ID, webKey: &j.id.WebKey.PublicKey, caPEM: t.caPEM, webCA: t.webCA, members: lookupIn(nodes), now: j.cfg.Clock.Now}
+	if err := to.check("APPROVED carries", msg.GetNodeCertPem(), msg.GetWebCertPem()); err != nil {
 		return err
 	}
 	if err := nodefiles.SaveCerts(j.cfg.Dir, nodefiles.Certs{Node: msg.GetNodeCertPem(), Web: msg.GetWebCertPem(), CA: t.caPEM, WebCA: t.webCAPEM}); err != nil {
 		return err
 	}
 	if own.GetPriority() == pb.Priority_PRIORITY_NEVER {
-		return nil // a worker holds no store
+		return nodefiles.SaveMembers(j.cfg.Dir, memberEntries(nodes))
 	}
 	return j.seed(members)
 }
 
-// checkMembers checks the members APPROVED carries: each must be a live node
-// record that records.Check accepts (replication.FromProto). It returns
-// them as store records, and decoded, by node.
-func checkMembers(members []*pb.Record) ([]store.Record, map[uuid.UUID]*pb.NodeRecord, error) {
+// checkMembers checks node records that where says came, as in "APPROVED
+// carries": each must be a live node record that records.Check accepts
+// (replication.FromProto), and no node may have two. It returns them as
+// store records, and decoded, by node.
+func checkMembers(where string, members []*pb.Record) ([]store.Record, map[uuid.UUID]*pb.NodeRecord, error) {
 	recs := make([]store.Record, len(members))
 	nodes := make(map[uuid.UUID]*pb.NodeRecord, len(members))
 	for i, m := range members {
 		r, err := replication.FromProto(m)
 		if err != nil {
-			return nil, nil, fmt.Errorf("join: APPROVED carries %w", err)
+			return nil, nil, fmt.Errorf("join: %s %w", where, err)
 		}
 		if r.Key.Kind != store.KindNode || r.Deleted {
-			return nil, nil, fmt.Errorf("join: APPROVED carries %s/%s, which is not a live node record", r.Key.Kind, r.Key.ID)
+			return nil, nil, fmt.Errorf("join: %s %s/%s, which is not a live node record", where, r.Key.Kind, r.Key.ID)
 		}
 		n := &pb.NodeRecord{}
 		if err := proto.Unmarshal(r.Value, n); err != nil {
-			return nil, nil, fmt.Errorf("join: APPROVED carries node record %s: %w", r.Key.ID, err)
+			return nil, nil, fmt.Errorf("join: %s node record %s: %w", where, r.Key.ID, err)
 		}
-		recs[i] = r
 		// records.Check, in FromProto, checked that the key is a UUID in
 		// canonical form.
-		nodes[uuid.MustParse(r.Key.ID)] = n
+		id := uuid.MustParse(r.Key.ID)
+		if _, twice := nodes[id]; twice {
+			return nil, nil, fmt.Errorf("join: %s node record %s twice", where, id)
+		}
+		recs[i] = r
+		nodes[id] = n
 	}
 	return recs, nodes, nil
 }
 
-// checkNodeCert checks certPEM, the node certificate APPROVED delivers: it
-// must pass every peer check against the cluster CA and nodes, the
-// cluster's node records, and name this node.
-func (j *joiner) checkNodeCert(t *trusted, certPEM []byte, nodes map[uuid.UUID]*pb.NodeRecord) error {
-	cert, err := parseCertificate(certPEM)
-	if err != nil {
-		return fmt.Errorf("join: APPROVED carries, as the node certificate, %w", err)
-	}
-	verify, err := ca.VerifyPeer(t.caPEM, func(id uuid.UUID) ca.Membership {
+// lookupIn is the member lookup of the peer checks (ca.VerifyPeer), as nodes,
+// node records by node, answer it.
+func lookupIn(nodes map[uuid.UUID]*pb.NodeRecord) ca.MemberLookup {
+	return func(id uuid.UUID) ca.Membership {
 		n, ok := nodes[id]
 		switch {
 		case !ok:
@@ -599,50 +597,7 @@ func (j *joiner) checkNodeCert(t *trusted, certPEM []byte, nodes map[uuid.UUID]*
 			return ca.Removed()
 		}
 		return ca.NotMember()
-	}, j.cfg.Clock.Now, false)
-	if err != nil {
-		return fmt.Errorf("join: %w", err)
 	}
-	if err := verify([][]byte{cert.Raw}); err != nil {
-		return fmt.Errorf("join: the node certificate APPROVED carries: %w", err)
-	}
-	if id, err := ca.PeerID(cert); err != nil || id != j.id.ID {
-		return fmt.Errorf("join: the node certificate APPROVED carries names node %s (%v), not this node, %s", id, err, j.id.ID)
-	}
-	return nil
-}
-
-// checkWebCert checks certPEM, the web certificate APPROVED delivers: it
-// must be a server certificate from the web CA, valid now, for this node's
-// web key.
-func (j *joiner) checkWebCert(t *trusted, certPEM []byte) error {
-	cert, err := parseCertificate(certPEM)
-	if err != nil {
-		return fmt.Errorf("join: APPROVED carries, as the web certificate, %w", err)
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(t.webCA)
-	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: j.cfg.Clock.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
-		return fmt.Errorf("join: the web certificate APPROVED carries: %w", err)
-	}
-	if !j.id.WebKey.PublicKey.Equal(cert.PublicKey) {
-		return errors.New("join: the web certificate APPROVED carries is not for this node's web key")
-	}
-	return nil
-}
-
-// parseCertificate parses certPEM, which must hold one PEM certificate and
-// nothing else but whitespace.
-func parseCertificate(certPEM []byte) (*x509.Certificate, error) {
-	block, rest := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, errors.New("not one PEM certificate")
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("a certificate that does not parse: %w", err)
-	}
-	return cert, nil
 }
 
 // seed creates the node's store, holding members, the cluster's node

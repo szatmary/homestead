@@ -12,13 +12,16 @@ import (
 // status returns this node's Status as leader choice uses it: its recorded
 // priority, its tier, and whether it is eligible (spec §12). The priority,
 // and whether the node is ranked, come from one reading of the member view.
+// A worker is never eligible, whatever its member list says of its priority:
+// it holds no store to lead from, and a change of its priority, which would
+// give it one, is not yet taken up (followMembers).
 func (c *Core) status() membership.Status {
 	priority, ranked := c.view.own()
 	return membership.Status{
 		Priority: priority,
 		Report: membership.Report{
 			Tier:     c.tier,
-			Eligible: c.eligibility.Eligible(ranked, c.probationPeriod(), c.table.StorePeers()),
+			Eligible: c.holdsStore() && c.eligibility.Eligible(ranked, c.probationPeriod(), c.table.StorePeers()),
 		},
 	}
 }
@@ -42,17 +45,25 @@ func (c *Core) Ranked() bool {
 	return ranked
 }
 
+// LeaderAddr returns the node that leads, as this node sees it now, and the
+// address the table knows for it, which is empty if it knows none, as for
+// this node itself. ok is false when no node is eligible.
+func (c *Core) LeaderAddr() (leader uuid.UUID, addr string, ok bool) {
+	leader, ok = c.Leader()
+	if !ok {
+		return uuid.Nil, "", false
+	}
+	addr, _ = c.addressOf(leader)
+	return leader, addr, true
+}
+
 // LeaderClient returns a node client aimed at the leader: every call made
 // with client names the leader (transport.WithPeer), and baseURL is the
 // leader's address. ok is false when there is no leader, when this node
 // leads, or when the leader's address is not known.
 func (c *Core) LeaderClient() (client *http.Client, baseURL string, ok bool) {
-	leader, ok := c.Leader()
-	if !ok || leader == c.id.ID {
-		return nil, "", false
-	}
-	addr, ok := c.addressOf(leader)
-	if !ok {
+	leader, addr, ok := c.LeaderAddr()
+	if !ok || leader == c.id.ID || addr == "" {
 		return nil, "", false
 	}
 	return &http.Client{Transport: callsTo{node: leader, next: c.client.Transport}}, "https://" + addr, true

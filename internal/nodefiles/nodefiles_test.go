@@ -750,6 +750,9 @@ func TestPaths(t *testing.T) {
 	if got := StorePath("/d"); got != "/d/store.db" {
 		t.Fatalf("StorePath = %q", got)
 	}
+	if got := MembersPath("/d"); got != "/d/members.json" {
+		t.Fatalf("MembersPath = %q", got)
+	}
 	if got := SocketPath("/d"); got != "/d/homestead.sock" {
 		t.Fatalf("SocketPath = %q", got)
 	}

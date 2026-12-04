@@ -1,0 +1,218 @@
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records/recordstest"
+)
+
+// firstAddr is the first node's last known address, as a worker's
+// members.json holds it.
+const firstAddr = "first.test:7443"
+
+// joinedList is the member list of a worker of first's cluster as it joined:
+// first, at firstAddr, and the worker itself.
+func joinedList(t *testing.T, first *Core, worker *nodefiles.Identity) []nodefiles.Member {
+	t.Helper()
+	firstKeys, err := first.id.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerKeys, err := worker.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []nodefiles.Member{
+		{ID: first.ID(), CertPublicKey: firstKeys.Cert, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL, Addr: firstAddr},
+		{ID: worker.ID, CertPublicKey: workerKeys.Cert, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NEVER},
+	}
+}
+
+// workerFiles writes, in a directory of its own, the files of a worker that
+// first, a cluster's first node, approves with priority NEVER: its identity,
+// the certificates first issues it, and as its member list what list
+// returns. It returns the directory.
+func workerFiles(t *testing.T, first *Core, list func(worker *nodefiles.Identity) []nodefiles.Member) string {
+	t.Helper()
+	id, err := nodefiles.NewIdentity("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Write(nodeKey(id.ID), encode(t, recordstest.NodeOf(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)), false); err != nil {
+		t.Fatal(err)
+	}
+	certs, err := first.IssueCerts(id.ID, "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := nodefiles.SaveIdentity(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodefiles.SaveCerts(dir, certs); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodefiles.SaveMembers(dir, list(id)); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// newWorker returns a worker of first's cluster, as it joined (joinedList),
+// closed when the test ends, and its directory.
+func newWorker(t *testing.T, first *Core, c clock.Clock) (*Core, string) {
+	t.Helper()
+	dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return joinedList(t, first, w) })
+	return newCore(t, dir, c), dir
+}
+
+// A member with no store is a worker: it starts from members.json, which
+// gives it its member view and the last known address of each peer, and it
+// is never eligible.
+func TestWorkerStartsFromItsMemberList(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+
+	if want := []membership.PeerAddr{{ID: first.ID(), Addr: firstAddr}}; !reflect.DeepEqual(worker.Table().KnownAddrs(), want) {
+		t.Errorf("the worker's table knows %v, want %v", worker.Table().KnownAddrs(), want)
+	}
+	if p, ok := worker.view.member(first.ID()); !ok || p != pb.Priority_PRIORITY_NORMAL {
+		t.Errorf("the worker's view records the first node as %v, %v; want an approved member at NORMAL", p, ok)
+	}
+	if worker.OwnRecordMissing() || worker.Ranked() || worker.status().Eligible {
+		t.Errorf("the worker: own record missing %v, ranked %v, eligible %v; want all false",
+			worker.OwnRecordMissing(), worker.Ranked(), worker.status().Eligible)
+	}
+}
+
+// A worker holds no store, and no wrap of a data key: asking it for either
+// panics, naming what was asked.
+func TestWorkerRefusesWhatNeedsAStore(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+	for name, call := range map[string]func(){
+		"Store":   func() { worker.Store() },
+		"Keyring": func() { worker.Keyring() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if msg := fmt.Sprint(recover()); !strings.Contains(msg, name+" on a worker") {
+					t.Errorf("%s on a worker panics with %q, want a panic naming it", name, msg)
+				}
+			}()
+			call()
+		})
+	}
+}
+
+// A member with no store and no members.json is refused: as a worker, its
+// member list is members.json.
+func TestNewCoreRefusesAWorkerWithoutItsMemberList(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	_, dir := newWorker(t, first, fake)
+	if err := os.Remove(nodefiles.MembersPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), "members.json") || !strings.Contains(err.Error(), "worker") {
+		t.Fatalf("NewCore = %v, want an error naming members.json", err)
+	}
+}
+
+// A worker whose members.json holds a list it cannot run with is refused,
+// with an error naming the file and what is wrong.
+func TestNewCoreRefusesAWorkerWithABadMemberList(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	for _, tc := range []struct {
+		name   string
+		change func(list []nodefiles.Member) []nodefiles.Member // list is first's entry, then the worker's
+		says   string
+	}{
+		{"no entry for the worker", func(list []nodefiles.Member) []nodefiles.Member { return list[:1] }, "no entry for this node"},
+		{"a member twice", func(list []nodefiles.Member) []nodefiles.Member { return append(list, list[0]) }, "is in it twice"},
+		{"the nil UUID", func(list []nodefiles.Member) []nodefiles.Member {
+			return append(list, nodefiles.Member{State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL})
+		}, "the nil UUID"},
+		{"a PENDING member", func(list []nodefiles.Member) []nodefiles.Member {
+			list[0].State = pb.NodeState_NODE_STATE_PENDING
+			return list
+		}, "only APPROVED and REMOVED members belong"},
+		{"an invalid priority", func(list []nodefiles.Member) []nodefiles.Member {
+			list[0].Priority = pb.Priority(99)
+			return list
+		}, "priority"},
+		{"an address that is not a node address", func(list []nodefiles.Member) []nodefiles.Member {
+			list[0].Addr = "no port"
+			return list
+		}, "no port"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return tc.change(joinedList(t, first, w)) })
+			err := refusedCore(t, dir, fake)
+			if !strings.Contains(err.Error(), "members.json") || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("NewCore = %v, want an error naming members.json and saying %q", err, tc.says)
+			}
+		})
+	}
+}
+
+// A worker keeps each list it takes in members.json, with each member's last
+// known address, and saves the list again when the table learns a member's
+// new address.
+func TestWorkerKeepsLastKnownAddresses(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, dir := newWorker(t, first, fake)
+
+	// A list from the stream carries no address.
+	list, err := nodefiles.LoadMembers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range list {
+		list[i].Addr = ""
+	}
+	other := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
+	otherID := uuid.MustParse(other.GetId())
+	worker.takeMembers(append(list, nodefiles.Member{ID: otherID, CertPublicKey: other.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID}))
+	if got := savedAddrs(t, dir); len(got) != 3 || got[first.ID()] != firstAddr || got[otherID] != "" {
+		t.Fatalf("members.json holds the addresses %v; want three members, the first node at its last known address", got)
+	}
+
+	const otherAddr = "other.test:7443"
+	if err := worker.Table().Hint(membership.PeerAddr{ID: otherID, Addr: otherAddr}); err != nil {
+		t.Fatal(err)
+	}
+	worker.cached.readdress(worker.Table().KnownAddrs())
+	if got := savedAddrs(t, dir)[otherID]; got != otherAddr {
+		t.Fatalf("members.json holds the new member at %q, want the address the table learned, %q", got, otherAddr)
+	}
+}
+
+// savedAddrs returns the address of each member in dir's members.json, by
+// UUID.
+func savedAddrs(t *testing.T, dir string) map[uuid.UUID]string {
+	t.Helper()
+	members, err := nodefiles.LoadMembers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs := make(map[uuid.UUID]string, len(members))
+	for _, m := range members {
+		addrs[m.ID] = m.Addr
+	}
+	return addrs
+}

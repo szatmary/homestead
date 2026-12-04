@@ -231,6 +231,14 @@ func (clientFunc) Replicate(context.Context, *pb.ReplicateRequest) (pbconnect.Pe
 	panic("membership test: a Runner sends only heartbeats, but it called Replicate")
 }
 
+func (clientFunc) RenewCert(context.Context, *pb.RenewCertRequest) (*pb.RenewCertResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called RenewCert")
+}
+
+func (clientFunc) Members(context.Context, *pb.MembersRequest) (pbconnect.PeerServiceMembersClientStream, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called Members")
+}
+
 // handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names.
 func handlerOf(r *Runner) handler {

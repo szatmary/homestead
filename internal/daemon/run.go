@@ -14,6 +14,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/replication"
@@ -22,10 +23,12 @@ import (
 )
 
 // Run runs this member until ctx ends: it serves its one port, exchanges
-// heartbeats, keeps its store in step with its peers' (replicator), runs the
-// leader's housekeeping while it leads (housekeep), samples its usage, and
-// keeps what it holds in memory in step with its store. It returns nil once
-// ctx has ended and everything it started has stopped, the calls it was
+// heartbeats, samples its usage, and renews its certificates when they need
+// it (renewCerts). A member that holds a store also keeps it in step with its
+// peers' (replicator), runs the leader's housekeeping while it leads
+// (housekeep), and keeps what it holds in memory in step with its store; a
+// worker follows the member list instead (followMembers). Run returns nil
+// once ctx has ended and everything it started has stopped, the calls it was
 // serving included. Anything that stops on its own is an error, and stops
 // the rest: a store record the node cannot take in, a peer refusing it as
 // removed (transport.ErrRemoved), or the port failing.
@@ -33,12 +36,16 @@ func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
-	// Subscribe before reloading, so no record stored since NewCore or
-	// Bootstrap loaded the node's state is missed.
-	stored, unsubscribe := c.store.Subscribe()
-	defer unsubscribe()
-	if err := c.reload(); err != nil {
-		return err
+	var stored <-chan store.Record
+	if c.holdsStore() {
+		// Subscribe before reloading, so no record stored since NewCore or
+		// Bootstrap loaded the node's state is missed.
+		var unsubscribe func()
+		stored, unsubscribe = c.store.Subscribe()
+		defer unsubscribe()
+		if err := c.reload(); err != nil {
+			return err
+		}
 	}
 	usage, err := c.sampler.Sample(ctx)
 	if err != nil {
@@ -74,10 +81,15 @@ func (c *Core) Run(ctx context.Context) error {
 		}
 		return nil
 	})
-	tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
-	tasks.start("replication", func() error { c.replicate(ctx); return nil })
-	tasks.start("housekeeping", func() error { return c.housekeep(ctx) })
+	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
+	if c.holdsStore() {
+		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
+		tasks.start("replication", func() error { c.replicate(ctx); return nil })
+		tasks.start("housekeeping", func() error { return c.housekeep(ctx) })
+	} else {
+		tasks.start("the member list", func() error { return c.followMembers(ctx) })
+	}
 
 	<-ctx.Done()
 	closeErr := srv.Close()
@@ -99,31 +111,48 @@ func (c *Core) Run(ctx context.Context) error {
 //   - Any other goes to the public services alone: JoinService for now.
 //     The node-only services are not served on it.
 //
+// Every node call needs a certificate valid now, but RenewCert: a node whose
+// certificate expired while it was off renews with it (spec §9). The TLS
+// handshake checks only the chain, and lets an expired certificate through
+// (transport.ServerTLS), so the peer checks decide: RenewCert's path, and
+// that path alone, is served behind them with expiry excused. The mux takes
+// a request for that path only if it names it exactly: a path that cleans
+// to it is redirected to it, and comes back as a call of its own.
+//
 // runner is the heartbeat runner, which answers Heartbeat.
 func (c *Core) handler(runner *membership.Runner) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
 
 	node := connect.NewServer()
-	pbconnect.RegisterPeerServiceHandler(node, peerService{
-		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
-		runner: runner,
-	})
+	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner))
+	services := http.NewServeMux()
+	connecthttp.Mount(services, node)
+	services.Handle("/", publicMux)
 	nodeMux := http.NewServeMux()
-	connecthttp.Mount(nodeMux, node)
-	nodeMux.Handle("/", publicMux)
-	// Everything on the node server name is behind the peer checks, as a
-	// whole. A call that accepts an expired certificate (renewal, Task 14b)
-	// gets its own handler, with allowExpired, beside this one.
-	checked := transport.RequireNode(c.verify, false, nodeMux)
+	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
+	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && r.TLS.ServerName == transport.NodeServerName {
-			checked.ServeHTTP(w, r)
+			nodeMux.ServeHTTP(w, r)
 			return
 		}
 		publicMux.ServeHTTP(w, r)
 	})
+}
+
+// peerService is PeerService as this node serves it: a worker's
+// (workerPeerService), or a store holder's (storePeerService).
+func (c *Core) peerService(runner *membership.Runner) pbconnect.PeerServiceHandler {
+	if !c.holdsStore() {
+		return workerPeerService{id: c.id.ID, runner: runner, joins: c.joins}
+	}
+	return storePeerService{
+		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner: runner,
+		joins:  c.joins,
+	}
 }
 
 // taskGroup runs a running node's tasks, each in its own goroutine, until
@@ -170,15 +199,27 @@ func (g *taskGroup) wait() error {
 	return g.err
 }
 
-// peerService is PeerService: replication's calls, and the Runner's
-// heartbeat.
-type peerService struct {
+// storePeerService is PeerService as a node that holds a store serves it:
+// replication's calls, the Runner's heartbeat, and join.Server's RenewCert
+// and Members.
+type storePeerService struct {
 	*replication.Server
 	runner *membership.Runner
+	joins  *join.Server
 }
 
-func (p peerService) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+var _ pbconnect.PeerServiceHandler = storePeerService{}
+
+func (p storePeerService) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
 	return p.runner.ServeHeartbeat(ctx, req)
+}
+
+func (p storePeerService) RenewCert(ctx context.Context, req *pb.RenewCertRequest) (*pb.RenewCertResponse, error) {
+	return p.joins.RenewCert(ctx, req)
+}
+
+func (p storePeerService) Members(ctx context.Context, req *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
+	return p.joins.Members(ctx, req, stream)
 }
 
 // peerClient returns the PeerService client for the node at addr, over the

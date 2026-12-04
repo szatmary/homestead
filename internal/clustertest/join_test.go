@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -994,7 +993,9 @@ func TestRankedJoinerStartsWithSeededStore(t *testing.T) {
 	})
 }
 
-// A worker holds no store (spec §13): an approved NEVER node is given none.
+// A worker holds no store (spec §13): an approved NEVER node is given none,
+// and saves the member list the approval carries as members.json, with no
+// address known yet.
 func TestWorkerJoinerGetsNoStore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -1009,8 +1010,19 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 		if _, err := nodefiles.LoadCerts(n.dir); err != nil {
 			t.Fatalf("the approved worker saved no certificates: %v", err)
 		}
-		if _, err := os.Stat(nodefiles.StorePath(n.dir)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("the approved worker's store: %v, want none", err)
+		holdsNoStore(t, n)
+		members, err := nodefiles.LoadMembers(n.dir)
+		if err != nil {
+			t.Fatalf("the approved worker saved no member list: %v", err)
+		}
+		want := map[uuid.UUID]pb.Priority{leader.Core.ID(): pb.Priority_PRIORITY_NORMAL, id: pb.Priority_PRIORITY_NEVER}
+		if len(members) != len(want) {
+			t.Fatalf("the worker's members.json holds %d members, want %d", len(members), len(want))
+		}
+		for _, m := range members {
+			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != "" {
+				t.Errorf("the worker's members.json holds %+v; want the leader and the worker, APPROVED, each at its priority, with no address", m)
+			}
 		}
 	})
 }
@@ -1025,19 +1037,7 @@ func TestRemovedNodeRefused(t *testing.T) {
 		removed := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, removed), "the first node does not lead")
-
-		rec, ok, err := records.Node(leader.Core.Store(), removed.Core.ID())
-		if err != nil || !ok {
-			t.Fatalf("the leader holds no record of the node: %v", err)
-		}
-		rec.State = pb.NodeState_NODE_STATE_REMOVED
-		value, err := proto.Marshal(rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := leader.Core.Write(nodeKey(removed.Core.ID()), value, true); err != nil {
-			t.Fatal(err)
-		}
+		markRemoved(t, leader, removed)
 
 		peers := c.peerService(t, leader.addr, nodeCertificate(t, leader), leader, removed.addr)
 		ctx := transport.WithPeer(t.Context(), removed.Core.ID())
@@ -1050,6 +1050,23 @@ func TestRemovedNodeRefused(t *testing.T) {
 			t.Fatalf("the removed node stopped with %v, want transport.ErrRemoved", err)
 		}
 	})
+}
+
+// markRemoved has leader, which leads, record n as REMOVED.
+func markRemoved(t *testing.T, leader, n *Node) {
+	t.Helper()
+	rec, ok, err := records.Node(leader.Core.Store(), n.Core.ID())
+	if err != nil || !ok {
+		t.Fatalf("%s holds no record of %s: %v", leader.Name, n.Name, err)
+	}
+	rec.State = pb.NodeState_NODE_STATE_REMOVED
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Core.Write(nodeKey(n.Core.ID()), value, true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A certificate that the cluster CA signed for an approved member's UUID,

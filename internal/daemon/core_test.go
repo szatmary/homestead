@@ -350,20 +350,6 @@ func TestNewCoreRefusesACertificateForAnotherKey(t *testing.T) {
 	}
 }
 
-func TestNewCoreRefusesAMemberWithoutAStore(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, dir := bootstrapped(t, fake)
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(nodefiles.StorePath(dir)); err != nil {
-		t.Fatal(err)
-	}
-	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), "store.db") {
-		t.Fatalf("NewCore = %v, want an error naming store.db", err)
-	}
-}
-
 // refusedCore returns the error with which NewCore refuses dir, and fails the
 // test if it does not.
 func refusedCore(t *testing.T, dir string, c clock.Clock) error {

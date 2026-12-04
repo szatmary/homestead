@@ -63,13 +63,17 @@ type Node struct {
 	Name string
 	Core *daemon.Core
 
-	dir   string
-	addr  string
-	facts *pb.Facts
-	clock *nodeClock
-	log   *nodeLog
-	stop  context.CancelFunc // nil while the node is stopped
-	done  chan error         // Run's result
+	// hostname is the machine's hostname, which the node's certificates
+	// name: its Name, unless the test renames the machine while the node
+	// is stopped.
+	hostname string
+	dir      string
+	addr     string
+	facts    *pb.Facts
+	clock    *nodeClock
+	log      *nodeLog
+	stop     context.CancelFunc // nil while the node is stopped
+	done     chan error         // Run's result
 }
 
 // New returns an empty Cluster. t must be a synctest bubble's: New panics
@@ -108,15 +112,15 @@ func (c *Cluster) Init() *Node {
 
 // AddMember starts a new member, with priority and a machine of tier. It
 // joins through the leader, as a machine does (join.Join), and the leader
-// approves it with priority. Its store starts with the cluster's node
-// records, which the approval delivers; the leader's housekeeping then writes
-// its wrap of the data key (spec §8), which reaches it by replication. Until
-// workers run (Task 14b) priority must be a ranked one: NewCore refuses a
-// member with no store.
+// approves it with priority. A ranked member's store starts with the
+// cluster's node records, which the approval delivers; the leader's
+// housekeeping then writes its wrap of the data key (spec §8), which reaches
+// it by replication. A worker, whose priority is NEVER, holds no store: it
+// starts with the member list the approval delivers (members.json).
 func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node {
 	c.t.Helper()
-	if _, ranked, err := rank.PriorityValue(priority); err != nil || !ranked {
-		c.t.Fatalf("clustertest: AddMember(%v): only a ranked priority, PREFER, NORMAL or AVOID, until workers run (Task 14b)", priority)
+	if _, _, err := rank.PriorityValue(priority); err != nil {
+		c.t.Fatalf("clustertest: AddMember(%v): %v", priority, err)
 	}
 	leader := c.leader()
 	n := c.newNode(tier)
@@ -142,7 +146,7 @@ func (c *Cluster) join(ctx context.Context, n *Node, addr string) (<-chan join.P
 	progress, err := join.Join(ctx, join.Config{
 		Dir:      n.dir,
 		Name:     n.Name,
-		Hostname: n.Name,
+		Hostname: n.hostname,
 		Addr:     addr,
 		Facts:    n.facts,
 		Dialer:   c.net.dialer(n.addr),
@@ -217,12 +221,13 @@ func (c *Cluster) newNode(tier int) *Node {
 	c.t.Helper()
 	name := fmt.Sprintf("node%d", len(c.nodes)+1)
 	n := &Node{
-		Name:  name,
-		dir:   c.t.TempDir(),
-		addr:  net.JoinHostPort(name+".test", fmt.Sprint(transport.DefaultPort)),
-		facts: factsForTier(c.t, tier),
-		clock: &nodeClock{fake: c.clock},
-		log:   &nodeLog{t: c.t},
+		Name:     name,
+		hostname: name,
+		dir:      c.t.TempDir(),
+		addr:     net.JoinHostPort(name+".test", fmt.Sprint(transport.DefaultPort)),
+		facts:    factsForTier(c.t, tier),
+		clock:    &nodeClock{fake: c.clock},
+		log:      &nodeLog{t: c.t},
 	}
 	c.nodes = append(c.nodes, n)
 	return n
@@ -233,7 +238,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
 		DataDir:    n.dir,
 		ListenAddr: n.addr,
-		Hostname:   n.Name,
+		Hostname:   n.hostname,
 		Facts:      n.facts,
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
@@ -381,6 +386,13 @@ func (c *Cluster) Advance(d time.Duration) {
 		d -= step
 		synctest.Wait()
 	}
+}
+
+// JumpWallClock moves the wall time of every node forward by d, and fires no
+// timer: as when the machines were off for d, or their clocks jumped. A
+// running node's timers go on from where they were.
+func (c *Cluster) JumpWallClock(d time.Duration) {
+	c.clock.Set(c.clock.Now().Add(d))
 }
 
 // SetNodeClock sets how far n's clock is from the cluster's: n's wall time is

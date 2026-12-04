@@ -494,6 +494,34 @@ func TestNeedsRenewalAtTwoThirds(t *testing.T) {
 	}
 }
 
+// A certificate names the hostname it was issued for, as SignNode spells it
+// or with ".local" or a trailing dot, and no other: a node whose hostname
+// changes renews its certificates.
+func TestNamesHostname(t *testing.T) {
+	for name, s := range signers(t) {
+		certPEM, err := s.sign(uuid.New(), "kitchen", epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for hostname, want := range map[string]bool{
+			"kitchen":       true,
+			"kitchen.local": true,
+			"kitchen.":      true,
+			"pantry":        false,
+			"Kitchen":       false,
+			"kitchen2":      false,
+		} {
+			got, err := NamesHostname(certPEM, hostname)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s: NamesHostname(%q) = %v, want %v", name, hostname, got, want)
+			}
+		}
+	}
+}
+
 func TestVerifyAcceptsApprovedMember(t *testing.T) {
 	caPEM, caKey := newCA(t)
 	m := newMember(t, caPEM, caKey, epoch)
@@ -917,6 +945,10 @@ func certInputs(t *testing.T) map[string]certInput {
 		}},
 		"NeedsRenewal": {"ca: certificate: ", nodePEM, func(certPEM []byte) error {
 			_, err := NeedsRenewal(certPEM, epoch)
+			return err
+		}},
+		"NamesHostname": {"ca: certificate: ", nodePEM, func(certPEM []byte) error {
+			_, err := NamesHostname(certPEM, "kitchen")
 			return err
 		}},
 		"VerifyChain": {"ca: cluster CA certificate: ", caPEM, func(certPEM []byte) error {

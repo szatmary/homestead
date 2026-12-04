@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -231,8 +232,14 @@ func leafTemplate(what string, id uuid.UUID, hostname string, now time.Time, usa
 		NotAfter:     now.Add(CertLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  usages,
-		DNSNames:     []string{name, name + mdnsSuffix, ClusterDNSName},
+		DNSNames:     dnsNames(name),
 	}, nil
+}
+
+// dnsNames returns the DNS names of a certificate for the bare hostname
+// name: name, name under .local, and ClusterDNSName.
+func dnsNames(name string) []string {
+	return []string{name, name + mdnsSuffix, ClusterDNSName}
 }
 
 // issue signs the certificate that template describes, for pub, with the CA
@@ -289,6 +296,17 @@ func NeedsRenewal(certPEM []byte, now time.Time) (bool, error) {
 	}
 	renewAt := cert.NotBefore.Add(cert.NotAfter.Sub(cert.NotBefore) * 2 / 3)
 	return !now.Before(renewAt), nil
+}
+
+// NamesHostname reports whether certPEM, a node or web certificate, names
+// hostname: whether its DNS names are exactly those that SignNode gives a
+// certificate for hostname.
+func NamesHostname(certPEM []byte, hostname string) (bool, error) {
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return false, fmt.Errorf("ca: certificate: %w", err)
+	}
+	return slices.Equal(cert.DNSNames, dnsNames(bareHostname(hostname))), nil
 }
 
 // PeerID returns the node UUID carried in the certificate's subject.

@@ -32,6 +32,10 @@ const (
 	PeerServicePushRecordsProcedure = "/homestead.v1.PeerService/PushRecords"
 	// PeerServiceReplicateProcedure is the procedure name of the PeerService's Replicate RPC.
 	PeerServiceReplicateProcedure = "/homestead.v1.PeerService/Replicate"
+	// PeerServiceRenewCertProcedure is the procedure name of the PeerService's RenewCert RPC.
+	PeerServiceRenewCertProcedure = "/homestead.v1.PeerService/RenewCert"
+	// PeerServiceMembersProcedure is the procedure name of the PeerService's Members RPC.
+	PeerServiceMembersProcedure = "/homestead.v1.PeerService/Members"
 )
 
 var (
@@ -63,6 +67,20 @@ var (
 			Procedure:  PeerServiceReplicateProcedure,
 		}
 	})
+	peerServiceRenewCertSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("RenewCert"),
+			Procedure:  PeerServiceRenewCertProcedure,
+		}
+	})
+	peerServiceMembersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Members"),
+			Procedure:  PeerServiceMembersProcedure,
+		}
+	})
 )
 
 // PeerServiceClient is a client for the homestead.v1.PeerService service.
@@ -88,6 +106,28 @@ type PeerServiceClient interface {
 	// once the caller is no longer an approved, leader-eligible member, and
 	// Unavailable when the responder's store closes.
 	Replicate(context.Context, *v1.ReplicateRequest) (PeerServiceReplicateClientStream, error)
+	// RenewCert issues the caller a new node certificate and web certificate
+	// together (spec §9), for the keys its node record holds, naming hostname.
+	// If hostname differs from the record's, the leader first writes it to the
+	// record, so it must be one DNS label. It is the one call that a caller
+	// whose node certificate has expired may make: it must still be an
+	// approved member that proves its key. A REMOVED caller is refused as
+	// removed. Only the leader answers, and the call is never relayed, since
+	// the caller's identity, from its certificate, is what it asks about. Any
+	// other node refuses it with FailedPrecondition and a NotLeader detail,
+	// which names the leader it knows of, if any.
+	RenewCert(context.Context, *v1.RenewCertRequest) (*v1.RenewCertResponse, error)
+	// Members streams the member list to a worker (spec §13), which holds no
+	// store: every APPROVED and REMOVED node record, the caller's own
+	// included, so it learns its own priority. Any leader-eligible node
+	// serves it, from its own store, to any approved member. The first
+	// message carries the list as the responder holds it, and each later one
+	// the whole list again, after a node record changes. Every end of the
+	// stream carries a code: PermissionDenied once the caller is no longer an
+	// approved member, Unavailable when the responder's store closes or the
+	// responder stops, and FailedPrecondition from a worker, which holds no
+	// list to serve.
+	Members(context.Context, *v1.MembersRequest) (PeerServiceMembersClientStream, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -116,6 +156,26 @@ func (s PeerServiceReplicateClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// PeerServiceMembersClientStream is the client stream for the PeerService's Members RPC.
+type PeerServiceMembersClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceMembersClientStream) Receive() (*v1.MembersResponse, error) {
+	var res v1.MembersResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceMembersClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // PeerServiceHandler is an implementation of the homestead.v1.PeerService service.
 type PeerServiceHandler interface {
 	// Heartbeat sends the caller's heartbeat. The response is the responder's
@@ -139,6 +199,28 @@ type PeerServiceHandler interface {
 	// once the caller is no longer an approved, leader-eligible member, and
 	// Unavailable when the responder's store closes.
 	Replicate(context.Context, *v1.ReplicateRequest, PeerServiceReplicateServerStream) error
+	// RenewCert issues the caller a new node certificate and web certificate
+	// together (spec §9), for the keys its node record holds, naming hostname.
+	// If hostname differs from the record's, the leader first writes it to the
+	// record, so it must be one DNS label. It is the one call that a caller
+	// whose node certificate has expired may make: it must still be an
+	// approved member that proves its key. A REMOVED caller is refused as
+	// removed. Only the leader answers, and the call is never relayed, since
+	// the caller's identity, from its certificate, is what it asks about. Any
+	// other node refuses it with FailedPrecondition and a NotLeader detail,
+	// which names the leader it knows of, if any.
+	RenewCert(context.Context, *v1.RenewCertRequest) (*v1.RenewCertResponse, error)
+	// Members streams the member list to a worker (spec §13), which holds no
+	// store: every APPROVED and REMOVED node record, the caller's own
+	// included, so it learns its own priority. Any leader-eligible node
+	// serves it, from its own store, to any approved member. The first
+	// message carries the list as the responder holds it, and each later one
+	// the whole list again, after a node record changes. Every end of the
+	// stream carries a code: PermissionDenied once the caller is no longer an
+	// approved member, Unavailable when the responder's store closes or the
+	// responder stops, and FailedPrecondition from a worker, which holds no
+	// list to serve.
+	Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -150,6 +232,8 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceMergeSpec(), Handler: adapter.merge},
 		connect.Method{Spec: peerServicePushRecordsSpec(), Handler: adapter.pushRecords},
 		connect.Method{Spec: peerServiceReplicateSpec(), Handler: adapter.replicate},
+		connect.Method{Spec: peerServiceRenewCertSpec(), Handler: adapter.renewCert},
+		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
 	)
 }
 
@@ -165,6 +249,21 @@ func (s PeerServiceReplicateServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s PeerServiceReplicateServerStream) Send(res *v1.ReplicateResponse) error {
+	return s.stream.Send(res)
+}
+
+// PeerServiceMembersServerStream is the server stream for the PeerService's Members RPC.
+type PeerServiceMembersServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceMembersServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceMembersServerStream) Send(res *v1.MembersResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -185,6 +284,14 @@ func (UnimplementedPeerServiceHandler) PushRecords(context.Context, *v1.PushReco
 
 func (UnimplementedPeerServiceHandler) Replicate(context.Context, *v1.ReplicateRequest, PeerServiceReplicateServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Replicate is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) RenewCert(context.Context, *v1.RenewCertRequest) (*v1.RenewCertResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.RenewCert is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Members is not implemented")
 }
 
 type peerServiceClient struct {
@@ -221,6 +328,22 @@ func (c *peerServiceClient) Replicate(ctx context.Context, req *v1.ReplicateRequ
 		return PeerServiceReplicateClientStream{}, err
 	}
 	return PeerServiceReplicateClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) RenewCert(ctx context.Context, req *v1.RenewCertRequest) (*v1.RenewCertResponse, error) {
+	var res v1.RenewCertResponse
+	if err := c.client.CallUnary(ctx, peerServiceRenewCertSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) Members(ctx context.Context, req *v1.MembersRequest) (PeerServiceMembersClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, peerServiceMembersSpec(), req)
+	if err != nil {
+		return PeerServiceMembersClientStream{}, err
+	}
+	return PeerServiceMembersClientStream{stream: stream}, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -267,4 +390,24 @@ func (h peerServiceHandler) replicate(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return h.svc.Replicate(ctx, &req, PeerServiceReplicateServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) renewCert(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenewCertRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenewCert(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) members(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MembersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Members(ctx, &req, PeerServiceMembersServerStream{stream: stream})
 }

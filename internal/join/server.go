@@ -1,16 +1,22 @@
-// Package join is the join exchange (spec §11): a new machine asks to join a
-// cluster, both sides show a six-digit code that the user compares, and the
-// leader keeps the machine's node record PENDING until the user approves or
-// rejects it. join.proto describes the calls.
+// Package join is how a machine becomes a member and stays one. The join
+// exchange (spec §11): a new machine asks to join a cluster, both sides show
+// a six-digit code that the user compares, and the leader keeps the machine's
+// node record PENDING until the user approves or rejects it; join.proto
+// describes the calls. Then what the leader gives a member after its
+// approval: renewed certificates (spec §9), and a worker's member list (spec
+// §13); peer.proto describes those calls.
 //
-// The files split it by side:
+// The files split it:
 //   - server.go: the leader's side, JoinService, and the decisions on a
 //     pending join: Approve, Reject and ExpirePending;
 //   - relay.go: how a member that does not lead passes JoinService's calls
 //     on to the leader;
 //   - client.go: the joining machine's side, Join;
 //   - proof.go: the proof of its key that JoinAwait asks of the joining
-//     node.
+//     node;
+//   - certs.go: a node's checks of the certificates the leader issues it;
+//   - renew.go: certificate renewal, RenewCert and Renew;
+//   - members.go: a worker's member list, Members and FollowMembers.
 package join
 
 import (
@@ -69,9 +75,11 @@ const (
 
 // Deps is what the Server needs of its node, a *daemon.Core, whose methods
 // of the same names describe each. It is declared here because the daemon
-// serves the Server.
+// serves the Server. Store is called only on the leader, and for Members on
+// a node that holds a store: a worker holds none.
 type Deps interface {
 	IsLeader() bool
+	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
 	Write(k store.Key, value []byte, sticky bool) error
@@ -472,11 +480,15 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 // priority p, which may be any valid priority, NEVER included. It writes no
 // key wrap and issues no certificate: the leader's housekeeping wraps the
 // data key for a leader-eligible node, and JoinAwait issues the certificates
-// as it delivers the approval. Only the leader approves: on any other node
-// the write path refuses (daemon.ErrNotLeader).
+// as it delivers the approval. Only the leader approves: any other node
+// refuses with errNotLeading, before it reads anything, and the write path
+// refuses a node that stops leading meanwhile (daemon.ErrNotLeader).
 func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 	if _, _, err := rank.PriorityValue(p); err != nil {
 		return fmt.Errorf("join: approve node %s: %w", id, err)
+	}
+	if !s.d.IsLeader() {
+		return fmt.Errorf("join: approve node %s: %w", id, errNotLeading)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -495,6 +507,9 @@ func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 // record, and JoinAwait tells the waiting node REJECTED. Only the leader
 // rejects, as only it approves.
 func (s *Server) Reject(id uuid.UUID) error {
+	if !s.d.IsLeader() {
+		return fmt.Errorf("join: reject node %s: %w", id, errNotLeading)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.pending(id); err != nil {
@@ -507,9 +522,10 @@ func (s *Server) Reject(id uuid.UUID) error {
 }
 
 // ExpirePending deletes each PENDING record written pendingTimeout or more
-// before now (pending_since), as Reject does. The leader's housekeeping calls
-// it. It tries every one, and returns the errors of those it could not
-// delete.
+// before now (pending_since), as Reject does. Only the leader's housekeeping
+// calls it, which runs only while its node leads; the write path refuses a
+// node that stops leading meanwhile (daemon.ErrNotLeader). It tries every
+// one, and returns the errors of those it could not delete.
 func (s *Server) ExpirePending(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -529,6 +545,11 @@ func (s *Server) ExpirePending(now time.Time) error {
 	}
 	return errors.Join(errs...)
 }
+
+// errNotLeading means a decision on a join was asked of a node that does not
+// lead: only the leader decides, and only it reads the store for it, which a
+// worker does not hold.
+var errNotLeading = errors.New("this node does not lead: only the leader decides on joins")
 
 // pending returns the PENDING record of node id, and an error saying so if
 // the store holds none. s.mu must be held.

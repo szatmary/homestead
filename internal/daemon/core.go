@@ -7,6 +7,9 @@
 //   - core.go: Config, loading a member's state, and its accessors;
 //   - bootstrap.go: creating a cluster, and issuing a member's certificates;
 //   - members.go: the member view that answers who is a member;
+//   - worker.go: a worker, a member that holds no store: its member list,
+//     from the Members stream and members.json, and the calls it serves;
+//   - renew.go: renewing this node's certificates;
 //   - leader.go: this node's status, leader choice, and the leader client;
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
@@ -15,11 +18,11 @@
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, and expiring pending
 //     joins;
-//   - tls.go: certificates and peer checks for the transport.
+//   - tls.go: this node's certificates, and the peer checks, for the
+//     transport.
 package daemon
 
 import (
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,27 +103,40 @@ func (cfg Config) check() error {
 // identity is uninitialized: Bootstrap makes it the first member of a new
 // cluster, and Run refuses to run it until then. Every other method needs a
 // member, and panics on an uninitialized Core.
+//
+// A member that holds a store is leader-eligible, or may become so. A member
+// that holds none is a worker, whose priority is NEVER (spec §7): its member
+// view comes from the member list that a leader-eligible node serves it
+// (worker.go), and every method that needs the store panics on it, naming
+// itself.
 type Core struct {
 	cfg  Config
 	tier int // rank.Tier of cfg.Facts
 
 	// A member's state, set once by NewCore or Bootstrap, before Run.
 	id          *nodefiles.Identity
-	certs       nodefiles.Certs
 	fingerprint string
-	store       *store.Store
-	hlc         *hlc.Clock
-	keyring     *secrets.Keyring
 	view        *memberView
 	table       *membership.Table
 	eligibility *membership.Eligibility
-	nodeCert    *tls.Certificate
-	webCert     *tls.Certificate
 	chain       transport.ChainVerifier
 	verify      transport.PeerVerifier
 	client      *http.Client // the node client, transport.NodeClient
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
+
+	// The store, and what is kept of it; all nil on a worker.
+	store   *store.Store
+	hlc     *hlc.Clock
+	keyring *secrets.Keyring
+
+	// cached is a worker's member list, as members.json holds it; nil on a
+	// node that holds a store.
+	cached *memberCache
+
+	// certs is this node's certificates, which renewal replaces (tls.go).
+	certs    atomic.Pointer[heldCerts]
+	renewals *failureLog[struct{}] // of the renewals of this node's certificates
 
 	writeMu sync.Mutex // serializes this node's writes, each with its checks of the store (checkedPut)
 
@@ -136,8 +152,9 @@ type Core struct {
 	usage   nodeinfo.Usage        // the latest usage sample
 	samples *failureLog[struct{}] // of the usage samples after the first
 
-	// viewChanged wakes the replicator when the member view changes, which
-	// the Table does not announce (membership.Table.OnChange).
+	// viewChanged wakes the replicator, or on a worker followMembers, when
+	// the member view changes, which the Table does not announce
+	// (membership.Table.OnChange, announceViewChange).
 	viewChanged chan struct{}
 	// housekeepingDue wakes housekeeping after a store change to a node
 	// record or a key wrap, which may leave the wraps out of step with the
@@ -150,10 +167,11 @@ type Core struct {
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
-// uninitialized. With one it loads the node's certificates and store; a
-// missing file, or a certificate that does not match its key, is an error
-// naming it. A store that holds no node record of this node is not: the node
-// runs outside the cluster (OwnRecordMissing).
+// uninitialized. With one it loads the node's certificates, and its store, or
+// for a worker, which holds none, its member list (members.json); a missing
+// file, or a certificate that does not match its key, is an error naming it.
+// A store that holds no node record of this node is not: the node runs
+// outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -171,6 +189,7 @@ func NewCore(cfg Config) (*Core, error) {
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
+		renewals:        newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -183,9 +202,23 @@ func NewCore(cfg Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := openStore(cfg.DataDir)
+	held, err := storeIn(cfg.DataDir)
 	if err != nil {
 		return nil, err
+	}
+	if !held {
+		members, err := nodefiles.LoadMembers(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("daemon: this node holds no store, so it is a worker, whose member list is members.json: %w", err)
+		}
+		if err := c.loadWorker(id, certs, members); err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+	s, err := store.Open(nodefiles.StorePath(cfg.DataDir))
+	if err != nil {
+		return nil, fmt.Errorf("daemon: open the store: %w", err)
 	}
 	latest, err := s.Latest()
 	if err != nil {
@@ -197,36 +230,23 @@ func NewCore(cfg Config) (*Core, error) {
 	return c, nil
 }
 
-// openStore opens the store of a member whose identity is in dir. A member
-// without a store would be a worker, which this engine does not run yet
-// (Task 14b), so a missing store.db is an error.
-func openStore(dir string) (*store.Store, error) {
-	path := nodefiles.StorePath(dir)
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("daemon: this node has an identity, but its store: %w", err)
+// storeIn reports whether dir, a member's directory, holds a store: a
+// leader-eligible member's does, and a worker's does not (spec §6).
+func storeIn(dir string) (bool, error) {
+	switch _, err := os.Stat(nodefiles.StorePath(dir)); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("daemon: check for this node's store: %w", err)
 	}
-	s, err := store.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("daemon: open the store: %w", err)
-	}
-	return s, nil
 }
 
-// load sets up a member's state from its identity, certificates, store, and
-// the clock that stamps its writes. Probation starts now.
+// load sets up the state of a member that holds a store from its identity,
+// certificates, store, and the clock that stamps its writes. Probation
+// starts now.
 func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Store, stamps *hlc.Clock) error {
-	fingerprint, err := ca.Fingerprint(certs.CA)
-	if err != nil {
-		return fmt.Errorf("daemon: the cluster CA certificate: %w", err)
-	}
-	nodeCert, err := keyPair(certs.Node, id.CertKey, "node.crt")
-	if err != nil {
-		return err
-	}
-	webCert, err := keyPair(certs.Web, id.WebKey, "web.crt")
-	if err != nil {
-		return err
-	}
 	// The view starts empty, so no node has left it, and the new Table holds
 	// no node to forget; a node already removed is never let in (Hint,
 	// transport.RequireNode).
@@ -234,11 +254,11 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	if _, err := view.load(s); err != nil {
 		return err
 	}
-	chain, verify, err := verifiers(certs.CA, view.lookup, c.cfg.Clock.Now)
+	m, err := c.memberOf(id, certs, view)
 	if err != nil {
 		return err
 	}
-	keyring := secrets.NewKeyring(id, fingerprint)
+	keyring := secrets.NewKeyring(id, m.fingerprint)
 	unusable, err := keyring.Refresh(s)
 	if err != nil {
 		return err
@@ -248,18 +268,77 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 		return err
 	}
 
-	c.certs, c.fingerprint = certs, fingerprint
-	c.store, c.hlc, c.keyring, c.view = s, stamps, keyring, view
-	c.nodeCert, c.webCert, c.chain, c.verify = nodeCert, webCert, chain, verify
+	c.store, c.hlc, c.keyring = s, stamps, keyring
 	c.probation.Store(int64(probation))
-	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member)
-	c.eligibility = membership.NewEligibility(c.cfg.Clock)
-	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, verify)
-	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
-	c.joins = join.NewServer(c)
 	c.reportUnusable(unusable)
+	c.become(id, m, view)
 	c.id = id // last: a Core with an identity is a member
 	return nil
+}
+
+// loadWorker sets up the state of a worker, which holds no store, from its
+// identity, certificates, and members, its member list as members.json
+// holds it, which must pass checkCached. The table starts with the last
+// known address of every approved member.
+func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members []nodefiles.Member) error {
+	if err := checkCached(id.ID, members); err != nil {
+		return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
+	}
+	view := newMemberView(id.ID)
+	view.set(members)
+	m, err := c.memberOf(id, certs, view)
+	if err != nil {
+		return err
+	}
+	c.cached = newMemberCache(c.cfg.DataDir, members, c.cfg.Log)
+	c.become(id, m, view)
+	for _, p := range lastKnownAddrs(id.ID, members) {
+		if err := c.table.Hint(p); err != nil {
+			return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
+		}
+	}
+	c.id = id // last: a Core with an identity is a member
+	return nil
+}
+
+// member is what loading a member, worker or not, makes of its files, before
+// any of it is kept: every check that can fail is made in memberOf.
+type member struct {
+	fingerprint string
+	certs       *heldCerts
+	chain       transport.ChainVerifier
+	verify      transport.PeerVerifier
+}
+
+// memberOf checks a member's certificates, and makes its peer checks against
+// view.
+func (c *Core) memberOf(id *nodefiles.Identity, certs nodefiles.Certs, view *memberView) (member, error) {
+	fingerprint, err := ca.Fingerprint(certs.CA)
+	if err != nil {
+		return member{}, fmt.Errorf("daemon: the cluster CA certificate: %w", err)
+	}
+	held, err := holdCerts(id, certs)
+	if err != nil {
+		return member{}, err
+	}
+	chain, verify, err := verifiers(certs.CA, view.lookup, c.cfg.Clock.Now)
+	if err != nil {
+		return member{}, err
+	}
+	return member{fingerprint: fingerprint, certs: held, chain: chain, verify: verify}, nil
+}
+
+// become keeps m, and makes the rest of a member's state, none of which can
+// fail. It leaves c.id to its caller, to set last.
+func (c *Core) become(id *nodefiles.Identity, m member, view *memberView) {
+	c.fingerprint, c.view = m.fingerprint, view
+	c.certs.Store(m.certs)
+	c.chain, c.verify = m.chain, m.verify
+	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member)
+	c.eligibility = membership.NewEligibility(c.cfg.Clock)
+	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
+	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
+	c.joins = join.NewServer(c)
 }
 
 // requireMember returns c if it is a member, and panics with a message naming
@@ -271,17 +350,31 @@ func (c *Core) requireMember(what string) *Core {
 	return c
 }
 
+// requireStore returns c if it is a member that holds a store, and panics
+// with a message naming what was asked of it otherwise: a worker holds none,
+// and nothing that needs one may be reached on it.
+func (c *Core) requireStore(what string) *Core {
+	if !c.requireMember(what).holdsStore() {
+		panic("daemon: " + what + " on a worker, which holds no store: its priority is NEVER")
+	}
+	return c
+}
+
+// holdsStore reports whether this member holds a store: it is not a worker.
+func (c *Core) holdsStore() bool { return c.store != nil }
+
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
 
-// Store is this node's store.
-func (c *Core) Store() *store.Store { return c.requireMember("Store").store }
+// Store is this node's store. It panics on a worker, which holds none.
+func (c *Core) Store() *store.Store { return c.requireStore("Store").store }
 
 // Table is what this node knows of its peers.
 func (c *Core) Table() *membership.Table { return c.requireMember("Table").table }
 
-// Keyring holds the data keys this node can unwrap.
-func (c *Core) Keyring() *secrets.Keyring { return c.requireMember("Keyring").keyring }
+// Keyring holds the data keys this node can unwrap. It panics on a worker,
+// which holds no wrap of a data key (spec §8).
+func (c *Core) Keyring() *secrets.Keyring { return c.requireStore("Keyring").keyring }
 
 // Clock is the node's clock.
 func (c *Core) Clock() clock.Clock { return c.cfg.Clock }
@@ -292,8 +385,8 @@ func (c *Core) ClusterFingerprint() string { return c.requireMember("ClusterFing
 
 // CACertificates are the cluster CA and web CA certificates, as PEM.
 func (c *Core) CACertificates() (caPEM, webCAPEM []byte) {
-	c.requireMember("CACertificates")
-	return c.certs.CA, c.certs.WebCA
+	certs := c.requireMember("CACertificates").certs.Load().pem
+	return certs.CA, certs.WebCA
 }
 
 // Joins is this node's JoinService, and the decisions on pending joins.
@@ -307,9 +400,9 @@ func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
 func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
 // Close closes the store of a member, which must not be running. An
-// uninitialized Core holds nothing to close.
+// uninitialized Core, and a worker, hold nothing to close.
 func (c *Core) Close() error {
-	if c.id == nil {
+	if c.id == nil || !c.holdsStore() {
 		return nil
 	}
 	if err := c.store.Close(); err != nil {

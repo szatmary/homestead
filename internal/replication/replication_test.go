@@ -125,6 +125,14 @@ func (peerService) Heartbeat(context.Context, *pb.HeartbeatRequest) (*pb.Heartbe
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no heartbeats")
 }
 
+func (peerService) RenewCert(context.Context, *pb.RenewCertRequest) (*pb.RenewCertResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no renewals")
+}
+
+func (peerService) Members(context.Context, *pb.MembersRequest, pbconnect.PeerServiceMembersServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "replication tests serve no member list")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

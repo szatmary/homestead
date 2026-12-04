@@ -211,11 +211,18 @@ func (c *Core) reloadMembers() error {
 			"this node's own node record is missing from its store: it runs outside the cluster, and neither replicates nor leads",
 			fmt.Errorf("the store holds no node record of node %s", c.id.ID))
 	}
+	c.announceViewChange()
+	return nil
+}
+
+// announceViewChange wakes what waits on a change of the member view, which
+// the Table does not announce: the replicator, or on a worker,
+// followMembers.
+func (c *Core) announceViewChange() {
 	select {
 	case c.viewChanged <- struct{}{}:
 	default: // a wake-up is already pending
 	}
-	return nil
 }
 
 // reloadProbation reloads the cluster's probation period from the store.

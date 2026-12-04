@@ -8,19 +8,21 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// memberView is this node's member list as its store holds it, in memory: the
-// state, priority and certificate key of every node record, each checked by
-// records.Check. It answers the Table's member queries and the peer
-// checks, which therefore never read the store. The owner reloads it whenever
-// a node record changes.
+// memberView is this node's member list, in memory: the state, priority and
+// certificate key of every node record. On a node that holds a store it is
+// the store's node records, each checked by records.Check, and the owner
+// reloads it whenever a node record changes (load). On a worker it is the
+// member list the worker was last given (set). It answers the Table's member
+// queries and the peer checks, which therefore never read the store.
 type memberView struct {
 	self uuid.UUID
 
-	loading sync.Mutex // serializes load, so an older read never replaces a newer one
+	loading sync.Mutex // serializes load and set, so an older list never replaces a newer one
 
 	mu    sync.RWMutex
 	nodes map[uuid.UUID]memberRecord
@@ -54,8 +56,27 @@ func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 		// records.Nodes checked that the id is a UUID in canonical form.
 		nodes[uuid.MustParse(n.GetId())] = memberRecord{state: n.GetState(), priority: n.GetPriority(), certPublicKey: n.GetCertPublicKey()}
 	}
-	// Only load writes v.nodes, and loads are serialized, so v.nodes is the
-	// view as the last load left it.
+	return v.replace(nodes), nil
+}
+
+// set replaces the view with members, a worker's member list, and returns
+// the nodes that left the member list, as load does.
+func (v *memberView) set(members []nodefiles.Member) (left []uuid.UUID) {
+	v.loading.Lock()
+	defer v.loading.Unlock()
+	nodes := make(map[uuid.UUID]memberRecord, len(members))
+	for _, m := range members {
+		nodes[m.ID] = memberRecord{state: m.State, priority: m.Priority, certPublicKey: m.CertPublicKey}
+	}
+	return v.replace(nodes)
+}
+
+// replace replaces the view with nodes, and returns the nodes that left the
+// member list: APPROVED in the view before, and not now. v.loading must be
+// held.
+func (v *memberView) replace(nodes map[uuid.UUID]memberRecord) (left []uuid.UUID) {
+	// Only replace writes v.nodes, and its callers are serialized, so
+	// v.nodes is the view as the last of them left it.
 	for id, before := range v.nodes {
 		if before.state == pb.NodeState_NODE_STATE_APPROVED && nodes[id].state != pb.NodeState_NODE_STATE_APPROVED {
 			left = append(left, id)
@@ -64,7 +85,7 @@ func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.nodes = nodes
-	return left, nil
+	return left
 }
 
 // member is the Table's member view: the recorded priority of node id, and

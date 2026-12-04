@@ -38,6 +38,52 @@ service PeerService {
   // once the caller is no longer an approved, leader-eligible member, and
   // Unavailable when the responder's store closes.
   rpc Replicate(ReplicateRequest) returns (stream ReplicateResponse);
+
+  // RenewCert issues the caller a new node certificate and web certificate
+  // together (spec §9), for the keys its node record holds, naming hostname.
+  // If hostname differs from the record's, the leader first writes it to the
+  // record, so it must be one DNS label. It is the one call that a caller
+  // whose node certificate has expired may make: it must still be an
+  // approved member that proves its key. A REMOVED caller is refused as
+  // removed. Only the leader answers, and the call is never relayed, since
+  // the caller's identity, from its certificate, is what it asks about. Any
+  // other node refuses it with FailedPrecondition and a NotLeader detail,
+  // which names the leader it knows of, if any.
+  rpc RenewCert(RenewCertRequest) returns (RenewCertResponse);
+
+  // Members streams the member list to a worker (spec §13), which holds no
+  // store: every APPROVED and REMOVED node record, the caller's own
+  // included, so it learns its own priority. Any leader-eligible node
+  // serves it, from its own store, to any approved member. The first
+  // message carries the list as the responder holds it, and each later one
+  // the whole list again, after a node record changes. Every end of the
+  // stream carries a code: PermissionDenied once the caller is no longer an
+  // approved member, Unavailable when the responder's store closes or the
+  // responder stops, and FailedPrecondition from a worker, which holds no
+  // list to serve.
+  rpc Members(MembersRequest) returns (stream MembersResponse);
+}
+
+message RenewCertRequest {
+  string hostname = 1; // the caller's hostname, one DNS label, which the certificates name
+}
+
+message RenewCertResponse {
+  bytes node_cert_pem = 1;
+  bytes web_cert_pem = 2;
+}
+
+// NotLeader is the detail of RenewCert's refusal by a node that does not
+// lead: the leader it knows of, at which the caller calls again.
+message NotLeader {
+  string leader_id = 1; // canonical UUID text; empty when the node knows of no leader
+  string leader_addr = 2; // host:port; empty when the node knows of no leader, or not its address
+}
+
+message MembersRequest {}
+
+message MembersResponse {
+  repeated Record members = 1; // node records, each APPROVED or REMOVED
 }
 
 message MergeRequest {
