@@ -11,7 +11,8 @@ import (
 // secret list and secret rm.
 
 // setSecret is `homestead secret set NAME`: it stores the value that it reads
-// from standard input, which it never shows.
+// from standard input, which it never shows. An empty value is refused: it is
+// a script that forgot to give one.
 func (c *invocation) setSecret(args []string) error {
 	name, err := c.parse("secret set", args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {
@@ -25,6 +26,9 @@ func (c *invocation) setSecret(args []string) error {
 	value, err := c.readValue(fmt.Sprintf("Value of %s: ", name), "the secret's value")
 	if err != nil {
 		return err
+	}
+	if len(value) == 0 {
+		return fmt.Errorf("the value of %s is empty, as standard input held nothing, so nothing was sent: give the value on standard input", name)
 	}
 	if _, err := r.secrets.Set(context.Background(), &pb.SecretsServiceSetRequest{Name: name, Value: value}); err != nil {
 		return r.fail(err)

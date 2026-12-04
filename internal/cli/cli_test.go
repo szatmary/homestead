@@ -337,6 +337,23 @@ func TestSecretSetReadsStdin(t *testing.T) {
 	}
 }
 
+// secret set with nothing on standard input, as a script that forgot to pipe
+// the value in, is refused, and sends nothing.
+func TestSecretSetRefusesAnEmptyValue(t *testing.T) {
+	c := newCluster(t, noGPU)
+	before := c.admin.dials.to(c.n.cfg.ListenAddr)
+	r := c.admin.run("", "secret", "set", "app/db-password")
+	if r.code != 1 || !strings.Contains(r.stderr, "empty") {
+		t.Errorf("secret set with nothing on standard input = %v, want exit 1, saying the value is empty", r)
+	}
+	if got := c.admin.dials.to(c.n.cfg.ListenAddr) - before; got != 0 {
+		t.Errorf("secret set with an empty value opened %d connections to the node, want none", got)
+	}
+	if r := c.admin.succeeds(t, "", "secret", "list"); r.stdout != "" {
+		t.Errorf("after secret set with an empty value, secret list = %v, want no names", r)
+	}
+}
+
 // A token that the cluster no longer accepts, as one revoked, makes every
 // remote command tell the user to log in again.
 func TestRevokedTokenAsksToLogInAgain(t *testing.T) {
