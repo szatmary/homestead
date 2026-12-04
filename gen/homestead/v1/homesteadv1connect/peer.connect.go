@@ -38,6 +38,8 @@ const (
 	PeerServiceMembersProcedure = "/homestead.v1.PeerService/Members"
 	// PeerServiceLeaveProcedure is the procedure name of the PeerService's Leave RPC.
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
+	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
+	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
 )
 
 var (
@@ -88,6 +90,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Leave"),
 			Procedure:  PeerServiceLeaveProcedure,
+		}
+	})
+	peerServiceIssueSetupCodeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("IssueSetupCode"),
+			Procedure:  PeerServiceIssueSetupCodeProcedure,
 		}
 	})
 )
@@ -145,6 +154,19 @@ type PeerServiceClient interface {
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
+	// IssueSetupCode issues a new setup code, replacing any earlier one, with
+	// which the admin sets a new password at the web page's setup form (spec
+	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
+	// node that does not lead (LocalService.ResetPassword). The leader makes
+	// the code, stores its hash as a system secret, and returns the code. It
+	// answers only a caller whose node record, in its store, is approved and
+	// leader-eligible (priority other than NEVER): such a node already holds
+	// the data key and every system secret, so the code gives it nothing new.
+	// Any other caller, a worker among them, is refused with PermissionDenied.
+	// Like RenewCert, only the leader answers, and the call is never relayed:
+	// any other node refuses it with FailedPrecondition and a NotLeader
+	// detail.
+	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -246,6 +268,19 @@ type PeerServiceHandler interface {
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
+	// IssueSetupCode issues a new setup code, replacing any earlier one, with
+	// which the admin sets a new password at the web page's setup form (spec
+	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
+	// node that does not lead (LocalService.ResetPassword). The leader makes
+	// the code, stores its hash as a system secret, and returns the code. It
+	// answers only a caller whose node record, in its store, is approved and
+	// leader-eligible (priority other than NEVER): such a node already holds
+	// the data key and every system secret, so the code gives it nothing new.
+	// Any other caller, a worker among them, is refused with PermissionDenied.
+	// Like RenewCert, only the leader answers, and the call is never relayed:
+	// any other node refuses it with FailedPrecondition and a NotLeader
+	// detail.
+	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -260,6 +295,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceRenewCertSpec(), Handler: adapter.renewCert},
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
+		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
 	)
 }
 
@@ -324,6 +360,10 @@ func (UnimplementedPeerServiceHandler) Leave(context.Context, *v1.LeaveRequest) 
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Leave is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.IssueSetupCode is not implemented")
+}
+
 type peerServiceClient struct {
 	client *connect.Client
 }
@@ -379,6 +419,14 @@ func (c *peerServiceClient) Members(ctx context.Context, req *v1.MembersRequest)
 func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.LeaveResponse, error) {
 	var res v1.LeaveResponse
 	if err := c.client.CallUnary(ctx, peerServiceLeaveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) IssueSetupCode(ctx context.Context, req *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
+	var res v1.IssueSetupCodeResponse
+	if err := c.client.CallUnary(ctx, peerServiceIssueSetupCodeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -456,6 +504,18 @@ func (h peerServiceHandler) leave(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Leave(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) issueSetupCode(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IssueSetupCodeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.IssueSetupCode(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -21,11 +21,12 @@ import (
 	"github.com/szatmary/homestead/internal/records/recordstest"
 )
 
-// The node calls of join.Server, RenewCert and Members, are served here as
-// on a node's port: over real node connections, behind transport.RequireNode
-// (nodetest). The connections' certificates come from nodetest's cluster CA,
-// and its member list decides who passes the peer checks; the leader's
-// store, a daemon.Core's, decides the rest.
+// The node calls of join.Server, RenewCert, Members, Leave and
+// IssueSetupCode, are served here as on a node's port: over real node
+// connections, behind transport.RequireNode (nodetest). The connections'
+// certificates come from nodetest's cluster CA, and its member list decides
+// who passes the peer checks; the leader's store, a daemon.Core's, decides
+// the rest.
 
 // peers is PeerService with join.Server's calls, and no other.
 type peers struct {
@@ -43,6 +44,10 @@ func (p peers) Members(ctx context.Context, req *pb.MembersRequest, stream pbcon
 
 func (p peers) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	return p.joins.Leave(ctx, req)
+}
+
+func (p peers) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
+	return p.joins.IssueSetupCode(ctx, req)
 }
 
 // servePeer serves h as n's port until the test ends, and returns its

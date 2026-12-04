@@ -71,11 +71,31 @@ service PeerService {
   // refuses it with FailedPrecondition and a NotLeader detail. A caller
   // already removed is refused as removed.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
+
+  // IssueSetupCode issues a new setup code, replacing any earlier one, with
+  // which the admin sets a new password at the web page's setup form (spec
+  // §15, "Setup and login"): `homestead reset-password` on a leader-eligible
+  // node that does not lead (LocalService.ResetPassword). The leader makes
+  // the code, stores its hash as a system secret, and returns the code. It
+  // answers only a caller whose node record, in its store, is approved and
+  // leader-eligible (priority other than NEVER): such a node already holds
+  // the data key and every system secret, so the code gives it nothing new.
+  // Any other caller, a worker among them, is refused with PermissionDenied.
+  // Like RenewCert, only the leader answers, and the call is never relayed:
+  // any other node refuses it with FailedPrecondition and a NotLeader
+  // detail.
+  rpc IssueSetupCode(IssueSetupCodeRequest) returns (IssueSetupCodeResponse);
 }
 
 message LeaveRequest {}
 
 message LeaveResponse {}
+
+message IssueSetupCodeRequest {}
+
+message IssueSetupCodeResponse {
+  string setup_code = 1; // the new eight-character setup code, which replaces any earlier one
+}
 
 message RenewCertRequest {
   string hostname = 1; // the caller's hostname, one DNS label, which the certificates name
@@ -86,8 +106,9 @@ message RenewCertResponse {
   bytes web_cert_pem = 2;
 }
 
-// NotLeader is the detail of the refusal of RenewCert or Leave by a node that
-// does not lead: the leader it knows of, at which the caller calls again.
+// NotLeader is the detail of the refusal of RenewCert, Leave or
+// IssueSetupCode by a node that does not lead: the leader it knows of, at
+// which the caller calls again.
 message NotLeader {
   string leader_id = 1; // canonical UUID text; empty when the node knows of no leader
   string leader_addr = 2; // host:port; empty when the node knows of no leader, or not its address
