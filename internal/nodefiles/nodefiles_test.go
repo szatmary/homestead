@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -709,8 +710,9 @@ func TestLoadCertsNamesAMissingFile(t *testing.T) {
 func TestMembersRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := []Member{
-		{ID: uuid.New(), CertPublicKey: []byte{1, 2, 3}, Approved: true, Addr: "10.0.0.2:7443"},
-		{ID: uuid.New(), CertPublicKey: []byte{4, 5}, Approved: false, Addr: "10.0.0.3:7443"},
+		{ID: uuid.New(), CertPublicKey: []byte{1, 2, 3}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NEVER, Addr: "10.0.0.2:7443"},
+		{ID: uuid.New(), CertPublicKey: []byte{4, 5}, State: pb.NodeState_NODE_STATE_REMOVED, Priority: pb.Priority_PRIORITY_PREFER, Addr: "10.0.0.3:7443"},
+		{ID: uuid.New(), CertPublicKey: []byte{6}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID}, // no address known
 	}
 	if err := SaveMembers(dir, want); err != nil {
 		t.Fatal(err)
@@ -722,11 +724,8 @@ func TestMembersRoundTrip(t *testing.T) {
 	if len(got) != len(want) {
 		t.Fatalf("got %d members, want %d", len(got), len(want))
 	}
-	for i := range want {
-		if got[i].ID != want[i].ID || string(got[i].CertPublicKey) != string(want[i].CertPublicKey) ||
-			got[i].Approved != want[i].Approved || got[i].Addr != want[i].Addr {
-			t.Fatalf("member %d = %+v, want %+v", i, got[i], want[i])
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("members = %+v, want %+v", got, want)
 	}
 }
 

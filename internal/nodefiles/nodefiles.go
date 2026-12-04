@@ -91,13 +91,18 @@ type Local struct {
 	Priority pb.Priority `json:"priority"`
 }
 
-// Member is one entry of the cached member list. CertPublicKey is the PKIX DER
-// of the member's ML-DSA-65 certificate key, as its node record holds it.
+// Member is one entry of the cached member list, members.json: what a node
+// that holds no store, a worker, needs of one member for its member view and
+// its peer checks. CertPublicKey is the PKIX DER of the member's ML-DSA-65
+// certificate key, and State and Priority are as its node record holds them:
+// a REMOVED member stays in the list, so the node can tell it so. Addr is its
+// last known address, host:port, or empty if none is known.
 type Member struct {
-	ID            uuid.UUID `json:"id"`
-	CertPublicKey []byte    `json:"cert_public_key"`
-	Approved      bool      `json:"approved"`
-	Addr          string    `json:"addr"`
+	ID            uuid.UUID    `json:"id"`
+	CertPublicKey []byte       `json:"cert_public_key"`
+	State         pb.NodeState `json:"state"`
+	Priority      pb.Priority  `json:"priority"`
+	Addr          string       `json:"addr"`
 }
 
 // ErrInsecure reports a key file readable by someone other than its owner.
@@ -338,7 +343,7 @@ func LoadCerts(dir string) (Certs, error) {
 	return c, nil
 }
 
-// SaveMembers writes the cached member list.
+// SaveMembers writes the cached member list, atomically.
 func SaveMembers(dir string, m []Member) error {
 	return saveJSON(dir, membersFile, m)
 }
