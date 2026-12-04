@@ -522,12 +522,20 @@ func TestLogoutInvalidatesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.svc.Logout(gone.Value); err != nil {
+	cleared, err := f.svc.Logout(gone.Value)
+	if err != nil {
 		t.Fatalf("Logout = %v", err)
+	}
+	// The cookie Logout returns clears the session's from the browser: the
+	// same cookie, by its name, path and attributes, with no value, expired.
+	if cleared.Name != SessionCookie || cleared.Value != "" || cleared.MaxAge >= 0 ||
+		cleared.Path != gone.Path || cleared.HttpOnly != gone.HttpOnly || cleared.Secure != gone.Secure || cleared.SameSite != gone.SameSite {
+		t.Fatalf("Logout's cookie = %v; want %s, empty, expired, with the attributes of %v", cleared, SessionCookie, gone)
 	}
 	_, err = f.svc.Authenticate(cookieHeader(gone))
 	wantErr(t, "Authenticate after Logout", err, ErrUnauthenticated)
-	wantErr(t, "Logout again", f.svc.Logout(gone.Value), ErrUnauthenticated)
+	_, err = f.svc.Logout(gone.Value)
+	wantErr(t, "Logout again", err, ErrUnauthenticated)
 	if _, err := f.svc.Authenticate(cookieHeader(kept)); err != nil {
 		t.Fatalf("Authenticate with another session = %v", err)
 	}
@@ -1378,7 +1386,7 @@ func TestServiceOnANodeThatHoldsNoStore(t *testing.T) {
 		"CompleteSetup":               func() error { return f.svc.CompleteSetup(code, "battery staple", addrA) },
 		"Login":                       func() error { _, err := f.svc.Login("correct horse", addrA); return err },
 		"ChangePassword":              func() error { return f.svc.ChangePassword("correct horse", "battery staple", addrA) },
-		"Logout":                      func() error { return f.svc.Logout(cookie.Value) },
+		"Logout":                      func() error { _, err := f.svc.Logout(cookie.Value); return err },
 		"SweepSessions":               func() error { return f.svc.SweepSessions() },
 		"CreateToken":                 func() error { _, _, err := f.svc.CreateToken("other", ScopeRead); return err },
 		"RevokeToken":                 func() error { return f.svc.RevokeToken(rec.GetId()) },
