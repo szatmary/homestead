@@ -3,7 +3,9 @@ package clustertest
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -27,6 +29,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -312,7 +315,8 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	})
 }
 
-// No call returns a secret's value: not the read calls, and not Watch.
+// No call returns a secret's value, nor the sealed bytes the store holds of
+// it: not the read calls, and not Watch.
 func TestNoRPCReturnsSecretValue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -323,6 +327,15 @@ func TestNoRPCReturnsSecretValue(t *testing.T) {
 		if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: "app/marked", Value: marker}); err != nil {
 			t.Fatal(err)
 		}
+		stored, ok, err := leader.Core.Store().Get(store.Key{Kind: store.KindSecret, ID: "app/marked"})
+		if err != nil || !ok {
+			t.Fatalf("the store's record of the secret: %v, %v", ok, err)
+		}
+		rec := &pb.SecretRecord{}
+		if err := proto.Unmarshal(stored.Value, rec); err != nil {
+			t.Fatal(err)
+		}
+		sealed := rec.GetSealed()
 		id := &pb.NodesServiceGetRequest{Id: leader.Core.ID().String()}
 		responses := map[string]func() (proto.Message, error){
 			"SetupService.Status": func() (proto.Message, error) {
@@ -362,10 +375,67 @@ func TestNoRPCReturnsSecretValue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(wire, marker) || bytes.Contains(text, marker) {
-				t.Errorf("%s returns the secret's value", name)
+			for what, secret := range map[string][]byte{"value": marker, "sealed value": sealed} {
+				if bytes.Contains(wire, secret) || bytes.Contains(text, secret) || bytes.Contains(text, []byte(base64.StdEncoding.EncodeToString(secret))) {
+					t.Errorf("%s returns the secret's %s", name, what)
+				}
 			}
 		}
+	})
+}
+
+// SetupService.Complete and AuthService.ChangePassword answer a wrong code
+// or password PermissionDenied, and a new password that is too short
+// InvalidArgument, and change nothing.
+func TestSetupAndPasswordCallsAnswerTheirCodes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		svc, err := leader.Core.Auth()
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := svc.IssueSetupCode(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrong := []byte(code)
+		if wrong[0] == '2' {
+			wrong[0] = '3'
+		} else {
+			wrong[0] = '2'
+		}
+		// Each call comes from an address of its own, so that the limit on
+		// failed attempts (auth.Limiter) answers none in its place.
+		calls := 0
+		next := func() publicAPI {
+			calls++
+			return c.publicAPI(t, fmt.Sprintf("192.0.2.%d:40000", 100+calls), leader)
+		}
+		complete := func(code, password string) error {
+			_, err := next().setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Code: code, Password: password})
+			return err
+		}
+		wantCode(t, "SetupService.Complete with a wrong code", complete(string(wrong), password), connect.CodePermissionDenied)
+		wantCode(t, "SetupService.Complete with a password of 7 characters", complete(code, "seven c"), connect.CodeInvalidArgument)
+		if status, err := next().setup.Status(t.Context(), &pb.SetupServiceStatusRequest{}); err != nil || !status.GetNeeded() {
+			t.Fatalf("SetupService.Status after the refused calls = %v, %v; want setup still needed", status, err)
+		}
+		if err := complete(code, password); err != nil {
+			t.Fatalf("SetupService.Complete = %v", err)
+		}
+
+		session := withCookie(t.Context(), logInThrough(t, next()))
+		change := func(old, replacement string) error {
+			_, err := next().auth.ChangePassword(session, &pb.AuthServiceChangePasswordRequest{OldPassword: old, NewPassword: replacement})
+			return err
+		}
+		wantCode(t, "AuthService.ChangePassword with a wrong password", change("not the password", "another horse battery"), connect.CodePermissionDenied)
+		wantCode(t, "AuthService.ChangePassword to a password of 7 characters", change(password, "seven c"), connect.CodeInvalidArgument)
+		if _, err := next().nodes.List(session, &pb.NodesServiceListRequest{}); err != nil {
+			t.Fatalf("NodesService.List with the session after the refused changes = %v, want it still valid", err)
+		}
+		logInThrough(t, next()) // with the password set up
 	})
 }
 
