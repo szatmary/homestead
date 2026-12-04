@@ -1,7 +1,7 @@
 // Package records decodes the typed records the cluster keeps in the store,
 // and checks the rules their contents must follow (CheckSticky,
-// CheckReplicator). It only reads; writers go through the store with the same
-// encodings.
+// CheckNodeRecord, CheckReplicator). It only reads; writers go through the
+// store with the same encodings.
 package records
 
 import (
@@ -31,8 +31,8 @@ const defaultProbation = 60 * time.Second
 // maxProbationSeconds is the largest number of seconds a time.Duration holds.
 const maxProbationSeconds = math.MaxInt64 / int64(time.Second)
 
-// Nodes returns every live node record. A record that does not decode is an
-// error naming its key.
+// Nodes returns every live node record. A record that CheckNodeRecord refuses
+// is an error naming its key.
 func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
 	recs, err := s.List(store.KindNode)
 	if err != nil {
@@ -40,20 +40,21 @@ func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
 	}
 	nodes := make([]*pb.NodeRecord, len(recs))
 	for i, r := range recs {
-		if nodes[i], err = decodeNode(r); err != nil {
+		if nodes[i], err = checkedNode(r); err != nil {
 			return nil, err
 		}
 	}
 	return nodes, nil
 }
 
-// Node returns the live node record for id; ok is false if there is none.
+// Node returns the live node record for id; ok is false if there is none. A
+// record that CheckNodeRecord refuses is an error naming it.
 func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 	r, ok, err := s.Get(store.Key{Kind: store.KindNode, ID: id.String()})
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	n, err := decodeNode(r)
+	n, err := checkedNode(r)
 	if err != nil {
 		return nil, false, err
 	}
@@ -106,7 +107,7 @@ var ErrNotReplicator = errors.New("records: may not replicate the store")
 // leader-eligible member, with which this node may exchange store records.
 // For a node that may not, the error satisfies errors.Is(err,
 // ErrNotReplicator) and names the node and why. Any other error, from reading
-// s or from a node record with no valid priority, does not.
+// s or from a node record that CheckNodeRecord refuses, does not.
 func CheckReplicator(s *store.Store, id uuid.UUID) error {
 	n, ok, err := Node(s, id)
 	if err != nil {
@@ -118,11 +119,9 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
 		return fmt.Errorf("%w: the member list records %s as %v, not APPROVED", ErrNotReplicator, id, n.GetState())
 	}
-	_, ranked, err := rank.PriorityValue(n.GetPriority())
-	if err != nil {
-		return fmt.Errorf("records: the node record of %s: %w", id, err)
-	}
-	if !ranked {
+	// Node checked the priority: NEVER is the one valid priority without a
+	// rank.
+	if n.GetPriority() == pb.Priority_PRIORITY_NEVER {
 		return fmt.Errorf("%w: the member list records %s as a worker (priority %v)", ErrNotReplicator, id, n.GetPriority())
 	}
 	return nil
@@ -168,6 +167,74 @@ func decodeNode(r store.Record) (*pb.NodeRecord, error) {
 		return nil, fmt.Errorf("decode node record %q: %w", r.Key.ID, err)
 	}
 	return n, nil
+}
+
+// CheckNodeRecord returns an error, naming the record and what is wrong,
+// unless r, if it is a live node record, holds a node record that every node
+// can act on:
+//   - its value decodes, and its id is the UUID of its key, in canonical
+//     form;
+//   - its state is PENDING, APPROVED or REMOVED, and its priority is NEVER,
+//     PREFER, NORMAL or AVOID;
+//   - a PENDING or APPROVED record carries all three of the node's public
+//     keys, which signing its certificates, checking its peers, and wrapping
+//     the data key for it need. A REMOVED record needs none.
+//
+// Any other record passes. Every record received from another node, and
+// every record written, must pass this check, so that a node's member view
+// never meets a record it cannot rank.
+func CheckNodeRecord(r store.Record) error {
+	if r.Key.Kind != store.KindNode || r.Deleted {
+		return nil
+	}
+	_, err := checkedNode(r)
+	return err
+}
+
+// checkedNode decodes r, a live node record, and returns it if it passes
+// CheckNodeRecord.
+func checkedNode(r store.Record) (*pb.NodeRecord, error) {
+	n, err := decodeNode(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkNode(r.Key.ID, n); err != nil {
+		return nil, fmt.Errorf("records: node record %q: %w", r.Key.ID, err)
+	}
+	return n, nil
+}
+
+// checkNode applies CheckNodeRecord's rules to n, stored under key id.
+func checkNode(id string, n *pb.NodeRecord) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed == uuid.Nil || parsed.String() != id {
+		return fmt.Errorf("the key is not a node's UUID in canonical form")
+	}
+	if n.GetId() != id {
+		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
+	}
+	if _, _, err := rank.PriorityValue(n.GetPriority()); err != nil {
+		return err
+	}
+	switch n.GetState() {
+	case pb.NodeState_NODE_STATE_REMOVED:
+		return nil
+	case pb.NodeState_NODE_STATE_PENDING, pb.NodeState_NODE_STATE_APPROVED:
+		for _, key := range []struct {
+			field string
+			value []byte
+		}{
+			{"cert_public_key", n.GetCertPublicKey()},
+			{"wrap_public_key", n.GetWrapPublicKey()},
+			{"web_public_key", n.GetWebPublicKey()},
+		} {
+			if len(key.value) == 0 {
+				return fmt.Errorf("it is %v but has no %s", n.GetState(), key.field)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
 // KeyWraps returns every live key-wrap record.

@@ -17,8 +17,10 @@ import (
 func TestNodesAndNode(t *testing.T) {
 	f := storetest.New(t)
 	a, b := uuid.New(), uuid.New()
-	f.Put(t, store.Key{Kind: store.KindNode, ID: a.String()}, &pb.NodeRecord{Id: a.String(), Name: "alpha", State: pb.NodeState_NODE_STATE_APPROVED})
-	f.Put(t, store.Key{Kind: store.KindNode, ID: b.String()}, &pb.NodeRecord{Id: b.String(), Name: "beta"})
+	alpha := validNode(a, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	alpha.Name = "alpha"
+	f.Put(t, store.Key{Kind: store.KindNode, ID: a.String()}, alpha)
+	f.Put(t, store.Key{Kind: store.KindNode, ID: b.String()}, validNode(b, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NEVER))
 
 	nodes, err := Nodes(f.Store)
 	if err != nil || len(nodes) != 2 {
@@ -132,10 +134,102 @@ func TestCheckSticky(t *testing.T) {
 	}
 }
 
+// validNode returns a node record of id that CheckNodeRecord accepts in any
+// state: it carries all three public keys. The keys are placeholders, since
+// the check asks only that they are present.
+func validNode(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
+	return &pb.NodeRecord{
+		Id:            id.String(),
+		Name:          "node",
+		State:         state,
+		Priority:      priority,
+		CertPublicKey: []byte("cert key"),
+		WrapPublicKey: []byte("wrap key"),
+		WebPublicKey:  []byte("web key"),
+	}
+}
+
+func TestCheckNodeRecord(t *testing.T) {
+	id := uuid.New()
+	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
+	record := func(edit func(n *pb.NodeRecord)) store.Record {
+		n := validNode(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+		edit(n)
+		b, err := proto.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.Record{Key: nodeKey, Value: b, Sticky: n.GetState() == pb.NodeState_NODE_STATE_REMOVED}
+	}
+	keep := func(*pb.NodeRecord) {}
+	withState := func(s pb.NodeState) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.State = s } }
+	withPriority := func(p pb.Priority) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Priority = p } }
+
+	for name, tc := range map[string]struct {
+		r       store.Record
+		wantErr string // "" for a record that passes; otherwise text the error must contain
+	}{
+		"approved":                {r: record(keep)},
+		"pending":                 {r: record(withState(pb.NodeState_NODE_STATE_PENDING))},
+		"approved worker (NEVER)": {r: record(withPriority(pb.Priority_PRIORITY_NEVER))},
+		"approved, PREFER":        {r: record(withPriority(pb.Priority_PRIORITY_PREFER))},
+		"approved, AVOID":         {r: record(withPriority(pb.Priority_PRIORITY_AVOID))},
+		"removed, with no keys": {r: record(func(n *pb.NodeRecord) {
+			withState(pb.NodeState_NODE_STATE_REMOVED)(n)
+			n.CertPublicKey, n.WrapPublicKey, n.WebPublicKey = nil, nil, nil
+		})},
+		"deleted":                        {r: store.Record{Key: nodeKey, Deleted: true}},
+		"a setting, which is not a node": {r: store.Record{Key: store.Key{Kind: store.KindSetting, ID: "s"}, Value: []byte{0xff}}},
+		"does not decode":                {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
+		"no state":                       {r: record(withState(pb.NodeState_NODE_STATE_UNSPECIFIED)), wantErr: "state"},
+		"unknown state":                  {r: record(withState(pb.NodeState(99))), wantErr: "state"},
+		"no priority":                    {r: record(withPriority(pb.Priority_PRIORITY_UNSPECIFIED)), wantErr: "invalid priority"},
+		"unknown priority":               {r: record(withPriority(pb.Priority(99))), wantErr: "invalid priority"},
+		"id is not the key's":            {r: record(func(n *pb.NodeRecord) { n.Id = uuid.NewString() }), wantErr: "id"},
+		"id is not canonical":            {r: record(func(n *pb.NodeRecord) { n.Id = strings.ToUpper(n.Id) }), wantErr: "id"},
+		"approved, no certificate key":   {r: record(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
+		"approved, no wrapping key":      {r: record(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
+		"approved, no web key":           {r: record(func(n *pb.NodeRecord) { n.WebPublicKey = nil }), wantErr: "web_public_key"},
+		"pending, no certificate key": {
+			r:       record(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_PENDING; n.CertPublicKey = nil }),
+			wantErr: "cert_public_key",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := CheckNodeRecord(tc.r)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckNodeRecord = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.r.Key.ID) {
+				t.Fatalf("CheckNodeRecord = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestNodeReadersCheckEachRecord(t *testing.T) {
+	f := storetest.New(t)
+	good, bad := uuid.New(), uuid.New()
+	f.Put(t, store.Key{Kind: store.KindNode, ID: good.String()}, validNode(good, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	if _, err := Nodes(f.Store); err != nil {
+		t.Fatalf("Nodes = %v with only a valid record", err)
+	}
+	f.Put(t, store.Key{Kind: store.KindNode, ID: bad.String()}, validNode(bad, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED))
+	if _, err := Nodes(f.Store); err == nil || !strings.Contains(err.Error(), bad.String()) || !strings.Contains(err.Error(), "invalid priority") {
+		t.Fatalf("Nodes = %v; want an error naming %s and its invalid priority", err, bad)
+	}
+	if _, _, err := Node(f.Store, bad); err == nil || !strings.Contains(err.Error(), bad.String()) || !strings.Contains(err.Error(), "invalid priority") {
+		t.Fatalf("Node = %v; want an error naming %s and its invalid priority", err, bad)
+	}
+}
+
 func TestCheckReplicator(t *testing.T) {
 	node := func(state pb.NodeState, priority pb.Priority) func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
 		return func(t *testing.T, f storetest.Fixture, id uuid.UUID) {
-			m := &pb.NodeRecord{Id: id.String(), State: state, Priority: priority}
+			m := validNode(id, state, priority)
 			b, err := proto.Marshal(m)
 			if err != nil {
 				t.Fatal(err)
