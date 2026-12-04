@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -19,15 +20,18 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -214,6 +218,38 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	})
 }
 
+// A token record in the store that fails its own check, as disk corruption
+// or a rule tightened since leaves one, is the node's failure, not the
+// caller's. Every call with a bearer token reads every token record, so each
+// is Internal, saying only "internal error", and the node logs what failed,
+// naming the record.
+func TestStoredTokenThatFailsItsCheckIsInternal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		public := c.publicAPI(t, browserAddr, leader)
+		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
+		const id = "corrupt-token"
+		bad, err := proto.Marshal(&pb.TokenRecord{Id: id, Name: "", Scope: records.ScopeRead, Sha256: make([]byte, 32), Created: timestamppb.New(start)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Straight into the store, as no write of a node's would take it.
+		if _, err := leader.Core.Store().Put(hlc.New(leader.Core.ID(), c.clock, hlc.Stamp{}), store.Key{Kind: store.KindToken, ID: id}, bad, false); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = public.nodes.List(read, &pb.NodesServiceListRequest{})
+		wantCode(t, "NodesService.List with a token, beside a token record that fails its check", err, connect.CodeInternal)
+		if ce, ok := errors.AsType[*connect.Error](err); !ok || ce.Message() != "internal error" {
+			t.Fatalf("NodesService.List = %v, want only %q", err, "internal error")
+		}
+		if lines := leader.logged(slog.LevelError, "public API call failed"); len(lines) != 1 || !strings.Contains(lines[0], id) {
+			t.Fatalf("the node logged %q at Error, want one line naming the record %s", lines, id)
+		}
+	})
+}
+
 // TokenService answers a token it may not create, and one it cannot revoke,
 // with the code public.proto gives it, and writes nothing.
 func TestTokenCallsAnswerTheirCodes(t *testing.T) {
@@ -285,9 +321,11 @@ func TestSystemSecretNamesRefused(t *testing.T) {
 	})
 }
 
-// The secrets service's rules: a malformed name, or a value over 16 KiB, is
-// InvalidArgument; deleting a secret that does not exist is NotFound. A
-// request larger than the API reads at all, 64 KiB, is ResourceExhausted.
+// The secrets service's rules: a malformed name, to set or to delete, or a
+// value over 16 KiB, is InvalidArgument, a name with a NUL byte included,
+// which sealing refuses before intake sees it; deleting a secret that does
+// not exist is NotFound. A request larger than the API reads at all, 64 KiB,
+// is ResourceExhausted.
 func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -296,6 +334,7 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		for name, req := range map[string]*pb.SecretsServiceSetRequest{
 			"a malformed name":                       {Name: "App//Password", Value: []byte("v")},
+			"a name with a NUL byte":                 {Name: "app/a\x00b", Value: []byte("v")},
 			"a value over 16 KiB":                    {Name: "app/big", Value: make([]byte, 16<<10+1)},
 			"a value of 48 KiB, which the API reads": {Name: "app/big", Value: make([]byte, 48<<10)},
 		} {
@@ -307,6 +346,8 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 		if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: "app/big", Value: make([]byte, 16<<10)}); err != nil {
 			t.Fatalf("SecretsService.Set of a value of 16 KiB = %v", err)
 		}
+		_, err = public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "App//Password"})
+		wantCode(t, "SecretsService.Delete of a malformed name", err, connect.CodeInvalidArgument)
 		_, err = public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "app/none"})
 		wantCode(t, "SecretsService.Delete of a secret that does not exist", err, connect.CodeNotFound)
 		if _, err := public.secrets.Delete(write, &pb.SecretsServiceDeleteRequest{Name: "app/big"}); err != nil {
@@ -956,8 +997,10 @@ func TestWatchReportsUnavailableGPUDistinctly(t *testing.T) {
 	})
 }
 
-// A Watch stream that a node serves ends as the node's role changes, before
-// the node releases its store; the node then forwards the next Watch.
+// A Watch stream that a node serves ends cleanly as the node's role changes,
+// before the node releases its store: the run's end lets the call write its
+// end of stream before it closes the connection. The node then forwards the
+// next Watch.
 func TestWatchEndsAcrossARoleChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -977,10 +1020,9 @@ func TestWatchEndsAcrossARoleChange(t *testing.T) {
 
 		setPriority(t, leader, member, pb.Priority_PRIORITY_NEVER)
 		c.Eventually(isWorker(t, member), "the member made NEVER does not become a worker")
-		// Watch ends with no error, but the caller may see the stream cut
-		// instead: the run closes its connections as the call's context ends
-		// (daemon.Core.runRole).
-		w.end(t)
+		if err := w.end(t); !errors.Is(err, io.EOF) {
+			t.Fatalf("the Watch stream ended with %v as the node's role changed, want a clean end of stream", err)
+		}
 		c.watch(t, public, read).snapshot(t)
 	})
 }

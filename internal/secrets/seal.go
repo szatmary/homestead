@@ -72,7 +72,8 @@ func NewDataKey() (DataKey, error) {
 }
 
 // Seal encrypts plaintext under dk, bound to name and dk.ID so the result
-// opens only for that secret. The output is nonce || ciphertext.
+// opens only for that secret. The output is nonce || ciphertext. A name that
+// breaks the rule of secret names is refused (sealAAD).
 func Seal(dk DataKey, name string, plaintext []byte) ([]byte, error) {
 	aad, err := sealAAD(dk, name)
 	if err != nil {
@@ -88,7 +89,7 @@ func Seal(dk DataKey, name string, plaintext []byte) ([]byte, error) {
 }
 
 // Open reverses Seal. It fails if sealed was altered or was sealed under a
-// different key or name.
+// different key or name, and refuses a name as Seal does.
 func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 	aad, err := sealAAD(dk, name)
 	if err != nil {
@@ -124,11 +125,14 @@ func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error
 	return store.Key{Kind: store.KindSecret, ID: name}, rec, nil
 }
 
-// sealAAD is name + NUL + key id. Names must not contain NUL, which keeps the
-// encoding unambiguous (key ids are hex).
+// sealAAD is name + NUL + key id. name must follow the rule of secret names,
+// the cluster's own included (records.CheckSecretName), which allows no NUL,
+// and so keeps the encoding unambiguous (key ids are hex). A name that breaks
+// it is refused with an error that wraps records.ErrInvalidName, before
+// intake would refuse the record that holds it.
 func sealAAD(dk DataKey, name string) ([]byte, error) {
-	if strings.IndexByte(name, 0) >= 0 {
-		return nil, fmt.Errorf("secrets: secret name %q contains a NUL byte", name)
+	if err := records.CheckSecretName(name); err != nil {
+		return nil, fmt.Errorf("secrets: the secret's name: %w", err)
 	}
 	return []byte(name + "\x00" + dk.ID), nil
 }

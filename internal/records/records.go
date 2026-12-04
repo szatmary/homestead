@@ -81,7 +81,7 @@ func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 
 // checkedList returns every live record of kind in s, each decoded by
 // checked, which returns it if it passes Check. The first record checked
-// refuses is the error.
+// refuses is the error (corrupt).
 func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Record) (M, error)) ([]M, error) {
 	recs, err := s.List(kind)
 	if err != nil {
@@ -90,7 +90,7 @@ func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Reco
 	out := make([]M, len(recs))
 	for i, r := range recs {
 		if out[i], err = checked(r); err != nil {
-			return nil, err
+			return nil, corrupt(err)
 		}
 	}
 	return out, nil
@@ -98,7 +98,7 @@ func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Reco
 
 // checkedGet returns the live record at k in s, decoded by checked, which
 // returns it if it passes Check; ok is false if there is none. A record
-// checked refuses is the error.
+// checked refuses is the error (corrupt).
 func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (M, error)) (M, bool, error) {
 	var zero M
 	r, ok, err := s.Get(k)
@@ -107,9 +107,19 @@ func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (
 	}
 	m, err := checked(r)
 	if err != nil {
-		return zero, false, err
+		return zero, false, corrupt(err)
 	}
 	return m, true, nil
+}
+
+// corrupt returns err, which says why a record read from the store fails
+// to decode or to pass Check, and names it, as the error of a store that
+// holds a record no node takes in: its disk is corrupt, or the record was
+// written before a rule that refuses it. It wraps none of err's errors: an
+// error of intake, as ErrInvalidName, means that the caller sent what the
+// rule refuses, and the caller sent nothing here.
+func corrupt(err error) error {
+	return fmt.Errorf("records: the store holds a record that no node takes in: its disk is corrupt, or the record was written before a rule that refuses it: %v", err)
 }
 
 // checkEncodedSize returns an error, naming r, if r's value is more than
@@ -425,8 +435,9 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
-// ErrInvalidName means a display name, of a node or of a token, breaks the
-// rule CheckName applies.
+// ErrInvalidName means a name breaks its rule: a display name, of a node or
+// of a token, the rule CheckName applies, or a secret's name, the rule
+// CheckSecretName applies.
 var ErrInvalidName = errors.New("records: invalid name")
 
 // CheckName applies Check's rule of display names to name, the name of a
@@ -594,26 +605,27 @@ var ErrSecretSize = errors.New("records: the secret's value is too large")
 // maxSecretNameBytes is the most bytes a secret's name may hold.
 const maxSecretNameBytes = 128
 
-// CheckSecretName returns an error, saying what is wrong, unless name follows
-// the rule of secret names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".",
-// "_", "-" and "/", with no "/" first or last, and no "//". The cluster's own
-// secrets, under "system/", follow it too.
+// CheckSecretName returns an error unless name follows the rule of secret
+// names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".", "_", "-" and "/",
+// with no "/" first or last, and no "//". The cluster's own secrets, under
+// "system/", follow it too. An error wraps ErrInvalidName, and says what is
+// wrong.
 func CheckSecretName(name string) error {
 	switch {
 	case name == "":
-		return errors.New("it has no name: a secret's name may not be empty")
+		return fmt.Errorf("%w: it has no name: a secret's name may not be empty", ErrInvalidName)
 	case len(name) > maxSecretNameBytes:
-		return fmt.Errorf("its name is %d bytes, more than the %d a secret's name may hold", len(name), maxSecretNameBytes)
+		return fmt.Errorf("%w: its name is %d bytes, more than the %d a secret's name may hold", ErrInvalidName, len(name), maxSecretNameBytes)
 	case strings.HasPrefix(name, "/"):
-		return fmt.Errorf("its name %q starts with \"/\"", name)
+		return fmt.Errorf("%w: its name %q starts with \"/\"", ErrInvalidName, name)
 	case strings.HasSuffix(name, "/"):
-		return fmt.Errorf("its name %q ends with \"/\"", name)
+		return fmt.Errorf("%w: its name %q ends with \"/\"", ErrInvalidName, name)
 	case strings.Contains(name, "//"):
-		return fmt.Errorf("its name %q holds \"//\"", name)
+		return fmt.Errorf("%w: its name %q holds \"//\"", ErrInvalidName, name)
 	}
 	for _, c := range name {
 		if !isSecretNameChar(c) {
-			return fmt.Errorf("its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", name, c)
+			return fmt.Errorf("%w: its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", ErrInvalidName, name, c)
 		}
 	}
 	return nil

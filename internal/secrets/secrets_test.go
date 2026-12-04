@@ -239,9 +239,30 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSealRejectsNulInName(t *testing.T) {
-	if _, err := Seal(mustDataKey(t), "a\x00b", []byte("x")); err == nil {
-		t.Fatal("Seal accepted a name containing NUL")
+// Sealing binds a secret's name into what it seals, and so takes only a
+// name that follows the rule of secret names (records.CheckSecretName), the
+// cluster's own included: one with a NUL byte, which would make the binding
+// ambiguous, is refused, as is every other the rule refuses, with
+// records.ErrInvalidName, which the public API reports as an invalid
+// argument. Seal, Open and SealRecord all refuse it.
+func TestSealRefusesAMalformedName(t *testing.T) {
+	dk := mustDataKey(t)
+	sealed := mustSeal(t, dk, "a", "x")
+	for _, name := range []string{"a\x00b", "", "Bad", "a//b", "/a"} {
+		if _, err := Seal(dk, name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
+			t.Errorf("Seal of a secret named %q = %v, want records.ErrInvalidName", name, err)
+		}
+		if _, err := Open(dk, name, sealed); !errors.Is(err, records.ErrInvalidName) {
+			t.Errorf("Open of a secret named %q = %v, want records.ErrInvalidName", name, err)
+		}
+		if _, _, err := SealRecord(dk, name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
+			t.Errorf("SealRecord of a secret named %q = %v, want records.ErrInvalidName", name, err)
+		}
+	}
+	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x"} {
+		if _, err := Open(dk, name, mustSeal(t, dk, name, "x")); err != nil {
+			t.Errorf("a secret named %q does not seal and open: %v", name, err)
+		}
 	}
 }
 

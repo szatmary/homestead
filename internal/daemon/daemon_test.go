@@ -23,6 +23,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"go.etcd.io/bbolt"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -665,6 +666,42 @@ func TestLeaveTheLastNode(t *testing.T) {
 	}
 }
 
+// A leader whose removal is written, but which no peer has confirmed, is
+// asked through the local socket to leave again. It no longer leads, its own
+// record being REMOVED, and no peer can confirm the removal, so it answers
+// as the first Leave did (local.proto): OK, neither confirmed nor forced. It
+// stays a member, and keeps its files.
+//
+// The removal is written as the first Leave's hand-off writes it, but with
+// no peer brought up to date, as a test of one daemon has none: a peer's
+// record, at no address the node knows, keeps the node from being the last
+// leader-eligible one.
+func TestLeaveAgainBeforeTheRemovalIsConfirmed(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	r.initialized(t)
+	core := r.member(t)
+	approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	if err := core.UpdateNode(core.ID(), func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		current.State = pb.NodeState_NODE_STATE_REMOVED
+		return current, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := r.client.Leave(t.Context(), &pb.LocalServiceLeaveRequest{})
+	if err != nil || resp.GetConfirmed() || resp.GetForced() {
+		t.Fatalf("Leave again before the removal is confirmed = confirmed %v, forced %v, %v; want OK, neither confirmed nor forced", resp.GetConfirmed(), resp.GetForced(), err)
+	}
+	if r.d.State() != Member {
+		t.Errorf("after Leave, the state is %v, want MEMBER", r.d.State())
+	}
+	for _, name := range []string{"node.key", "node.json", "store.db"} {
+		if !exists(t, filepath.Join(r.cfg.DataDir, name)) {
+			t.Errorf("after Leave, %s is gone", name)
+		}
+	}
+}
+
 // The calls that need a member are refused, naming the state, on a node
 // that is not one.
 func TestMemberCallsRefusedWhenUninitialized(t *testing.T) {
@@ -737,6 +774,23 @@ func refusesToStart(t *testing.T, cfg Config) error {
 	return err
 }
 
+// highWaterMark returns how many bytes of the store file at path its meta
+// page records as in use, as bbolt, which the store is built on, reads it.
+// bbolt grows the file ahead of the mark, by its page size, the OS's, so the
+// file's own size says nothing of where the pages in use end.
+func highWaterMark(path string) (mark int64, err error) {
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	err = db.View(func(tx *bbolt.Tx) error {
+		mark = tx.Size()
+		return nil
+	})
+	return mark, err
+}
+
 // A store that is truncated or corrupt stops the daemon as it starts, with
 // an error naming the file, not a panic or an empty store (Review Focus 2).
 func TestCorruptStoreRefusesToStart(t *testing.T) {
@@ -744,12 +798,15 @@ func TestCorruptStoreRefusesToStart(t *testing.T) {
 		name    string
 		corrupt func(path string) error
 	}{
+		// One byte short of the high-water mark, which cuts a page in use
+		// whatever the page size: a cut only in the space past the mark
+		// leaves a valid store, which the daemon rightly runs.
 		{"truncated", func(path string) error {
-			info, err := os.Stat(path)
+			mark, err := highWaterMark(path)
 			if err != nil {
 				return err
 			}
-			return os.Truncate(path, info.Size()/2)
+			return os.Truncate(path, mark-1)
 		}},
 		{"headers overwritten", func(path string) error {
 			f, err := os.OpenFile(path, os.O_WRONLY, 0)

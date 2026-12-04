@@ -144,9 +144,10 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 //
 // It is under both rules of spec §12, as UpdateMember's NEVER is. A node that
 // is not an APPROVED member is refused with ErrNotApproved, as UpdateMember
-// refuses it: one REMOVED already, one the store holds no record of, and a
-// PENDING one, which is not a member: its join is rejected instead
-// (join.Server.Reject).
+// refuses it: one REMOVED already, whose error also satisfies
+// errors.Is(err, join.ErrRemovedAlready), as join.Server.Leave needs; one
+// the store holds no record of; and a PENDING one, which is not a member:
+// its join is rejected instead (join.Server.Reject).
 func (c *Core) RemoveNode(id uuid.UUID) error {
 	c.requireMember("RemoveNode")
 	return c.removeNode(context.Background(), id)
@@ -164,7 +165,7 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 			current.State = pb.NodeState_NODE_STATE_REMOVED
 			return current, nil
 		case pb.NodeState_NODE_STATE_REMOVED:
-			return nil, fmt.Errorf("%w: remove node %s: it is REMOVED already", ErrNotApproved, id)
+			return nil, fmt.Errorf("%w: remove node %s: %w", ErrNotApproved, id, join.ErrRemovedAlready)
 		case pb.NodeState_NODE_STATE_PENDING:
 			return nil, fmt.Errorf("%w: remove node %s: it is PENDING, not a member: reject its join instead", ErrNotApproved, id)
 		}
@@ -376,9 +377,10 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // ErrHandoffUnconfirmed again, as its removal is still written and not
 // confirmed (removalWritten).
 //
-// If the cluster cannot be reached, so that nothing records the node as
-// REMOVED, Leave returns an error that satisfies errors.Is(err,
-// ErrNoLeaderAnswered), and the node stays a member. With force, the node
+// If no leader answers, Leave returns an error that satisfies errors.Is(err,
+// ErrNoLeaderAnswered), and the node keeps its files. Whether
+// the cluster records it as REMOVED it cannot tell: a leader may have
+// written the removal and its answer been lost. With force, the node
 // deletes its files anyway, when the leader cannot be reached or its own
 // hand-off does not complete, and logs, at Warn, that it is to be removed on
 // the web page, where it shows as offline until then: forced is then true.
@@ -425,7 +427,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 		case !force && c.removalWritten():
 			return false, fmt.Errorf("%w: this node's removal is written in its store, and no peer could be reached to confirm it: %w", ErrHandoffUnconfirmed, err)
 		case !force:
-			return false, fmt.Errorf("%w: no member recorded this node as REMOVED, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
+			return false, fmt.Errorf("%w: no member confirmed this node's removal, and it cannot tell whether the cluster records it: it keeps its files, and may be asked to leave again (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 		}
 	}
 	c.cfg.Log.Warn("this node left its cluster with no member confirming that the cluster records it as REMOVED: remove it on the web page, where it shows as offline until then", "id", c.id.ID, "err", err)

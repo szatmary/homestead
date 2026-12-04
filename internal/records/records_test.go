@@ -500,18 +500,24 @@ func TestCheckSecrets(t *testing.T) {
 	})
 }
 
-// A secret over the size limit is refused with ErrSecretSize, which the
-// public API reports as an invalid argument; CheckSecretName applies the
-// name rule alone, as to a name a caller sends.
+// A secret over the size limit is refused with ErrSecretSize, and a secret's
+// name that breaks its rule with ErrInvalidName, both of which the public
+// API reports as an invalid argument, whether CheckSecretName applies the
+// name rule alone, as to a name a caller sends, or Check applies it to a
+// secret.
 func TestSecretRuleErrors(t *testing.T) {
 	big := MaxSecretBytes + sealOverhead + 1
 	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "big"}, Value: encode(t, &pb.SecretRecord{Name: "big", Sealed: make([]byte, big), DataKeyId: dataKeyID})}
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
 	}
-	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", strings.Repeat("a", 129)} {
-		if err := CheckSecretName(name); err == nil {
-			t.Errorf("CheckSecretName(%q) = nil, want an error", name)
+	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
+		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
+		}
+		r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, &pb.SecretRecord{Name: name, Sealed: make([]byte, sealOverhead), DataKeyId: dataKeyID})}
+		if err := Check(r); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Check of a secret named %q = %v, want ErrInvalidName", name, err)
 		}
 	}
 	for _, name := range []string{"a", "system/ca-key", "app/db.password_2-x"} {
@@ -727,6 +733,36 @@ func TestTokenAndSessionReadersCheckEachRecord(t *testing.T) {
 	}
 	if _, _, err := Session(f.Store, badSession); err == nil || !strings.Contains(err.Error(), badSession) {
 		t.Fatalf("Session = %v; want an error naming %s", err, badSession)
+	}
+}
+
+// A stored record that fails its check, as disk corruption or a rule
+// tightened since leaves one, is an error of the store's, not of the caller
+// that wrote it: the readers, of a list or of one record, name it, and wrap
+// none of intake's errors, though Check of the same record wraps
+// ErrInvalidName.
+func TestReadersRefuseAStoredRecordAsCorruptNotAsIntake(t *testing.T) {
+	f := storetest.New(t)
+	tok := validToken()
+	tok.Name = ""
+	tokenKey := store.Key{Kind: store.KindToken, ID: tok.GetId()}
+	f.Put(t, tokenKey, tok)
+	node := uuid.New()
+	rec := recordstest.Node(t, node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	rec.Name = ""
+	nodeKey := store.Key{Kind: store.KindNode, ID: node.String()}
+	f.Put(t, nodeKey, rec)
+	if err := Check(store.Record{Key: tokenKey, Value: encode(t, tok)}); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("Check of the token record = %v, want ErrInvalidName", err)
+	}
+
+	_, err := Tokens(f.Store)
+	if err == nil || errors.Is(err, ErrInvalidName) || !strings.Contains(err.Error(), tokenID) {
+		t.Errorf("Tokens = %v; want an error naming %s, and not ErrInvalidName", err, tokenID)
+	}
+	_, _, err = Node(f.Store, node)
+	if err == nil || errors.Is(err, ErrInvalidName) || !strings.Contains(err.Error(), node.String()) {
+		t.Errorf("Node = %v; want an error naming %s, and not ErrInvalidName", err, node)
 	}
 }
 

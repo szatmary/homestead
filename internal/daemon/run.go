@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"sync"
 
@@ -93,19 +92,10 @@ func (c *Core) runRole(ctx context.Context) error {
 
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
-	served := newInflight()
-	srv := &http.Server{
-		Handler:   served.handler(c.handler(runner, h)),
-		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
-		ErrorLog:  transport.ServerErrorLog(c.cfg.Log, c.cfg.Clock),
-		HTTP2:     transport.HTTP2Config(),
-		// Each call ends when the node stops, a stream included.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-		ConnState:   served.connState,
-	}
+	port := c.newPortServer(ctx, c.handler(runner, h))
 
 	tasks.start("the server", func() error {
-		if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
+		if err := port.srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("daemon: serve on %s: %w", c.cfg.ListenAddr, err)
 		}
 		return nil
@@ -136,12 +126,12 @@ func (c *Core) runRole(ctx context.Context) error {
 	}
 
 	<-ctx.Done()
-	closeErr := srv.Close()
+	stopErr := c.stopPort(port)
 	err = tasks.wait() // the server's task among them: no connection opens from here
-	served.closeAndWait()
+	port.served.closeAndWait()
 	c.client.CloseIdleConnections()
-	if closeErr != nil {
-		err = errors.Join(err, fmt.Errorf("daemon: close the server: %w", closeErr))
+	if stopErr != nil {
+		err = errors.Join(err, fmt.Errorf("daemon: stop the server: %w", stopErr))
 	}
 	return err
 }
