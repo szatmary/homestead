@@ -122,6 +122,8 @@ type Core struct {
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
 
+	writeMu sync.Mutex // serializes this node's writes, each with its checks of the store (checkedPut)
+
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 

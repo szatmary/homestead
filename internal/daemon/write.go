@@ -46,18 +46,29 @@ func (c *Core) write(r store.Record) error {
 	if err := c.checkLeading(); err != nil {
 		return err
 	}
-	if r.Deleted && r.Key.Kind == store.KindNode {
-		if err := c.checkDeletable(r.Key); err != nil {
-			return err
-		}
-	}
-	stored, err := put(c.store, c.hlc, r)
+	stored, err := c.checkedPut(r)
 	if err != nil {
 		return err
 	}
 	// Before applied, which may wake the replicator: it must see the write.
 	c.wroteLeading.Store(true)
 	return c.applied(stored)
+}
+
+// checkedPut makes the checks of the store that r must pass, and stores r
+// with put, under writeMu: a deletion of a node record must find the record
+// PENDING (checkDeletable). Every write of this node goes through it, so no
+// write comes between that check and the deletion, and every writer of node
+// records, now or later, keeps the rule without a lock of its own.
+func (c *Core) checkedPut(r store.Record) (store.Record, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if r.Deleted && r.Key.Kind == store.KindNode {
+		if err := c.checkDeletable(r.Key); err != nil {
+			return store.Record{}, err
+		}
+	}
+	return put(c.store, c.hlc, r)
 }
 
 // errDeleteNotPending means a write would delete a node record that is not
