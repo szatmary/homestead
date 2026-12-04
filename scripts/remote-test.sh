@@ -4,8 +4,10 @@
 # Usage: scripts/remote-test.sh <ssh-host> [goarch]
 #
 # Test binaries are cross-compiled here (CGO_ENABLED=0), copied with each
-# package's testdata into a fresh temporary directory on the host, run there,
-# and the directory is removed afterwards. Nothing is installed on the host and
+# package's testdata into a fresh temporary directory in the host user's home
+# directory, run there, and the directory is removed afterwards, however the
+# script ends. The home directory, not /tmp: on a Pi, /tmp is a small tmpfs,
+# which the binaries do not fit in. Nothing is installed on the host and
 # nothing runs as root. The exit status is non-zero if any package fails.
 set -euo pipefail
 
@@ -29,7 +31,23 @@ for pkg in $packages; do
 	fi
 done
 
-remote=$(ssh -o BatchMode=yes "$host" 'mktemp -d /tmp/homestead-test.XXXXXX')
+remote=$(ssh -o BatchMode=yes "$host" 'mktemp -d "$HOME/homestead-test.XXXXXX"')
+case $remote in
+/*/homestead-test.*) ;;
+*)
+	echo "$0: mktemp -d on $host printed '$remote', not the path of a new directory" >&2
+	exit 1
+	;;
+esac
+# From here on the remote directory is removed however the script ends, a
+# failed copy included; the remote script also removes it as it ends. A
+# cleanup that fails is reported, and leaves the exit status as it was: under
+# set -e, a command that fails in the trap would change it.
+cleanup() {
+	rm -rf "$build" || echo "$0: could not remove $build" >&2
+	ssh -o BatchMode=yes "$host" "rm -rf '$remote'" || echo "$0: could not remove $remote on $host" >&2
+}
+trap cleanup EXIT
 tar -C "$build" -cf - . | ssh -o BatchMode=yes "$host" "tar -C '$remote' -xf -"
 
 # The remote script runs under bash explicitly so its behaviour does not depend
