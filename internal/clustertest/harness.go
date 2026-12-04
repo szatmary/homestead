@@ -18,7 +18,6 @@ import (
 	"net"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -54,7 +53,6 @@ type Cluster struct {
 	t     *testing.T
 	clock *clock.Fake
 	net   *network
-	log   *testLog
 	nodes []*Node
 }
 
@@ -77,7 +75,7 @@ type Node struct {
 func New(t *testing.T) *Cluster {
 	t.Helper()
 	synctest.Wait() // panics outside a bubble, here rather than at the first Advance
-	c := &Cluster{t: t, clock: clock.NewFake(start), net: newNetwork(), log: &testLog{t: t}}
+	c := &Cluster{t: t, clock: clock.NewFake(start), net: newNetwork()}
 	t.Cleanup(func() {
 		for _, n := range c.nodes {
 			if n.stop != nil {
@@ -86,7 +84,6 @@ func New(t *testing.T) *Cluster {
 				}
 			}
 		}
-		c.log.close()
 	})
 	return c
 }
@@ -232,7 +229,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.net.listen,
 		GPU:        noGPU{},
-		Log:        slog.New(slog.NewTextHandler(c.log, nil)).With("node", n.Name),
+		Log:        slog.New(slog.NewTextHandler(testLog{c.t}, nil)).With("node", n.Name),
 	}
 }
 
@@ -426,27 +423,12 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
-// testLog passes the nodes' logs to the test log until the cluster has been
-// cleaned up. Lines that arrive later, from goroutines that the bubble is
-// still winding down, are dropped: logging after a test ends panics.
-type testLog struct {
-	t *testing.T
+// testLog passes the nodes' logs to the test log. Nothing logs once the
+// cluster's nodes have stopped: Run returns only once all it started has
+// ended.
+type testLog struct{ t *testing.T }
 
-	mu     sync.Mutex
-	closed bool
-}
-
-func (l *testLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.closed {
-		l.t.Log(strings.TrimSuffix(string(p), "\n"))
-	}
+func (l testLog) Write(p []byte) (int, error) {
+	l.t.Log(strings.TrimSuffix(string(p), "\n"))
 	return len(p), nil
-}
-
-func (l *testLog) close() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.closed = true
 }

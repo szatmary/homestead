@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 
@@ -23,10 +24,10 @@ import (
 // Run runs this member until ctx ends: it serves its one port, exchanges
 // heartbeats, keeps its store in step with its peers' (replicator), samples
 // its usage, and keeps what it holds in memory in step with its store. It
-// returns nil once ctx has ended and everything it started has stopped.
-// Anything that stops on its own is an error, and stops the rest: a store
-// record the node cannot take in, a peer refusing it as removed
-// (transport.ErrRemoved), or the port failing.
+// returns nil once ctx has ended and everything it started has stopped, the
+// calls it was serving included. Anything that stops on its own is an
+// error, and stops the rest: a store record the node cannot take in, a peer
+// refusing it as removed (transport.ErrRemoved), or the port failing.
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
@@ -48,6 +49,7 @@ func (c *Core) Run(ctx context.Context) error {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
 
+	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	rpc := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(rpc, peerService{
@@ -56,37 +58,39 @@ func (c *Core) Run(ctx context.Context) error {
 	})
 	nodeMux := http.NewServeMux()
 	connecthttp.Mount(nodeMux, rpc)
+	served := newInflight()
 	srv := &http.Server{
 		// Everything on the node server name is behind the peer checks, as
 		// a whole. A call that accepts an expired certificate (renewal,
 		// Task 14) gets its own handler, with allowExpired, beside this one.
-		Handler:   transport.RequireNode(c.verify, false, nodeMux),
+		Handler:   served.handler(transport.RequireNode(c.verify, false, nodeMux)),
 		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
 		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
+		// Each call ends when the node stops, a stream included.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnState:   served.connState,
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	tasks := &taskGroup{cancel: cancel}
-	tasks.start(func() error {
+	tasks.start("the server", func() error {
 		if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("daemon: serve on %s: %w", c.cfg.ListenAddr, err)
 		}
 		return nil
 	})
-	tasks.start(func() error {
+	tasks.start("the heartbeat runner", func() error {
 		if err := runner.Run(ctx); ctx.Err() == nil {
 			return err
 		}
 		return nil
 	})
-	tasks.start(func() error { return c.watchStore(ctx, stored) })
-	tasks.start(func() error { return c.sampleUsage(ctx) })
-	tasks.start(func() error { c.replicate(ctx); return nil })
+	tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
+	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
+	tasks.start("replication", func() error { c.replicate(ctx); return nil })
 
 	<-ctx.Done()
 	closeErr := srv.Close()
-	err = tasks.wait()
+	err = tasks.wait() // the server's task among them: no connection opens from here
+	served.closeAndWait()
 	c.client.CloseIdleConnections()
 	if closeErr != nil {
 		err = errors.Join(err, fmt.Errorf("daemon: close the server: %w", closeErr))
@@ -94,9 +98,11 @@ func (c *Core) Run(ctx context.Context) error {
 	return err
 }
 
-// taskGroup runs a running node's goroutines. The first that fails cancels
-// the rest.
+// taskGroup runs a running node's tasks, each in its own goroutine, until
+// their context ends. A task that fails, or stops while the context is live,
+// ends the context, which stops the rest.
 type taskGroup struct {
+	ctx    context.Context
 	cancel context.CancelFunc
 
 	wg   sync.WaitGroup
@@ -104,10 +110,23 @@ type taskGroup struct {
 	err  error
 }
 
-// start runs task in its own goroutine.
-func (g *taskGroup) start(task func() error) {
+// newTaskGroup returns a taskGroup, and the context its tasks run until: it
+// ends when ctx ends or a task stops on its own.
+func newTaskGroup(ctx context.Context) (*taskGroup, context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	return &taskGroup{ctx: ctx, cancel: cancel}, ctx
+}
+
+// start runs task, which name names in an error, in its own goroutine. A
+// task that returns nil while the group's context is live is an error too:
+// each runs until the context ends.
+func (g *taskGroup) start(name string, task func() error) {
 	g.wg.Go(func() {
-		if err := task(); err != nil {
+		err := task()
+		if err == nil && g.ctx.Err() == nil {
+			err = fmt.Errorf("daemon: %s stopped while the node runs", name)
+		}
+		if err != nil {
 			g.once.Do(func() {
 				g.err = err
 				g.cancel()
@@ -119,6 +138,7 @@ func (g *taskGroup) start(task func() error) {
 // wait waits for every task to return, and returns the first error.
 func (g *taskGroup) wait() error {
 	g.wg.Wait()
+	g.cancel()
 	return g.err
 }
 
