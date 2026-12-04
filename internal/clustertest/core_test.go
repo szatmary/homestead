@@ -58,7 +58,34 @@ func (c *Cluster) storesEqual(nodes ...*Node) func() bool {
 	return func() bool { return c.StoresEqual(nodes...) }
 }
 
-func settingKey(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
+// The records these tests write, where any record would do, are secrets,
+// sealed with the cluster's current data key.
+
+func secretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
+
+// sealed returns the record of the secret name holding value, sealed with
+// the current data key as n holds it.
+func sealed(t *testing.T, n *Node, name, value string) (store.Key, []byte) {
+	t.Helper()
+	dk, err := n.Core.Keyring().Current(n.Core.Store())
+	if err != nil {
+		t.Fatalf("%s holds no current data key: %v", n.Name, err)
+	}
+	k, rec, err := secrets.SealRecord(dk, name, []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k, rec
+}
+
+// writeSecret writes the secret name = value through n, which must lead.
+func writeSecret(t *testing.T, n *Node, name, value string) {
+	t.Helper()
+	k, rec := sealed(t, n, name, value)
+	if err := n.Core.Write(k, rec, false); err != nil {
+		t.Fatalf("write %s on %s: %v", name, n.Name, err)
+	}
+}
 
 // writeSetting writes the setting name = value through n, which must lead.
 func writeSetting(t *testing.T, n *Node, name, value string) {
@@ -67,26 +94,25 @@ func writeSetting(t *testing.T, n *Node, name, value string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Core.Write(settingKey(name), b, false); err != nil {
+	if err := n.Core.Write(store.Key{Kind: store.KindSetting, ID: name}, b, false); err != nil {
 		t.Fatalf("write %s on %s: %v", name, n.Name, err)
 	}
 }
 
-// setting returns the record of the setting name in n's store.
-func setting(t *testing.T, n *Node, name string) store.Record {
+// held returns the record at k in n's store.
+func held(t *testing.T, n *Node, k store.Key) store.Record {
 	t.Helper()
-	r, ok, err := n.Core.Store().Get(settingKey(name))
+	r, ok, err := n.Core.Store().Get(k)
 	if err != nil || !ok {
-		t.Fatalf("%s's store holds no setting %s: %v", n.Name, name, err)
+		t.Fatalf("%s's store holds no %s/%s: %v", n.Name, k.Kind, k.ID, err)
 	}
 	return r
 }
 
-// holdsSetting returns a condition that holds when n's store holds the
-// setting name.
-func holdsSetting(t *testing.T, n *Node, name string) func() bool {
+// holds returns a condition that holds when n's store holds a record at k.
+func holds(t *testing.T, n *Node, k store.Key) func() bool {
 	return func() bool {
-		_, ok, err := n.Core.Store().Get(settingKey(name))
+		_, ok, err := n.Core.Store().Get(k)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,9 +154,9 @@ func TestLeaderStopsAnotherTakesOverSameState(t *testing.T) { // spec §17 [2]
 		c.Eventually(leads(leader, all...), "the PREFER node does not lead")
 
 		for i := range 10 {
-			writeSetting(t, leader, fmt.Sprintf("setting-%d", i), "v")
+			writeSecret(t, leader, fmt.Sprintf("secret-%d", i), "v")
 		}
-		c.Eventually(c.storesEqual(all...), "the followers do not hold the leader's ten settings")
+		c.Eventually(c.storesEqual(all...), "the followers do not hold the leader's ten secrets")
 
 		c.Stop(leader)
 		c.Advance(11 * time.Second)
@@ -140,12 +166,12 @@ func TestLeaderStopsAnotherTakesOverSameState(t *testing.T) { // spec §17 [2]
 			t.Fatal("the survivors' stores differ")
 		}
 		for i := range 10 {
-			setting(t, next, fmt.Sprintf("setting-%d", i))
+			held(t, next, secretKey(fmt.Sprintf("secret-%d", i)))
 		}
 		// The other survivor follows the new leader once its follow of
 		// the stopped one has failed, and been paced to the next interval.
 		c.Advance(oneRound)
-		writeSetting(t, next, "after", "v")
+		writeSecret(t, next, "after", "v")
 		c.Eventually(c.storesEqual(survivors...), "the new leader's write does not reach the other survivor")
 	})
 }
@@ -184,13 +210,13 @@ func TestSplitTwoLeadersThenConverge(t *testing.T) { // spec §17 [4]
 		c.Eventually(leads(b, b), "the PREFER node does not lead its side of the split")
 		c.Eventually(leads(a, a, d), "the NORMAL node does not lead its side of the split")
 
-		writeSetting(t, b, "a", "written on b's side")
-		writeSetting(t, b, "only-b", "b")
+		writeSecret(t, b, "a", "written on b's side")
+		writeSecret(t, b, "only-b", "b")
 		c.Advance(time.Second)
-		writeSetting(t, a, "a", "written on a's side")
-		writeSetting(t, a, "only-a", "a")
-		winner := setting(t, a, "a")
-		if onB := setting(t, b, "a"); onB.Stamp.Compare(winner.Stamp) > 0 {
+		writeSecret(t, a, "a", "written on a's side")
+		writeSecret(t, a, "only-a", "a")
+		winner := held(t, a, secretKey("a"))
+		if onB := held(t, b, secretKey("a")); onB.Stamp.Compare(winner.Stamp) > 0 {
 			winner = onB
 		}
 
@@ -199,11 +225,11 @@ func TestSplitTwoLeadersThenConverge(t *testing.T) { // spec §17 [4]
 		c.Eventually(c.storesEqual(all...), "the stores differ after the split heals")
 		c.Eventually(leads(b, all...), "the PREFER node does not lead after the split heals")
 		for _, n := range all {
-			if got := setting(t, n, "a"); got.Stamp != winner.Stamp || string(got.Value) != string(winner.Value) {
+			if got := held(t, n, secretKey("a")); got.Stamp != winner.Stamp || string(got.Value) != string(winner.Value) {
 				t.Errorf("%s holds the version of a stamped %+v, want the later stamp's, %+v", n.Name, got.Stamp, winner.Stamp)
 			}
-			setting(t, n, "only-a")
-			setting(t, n, "only-b")
+			held(t, n, secretKey("only-a"))
+			held(t, n, secretKey("only-b"))
 		}
 	})
 }
@@ -223,7 +249,8 @@ func TestFutureStampRefusedAndPeerSkewed(t *testing.T) { // spec §17 [8]
 		c.Advance(11 * time.Second)
 		future := c.clock.Now().Add(hlc.MaxDrift + time.Minute)
 		stamper := hlc.New(ahead.Core.ID(), clock.NewFake(future), hlc.Stamp{})
-		injected, err := ahead.Core.Store().Put(stamper, settingKey("from-the-future"), []byte("f"), false)
+		k, rec := sealed(t, ahead, "from-the-future", "f")
+		injected, err := ahead.Core.Store().Put(stamper, k, rec, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +280,8 @@ func TestFollowerMarksALeaderThatStreamsAFutureStampSkewed(t *testing.T) {
 
 		future := c.clock.Now().Add(hlc.MaxDrift + time.Minute)
 		stamper := hlc.New(leader.Core.ID(), clock.NewFake(future), hlc.Stamp{})
-		injected, err := leader.Core.Store().Put(stamper, settingKey("from-the-future"), []byte("f"), false)
+		k, rec := sealed(t, leader, "from-the-future", "f")
+		injected, err := leader.Core.Store().Put(stamper, k, rec, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,8 +310,8 @@ func TestSkewedNodeDoesNotBlockLeaderElection(t *testing.T) { // spec §17 [12]
 			c.Eventually(skewed(n, off), fmt.Sprintf("%s does not mark the node whose clock is 20 minutes ahead skewed", n.Name))
 			c.Eventually(skewed(off, n), fmt.Sprintf("the node whose clock is 20 minutes ahead does not mark %s skewed", n.Name))
 		}
-		writeSetting(t, best, "while-skewed", "v")
-		c.Eventually(holdsSetting(t, other, "while-skewed"), "the leader's write does not reach its follower")
+		writeSecret(t, best, "while-skewed", "v")
+		c.Eventually(holds(t, other, secretKey("while-skewed")), "the leader's write does not reach its follower")
 
 		c.SetNodeClock(off, 0)
 		c.Advance(twoRounds)
@@ -330,7 +358,8 @@ func TestWriteWithoutLeaderFails(t *testing.T) {
 			return true
 		}, "the three nodes do not reconnect")
 		for _, n := range all {
-			err := n.Core.Write(settingKey("refused"), []byte("v"), false)
+			k, rec := sealed(t, n, "refused", "v")
+			err := n.Core.Write(k, rec, false)
 			if !errors.Is(err, daemon.ErrNoLeader) || !strings.Contains(err.Error(), "no leader") {
 				t.Errorf("Write on %s = %v, want an error saying there is no leader", n.Name, err)
 			}
@@ -346,11 +375,12 @@ func TestWriteOnFollowerFailsNamingTheLeader(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, follower), "the first node does not lead")
 
-		err := follower.Core.Write(settingKey("refused"), []byte("v"), false)
+		k, rec := sealed(t, follower, "refused", "v")
+		err := follower.Core.Write(k, rec, false)
 		if !errors.Is(err, daemon.ErrNotLeader) || !strings.Contains(err.Error(), "not leader") || !strings.Contains(err.Error(), leader.Core.ID().String()) {
 			t.Fatalf("Write on a follower = %v, want an error saying it is not leader and naming %s", err, leader.Core.ID())
 		}
-		if err := follower.Core.Delete(settingKey("refused")); !errors.Is(err, daemon.ErrNotLeader) {
+		if err := follower.Core.Delete(k); !errors.Is(err, daemon.ErrNotLeader) {
 			t.Fatalf("Delete on a follower = %v, want ErrNotLeader", err)
 		}
 	})
@@ -393,7 +423,7 @@ func TestPriorityChangeMovesLeadershipWithoutHeartbeat(t *testing.T) {
 		// A node that asked the new leader for its stream before the new
 		// leader knew that it leads asks again at the next interval.
 		c.Advance(oneRound)
-		writeSetting(t, promoted, "after", "v")
+		writeSecret(t, promoted, "after", "v")
 		c.Eventually(c.storesEqual(all...), "the others do not follow the new leader")
 	})
 }

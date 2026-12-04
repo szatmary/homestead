@@ -202,7 +202,26 @@ func (f *following) wait(t *testing.T) error {
 	}
 }
 
-func settingKey(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
+// The records these tests replicate, where any record would do, are secrets:
+// records.Check asks of a secret only that it decodes and names a data key,
+// so a secret can carry any test value. The value is not sealed; nothing
+// here opens it.
+
+// dataKeyID is the data key the test secrets name.
+const dataKeyID = "0123456789abcdef0123456789abcdef"
+
+func secretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
+
+// secret returns the secret record name holding value.
+func secret(name, value string) *pb.SecretRecord {
+	return &pb.SecretRecord{Name: name, Sealed: []byte(value), DataKeyId: dataKeyID}
+}
+
+// secretValue returns the encoding of secret(name, value).
+func secretValue(t *testing.T, name, value string) []byte {
+	t.Helper()
+	return encode(t, secret(name, value))
+}
 
 func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID: id.String()} }
 
@@ -220,14 +239,14 @@ func put(t *testing.T, n testNode, k store.Key, m proto.Message, sticky bool) st
 	return r
 }
 
-// putSetting writes the setting name = value on n.
-func putSetting(t *testing.T, n testNode, name, value string) store.Record {
+// putSecret writes the secret name, holding value, on n.
+func putSecret(t *testing.T, n testNode, name, value string) store.Record {
 	t.Helper()
-	return put(t, n, settingKey(name), &pb.SettingRecord{Name: name, Value: value}, false)
+	return put(t, n, secretKey(name), secret(name, value), false)
 }
 
 // nodeRecord returns a node record of id in state with priority, which
-// records.CheckNodeRecord accepts: it carries all three public keys, as
+// records.Check accepts: it carries all three public keys, as
 // placeholders, since the check asks only that they are present.
 func nodeRecord(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
 	return &pb.NodeRecord{
@@ -258,8 +277,8 @@ func deleteRecord(t *testing.T, n testNode, k store.Key) store.Record {
 	return r
 }
 
-// encodeNode returns the encoding of m, a node record.
-func encodeNode(t *testing.T, m *pb.NodeRecord) []byte {
+// encode returns the encoding of m.
+func encode(t *testing.T, m proto.Message) []byte {
 	t.Helper()
 	b, err := proto.Marshal(m)
 	if err != nil {
@@ -356,21 +375,21 @@ func TestMergeWithConverges(t *testing.T) {
 	removedNode := uuid.New()
 
 	// Records only one side holds.
-	putSetting(t, p.server, "server-only", "s")
-	putSetting(t, p.caller, "caller-only", "c")
+	putSecret(t, p.server, "server-only", "s")
+	putSecret(t, p.caller, "caller-only", "c")
 	// Conflicting versions of one key, some won on each side: the later
 	// stamp wins...
 	type conflict struct{ winner, loser store.Record }
 	var conflicts []conflict
-	serverEarlier := putSetting(t, p.server, "caller-wins", "server")
-	callerEarlier := putSetting(t, p.caller, "server-wins", "caller")
-	callerUndeleted := putSetting(t, p.caller, "deleted-by-server", "caller")
+	serverEarlier := putSecret(t, p.server, "caller-wins", "server")
+	callerEarlier := putSecret(t, p.caller, "server-wins", "caller")
+	callerUndeleted := putSecret(t, p.caller, "deleted-by-server", "caller")
 	p.server.wall.Advance(time.Second)
 	p.caller.wall.Advance(time.Second)
 	conflicts = append(conflicts,
-		conflict{putSetting(t, p.caller, "caller-wins", "caller"), serverEarlier},
-		conflict{putSetting(t, p.server, "server-wins", "server"), callerEarlier},
-		conflict{deleteRecord(t, p.server, settingKey("deleted-by-server")), callerUndeleted},
+		conflict{putSecret(t, p.caller, "caller-wins", "caller"), serverEarlier},
+		conflict{putSecret(t, p.server, "server-wins", "server"), callerEarlier},
+		conflict{deleteRecord(t, p.server, secretKey("deleted-by-server")), callerUndeleted},
 	)
 	// ...unless the earlier one is sticky: a removal is permanent.
 	removed := putNode(t, p.server, removedNode, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
@@ -392,7 +411,7 @@ func TestMergeWithConverges(t *testing.T) {
 	if got, want := all(t, p.caller.Store), all(t, p.server.Store); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the merge the records differ:\ncaller %+v\nserver %+v", got, want)
 	}
-	for _, k := range []store.Key{settingKey("server-only"), settingKey("caller-only")} {
+	for _, k := range []store.Key{secretKey("server-only"), secretKey("caller-only")} {
 		current(t, p.caller.Store, k)
 	}
 	for _, c := range conflicts {
@@ -407,9 +426,9 @@ func TestMergeWithConverges(t *testing.T) {
 
 func TestMergeWithIsNoOpWhenEqual(t *testing.T) {
 	p := newPair(t)
-	putSetting(t, p.server, "a", "1")
-	deleteRecord(t, p.server, settingKey("a"))
-	putSetting(t, p.server, "b", "2")
+	putSecret(t, p.server, "a", "1")
+	deleteRecord(t, p.server, secretKey("a"))
+	putSecret(t, p.server, "b", "2")
 	serverRecs, callerRecs := all(t, p.server.Store), all(t, p.caller.Store)
 	if err := p.caller.Store.ApplyBatch(p.caller.Clock, serverRecs); err != nil {
 		t.Fatal(err)
@@ -438,17 +457,17 @@ func TestMergeWithIsNoOpWhenEqual(t *testing.T) {
 
 func TestMergeWithFutureStampFails(t *testing.T) {
 	p := newPair(t)
-	putSetting(t, p.server, "valid", "v")
+	putSecret(t, p.server, "valid", "v")
 	p.server.wall.Advance(beyondDrift)
-	future := putSetting(t, p.server, "skewed-write", "f")
-	putSetting(t, p.caller, "own", "o")
+	future := putSecret(t, p.server, "skewed-write", "f")
+	putSecret(t, p.caller, "own", "o")
 	before, latest := all(t, p.caller.Store), p.caller.Clock.Latest()
 
 	err := p.mergeWith(t)
 	if !errors.Is(err, hlc.ErrFuture) {
 		t.Fatalf("MergeWith = %v, want an error wrapping hlc.ErrFuture", err)
 	}
-	if !strings.Contains(err.Error(), "setting/skewed-write") {
+	if !strings.Contains(err.Error(), "secret/skewed-write") {
 		t.Errorf("error %q does not name the record", err)
 	}
 	wantUnchanged(t, "caller", p.caller.Store, before)
@@ -463,11 +482,11 @@ func TestMergeWithFutureStampFails(t *testing.T) {
 func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 	p := newPair(t)
 	p.caller.wall.Advance(beyondDrift)
-	putSetting(t, p.caller, "skewed-write", "f")
+	putSecret(t, p.caller, "skewed-write", "f")
 	before := all(t, p.server.Store)
 
 	err := p.mergeWith(t)
-	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "setting/skewed-write")
+	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "secret/skewed-write")
 	wantUnchanged(t, "server", p.server.Store, before)
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
@@ -503,8 +522,8 @@ func TestMergeWithRefusesPeerThatMayNotReplicate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPair(t)
 			set(t, p)
-			putSetting(t, p.caller, "caller-only", "c")
-			putSetting(t, p.server, "server-only", "s")
+			putSecret(t, p.caller, "caller-only", "c")
+			putSecret(t, p.server, "server-only", "s")
 			callerBefore, serverBefore := all(t, p.caller.Store), all(t, p.server.Store)
 
 			wantNotReplicator(t, p, p.mergeWith(t))
@@ -533,8 +552,8 @@ func (c afterMerge) Merge(ctx context.Context, req *pb.MergeRequest) (*pb.MergeR
 func TestMergeWithRechecksPeer(t *testing.T) {
 	t.Run("before applying the response", func(t *testing.T) {
 		p := newPair(t)
-		fromServer := putSetting(t, p.server, "server-only", "s")
-		putSetting(t, p.caller, "caller-only", "c")
+		fromServer := putSecret(t, p.server, "server-only", "s")
+		putSecret(t, p.caller, "caller-only", "c")
 		serverBefore := all(t, p.server.Store)
 		removeServer := func() {
 			putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
@@ -554,7 +573,7 @@ func TestMergeWithRechecksPeer(t *testing.T) {
 		// applied them, it must push nothing to the server.
 		p := newPair(t)
 		removed := putNode(t, p.server, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
-		putSetting(t, p.caller, "caller-only", "c")
+		putSecret(t, p.caller, "caller-only", "c")
 		serverBefore := all(t, p.server.Store)
 
 		wantNotReplicator(t, p, p.mergeWith(t))
@@ -570,17 +589,17 @@ func TestMergeWithRechecksPeer(t *testing.T) {
 
 func TestPushRecordsFutureStampRejectsBatch(t *testing.T) {
 	p := newPair(t)
-	first := putSetting(t, p.caller, "first", "1")
+	first := putSecret(t, p.caller, "first", "1")
 	future := store.Record{
-		Key:   settingKey("skewed-write"),
-		Value: []byte("f"),
+		Key:   secretKey("skewed-write"),
+		Value: secretValue(t, "skewed-write", "f"),
 		Stamp: hlc.Stamp{Wall: start.Add(beyondDrift).UnixMilli(), Node: p.caller.ID},
 	}
-	last := putSetting(t, p.caller, "last", "2")
+	last := putSecret(t, p.caller, "last", "2")
 	before, latest := all(t, p.server.Store), p.server.Clock.Latest()
 
 	err := p.push(t, first, future, last)
-	wantCode(t, err, connect.CodeFailedPrecondition, "setting/skewed-write", p.caller.ID.String())
+	wantCode(t, err, connect.CodeFailedPrecondition, "secret/skewed-write", p.caller.ID.String())
 	wantUnchanged(t, "server", p.server.Store, before)
 	if got := p.server.Clock.Latest(); got != latest {
 		t.Errorf("the server's clock moved to %+v, from %+v", got, latest)
@@ -602,17 +621,17 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 	}
 	other := uuid.New()
 	bad := map[string]store.Record{
-		"a sticky setting": {
-			Key: settingKey("sticky"), Value: []byte("v"), Sticky: true,
+		"a sticky secret": {
+			Key: secretKey("sticky"), Value: secretValue(t, "sticky", "v"), Sticky: true,
 		},
 		"a REMOVED node record that is not sticky": {
-			Key: nodeKey(other), Value: encodeNode(t, nodeRecord(other, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)),
+			Key: nodeKey(other), Value: encode(t, nodeRecord(other, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)),
 		},
 	}
 	for name, r := range bad {
 		t.Run("PushRecords refuses "+name, func(t *testing.T) {
 			p := newPair(t)
-			valid := putSetting(t, p.caller, "valid", "v")
+			valid := putSecret(t, p.caller, "valid", "v")
 			before := all(t, p.server.Store)
 
 			err := p.push(t, valid, stamped(p, r))
@@ -624,7 +643,7 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 		})
 		t.Run("MergeWith refuses "+name, func(t *testing.T) {
 			p := newPair(t)
-			putSetting(t, p.server, "valid", "v")
+			putSecret(t, p.server, "valid", "v")
 			if err := p.server.Store.ApplyBatch(p.server.Clock, []store.Record{stamped(p, r)}); err != nil {
 				t.Fatal(err)
 			}
@@ -650,28 +669,47 @@ func TestStickyMustBeRemovedNode(t *testing.T) {
 	}
 }
 
-// refusedAsBadNode reports whether err refuses r, a node record, for its
-// content, saying word.
-func refusedAsBadNode(err error, r store.Record, word string) bool {
+// refusedFor reports whether err refuses r for its content, saying word.
+func refusedFor(err error, r store.Record, word string) bool {
 	return err != nil && strings.Contains(err.Error(), r.Key.ID) && strings.Contains(err.Error(), word)
 }
 
-func TestNodeRecordContentIsCheckedAtIntake(t *testing.T) {
+// Every record received is checked by records.Check, and one bad record
+// refuses its whole batch.
+func TestRecordContentIsCheckedAtIntake(t *testing.T) {
 	other := uuid.New()
 	noKeys := &pb.NodeRecord{Id: other.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}
+	setting := func(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
+	wrap := func(id string) store.Key { return store.Key{Kind: store.KindKeyWrap, ID: id} }
 	for name, tc := range map[string]struct {
-		node *pb.NodeRecord
-		word string // the refusal must say it
+		key   store.Key
+		value proto.Message
+		word  string // the refusal must say it
 	}{
-		"a node record with no priority":       {nodeRecord(other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED), "invalid priority"},
-		"an approved node record with no keys": {noKeys, "cert_public_key"},
+		"a node record with no priority":       {nodeKey(other), nodeRecord(other, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED), "invalid priority"},
+		"an approved node record with no keys": {nodeKey(other), noKeys, "cert_public_key"},
+		"a setting no one defines": {
+			setting("colour"), &pb.SettingRecord{Name: "colour", Value: "blue"}, "not a setting of the cluster",
+		},
+		"a probation of 0 seconds": {
+			setting(records.SettingProbationSeconds), &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "0"}, records.SettingProbationSeconds,
+		},
+		"a key wrap stored under another node's ID": {
+			wrap(records.KeyWrapID(dataKeyID, uuid.New())), &pb.KeyWrapRecord{DataKeyId: dataKeyID, NodeId: other.String(), Wrapped: []byte("w")}, "key-wrap ID",
+		},
+		"a key wrap of a malformed data key": {
+			wrap("k/" + other.String()), &pb.KeyWrapRecord{DataKeyId: "k", NodeId: other.String(), Wrapped: []byte("w")}, "data key ID",
+		},
+		"a secret under a malformed data key": {
+			secretKey("s"), &pb.SecretRecord{Name: "s", Sealed: []byte("x"), DataKeyId: "k"}, "data key ID",
+		},
 	} {
 		bad := func(p *pair) store.Record {
-			return store.Record{Key: nodeKey(other), Value: encodeNode(t, tc.node), Stamp: p.caller.Clock.Now()}
+			return store.Record{Key: tc.key, Value: encode(t, tc.value), Stamp: p.caller.Clock.Now()}
 		}
 		t.Run("PushRecords refuses "+name, func(t *testing.T) {
 			p := newPair(t)
-			valid := putSetting(t, p.caller, "valid", "v")
+			valid := putSecret(t, p.caller, "valid", "v")
 			before := all(t, p.server.Store)
 
 			r := bad(p)
@@ -681,14 +719,14 @@ func TestNodeRecordContentIsCheckedAtIntake(t *testing.T) {
 		})
 		t.Run("MergeWith refuses "+name, func(t *testing.T) {
 			p := newPair(t)
-			putSetting(t, p.server, "valid", "v")
+			putSecret(t, p.server, "valid", "v")
 			r := bad(p)
 			if err := p.server.Store.ApplyBatch(p.server.Clock, []store.Record{r}); err != nil {
 				t.Fatal(err)
 			}
 			before := all(t, p.caller.Store)
 
-			if err := p.mergeWith(t); !refusedAsBadNode(err, r, tc.word) {
+			if err := p.mergeWith(t); !refusedFor(err, r, tc.word) {
 				t.Fatalf("MergeWith = %v, want an error naming %s and saying %q", err, r.Key.ID, tc.word)
 			}
 			wantUnchanged(t, "caller", p.caller.Store, before)
@@ -701,7 +739,7 @@ func TestNodeRecordContentIsCheckedAtIntake(t *testing.T) {
 			}
 			before := all(t, p.caller.Store)
 
-			if err := p.follow(t).wait(t); !refusedAsBadNode(err, r, tc.word) {
+			if err := p.follow(t).wait(t); !refusedFor(err, r, tc.word) {
 				t.Fatalf("Follow = %v, want an error naming %s and saying %q", err, r.Key.ID, tc.word)
 			}
 			wantUnchanged(t, "caller", p.caller.Store, before)
@@ -711,11 +749,11 @@ func TestNodeRecordContentIsCheckedAtIntake(t *testing.T) {
 
 func TestFollowAppliesLeaderWrites(t *testing.T) {
 	p := newPair(t)
-	before := putSetting(t, p.server, "before", "1")
+	before := putSecret(t, p.server, "before", "1")
 
 	f := p.follow(t)
 	waitUntilHolds(t, p.caller.Store, before)
-	during := putSetting(t, p.server, "during", "2")
+	during := putSecret(t, p.server, "during", "2")
 	deleted := deleteRecord(t, p.server, before.Key)
 	waitUntilHolds(t, p.caller.Store, during, deleted)
 
@@ -731,13 +769,13 @@ func TestFollowAppliesLeaderWrites(t *testing.T) {
 func TestFollowFutureStampFails(t *testing.T) {
 	t.Run("in the catch-up batch, which is applied not at all", func(t *testing.T) {
 		p := newPair(t)
-		putSetting(t, p.server, "valid", "v")
+		putSecret(t, p.server, "valid", "v")
 		p.server.wall.Advance(beyondDrift)
-		putSetting(t, p.server, "skewed-write", "f")
+		putSecret(t, p.server, "skewed-write", "f")
 		before := all(t, p.caller.Store)
 
 		err := p.follow(t).wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/skewed-write") {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		wantUnchanged(t, "follower", p.caller.Store, before)
@@ -745,15 +783,15 @@ func TestFollowFutureStampFails(t *testing.T) {
 	t.Run("on the live stream, after which earlier records stay", func(t *testing.T) {
 		p := newPair(t)
 		f := p.follow(t)
-		first := putSetting(t, p.server, "first", "1")
+		first := putSecret(t, p.server, "first", "1")
 		waitUntilHolds(t, p.caller.Store, first)
 		latest := p.caller.Clock.Latest()
 
 		p.server.wall.Advance(beyondDrift)
-		future := putSetting(t, p.server, "skewed-write", "f")
+		future := putSecret(t, p.server, "skewed-write", "f")
 
 		err := f.wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "setting/skewed-write") {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		if !holds(t, p.caller.Store, first) || holds(t, p.caller.Store, future) {
@@ -770,7 +808,7 @@ func TestFollowRefusesLeaderThatMayNotReplicate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPair(t)
 			set(t, p)
-			putSetting(t, p.server, "server-only", "s")
+			putSecret(t, p.server, "server-only", "s")
 			before := all(t, p.caller.Store)
 
 			wantNotReplicator(t, p, p.follow(t).wait(t))
@@ -785,11 +823,11 @@ func TestFollowRefusesLeaderThatMayNotReplicate(t *testing.T) {
 func TestFollowEndsWhenLeaderRemovedLocally(t *testing.T) {
 	p := newPair(t)
 	f := p.follow(t)
-	first := putSetting(t, p.server, "first", "1")
+	first := putSecret(t, p.server, "first", "1")
 	waitUntilHolds(t, p.caller.Store, first)
 
 	putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
-	second := putSetting(t, p.server, "second", "2")
+	second := putSecret(t, p.server, "second", "2")
 
 	wantNotReplicator(t, p, f.wait(t))
 	if holds(t, p.caller.Store, second) {
@@ -800,7 +838,7 @@ func TestFollowEndsWhenLeaderRemovedLocally(t *testing.T) {
 func TestReplicateRefusedWhenNotLeader(t *testing.T) {
 	p := newPair(t)
 	p.leading.Store(false)
-	putSetting(t, p.server, "s", "v")
+	putSecret(t, p.server, "s", "v")
 	before := all(t, p.caller.Store)
 
 	wantCode(t, p.follow(t).wait(t), connect.CodeFailedPrecondition, "not the leader")
@@ -817,7 +855,7 @@ func TestReplicateHasNoGap(t *testing.T) {
 		var once sync.Once
 		p.sv.betweenSubscribeAndCatchUp = func() {
 			once.Do(func() {
-				r, err := p.server.Store.Put(p.server.Clock, settingKey("in-the-gap"), []byte("v"), false)
+				r, err := p.server.Store.Put(p.server.Clock, secretKey("in-the-gap"), secretValue(t, "in-the-gap", "v"), false)
 				inGap <- written{r, err}
 			})
 		}
@@ -839,11 +877,11 @@ func TestReplicateHasNoGap(t *testing.T) {
 func TestReplicateEndsWhenLeadershipLost(t *testing.T) {
 	p := newPair(t)
 	f := p.follow(t)
-	first := putSetting(t, p.server, "first", "1")
+	first := putSecret(t, p.server, "first", "1")
 	waitUntilHolds(t, p.caller.Store, first)
 
 	p.leading.Store(false)
-	second := putSetting(t, p.server, "second", "2")
+	second := putSecret(t, p.server, "second", "2")
 
 	wantCode(t, f.wait(t), connect.CodeFailedPrecondition, "not the leader")
 	if holds(t, p.caller.Store, second) {
@@ -862,14 +900,14 @@ func TestReplicateEndsWhenFollowerRemoved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPair(t)
 			f := p.follow(t)
-			first := putSetting(t, p.server, "first", "1")
+			first := putSecret(t, p.server, "first", "1")
 			waitUntilHolds(t, p.caller.Store, first)
 
 			changed := putNode(t, p.server, p.caller.ID, change.state, change.priority)
 			if change.state == pb.NodeState_NODE_STATE_REMOVED {
 				p.cluster.Remove(p.caller.Node) // as the daemon's member list would
 			}
-			later := putSetting(t, p.server, "later", "2")
+			later := putSecret(t, p.server, "later", "2")
 
 			wantCode(t, f.wait(t), connect.CodePermissionDenied, p.caller.ID.String())
 			if holds(t, p.caller.Store, changed) || holds(t, p.caller.Store, later) {
@@ -883,7 +921,7 @@ func TestReplicateEndsWhenStoreCloses(t *testing.T) {
 	t.Run("while it waits for a record", func(t *testing.T) {
 		p := newPair(t)
 		f := p.follow(t)
-		first := putSetting(t, p.server, "first", "1")
+		first := putSecret(t, p.server, "first", "1")
 		waitUntilHolds(t, p.caller.Store, first)
 
 		closeStore(t, p.server)
@@ -894,7 +932,7 @@ func TestReplicateEndsWhenStoreCloses(t *testing.T) {
 		// so the checks before the send read a closed store. send is called
 		// directly to make that order certain; the stream is never reached.
 		p := newPair(t)
-		r := putSetting(t, p.server, "taken", "1")
+		r := putSecret(t, p.server, "taken", "1")
 		closeStore(t, p.server)
 
 		err := p.sv.send(p.caller.ID, pbconnect.PeerServiceReplicateServerStream{}, []store.Record{r})
@@ -905,7 +943,7 @@ func TestReplicateEndsWhenStoreCloses(t *testing.T) {
 func TestCallsOnClosedStoreAreUnavailable(t *testing.T) {
 	for name, call := range map[string]func(t *testing.T, p *pair) error{
 		"Merge":       func(t *testing.T, p *pair) error { return p.mergeWith(t) },
-		"PushRecords": func(t *testing.T, p *pair) error { return p.push(t, putSetting(t, p.caller, "pushed", "v")) },
+		"PushRecords": func(t *testing.T, p *pair) error { return p.push(t, putSecret(t, p.caller, "pushed", "v")) },
 		"Replicate":   func(t *testing.T, p *pair) error { return p.follow(t).wait(t) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -927,7 +965,7 @@ func closeStore(t *testing.T, n testNode) {
 func TestWorkerCannotReplicate(t *testing.T) {
 	p := newPair(t)
 	putNode(t, p.server, p.caller.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
-	putSetting(t, p.server, "held-by-the-server", "v")
+	putSecret(t, p.server, "held-by-the-server", "v")
 	serverBefore := all(t, p.server.Store)
 
 	t.Run("Merge", func(t *testing.T) {
@@ -936,7 +974,7 @@ func TestWorkerCannotReplicate(t *testing.T) {
 		wantUnchanged(t, "worker", p.caller.Store, before)
 	})
 	t.Run("PushRecords", func(t *testing.T) {
-		wantCode(t, p.push(t, putSetting(t, p.caller, "pushed", "v")), connect.CodePermissionDenied, p.caller.ID.String(), "NEVER")
+		wantCode(t, p.push(t, putSecret(t, p.caller, "pushed", "v")), connect.CodePermissionDenied, p.caller.ID.String(), "NEVER")
 		wantUnchanged(t, "server", p.server.Store, serverBefore)
 	})
 	t.Run("Replicate", func(t *testing.T) {
@@ -990,8 +1028,8 @@ func TestCallerMustBeApprovedMember(t *testing.T) {
 				t.Run(call, func(t *testing.T) {
 					p := newPair(t)
 					tc.set(t, p)
-					pushed := putSetting(t, p.caller, "pushed", "v")
-					putSetting(t, p.server, "held-by-the-server", "v")
+					pushed := putSecret(t, p.caller, "pushed", "v")
+					putSecret(t, p.server, "held-by-the-server", "v")
 					callerBefore, serverBefore := all(t, p.caller.Store), all(t, p.server.Store)
 
 					wantCode(t, run(t, p, pushed), tc.code, p.caller.ID.String(), tc.word)
@@ -1018,11 +1056,12 @@ func TestFromProto(t *testing.T) {
 	node := uuid.New()
 	stamp := hlc.Stamp{Wall: start.UnixMilli(), Counter: 7, Node: node}
 	valid := map[string]store.Record{
-		"a setting":           {Key: settingKey("s"), Value: []byte("v"), Stamp: stamp},
-		"a deletion marker":   {Key: settingKey("s"), Stamp: stamp, Deleted: true},
-		"a sticky removal":    {Key: nodeKey(node), Value: encodeNode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp, Sticky: true},
-		"an approved node":    {Key: nodeKey(node), Value: encodeNode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp},
-		"an empty live value": {Key: settingKey("s"), Stamp: stamp},
+		"a secret":          {Key: secretKey("s"), Value: secretValue(t, "s", "v"), Stamp: stamp},
+		"a deletion marker": {Key: secretKey("s"), Stamp: stamp, Deleted: true},
+		"a sticky removal":  {Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp, Sticky: true},
+		"an approved node":  {Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp},
+		// A token, which has no content rules yet, may be empty.
+		"an empty live value": {Key: store.Key{Kind: store.KindToken, ID: "t"}, Stamp: stamp},
 	}
 	for name, r := range valid {
 		t.Run("keeps "+name, func(t *testing.T) {
@@ -1033,8 +1072,8 @@ func TestFromProto(t *testing.T) {
 		})
 	}
 
-	setting := func(change func(m *pb.Record)) *pb.Record {
-		m := ToProto(store.Record{Key: settingKey("s"), Value: []byte("v"), Stamp: stamp})
+	aSecret := func(change func(m *pb.Record)) *pb.Record {
+		m := ToProto(store.Record{Key: secretKey("s"), Value: secretValue(t, "s", "v"), Stamp: stamp})
 		change(m)
 		return m
 	}
@@ -1042,24 +1081,30 @@ func TestFromProto(t *testing.T) {
 		m    *pb.Record
 		word string // the error must contain it
 	}{
-		"an unknown kind":               {setting(func(m *pb.Record) { m.Kind = "widget" }), `"widget"`},
-		"an empty id":                   {setting(func(m *pb.Record) { m.Id = "" }), "empty id"},
-		"no stamp":                      {setting(func(m *pb.Record) { m.Stamp = nil }), "no stamp"},
-		"the zero stamp":                {setting(func(m *pb.Record) { m.Stamp = ToProto(store.Record{}).GetStamp() }), "zero stamp"},
-		"a stamp with the nil node":     {setting(func(m *pb.Record) { m.Stamp.Node = uuid.Nil[:] }), "nil UUID"},
-		"a stamp node of 15 bytes":      {setting(func(m *pb.Record) { m.Stamp.Node = node[:15] }), "stamp node"},
-		"a deleted record with a value": {setting(func(m *pb.Record) { m.Deleted = true }), "deleted"},
-		"a sticky setting":              {setting(func(m *pb.Record) { m.Sticky = true }), "sticky"},
+		"an unknown kind":               {aSecret(func(m *pb.Record) { m.Kind = "widget" }), `"widget"`},
+		"an empty id":                   {aSecret(func(m *pb.Record) { m.Id = "" }), "empty id"},
+		"no stamp":                      {aSecret(func(m *pb.Record) { m.Stamp = nil }), "no stamp"},
+		"the zero stamp":                {aSecret(func(m *pb.Record) { m.Stamp = ToProto(store.Record{}).GetStamp() }), "zero stamp"},
+		"a stamp with the nil node":     {aSecret(func(m *pb.Record) { m.Stamp.Node = uuid.Nil[:] }), "nil UUID"},
+		"a stamp node of 15 bytes":      {aSecret(func(m *pb.Record) { m.Stamp.Node = node[:15] }), "stamp node"},
+		"a deleted record with a value": {aSecret(func(m *pb.Record) { m.Deleted = true }), "deleted"},
+		"a sticky secret":               {aSecret(func(m *pb.Record) { m.Sticky = true }), "sticky"},
+		"a secret under a malformed data key": {
+			aSecret(func(m *pb.Record) {
+				m.Value = encode(t, &pb.SecretRecord{Name: "s", Sealed: []byte("x"), DataKeyId: "k"})
+			}),
+			"data key ID",
+		},
 		"a REMOVED node that is not sticky": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encodeNode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp}),
 			"not sticky",
 		},
 		"a node with no priority": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encodeNode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED)), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, nodeRecord(node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_UNSPECIFIED)), Stamp: stamp}),
 			"invalid priority",
 		},
 		"an approved node with no certificate key": {
-			ToProto(store.Record{Key: nodeKey(node), Value: encodeNode(t, &pb.NodeRecord{Id: node.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}), Stamp: stamp}),
+			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, &pb.NodeRecord{Id: node.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}), Stamp: stamp}),
 			"cert_public_key",
 		},
 	} {

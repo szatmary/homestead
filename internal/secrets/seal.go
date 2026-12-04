@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -57,12 +58,13 @@ func (dk DataKey) MarshalText() ([]byte, error) { return []byte(dk.ID), nil }
 // LogValue is the key's ID only.
 func (dk DataKey) LogValue() slog.Value { return slog.StringValue(dk.ID) }
 
-// NewDataKey generates a data key with a random 16-byte, hex-encoded ID. The
-// error is always nil: crypto/rand.Read never returns one (a failing system
-// random source crashes the program instead).
+// NewDataKey generates a data key with a random ID of
+// records.DataKeyIDBytes bytes, hex-encoded. The error is always nil:
+// crypto/rand.Read never returns one (a failing system random source crashes
+// the program instead).
 func NewDataKey() (DataKey, error) {
 	var dk DataKey
-	var id [16]byte
+	var id [records.DataKeyIDBytes]byte
 	rand.Read(id[:])
 	rand.Read(dk.Key[:])
 	dk.ID = hex.EncodeToString(id[:])

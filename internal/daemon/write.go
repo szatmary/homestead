@@ -21,10 +21,8 @@ var (
 )
 
 // Write stores value at k with a fresh stamp, if this node leads, and returns
-// once the record is on this node's disk. sticky must be true exactly for a
-// REMOVED node record (records.CheckSticky), and a node record must pass
-// records.CheckNodeRecord; a record that breaks either rule is an error, and
-// nothing is written.
+// once the record is on this node's disk. The record must pass records.Check;
+// one that does not is an error, and nothing is written.
 func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
 	return c.requireMember("Write").write(store.Record{Key: k, Value: value, Sticky: sticky})
 }
@@ -62,15 +60,12 @@ func (c *Core) checkLeading() error {
 	return nil
 }
 
-// put checks r against the rules every record written must follow, and
-// stores it in s with a fresh stamp from stamps: the value if r is live, a
-// deletion marker if r.Deleted. It returns the record stored. Every write a
-// node makes goes through it, Bootstrap's included.
+// put checks r with records.Check, before anything is written, and stores it
+// in s with a fresh stamp from stamps: the value if r is live, a deletion
+// marker if r.Deleted. It returns the record stored. Every write a node makes
+// goes through it, Bootstrap's included.
 func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error) {
-	if err := records.CheckSticky(r); err != nil {
-		return store.Record{}, err
-	}
-	if err := records.CheckNodeRecord(r); err != nil {
+	if err := records.Check(r); err != nil {
 		return store.Record{}, err
 	}
 	var stored store.Record

@@ -63,15 +63,37 @@ func TestSetting(t *testing.T) {
 
 func TestKeyWraps(t *testing.T) {
 	f := storetest.New(t)
-	f.Put(t, store.Key{Kind: store.KindKeyWrap, ID: "k/n1"}, &pb.KeyWrapRecord{DataKeyId: "k", NodeId: "n1", Wrapped: []byte("w")})
+	node := uuid.New()
+	f.Put(t, store.Key{Kind: store.KindKeyWrap, ID: KeyWrapID(dataKeyID, node)}, &pb.KeyWrapRecord{DataKeyId: dataKeyID, NodeId: node.String(), Wrapped: []byte("w")})
 
 	wraps, err := KeyWraps(f.Store)
-	if err != nil || len(wraps) != 1 || wraps[0].GetNodeId() != "n1" || string(wraps[0].GetWrapped()) != "w" {
+	if err != nil || len(wraps) != 1 || wraps[0].GetNodeId() != node.String() || string(wraps[0].GetWrapped()) != "w" {
 		t.Fatalf("KeyWraps = %v, %v", wraps, err)
 	}
-	f.PutRaw(t, store.Key{Kind: store.KindKeyWrap, ID: "k/bad"}, []byte{0xff, 0xff, 0xff})
-	if _, err := KeyWraps(f.Store); err == nil || !strings.Contains(err.Error(), "k/bad") {
-		t.Fatalf("KeyWraps = %v; want error naming k/bad", err)
+}
+
+// KeyWraps returns only wraps that pass Check: a wrap that does not decode,
+// or that breaks the key-wrap rules, is an error naming it.
+func TestKeyWrapsChecksEachRecord(t *testing.T) {
+	for name, put := range map[string]func(f storetest.Fixture) string{
+		"does not decode": func(f storetest.Fixture) string {
+			id := KeyWrapID(dataKeyID, uuid.New())
+			f.PutRaw(t, store.Key{Kind: store.KindKeyWrap, ID: id}, []byte{0xff, 0xff, 0xff})
+			return id
+		},
+		"names a node that is not a UUID": func(f storetest.Fixture) string {
+			id := dataKeyID + "/n1"
+			f.Put(t, store.Key{Kind: store.KindKeyWrap, ID: id}, &pb.KeyWrapRecord{DataKeyId: dataKeyID, NodeId: "n1", Wrapped: []byte("w")})
+			return id
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := put(f)
+			if _, err := KeyWraps(f.Store); err == nil || !strings.Contains(err.Error(), id) {
+				t.Fatalf("KeyWraps = %v; want an error naming %s", err, id)
+			}
+		})
 	}
 }
 
@@ -92,51 +114,69 @@ func TestSecret(t *testing.T) {
 	}
 }
 
-func TestCheckSticky(t *testing.T) {
-	id := uuid.New()
-	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
-	settingKey := store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}
-	node := func(state pb.NodeState) []byte {
-		b, err := proto.Marshal(&pb.NodeRecord{Id: id.String(), State: state, Priority: pb.Priority_PRIORITY_NORMAL})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	removed, approved := node(pb.NodeState_NODE_STATE_REMOVED), node(pb.NodeState_NODE_STATE_APPROVED)
+// dataKeyID is a well-formed data key ID: 16 bytes in lowercase hex.
+const dataKeyID = "0123456789abcdef0123456789abcdef"
 
-	for name, tc := range map[string]struct {
-		r       store.Record
-		wantErr string // "" for a record that passes; otherwise text the error must contain
-	}{
-		"sticky REMOVED node":             {r: store.Record{Key: nodeKey, Value: removed, Sticky: true}},
-		"approved node":                   {r: store.Record{Key: nodeKey, Value: approved}},
-		"deleted node":                    {r: store.Record{Key: nodeKey, Deleted: true}},
-		"setting":                         {r: store.Record{Key: settingKey, Value: []byte("v")}},
-		"REMOVED node that is not sticky": {r: store.Record{Key: nodeKey, Value: removed}, wantErr: "REMOVED but not sticky"},
-		"sticky approved node":            {r: store.Record{Key: nodeKey, Value: approved, Sticky: true}, wantErr: "only a REMOVED node record"},
-		"sticky deleted node":             {r: store.Record{Key: nodeKey, Deleted: true, Sticky: true}, wantErr: "only a REMOVED node record"},
-		"sticky setting":                  {r: store.Record{Key: settingKey, Value: []byte("v"), Sticky: true}, wantErr: "only a REMOVED node record"},
-		"node that does not decode":       {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
-	} {
+// encode returns the encoding of m.
+func encode(t *testing.T, m proto.Message) []byte {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// checkCase is a record and Check's verdict on it: wantErr is "" for a record
+// that passes, and otherwise text the error must contain, beside the record's
+// ID.
+type checkCase struct {
+	r       store.Record
+	wantErr string
+}
+
+func runCheckCases(t *testing.T, cases map[string]checkCase) {
+	t.Helper()
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := CheckSticky(tc.r)
+			err := Check(tc.r)
 			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("CheckSticky = %v, want nil", err)
+					t.Fatalf("Check = %v, want nil", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.r.Key.ID) {
-				t.Fatalf("CheckSticky = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
+				t.Fatalf("Check = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
 			}
 		})
 	}
 }
 
-// validNode returns a node record of id that CheckNodeRecord accepts in any
-// state: it carries all three public keys. The keys are placeholders, since
-// the check asks only that they are present.
+func TestCheckStickiness(t *testing.T) {
+	id := uuid.New()
+	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
+	settingKey := store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}
+	removed := encode(t, validNode(id, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	approved := encode(t, validNode(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	setting := encode(t, &pb.SettingRecord{Name: SettingProbationSeconds, Value: "90"})
+
+	runCheckCases(t, map[string]checkCase{
+		"sticky REMOVED node":             {r: store.Record{Key: nodeKey, Value: removed, Sticky: true}},
+		"approved node":                   {r: store.Record{Key: nodeKey, Value: approved}},
+		"deleted node":                    {r: store.Record{Key: nodeKey, Deleted: true}},
+		"setting":                         {r: store.Record{Key: settingKey, Value: setting}},
+		"REMOVED node that is not sticky": {r: store.Record{Key: nodeKey, Value: removed}, wantErr: "REMOVED but not sticky"},
+		"sticky approved node":            {r: store.Record{Key: nodeKey, Value: approved, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"sticky deleted node":             {r: store.Record{Key: nodeKey, Deleted: true, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"sticky setting":                  {r: store.Record{Key: settingKey, Value: setting, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"node that does not decode":       {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
+	})
+}
+
+// validNode returns a node record of id that Check accepts in any state: it
+// carries all three public keys. The keys are placeholders, since the check
+// asks only that they are present.
 func validNode(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
 	return &pb.NodeRecord{
 		Id:            id.String(),
@@ -149,26 +189,19 @@ func validNode(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeR
 	}
 }
 
-func TestCheckNodeRecord(t *testing.T) {
+func TestCheckNodeRecords(t *testing.T) {
 	id := uuid.New()
 	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
 	record := func(edit func(n *pb.NodeRecord)) store.Record {
 		n := validNode(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 		edit(n)
-		b, err := proto.Marshal(n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return store.Record{Key: nodeKey, Value: b, Sticky: n.GetState() == pb.NodeState_NODE_STATE_REMOVED}
+		return store.Record{Key: nodeKey, Value: encode(t, n), Sticky: n.GetState() == pb.NodeState_NODE_STATE_REMOVED}
 	}
 	keep := func(*pb.NodeRecord) {}
 	withState := func(s pb.NodeState) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.State = s } }
 	withPriority := func(p pb.Priority) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Priority = p } }
 
-	for name, tc := range map[string]struct {
-		r       store.Record
-		wantErr string // "" for a record that passes; otherwise text the error must contain
-	}{
+	runCheckCases(t, map[string]checkCase{
 		"approved":                {r: record(keep)},
 		"pending":                 {r: record(withState(pb.NodeState_NODE_STATE_PENDING))},
 		"approved worker (NEVER)": {r: record(withPriority(pb.Priority_PRIORITY_NEVER))},
@@ -178,35 +211,100 @@ func TestCheckNodeRecord(t *testing.T) {
 			withState(pb.NodeState_NODE_STATE_REMOVED)(n)
 			n.CertPublicKey, n.WrapPublicKey, n.WebPublicKey = nil, nil, nil
 		})},
-		"deleted":                        {r: store.Record{Key: nodeKey, Deleted: true}},
-		"a setting, which is not a node": {r: store.Record{Key: store.Key{Kind: store.KindSetting, ID: "s"}, Value: []byte{0xff}}},
-		"does not decode":                {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
-		"no state":                       {r: record(withState(pb.NodeState_NODE_STATE_UNSPECIFIED)), wantErr: "state"},
-		"unknown state":                  {r: record(withState(pb.NodeState(99))), wantErr: "state"},
-		"no priority":                    {r: record(withPriority(pb.Priority_PRIORITY_UNSPECIFIED)), wantErr: "invalid priority"},
-		"unknown priority":               {r: record(withPriority(pb.Priority(99))), wantErr: "invalid priority"},
-		"id is not the key's":            {r: record(func(n *pb.NodeRecord) { n.Id = uuid.NewString() }), wantErr: "id"},
-		"id is not canonical":            {r: record(func(n *pb.NodeRecord) { n.Id = strings.ToUpper(n.Id) }), wantErr: "id"},
-		"approved, no certificate key":   {r: record(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
-		"approved, no wrapping key":      {r: record(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
-		"approved, no web key":           {r: record(func(n *pb.NodeRecord) { n.WebPublicKey = nil }), wantErr: "web_public_key"},
+		"deleted":                      {r: store.Record{Key: nodeKey, Deleted: true}},
+		"does not decode":              {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
+		"no state":                     {r: record(withState(pb.NodeState_NODE_STATE_UNSPECIFIED)), wantErr: "state"},
+		"unknown state":                {r: record(withState(pb.NodeState(99))), wantErr: "state"},
+		"no priority":                  {r: record(withPriority(pb.Priority_PRIORITY_UNSPECIFIED)), wantErr: "invalid priority"},
+		"unknown priority":             {r: record(withPriority(pb.Priority(99))), wantErr: "invalid priority"},
+		"id is not the key's":          {r: record(func(n *pb.NodeRecord) { n.Id = uuid.NewString() }), wantErr: "id"},
+		"id is not canonical":          {r: record(func(n *pb.NodeRecord) { n.Id = strings.ToUpper(n.Id) }), wantErr: "id"},
+		"approved, no certificate key": {r: record(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
+		"approved, no wrapping key":    {r: record(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
+		"approved, no web key":         {r: record(func(n *pb.NodeRecord) { n.WebPublicKey = nil }), wantErr: "web_public_key"},
 		"pending, no certificate key": {
 			r:       record(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_PENDING; n.CertPublicKey = nil }),
 			wantErr: "cert_public_key",
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := CheckNodeRecord(tc.r)
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatalf("CheckNodeRecord = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.r.Key.ID) {
-				t.Fatalf("CheckNodeRecord = %v, want an error naming %s and saying %q", err, tc.r.Key.ID, tc.wantErr)
-			}
-		})
+	})
+}
+
+func TestCheckSettings(t *testing.T) {
+	setting := func(name, value string) store.Record {
+		return store.Record{Key: store.Key{Kind: store.KindSetting, ID: name}, Value: encode(t, &pb.SettingRecord{Name: name, Value: value})}
+	}
+	cases := map[string]checkCase{
+		"probation of 1 second":              {r: setting(SettingProbationSeconds, "1")},
+		"probation of 90 seconds":            {r: setting(SettingProbationSeconds, "90")},
+		"the current data key":               {r: setting(SettingCurrentDataKey, dataKeyID)},
+		"a deleted setting":                  {r: store.Record{Key: store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, Deleted: true}},
+		"a setting no one defines":           {r: setting("colour", "blue"), wantErr: "not a setting of the cluster"},
+		"a setting that does not decode":     {r: store.Record{Key: store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode setting record"},
+		"a current data key that is not hex": {r: setting(SettingCurrentDataKey, strings.Repeat("g", 32)), wantErr: "data key ID"},
+		"a current data key in upper case":   {r: setting(SettingCurrentDataKey, strings.ToUpper(dataKeyID)), wantErr: "data key ID"},
+		"a current data key of 15 bytes":     {r: setting(SettingCurrentDataKey, dataKeyID[:30]), wantErr: "data key ID"},
+		"an empty current data key":          {r: setting(SettingCurrentDataKey, ""), wantErr: "data key ID"},
+	}
+	// Check refuses exactly the probation values that Probation refuses.
+	for name, value := range badProbations {
+		cases["probation "+name] = checkCase{r: setting(SettingProbationSeconds, value), wantErr: SettingProbationSeconds}
+	}
+	runCheckCases(t, cases)
+}
+
+func TestCheckKeyWraps(t *testing.T) {
+	node := uuid.New()
+	wrap := func(storeID string, w *pb.KeyWrapRecord) store.Record {
+		return store.Record{Key: store.Key{Kind: store.KindKeyWrap, ID: storeID}, Value: encode(t, w)}
+	}
+	valid := &pb.KeyWrapRecord{DataKeyId: dataKeyID, NodeId: node.String(), Wrapped: []byte("wrapped")}
+	id := KeyWrapID(dataKeyID, node)
+	edited := func(edit func(w *pb.KeyWrapRecord)) *pb.KeyWrapRecord {
+		w := proto.Clone(valid).(*pb.KeyWrapRecord)
+		edit(w)
+		return w
+	}
+	runCheckCases(t, map[string]checkCase{
+		"a wrap":                               {r: wrap(id, valid)},
+		"a wrap naming its node in upper case": {r: wrap(id, edited(func(w *pb.KeyWrapRecord) { w.NodeId = strings.ToUpper(w.NodeId) }))},
+		"a deleted wrap":                       {r: store.Record{Key: store.Key{Kind: store.KindKeyWrap, ID: id}, Deleted: true}},
+		"a wrap that does not decode":          {r: store.Record{Key: store.Key{Kind: store.KindKeyWrap, ID: id}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode key-wrap record"},
+		"a node that is not a UUID":            {r: wrap(dataKeyID+"/n1", edited(func(w *pb.KeyWrapRecord) { w.NodeId = "n1" })), wantErr: "node_id"},
+		"the nil node":                         {r: wrap(KeyWrapID(dataKeyID, uuid.Nil), edited(func(w *pb.KeyWrapRecord) { w.NodeId = uuid.Nil.String() })), wantErr: "node_id"},
+		"a malformed data key ID":              {r: wrap("k/"+node.String(), edited(func(w *pb.KeyWrapRecord) { w.DataKeyId = "k" })), wantErr: "data key ID"},
+		"an ID of another node":                {r: wrap(KeyWrapID(dataKeyID, uuid.New()), valid), wantErr: "key-wrap ID"},
+		"an ID of another data key":            {r: wrap(KeyWrapID(strings.Repeat("ab", 16), node), valid), wantErr: "key-wrap ID"},
+	})
+}
+
+func TestCheckSecrets(t *testing.T) {
+	secret := func(dataKey string) store.Record {
+		return store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Value: encode(t, &pb.SecretRecord{Name: "app/password", Sealed: []byte("sealed"), DataKeyId: dataKey})}
+	}
+	runCheckCases(t, map[string]checkCase{
+		"a secret":                      {r: secret(dataKeyID)},
+		"a deleted secret":              {r: store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Deleted: true}},
+		"a secret that does not decode": {r: store.Record{Key: store.Key{Kind: store.KindSecret, ID: "app/password"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode secret record"},
+		"a malformed data key ID":       {r: secret("k"), wantErr: "data key ID"},
+		"no data key ID":                {r: secret(""), wantErr: "data key ID"},
+	})
+}
+
+// Tokens and sessions have no content rules yet: the tasks that write them
+// bring their rules.
+func TestCheckOtherKinds(t *testing.T) {
+	runCheckCases(t, map[string]checkCase{
+		"a token":         {r: store.Record{Key: store.Key{Kind: store.KindToken, ID: "t"}, Value: []byte("anything")}},
+		"a session":       {r: store.Record{Key: store.Key{Kind: store.KindSession, ID: "s"}, Value: []byte("anything")}},
+		"a sticky token":  {r: store.Record{Key: store.Key{Kind: store.KindToken, ID: "t"}, Sticky: true}, wantErr: "only a REMOVED node record"},
+		"an unknown kind": {r: store.Record{Key: store.Key{Kind: "widget", ID: "w"}, Value: []byte("v")}, wantErr: "widget"},
+	})
+}
+
+func TestKeyWrapIDIsDataKeyIDSlashNode(t *testing.T) {
+	node := uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+	if got := KeyWrapID(dataKeyID, node); got != dataKeyID+"/6ba7b810-9dad-11d1-80b4-00c04fd430c8" {
+		t.Fatalf("KeyWrapID = %q", got)
 	}
 }
 
@@ -332,15 +430,19 @@ func TestProbation(t *testing.T) {
 	}
 }
 
+// badProbations are values of probation-seconds that Probation, and so Check,
+// refuse.
+var badProbations = map[string]string{
+	"empty":            "",
+	"not a number":     "abc",
+	"fraction":         "1.5",
+	"zero":             "0",
+	"negative":         "-5",
+	"overflows a time": "9223372036854775807",
+}
+
 func TestProbationRejectsBadValue(t *testing.T) {
-	for name, value := range map[string]string{
-		"empty":            "",
-		"not a number":     "abc",
-		"fraction":         "1.5",
-		"zero":             "0",
-		"negative":         "-5",
-		"overflows a time": "9223372036854775807",
-	} {
+	for name, value := range badProbations {
 		t.Run(name, func(t *testing.T) {
 			f := storetest.New(t)
 			f.Put(t, store.Key{Kind: store.KindSetting, ID: SettingProbationSeconds}, &pb.SettingRecord{Name: SettingProbationSeconds, Value: value})

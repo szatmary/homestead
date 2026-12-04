@@ -1,14 +1,16 @@
 // Package records decodes the typed records the cluster keeps in the store,
-// and checks the rules their contents must follow (CheckSticky,
-// CheckNodeRecord, CheckReplicator). It only reads; writers go through the
-// store with the same encodings.
+// and checks the rules their contents must follow: Check, the one check of
+// every record a node takes in, and CheckReplicator. It only reads; writers go
+// through the store with the same encodings.
 package records
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,14 +27,43 @@ const (
 	SettingCurrentDataKey   = "current-data-key"
 )
 
+// settings is every cluster setting, by name, with the rule its value must
+// follow. A setting record of any other name is refused (Check).
+var settings = map[string]func(value string) error{
+	SettingProbationSeconds: func(value string) error {
+		_, err := parseProbation(value)
+		return err
+	},
+	SettingCurrentDataKey: checkDataKeyID,
+}
+
 // defaultProbation is the probation period when probation-seconds is unset.
 const defaultProbation = 60 * time.Second
 
 // maxProbationSeconds is the largest number of seconds a time.Duration holds.
 const maxProbationSeconds = math.MaxInt64 / int64(time.Second)
 
-// Nodes returns every live node record. A record that CheckNodeRecord refuses
-// is an error naming its key.
+// DataKeyIDBytes is the number of random bytes a data key's ID encodes: an ID
+// is that many bytes in lowercase hex (secrets.NewDataKey).
+const DataKeyIDBytes = 16
+
+// checkDataKeyID returns an error unless id is a data key's ID.
+func checkDataKeyID(id string) error {
+	if len(id) != hex.EncodedLen(DataKeyIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
+		return fmt.Errorf("%q is not a data key ID, %d lowercase hex digits", id, hex.EncodedLen(DataKeyIDBytes))
+	}
+	return nil
+}
+
+// KeyWrapID is the store ID of the key-wrap record holding the data key
+// dataKeyID wrapped for node: "<data_key_id>/<node_id>". It is the one place
+// that builds the ID.
+func KeyWrapID(dataKeyID string, node uuid.UUID) string {
+	return dataKeyID + "/" + node.String()
+}
+
+// Nodes returns every live node record. A record that Check refuses is an
+// error naming its key.
 func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
 	recs, err := s.List(store.KindNode)
 	if err != nil {
@@ -48,7 +79,7 @@ func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
 }
 
 // Node returns the live node record for id; ok is false if there is none. A
-// record that CheckNodeRecord refuses is an error naming it.
+// record that Check refuses is an error naming it.
 func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
 	r, ok, err := s.Get(store.Key{Kind: store.KindNode, ID: id.String()})
 	if err != nil || !ok {
@@ -67,11 +98,19 @@ func Setting(s *store.Store, name string) (string, bool, error) {
 	if err != nil || !ok {
 		return "", false, err
 	}
-	var rec pb.SettingRecord
-	if err := proto.Unmarshal(r.Value, &rec); err != nil {
-		return "", false, fmt.Errorf("decode setting record %q: %w", name, err)
+	rec, err := decodeSetting(r)
+	if err != nil {
+		return "", false, err
 	}
 	return rec.GetValue(), true, nil
+}
+
+func decodeSetting(r store.Record) (*pb.SettingRecord, error) {
+	rec := &pb.SettingRecord{}
+	if err := proto.Unmarshal(r.Value, rec); err != nil {
+		return nil, fmt.Errorf("decode setting record %q: %w", r.Key.ID, err)
+	}
+	return rec, nil
 }
 
 // Probation returns how long a node must run before it may lead: the
@@ -85,12 +124,22 @@ func Probation(s *store.Store) (time.Duration, error) {
 	if !ok {
 		return defaultProbation, nil
 	}
+	p, err := parseProbation(value)
+	if err != nil {
+		return 0, fmt.Errorf("records: setting %q: %w", SettingProbationSeconds, err)
+	}
+	return p, nil
+}
+
+// parseProbation parses value, a probation-seconds setting: a positive whole
+// number of seconds that a time.Duration holds.
+func parseProbation(value string) (time.Duration, error) {
 	seconds, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("records: setting %q is not a whole number of seconds: %w", SettingProbationSeconds, err)
+		return 0, fmt.Errorf("not a whole number of seconds: %w", err)
 	}
 	if seconds <= 0 || seconds > maxProbationSeconds {
-		return 0, fmt.Errorf("records: setting %q is %d seconds; want 1 to %d", SettingProbationSeconds, seconds, maxProbationSeconds)
+		return 0, fmt.Errorf("%d seconds; want 1 to %d", seconds, maxProbationSeconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
 }
@@ -107,7 +156,7 @@ var ErrNotReplicator = errors.New("records: may not replicate the store")
 // leader-eligible member, with which this node may exchange store records.
 // For a node that may not, the error satisfies errors.Is(err,
 // ErrNotReplicator) and names the node and why. Any other error, from reading
-// s or from a node record that CheckNodeRecord refuses, does not.
+// s or from a node record that Check refuses, does not.
 func CheckReplicator(s *store.Store, id uuid.UUID) error {
 	n, ok, err := Node(s, id)
 	if err != nil {
@@ -127,14 +176,59 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 	return nil
 }
 
-// CheckSticky returns an error, naming the record, unless r is sticky exactly
-// when it is a REMOVED node record that is not deleted. A sticky record wins
-// against every other version of its key forever (store.Wins), which only a
-// removal may do, since removal is permanent; a sticky record of any other
-// kind could never be corrected. A node record whose value does not decode is
-// an error. Every record received from another node, and every record
-// written, must pass this check.
-func CheckSticky(r store.Record) error {
+// Check returns an error, naming the record and what is wrong, unless r may
+// be stored. It is the one check of every record a node takes in: every
+// record it writes, and every record it receives from another node, must
+// pass it, so that no node holds a record it cannot act on.
+//
+// A record must be sticky exactly when it is a REMOVED node record that is
+// not deleted. A sticky record wins against every other version of its key
+// forever (store.Wins), which only a removal may do, since removal is
+// permanent; a sticky record of any other kind could never be corrected.
+//
+// A live record must follow the rules of its kind:
+//   - node: its value decodes, and its id is the UUID of its key, in
+//     canonical form; its state is PENDING, APPROVED or REMOVED, and its
+//     priority NEVER, PREFER, NORMAL or AVOID; a PENDING or APPROVED record
+//     carries all three of the node's public keys, which signing its
+//     certificates, checking its peers, and wrapping the data key for it need.
+//   - setting: its name is one of the cluster's settings, and its value
+//     follows that setting's rule: probation-seconds as Probation reads it,
+//     current-data-key a data key's ID.
+//   - keywrap: its value decodes; its data_key_id is a data key's ID and its
+//     node_id a UUID other than the nil UUID; and it is stored under the
+//     KeyWrapID of the two.
+//   - secret: its value decodes, and names a data key's ID.
+//   - token, session: no rules yet; the tasks that write them bring them.
+//
+// A record of an unknown kind is refused.
+func Check(r store.Record) error {
+	if err := checkSticky(r); err != nil {
+		return err
+	}
+	if r.Deleted {
+		return nil
+	}
+	var err error
+	switch r.Key.Kind {
+	case store.KindNode:
+		_, err = checkedNode(r)
+	case store.KindSetting:
+		err = checkSetting(r)
+	case store.KindKeyWrap:
+		_, err = checkedKeyWrap(r)
+	case store.KindSecret:
+		_, err = checkedSecret(r)
+	case store.KindToken, store.KindSession:
+	default:
+		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
+	}
+	return err
+}
+
+// checkSticky applies Check's rule of stickiness to r. A node record whose
+// value does not decode is an error.
+func checkSticky(r store.Record) error {
 	removed, err := isRemovedNode(r)
 	if err != nil {
 		return err
@@ -169,30 +263,8 @@ func decodeNode(r store.Record) (*pb.NodeRecord, error) {
 	return n, nil
 }
 
-// CheckNodeRecord returns an error, naming the record and what is wrong,
-// unless r, if it is a live node record, holds a node record that every node
-// can act on:
-//   - its value decodes, and its id is the UUID of its key, in canonical
-//     form;
-//   - its state is PENDING, APPROVED or REMOVED, and its priority is NEVER,
-//     PREFER, NORMAL or AVOID;
-//   - a PENDING or APPROVED record carries all three of the node's public
-//     keys, which signing its certificates, checking its peers, and wrapping
-//     the data key for it need. A REMOVED record needs none.
-//
-// Any other record passes. Every record received from another node, and
-// every record written, must pass this check, so that a node's member view
-// never meets a record it cannot rank.
-func CheckNodeRecord(r store.Record) error {
-	if r.Key.Kind != store.KindNode || r.Deleted {
-		return nil
-	}
-	_, err := checkedNode(r)
-	return err
-}
-
 // checkedNode decodes r, a live node record, and returns it if it passes
-// CheckNodeRecord.
+// Check.
 func checkedNode(r store.Record) (*pb.NodeRecord, error) {
 	n, err := decodeNode(r)
 	if err != nil {
@@ -204,7 +276,7 @@ func checkedNode(r store.Record) (*pb.NodeRecord, error) {
 	return n, nil
 }
 
-// checkNode applies CheckNodeRecord's rules to n, stored under key id.
+// checkNode applies Check's rules of node records to n, stored under key id.
 func checkNode(id string, n *pb.NodeRecord) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed == uuid.Nil || parsed.String() != id {
@@ -237,7 +309,24 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
-// KeyWraps returns every live key-wrap record.
+// checkSetting applies Check's rules of settings to r, a live setting record.
+func checkSetting(r store.Record) error {
+	check, ok := settings[r.Key.ID]
+	if !ok {
+		return fmt.Errorf("records: setting %q is not a setting of the cluster", r.Key.ID)
+	}
+	rec, err := decodeSetting(r)
+	if err != nil {
+		return err
+	}
+	if err := check(rec.GetValue()); err != nil {
+		return fmt.Errorf("records: setting %q: %w", r.Key.ID, err)
+	}
+	return nil
+}
+
+// KeyWraps returns every live key-wrap record. A record that Check refuses is
+// an error naming it.
 func KeyWraps(s *store.Store) ([]*pb.KeyWrapRecord, error) {
 	recs, err := s.List(store.KindKeyWrap)
 	if err != nil {
@@ -245,12 +334,42 @@ func KeyWraps(s *store.Store) ([]*pb.KeyWrapRecord, error) {
 	}
 	wraps := make([]*pb.KeyWrapRecord, len(recs))
 	for i, r := range recs {
-		wraps[i] = &pb.KeyWrapRecord{}
-		if err := proto.Unmarshal(r.Value, wraps[i]); err != nil {
-			return nil, fmt.Errorf("decode key-wrap record %q: %w", r.Key.ID, err)
+		if wraps[i], err = checkedKeyWrap(r); err != nil {
+			return nil, err
 		}
 	}
 	return wraps, nil
+}
+
+// checkedKeyWrap decodes r, a live key-wrap record, and returns it if it
+// passes Check.
+func checkedKeyWrap(r store.Record) (*pb.KeyWrapRecord, error) {
+	w := &pb.KeyWrapRecord{}
+	if err := proto.Unmarshal(r.Value, w); err != nil {
+		return nil, fmt.Errorf("decode key-wrap record %q: %w", r.Key.ID, err)
+	}
+	if err := checkKeyWrap(r.Key.ID, w); err != nil {
+		return nil, fmt.Errorf("records: key-wrap record %q: %w", r.Key.ID, err)
+	}
+	return w, nil
+}
+
+// checkKeyWrap applies Check's rules of key wraps to w, stored under id.
+func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
+	if err := checkDataKeyID(w.GetDataKeyId()); err != nil {
+		return fmt.Errorf("data_key_id: %w", err)
+	}
+	node, err := uuid.Parse(w.GetNodeId())
+	if err != nil {
+		return fmt.Errorf("node_id %q is not a UUID: %w", w.GetNodeId(), err)
+	}
+	if node == uuid.Nil {
+		return fmt.Errorf("node_id is the nil UUID")
+	}
+	if want := KeyWrapID(w.GetDataKeyId(), node); id != want {
+		return fmt.Errorf("it is not stored under %q, the key-wrap ID of its data key and node", want)
+	}
+	return nil
 }
 
 // Secret returns the live secret record called name; ok is false if there is none.
@@ -259,9 +378,30 @@ func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	rec := &pb.SecretRecord{}
-	if err := proto.Unmarshal(r.Value, rec); err != nil {
-		return nil, false, fmt.Errorf("decode secret record %q: %w", name, err)
+	rec, err := decodeSecret(r)
+	if err != nil {
+		return nil, false, err
 	}
 	return rec, true, nil
+}
+
+func decodeSecret(r store.Record) (*pb.SecretRecord, error) {
+	rec := &pb.SecretRecord{}
+	if err := proto.Unmarshal(r.Value, rec); err != nil {
+		return nil, fmt.Errorf("decode secret record %q: %w", r.Key.ID, err)
+	}
+	return rec, nil
+}
+
+// checkedSecret decodes r, a live secret record, and returns it if it passes
+// Check.
+func checkedSecret(r store.Record) (*pb.SecretRecord, error) {
+	rec, err := decodeSecret(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDataKeyID(rec.GetDataKeyId()); err != nil {
+		return nil, fmt.Errorf("records: secret record %q: data_key_id: %w", r.Key.ID, err)
+	}
+	return rec, nil
 }

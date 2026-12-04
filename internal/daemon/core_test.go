@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,7 +129,7 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the first node holds no current data key: %v", err)
 	}
-	if _, ok, err := core.Store().Get(store.Key{Kind: store.KindKeyWrap, ID: secrets.WrapID(dk.ID, id.ID)}); err != nil || !ok {
+	if _, ok, err := core.Store().Get(store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, id.ID)}); err != nil || !ok {
 		t.Errorf("no wrap of data key %s for the first node: %v", dk.ID, err)
 	}
 	checkCAKey(t, core, secrets.SecretCAKey, certs.CA)
@@ -210,7 +211,8 @@ func TestRestartedNodeServesProbation(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := newCore(t, dir, fake)
-	if err := restarted.Write(store.Key{Kind: store.KindSetting, ID: "x"}, nil, false); !errors.Is(err, ErrNoLeader) {
+	probation := encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "90"})
+	if err := restarted.Write(store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}, probation, false); !errors.Is(err, ErrNoLeader) {
 		t.Fatalf("Write during probation = %v, want ErrNoLeader", err)
 	}
 	fake.Advance(59 * time.Second)
@@ -223,6 +225,8 @@ func TestRestartedNodeServesProbation(t *testing.T) {
 	}
 }
 
+// A record that records.Check refuses is refused before it is written: the
+// store is unchanged, and the node goes on as it was.
 func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	id := core.ID()
@@ -230,32 +234,39 @@ func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("no record of the node itself: %v", err)
 	}
-	encode := func(edit func(n *pb.NodeRecord)) []byte {
+	node := func(edit func(n *pb.NodeRecord)) []byte {
 		n := proto.Clone(own).(*pb.NodeRecord)
 		edit(n)
-		b, err := proto.Marshal(n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
+		return encode(t, n)
 	}
+	setting := func(name, value string) []byte { return encode(t, &pb.SettingRecord{Name: name, Value: value}) }
+	settingKey := func(name string) store.Key { return store.Key{Kind: store.KindSetting, ID: name} }
 	before, err := core.Store().Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		name   string
+		key    store.Key
 		value  []byte
 		sticky bool
 		want   string
 	}{
-		{"a sticky approved node record", encode(func(*pb.NodeRecord) {}), true, "sticky"},
-		{"a REMOVED node record that is not sticky", encode(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_REMOVED }), false, "sticky"},
-		{"a node record with no priority", encode(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), false, "invalid priority"},
-		{"an approved node record with no certificate key", encode(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), false, "cert_public_key"},
+		{"a sticky approved node record", nodeKey(id), node(func(*pb.NodeRecord) {}), true, "sticky"},
+		{"a REMOVED node record that is not sticky", nodeKey(id), node(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_REMOVED }), false, "sticky"},
+		{"a node record with no priority", nodeKey(id), node(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_UNSPECIFIED }), false, "invalid priority"},
+		{"an approved node record with no certificate key", nodeKey(id), node(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), false, "cert_public_key"},
+		{"a probation of 0 seconds", settingKey(records.SettingProbationSeconds), setting(records.SettingProbationSeconds, "0"), false, records.SettingProbationSeconds},
+		{"a setting no one defines", settingKey("colour"), setting("colour", "blue"), false, "not a setting of the cluster"},
+		{
+			"a key wrap stored under another node's ID",
+			store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(strings.Repeat("ab", records.DataKeyIDBytes), uuid.New())},
+			encode(t, &pb.KeyWrapRecord{DataKeyId: strings.Repeat("ab", records.DataKeyIDBytes), NodeId: id.String(), Wrapped: []byte("w")}),
+			false, "key-wrap ID",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := core.Write(nodeKey(id), tc.value, tc.sticky); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := core.Write(tc.key, tc.value, tc.sticky); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Write = %v, want a refusal saying %q", err, tc.want)
 			}
 		})
@@ -264,14 +275,22 @@ func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after) != len(before) {
-		t.Fatalf("the refused writes changed the store: %d records, then %d", len(before), len(after))
+	if !slices.Equal(after, before) {
+		t.Fatalf("the refused writes changed the store: %+v, then %+v", before, after)
 	}
-	for i := range before {
-		if before[i] != after[i] {
-			t.Fatalf("the refused writes changed the store at %+v: now %+v", before[i], after[i])
-		}
+	if !core.IsLeader() || core.probationPeriod() != 60*time.Second {
+		t.Fatalf("after the refused writes, the node leads: %v, with a probation of %v; want it to lead, with 60s", core.IsLeader(), core.probationPeriod())
 	}
+}
+
+// encode returns the encoding of m.
+func encode(t *testing.T, m proto.Message) []byte {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // A certificate saved for another key than the node's is refused at start,
@@ -339,14 +358,11 @@ func approve(t *testing.T, core *Core, state pb.NodeState) *nodefiles.Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := proto.Marshal(&pb.NodeRecord{
+	value := encode(t, &pb.NodeRecord{
 		Id: id.ID.String(), Name: id.Name,
 		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
 		State: state, Priority: pb.Priority_PRIORITY_NORMAL,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := core.Write(nodeKey(id.ID), value, false); err != nil {
 		t.Fatal(err)
 	}
@@ -411,11 +427,7 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 	// in state.
 	writeRecord := func(state pb.NodeState, sticky bool) func(*testing.T, *Core, uuid.UUID) {
 		return func(t *testing.T, core *Core, peer uuid.UUID) {
-			value, err := proto.Marshal(nodeRecord(peer, state, pb.Priority_PRIORITY_NORMAL))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := core.Write(nodeKey(peer), value, sticky); err != nil {
+			if err := core.Write(nodeKey(peer), encode(t, nodeRecord(peer, state, pb.Priority_PRIORITY_NORMAL)), sticky); err != nil {
 				t.Fatal(err)
 			}
 		}

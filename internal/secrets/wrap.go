@@ -10,6 +10,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -19,12 +20,6 @@ type WrapContext struct {
 	Cluster string // the cluster's identity: the CA certificate fingerprint
 	KeyID   string
 	Node    uuid.UUID
-}
-
-// WrapID is the store ID of the key-wrap record holding the data key
-// dataKeyID wrapped for node: "<data_key_id>/<node_id>".
-func WrapID(dataKeyID string, node uuid.UUID) string {
-	return dataKeyID + "/" + node.String()
 }
 
 // wrapLabel separates these wraps from any other use of the same keys.
@@ -73,9 +68,9 @@ func Wrap(dk DataKey, to hpke.PublicKey, wc WrapContext) ([]byte, error) {
 }
 
 // WrapRecord wraps dk for node, bound to cluster, and returns the key-wrap
-// record that holds the wrap: its store key, under WrapID, and its encoded
-// value. wrapPublicKey is the node's wrapping public key as its node record
-// holds it; one that is not a WrapKEM key is an error naming the node.
+// record that holds the wrap: its store key, under records.KeyWrapID, and its
+// encoded value. wrapPublicKey is the node's wrapping public key as its node
+// record holds it; one that is not a WrapKEM key is an error naming the node.
 func WrapRecord(dk DataKey, cluster string, node uuid.UUID, wrapPublicKey []byte) (store.Key, []byte, error) {
 	to, err := nodefiles.WrapKEM().NewPublicKey(wrapPublicKey)
 	if err != nil {
@@ -89,7 +84,7 @@ func WrapRecord(dk DataKey, cluster string, node uuid.UUID, wrapPublicKey []byte
 	if err != nil {
 		return store.Key{}, nil, fmt.Errorf("secrets: encode the wrap of key %s for node %s: %w", dk.ID, node, err)
 	}
-	return store.Key{Kind: store.KindKeyWrap, ID: WrapID(dk.ID, node)}, value, nil
+	return store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, node)}, value, nil
 }
 
 // Unwrap reverses Wrap. It fails unless wc matches the context used to wrap

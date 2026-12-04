@@ -15,7 +15,7 @@ import (
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
 
-// nodeRecord is a node record that passes records.CheckNodeRecord, with
+// nodeRecord is a node record that passes records.Check, with
 // placeholder public keys: certificate key "cert-<id>".
 func nodeRecord(id uuid.UUID, state pb.NodeState, priority pb.Priority) *pb.NodeRecord {
 	return &pb.NodeRecord{

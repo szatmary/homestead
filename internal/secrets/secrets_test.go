@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -73,6 +74,13 @@ func TestNewDataKeyIDIsHexOf16Bytes(t *testing.T) {
 	}
 	if a.ID == b.ID || a.Key == b.Key {
 		t.Fatalf("two data keys share an ID or key: %q %q", a.ID, b.ID)
+	}
+	setting, err := proto.Marshal(&pb.SettingRecord{Name: records.SettingCurrentDataKey, Value: a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := records.Check(store.Record{Key: store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, Value: setting}); err != nil {
+		t.Fatalf("records.Check refuses a new data key's ID as the current data key: %v", err)
 	}
 }
 
@@ -276,13 +284,6 @@ func TestSealUsesFreshNonce(t *testing.T) {
 	}
 }
 
-func TestWrapIDIsDataKeyIDSlashNode(t *testing.T) {
-	node := uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-	if got := WrapID("0123abcd", node); got != "0123abcd/6ba7b810-9dad-11d1-80b4-00c04fd430c8" {
-		t.Fatalf("WrapID = %q", got)
-	}
-}
-
 func TestWrapUnwrapRoundTrip(t *testing.T) {
 	id := mustIdentity(t)
 	dk := mustDataKey(t)
@@ -396,7 +397,7 @@ func (f fixture) setCurrent(t *testing.T, keyID string) {
 	f.Put(t, store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, &pb.SettingRecord{Value: keyID})
 }
 
-// wrapFor wraps dk for the node id and stores the wrap under its WrapID.
+// wrapFor wraps dk for the node id and stores the wrap under its key-wrap ID.
 func (f fixture) wrapFor(t *testing.T, dk DataKey, id *nodefiles.Identity) {
 	t.Helper()
 	k, value, err := WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey().Bytes())
@@ -449,7 +450,7 @@ func TestKeyringRefreshFailsOnTamperedOwnWrap(t *testing.T) {
 	me, other := mustIdentity(t), mustIdentity(t)
 	dk := mustDataKey(t)
 	wrapped := mustWrap(t, dk, other.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
-	f.putWrap(t, WrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: me.ID.String(), Wrapped: wrapped})
+	f.putWrap(t, records.KeyWrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: me.ID.String(), Wrapped: wrapped})
 
 	err := NewKeyring(me, cluster).Refresh(f.Store)
 	if err == nil || !strings.Contains(err.Error(), dk.ID) {
@@ -463,7 +464,7 @@ func TestKeyringRefreshComparesNodeIDsAsUUIDs(t *testing.T) {
 	dk := mustDataKey(t)
 	wrapped := mustWrap(t, dk, me.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
 	upper := strings.ToUpper(me.ID.String())
-	f.putWrap(t, WrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: upper, Wrapped: wrapped})
+	f.putWrap(t, records.KeyWrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: upper, Wrapped: wrapped})
 
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
@@ -491,7 +492,7 @@ func TestKeyringRefreshDropsKeyWhoseWrapWasDeleted(t *testing.T) {
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
 
-	if _, err := f.Store.Delete(f.Clock, store.Key{Kind: store.KindKeyWrap, ID: WrapID(dk.ID, me.ID)}); err != nil {
+	if _, err := f.Store.Delete(f.Clock, store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, me.ID)}); err != nil {
 		t.Fatal(err)
 	}
 	mustRefresh(t, k, f.Store)
@@ -510,7 +511,7 @@ func TestKeyringFailedRefreshKeepsPreviousKeys(t *testing.T) {
 	mustRefresh(t, k, f.Store)
 
 	tampered := mustWrap(t, bad, other.WrapKey.PublicKey(), WrapContext{cluster, bad.ID, me.ID})
-	f.putWrap(t, WrapID(bad.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: bad.ID, NodeId: me.ID.String(), Wrapped: tampered})
+	f.putWrap(t, records.KeyWrapID(bad.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: bad.ID, NodeId: me.ID.String(), Wrapped: tampered})
 	if err := k.Refresh(f.Store); err == nil {
 		t.Fatal("Refresh succeeded over a tampered wrap")
 	}
@@ -625,8 +626,11 @@ func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (store.Key{Kind: store.KindKeyWrap, ID: WrapID(dk.ID, me.ID)}); k != want {
+	if want := (store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, me.ID)}); k != want {
 		t.Fatalf("WrapRecord's key = %+v, want %+v", k, want)
+	}
+	if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
+		t.Fatalf("records.Check refuses WrapRecord's record: %v", err)
 	}
 	f.PutRaw(t, k, value)
 
@@ -661,6 +665,9 @@ func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
 		}
 		if want := (store.Key{Kind: store.KindSecret, ID: name}); k != want {
 			t.Fatalf("SealRecord's key = %+v, want %+v", k, want)
+		}
+		if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
+			t.Fatalf("records.Check refuses SealRecord's record: %v", err)
 		}
 		f.PutRaw(t, k, value)
 		rec, ok, err := records.Secret(f.Store, name)

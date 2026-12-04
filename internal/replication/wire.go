@@ -26,9 +26,8 @@ func ToProto(r store.Record) *pb.Record {
 
 // FromProto returns the record that m carries. It is an error, naming the
 // record and what is wrong, if m has an unknown kind, an empty id, no stamp,
-// the zero stamp or a stamp whose node is the nil UUID, a value on a deleted
-// record, stickiness that records.CheckSticky refuses, or node-record content
-// that records.CheckNodeRecord refuses.
+// the zero stamp or a stamp whose node is the nil UUID, or a value on a
+// deleted record, or if records.Check refuses the record.
 func FromProto(m *pb.Record) (store.Record, error) {
 	r, err := fromProto(m)
 	if err != nil {
@@ -53,10 +52,7 @@ func fromProto(m *pb.Record) (store.Record, error) {
 	if len(m.GetValue()) > 0 {
 		r.Value = m.GetValue() // as the store does, keep an empty value as nil
 	}
-	if err := records.CheckSticky(r); err != nil {
-		return store.Record{}, err
-	}
-	if err := records.CheckNodeRecord(r); err != nil {
+	if err := records.Check(r); err != nil {
 		return store.Record{}, err
 	}
 	return r, nil

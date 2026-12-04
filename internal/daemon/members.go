@@ -14,7 +14,7 @@ import (
 
 // memberView is this node's member list as its store holds it, in memory: the
 // state, priority and certificate key of every node record, each checked by
-// records.CheckNodeRecord. It answers the Table's member queries and the peer
+// records.Check. It answers the Table's member queries and the peer
 // checks, which therefore never read the store. The owner reloads it whenever
 // a node record changes.
 type memberView struct {
@@ -39,7 +39,7 @@ func newMemberView(self uuid.UUID) *memberView {
 
 // load replaces the view with the node records in s, and returns the nodes
 // that left the member list: APPROVED in the view before, and not now. A
-// record that records.CheckNodeRecord refuses, a read error, or a store that
+// record that records.Check refuses, a read error, or a store that
 // holds no record of this node itself, is an error, and the view is left as
 // it was: a member's own record says whether, and how, it is ranked.
 func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
