@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"strconv"
@@ -37,9 +36,11 @@ const passwordPrompt = "Admin password: "
 //  4. only then does it ask for the admin password, which it sends, as every
 //     later call, over a client that trusts that CA alone.
 //
-// With the password it logs in, makes a write token named after this
-// machine, logs out of that session, and saves the token with the URL and
-// the CA (config.go).
+// With the password it opens a session, makes a write token named after this
+// machine, saves it with the URL and the CA (config.go), and ends the
+// session (session.go). No token is left live that nobody holds: one that
+// cannot be saved is revoked, and the token of the login that this one
+// replaces, on the same cluster, is revoked with the new one.
 func (c *invocation) login(args []string) error {
 	var expected string
 	arg, err := c.parse("login", args, Operand{Name: "URL"}, func(flags *flag.FlagSet) {
@@ -51,6 +52,10 @@ func (c *invocation) login(args []string) error {
 	base, err := clusterURL(arg)
 	if err != nil {
 		return err
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("read this machine's hostname, which names the token: %w", err)
 	}
 	info, err := c.unverifiedInfo(base)
 	if err != nil {
@@ -73,15 +78,58 @@ func (c *invocation) login(args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := makeToken(client, base, password)
+	replaced, replacedErr := loadConfig(c.env.ConfigDir) // read before the new login takes its place
+
+	s, err := openSession(client, base, password)
 	if err != nil {
 		return err
 	}
-	path, err := saveConfig(c.env.ConfigDir, ClientConfig{URL: base, Token: token.GetPlaintext(), CACertPEM: string(caPEM)})
+	token, err := s.createToken(host)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Logged in to the cluster at %s. Its write token %q is saved in %s.\n", base, token.GetToken().GetName(), path)
+	saved := ClientConfig{URL: base, Token: token.GetPlaintext(), TokenID: token.GetToken().GetId(), CACertPEM: string(caPEM)}
+	path, err := saveConfig(c.env.ConfigDir, saved)
+	if err != nil {
+		return errors.Join(err, s.revoke(saved.TokenID), s.end())
+	}
+	fmt.Fprintf(c.out, "Logged in to the cluster at %s. Its write token %q, id %s, is saved in %s.\n", base, token.GetToken().GetName(), saved.TokenID, path)
+	if err := errors.Join(s.end(), c.retire(client, saved, fingerprint, replaced, replacedErr)); err != nil {
+		return fmt.Errorf("the login succeeded, and its token is saved, but: %w", err)
+	}
+	return nil
+}
+
+// retire revokes the token of replaced, the saved login that saved, a login
+// to the cluster whose CA's fingerprint is fingerprint, replaced: with
+// saved's token, over client, when replaced is a login to the same cluster;
+// otherwise it says that the token stays live. replacedErr is the error of
+// reading replaced: none was saved, os.ErrNotExist, retires nothing.
+func (c *invocation) retire(client *http.Client, saved ClientConfig, fingerprint string, replaced ClientConfig, replacedErr error) error {
+	switch {
+	case errors.Is(replacedErr, os.ErrNotExist):
+		return nil
+	case replacedErr != nil:
+		return fmt.Errorf("the saved login that this one replaces could not be read, so any token it held is not revoked: %w", replacedErr)
+	}
+	same, err := ca.Fingerprint([]byte(replaced.CACertPEM))
+	if err != nil {
+		return fmt.Errorf("the saved login that this one replaces holds a cluster CA that does not parse, so its token, id %s, is not revoked: %w", replaced.TokenID, err)
+	}
+	if same != fingerprint {
+		fmt.Fprintf(c.out, "The login this one replaces was to another cluster, at %s: its token there, id %s, is not revoked.\n", replaced.URL, replaced.TokenID)
+		return nil
+	}
+	tokens := pbconnect.NewTokenServiceClient(connect.NewClient(connecthttp.NewTransport(client, saved.URL), bearer(saved.Token)))
+	_, err = tokens.Revoke(context.Background(), &pb.TokenServiceRevokeRequest{Id: replaced.TokenID})
+	if a, ok := answer(err); ok && a.Code() == connect.CodeNotFound {
+		fmt.Fprintf(c.out, "The token of the login this one replaces, id %s, was revoked already.\n", replaced.TokenID)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the token of the login this one replaces, id %s, is not revoked: revoke it on the web page, or with homestead token revoke %s: %w", replaced.TokenID, replaced.TokenID, callError(saved.URL, err))
+	}
+	fmt.Fprintf(c.out, "Revoked the token of the login this one replaces, id %s.\n", replaced.TokenID)
 	return nil
 }
 
@@ -137,55 +185,12 @@ func (c *invocation) confirm(fingerprint, expected string) error {
 		return nil
 	}
 	fmt.Fprintf(c.out, "The cluster's CA fingerprint is\n  %s\nCheck that it is the one that homestead status shows on a member, or the web page's Settings screen.\nType yes if it is: ", fingerprint)
-	answer, err := c.readLine("the answer to whether the fingerprint is the cluster's")
+	reply, err := c.readLine("the answer to whether the fingerprint is the cluster's")
 	if err != nil {
 		return err
 	}
-	if answer != "yes" {
+	if reply != "yes" {
 		return errors.New("login stopped: the fingerprint was not confirmed, so no password was sent")
 	}
 	return nil
-}
-
-// makeToken logs in to the node at base with password, over client, which
-// trusts the cluster CA alone, makes a write token named after this machine,
-// and logs out of that session. It returns the new token.
-func makeToken(client *http.Client, base, password string) (*pb.TokenServiceCreateResponse, error) {
-	host, err := os.Hostname()
-	if err != nil {
-		return nil, fmt.Errorf("read this machine's hostname, which names the token: %w", err)
-	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return nil, err
-	}
-	client.Jar = jar // the session's cookie, from Login to Logout
-	conn := connect.NewClient(connecthttp.NewTransport(client, base))
-	auth := pbconnect.NewAuthServiceClient(conn)
-	ctx := context.Background()
-	if _, err := auth.Login(ctx, &pb.AuthServiceLoginRequest{Password: password}); err != nil {
-		return nil, loginError(base, err)
-	}
-	token, err := pbconnect.NewTokenServiceClient(conn).Create(ctx, &pb.TokenServiceCreateRequest{Name: host, Scope: pb.TokenScope_TOKEN_SCOPE_WRITE})
-	if err != nil {
-		return nil, callError(base, err)
-	}
-	if _, err := auth.Logout(ctx, &pb.AuthServiceLogoutRequest{}); err != nil {
-		return nil, fmt.Errorf("log out of the session that made the token: %w", callError(base, err))
-	}
-	return token, nil
-}
-
-// loginError is the error of a Login call to the node at base that failed,
-// as the user is told it.
-func loginError(base string, err error) error {
-	if a, ok := answer(err); ok {
-		switch a.Code() {
-		case connect.CodePermissionDenied:
-			return errors.New("the password is wrong")
-		case connect.CodeFailedPrecondition:
-			return errors.New("the cluster has no admin password yet: set one at the web page's setup form, with the setup code that homestead init printed")
-		}
-	}
-	return callError(base, err)
 }

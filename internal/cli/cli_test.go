@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -184,6 +185,148 @@ func TestLoginWithWrongPassword(t *testing.T) {
 	}
 	if _, err := os.Stat(savedLoginPath(admin)); !os.IsNotExist(err) {
 		t.Errorf("a failed login saved a login: %v", err)
+	}
+}
+
+// When the token cannot be made, login ends the session it opened, and saves
+// nothing.
+func TestLoginEndsTheSessionWhenNoTokenIsMade(t *testing.T) {
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c})
+		pbconnect.RegisterTokenServiceHandler(rpc, stubTokens{calls: c, create: connect.NewError(connect.CodeInternal, "the store is full")})
+	})
+	u := userOn(t, t.TempDir())
+	r := s.login(t, u)
+	if r.code != 1 || !strings.Contains(r.stderr, "the store is full") {
+		t.Errorf("homestead login, with no token made = %v, want exit 1 with the cluster's message", r)
+	}
+	if got := s.calls.String(); got != "Login, Create, Logout" {
+		t.Errorf("homestead login, with no token made, called %q, want Login, Create, Logout", got)
+	}
+	if _, err := os.Stat(savedLoginPath(u)); !os.IsNotExist(err) {
+		t.Errorf("homestead login, with no token made, saved a login: %v", err)
+	}
+}
+
+// A token that login cannot save is revoked in the session that made it,
+// which then ends: no live token is left that nobody holds.
+func TestLoginRevokesATokenItCannotSave(t *testing.T) {
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c})
+		pbconnect.RegisterTokenServiceHandler(rpc, stubTokens{calls: c})
+	})
+	u := userOn(t, t.TempDir())
+	u.env.ConfigDir = filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(u.env.ConfigDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := s.login(t, u)
+	if r.code != 1 {
+		t.Errorf("homestead login, with nowhere to save = %v, want exit 1", r)
+	}
+	if want := "Login, Create, Revoke " + stubTokenID + ", Logout"; s.calls.String() != want {
+		t.Errorf("homestead login, with nowhere to save, called %q, want %q", s.calls, want)
+	}
+}
+
+// When the session cannot be ended once the token is saved, login says so,
+// and that the session ends on its own: the login stands.
+func TestLoginStandsWhenTheSessionCannotEnd(t *testing.T) {
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c, logout: connect.NewError(connect.CodeInternal, "the session store is busy")})
+		pbconnect.RegisterTokenServiceHandler(rpc, stubTokens{calls: c})
+	})
+	u := userOn(t, t.TempDir())
+	r := s.login(t, u)
+	if r.code != 1 {
+		t.Errorf("homestead login, with no logout = %v, want exit 1", r)
+	}
+	wantIn(t, "login's error", r.stderr, "the login succeeded", "the session store is busy", "30 days")
+	cfg, err := loadConfig(u.env.ConfigDir)
+	if err != nil || cfg.Token != stubToken || cfg.TokenID != stubTokenID {
+		t.Errorf("after a login with no logout, the saved login is %+v, %v; want the token made", cfg, err)
+	}
+}
+
+// A second login to the same cluster revokes the token of the login it
+// replaces, so the user holds one token.
+func TestReloginRevokesTheTokenItReplaces(t *testing.T) {
+	c := newCluster(t, noGPU)
+	first, err := loadConfig(c.admin.env.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.admin.succeeds(t, "yes\n"+password+"\n", "login", c.n.url())
+	wantIn(t, "the second login's output", r.stdout, "Revoked", first.TokenID)
+	second, err := loadConfig(c.admin.env.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := c.admin.api(t).tokens.List(t.Context(), &pb.TokenServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.GetTokens(); len(got) != 1 || got[0].GetId() != second.TokenID {
+		t.Errorf("after a second login, the cluster's tokens are %v, want the second login's alone, %s", got, second.TokenID)
+	}
+}
+
+// The replaced token is revoked with the new token, which the user now holds,
+// and not in the session, which ends first.
+func TestReloginRevokesWithTheNewToken(t *testing.T) {
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c})
+		pbconnect.RegisterTokenServiceHandler(rpc, stubTokens{calls: c})
+	})
+	u := userOn(t, t.TempDir())
+	s.loggedIn(t, u, "replaced-token", "replaced-token-id")
+	if r := s.login(t, u); r.code != 0 {
+		t.Fatalf("a second login = %v, want exit 0", r)
+	}
+	if want := "Login, Create, Logout, Revoke replaced-token-id with Bearer " + stubToken; s.calls.String() != want {
+		t.Errorf("a second login called %q, want %q", s.calls, want)
+	}
+}
+
+// A replaced token that cannot be revoked is named, for the user to revoke;
+// the new login stands.
+func TestReloginNamesATokenItCannotRevoke(t *testing.T) {
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		pbconnect.RegisterAuthServiceHandler(rpc, stubAuth{calls: c})
+		pbconnect.RegisterTokenServiceHandler(rpc, stubTokens{calls: c, revoke: connect.NewError(connect.CodeInternal, "the store is full")})
+	})
+	u := userOn(t, t.TempDir())
+	s.loggedIn(t, u, "replaced-token", "replaced-token-id")
+	r := s.login(t, u)
+	if r.code != 1 {
+		t.Errorf("a second login, whose revoke fails = %v, want exit 1", r)
+	}
+	wantIn(t, "the second login's error", r.stderr, "the login succeeded", "replaced-token-id", "homestead token revoke replaced-token-id", "the store is full")
+	if cfg, err := loadConfig(u.env.ConfigDir); err != nil || cfg.TokenID != stubTokenID {
+		t.Errorf("after a second login whose revoke failed, the saved login is %+v, %v; want the new one", cfg, err)
+	}
+}
+
+// A login to another cluster revokes nothing: the token of the login it
+// replaces is of the other cluster, which it names.
+func TestLoginToAnotherClusterRevokesNothing(t *testing.T) {
+	c := newCluster(t, noGPU)
+	first, err := loadConfig(c.admin.env.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstCluster := c.admin.api(t)
+	other := startNode(t, "other", noGPU)
+	setUp(t, other, userOf(t, other).initialized(t, other))
+
+	r := c.admin.succeeds(t, "yes\n"+password+"\n", "login", other.url())
+	wantIn(t, "the login to another cluster's output", r.stdout, "another cluster", first.TokenID)
+	tokens, err := firstCluster.tokens.List(t.Context(), &pb.TokenServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.GetTokens(); len(got) != 1 || got[0].GetId() != first.TokenID {
+		t.Errorf("after a login to another cluster, the first cluster's tokens are %v, want its login's, %s", got, first.TokenID)
 	}
 }
 

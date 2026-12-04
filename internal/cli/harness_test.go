@@ -226,9 +226,13 @@ type user struct {
 
 // userOf returns a user of the machine that n runs on, who has not logged
 // in.
-func userOf(t *testing.T, n *node) *user {
+func userOf(t *testing.T, n *node) *user { return userOn(t, n.cfg.DataDir) }
+
+// userOn returns a user of a machine whose data directory is dataDir, who has
+// not logged in.
+func userOn(t *testing.T, dataDir string) *user {
 	d := &dials{}
-	return &user{env: Env{DataDir: n.cfg.DataDir, ConfigDir: t.TempDir(), Dialer: d}, dials: d}
+	return &user{env: Env{DataDir: dataDir, ConfigDir: t.TempDir(), Dialer: d}, dials: d}
 }
 
 // result is what one run of the tool did.
@@ -478,28 +482,38 @@ func (s stubLocal) Leave(_ context.Context, req *pb.LocalServiceLeaveRequest) (*
 	return s.leave(req)
 }
 
-// serveAnotherCluster serves, at addr, the port of a node of another
-// cluster, as a daemon serves it (transport.ServerTLS), with a node
-// certificate from that cluster's own CA. It returns the number of requests
-// that reach it, which it answers 200 with no body.
-func serveAnotherCluster(t *testing.T, addr string) *atomic.Int32 {
+// testCA is a cluster CA that a test makes: the CA of a cluster that no daemon
+// of the test is in.
+type testCA struct {
+	pem []byte
+	key *mldsa.PrivateKey
+}
+
+func newTestCA(t *testing.T) testCA {
 	t.Helper()
-	now := time.Now()
-	caPEM, caKey, err := ca.Create(now)
+	pem, key, err := ca.Create(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return testCA{pem: pem, key: key}
+}
+
+// serveNode serves handler at addr, until the test ends, as a node of the
+// cluster whose CA is c serves its port (transport.ServerTLS), with a node
+// certificate from c.
+func (c testCA) serveNode(t *testing.T, addr string, handler http.Handler) {
+	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	certPEM, err := ca.SignNode(caPEM, caKey, key.PublicKey(), uuid.New(), "other", now)
+	certPEM, err := ca.SignNode(c.pem, c.key, key.PublicKey(), uuid.New(), "stub", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	block, _ := pem.Decode(certPEM)
 	if block == nil {
-		t.Fatal("the other cluster's node certificate is not PEM")
+		t.Fatal("the test node's certificate is not PEM")
 	}
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
@@ -507,21 +521,20 @@ func serveAnotherCluster(t *testing.T, addr string) *atomic.Int32 {
 	}
 	nodeCert := &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}
 	noWebCertificate := func() (*tls.Certificate, error) {
-		return nil, errors.New("the other cluster's node shows no browser its web certificate in this test")
+		return nil, errors.New("the test node shows no browser its web certificate")
 	}
 	noNodeClients := func([][]byte) (uuid.UUID, *x509.Certificate, error) {
-		return uuid.Nil, nil, errors.New("the other cluster's node takes no node connections in this test")
+		return uuid.Nil, nil, errors.New("the test node takes no node connections")
 	}
-	var requests atomic.Int32
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &http.Server{
-		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }),
+		Handler: handler,
 		TLSConfig: transport.ServerTLS(func() (*tls.Certificate, error) { return nodeCert, nil }, noWebCertificate, noNodeClients,
 			slog.New(slog.DiscardHandler), clock.Real()),
-		ErrorLog: log.New(io.Discard, "", 0), // the handshakes that fail are the test's point
+		ErrorLog: log.New(io.Discard, "", 0), // a handshake that fails is a test's point
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.ServeTLS(ln, "", "") }()
@@ -533,5 +546,174 @@ func serveAnotherCluster(t *testing.T, addr string) *atomic.Int32 {
 			t.Error(err)
 		}
 	})
+}
+
+// serveAnotherCluster serves, at addr, the port of a node of another
+// cluster, and returns the number of requests that reach it, which it
+// answers 200 with no body.
+func serveAnotherCluster(t *testing.T, addr string) *atomic.Int32 {
+	t.Helper()
+	var requests atomic.Int32
+	newTestCA(t).serveNode(t, addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	return &requests
+}
+
+// stubNode is a node of a cluster that a test makes up: its public services
+// answer as the test's stubs say, and record the calls they take.
+type stubNode struct {
+	url   string
+	ca    []byte // the cluster CA certificate, PEM
+	calls *calls
+}
+
+// newStubNode serves, at a loopback address, a node of a new cluster, whose
+// ClusterService.Info gives the cluster's CA, and whose other services are
+// the ones that register adds, each given the node's record of calls.
+func newStubNode(t *testing.T, register func(*connect.Server, *calls)) stubNode {
+	t.Helper()
+	c, addr, record := newTestCA(t), freeAddr(t), &calls{}
+	rpc := connect.NewServer()
+	pbconnect.RegisterClusterServiceHandler(rpc, stubInfo{ca: c.pem})
+	register(rpc, record)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	c.serveNode(t, addr, mux)
+	return stubNode{url: "https://" + addr, ca: c.pem, calls: record}
+}
+
+// stubToken and stubTokenID are the token that a stub node's TokenService
+// makes, and its id.
+const stubToken, stubTokenID = "stub-token", "stub-token-id"
+
+// loggedIn saves, as u's login, a login to s, with token, whose id is id.
+func (s stubNode) loggedIn(t *testing.T, u *user, token, id string) {
+	t.Helper()
+	if _, err := saveConfig(u.env.ConfigDir, ClientConfig{URL: s.url, Token: token, TokenID: id, CACertPEM: string(s.ca)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// login runs homestead login to s as u, with the password on standard
+// input, and s's CA fingerprint confirmed by --ca-fingerprint.
+func (s stubNode) login(t *testing.T, u *user) result {
+	t.Helper()
+	fingerprint, err := ca.Fingerprint(s.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.run(password+"\n", "login", s.url, "--ca-fingerprint", fingerprint)
+}
+
+// calls is the record of the calls that a stub node takes: each call's
+// method, with the argument that tells it apart, in the order they came.
+type calls struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (c *calls) add(call string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.list = append(c.list, call)
+}
+
+func (c *calls) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.list, ", ")
+}
+
+// stubInfo is a ClusterService whose Info gives the cluster CA ca.
+type stubInfo struct {
+	pbconnect.UnimplementedClusterServiceHandler
+	ca []byte
+}
+
+func (s stubInfo) Info(context.Context, *pb.ClusterServiceInfoRequest) (*pb.ClusterServiceInfoResponse, error) {
+	fingerprint, err := ca.Fingerprint(s.ca)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ClusterServiceInfoResponse{CaFingerprint: fingerprint, CaCertPem: string(s.ca)}, nil
+}
+
+// stubAuth is an AuthService whose Login and Logout answer login and logout.
+type stubAuth struct {
+	pbconnect.UnimplementedAuthServiceHandler
+	calls         *calls
+	login, logout error
+}
+
+func (s stubAuth) Login(context.Context, *pb.AuthServiceLoginRequest) (*pb.AuthServiceLoginResponse, error) {
+	s.calls.add("Login")
+	if s.login != nil {
+		return nil, s.login
+	}
+	return &pb.AuthServiceLoginResponse{}, nil
+}
+
+func (s stubAuth) Logout(context.Context, *pb.AuthServiceLogoutRequest) (*pb.AuthServiceLogoutResponse, error) {
+	s.calls.add("Logout")
+	if s.logout != nil {
+		return nil, s.logout
+	}
+	return &pb.AuthServiceLogoutResponse{}, nil
+}
+
+// stubTokens is a TokenService whose Create makes stubToken, unless it
+// answers create, and whose Revoke answers revoke. Revoke records the bearer
+// token it was called with.
+type stubTokens struct {
+	pbconnect.UnimplementedTokenServiceHandler
+	calls          *calls
+	create, revoke error
+}
+
+func (s stubTokens) Create(_ context.Context, req *pb.TokenServiceCreateRequest) (*pb.TokenServiceCreateResponse, error) {
+	s.calls.add("Create")
+	if s.create != nil {
+		return nil, s.create
+	}
+	return &pb.TokenServiceCreateResponse{Token: &pb.Token{Id: stubTokenID, Name: req.GetName(), Scope: req.GetScope()}, Plaintext: stubToken}, nil
+}
+
+func (s stubTokens) Revoke(ctx context.Context, req *pb.TokenServiceRevokeRequest) (*pb.TokenServiceRevokeResponse, error) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return nil, errors.New("the stub's Revoke has no call information")
+	}
+	call := "Revoke " + req.GetId()
+	if bearer := info.RequestHeader().Get("Authorization"); bearer != "" {
+		call += " with " + bearer
+	}
+	s.calls.add(call)
+	if s.revoke != nil {
+		return nil, s.revoke
+	}
+	return &pb.TokenServiceRevokeResponse{}, nil
+}
+
+// stubNodes is a NodesService whose Remove and Update answer err, or else
+// confirmed.
+type stubNodes struct {
+	pbconnect.UnimplementedNodesServiceHandler
+	calls     *calls
+	confirmed bool
+	err       error
+}
+
+func (s stubNodes) Remove(_ context.Context, req *pb.NodesServiceRemoveRequest) (*pb.NodesServiceRemoveResponse, error) {
+	s.calls.add("Remove " + req.GetId())
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.NodesServiceRemoveResponse{Confirmed: s.confirmed}, nil
+}
+
+func (s stubNodes) Update(_ context.Context, req *pb.NodesServiceUpdateRequest) (*pb.NodesServiceUpdateResponse, error) {
+	s.calls.add("Update " + req.GetId())
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.NodesServiceUpdateResponse{Confirmed: s.confirmed}, nil
 }

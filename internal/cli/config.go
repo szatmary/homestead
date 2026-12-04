@@ -11,7 +11,8 @@ import (
 // ClientConfig is the login that homestead login saves, and that every
 // remote command uses: which node to call, the token to send it, and the
 // cluster CA that the user confirmed, the only CA the remote commands trust
-// (spec §5, "How the command-line tool trusts the cluster"). It is kept in
+// (spec §5, "How the command-line tool trusts the cluster"); and the token's
+// id, by which the next login to the cluster revokes it. It is kept in
 // <ConfigDir>/homestead/client.json, which only its user can read, as it
 // holds the token.
 type ClientConfig struct {
@@ -21,6 +22,8 @@ type ClientConfig struct {
 	// Token is a write token, which the remote commands send as
 	// "Authorization: Bearer <Token>".
 	Token string `json:"token"`
+	// TokenID is the token's id, which TokenService.Revoke takes.
+	TokenID string `json:"token_id"`
 	// CACertPEM is the cluster CA certificate, PEM, as ClusterService.Info
 	// gave it, whose fingerprint the user confirmed.
 	CACertPEM string `json:"ca_cert_pem"`
@@ -96,7 +99,7 @@ func writeConfigFile(f *os.File, data []byte) error {
 }
 
 // loadConfig returns the login saved in configDir. None saved is an error
-// that says to log in.
+// that says to log in, and wraps os.ErrNotExist.
 func loadConfig(configDir string) (ClientConfig, error) {
 	path, err := configPath(configDir)
 	if err != nil {
@@ -104,7 +107,7 @@ func loadConfig(configDir string) (ClientConfig, error) {
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return ClientConfig{}, fmt.Errorf("not logged in to a cluster: run homestead login URL first (%s does not exist)", path)
+		return ClientConfig{}, fmt.Errorf("not logged in to a cluster: run homestead login URL first: %w", err)
 	}
 	if err != nil {
 		return ClientConfig{}, fmt.Errorf("read the saved login: %w", err)
@@ -113,7 +116,7 @@ func loadConfig(configDir string) (ClientConfig, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return ClientConfig{}, fmt.Errorf("the saved login, %s, is not valid JSON: run homestead login again: %w", path, err)
 	}
-	for _, field := range []struct{ name, value string }{{"url", cfg.URL}, {"token", cfg.Token}, {"ca_cert_pem", cfg.CACertPEM}} {
+	for _, field := range []struct{ name, value string }{{"url", cfg.URL}, {"token", cfg.Token}, {"token_id", cfg.TokenID}, {"ca_cert_pem", cfg.CACertPEM}} {
 		if field.value == "" {
 			return ClientConfig{}, fmt.Errorf("the saved login, %s, has no %s: run homestead login again", path, field.name)
 		}

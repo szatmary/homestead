@@ -13,6 +13,7 @@
 //   - status.go: how status shows the node;
 //   - login.go: homestead login, which trusts a cluster by its CA's
 //     fingerprint and saves a token for it;
+//   - session.go: the admin session in which login makes the token;
 //   - config.go: the saved login;
 //   - remote.go: how the remote commands call the cluster's API, with the
 //     saved token, over a client that trusts only the saved CA, and the
