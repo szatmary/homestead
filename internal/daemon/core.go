@@ -24,6 +24,7 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
+//   - page.go: the web page, which the port serves at "/";
 //   - replicator.go: merge on connect, following the leader, and hand-off;
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
@@ -58,6 +59,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/web"
 )
 
 // Config is what a node is run with. Every field but Discoverer is required.
@@ -139,6 +141,10 @@ type Core struct {
 	client      *http.Client // the node client, transport.NodeClient
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
+
+	// page serves the web page at "/" of the port's public services
+	// (pageHandler).
+	page http.Handler
 
 	// held is the store this node holds, and what is kept of it: nil on a
 	// worker. Run changes it, and cached, only between runs of the node's
@@ -224,8 +230,13 @@ func NewCore(cfg Config) (*Core, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
 	}
+	page, err := pageHandler(web.FS)
+	if err != nil {
+		return nil, err
+	}
 	c := &Core{
-		cfg: cfg,
+		cfg:  cfg,
+		page: page,
 		tier: rank.Tier(rank.TierInput{
 			Cores:    int(cfg.Facts.GetCores()),
 			MemBytes: cfg.Facts.GetMemBytes(),
