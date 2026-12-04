@@ -24,6 +24,11 @@ import (
 // peer.proto. Only the leader answers; any other node refuses with
 // notLeader. It must be served behind transport.RequireNode, which refuses a
 // caller already removed as removed.
+//
+// A caller whose record turns REMOVED after RequireNode lets it in, as when
+// the user removes it on the web page as it leaves, has left all the same:
+// RemoveNode refuses it as REMOVED already (ErrRemovedAlready), and Leave
+// answers OK, as for a removal it makes.
 func (s *Server) Leave(ctx context.Context, _ *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -32,11 +37,15 @@ func (s *Server) Leave(ctx context.Context, _ *pb.LeaveRequest) (*pb.LeaveRespon
 	if !s.d.IsLeader() {
 		return nil, s.notLeader("Leave")
 	}
-	if err := s.d.RemoveNode(caller); err != nil {
+	if err := s.d.RemoveNode(caller); err != nil && !errors.Is(err, ErrRemovedAlready) {
 		return nil, s.updateError("Leave", err)
 	}
 	return &pb.LeaveResponse{}, nil
 }
+
+// ErrRemovedAlready means Deps.RemoveNode named a node whose record is
+// REMOVED already.
+var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
 
 // Leave asks the leader to remove node self from its cluster, with Leave,
 // asking peers in turn, and the leader any of them names, as Renew does
