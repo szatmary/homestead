@@ -228,6 +228,23 @@ func TestHistoryDropsDuplicateTimestamp(t *testing.T) {
 	}
 }
 
+// A sample older than the newest, as when a heartbeat's reply and an inbound
+// heartbeat arrive out of order, is dropped: the history stays in order, and
+// Latest never goes backwards.
+func TestHistoryDropsAnOlderSample(t *testing.T) {
+	h := NewHistory()
+	id := uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	h.Add(id, Usage{At: at.Add(SampleInterval), CPUPercent: 2})
+	h.Add(id, Usage{At: at, CPUPercent: 1})
+	if got := h.Get(id); len(got) != 1 || got[0].CPUPercent != 2 {
+		t.Fatalf("got %+v, want only the newer sample", got)
+	}
+	if got, _ := h.Latest(id); got.CPUPercent != 2 {
+		t.Fatalf("Latest = %+v, want the newer sample", got)
+	}
+}
+
 func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()

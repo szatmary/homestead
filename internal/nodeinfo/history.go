@@ -21,15 +21,17 @@ func NewHistory() *History {
 	return &History{samples: map[uuid.UUID][]Usage{}}
 }
 
-// Add appends u to the node's history, dropping it when its At equals the
-// newest sample's (a repeated report of the same sample). Once the history
-// is full, the oldest sample makes room. The history keeps u's Disks slice;
-// the caller must not change it afterwards.
+// Add appends u to the node's history, dropping it when its At is not after
+// the newest sample's: a repeated report of the same sample, or an older one
+// that arrived late, as a heartbeat's reply and an inbound heartbeat can. So
+// the history stays in order, and Latest never goes backwards. Once the
+// history is full, the oldest sample makes room. The history keeps u's Disks
+// slice; the caller must not change it afterwards.
 func (h *History) Add(node uuid.UUID, u Usage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.samples[node]
-	if n := len(s); n > 0 && s[n-1].At.Equal(u.At) {
+	if n := len(s); n > 0 && !u.At.After(s[n-1].At) {
 		return
 	}
 	switch len(s) {
