@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -430,9 +431,19 @@ func TestApprove(t *testing.T) {
 	if !proto.Equal(got, want) {
 		t.Errorf("the approved record is %v, want %v", got, want)
 	}
-	for name, id := range map[string]uuid.UUID{"an approved node": j.id.ID, "an unknown node": uuid.New()} {
-		if err := core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err == nil || !strings.Contains(err.Error(), "PENDING") {
-			t.Errorf("Approve of %s = %v, want an error saying it is not PENDING", name, err)
+	// A node that is not pending is refused with ErrNotPending, which says
+	// what state the node is in, if any.
+	for name, tc := range map[string]struct {
+		id    uuid.UUID
+		state string
+	}{"an approved node": {j.id.ID, "APPROVED"}, "an unknown node": {uuid.New(), "no record"}} {
+		for call, err := range map[string]error{
+			"Approve": core.Joins().Approve(tc.id, pb.Priority_PRIORITY_NORMAL),
+			"Reject":  core.Joins().Reject(tc.id),
+		} {
+			if !errors.Is(err, join.ErrNotPending) || !strings.Contains(err.Error(), tc.state) {
+				t.Errorf("%s of %s = %v, want join.ErrNotPending saying %q", call, name, err, tc.state)
+			}
 		}
 	}
 }

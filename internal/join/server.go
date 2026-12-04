@@ -562,11 +562,19 @@ func expired(rec *pb.NodeRecord, now time.Time) bool {
 	return rec.GetState() == pb.NodeState_NODE_STATE_PENDING && !now.Before(rec.GetPendingSince().AsTime().Add(pendingTimeout))
 }
 
+// ErrNotPending means Approve or Reject named a node that is not a pending
+// join: the store holds no PENDING record of it.
+var ErrNotPending = errors.New("join: not a pending join: the store holds no PENDING record of the node")
+
 // checkPending returns nil if rec, a node record or nil for none, is
-// PENDING, and an error saying it is not a pending join otherwise.
+// PENDING, and an error wrapping ErrNotPending, which says what the store
+// holds of the node instead, otherwise.
 func checkPending(rec *pb.NodeRecord) error {
-	if rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
-		return errors.New("the store holds no PENDING record of it: it is not a pending join")
+	switch {
+	case rec == nil:
+		return fmt.Errorf("%w: it holds no record of it", ErrNotPending)
+	case rec.GetState() != pb.NodeState_NODE_STATE_PENDING:
+		return fmt.Errorf("%w: the node is %v", ErrNotPending, rec.GetState())
 	}
 	return nil
 }
