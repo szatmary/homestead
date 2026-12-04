@@ -245,6 +245,9 @@ func TestFingerprintIsHexSHA256OfDER(t *testing.T) {
 		if want := hex.EncodeToString(sum[:]); fp != want {
 			t.Errorf("%s fingerprint = %q, want %q", name, fp, want)
 		}
+		if parsed := CertFingerprint(parsePEM(t, caPEM)); parsed != fp {
+			t.Errorf("%s fingerprint of the parsed certificate = %q, want Fingerprint's, %q", name, parsed, fp)
+		}
 	}
 	if _, err := Fingerprint([]byte("junk")); err == nil {
 		t.Error("expected error for non-PEM input")

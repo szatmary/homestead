@@ -239,30 +239,17 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 	if err := s.checkNewJoin(id); err != nil {
 		return nil, err
 	}
-	caPEM, webCAPEM := s.d.CACertificates()
-	code, err := exchangeCode(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(), caPEM, webCAPEM, nonce, ex.leaderNonce)
+	_, webCAPEM := s.d.CACertificates()
+	webCAFingerprint, err := ca.Fingerprint(webCAPEM)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: "+err.Error()).WithCause(err)
+		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: the web CA certificate: "+err.Error()).WithCause(err)
 	}
+	code := joincode.Code(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(),
+		s.d.ClusterFingerprint(), webCAFingerprint, nonce, ex.leaderNonce)
 	if err := s.writeNode(ex.pendingRecord(code)); err != nil {
 		return nil, s.leaderError("JoinReveal", err)
 	}
 	return &pb.JoinRevealResponse{}, nil
-}
-
-// exchangeCode is the code of an exchange, as each side computes it from
-// what it holds: the joining node's three public keys, as its node record
-// holds them, the two CA certificates, and both nonces (joincode.Code).
-func exchangeCode(certPub, wrapPub, webPub, caPEM, webCAPEM []byte, nodeNonce, leaderNonce joincode.Nonce) (string, error) {
-	caFingerprint, err := ca.Fingerprint(caPEM)
-	if err != nil {
-		return "", fmt.Errorf("the cluster CA certificate: %w", err)
-	}
-	webCAFingerprint, err := ca.Fingerprint(webCAPEM)
-	if err != nil {
-		return "", fmt.Errorf("the web CA certificate: %w", err)
-	}
-	return joincode.Code(certPub, wrapPub, webPub, caFingerprint, webCAFingerprint, nodeNonce, leaderNonce), nil
 }
 
 // checkNewJoin returns nil if a join of node id may go on: the store holds

@@ -100,8 +100,13 @@ func Fingerprint(certPEM []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("ca: fingerprint: %w", err)
 	}
+	return CertFingerprint(cert), nil
+}
+
+// CertFingerprint is Fingerprint, of a certificate already parsed.
+func CertFingerprint(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.Raw)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // ParseCACert parses a CA certificate, the cluster CA's or the web CA's: input

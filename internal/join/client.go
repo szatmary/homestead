@@ -344,7 +344,8 @@ func mendable(err error) bool {
 // code of the exchange, the proof for JoinAwait, and a client that trusts
 // the cluster CA alone.
 func (j *joiner) trust(resp *pb.JoinStartResponse, nonce joincode.Nonce) (*trusted, error) {
-	if _, err := ca.ParseClusterCA(resp.GetCaCertPem()); err != nil {
+	clusterCA, err := ca.ParseClusterCA(resp.GetCaCertPem())
+	if err != nil {
 		return nil, fmt.Errorf("join: JoinStart returned %w", err)
 	}
 	webCA, err := ca.ParseCACert(resp.GetWebCaCertPem())
@@ -356,14 +357,8 @@ func (j *joiner) trust(resp *pb.JoinStartResponse, nonce joincode.Nonce) (*trust
 		return nil, fmt.Errorf("join: JoinStart returned a leader nonce of %d bytes, want %d", len(resp.GetLeaderNonce()), len(leaderNonce))
 	}
 	copy(leaderNonce[:], resp.GetLeaderNonce())
-	code, err := exchangeCode(j.keys.Cert, j.keys.Wrap, j.keys.Web, resp.GetCaCertPem(), resp.GetWebCaCertPem(), nonce, leaderNonce)
-	if err != nil {
-		return nil, fmt.Errorf("join: JoinStart returned %w", err)
-	}
-	caFingerprint, err := ca.Fingerprint(resp.GetCaCertPem())
-	if err != nil {
-		return nil, fmt.Errorf("join: JoinStart returned %w", err)
-	}
+	caFingerprint := ca.CertFingerprint(clusterCA)
+	code := joincode.Code(j.keys.Cert, j.keys.Wrap, j.keys.Web, caFingerprint, ca.CertFingerprint(webCA), nonce, leaderNonce)
 	proof, err := proveAwait(j.id.CertKey, j.id.ID, caFingerprint)
 	if err != nil {
 		return nil, err
