@@ -680,6 +680,29 @@ func TestKeyringOpenSecret(t *testing.T) {
 	}
 }
 
+// LookupSecret opens a secret as OpenSecret does, from one read of the store,
+// and reports a missing secret as ok=false, not as an error.
+func TestKeyringLookupSecret(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	dk := mustDataKey(t)
+	f.wrapFor(t, dk, me)
+	f.putSecret(t, dk, SecretAdminPassword, "pw")
+	f.putSecret(t, mustDataKey(t), "unheld", "v")
+	k := NewKeyring(me, cluster)
+	mustRefresh(t, k, f.Store)
+
+	if got, ok, err := k.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw" {
+		t.Fatalf("LookupSecret(%s) = %q, %v, %v; want \"pw\"", SecretAdminPassword, got, ok, err)
+	}
+	if got, ok, err := k.LookupSecret(f.Store, "missing"); err != nil || ok || got != nil {
+		t.Fatalf("LookupSecret(missing) = %q, %v, %v; want nothing, not ok, no error", got, ok, err)
+	}
+	if _, ok, err := k.LookupSecret(f.Store, "unheld"); !errors.Is(err, ErrNoKey) || ok {
+		t.Fatalf("LookupSecret of a secret under an unheld key = %v, %v; want ErrNoKey", ok, err)
+	}
+}
+
 func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)

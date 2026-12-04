@@ -1,0 +1,137 @@
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"fmt"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// Scope is what an API token allows (spec §15).
+type Scope int
+
+const (
+	// ScopeRead allows the list, get and watch calls.
+	ScopeRead Scope = iota + 1
+	// ScopeWrite allows every call ScopeRead does, and every change.
+	ScopeWrite
+	// ScopeShell is defined and unused: it allows only calls that need it,
+	// of which there are none yet.
+	ScopeShell
+)
+
+// scopeNames are the names of the scopes, as a token record holds them.
+var scopeNames = map[Scope]string{
+	ScopeRead:  records.ScopeRead,
+	ScopeWrite: records.ScopeWrite,
+	ScopeShell: records.ScopeShell,
+}
+
+// String is s's name, as a token record holds it, or Scope(<n>) for a value
+// that is no scope.
+func (s Scope) String() string {
+	if name, ok := scopeNames[s]; ok {
+		return name
+	}
+	return fmt.Sprintf("Scope(%d)", int(s))
+}
+
+// scopeNamed returns the scope called name.
+func scopeNamed(name string) (Scope, error) {
+	for s, n := range scopeNames {
+		if n == name {
+			return s, nil
+		}
+	}
+	return 0, fmt.Errorf("auth: %q names no scope", name)
+}
+
+// Allows reports whether a token of scope s may make a call that needs scope
+// need: read allows read; write allows read and write; shell allows only
+// shell.
+func (s Scope) Allows(need Scope) bool {
+	switch s {
+	case ScopeRead:
+		return need == ScopeRead
+	case ScopeWrite:
+		return need == ScopeRead || need == ScopeWrite
+	case ScopeShell:
+		return need == ScopeShell
+	}
+	return false
+}
+
+// authenticateToken returns the Principal of the token plain, if a live token
+// record holds its SHA-256. It reads every token record: a cluster has few.
+func (s *Service) authenticateToken(plain string) (Principal, error) {
+	sum := opaqueSum(plain)
+	tokens, err := records.Tokens(s.store)
+	if err != nil {
+		return Principal{}, err
+	}
+	for _, t := range tokens {
+		if subtle.ConstantTimeCompare(t.GetSha256(), sum[:]) != 1 {
+			continue
+		}
+		scope, err := scopeNamed(t.GetScope())
+		if err != nil {
+			return Principal{}, fmt.Errorf("auth: token %s: %w", t.GetId(), err)
+		}
+		return Principal{Scope: scope, TokenID: t.GetId()}, nil
+	}
+	return Principal{}, fmt.Errorf("%w: the bearer token is not a token of this cluster: it was revoked, or never was one", ErrUnauthenticated)
+}
+
+// tokenIDBytes is the number of random bytes of a token's ID: 16 hex digits,
+// short enough to type when revoking it.
+const tokenIDBytes = 8
+
+// CreateToken issues an API token called name, of scope, and returns it and
+// its record. The token is returned this once: the record holds only its
+// SHA-256, and the record's ID, a random ID of tokenIDBytes in lowercase hex,
+// is what RevokeToken takes. A name or scope that records.Check refuses is
+// an error, and no token is issued.
+func (s *Service) CreateToken(name string, scope Scope) (plain string, rec *pb.TokenRecord, err error) {
+	plain, sum := NewOpaque()
+	var id [tokenIDBytes]byte
+	rand.Read(id[:]) // never fails: a failing system random source crashes the program
+	rec = &pb.TokenRecord{
+		Id:      hex.EncodeToString(id[:]),
+		Name:    name,
+		Scope:   scope.String(),
+		Sha256:  sum[:],
+		Created: timestamppb.New(s.clock.Now()),
+	}
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		return "", nil, fmt.Errorf("auth: encode the record of token %q: %w", name, err)
+	}
+	if err := s.writer.Write(tokenKey(rec.GetId()), value, false); err != nil {
+		return "", nil, err
+	}
+	return plain, rec, nil
+}
+
+// RevokeToken deletes the token whose ID is id, after which it authenticates
+// nothing. An ID that no live token has is ErrUnknownToken.
+func (s *Service) RevokeToken(id string) error {
+	k := tokenKey(id)
+	_, ok, err := s.store.Get(k)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: no token has ID %q", ErrUnknownToken, id)
+	}
+	return s.writer.Delete(k)
+}
+
+// tokenKey is the store key of the record of the token whose ID is id.
+func tokenKey(id string) store.Key { return store.Key{Kind: store.KindToken, ID: id} }

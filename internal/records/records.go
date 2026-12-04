@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
@@ -68,31 +69,67 @@ func KeyWrapID(dataKeyID string, node uuid.UUID) string {
 // Nodes returns every live node record. A record that Check refuses is an
 // error naming its key.
 func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
-	recs, err := s.List(store.KindNode)
-	if err != nil {
-		return nil, err
-	}
-	nodes := make([]*pb.NodeRecord, len(recs))
-	for i, r := range recs {
-		if nodes[i], err = CheckedNode(r); err != nil {
-			return nil, err
-		}
-	}
-	return nodes, nil
+	return checkedList(s, store.KindNode, CheckedNode)
 }
 
 // Node returns the live node record for id; ok is false if there is none. A
 // record that Check refuses is an error naming it.
 func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
-	r, ok, err := s.Get(store.Key{Kind: store.KindNode, ID: id.String()})
-	if err != nil || !ok {
-		return nil, false, err
-	}
-	n, err := CheckedNode(r)
+	return checkedGet(s, store.Key{Kind: store.KindNode, ID: id.String()}, CheckedNode)
+}
+
+// checkedList returns every live record of kind in s, each decoded by
+// checked, which returns it if it passes Check. The first record checked
+// refuses is the error.
+func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Record) (M, error)) ([]M, error) {
+	recs, err := s.List(kind)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return n, true, nil
+	out := make([]M, len(recs))
+	for i, r := range recs {
+		if out[i], err = checked(r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// checkedGet returns the live record at k in s, decoded by checked, which
+// returns it if it passes Check; ok is false if there is none. A record
+// checked refuses is the error.
+func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (M, error)) (M, bool, error) {
+	var zero M
+	r, ok, err := s.Get(k)
+	if err != nil || !ok {
+		return zero, false, err
+	}
+	m, err := checked(r)
+	if err != nil {
+		return zero, false, err
+	}
+	return m, true, nil
+}
+
+// checkEncodedSize returns an error, naming r, if r's value is more than
+// limit bytes, the limit of its kind.
+func checkEncodedSize(r store.Record, limit int) error {
+	if len(r.Value) > limit {
+		return fmt.Errorf("records: %s record %q is %d bytes encoded, more than the %d a %s record may hold", r.Key.Kind, r.Key.ID, len(r.Value), limit, r.Key.Kind)
+	}
+	return nil
+}
+
+// checkTime returns an error unless ts, the field of a record called field,
+// is set and a valid time.
+func checkTime(field string, ts *timestamppb.Timestamp) error {
+	if ts == nil {
+		return errors.New("it has no " + field)
+	}
+	if err := ts.CheckValid(); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	return nil
 }
 
 // Membership is what a node record in state, with certPublicKey, says of its
@@ -236,10 +273,10 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 // A live record must follow the rules of its kind:
 //   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
 //     and its id is the UUID of its key, in canonical form; its name, the
-//     display name, is at most 64 bytes (maxNameBytes), with no control
-//     character; its state is PENDING, APPROVED or REMOVED, and its
-//     priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED record
-//     names the machine's hostname, one DNS label (ca.CheckLabel), and
+//     display name, is not empty, is at most 64 bytes (maxNameBytes), and
+//     has no control character; its state is PENDING, APPROVED or REMOVED,
+//     and its priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED
+//     record names the machine's hostname, one DNS label (ca.CheckLabel), and
 //     carries all three of the node's public keys, which signing its
 //     certificates, checking its peers, and wrapping the data key for it need,
 //     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
@@ -253,7 +290,14 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     node_id a UUID other than the nil UUID; and it is stored under the
 //     KeyWrapID of the two.
 //   - secret: its value decodes, and names a data key's ID.
-//   - token, session: no rules yet; the tasks that write them bring them.
+//   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
+//     and it is stored under its id; its name follows the rule of node
+//     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
+//     ScopeShell); its sha256 is 32 bytes; and its created time is set, and
+//     valid.
+//   - session: its value is at most 1 KiB (maxSessionRecordBytes) and
+//     decodes; its sha256 is 32 bytes, and it is stored under the lowercase
+//     hex of it (SessionID); and its expires time is set, and valid.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -273,7 +317,10 @@ func Check(r store.Record) error {
 		_, err = checkedKeyWrap(r)
 	case store.KindSecret:
 		_, err = checkedSecret(r)
-	case store.KindToken, store.KindSession:
+	case store.KindToken:
+		_, err = checkedToken(r)
+	case store.KindSession:
+		_, err = checkedSession(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}
@@ -323,16 +370,16 @@ func decodeNode(r store.Record) (*pb.NodeRecord, error) {
 const (
 	// maxNodeRecordBytes is the most bytes a node record's value may hold.
 	maxNodeRecordBytes = 16 << 10
-	// maxNameBytes is the most bytes a node's display name may hold, in
-	// UTF-8.
+	// maxNameBytes is the most bytes a display name, of a node or of a
+	// token, may hold, in UTF-8.
 	maxNameBytes = 64
 )
 
 // CheckedNode decodes r, a live node record, and returns it if it passes
 // Check.
 func CheckedNode(r store.Record) (*pb.NodeRecord, error) {
-	if len(r.Value) > maxNodeRecordBytes {
-		return nil, fmt.Errorf("records: node record %q is %d bytes encoded, more than the %d a node record may hold", r.Key.ID, len(r.Value), maxNodeRecordBytes)
+	if err := checkEncodedSize(r, maxNodeRecordBytes); err != nil {
+		return nil, err
 	}
 	n, err := decodeNode(r)
 	if err != nil {
@@ -376,10 +423,13 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
-// checkName applies Check's rule of display names to name, a node record's
-// name, which decoding has found to be UTF-8: at most maxNameBytes bytes, and
-// no control character.
+// checkName applies Check's rule of display names to name, the name of a node
+// record or of a token record, which decoding has found to be UTF-8: not
+// empty, at most maxNameBytes bytes, and no control character.
 func checkName(name string) error {
+	if name == "" {
+		return errors.New("it has no name: a name may not be empty")
+	}
 	if len(name) > maxNameBytes {
 		return fmt.Errorf("its name is %d bytes, more than the %d a name may hold", len(name), maxNameBytes)
 	}
@@ -401,13 +451,7 @@ func checkPendingJoin(n *pb.NodeRecord) error {
 	if code := n.GetJoinCode(); len(code) != joinCodeDigits || strings.Trim(code, "0123456789") != "" {
 		return fmt.Errorf("join_code %q is not %d decimal digits", code, joinCodeDigits)
 	}
-	if n.GetPendingSince() == nil {
-		return errors.New("a PENDING record has no pending_since")
-	}
-	if err := n.GetPendingSince().CheckValid(); err != nil {
-		return fmt.Errorf("pending_since: %w", err)
-	}
-	return nil
+	return checkTime("pending_since", n.GetPendingSince())
 }
 
 // checkMachine returns an error, saying what is wrong, unless n names a
@@ -444,17 +488,7 @@ func checkSetting(r store.Record) error {
 // KeyWraps returns every live key-wrap record. A record that Check refuses is
 // an error naming it.
 func KeyWraps(s *store.Store) ([]*pb.KeyWrapRecord, error) {
-	recs, err := s.List(store.KindKeyWrap)
-	if err != nil {
-		return nil, err
-	}
-	wraps := make([]*pb.KeyWrapRecord, len(recs))
-	for i, r := range recs {
-		if wraps[i], err = checkedKeyWrap(r); err != nil {
-			return nil, err
-		}
-	}
-	return wraps, nil
+	return checkedList(s, store.KindKeyWrap, checkedKeyWrap)
 }
 
 // checkedKeyWrap decodes r, a live key-wrap record, and returns it if it

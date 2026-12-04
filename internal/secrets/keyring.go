@@ -152,18 +152,35 @@ func (k *Keyring) HoldsCurrent(s *store.Store) (bool, error) {
 }
 
 // OpenSecret decrypts the named secret with the data key its record names.
-// The value never leaves the daemon; no API exposes this.
+// It is an error if there is no such secret. The value never leaves the
+// daemon; no API exposes this.
 func (k *Keyring) OpenSecret(s *store.Store, name string) ([]byte, error) {
-	rec, ok, err := records.Secret(s, name)
+	value, ok, err := k.LookupSecret(s, name)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("secrets: no secret named %q", name)
 	}
+	return value, nil
+}
+
+// LookupSecret decrypts the named secret as OpenSecret does, from one read of
+// the store; ok is false if there is no such secret. A caller that treats a
+// missing secret as a state, not a fault, uses it: a secret deleted
+// concurrently is then either read whole or found missing.
+func (k *Keyring) LookupSecret(s *store.Store, name string) (value []byte, ok bool, err error) {
+	rec, ok, err := records.Secret(s, name)
+	if err != nil || !ok {
+		return nil, false, err
+	}
 	dk, err := k.Get(rec.GetDataKeyId())
 	if err != nil {
-		return nil, fmt.Errorf("secrets: open %q: %w", name, err)
+		return nil, false, fmt.Errorf("secrets: open %q: %w", name, err)
 	}
-	return Open(dk, name, rec.GetSealed())
+	value, err = Open(dk, name, rec.GetSealed())
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
 }

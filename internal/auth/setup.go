@@ -1,0 +1,118 @@
+package auth
+
+import (
+	"crypto/rand"
+	"fmt"
+	"strings"
+
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// A setup code is setupCodeLength characters of setupCodeAlphabet: A to Z
+// and 2 to 9, without I, O and L, which are read as 1, 0 and 1.
+const (
+	setupCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	setupCodeLength   = 8
+	// unbiasedBytes is the largest multiple of the alphabet's size that is
+	// at most 256: a random byte below it, modulo that size, picks each
+	// character as often as every other.
+	unbiasedBytes = 256 - 256%len(setupCodeAlphabet)
+)
+
+// NewSetupCode returns a new random setup code. IssueSetupCode stores its
+// hash.
+func NewSetupCode() string {
+	chars := make([]byte, setupCodeLength)
+	for i := range chars {
+		chars[i] = setupCodeAlphabet[randomAlphabetIndex()]
+	}
+	return string(chars)
+}
+
+// randomAlphabetIndex returns a uniformly random index into
+// setupCodeAlphabet. It draws random bytes until one is below unbiasedBytes.
+func randomAlphabetIndex() int {
+	var b [1]byte
+	for {
+		rand.Read(b[:])
+		if int(b[0]) < unbiasedBytes {
+			return int(b[0]) % len(setupCodeAlphabet)
+		}
+	}
+}
+
+// setupCode is the setup code, as a credential: its hash is the system
+// secret SecretSetupCode, while a code is outstanding.
+var setupCode = credential{
+	secret:  secrets.SecretSetupCode,
+	missing: ErrSetupDone,
+	wrong:   ErrBadCode,
+	changed: fmt.Errorf("%w: the setup code was used, or replaced by a newer one, while this one was checked", ErrSetupDone),
+}
+
+// setupCodeKey is the store key of the setup code's secret.
+var setupCodeKey = store.Key{Kind: store.KindSecret, ID: secrets.SecretSetupCode}
+
+// SetupNeeded reports whether a setup code is outstanding, so the web page
+// shows its setup form: from IssueSetupCode, which homestead init and
+// homestead reset-password call, until CompleteSetup.
+func (s *Service) SetupNeeded() (bool, error) {
+	_, ok, err := records.Secret(s.store, secrets.SecretSetupCode)
+	return ok, err
+}
+
+// IssueSetupCode makes a new setup code outstanding, in place of any that
+// was, and returns it. The store keeps only its Argon2id hash, as a system
+// secret, with the parameters of a password's (controller's ruling): a
+// machine removed from the cluster keeps its copy of the store and the data
+// key (spec §8), and must not recover an outstanding code from it quickly.
+// The hash runs through the hashGate, so while another hash runs it is
+// ErrRateLimited. The admin password, if one is set, stands until
+// CompleteSetup replaces it. It writes the code under passwordMu, so the code
+// cannot change between a CompleteSetup's last look at it and its deletion
+// of it.
+func (s *Service) IssueSetupCode() (string, error) {
+	code := NewSetupCode()
+	var encoded string
+	if err := s.gate.run(func() error { encoded = HashPassword(code); return nil }); err != nil {
+		return "", err
+	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
+	if err := s.putSecret(secrets.SecretSetupCode, []byte(encoded)); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// CompleteSetup sets password as the admin password, in place of any that
+// was, if code, from a caller at addr, is the setup code outstanding, in
+// either case; ends every session (setAdminPassword); and then ends the
+// code. A password outside the bounds of one is ErrPasswordLength, before
+// anything else is checked: it leaves the code outstanding, and is not an
+// attempt. Otherwise it fails as check does: with no code outstanding,
+// ErrSetupDone; and with a wrong code, ErrBadCode. A setup code is
+// single-use (controller's ruling): if the code was used, or replaced by a
+// newer one, while it was checked, it is ErrSetupDone, and nothing is
+// written (whileUnchanged). A write that fails leaves the code outstanding,
+// so the same call can be made again.
+func (s *Service) CompleteSetup(code, password, addr string) error {
+	if err := checkPasswordLength(password); err != nil {
+		return err
+	}
+	// The alphabet is upper case, and has no letters that case could
+	// confuse, so a code typed in lower case is the same code.
+	var encoded string
+	checked, err := s.check(setupCode, strings.ToUpper(code), addr, func() { encoded = HashPassword(password) })
+	if err != nil {
+		return err
+	}
+	return s.whileUnchanged(setupCode, checked, func() error {
+		if err := s.setAdminPassword(encoded); err != nil {
+			return err
+		}
+		return s.writer.Delete(setupCodeKey)
+	})
+}
