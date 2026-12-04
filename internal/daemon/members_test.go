@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,8 +34,8 @@ func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID
 func viewOf(t *testing.T, self uuid.UUID, f storetest.Fixture) *memberView {
 	t.Helper()
 	v := newMemberView(self)
-	if err := v.load(f.Store); err != nil {
-		t.Fatal(err)
+	if left, err := v.load(f.Store); err != nil || len(left) != 0 {
+		t.Fatalf("the first load = %v, %v; want no error, and no node to have left", left, err)
 	}
 	return v
 }
@@ -44,8 +46,7 @@ func TestMemberViewAnswersFromTheNodeRecords(t *testing.T) {
 	f.Put(t, nodeKey(self), nodeRecord(self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	f.Put(t, nodeKey(approved), nodeRecord(approved, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
 	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
-	removedRecord := nodeRecord(removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_PREFER)
-	f.Put(t, nodeKey(removed), removedRecord)
+	f.Put(t, nodeKey(removed), nodeRecord(removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_PREFER))
 	v := viewOf(t, self, f)
 
 	for _, tc := range []struct {
@@ -69,9 +70,48 @@ func TestMemberViewAnswersFromTheNodeRecords(t *testing.T) {
 			}
 		})
 	}
-	if got := v.removed(); len(got) != 1 || got[0] != removed {
-		t.Errorf("removed = %v, want [%s]", got, removed)
+}
+
+// load reports the nodes that were APPROVED in the view before it and are not
+// after it: removed, deleted, or set back to PENDING.
+func TestMemberViewReportsTheNodesThatLeftTheMemberList(t *testing.T) {
+	f := storetest.New(t)
+	self, removed, deleted, demoted, stays, pending := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{self, removed, deleted, demoted, stays} {
+		f.Put(t, nodeKey(id), nodeRecord(id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
 	}
+	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
+	v := viewOf(t, self, f)
+
+	f.Put(t, nodeKey(removed), nodeRecord(removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	if _, err := f.Store.Delete(f.Clock, nodeKey(deleted)); err != nil {
+		t.Fatal(err)
+	}
+	f.Put(t, nodeKey(demoted), nodeRecord(demoted, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(stays), nodeRecord(stays, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
+	f.Put(t, nodeKey(pending), nodeRecord(pending, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	newcomer := uuid.New()
+	f.Put(t, nodeKey(newcomer), nodeRecord(newcomer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+
+	left, err := v.load(f.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[uuid.UUID]bool{removed: true, deleted: true, demoted: true}
+	if got := setOf(left); !maps.Equal(got, want) || len(left) != len(want) {
+		t.Errorf("left = %v, want %v", left, slices.Collect(maps.Keys(want)))
+	}
+	if left, err := v.load(f.Store); err != nil || len(left) != 0 {
+		t.Errorf("a second load of the same records = %v, %v; want no node to have left", left, err)
+	}
+}
+
+func setOf(ids []uuid.UUID) map[uuid.UUID]bool {
+	set := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
 }
 
 func TestMemberViewOwnStatus(t *testing.T) {
@@ -129,7 +169,7 @@ func TestMemberViewRefusesWhatItCannotLoad(t *testing.T) {
 			v := viewOf(t, self, f)
 
 			tc.spoil(t, f, self)
-			if err := v.load(f.Store); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := v.load(f.Store); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("load = %v, want an error saying %q", err, tc.want)
 			}
 			if priority, ok := v.member(peer); !ok || priority != pb.Priority_PRIORITY_AVOID {

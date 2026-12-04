@@ -37,16 +37,17 @@ func newMemberView(self uuid.UUID) *memberView {
 	return &memberView{self: self}
 }
 
-// load replaces the view with the node records in s. A record that
-// records.CheckNodeRecord refuses, a read error, or a store that holds no
-// record of this node itself, is an error, and the view is left as it was:
-// a member's own record says whether, and how, it is ranked.
-func (v *memberView) load(s *store.Store) error {
+// load replaces the view with the node records in s, and returns the nodes
+// that left the member list: APPROVED in the view before, and not now. A
+// record that records.CheckNodeRecord refuses, a read error, or a store that
+// holds no record of this node itself, is an error, and the view is left as
+// it was: a member's own record says whether, and how, it is ranked.
+func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 	v.loading.Lock()
 	defer v.loading.Unlock()
 	recs, err := records.Nodes(s)
 	if err != nil {
-		return fmt.Errorf("daemon: load the member view: %w", err)
+		return nil, fmt.Errorf("daemon: load the member view: %w", err)
 	}
 	nodes := make(map[uuid.UUID]memberRecord, len(recs))
 	for _, n := range recs {
@@ -54,12 +55,19 @@ func (v *memberView) load(s *store.Store) error {
 		nodes[uuid.MustParse(n.GetId())] = memberRecord{state: n.GetState(), priority: n.GetPriority(), certPublicKey: n.GetCertPublicKey()}
 	}
 	if _, ok := nodes[v.self]; !ok {
-		return fmt.Errorf("daemon: load the member view: the store holds no node record of this node, %s", v.self)
+		return nil, fmt.Errorf("daemon: load the member view: the store holds no node record of this node, %s", v.self)
+	}
+	// Only load writes v.nodes, and loads are serialized, so v.nodes is the
+	// view as the last load left it.
+	for id, before := range v.nodes {
+		if before.state == pb.NodeState_NODE_STATE_APPROVED && nodes[id].state != pb.NodeState_NODE_STATE_APPROVED {
+			left = append(left, id)
+		}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.nodes = nodes
-	return nil
+	return left, nil
 }
 
 // member is the Table's member view: the recorded priority of node id, and
@@ -100,17 +108,4 @@ func (v *memberView) own() (priority pb.Priority, ranked bool) {
 	defer v.mu.RUnlock()
 	n := v.nodes[v.self] // load guarantees it is there
 	return n.priority, n.state == pb.NodeState_NODE_STATE_APPROVED && n.priority != pb.Priority_PRIORITY_NEVER
-}
-
-// removed returns the nodes recorded as REMOVED.
-func (v *memberView) removed() []uuid.UUID {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	var out []uuid.UUID
-	for id, n := range v.nodes {
-		if n.state == pb.NodeState_NODE_STATE_REMOVED {
-			out = append(out, id)
-		}
-	}
-	return out
 }

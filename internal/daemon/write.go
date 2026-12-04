@@ -116,28 +116,27 @@ func (c *Core) reload() error {
 	return c.reloadProbation()
 }
 
-// reloadMembers reloads the member view from the store, forgets the nodes it
-// records as removed, and wakes the replicator: the Table does not announce
-// a change of the view, so leader choice and the store peers must be asked
-// again (membership.Table.OnChange).
+// reloadMembers reloads the member view from the store, makes the Table
+// forget every node that left the member list, and wakes the replicator: the
+// Table does not announce a change of the view, so leader choice and the
+// store peers must be asked again (membership.Table.OnChange).
+//
+// The Table never holds a forgotten node again while this process runs.
+// Removal, the way a node leaves, is permanent; a node whose record is
+// deleted or set back to PENDING is gone for this process too.
 func (c *Core) reloadMembers() error {
-	if err := c.view.load(c.store); err != nil {
+	left, err := c.view.load(c.store)
+	if err != nil {
 		return err
 	}
-	c.forgetRemoved()
+	for _, id := range left {
+		c.table.Forget(id)
+	}
 	select {
 	case c.viewChanged <- struct{}{}:
 	default: // a wake-up is already pending
 	}
 	return nil
-}
-
-// forgetRemoved makes the Table forget every node recorded as removed. Removal
-// is permanent, so forgetting a node again changes nothing.
-func (c *Core) forgetRemoved() {
-	for _, id := range c.view.removed() {
-		c.table.Forget(id)
-	}
 }
 
 // reloadProbation reloads the cluster's probation period from the store.

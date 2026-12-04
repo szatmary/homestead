@@ -327,7 +327,7 @@ func refusedCore(t *testing.T, dir string, c clock.Clock) error {
 	return err
 }
 
-// approve writes, through core, an APPROVED node record for a new identity,
+// approve writes, through core, a node record in state for a new identity,
 // and returns the identity.
 func approve(t *testing.T, core *Core, state pb.NodeState) *nodefiles.Identity {
 	t.Helper()
@@ -404,27 +404,50 @@ func TestIssueCertsRefusesANodeThatIsNotAMember(t *testing.T) {
 	}
 }
 
-// When a node's record says it was removed, the Table forgets the node, and
+// When a node leaves the APPROVED member list, the Table forgets the node, and
 // never holds it again.
-func TestRemovedNodeIsForgotten(t *testing.T) {
-	fake := clock.NewFake(start)
-	core, _ := bootstrapped(t, fake)
-	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
-	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
-	if _, ok := core.Table().Peer(peer.ID); !ok {
-		t.Fatal("the table holds no heartbeat of the peer")
+func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
+	// writeRecord returns a way to leave: write, through core, peer's record
+	// in state.
+	writeRecord := func(state pb.NodeState, sticky bool) func(*testing.T, *Core, uuid.UUID) {
+		return func(t *testing.T, core *Core, peer uuid.UUID) {
+			value, err := proto.Marshal(nodeRecord(peer, state, pb.Priority_PRIORITY_NORMAL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := core.Write(nodeKey(peer), value, sticky); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	core.eligibility.MarkMerged(peer.ID) // as if the two had merged, so the node still leads
+	for _, tc := range []struct {
+		name  string
+		leave func(t *testing.T, core *Core, peer uuid.UUID)
+	}{
+		{"removed", writeRecord(pb.NodeState_NODE_STATE_REMOVED, true)},
+		{"set back to PENDING", writeRecord(pb.NodeState_NODE_STATE_PENDING, false)},
+		{"its record deleted", func(t *testing.T, core *Core, peer uuid.UUID) {
+			if err := core.Delete(nodeKey(peer)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := clock.NewFake(start)
+			core, _ := bootstrapped(t, fake)
+			peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+			heartbeat := membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()}
+			core.Table().Observe(heartbeat)
+			if _, ok := core.Table().Peer(peer.ID); !ok {
+				t.Fatal("the table holds no heartbeat of the peer")
+			}
+			core.eligibility.MarkMerged(peer.ID) // as if the two had merged, so the node still leads
 
-	removed, err := proto.Marshal(nodeRecord(peer.ID, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Write(nodeKey(peer.ID), removed, true); err != nil {
-		t.Fatal(err)
-	}
-	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
-	if _, ok := core.Table().Peer(peer.ID); ok {
-		t.Fatal("the table still holds the removed node")
+			tc.leave(t, core, peer.ID)
+			core.Table().Observe(heartbeat)
+			if _, ok := core.Table().Peer(peer.ID); ok {
+				t.Fatal("the table still holds the node that left the member list")
+			}
+		})
 	}
 }

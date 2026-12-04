@@ -201,8 +201,11 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	if err != nil {
 		return err
 	}
+	// The view starts empty, so no node has left it, and the new Table holds
+	// no node to forget; a node already removed is never let in (Hint,
+	// transport.RequireNode).
 	view := newMemberView(id.ID)
-	if err := view.load(s); err != nil {
+	if _, err := view.load(s); err != nil {
 		return err
 	}
 	chain, verify, err := verifiers(certs.CA, view.lookup, c.cfg.Clock.Now)
@@ -226,7 +229,6 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
-	c.forgetRemoved()
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }
