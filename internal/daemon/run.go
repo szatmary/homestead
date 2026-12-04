@@ -22,14 +22,13 @@ import (
 )
 
 // Run runs this member until ctx ends: it serves its one port, exchanges
-// heartbeats, keeps its store in step with its peers' (replicator), keeps the
-// key wraps in step with the leader-eligible nodes while it leads
-// (housekeep), samples its usage, and keeps what it holds in memory in step
-// with its store. It returns nil once ctx has ended and everything it started
-// has stopped, the calls it was serving included. Anything that stops on its
-// own is an error, and stops the rest: a store record the node cannot take
-// in, a peer refusing it as removed (transport.ErrRemoved), or the port
-// failing.
+// heartbeats, keeps its store in step with its peers' (replicator), runs the
+// leader's housekeeping while it leads (housekeep), samples its usage, and
+// keeps what it holds in memory in step with its store. It returns nil once
+// ctx has ended and everything it started has stopped, the calls it was
+// serving included. Anything that stops on its own is an error, and stops
+// the rest: a store record the node cannot take in, a peer refusing it as
+// removed (transport.ErrRemoved), or the port failing.
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
@@ -53,19 +52,9 @@ func (c *Core) Run(ctx context.Context) error {
 
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
-	rpc := connect.NewServer()
-	pbconnect.RegisterPeerServiceHandler(rpc, peerService{
-		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
-		runner: runner,
-	})
-	nodeMux := http.NewServeMux()
-	connecthttp.Mount(nodeMux, rpc)
 	served := newInflight()
 	srv := &http.Server{
-		// Everything on the node server name is behind the peer checks, as
-		// a whole. A call that accepts an expired certificate (renewal,
-		// Task 14) gets its own handler, with allowExpired, beside this one.
-		Handler:   served.handler(transport.RequireNode(c.verify, false, nodeMux)),
+		Handler:   served.handler(c.handler(runner)),
 		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
 		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
 		// Each call ends when the node stops, a stream included.
@@ -88,7 +77,7 @@ func (c *Core) Run(ctx context.Context) error {
 	tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
 	tasks.start("replication", func() error { c.replicate(ctx); return nil })
-	tasks.start("wrap housekeeping", func() error { return c.housekeep(ctx) })
+	tasks.start("housekeeping", func() error { return c.housekeep(ctx) })
 
 	<-ctx.Done()
 	closeErr := srv.Close()
@@ -99,6 +88,44 @@ func (c *Core) Run(ctx context.Context) error {
 		err = errors.Join(err, fmt.Errorf("daemon: close the server: %w", closeErr))
 	}
 	return err
+}
+
+// handler is the handler of this node's port, which routes each request by
+// the TLS server name its connection was opened with (spec §10):
+//   - A node connection's goes to the node services, behind the peer
+//     checks (transport.RequireNode): PeerService, and then the public
+//     services, which a member reaches the leader's through, to relay a
+//     joining node's calls (join.Server).
+//   - Any other goes to the public services alone: JoinService for now.
+//     The node-only services are not served on it.
+//
+// runner is the heartbeat runner, which answers Heartbeat.
+func (c *Core) handler(runner *membership.Runner) http.Handler {
+	public := connect.NewServer()
+	pbconnect.RegisterJoinServiceHandler(public, c.joins)
+	publicMux := http.NewServeMux()
+	connecthttp.Mount(publicMux, public)
+
+	node := connect.NewServer()
+	pbconnect.RegisterPeerServiceHandler(node, peerService{
+		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner: runner,
+	})
+	nodeMux := http.NewServeMux()
+	connecthttp.Mount(nodeMux, node)
+	nodeMux.Handle("/", publicMux)
+	// Everything on the node server name is behind the peer checks, as a
+	// whole. A call that accepts an expired certificate (renewal, Task 14b)
+	// gets its own handler, with allowExpired, beside this one.
+	checked := transport.RequireNode(c.verify, false, nodeMux)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && r.TLS.ServerName == transport.NodeServerName {
+			checked.ServeHTTP(w, r)
+			return
+		}
+		publicMux.ServeHTTP(w, r)
+	})
 }
 
 // taskGroup runs a running node's tasks, each in its own goroutine, until

@@ -10,21 +10,26 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 )
 
-// housekeepingInterval is how often the leader runs wrap housekeeping when
-// no store change sets it off.
+// housekeepingInterval is how often the leader runs every housekeeping job
+// when nothing else sets them off.
 const housekeepingInterval = 60 * time.Second
 
-// housekeep keeps the key wraps in the store in step with the leader-eligible
-// nodes (secrets.Housekeeper, spec §8) while this node leads, until ctx ends.
-// It runs housekeeping when this node begins leading, after every store
-// change to a node record or a key wrap (wakeHousekeeping), and every
-// housekeepingInterval. It runs none while this node does not lead: the
-// node that leads runs its own. Nothing announces that this node begins
-// leading, as when its probation passes, so it looks every
+// housekeep runs the leader's housekeeping jobs while this node leads, until
+// ctx ends:
+//   - wrap housekeeping keeps the key wraps in the store in step with the
+//     leader-eligible nodes (secrets.Housekeeper, spec §8);
+//   - pending-join expiry deletes each pending join an hour old
+//     (join.Server.ExpirePending, spec §11).
+//
+// It runs every job when this node begins leading and every
+// housekeepingInterval, and wrap housekeeping after every store change to a
+// node record or a key wrap too (wakeHousekeeping). It runs none while this
+// node does not lead: the node that leads runs its own. Nothing announces that
+// this node begins leading, as when its probation passes, so it looks every
 // membership.Interval, as the replicator does.
 //
-// Runs never overlap. A run covers every change announced before it starts,
-// so a change announced during a run calls for one more run, after it.
+// Rounds never overlap. A round covers every change announced before it
+// starts, so a change announced during a round calls for one more, after it.
 func (c *Core) housekeep(ctx context.Context) error {
 	hk := newHousekeeping(c)
 	look := c.cfg.Clock.NewTicker(membership.Interval)
@@ -32,71 +37,96 @@ func (c *Core) housekeep(ctx context.Context) error {
 	interval := c.cfg.Clock.NewTicker(housekeepingInterval)
 	defer interval.Stop()
 
-	led := false // whether this node led when it last looked
-	due := false // whether a store change or the interval calls for a run
+	led := false     // whether this node led when it last looked
+	changed := false // whether a store change calls for a round
+	timed := false   // whether the interval calls for a round
 	for {
 		leading := c.IsLeader()
-		if leading && (due || !led) {
-			leading = hk.run(ctx)
+		if leading && (!led || timed || changed) {
+			leading = hk.round(ctx, !led || timed)
 		}
-		led = leading
+		led, changed, timed = leading, false, false
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-c.housekeepingDue:
-			due = true
+			changed = true
 		case <-interval.C():
-			due = true
+			timed = true
 		case <-look.C():
-			due = false
 		}
 	}
 }
 
-// housekeeping is housekeep's state. Only housekeep's goroutine touches it.
+// housekeeping is housekeep's jobs. Only housekeep's goroutine runs them.
 type housekeeping struct {
-	core     *Core
-	h        *secrets.Housekeeper
-	failures *failureLog[struct{}] // of the runs
+	core *Core
+	jobs []*housekeepingJob
 }
 
-// newHousekeeping returns c's housekeeping, whose Housekeeper writes through
-// c's own write path, Write and Delete.
+// housekeepingJob is one job of housekeeping.
+type housekeepingJob struct {
+	name string // in its log lines
+	// onStoreChange is whether a store change to a node record or a key
+	// wrap sets the job off, beside the interval and the start of a lead.
+	onStoreChange bool
+	run           func(ctx context.Context) error
+	failures      *failureLog[struct{}] // of its runs
+}
+
+// newHousekeeping returns c's housekeeping. Its jobs write through c's own
+// write path, Write and Delete.
 func newHousekeeping(c *Core) *housekeeping {
-	return &housekeeping{
-		core:     c,
-		h:        &secrets.Housekeeper{Store: c.store, Keyring: c.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete},
-		failures: newFailureLog[struct{}](c.cfg.Log, slog.LevelError, ""),
+	wraps := &secrets.Housekeeper{Store: c.store, Keyring: c.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete}
+	job := func(name string, onStoreChange bool, run func(context.Context) error) *housekeepingJob {
+		return &housekeepingJob{name: name, onStoreChange: onStoreChange, run: run, failures: newFailureLog[struct{}](c.cfg.Log, slog.LevelError, "")}
 	}
+	return &housekeeping{core: c, jobs: []*housekeepingJob{
+		job("wrap housekeeping", true, wraps.Run),
+		job("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
+	}}
 }
 
-// run runs the Housekeeper once, covering every change announced so far. A
-// failing run is logged at Error when the failures start, or their error
-// changes, and the next run that works at Info. A run cut short because this
-// node no longer leads is no failure, but housekeeping stopping as it should:
-// run returns false then, and true otherwise.
-func (hk *housekeeping) run(ctx context.Context) (leading bool) {
+// round runs, in turn, every job if all is true, and otherwise the jobs a
+// store change sets off. A round covers every change announced so far. It
+// returns false if a job was cut short because this node no longer leads,
+// which ends the round, and true otherwise.
+func (hk *housekeeping) round(ctx context.Context, all bool) (leading bool) {
 	select {
-	case <-hk.core.housekeepingDue: // this run covers the change it announced
+	case <-hk.core.housekeepingDue: // this round covers the change it announced
 	default:
 	}
-	err := hk.h.Run(ctx)
-	switch {
-	case err == nil:
-		hk.failures.recovered(struct{}{}, "wrap housekeeping works again")
-	case errors.Is(err, ErrNotLeader), errors.Is(err, ErrNoLeader):
-		return false
-	case ctx.Err() == nil: // a run cut short because the node stops is no failure either
-		hk.failures.failed(struct{}{}, "wrap housekeeping failed", err)
+	for _, j := range hk.jobs {
+		if (all || j.onStoreChange) && !j.runOnce(ctx) {
+			return false
+		}
 	}
 	return true
 }
 
-// wakeHousekeeping tells housekeep that a store change calls for a run,
-// unless a run is called for already.
+// runOnce runs the job once. A failing run is logged at Error when the
+// failures start, or their error changes, and the next run that works at
+// Info. A run cut short because this node no longer leads is no failure, but
+// the job stopping as it should: runOnce returns false then, and true
+// otherwise.
+func (j *housekeepingJob) runOnce(ctx context.Context) (leading bool) {
+	err := j.run(ctx)
+	switch {
+	case err == nil:
+		j.failures.recovered(struct{}{}, j.name+" works again")
+	case errors.Is(err, ErrNotLeader), errors.Is(err, ErrNoLeader):
+		return false
+	case ctx.Err() == nil: // a run cut short because the node stops is no failure either
+		j.failures.failed(struct{}{}, j.name+" failed", err)
+	}
+	return true
+}
+
+// wakeHousekeeping tells housekeep that a store change calls for a round,
+// unless one is called for already.
 func (c *Core) wakeHousekeeping() {
 	select {
 	case c.housekeepingDue <- struct{}{}:
-	default: // a run is called for already
+	default: // a round is called for already
 	}
 }

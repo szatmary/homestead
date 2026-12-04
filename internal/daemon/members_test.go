@@ -125,6 +125,40 @@ func TestMemberViewOwnStatus(t *testing.T) {
 	}
 }
 
+// A store with no record of this node itself loads: the node runs outside
+// the cluster, a non-member with no rank, and the view still answers for its
+// peers.
+func TestMemberViewWithoutThisNodesRecord(t *testing.T) {
+	f := storetest.New(t)
+	self, peer := uuid.New(), uuid.New()
+	f.Put(t, nodeKey(self), recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	f.Put(t, nodeKey(peer), recordstest.Node(t, peer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID))
+	v := viewOf(t, self, f)
+	if !v.holdsOwn() {
+		t.Fatal("holdsOwn = false with this node's record in the store")
+	}
+
+	if _, err := f.Store.Delete(f.Clock, nodeKey(self)); err != nil {
+		t.Fatal(err)
+	}
+	left, err := v.load(f.Store)
+	if err != nil {
+		t.Fatalf("load without this node's record = %v, want it loaded", err)
+	}
+	if !slices.Equal(left, []uuid.UUID{self}) {
+		t.Errorf("left = %v, want this node, %v", left, self)
+	}
+	if v.holdsOwn() {
+		t.Error("holdsOwn = true with no record of this node in the store")
+	}
+	if priority, ranked := v.own(); priority != pb.Priority_PRIORITY_NEVER || ranked {
+		t.Errorf("own = %v, %v; want %v, false: a non-member has no rank", priority, ranked, pb.Priority_PRIORITY_NEVER)
+	}
+	if priority, ok := v.member(peer); !ok || priority != pb.Priority_PRIORITY_AVOID {
+		t.Errorf("member(peer) = %v, %v; want %v, true", priority, ok, pb.Priority_PRIORITY_AVOID)
+	}
+}
+
 // A view that cannot be loaded is an error, and the view stays as it was:
 // a bad record is never taken for no record.
 func TestMemberViewRefusesWhatItCannotLoad(t *testing.T) {
@@ -133,15 +167,6 @@ func TestMemberViewRefusesWhatItCannotLoad(t *testing.T) {
 		spoil func(t *testing.T, f storetest.Fixture, self uuid.UUID)
 		want  string
 	}{
-		{
-			"no record of this node",
-			func(t *testing.T, f storetest.Fixture, self uuid.UUID) {
-				if _, err := f.Store.Delete(f.Clock, nodeKey(self)); err != nil {
-					t.Fatal(err)
-				}
-			},
-			"no node record of this node",
-		},
 		{
 			"a record that does not decode",
 			func(t *testing.T, f storetest.Fixture, _ uuid.UUID) {

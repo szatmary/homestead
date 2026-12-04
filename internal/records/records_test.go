@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records/recordstest"
@@ -185,40 +186,69 @@ func TestCheckStickiness(t *testing.T) {
 func TestCheckNodeRecords(t *testing.T) {
 	id := uuid.New()
 	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
-	record := func(edit func(n *pb.NodeRecord)) store.Record {
-		n := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	// record returns the fixture of a record in state, as edit changes it.
+	record := func(state pb.NodeState, edit func(n *pb.NodeRecord)) store.Record {
+		n := recordstest.Node(t, id, state, pb.Priority_PRIORITY_NORMAL)
 		edit(n)
 		return store.Record{Key: nodeKey, Value: encode(t, n), Sticky: n.GetState() == pb.NodeState_NODE_STATE_REMOVED}
 	}
+	approved := func(edit func(n *pb.NodeRecord)) store.Record { return record(pb.NodeState_NODE_STATE_APPROVED, edit) }
+	pending := func(edit func(n *pb.NodeRecord)) store.Record { return record(pb.NodeState_NODE_STATE_PENDING, edit) }
+	removed := func(edit func(n *pb.NodeRecord)) store.Record { return record(pb.NodeState_NODE_STATE_REMOVED, edit) }
 	keep := func(*pb.NodeRecord) {}
 	withState := func(s pb.NodeState) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.State = s } }
 	withPriority := func(p pb.Priority) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Priority = p } }
+	withHostname := func(h string) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.Hostname = h } }
+	withJoinCode := func(code string) func(*pb.NodeRecord) { return func(n *pb.NodeRecord) { n.JoinCode = code } }
+	withPendingSince := func(ts *timestamppb.Timestamp) func(*pb.NodeRecord) {
+		return func(n *pb.NodeRecord) { n.PendingSince = ts }
+	}
 
 	runCheckCases(t, map[string]checkCase{
-		"approved":                {r: record(keep)},
-		"pending":                 {r: record(withState(pb.NodeState_NODE_STATE_PENDING))},
-		"approved worker (NEVER)": {r: record(withPriority(pb.Priority_PRIORITY_NEVER))},
-		"approved, PREFER":        {r: record(withPriority(pb.Priority_PRIORITY_PREFER))},
-		"approved, AVOID":         {r: record(withPriority(pb.Priority_PRIORITY_AVOID))},
-		"removed, with no keys": {r: record(func(n *pb.NodeRecord) {
-			withState(pb.NodeState_NODE_STATE_REMOVED)(n)
+		"approved":                {r: approved(keep)},
+		"pending":                 {r: pending(keep)},
+		"approved worker (NEVER)": {r: approved(withPriority(pb.Priority_PRIORITY_NEVER))},
+		"approved, PREFER":        {r: approved(withPriority(pb.Priority_PRIORITY_PREFER))},
+		"approved, AVOID":         {r: approved(withPriority(pb.Priority_PRIORITY_AVOID))},
+		"removed, with no keys": {r: removed(func(n *pb.NodeRecord) {
 			n.CertPublicKey, n.WrapPublicKey, n.WebPublicKey = nil, nil, nil
 		})},
 		"deleted":                      {r: store.Record{Key: nodeKey, Deleted: true}},
 		"does not decode":              {r: store.Record{Key: nodeKey, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode node record"},
-		"no state":                     {r: record(withState(pb.NodeState_NODE_STATE_UNSPECIFIED)), wantErr: "state"},
-		"unknown state":                {r: record(withState(pb.NodeState(99))), wantErr: "state"},
-		"no priority":                  {r: record(withPriority(pb.Priority_PRIORITY_UNSPECIFIED)), wantErr: "invalid priority"},
-		"unknown priority":             {r: record(withPriority(pb.Priority(99))), wantErr: "invalid priority"},
-		"id is not the key's":          {r: record(func(n *pb.NodeRecord) { n.Id = uuid.NewString() }), wantErr: "id"},
-		"id is not canonical":          {r: record(func(n *pb.NodeRecord) { n.Id = strings.ToUpper(n.Id) }), wantErr: "id"},
-		"approved, no certificate key": {r: record(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
-		"approved, no wrapping key":    {r: record(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
-		"approved, no web key":         {r: record(func(n *pb.NodeRecord) { n.WebPublicKey = nil }), wantErr: "web_public_key"},
-		"pending, no certificate key": {
-			r:       record(func(n *pb.NodeRecord) { n.State = pb.NodeState_NODE_STATE_PENDING; n.CertPublicKey = nil }),
-			wantErr: "cert_public_key",
+		"no state":                     {r: approved(withState(pb.NodeState_NODE_STATE_UNSPECIFIED)), wantErr: "state"},
+		"unknown state":                {r: approved(withState(pb.NodeState(99))), wantErr: "state"},
+		"no priority":                  {r: approved(withPriority(pb.Priority_PRIORITY_UNSPECIFIED)), wantErr: "invalid priority"},
+		"unknown priority":             {r: approved(withPriority(pb.Priority(99))), wantErr: "invalid priority"},
+		"id is not the key's":          {r: approved(func(n *pb.NodeRecord) { n.Id = uuid.NewString() }), wantErr: "id"},
+		"id is not canonical":          {r: approved(func(n *pb.NodeRecord) { n.Id = strings.ToUpper(n.Id) }), wantErr: "id"},
+		"approved, no certificate key": {r: approved(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
+		"approved, no wrapping key":    {r: approved(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
+		"approved, no web key":         {r: approved(func(n *pb.NodeRecord) { n.WebPublicKey = nil }), wantErr: "web_public_key"},
+		"pending, no certificate key":  {r: pending(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
+
+		// The hostname, which the node's certificates name: one DNS label.
+		"approved, no hostname":              {r: approved(withHostname("")), wantErr: "hostname"},
+		"pending, no hostname":               {r: pending(withHostname("")), wantErr: "hostname"},
+		"approved, a hostname of two labels": {r: approved(withHostname("kitchen.local")), wantErr: "hostname"},
+		"approved, a hostname with a space":  {r: approved(withHostname("my mac")), wantErr: "hostname"},
+		"approved, a hostname of 64 letters": {r: approved(withHostname(strings.Repeat("a", 64))), wantErr: "hostname"},
+		"approved, a hostname of 63 letters": {r: approved(withHostname(strings.Repeat("a", 63)))},
+		"approved, a hostname with a hyphen": {r: approved(withHostname("nuc-office"))},
+		"removed, with no hostname":          {r: removed(withHostname(""))},
+
+		// A pending join's code and the time it began, which only a PENDING
+		// record carries.
+		"pending, no join code":                   {r: pending(withJoinCode("")), wantErr: "join_code"},
+		"pending, a join code of five digits":     {r: pending(withJoinCode("12345")), wantErr: "join_code"},
+		"pending, a join code of seven digits":    {r: pending(withJoinCode("1234567")), wantErr: "join_code"},
+		"pending, a join code that is not digits": {r: pending(withJoinCode("12345a")), wantErr: "join_code"},
+		"pending, no pending_since":               {r: pending(withPendingSince(nil)), wantErr: "pending_since"},
+		"pending, a pending_since out of range": {
+			r:       pending(withPendingSince(&timestamppb.Timestamp{Seconds: 1, Nanos: -1})),
+			wantErr: "pending_since",
 		},
+		"approved, with a join code":     {r: approved(withJoinCode("123456")), wantErr: "join_code"},
+		"approved, with a pending_since": {r: approved(withPendingSince(timestamppb.New(time.Unix(0, 0)))), wantErr: "pending_since"},
 	})
 }
 

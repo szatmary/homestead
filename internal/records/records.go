@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -190,11 +191,14 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 // A live record must follow the rules of its kind:
 //   - node: its value decodes, and its id is the UUID of its key, in
 //     canonical form; its state is PENDING, APPROVED or REMOVED, and its
-//     priority NEVER, PREFER, NORMAL or AVOID; a PENDING or APPROVED record
+//     priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED record
+//     names the machine's hostname, one DNS label (ca.CheckLabel), and
 //     carries all three of the node's public keys, which signing its
 //     certificates, checking its peers, and wrapping the data key for it need,
-//     and each parses as its kind (CertPublicKey, WebPublicKey,
-//     WrapPublicKey).
+//     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
+//     A PENDING record carries its join code, six decimal digits, and the
+//     time the join began, pending_since; an APPROVED record carries
+//     neither.
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
@@ -294,10 +298,53 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	switch n.GetState() {
 	case pb.NodeState_NODE_STATE_REMOVED:
 		return nil
-	case pb.NodeState_NODE_STATE_PENDING, pb.NodeState_NODE_STATE_APPROVED:
-		return checkNodeKeys(n)
+	case pb.NodeState_NODE_STATE_PENDING:
+		if err := checkPendingJoin(n); err != nil {
+			return err
+		}
+		return CheckMachine(n)
+	case pb.NodeState_NODE_STATE_APPROVED:
+		if n.GetJoinCode() != "" || n.GetPendingSince() != nil {
+			return errors.New("an APPROVED record carries the join_code and pending_since of a pending join")
+		}
+		return CheckMachine(n)
 	}
 	return fmt.Errorf("invalid state %v", n.GetState())
+}
+
+// joinCodeDigits is the length of a join code, joincode.Code.
+const joinCodeDigits = 6
+
+// checkPendingJoin applies Check's rules of a pending join to n, a PENDING
+// record: its join code is six decimal digits, and pending_since a valid
+// time.
+func checkPendingJoin(n *pb.NodeRecord) error {
+	if code := n.GetJoinCode(); len(code) != joinCodeDigits || strings.Trim(code, "0123456789") != "" {
+		return fmt.Errorf("join_code %q is not %d decimal digits", code, joinCodeDigits)
+	}
+	if n.GetPendingSince() == nil {
+		return errors.New("a PENDING record has no pending_since")
+	}
+	if err := n.GetPendingSince().CheckValid(); err != nil {
+		return fmt.Errorf("pending_since: %w", err)
+	}
+	return nil
+}
+
+// CheckMachine returns an error, saying what is wrong, unless n names a
+// machine as Check requires of a PENDING or APPROVED node record: its three
+// public keys parse, each as its kind (CertPublicKey, WebPublicKey,
+// WrapPublicKey), and its hostname, which its certificates name, is one DNS
+// label (ca.CheckLabel). The join exchange checks a joining node's details
+// with it before the leader keeps anything of them.
+func CheckMachine(n *pb.NodeRecord) error {
+	if err := checkNodeKeys(n); err != nil {
+		return err
+	}
+	if err := ca.CheckLabel(n.GetHostname()); err != nil {
+		return fmt.Errorf("hostname: %w", err)
+	}
+	return nil
 }
 
 // checkSetting applies Check's rules of settings to r, a live setting record.

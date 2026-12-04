@@ -194,14 +194,14 @@ func unsent(req *http.Request, err error) error {
 	return errors.Join(err, req.Body.Close())
 }
 
-// PublicClient returns the client that the command-line tool uses to call
-// the public API of any node, over HTTP/2. It sends ToolServerName, so the
-// node shows its node certificate, and accepts the server only if that
-// certificate passes ca.VerifyServer against caCertPEM, the pinned cluster CA:
-// a node certificate from the cluster CA, with an ML-DSA-65 key and
-// signature, within its validity period by the system clock. Any node's
-// certificate passes, whatever address the client dials; hostnames are not
-// checked. The check runs on every handshake, and the client keeps no TLS
+// PublicClient returns the client that the command-line tool, and a joining
+// node once it knows the cluster CA, use to call the public API of any node,
+// over HTTP/2. It sends ToolServerName, so the node shows its node
+// certificate, and accepts the server only if that certificate passes
+// ca.VerifyServer against caCertPEM, the pinned cluster CA: a node
+// certificate from the cluster CA, with an ML-DSA-65 key and signature,
+// within its validity period at now(). Any node's certificate passes,
+// whatever address the client dials; hostnames are not checked. The check runs on every handshake, and the client keeps no TLS
 // sessions. It never presents a client certificate. A call whose URL is not
 // https fails before anything is sent.
 //
@@ -211,8 +211,8 @@ func unsent(req *http.Request, err error) error {
 //
 // caCertPEM must be the cluster CA, which ca.ParseClusterCA accepts, not the
 // web CA, which signs only what browsers are shown.
-func PublicClient(d Dialer, caCertPEM []byte) (*http.Client, error) {
-	verify, err := ca.VerifyServer(caCertPEM, time.Now)
+func PublicClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Client, error) {
+	verify, err := ca.VerifyServer(caCertPEM, now)
 	if err != nil {
 		return nil, fmt.Errorf("transport: public client: %w", err)
 	}

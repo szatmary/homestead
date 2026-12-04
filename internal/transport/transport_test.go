@@ -771,7 +771,7 @@ func TestPublicClientRejectsUnusableCA(t *testing.T) {
 		// Pinning the web CA would trust what only browsers are shown.
 		"web CA": {webCAPEM, "its key is ECDSA, want ML-DSA-65"},
 	} {
-		client, err := PublicClient(&net.Dialer{}, input.pem)
+		client, err := PublicClient(&net.Dialer{}, input.pem, time.Now)
 		if client != nil || err == nil || !strings.Contains(err.Error(), "cluster CA certificate") || !strings.Contains(err.Error(), input.says) {
 			t.Errorf("PublicClient(%s) = %v, %v; want an error about the cluster CA certificate saying %q", name, client, err, input.says)
 		}

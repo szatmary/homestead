@@ -32,6 +32,10 @@ import (
 //     (Core.wroteLeading), so a node that began leading after the last look,
 //     wrote, and was deposed before the next, hands off too.
 //
+// A node whose own record is missing from its store runs outside the
+// cluster: it stops every merge and its follow, and starts none, until the
+// record is back (Core.OwnRecordMissing).
+//
 // It looks again whenever the Table changes, the member view changes, a merge
 // or a follow ends, and every membership.Interval.
 func (c *Core) replicate(ctx context.Context) {
@@ -111,6 +115,10 @@ type ending struct {
 // and the leader as this node sees them now.
 func (r *replicator) reconcile() {
 	c := r.core
+	if !c.view.holdsOwn() {
+		r.stopAll()
+		return
+	}
 	peers := c.table.StorePeers()
 	isPeer := make(map[uuid.UUID]bool, len(peers))
 	for _, id := range peers {
@@ -148,6 +156,18 @@ func (r *replicator) reconcile() {
 	if r.follow == nil && want != uuid.Nil && want != r.pausedOn {
 		r.startFollow(want)
 	}
+}
+
+// stopAll stops every merge and the follow, and forgets them.
+func (r *replicator) stopAll() {
+	for id := range r.merges {
+		r.drop(id)
+	}
+	if r.follow != nil {
+		r.follow.cancel()
+		r.follow = nil
+	}
+	r.leading = false
 }
 
 // drop stops the merge with peer, which is no longer a store peer, and

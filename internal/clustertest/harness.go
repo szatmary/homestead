@@ -18,17 +18,19 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
-	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -65,6 +67,7 @@ type Node struct {
 	addr  string
 	facts *pb.Facts
 	clock *nodeClock
+	log   *nodeLog
 	stop  context.CancelFunc // nil while the node is stopped
 	done  chan error         // Run's result
 }
@@ -103,75 +106,92 @@ func (c *Cluster) Init() *Node {
 	return n
 }
 
-// AddMember starts a new member, with priority and a machine of tier. The
-// leader writes its APPROVED node record, and issues its certificates; the
-// leader's housekeeping then writes its wrap of the data key (spec §8), which
-// reaches it by replication. Its store is seeded with the cluster's node
-// records, copied from the leader's with their stamps, so that it can merge
-// with its peers. Task 14's join replaces this. Until then priority must be
-// a ranked one: a worker needs the member list that joining brings.
+// AddMember starts a new member, with priority and a machine of tier. It
+// joins through the leader, as a machine does (join.Join), and the leader
+// approves it with priority. Its store starts with the cluster's node
+// records, which the approval delivers; the leader's housekeeping then writes
+// its wrap of the data key (spec §8), which reaches it by replication. Until
+// workers run (Task 14b) priority must be a ranked one: NewCore refuses a
+// member with no store.
 func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node {
 	c.t.Helper()
 	if _, ranked, err := rank.PriorityValue(priority); err != nil || !ranked {
-		c.t.Fatalf("clustertest: AddMember(%v): only a ranked priority, PREFER, NORMAL or AVOID, until joining brings workers (Task 14)", priority)
+		c.t.Fatalf("clustertest: AddMember(%v): only a ranked priority, PREFER, NORMAL or AVOID, until workers run (Task 14b)", priority)
 	}
 	leader := c.leader()
 	n := c.newNode(tier)
-	id, err := nodefiles.NewIdentity(n.Name)
-	if err != nil {
+	progress, id := c.join(c.t.Context(), n, leader.addr)
+	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_PENDING || p.Err != nil {
+		c.t.Fatalf("clustertest: AddMember: %s reports %v, %v; want it PENDING", n.Name, p.State, p.Err)
+	}
+	if err := leader.Core.Joins().Approve(id, priority); err != nil {
 		c.t.Fatal(err)
 	}
-	if err := nodefiles.SaveIdentity(n.dir, id); err != nil {
-		c.t.Fatal(err)
+	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_APPROVED || p.Err != nil {
+		c.t.Fatalf("clustertest: AddMember: %s reports %v, %v; want it APPROVED", n.Name, p.State, p.Err)
 	}
-	keys, err := id.PublicKeys()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	record, err := proto.Marshal(&pb.NodeRecord{
-		Id:            id.ID.String(),
-		Name:          id.Name,
-		CertPublicKey: keys.Cert,
-		WrapPublicKey: keys.Wrap,
-		WebPublicKey:  keys.Web,
-		State:         pb.NodeState_NODE_STATE_APPROVED,
-		Priority:      priority,
-		Facts:         n.facts,
-	})
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	if err := leader.Core.Write(store.Key{Kind: store.KindNode, ID: id.ID.String()}, record, false); err != nil {
-		c.t.Fatal(err)
-	}
-	certs, err := leader.Core.IssueCerts(id.ID, n.Name)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	if err := nodefiles.SaveCerts(n.dir, certs); err != nil {
-		c.t.Fatal(err)
-	}
-	c.seed(n, id, leader)
 	c.Start(n)
 	return n
 }
 
-// seed creates n's store, holding the node records of from's store.
-func (c *Cluster) seed(n *Node, id *nodefiles.Identity, from *Node) {
+// join starts joining n, a new node that is not running, to the cluster
+// through the member at addr, until ctx ends. It returns the join's progress,
+// and the ID of the identity the join made for n.
+func (c *Cluster) join(ctx context.Context, n *Node, addr string) (<-chan join.Progress, uuid.UUID) {
 	c.t.Helper()
-	nodes, err := from.Core.Store().List(store.KindNode)
+	progress, err := join.Join(ctx, join.Config{
+		Dir:      n.dir,
+		Name:     n.Name,
+		Hostname: n.Name,
+		Addr:     addr,
+		Facts:    n.facts,
+		Dialer:   c.net.dialer(n.addr),
+		Clock:    n.clock,
+	})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	s, err := store.Open(nodefiles.StorePath(n.dir))
+	id, err := nodefiles.LoadIdentity(n.dir)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	if err := s.ApplyBatch(hlc.New(id.ID, n.clock, hlc.Stamp{}), nodes); err != nil {
-		c.t.Fatal(err)
+	return progress, id.ID
+}
+
+// nextProgress returns the next progress of a join, once every node has
+// done what it can, within eventuallyTimeout. A join that ends without one
+// fails the test.
+func (c *Cluster) nextProgress(progress <-chan join.Progress) join.Progress {
+	c.t.Helper()
+	var p join.Progress
+	open := false
+	c.Eventually(func() bool {
+		select {
+		case p, open = <-progress:
+			return true
+		default:
+			return false
+		}
+	}, "the joining node reports no progress")
+	if !open {
+		c.t.Fatal("clustertest: the join ended without another progress report")
 	}
-	if err := s.Close(); err != nil {
-		c.t.Fatal(err)
+	return p
+}
+
+// joinEnded returns a condition that holds once a join's progress has ended.
+// No report may come before that.
+func (c *Cluster) joinEnded(progress <-chan join.Progress) func() bool {
+	return func() bool {
+		select {
+		case p, open := <-progress:
+			if open {
+				c.t.Fatalf("clustertest: the join reports %v, %v after its outcome", p.State, p.Err)
+			}
+			return true
+		default:
+			return false
+		}
 	}
 }
 
@@ -201,6 +221,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		addr:  net.JoinHostPort(name+".test", fmt.Sprint(transport.DefaultPort)),
 		facts: factsForTier(c.t, tier),
 		clock: &nodeClock{fake: c.clock},
+		log:   &nodeLog{t: c.t},
 	}
 	c.nodes = append(c.nodes, n)
 	return n
@@ -217,7 +238,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.net.listen,
 		GPU:        noGPU{},
-		Log:        slog.New(slog.NewTextHandler(testLog{c.t}, nil)).With("node", n.Name),
+		Log:        slog.New(slog.NewTextHandler(n.log, nil)).With("node", n.Name),
 	}
 }
 
@@ -283,6 +304,31 @@ func (c *Cluster) stop(n *Node) error {
 		return fmt.Errorf("clustertest: %s stopped with an error: %w", n.Name, err)
 	}
 	return n.Core.Close()
+}
+
+// stoppedOnItsOwn waits, within eventuallyTimeout, for n to stop of its own
+// accord, closes its store, and returns the error n stopped with. n stopping
+// with no error fails the test: a node runs until it is stopped.
+func (c *Cluster) stoppedOnItsOwn(n *Node) error {
+	c.t.Helper()
+	var err error
+	c.Eventually(func() bool {
+		select {
+		case err = <-n.done:
+			return true
+		default:
+			return false
+		}
+	}, fmt.Sprintf("%s does not stop", n.Name))
+	n.stop()
+	n.stop = nil
+	if err == nil {
+		c.t.Fatalf("clustertest: %s stopped with no error", n.Name)
+	}
+	if closeErr := n.Core.Close(); closeErr != nil {
+		c.t.Fatal(closeErr)
+	}
+	return err
 }
 
 // Cut cuts the link between a and b: their connections close, and neither
@@ -411,12 +457,35 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
-// testLog passes the nodes' logs to the test log. Nothing logs once the
-// cluster's nodes have stopped: Run returns only once all it started has
-// ended.
-type testLog struct{ t *testing.T }
+// nodeLog passes a node's log lines to the test log, and keeps them for
+// logged. Nothing logs once the cluster's nodes have stopped: Run returns
+// only once all it started has ended.
+type nodeLog struct {
+	t *testing.T
 
-func (l testLog) Write(p []byte) (int, error) {
-	l.t.Log(strings.TrimSuffix(string(p), "\n"))
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *nodeLog) Write(p []byte) (int, error) {
+	line := strings.TrimSuffix(string(p), "\n")
+	l.t.Log(line)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, line)
 	return len(p), nil
+}
+
+// logged returns the lines n has logged at level, in every run, whose
+// message contains msg.
+func (n *Node) logged(level slog.Level, msg string) []string {
+	n.log.mu.Lock()
+	defer n.log.mu.Unlock()
+	var matching []string
+	for _, line := range n.log.lines {
+		if strings.Contains(line, " level="+level.String()+" ") && strings.Contains(line, msg) {
+			matching = append(matching, line)
+		}
+	}
+	return matching
 }

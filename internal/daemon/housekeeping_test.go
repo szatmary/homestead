@@ -14,6 +14,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -198,8 +199,33 @@ func TestHousekeepingCutShortByLosingTheLeadIsNoFailure(t *testing.T) {
 	}
 
 	restarted, lines := newLoggingCore(t, dir, fake)
-	if leading := newHousekeeping(restarted).run(t.Context()); leading {
+	if leading := newHousekeeping(restarted).round(t.Context(), true); leading {
 		t.Error("a run that the write path refused for want of a leader reports that the node still leads")
 	}
 	wantLines(t, lines)
+}
+
+// The leader deletes a pending join an hour after it began (spec §11), on
+// housekeeping's interval.
+func TestHousekeepingExpiresPendingJoins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(recordstest.PendingSince) // when the fixture's pending join began
+		core, _ := bootstrapped(t, fake)
+		startTask(t, "housekeep", core.housekeep)
+		pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING).ID
+
+		// One interval at a time, so housekeeping takes each tick as it comes.
+		for range time.Hour/housekeepingInterval - 1 {
+			fake.Advance(housekeepingInterval)
+			synctest.Wait()
+		}
+		if !hasRecord(t, core, nodeKey(pending)) {
+			t.Fatal("housekeeping deleted the pending join before it was an hour old")
+		}
+		fake.Advance(housekeepingInterval)
+		synctest.Wait()
+		if hasRecord(t, core, nodeKey(pending)) {
+			t.Fatal("housekeeping did not delete the pending join once it was an hour old")
+		}
+	})
 }

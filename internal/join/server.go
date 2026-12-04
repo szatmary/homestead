@@ -1,0 +1,496 @@
+// Package join is the join exchange (spec §11): a new machine asks to join a
+// cluster, both sides show a six-digit code that the user compares, and the
+// leader keeps the machine's node record PENDING until the user approves or
+// rejects it. join.proto describes the calls.
+//
+// The files split it by side:
+//   - server.go: the leader's side, JoinService, and the decisions on a
+//     pending join: Approve, Reject and ExpirePending;
+//   - relay.go: how a member that does not lead passes JoinService's calls
+//     on to the leader;
+//   - client.go: the joining machine's side, Join.
+package join
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/joincode"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// The leader's limits on joins (spec §11). Anyone on the network can start
+// one, so the leader bounds what they can make it hold, in memory and in the
+// store.
+const (
+	// maxExchanges is the most exchanges the leader holds between JoinStart
+	// and JoinReveal.
+	maxExchanges = 16
+	// exchangeTimeout is how long the leader holds an exchange that has not
+	// been revealed.
+	exchangeTimeout = 5 * time.Minute
+	// maxPending is the most PENDING node records the cluster keeps.
+	maxPending = 16
+	// pendingTimeout is how long a join may wait for the user's decision
+	// before it expires.
+	pendingTimeout = time.Hour
+)
+
+// Deps is what the Server needs of its node, a *daemon.Core, whose methods
+// of the same names describe each. It is declared here because the daemon
+// serves the Server.
+type Deps interface {
+	IsLeader() bool
+	LeaderClient() (client *http.Client, baseURL string, ok bool)
+	Store() *store.Store
+	Write(k store.Key, value []byte, sticky bool) error
+	Delete(k store.Key) error
+	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
+	Clock() clock.Clock
+	CACertificates() (caPEM, webCAPEM []byte)
+}
+
+// Server is a member's JoinService, and the decisions on a pending join. On
+// the leader it answers the calls; on any other member it relays them to the
+// leader (relay.go). JoinService is a public service: it must be served on
+// the public mux, and never behind transport.RequireNode alone, since the
+// joining node has no certificate.
+type Server struct {
+	d Deps
+
+	// mu guards exchanges, and serializes the Server's decisions on node
+	// records: JoinReveal's checks and write, Approve, Reject and
+	// ExpirePending.
+	mu        sync.Mutex
+	exchanges map[uuid.UUID]*exchange // by join_id
+}
+
+// exchange is one join between JoinStart and JoinReveal, as the leader holds
+// it.
+type exchange struct {
+	record      *pb.NodeRecord // the PENDING record to write, less its code and pending_since
+	commit      [32]byte
+	leaderNonce joincode.Nonce
+	started     time.Time
+}
+
+// NewServer returns the Server of the node d.
+func NewServer(d Deps) *Server {
+	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}}
+}
+
+var _ pbconnect.JoinServiceHandler = (*Server)(nil)
+
+// JoinStart begins an exchange: see join.proto. A member that does not lead
+// relays it to the leader.
+func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.JoinStartResponse, error) {
+	if !s.d.IsLeader() {
+		return relayStart(ctx, s.d, req)
+	}
+	id, err := parseJoinID(req.GetJoinId())
+	if err != nil {
+		return nil, err
+	}
+	ex, err := newExchange(id, req, s.d.Clock().Now())
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkNewJoin(id); err != nil {
+		return nil, err
+	}
+	s.forgetOldExchanges(ex.started)
+	if _, ok := s.exchanges[id]; !ok && len(s.exchanges) >= maxExchanges {
+		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
+			"join: %d join exchanges are under way, the most the leader holds at once: begin again once one ends, within %v", maxExchanges, exchangeTimeout))
+	}
+	s.exchanges[id] = ex
+	caPEM, webCAPEM := s.d.CACertificates()
+	return &pb.JoinStartResponse{CaCertPem: caPEM, WebCaCertPem: webCAPEM, LeaderNonce: ex.leaderNonce[:]}, nil
+}
+
+// newExchange returns the exchange that req begins at now, for the node id.
+// Every part of req is checked before anything is kept of it: the keys with
+// the records parsers, and the hostname as one DNS label
+// (records.CheckMachine).
+func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchange, error) {
+	ex := &exchange{started: now}
+	if len(req.GetCommit()) != len(ex.commit) {
+		return nil, invalid("commit is %d bytes, want %d", len(req.GetCommit()), len(ex.commit))
+	}
+	copy(ex.commit[:], req.GetCommit())
+	if req.GetFacts() == nil {
+		return nil, invalid("no facts: the leader needs them, to choose the node's default priority among them")
+	}
+	ex.record = &pb.NodeRecord{
+		Id:            id.String(),
+		Name:          req.GetName(),
+		Hostname:      req.GetHostname(),
+		CertPublicKey: req.GetCertPublicKey(),
+		WrapPublicKey: req.GetWrapPublicKey(),
+		WebPublicKey:  req.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_PENDING,
+		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery()),
+		Facts:         req.GetFacts(),
+	}
+	if err := records.CheckMachine(ex.record); err != nil {
+		return nil, invalid("%v", err)
+	}
+	nonce, err := joincode.NewNonce()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "join: JoinStart: "+err.Error()).WithCause(err)
+	}
+	ex.leaderNonce = nonce
+	return ex, nil
+}
+
+// JoinReveal ends an exchange, and writes the joining node's PENDING record:
+// see join.proto. A member that does not lead relays it to the leader.
+func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb.JoinRevealResponse, error) {
+	if !s.d.IsLeader() {
+		return relayReveal(ctx, s.d, req)
+	}
+	id, err := parseJoinID(req.GetJoinId())
+	if err != nil {
+		return nil, err
+	}
+	var nonce joincode.Nonce
+	if len(req.GetNodeNonce()) != len(nonce) {
+		return nil, invalid("node_nonce is %d bytes, want %d", len(req.GetNodeNonce()), len(nonce))
+	}
+	copy(nonce[:], req.GetNodeNonce())
+	now := s.d.Clock().Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetOldExchanges(now)
+	ex, ok := s.exchanges[id]
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf(
+			"join: the leader holds no join exchange for %s: none began on it, or it began %v or more ago; begin again with JoinStart", id, exchangeTimeout))
+	}
+	delete(s.exchanges, id) // a reveal ends the exchange, whatever comes of it
+	if !joincode.VerifyReveal(ex.commit, nonce) {
+		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
+			"join: the nonce revealed for %s is not the one its JoinStart's commit was made from: the exchange is ended", id))
+	}
+	if err := s.checkNewJoin(id); err != nil {
+		return nil, err
+	}
+	caPEM, webCAPEM := s.d.CACertificates()
+	code, err := exchangeCode(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(), caPEM, webCAPEM, nonce, ex.leaderNonce)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "join: JoinReveal: "+err.Error()).WithCause(err)
+	}
+	rec := proto.Clone(ex.record).(*pb.NodeRecord)
+	rec.JoinCode, rec.PendingSince = code, timestamppb.New(now)
+	if err := s.writeNode(rec); err != nil {
+		return nil, s.leaderError("JoinReveal", err)
+	}
+	return &pb.JoinRevealResponse{}, nil
+}
+
+// exchangeCode is the code of an exchange, as each side computes it from
+// what it holds: the joining node's three public keys, as its node record
+// holds them, the two CA certificates, and both nonces (joincode.Code).
+func exchangeCode(certPub, wrapPub, webPub, caPEM, webCAPEM []byte, nodeNonce, leaderNonce joincode.Nonce) (string, error) {
+	caFingerprint, err := ca.Fingerprint(caPEM)
+	if err != nil {
+		return "", fmt.Errorf("the cluster CA certificate: %w", err)
+	}
+	webCAFingerprint, err := ca.Fingerprint(webCAPEM)
+	if err != nil {
+		return "", fmt.Errorf("the web CA certificate: %w", err)
+	}
+	return joincode.Code(certPub, wrapPub, webPub, caFingerprint, webCAFingerprint, nodeNonce, leaderNonce), nil
+}
+
+// checkNewJoin returns nil if a join of node id may go on: the store holds
+// no record of id, live or deleted, and fewer than maxPending PENDING
+// records. A join never replaces a node record, nor takes the ID of a node
+// that was removed or rejected. s.mu must be held.
+func (s *Server) checkNewJoin(id uuid.UUID) error {
+	_, held, err := s.d.Store().Lookup(nodeKey(id))
+	if err != nil {
+		return storeError(err)
+	}
+	if held {
+		return connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf(
+			"join: the cluster holds, or held, a node record for %s, which a join never replaces: join with a new identity", id))
+	}
+	nodes, err := records.Nodes(s.d.Store())
+	if err != nil {
+		return storeError(err)
+	}
+	pending := 0
+	for _, n := range nodes {
+		if n.GetState() == pb.NodeState_NODE_STATE_PENDING {
+			pending++
+		}
+	}
+	if pending >= maxPending {
+		return connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
+			"join: %d pending joins wait for approval, the most the cluster keeps: approve or reject one first", maxPending))
+	}
+	return nil
+}
+
+// forgetOldExchanges forgets every exchange that began exchangeTimeout or
+// more before now. s.mu must be held.
+func (s *Server) forgetOldExchanges(now time.Time) {
+	for id, ex := range s.exchanges {
+		if !now.Before(ex.started.Add(exchangeTimeout)) {
+			delete(s.exchanges, id)
+		}
+	}
+}
+
+// JoinAwait streams the state of a join: see join.proto. A member that does
+// not lead relays it to the leader.
+//
+// On the leader it looks at the joining node's record when the call begins,
+// at every store change, and every membership.Interval, when it also looks
+// whether this node still leads: nothing else tells it. It delivers APPROVED
+// with the certificates it issues then (Deps.IssueCerts), so a leader change
+// between approval and delivery needs nothing carried over.
+func (s *Server) JoinAwait(ctx context.Context, req *pb.JoinAwaitRequest, stream pbconnect.JoinServiceJoinAwaitServerStream) error {
+	if !s.d.IsLeader() {
+		return relayAwait(ctx, s.d, req, stream)
+	}
+	id, err := parseJoinID(req.GetJoinId())
+	if err != nil {
+		return err
+	}
+	// Subscribe before the first look, so no change is missed.
+	stored, unsubscribe := s.d.Store().Subscribe()
+	defer unsubscribe()
+	look := s.d.Clock().NewTicker(membership.Interval)
+	defer look.Stop()
+	sentPending := false
+	for {
+		if !s.d.IsLeader() {
+			return connect.NewError(connect.CodeUnavailable, "join: the node answering JoinAwait no longer leads: call it again")
+		}
+		state, err := s.joinState(id)
+		if err != nil {
+			return err
+		}
+		switch {
+		case state.GetState() != pb.JoinState_JOIN_STATE_PENDING:
+			return stream.Send(state)
+		case !sentPending:
+			if err := stream.Send(state); err != nil {
+				return err
+			}
+			sentPending = true
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case _, ok := <-stored:
+			if !ok {
+				return connect.NewError(connect.CodeUnavailable, "join: the leader's store closed")
+			}
+		case <-look.C():
+		}
+	}
+}
+
+// joinState returns the state of node id's join, as JoinAwait sends it: for
+// an APPROVED node, with its certificates and the cluster's node records.
+// A node of which the store holds no record, live or deleted, is NotFound:
+// its PENDING record may not have reached this leader yet.
+func (s *Server) joinState(id uuid.UUID) (*pb.JoinAwaitResponse, error) {
+	rec, ok, err := records.Node(s.d.Store(), id)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	if !ok {
+		_, held, err := s.d.Store().Lookup(nodeKey(id))
+		switch {
+		case err != nil:
+			return nil, storeError(err)
+		case held:
+			return &pb.JoinAwaitResponse{
+				State:  pb.JoinState_JOIN_STATE_REJECTED,
+				Reason: fmt.Sprintf("the join of node %s was rejected, or expired after %v pending", id, pendingTimeout),
+			}, nil
+		}
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf(
+			"join: the leader's store holds no record of node %s: its join has not begun, or has not reached this leader yet", id))
+	}
+	switch rec.GetState() {
+	case pb.NodeState_NODE_STATE_PENDING:
+		return &pb.JoinAwaitResponse{State: pb.JoinState_JOIN_STATE_PENDING}, nil
+	case pb.NodeState_NODE_STATE_REMOVED:
+		return &pb.JoinAwaitResponse{
+			State:  pb.JoinState_JOIN_STATE_REJECTED,
+			Reason: fmt.Sprintf("node %s was removed from the cluster", id),
+		}, nil
+	}
+	return s.approval(id, rec)
+}
+
+// approval returns APPROVED for node id, whose record is rec: the
+// certificates the leader issues it now, and every node record of the store.
+func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitResponse, error) {
+	certs, err := s.d.IssueCerts(id, rec.GetHostname())
+	if err != nil {
+		return nil, s.leaderError("JoinAwait", err)
+	}
+	nodes, err := s.d.Store().List(store.KindNode)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	members := make([]*pb.Record, len(nodes))
+	for i, r := range nodes {
+		members[i] = replication.ToProto(r)
+	}
+	return &pb.JoinAwaitResponse{
+		State:       pb.JoinState_JOIN_STATE_APPROVED,
+		NodeCertPem: certs.Node,
+		WebCertPem:  certs.Web,
+		Members:     members,
+	}, nil
+}
+
+// Approve makes the pending join of node id an approved member, with
+// priority p, which may be any valid priority, NEVER included. It writes no
+// key wrap and issues no certificate: the leader's housekeeping wraps the
+// data key for a leader-eligible node, and JoinAwait issues the certificates
+// as it delivers the approval. Only the leader approves: on any other node
+// the write path refuses (daemon.ErrNotLeader).
+func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
+	if _, _, err := rank.PriorityValue(p); err != nil {
+		return fmt.Errorf("join: approve node %s: %w", id, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.pending(id)
+	if err != nil {
+		return fmt.Errorf("join: approve node %s: %w", id, err)
+	}
+	rec.State, rec.Priority, rec.JoinCode, rec.PendingSince = pb.NodeState_NODE_STATE_APPROVED, p, "", nil
+	if err := s.writeNode(rec); err != nil {
+		return fmt.Errorf("join: approve node %s: %w", id, err)
+	}
+	return nil
+}
+
+// Reject ends the pending join of node id: it deletes the node's PENDING
+// record, and JoinAwait tells the waiting node REJECTED. Only the leader
+// rejects, as only it approves.
+func (s *Server) Reject(id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.pending(id); err != nil {
+		return fmt.Errorf("join: reject node %s: %w", id, err)
+	}
+	if err := s.d.Delete(nodeKey(id)); err != nil {
+		return fmt.Errorf("join: reject node %s: %w", id, err)
+	}
+	return nil
+}
+
+// ExpirePending deletes each PENDING record whose join began pendingTimeout
+// or more before now, as Reject does. The leader's housekeeping calls it. It
+// tries every one, and returns the errors of those it could not delete.
+func (s *Server) ExpirePending(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nodes, err := records.Nodes(s.d.Store())
+	if err != nil {
+		return fmt.Errorf("join: expire pending joins: %w", err)
+	}
+	var errs []error
+	for _, n := range nodes {
+		if n.GetState() != pb.NodeState_NODE_STATE_PENDING || now.Before(n.GetPendingSince().AsTime().Add(pendingTimeout)) {
+			continue
+		}
+		// records.Nodes checked that the id is a UUID in canonical form.
+		if err := s.d.Delete(store.Key{Kind: store.KindNode, ID: n.GetId()}); err != nil {
+			errs = append(errs, fmt.Errorf("join: expire the pending join of node %s: %w", n.GetId(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pending returns the PENDING record of node id, and an error saying so if
+// the store holds none. s.mu must be held.
+func (s *Server) pending(id uuid.UUID) (*pb.NodeRecord, error) {
+	rec, ok, err := records.Node(s.d.Store(), id)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_PENDING {
+		return nil, errors.New("the store holds no PENDING record of it: it is not a pending join")
+	}
+	return rec, nil
+}
+
+// writeNode writes rec, a node record, through the node's write path.
+func (s *Server) writeNode(rec *pb.NodeRecord) error {
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		return fmt.Errorf("encode the record of node %s: %w", rec.GetId(), err)
+	}
+	return s.d.Write(store.Key{Kind: store.KindNode, ID: rec.GetId()}, value, false)
+}
+
+// leaderError returns err, from the node's write path or IssueCerts during
+// call, as the call's error: Unavailable once this node no longer leads,
+// which a caller mends by calling again, and Internal otherwise.
+func (s *Server) leaderError(call string, err error) *connect.Error {
+	if !s.d.IsLeader() {
+		return connect.NewError(connect.CodeUnavailable, "join: "+call+": this node stopped leading: call again: "+err.Error()).WithCause(err)
+	}
+	return connect.NewError(connect.CodeInternal, "join: "+call+": "+err.Error()).WithCause(err)
+}
+
+// storeError returns err, from the node's store, as a call's error:
+// Unavailable once the store has closed, as it does when the node stops,
+// and Internal otherwise.
+func storeError(err error) *connect.Error {
+	if errors.Is(err, store.ErrClosed) {
+		return connect.NewError(connect.CodeUnavailable, "join: "+err.Error()).WithCause(err)
+	}
+	return connect.NewError(connect.CodeInternal, "join: "+err.Error()).WithCause(err)
+}
+
+// invalid returns InvalidArgument, saying what format and args say.
+func invalid(format string, args ...any) *connect.Error {
+	return connect.NewError(connect.CodeInvalidArgument, "join: "+fmt.Sprintf(format, args...))
+}
+
+// parseJoinID parses a join_id: a node's UUID, in canonical form, other than
+// the nil UUID.
+func parseJoinID(s string) (uuid.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil || id == uuid.Nil || id.String() != s {
+		return uuid.Nil, invalid("join_id %q is not a node's UUID in canonical form", s)
+	}
+	return id, nil
+}
+
+// nodeKey is the store key of node id's record.
+func nodeKey(id uuid.UUID) store.Key { return store.Key{Kind: store.KindNode, ID: id.String()} }

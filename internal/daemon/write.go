@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -29,7 +32,9 @@ func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
 }
 
 // Delete stores a deletion marker at k with a fresh stamp, under the rules of
-// Write.
+// Write. A node record may be deleted only while it is PENDING: rejection
+// and expiry are the only reasons to delete one (spec §11). Deleting any
+// other is refused, and nothing is written.
 func (c *Core) Delete(k store.Key) error {
 	return c.requireMember("Delete").write(store.Record{Key: k, Deleted: true})
 }
@@ -41,6 +46,11 @@ func (c *Core) write(r store.Record) error {
 	if err := c.checkLeading(); err != nil {
 		return err
 	}
+	if r.Deleted && r.Key.Kind == store.KindNode {
+		if err := c.checkDeletable(r.Key); err != nil {
+			return err
+		}
+	}
 	stored, err := put(c.store, c.hlc, r)
 	if err != nil {
 		return err
@@ -48,6 +58,30 @@ func (c *Core) write(r store.Record) error {
 	// Before applied, which may wake the replicator: it must see the write.
 	c.wroteLeading.Store(true)
 	return c.applied(stored)
+}
+
+// errDeleteNotPending means a write would delete a node record that is not
+// PENDING.
+var errDeleteNotPending = errors.New("daemon: only a PENDING node record may be deleted, as a join is rejected or expires")
+
+// checkDeletable returns nil if the store holds a live PENDING record at k, a
+// node record's key, and errDeleteNotPending, saying what it holds,
+// otherwise. A key that is not a UUID in canonical form holds none.
+func (c *Core) checkDeletable(k store.Key) error {
+	id, err := uuid.Parse(k.ID)
+	if err != nil || id.String() != k.ID {
+		return fmt.Errorf("%w: %q is not a node's UUID in canonical form, under which no node record is held", errDeleteNotPending, k.ID)
+	}
+	n, ok, err := records.Node(c.store, id)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("%w: the store holds no live record of node %s", errDeleteNotPending, id)
+	case n.GetState() != pb.NodeState_NODE_STATE_PENDING:
+		return fmt.Errorf("%w: node %s is %v", errDeleteNotPending, id, n.GetState())
+	}
+	return nil
 }
 
 // checkLeading returns nil if this node leads, and ErrNoLeader or
@@ -143,7 +177,8 @@ func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
 }
 
 // reloadMembers reloads the member view from the store, makes the Table
-// forget every node that left the member list, and wakes the replicator: the
+// forget every node that left the member list, reports this node's own
+// record missing or back (OwnRecordMissing), and wakes the replicator: the
 // Table does not announce a change of the view, so leader choice and the
 // store peers must be asked again (membership.Table.OnChange).
 //
@@ -157,6 +192,13 @@ func (c *Core) reloadMembers() error {
 	}
 	for _, id := range left {
 		c.table.Forget(id)
+	}
+	if c.view.holdsOwn() {
+		c.ownRecord.recovered(struct{}{}, "this node's own node record is back in its store: it is a member again")
+	} else {
+		c.ownRecord.failed(struct{}{},
+			"this node's own node record is missing from its store: it runs outside the cluster, and neither replicates nor leads",
+			fmt.Errorf("the store holds no node record of node %s", c.id.ID))
 	}
 	select {
 	case c.viewChanged <- struct{}{}:

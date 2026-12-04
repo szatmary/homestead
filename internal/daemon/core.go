@@ -12,8 +12,9 @@
 //     the store;
 //   - run.go: the port and the goroutines of a running node;
 //   - replicator.go: merge on connect, following the leader, and hand-off;
-//   - housekeeping.go: keeping the key wraps in step with the
-//     leader-eligible nodes, while this node leads;
+//   - housekeeping.go: the leader's housekeeping jobs: keeping the key
+//     wraps in step with the leader-eligible nodes, and expiring pending
+//     joins;
 //   - tls.go: certificates and peer checks for the transport.
 package daemon
 
@@ -36,6 +37,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -118,12 +120,15 @@ type Core struct {
 	verify      transport.PeerVerifier
 	client      *http.Client // the node client, transport.NodeClient
 	sampler     *nodeinfo.Sampler
+	joins       *join.Server
 
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
 	keyringMu   sync.Mutex          // serializes refreshKeyring, so its log follows the refreshes in order
 	keyFailures *failureLog[string] // of the key wraps for this node, by data key
+
+	ownRecord *failureLog[struct{}] // of this node's own node record, missing from its store
 
 	usageMu sync.Mutex
 	usage   nodeinfo.Usage        // the latest usage sample
@@ -144,8 +149,9 @@ type Core struct {
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
 // uninitialized. With one it loads the node's certificates and store; a
-// missing file, a certificate that does not match its key, or a store that
-// holds no node record of this node, is an error naming it.
+// missing file, or a certificate that does not match its key, is an error
+// naming it. A store that holds no node record of this node is not: the node
+// runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -162,6 +168,7 @@ func NewCore(cfg Config) (*Core, error) {
 		housekeepingDue: make(chan struct{}, 1),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
+		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -190,7 +197,7 @@ func NewCore(cfg Config) (*Core, error) {
 
 // openStore opens the store of a member whose identity is in dir. A member
 // without a store would be a worker, which this engine does not run yet
-// (Task 14), so a missing store.db is an error.
+// (Task 14b), so a missing store.db is an error.
 func openStore(dir string) (*store.Store, error) {
 	path := nodefiles.StorePath(dir)
 	if _, err := os.Stat(path); err != nil {
@@ -247,6 +254,7 @@ func (c *Core) load(id *nodefiles.Identity, certs nodefiles.Certs, s *store.Stor
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
+	c.joins = join.NewServer(c)
 	c.reportUnusable(unusable)
 	c.id = id // last: a Core with an identity is a member
 	return nil
@@ -279,6 +287,22 @@ func (c *Core) Clock() clock.Clock { return c.cfg.Clock }
 // ClusterFingerprint is the cluster's identity: the fingerprint of the
 // cluster CA certificate (spec §9).
 func (c *Core) ClusterFingerprint() string { return c.requireMember("ClusterFingerprint").fingerprint }
+
+// CACertificates are the cluster CA and web CA certificates, as PEM.
+func (c *Core) CACertificates() (caPEM, webCAPEM []byte) {
+	c.requireMember("CACertificates")
+	return c.certs.CA, c.certs.WebCA
+}
+
+// Joins is this node's JoinService, and the decisions on pending joins.
+func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
+
+// OwnRecordMissing reports whether this node's own node record is missing
+// from its store. Such a node runs outside the cluster, a non-member that
+// neither replicates nor leads, until the record is back (spec §11). It logs
+// that at Error when it finds the record missing, and at Info when the
+// record is back.
+func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
 // Close closes the store of a member, which must not be running. An
 // uninitialized Core holds nothing to close.

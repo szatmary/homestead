@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +118,7 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &pb.NodeRecord{
-		Id: id.ID.String(), Name: "first",
+		Id: id.ID.String(), Name: "first", Hostname: "node",
 		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
 		State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL, Facts: tier2,
 	}
@@ -146,6 +148,10 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 	}
 	if !core.IsLeader() {
 		t.Error("the first node does not lead at once: init is exempt from probation")
+	}
+	caPEM, webCAPEM := core.CACertificates()
+	if !bytes.Equal(caPEM, certs.CA) || !bytes.Equal(webCAPEM, certs.WebCA) {
+		t.Error("CACertificates are not the CA certificates the first node saved")
 	}
 }
 
@@ -438,6 +444,52 @@ func TestIssueCertsRefusesANodeThatIsNotAMember(t *testing.T) {
 	}
 }
 
+// Rejection and expiry are the only reasons to delete a node record (spec
+// §11): the write path deletes a PENDING one, and refuses to delete any
+// other, changing nothing.
+func TestDeletingANonPendingNodeRecordIsRefused(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	approved := approve(t, core, pb.NodeState_NODE_STATE_APPROVED).ID
+	removed := uuid.New()
+	if err := core.Write(nodeKey(removed), encode(t, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), true); err != nil {
+		t.Fatal(err)
+	}
+	for name, k := range map[string]store.Key{
+		"this node's own record":   nodeKey(core.ID()),
+		"an APPROVED record":       nodeKey(approved),
+		"a REMOVED record":         nodeKey(removed),
+		"no record":                nodeKey(uuid.New()),
+		"a key that is not a UUID": {Kind: store.KindNode, ID: "not-a-node"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, held, err := core.Store().Lookup(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := core.Delete(k); !errors.Is(err, errDeleteNotPending) {
+				t.Fatalf("Delete = %v, want %v", err, errDeleteNotPending)
+			}
+			after, heldAfter, err := core.Store().Lookup(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if heldAfter != held || !reflect.DeepEqual(after, before) {
+				t.Errorf("the refused Delete changed the store's %v from %+v (%v) to %+v (%v)", k, before, held, after, heldAfter)
+			}
+		})
+	}
+	t.Run("a PENDING record", func(t *testing.T) {
+		pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING).ID
+		if err := core.Delete(nodeKey(pending)); err != nil {
+			t.Fatalf("Delete = %v, want the PENDING record deleted", err)
+		}
+		if _, ok, err := core.Store().Get(nodeKey(pending)); err != nil || ok {
+			t.Errorf("after Delete the store holds the PENDING record: %v, %v", ok, err)
+		}
+	})
+}
+
 // When a node leaves the APPROVED member list, the Table forgets the node, and
 // never holds it again.
 func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
@@ -456,8 +508,14 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 	}{
 		{"removed", writeRecord(pb.NodeState_NODE_STATE_REMOVED, true)},
 		{"set back to PENDING", writeRecord(pb.NodeState_NODE_STATE_PENDING, false)},
+		// The write path deletes no APPROVED record, but a deletion may
+		// still arrive from a peer.
 		{"its record deleted", func(t *testing.T, core *Core, peer uuid.UUID) {
-			if err := core.Delete(nodeKey(peer)); err != nil {
+			marker, err := core.store.Delete(core.hlc, nodeKey(peer))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := core.applied(marker); err != nil {
 				t.Fatal(err)
 			}
 		}},

@@ -125,6 +125,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 	ownRecord, err := proto.Marshal(&pb.NodeRecord{
 		Id:            id.ID.String(),
 		Name:          id.Name,
+		Hostname:      c.cfg.Hostname,
 		CertPublicKey: keys.Cert,
 		WrapPublicKey: keys.Wrap,
 		WebPublicKey:  keys.Web,

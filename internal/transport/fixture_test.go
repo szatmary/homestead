@@ -199,7 +199,7 @@ func (c *cluster) nodeClient(t *testing.T, n *node) *http.Client {
 
 func (c *cluster) publicClient(t *testing.T) *http.Client {
 	t.Helper()
-	client, err := PublicClient(&net.Dialer{}, c.caPEM)
+	client, err := PublicClient(&net.Dialer{}, c.caPEM, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func (c *cluster) publicClient(t *testing.T) *http.Client {
 // everyClient returns one client of each kind, all dialing with d.
 func (c *cluster) everyClient(t *testing.T, d Dialer) map[string]*http.Client {
 	t.Helper()
-	public, err := PublicClient(d, c.caPEM)
+	public, err := PublicClient(d, c.caPEM, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -299,21 +299,28 @@ func (x *Facts) GetWired() bool {
 
 type NodeRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // canonical UUID text
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`     // canonical UUID text
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"` // the display name
 	// The PKIX DER of the node's ML-DSA-65 certificate key. The leader signs
 	// node certificates only for this key.
-	CertPublicKey []byte                 `protobuf:"bytes,3,opt,name=cert_public_key,json=certPublicKey,proto3" json:"cert_public_key,omitempty"`
-	WrapPublicKey []byte                 `protobuf:"bytes,4,opt,name=wrap_public_key,json=wrapPublicKey,proto3" json:"wrap_public_key,omitempty"` // hpke.MLKEM768X25519() public key, PublicKey.Bytes()
-	State         NodeState              `protobuf:"varint,5,opt,name=state,proto3,enum=homestead.v1.NodeState" json:"state,omitempty"`
-	Priority      Priority               `protobuf:"varint,6,opt,name=priority,proto3,enum=homestead.v1.Priority" json:"priority,omitempty"`
-	Facts         *Facts                 `protobuf:"bytes,7,opt,name=facts,proto3" json:"facts,omitempty"`
-	JoinCode      string                 `protobuf:"bytes,8,opt,name=join_code,json=joinCode,proto3" json:"join_code,omitempty"`
-	PendingSince  *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=pending_since,json=pendingSince,proto3" json:"pending_since,omitempty"`
+	CertPublicKey []byte    `protobuf:"bytes,3,opt,name=cert_public_key,json=certPublicKey,proto3" json:"cert_public_key,omitempty"`
+	WrapPublicKey []byte    `protobuf:"bytes,4,opt,name=wrap_public_key,json=wrapPublicKey,proto3" json:"wrap_public_key,omitempty"` // hpke.MLKEM768X25519() public key, PublicKey.Bytes()
+	State         NodeState `protobuf:"varint,5,opt,name=state,proto3,enum=homestead.v1.NodeState" json:"state,omitempty"`
+	Priority      Priority  `protobuf:"varint,6,opt,name=priority,proto3,enum=homestead.v1.Priority" json:"priority,omitempty"`
+	Facts         *Facts    `protobuf:"bytes,7,opt,name=facts,proto3" json:"facts,omitempty"`
+	// A PENDING record's six-digit join code, which the user compares with the
+	// one the joining node shows; empty once the node is approved.
+	JoinCode string `protobuf:"bytes,8,opt,name=join_code,json=joinCode,proto3" json:"join_code,omitempty"`
+	// When the leader wrote the PENDING record; a pending join expires an hour
+	// later. Unset once the node is approved.
+	PendingSince *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=pending_since,json=pendingSince,proto3" json:"pending_since,omitempty"`
 	// The PKIX DER of the node's ECDSA P-256 web key. As for cert_public_key,
 	// the leader signs web certificates only for this key, and a node keeps the
 	// same web key across renewals.
-	WebPublicKey  []byte `protobuf:"bytes,10,opt,name=web_public_key,json=webPublicKey,proto3" json:"web_public_key,omitempty"`
+	WebPublicKey []byte `protobuf:"bytes,10,opt,name=web_public_key,json=webPublicKey,proto3" json:"web_public_key,omitempty"`
+	// The machine's hostname, one DNS label, which the node's certificates
+	// name (spec section 9).
+	Hostname      string `protobuf:"bytes,11,opt,name=hostname,proto3" json:"hostname,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -416,6 +423,13 @@ func (x *NodeRecord) GetWebPublicKey() []byte {
 		return x.WebPublicKey
 	}
 	return nil
+}
+
+func (x *NodeRecord) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
 }
 
 type SecretRecord struct {
@@ -747,7 +761,7 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\tgpu_model\x18\b \x01(\tR\bgpuModel\x12\x18\n" +
 	"\abattery\x18\t \x01(\bR\abattery\x12\x14\n" +
 	"\x05wired\x18\n" +
-	" \x01(\bR\x05wired\"\x92\x03\n" +
+	" \x01(\bR\x05wired\"\xae\x03\n" +
 	"\n" +
 	"NodeRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -760,7 +774,8 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\tjoin_code\x18\b \x01(\tR\bjoinCode\x12?\n" +
 	"\rpending_since\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\fpendingSince\x12$\n" +
 	"\x0eweb_public_key\x18\n" +
-	" \x01(\fR\fwebPublicKey\"r\n" +
+	" \x01(\fR\fwebPublicKey\x12\x1a\n" +
+	"\bhostname\x18\v \x01(\tR\bhostname\"r\n" +
 	"\fSecretRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sealed\x18\x02 \x01(\fR\x06sealed\x12\x1e\n" +

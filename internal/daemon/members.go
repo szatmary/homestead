@@ -39,9 +39,9 @@ func newMemberView(self uuid.UUID) *memberView {
 
 // load replaces the view with the node records in s, and returns the nodes
 // that left the member list: APPROVED in the view before, and not now. A
-// record that records.Check refuses, a read error, or a store that
-// holds no record of this node itself, is an error, and the view is left as
-// it was: a member's own record says whether, and how, it is ranked.
+// record that records.Check refuses, or a read error, is an error, and the
+// view is left as it was. A store that holds no record of this node itself
+// is not: the node is then a non-member (own, holdsOwn).
 func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 	v.loading.Lock()
 	defer v.loading.Unlock()
@@ -53,9 +53,6 @@ func (v *memberView) load(s *store.Store) (left []uuid.UUID, err error) {
 	for _, n := range recs {
 		// records.Nodes checked that the id is a UUID in canonical form.
 		nodes[uuid.MustParse(n.GetId())] = memberRecord{state: n.GetState(), priority: n.GetPriority(), certPublicKey: n.GetCertPublicKey()}
-	}
-	if _, ok := nodes[v.self]; !ok {
-		return nil, fmt.Errorf("daemon: load the member view: the store holds no node record of this node, %s", v.self)
 	}
 	// Only load writes v.nodes, and loads are serialized, so v.nodes is the
 	// view as the last load left it.
@@ -102,10 +99,22 @@ func (v *memberView) lookup(id uuid.UUID) ca.Membership {
 
 // own returns this node's recorded priority, and whether it is ranked: an
 // APPROVED member whose priority is not NEVER. Both come from one reading of
-// the view, so they never disagree.
+// the view, so they never disagree. A node with no record has no rank, as a
+// worker has none: own returns NEVER, and false.
 func (v *memberView) own() (priority pb.Priority, ranked bool) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	n := v.nodes[v.self] // load guarantees it is there
+	n, ok := v.nodes[v.self]
+	if !ok {
+		return pb.Priority_PRIORITY_NEVER, false
+	}
 	return n.priority, n.state == pb.NodeState_NODE_STATE_APPROVED && n.priority != pb.Priority_PRIORITY_NEVER
+}
+
+// holdsOwn reports whether the view holds a record of this node itself.
+func (v *memberView) holdsOwn() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	_, ok := v.nodes[v.self]
+	return ok
 }
