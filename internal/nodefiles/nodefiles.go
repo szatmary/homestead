@@ -96,13 +96,15 @@ type Local struct {
 }
 
 // Member is one entry of the cached member list, members.json: what a node
-// that holds no store, a worker, needs of one member for its member view and
-// its peer checks. CertPublicKey is the PKIX DER of the member's ML-DSA-65
-// certificate key, and State and Priority are as its node record holds them:
-// a REMOVED member stays in the list, so the node can tell it so. Addr is its
-// last known address, host:port, or empty if none is known.
+// that holds no store, a worker, needs of one member for its member view,
+// its peer checks, and its status. Name is the member's display name.
+// CertPublicKey is the PKIX DER of the member's ML-DSA-65 certificate key,
+// and Name, State and Priority are as its node record holds them: a REMOVED
+// member stays in the list, so the node can tell it so. Addr is its last
+// known address, host:port, or empty if none is known.
 type Member struct {
 	ID            uuid.UUID    `json:"id"`
+	Name          string       `json:"name"`
 	CertPublicKey []byte       `json:"cert_public_key"`
 	State         pb.NodeState `json:"state"`
 	Priority      pb.Priority  `json:"priority"`

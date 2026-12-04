@@ -3,6 +3,8 @@ package join
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -89,21 +91,33 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A leader-eligible node, whose store the approval seeds: a worker's
-	// approval would need the certificates of the member that sent it, which
-	// this plain HTTP server presents none of.
-	own, err := proto.Marshal(recordstest.NodeOf(t, identity, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	// The member that answers, and sends the decision, presenting its node
+	// certificate, as a member does: APPROVED must come from one.
+	sender, err := nodefiles.NewIdentity("member")
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := replication.ToProto(store.Record{
-		Key:   store.Key{Kind: store.KindNode, ID: identity.ID.String()},
-		Value: own,
-		Stamp: hlc.Stamp{Wall: now.UnixMilli(), Node: identity.ID},
-	})
+	senderCert, err := ca.SignNode(caPEM, caKey, sender.CertKey.PublicKey(), sender.ID, "member", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	senderBlock, _ := pem.Decode(senderCert)
+	// A leader-eligible node, whose store the approval seeds.
+	nodeRecords := make([]*pb.Record, 0, 2)
+	for _, n := range []*nodefiles.Identity{identity, sender} {
+		rec, err := proto.Marshal(recordstest.NodeOf(t, n, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodeRecords = append(nodeRecords, replication.ToProto(store.Record{
+			Key:   store.Key{Kind: store.KindNode, ID: n.ID.String()},
+			Value: rec,
+			Stamp: hlc.Stamp{Wall: now.UnixMilli(), Node: sender.ID},
+		}))
+	}
 
 	for name, decision := range map[string]*pb.JoinAwaitResponse{
-		"APPROVED": {State: pb.JoinState_JOIN_STATE_APPROVED, NodeCertPem: nodeCert, WebCertPem: webCert, Members: []*pb.Record{member}},
+		"APPROVED": {State: pb.JoinState_JOIN_STATE_APPROVED, NodeCertPem: nodeCert, WebCertPem: webCert, Members: nodeRecords},
 		"REJECTED": {State: pb.JoinState_JOIN_STATE_REJECTED, Reason: "rejected"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,8 +125,12 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 			pbconnect.RegisterJoinServiceHandler(rpc, decider{decision: decision})
 			mux := http.NewServeMux()
 			connecthttp.Mount(mux, rpc)
-			srv := httptest.NewServer(mux)
+			srv := httptest.NewUnstartedServer(mux)
+			srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{senderBlock.Bytes}, PrivateKey: sender.CertKey}}}
+			srv.StartTLS()
 			t.Cleanup(srv.Close)
+			// Only the sender's certificate is under test, not its chain.
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
 			// Join saves the identity before the exchange begins.
 			dir := t.TempDir()
@@ -134,7 +152,7 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 				caPEM:    caPEM,
 				webCAPEM: webCAPEM,
 				webCA:    webCA,
-				service:  pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL), closeFails)),
+				service:  pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(client, srv.URL), closeFails)),
 			}, confirmed: true, shown: true}
 
 			outcome, err := j.awaitOnce(t.Context(), w)
@@ -143,15 +161,15 @@ func TestADecisionOutlastsAStreamThatFailsToClose(t *testing.T) {
 			}
 			switch decision.GetState() {
 			case pb.JoinState_JOIN_STATE_APPROVED:
-				if outcome.Err != nil {
-					t.Errorf("the outcome APPROVED carries %v", outcome.Err)
+				if outcome.Err != nil || outcome.Via != sender.ID {
+					t.Errorf("the outcome APPROVED carries %v, and names node %s as the member it came through; want no error, and %s", outcome.Err, outcome.Via, sender.ID)
 				}
 				if _, err := nodefiles.LoadCerts(j.cfg.Dir); err != nil {
 					t.Errorf("the approved node's certificates: %v", err)
 				}
 			case pb.JoinState_JOIN_STATE_REJECTED:
-				if !errors.Is(outcome.Err, ErrRejected) {
-					t.Errorf("the outcome REJECTED carries %v, want ErrRejected", outcome.Err)
+				if !errors.Is(outcome.Err, ErrRejected) || outcome.Reason != "rejected" {
+					t.Errorf("the outcome REJECTED carries %v, for the reason %q; want ErrRejected, for the leader's reason", outcome.Err, outcome.Reason)
 				}
 			}
 			if line := logged.String(); !strings.Contains(line, "level=DEBUG") || !strings.Contains(line, errCloseFailed.Error()) {

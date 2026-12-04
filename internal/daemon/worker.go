@@ -289,7 +289,7 @@ func addressed(members, held []nodefiles.Member, addrs []membership.PeerAddr) []
 
 // sameMember reports whether a and b say the same of a member.
 func sameMember(a, b nodefiles.Member) bool {
-	return a.ID == b.ID && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers

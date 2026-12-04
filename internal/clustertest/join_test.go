@@ -78,15 +78,15 @@ func (c *Cluster) approved(progress <-chan join.Progress) join.Progress {
 }
 
 // rejected waits for the join's outcome, which must be REJECTED, saying why,
-// and for its progress to end. It returns the outcome's error.
-func (c *Cluster) rejected(progress <-chan join.Progress) error {
+// and for its progress to end. It returns the outcome.
+func (c *Cluster) rejected(progress <-chan join.Progress) join.Progress {
 	c.t.Helper()
 	p := c.nextProgress(progress)
 	if p.State != pb.JoinState_JOIN_STATE_REJECTED || !errors.Is(p.Err, join.ErrRejected) {
 		c.t.Fatalf("the joining node reports %v, %v; want REJECTED with join.ErrRejected", p.State, p.Err)
 	}
 	c.Eventually(c.joinEnded(progress), "the join's progress does not end after REJECTED")
-	return p.Err
+	return p
 }
 
 // memberLookup is the member lookup of the peer checks (ca.VerifyPeer), as
@@ -171,7 +171,9 @@ func TestJoinApproveProducesMember(t *testing.T) {
 		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
 			t.Fatal(err)
 		}
-		c.approved(progress)
+		if p := c.approved(progress); p.Via != leader.Core.ID() {
+			t.Errorf("APPROVED came through node %s, by the join's report, want the leader it joined through, %s", p.Via, leader.Core.ID())
+		}
 
 		certs, err := nodefiles.LoadCerts(n.dir)
 		if err != nil {
@@ -226,8 +228,8 @@ func TestJoinRejected(t *testing.T) {
 		if err := leader.Core.Joins().Reject(id); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.rejected(progress); !strings.Contains(err.Error(), "rejected") {
-			t.Errorf("the outcome %q does not say the node was rejected", err)
+		if p := c.rejected(progress); !strings.Contains(p.Reason, "rejected") || !strings.Contains(p.Err.Error(), p.Reason) {
+			t.Errorf("the outcome gives the reason %q, and the error %q; want the leader's reason, saying the node was rejected, in both", p.Reason, p.Err)
 		}
 		if _, ok, err := leader.Core.Store().Get(nodeKey(id)); err != nil || ok {
 			t.Errorf("the leader holds a live record of the rejected node: %v, %v", ok, err)
@@ -249,8 +251,8 @@ func TestPendingExpiresAfterOneHour(t *testing.T) {
 		c.Advance(time.Hour - time.Minute)
 		pendingRecord(t, leader, id)
 		c.Advance(2 * time.Minute) // past the hour, and housekeeping's next run
-		if err := c.rejected(progress); !strings.Contains(err.Error(), "expired") {
-			t.Errorf("the outcome %q does not say the pending join may have expired", err)
+		if p := c.rejected(progress); !strings.Contains(p.Reason, "expired") {
+			t.Errorf("the outcome gives the reason %q, which does not say the pending join may have expired", p.Reason)
 		}
 		if _, ok, err := leader.Core.Store().Get(nodeKey(id)); err != nil || ok {
 			t.Errorf("the leader holds a live record of the expired join: %v, %v", ok, err)
@@ -290,7 +292,9 @@ func TestJoinViaNonLeaderIsRelayed(t *testing.T) {
 		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
 			t.Fatal(err)
 		}
-		c.approved(progress)
+		if p := c.approved(progress); p.Via != member.Core.ID() {
+			t.Errorf("APPROVED came through node %s, by the join's report, want the member the join called, %s", p.Via, member.Core.ID())
+		}
 		c.Start(n)
 		c.Eventually(c.storesEqual(leader, member, n), "the relayed node's store does not come to match the leader's")
 	})
@@ -1027,9 +1031,13 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 			t.Fatalf("the worker's members.json holds %d members, want %d", len(members), len(want))
 		}
 		addrs := map[uuid.UUID]string{leader.Core.ID(): leader.addr}
+		names := map[uuid.UUID]string{leader.Core.ID(): leader.Name, id: n.Name}
 		for _, m := range members {
 			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != addrs[m.ID] {
 				t.Errorf("the worker's members.json holds %s, %v at %v, at %q; want the leader and the worker, APPROVED, each at its priority, and the leader at %s", m.ID, m.State, m.Priority, m.Addr, leader.addr)
+			}
+			if m.Name != names[m.ID] {
+				t.Errorf("the worker's members.json names %s %q, want %q", m.ID, m.Name, names[m.ID])
 			}
 		}
 	})
@@ -1051,7 +1059,9 @@ func TestWorkerJoinedThroughAMemberRecordsItsAddress(t *testing.T) {
 		if err := leader.Core.Joins().Approve(id, pb.Priority_PRIORITY_NEVER); err != nil {
 			t.Fatal(err)
 		}
-		c.approved(progress)
+		if p := c.approved(progress); p.Via != member.Core.ID() {
+			t.Errorf("APPROVED came through node %s, by the join's report, want the member the join called, %s", p.Via, member.Core.ID())
+		}
 		members, err := nodefiles.LoadMembers(n.dir)
 		if err != nil {
 			t.Fatal(err)
