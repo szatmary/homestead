@@ -54,6 +54,10 @@ var (
 	errNoWebCertificate  = errors.New("transport: the web certificate's CertSource returned neither a certificate nor an error")
 )
 
+// errEmptyNodeCertificate is a NodeClient call's error for a node
+// certificate's CertSource that returned a certificate with no chain.
+var errEmptyNodeCertificate = errors.New("transport: the node certificate's CertSource returned a certificate with no chain")
+
 // current returns the certificate to present in a handshake, or none, the
 // error for a source that returns neither a certificate nor an error.
 // crypto/tls must never see a nil certificate without an error: a server

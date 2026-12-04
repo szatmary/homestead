@@ -13,7 +13,8 @@ import (
 // connections is the Dialer of a NodeClient's transport. It dials with dialer
 // and records each connection it opens, by the address dialled, until the
 // connection closes, so that the client can drop every connection to a server
-// whose response it refuses.
+// whose response it refuses, and every connection it opened with a
+// certificate it no longer presents.
 type connections struct {
 	dialer Dialer
 
@@ -47,17 +48,34 @@ func (c *connections) drop(ctx context.Context, addr string) error {
 	c.mu.Lock()
 	conns := slices.Collect(maps.Keys(c.open[addr]))
 	c.mu.Unlock()
+	return closeAndWait(ctx, conns)
+}
+
+// dropAll is drop for every address.
+func (c *connections) dropAll(ctx context.Context) error {
+	c.mu.Lock()
+	var conns []*trackedConn
+	for _, open := range c.open {
+		conns = slices.AppendSeq(conns, maps.Keys(open))
+	}
+	c.mu.Unlock()
+	return closeAndWait(ctx, conns)
+}
+
+// closeAndWait closes conns, and returns once the transport has let go of
+// each one, or ctx ends.
+func closeAndWait(ctx context.Context, conns []*trackedConn) error {
 	var errs []error
 	for _, conn := range conns {
 		if err := conn.shutdown(); err != nil {
-			errs = append(errs, fmt.Errorf("transport: close a connection to %s: %w", addr, err))
+			errs = append(errs, fmt.Errorf("transport: close a connection to %s: %w", conn.addr, err))
 		}
 	}
 	for _, conn := range conns {
 		select {
 		case <-conn.released:
 		case <-ctx.Done():
-			errs = append(errs, fmt.Errorf("transport: the connections to %s are closed, but the client did not let go of them before the call ended: %w", addr, context.Cause(ctx)))
+			errs = append(errs, fmt.Errorf("transport: the connection to %s is closed, but the client did not let go of it before the call ended: %w", conn.addr, context.Cause(ctx)))
 			return errors.Join(errs...)
 		}
 	}

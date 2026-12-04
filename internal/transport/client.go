@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,6 +78,11 @@ type Dialer interface {
 //
 // The client keeps no TLS sessions, so every connection checks the server
 // afresh.
+//
+// A connection presents the certificate cert returned when it opened. When
+// cert returns another, as after a renewal, the next call closes every
+// connection the client has open, streams included, so that every call from
+// then on presents the new one: the old would be refused once it expired.
 func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 	conns := &connections{dialer: d}
 	return newClient(&nodeTransport{
@@ -95,6 +102,7 @@ func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 		}),
 		conns:  conns,
 		verify: verify,
+		cert:   cert,
 	})
 }
 
@@ -122,6 +130,10 @@ type nodeTransport struct {
 	base   *http.Transport
 	conns  *connections // base's Dialer
 	verify PeerVerifier
+	cert   CertSource
+
+	mu         sync.Mutex // serializes presentCurrent
+	presenting []byte     // the DER of the certificate the open connections present, if any
 }
 
 // RoundTrip sends req only if it names the node it is meant for, and returns
@@ -134,6 +146,9 @@ func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	addr, err := dialAddress(req.URL)
 	if err != nil {
+		return nil, unsent(req, err)
+	}
+	if err := t.presentCurrent(req.Context()); err != nil {
 		return nil, unsent(req, err)
 	}
 	resp, err := t.base.RoundTrip(req)
@@ -151,6 +166,28 @@ func (t *nodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.Join(err, resp.Body.Close())
 	}
 	return resp, nil
+}
+
+// presentCurrent closes every open connection if the certificate source now
+// returns another certificate than the one they were opened with, so that
+// the call about to be made dials again and presents the current one. A
+// connection that opens meanwhile asks the source in its handshake, after
+// the change, and so presents the current one too.
+func (t *nodeTransport) presentCurrent(ctx context.Context) error {
+	current, err := t.cert.current(errNoNodeCertificate)
+	if err != nil {
+		return err
+	}
+	if len(current.Certificate) == 0 {
+		return errEmptyNodeCertificate
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if bytes.Equal(current.Certificate[0], t.presenting) {
+		return nil
+	}
+	t.presenting = current.Certificate[0]
+	return t.conns.dropAll(ctx)
 }
 
 // checkServer returns nil if resp, from the server at addr, was sent by node

@@ -707,6 +707,37 @@ func TestRenewedCertificatesUsedOnNextConnection(t *testing.T) {
 	}
 }
 
+// A NodeClient presents its renewed certificate from its next call, though a
+// stream holds its connection open, so the connection is never idle: the
+// client closes every connection it opened with the certificate before,
+// which would otherwise carry that certificate until it expired, and then
+// every call over them would be refused.
+func TestRenewedClientCertificatePresentedFromTheNextCall(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
+	member := c.join(t, c.now)
+	client := c.nodeClient(t, member)
+	toServer := WithPeer(t.Context(), serverNode.id)
+	req, err := http.NewRequestWithContext(toServer, http.MethodGet, srv.url+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /stream: %v", err)
+	}
+	defer held.Body.Close()
+
+	renewed := c.issue(t, member, c.now)
+	if _, body := get(t, toServer, client, srv.url+"/peer-serial"); body != renewed.SerialNumber.String() {
+		t.Fatalf("client presented serial %s, want its renewed certificate's %v", body, renewed.SerialNumber)
+	}
+	if _, err := io.ReadAll(held.Body); err == nil {
+		t.Error("reading the stream held on the connection opened with the old certificate succeeded after the renewal")
+	}
+}
+
 func TestServerWithoutCertificateFailsHandshake(t *testing.T) {
 	c := newCluster(t)
 	for name, client := range map[string]*http.Client{
@@ -733,6 +764,17 @@ func TestNodeClientWithoutCertificateFailsCall(t *testing.T) {
 	_, _, err := fetch(WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
 	if !errors.Is(err, errNoNodeCertificate) {
 		t.Fatalf("err = %v, want %v", err, errNoNodeCertificate)
+	}
+}
+
+func TestNodeClientWithAnEmptyCertificateFailsCall(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now)
+	srv := c.daemon(t, serverNode)
+	client := NodeClient(&net.Dialer{}, func() (*tls.Certificate, error) { return &tls.Certificate{}, nil }, c.verifier(t))
+	_, _, err := fetch(WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
+	if !errors.Is(err, errEmptyNodeCertificate) {
+		t.Fatalf("err = %v, want %v", err, errEmptyNodeCertificate)
 	}
 }
 
