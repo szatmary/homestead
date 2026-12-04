@@ -1036,3 +1036,24 @@ func TestSignStripsOneLocalSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckLabel(t *testing.T) {
+	for _, label := range []string{"a", "kitchen", "nuc-office", "Kitchen2", "0", strings.Repeat("a", 63)} {
+		if err := CheckLabel(label); err != nil {
+			t.Errorf("CheckLabel(%q) = %v, want nil", label, err)
+		}
+	}
+	for label, says := range map[string]string{
+		"":                      "not 1 to 63 characters long",
+		strings.Repeat("a", 64): "not 1 to 63 characters long",
+		"-kitchen":              "inner hyphens",
+		"kitchen-":              "inner hyphens",
+		"kitchen.local":         "inner hyphens",
+		"my mac":                "inner hyphens",
+		"küche":                 "inner hyphens",
+	} {
+		if err := CheckLabel(label); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("CheckLabel(%q) = %v, want an error saying %q", label, err, says)
+		}
+	}
+}

@@ -6,13 +6,12 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/szatmary/homestead/internal/ca"
 )
 
-// Limits on a hostname, from the DNS.
-const (
-	maxHostnameLen = 253
-	maxLabelLen    = 63
-)
+// maxHostnameLen is the most characters a hostname may hold, from the DNS.
+const maxHostnameLen = 253
 
 // ParseNodeAddr parses the address of a node, host:port, and returns it in
 // canonical form. The host is an IP address, an IPv6 address in brackets, or
@@ -67,7 +66,7 @@ func parseHost(host string) (string, error) {
 	}
 	labels := strings.Split(host, ".")
 	for _, label := range labels {
-		if err := checkLabel(label); err != nil {
+		if err := ca.CheckLabel(label); err != nil {
 			return "", fmt.Errorf("the host %q is neither an IP address nor a hostname: %w", host, err)
 		}
 	}
@@ -75,21 +74,4 @@ func parseHost(host string) (string, error) {
 		return "", fmt.Errorf("the host %q is neither an IP address nor a hostname: its last label is all digits", host)
 	}
 	return strings.ToLower(host), nil
-}
-
-// checkLabel returns an error unless label is 1 to 63 ASCII letters, digits
-// and hyphens, beginning and ending with a letter or digit.
-func checkLabel(label string) error {
-	if len(label) < 1 || len(label) > maxLabelLen {
-		return fmt.Errorf("the label %q is not 1 to %d characters long", label, maxLabelLen)
-	}
-	for i := range len(label) {
-		ch := label[i]
-		letterOrDigit := 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || '0' <= ch && ch <= '9'
-		inner := i > 0 && i < len(label)-1
-		if !letterOrDigit && !(ch == '-' && inner) {
-			return fmt.Errorf("the label %q holds %q, where only letters, digits and inner hyphens may be", label, ch)
-		}
-	}
-	return nil
 }

@@ -244,6 +244,28 @@ func issue(what string, id uuid.UUID, template, parent *x509.Certificate, pub cr
 // mdnsSuffix is the multicast DNS domain.
 const mdnsSuffix = ".local"
 
+// maxLabelLen is the most characters a DNS label may hold.
+const maxLabelLen = 63
+
+// CheckLabel returns an error unless label is one DNS label: 1 to 63 ASCII
+// letters, digits and hyphens, beginning and ending with a letter or digit.
+// A machine's hostname, which its certificates name, is one (records.Check),
+// and so is each label of a node address's hostname (transport.ParseNodeAddr).
+func CheckLabel(label string) error {
+	if len(label) < 1 || len(label) > maxLabelLen {
+		return fmt.Errorf("the label %q is not 1 to %d characters long", label, maxLabelLen)
+	}
+	for i := range len(label) {
+		ch := label[i]
+		letterOrDigit := 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || '0' <= ch && ch <= '9'
+		inner := i > 0 && i < len(label)-1
+		if !letterOrDigit && !(ch == '-' && inner) {
+			return fmt.Errorf("the label %q holds %q, where only letters, digits and inner hyphens may be", label, ch)
+		}
+	}
+	return nil
+}
+
 // bareHostname removes a trailing dot, then one trailing ".local" in any case.
 func bareHostname(hostname string) string {
 	name := strings.TrimSuffix(hostname, ".")
