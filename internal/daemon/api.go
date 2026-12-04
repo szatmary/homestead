@@ -15,10 +15,6 @@ import (
 // of this node's tasks that holds h, the store this node holds, or nil on a
 // worker.
 func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
-	port, err := listenPort(c.cfg.ListenAddr)
-	if err != nil {
-		panic("daemon: Config.check accepted a ListenAddr with no port: " + err.Error())
-	}
 	api.Mount(mux, api.Config{
 		Node:    apiNode{Core: c, holds: h != nil},
 		Auth:    c.auth,
@@ -33,7 +29,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			HandoffTimeout:     ErrHandoffTimeout,
 			HandoffUnconfirmed: ErrHandoffUnconfirmed,
 		},
-		Port: port,
+		Port: c.port,
 		Log:  c.cfg.Log,
 	})
 }

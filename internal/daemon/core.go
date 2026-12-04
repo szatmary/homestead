@@ -89,9 +89,10 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// check returns an error naming the first required field that is unset,
-// ListenAddr if it names no port, or Hostname if it is not one DNS label.
-func (cfg Config) check() error {
+// check returns the port ListenAddr names, which this node's own web page is
+// at; or an error naming the first required field that is unset, ListenAddr
+// if it names no port, or Hostname if it is not one DNS label.
+func (cfg Config) check() (port string, err error) {
 	for _, f := range []struct {
 		name  string
 		unset bool
@@ -107,16 +108,17 @@ func (cfg Config) check() error {
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
-			return fmt.Errorf("daemon: Config.%s is required", f.name)
+			return "", fmt.Errorf("daemon: Config.%s is required", f.name)
 		}
 	}
-	if _, err := listenPort(cfg.ListenAddr); err != nil {
-		return fmt.Errorf("daemon: Config.ListenAddr: %w", err)
+	port, err = listenPort(cfg.ListenAddr)
+	if err != nil {
+		return "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
 	if err := ca.CheckLabel(cfg.Hostname); err != nil {
-		return fmt.Errorf("daemon: Config.Hostname: %w", err)
+		return "", fmt.Errorf("daemon: Config.Hostname: %w", err)
 	}
-	return nil
+	return port, nil
 }
 
 // Core is one node's cluster engine. A Core made for a data directory with no
@@ -132,6 +134,9 @@ func (cfg Config) check() error {
 type Core struct {
 	cfg  Config
 	tier int // rank.Tier of cfg.Facts
+	// port is the port cfg.ListenAddr names, which this node's own web page
+	// is at (Config.check).
+	port string
 
 	// A member's state, set once by NewCore or Bootstrap, before Run.
 	id          *nodefiles.Identity
@@ -228,11 +233,13 @@ type Core struct {
 // removed. A store that holds no node record of this node is not an error:
 // the node runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
-	if err := cfg.check(); err != nil {
+	port, err := cfg.check()
+	if err != nil {
 		return nil, err
 	}
 	c := &Core{
-		cfg: cfg,
+		cfg:  cfg,
+		port: port,
 		tier: rank.Tier(rank.TierInput{
 			Cores:    int(cfg.Facts.GetCores()),
 			MemBytes: cfg.Facts.GetMemBytes(),
