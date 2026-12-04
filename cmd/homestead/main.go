@@ -1,6 +1,8 @@
-// Command homestead is the Homestead cluster node (spec §5): `homestead
-// daemon` runs the node, and `homestead install` and `homestead uninstall`
-// make it this machine's system service, and stop it being one.
+// Command homestead is the Homestead cluster node and its command-line tool
+// (spec §5). The node's own commands are here: `homestead daemon` runs the
+// node, and `homestead install` and `homestead uninstall` make it this
+// machine's system service, and stop it being one. Every other command line
+// is the tool's, which package cli runs.
 package main
 
 import (
@@ -16,7 +18,10 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"golang.org/x/term"
+
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/cli"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/logfile"
@@ -26,47 +31,55 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-const usage = `usage:
-  homestead daemon [--data-dir DIR] [--listen HOST:PORT] [--log-file FILE]
-                                       run this machine's node, logging to stderr,
-                                       or to FILE, which it rotates at 10 MiB
-  homestead install [--data-dir DIR]   run it as the system service (as root)
-  homestead uninstall                  stop running it as the system service (as root)
-`
-
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-// run runs the command that args name, and returns the exit status: 2 for a
-// command line that names none.
+// run runs the command that args name, and returns the exit status: 0 for
+// success, 1 for a command that failed, and 2 for a command line that the
+// command does not take. A command line that names none of the node's own
+// commands is the tool's, whose exit status cli.Run returns.
 func run(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, usage)
-		return 2
-	}
 	commands := map[string]func([]string) error{
 		"daemon":    runDaemon,
 		"install":   install,
 		"uninstall": uninstall,
 	}
-	command, ok := commands[args[0]]
-	if !ok {
-		fmt.Fprintf(os.Stderr, "homestead: no command %q\n%s", args[0], usage)
-		return 2
+	var command func([]string) error
+	if len(args) > 0 {
+		command = commands[args[0]]
+	}
+	if command == nil {
+		return cli.Run(args, os.Stdin, os.Stdout, os.Stderr, toolEnv())
 	}
 	err := command(args[1:])
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		return 0
 	case errors.As(err, new(usageError)):
-		fmt.Fprintf(os.Stderr, "homestead: %v\n%s", err, usage)
+		fmt.Fprintf(os.Stderr, "homestead: %v\n%s", err, cli.Usage)
 		return 2
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "homestead: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// toolEnv is the command-line tool's Env, from this process: the system's
+// data directory, the user's config directory, or none when the system names
+// none for the user (cli.Env), and whether standard input is a terminal.
+func toolEnv() cli.Env {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		configDir = "" // a command that needs it says so (cli.Env)
+	}
+	return cli.Env{
+		DataDir:    nodefiles.DefaultDir(),
+		ConfigDir:  configDir,
+		Dialer:     &net.Dialer{},
+		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
+	}
 }
 
 // usageError is a command line that the command does not take.
@@ -80,7 +93,7 @@ func parse(command string, args []string, define func(*flag.FlagSet)) error {
 	define(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(os.Stdout, usage)
+			fmt.Fprint(os.Stdout, cli.Usage)
 			return err
 		}
 		return usageError{err}

@@ -1,0 +1,241 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+)
+
+// The local commands (spec §5) call this machine's daemon, LocalService, on
+// its local socket, which only root can open. Each branches on the Connect
+// codes that local.proto gives its call, never on a message's text.
+
+// daemonClient calls this machine's daemon, for the local commands.
+type daemonClient struct {
+	socket string // the local socket's path
+	local  pbconnect.LocalServiceClient
+	client *http.Client
+}
+
+// localDaemon parses the arguments of command, a local command, with
+// --data-dir among its flags, and returns the daemon whose data directory
+// that names, and the operand.
+func (c *invocation) localDaemon(command string, args []string, want operand, define func(*flag.FlagSet)) (*daemonClient, string, error) {
+	var dir string
+	arg, err := c.parse(command, args, want, func(flags *flag.FlagSet) {
+		flags.StringVar(&dir, "data-dir", c.env.DataDir, "the daemon's data directory")
+		define(flags)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	socket := nodefiles.SocketPath(dir)
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return c.env.Dialer.DialContext(ctx, "unix", socket)
+		},
+	}}
+	local := pbconnect.NewLocalServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
+	return &daemonClient{socket: socket, local: local, client: client}, arg, nil
+}
+
+// close closes the connections to the daemon.
+func (d *daemonClient) close() { d.client.CloseIdleConnections() }
+
+// fail returns err, from a call to the daemon, as the user is told it, when
+// the call's own codes did not explain it: the daemon's own message, which
+// names the daemon's state for a call the state does not allow; or, when no
+// answer came, that the daemon could not be reached.
+func (d *daemonClient) fail(err error) error {
+	if !answered(err) {
+		return fmt.Errorf("no answer from this machine's daemon on its socket %s: is the daemon running, and are you root? %w", d.socket, err)
+	}
+	return errors.New(message(err))
+}
+
+// initialize is `homestead init`: it makes a new cluster with this node its
+// first member, and prints the setup code.
+func (c *invocation) initialize(args []string) error {
+	d, _, err := c.localDaemon("init", args, noOperand, noFlags)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	resp, err := d.local.Init(context.Background(), &pb.LocalServiceInitRequest{})
+	if err != nil {
+		return d.fail(err)
+	}
+	fmt.Fprintf(c.out, "This node is the first member of a new cluster, and leads it.\nSetup code: %s\nEnter the setup code at the web page's setup form, at this node's port, to set the admin password.\n", resp.GetSetupCode())
+	return nil
+}
+
+// resetPassword is `homestead reset-password`: it prints a new setup code.
+func (c *invocation) resetPassword(args []string) error {
+	d, _, err := c.localDaemon("reset-password", args, noOperand, noFlags)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	resp, err := d.local.ResetPassword(context.Background(), &pb.LocalServiceResetPasswordRequest{})
+	switch {
+	case connect.CodeOf(err) == connect.CodeUnavailable && answered(err):
+		return fmt.Errorf("no leader can be reached, and only the leader makes a setup code: %s", message(err))
+	case err != nil:
+		return d.fail(err)
+	}
+	fmt.Fprintf(c.out, "Setup code: %s\nEnter the setup code at the web page's setup form to set a new admin password. It replaces any earlier code.\n", resp.GetSetupCode())
+	return nil
+}
+
+// status is `homestead status`: it prints this node's state, role, leader and
+// peers, and every problem the daemon reports (status.go).
+func (c *invocation) status(args []string) error {
+	d, _, err := c.localDaemon("status", args, noOperand, noFlags)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	resp, err := d.local.Status(context.Background(), &pb.LocalServiceStatusRequest{})
+	if err != nil {
+		return d.fail(err)
+	}
+	return printStatus(c.out, resp)
+}
+
+// leave is `homestead leave`: it takes this node out of its cluster, and
+// says what came of it, for each answer of local.proto's Leave table.
+func (c *invocation) leave(args []string) error {
+	var force, destroyCluster bool
+	d, _, err := c.localDaemon("leave", args, noOperand, func(flags *flag.FlagSet) {
+		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached")
+		flags.BoolVar(&destroyCluster, "destroy-cluster", false, "on the last leader-eligible node, delete the cluster for good")
+	})
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	resp, err := d.local.Leave(context.Background(), &pb.LocalServiceLeaveRequest{Force: force, DestroyCluster: destroyCluster})
+	if err != nil {
+		return d.leaveError(err)
+	}
+	switch {
+	case resp.GetForced():
+		fmt.Fprintln(c.out, "This node deleted its files without its cluster confirming its removal: remove it on the web page, where it shows as offline until you do.")
+	case !resp.GetConfirmed():
+		fmt.Fprintln(c.out, "This node led its cluster. Its removal is written, but not yet confirmed by a leader-eligible node: the node keeps its files until one confirms it, and then finishes leaving on its own. There is no need to run leave again.")
+	case destroyCluster:
+		fmt.Fprintln(c.out, "The cluster is destroyed: this node was its last leader-eligible node. The node is uninitialized.")
+	default:
+		fmt.Fprintln(c.out, "This node left its cluster, and is uninitialized.")
+	}
+	return nil
+}
+
+// leaveError is the error of a leave that the daemon refused, as the user is
+// told it, for each code of local.proto's Leave table.
+func (d *daemonClient) leaveError(err error) error {
+	if !answered(err) {
+		return d.fail(err)
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeUnavailable:
+		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", message(err))
+	case connect.CodeAborted:
+		return fmt.Errorf("the hand-off to another leader-eligible node timed out, and nothing changed: this node is still a member, and leads. You may retry homestead leave (%s)", message(err))
+	case connect.CodePermissionDenied:
+		return errors.New("this is the cluster's last leader-eligible node, so leaving would end the cluster. homestead leave --destroy-cluster deletes the cluster for good: its store, its CA, and every secret in it")
+	case connect.CodeInvalidArgument:
+		return fmt.Errorf("--destroy-cluster is only for the cluster's last leader-eligible node, and this node is not it: run homestead leave without it (%s)", message(err))
+	}
+	return d.fail(err)
+}
+
+// join is `homestead join [ADDRESS]`: it asks to join the cluster of the
+// member at ADDRESS, prints the join code, and waits for the outcome. The
+// join lasts as long as the call: an interrupt, Ctrl-C, ends the call, and so
+// abandons the join (local.proto).
+func (c *invocation) join(args []string) (err error) {
+	d, address, err := c.localDaemon("join", args, operand{name: "ADDRESS", optional: true}, noFlags)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stream, err := d.local.Join(ctx, &pb.LocalServiceJoinRequest{Address: address})
+	if err != nil {
+		return d.joinError(ctx, err)
+	}
+	defer func() { err = errors.Join(err, stream.Close()) }()
+	codes := 0
+	for {
+		msg, err := stream.Receive()
+		switch {
+		case errors.Is(err, io.EOF):
+			return errors.New("the daemon ended the join with no outcome")
+		case err != nil:
+			return d.joinError(ctx, err)
+		}
+		switch event := msg.GetEvent().(type) {
+		case *pb.LocalServiceJoinResponse_Code:
+			if codes > 0 {
+				fmt.Fprintln(c.out, "The join started over, with a new code.")
+			}
+			codes++
+			fmt.Fprintf(c.out, "Join code: %s\nCheck that the web page shows the same code for this machine's pending node, then approve it there, or with homestead node approve. Waiting for the approval...\n", event.Code)
+		case *pb.LocalServiceJoinResponse_Outcome:
+			return c.joinOutcome(event.Outcome)
+		case *pb.LocalServiceJoinResponse_ClustersFound:
+			return clustersFound(event.ClustersFound)
+		default:
+			return fmt.Errorf("the daemon sent a join message this tool does not know: %v", msg)
+		}
+	}
+}
+
+// joinOutcome says how a join ended.
+func (c *invocation) joinOutcome(outcome *pb.JoinOutcome) error {
+	switch outcome.GetState() {
+	case pb.JoinState_JOIN_STATE_APPROVED:
+		fmt.Fprintln(c.out, "Approved: this node is a member of the cluster.")
+		if outcome.GetReason() != "" {
+			fmt.Fprintln(c.out, outcome.GetReason())
+		}
+		return nil
+	case pb.JoinState_JOIN_STATE_REJECTED:
+		return fmt.Errorf("the join was refused: %s. This node is uninitialized again", outcome.GetReason())
+	}
+	return fmt.Errorf("the daemon ended the join with the outcome %v, which local.proto never sends", outcome.GetState())
+}
+
+// clustersFound is the error of a join that found more than one cluster.
+func clustersFound(found *pb.ClustersFound) error {
+	list := ""
+	for _, cluster := range found.GetClusters() {
+		list += fmt.Sprintf("\n  %s  cluster %s", cluster.GetAddress(), cluster.GetCaFingerprint())
+	}
+	return fmt.Errorf("more than one cluster was found, and this node joined none: run homestead join again, with the address of a member of the one to join:%s", list)
+}
+
+// joinError is the error of a join that ended without an outcome, as the
+// user is told it.
+func (d *daemonClient) joinError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.New("interrupted: the join is abandoned, and this node is uninitialized again")
+	}
+	return d.fail(err)
+}

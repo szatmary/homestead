@@ -1,0 +1,537 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"crypto/mldsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// The tests run the command-line tool against daemons that run for real in
+// the test's process: each on a Unix socket in a data directory of its own,
+// and, as a member, on a loopback TCP port. Their clocks are fake, and start
+// now, so that the tool's check of a node's certificate, which reads the real
+// time, passes; none is advanced, so no timer of a node fires.
+
+// patience bounds the wait for something a daemon does on its own, on a
+// machine that may be loaded.
+const patience = time.Minute
+
+// password is the admin password the tests set.
+const password = "correct horse battery"
+
+// node is a daemon that a test runs.
+type node struct {
+	cfg  daemon.Config
+	stop context.CancelFunc // nil once stopped
+	done chan error         // Run's result
+}
+
+// gpuReading is a machine whose GPU reads as it says.
+type gpuReading nodeinfo.GPUUsage
+
+func (g gpuReading) Read(context.Context) (nodeinfo.GPUUsage, error) {
+	return nodeinfo.GPUUsage(g), nil
+}
+
+// noGPU is a machine with no GPU.
+var noGPU = gpuReading{}
+
+// startNode runs a daemon named hostname, on a machine whose GPU is gpu,
+// until the test ends, and returns once it answers on its local socket. Run
+// must then return nil.
+func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
+	t.Helper()
+	n := &node{cfg: daemon.Config{
+		DataDir:    shortDir(t),
+		ListenAddr: freeAddr(t),
+		Hostname:   hostname,
+		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Clock:      clock.NewFake(time.Now()),
+		Dialer:     &net.Dialer{},
+		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		GPU:        gpu,
+		Log:        slog.New(slog.DiscardHandler),
+	}}
+	n.start(t)
+	return n
+}
+
+// start runs n's daemon until the test ends, and returns once it answers on
+// its local socket.
+func (n *node) start(t *testing.T) {
+	t.Helper()
+	d, err := daemon.New(n.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	n.stop, n.done = stop, make(chan error, 1)
+	go func() { n.done <- d.Run(ctx) }()
+	t.Cleanup(func() { n.shutdown(t) })
+	local := localClientAt(n.cfg.DataDir)
+	n.await(t, "the daemon answers on its local socket", func() bool {
+		_, err := local.Status(t.Context(), &pb.LocalServiceStatusRequest{})
+		return err == nil
+	})
+}
+
+// shutdown stops n, if it runs, and fails the test unless Run returns nil.
+func (n *node) shutdown(t *testing.T) {
+	t.Helper()
+	if n.stop == nil {
+		return
+	}
+	n.stop()
+	n.stop = nil
+	if err := <-n.done; err != nil {
+		t.Errorf("the daemon's Run = %v, want nil once its context ended", err)
+	}
+}
+
+// await fails the test unless cond holds within patience, or if the daemon
+// stops meanwhile.
+func (n *node) await(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); !cond(); time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-n.done:
+			n.stop = nil
+			t.Fatalf("the daemon stopped, with %v, before %s", err, what)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within %v", what, patience)
+		}
+	}
+}
+
+// url is the URL of n's port, which homestead login takes.
+func (n *node) url() string { return "https://" + n.cfg.ListenAddr }
+
+// state is n's state, as its local socket reports it.
+func (n *node) state(t *testing.T) pb.DaemonState {
+	t.Helper()
+	status, err := localClientAt(n.cfg.DataDir).Status(t.Context(), &pb.LocalServiceStatusRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status.GetState()
+}
+
+// localClientAt is a client of the local socket in dir, which the tests use
+// to look at a daemon, apart from the tool under test.
+func localClientAt(dir string) pbconnect.LocalServiceClient {
+	path := nodefiles.SocketPath(dir)
+	socket := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		},
+	}}
+	return pbconnect.NewLocalServiceClient(connect.NewClient(connecthttp.NewTransport(socket, "http://homestead")))
+}
+
+// shortDir returns a new directory, mode 0700, whose socket path is short
+// enough for a Unix socket: a test's own temporary directory may not be.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+// freeAddr returns a loopback address, host:port, that nothing listened on
+// when it was chosen.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+// dials is a Dialer that counts the connections it opens to each address.
+type dials struct {
+	net.Dialer
+	mu    sync.Mutex
+	count map[string]int
+}
+
+func (d *dials) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d.mu.Lock()
+	if d.count == nil {
+		d.count = map[string]int{}
+	}
+	d.count[addr]++
+	d.mu.Unlock()
+	return d.Dialer.DialContext(ctx, network, addr)
+}
+
+// to is how many connections d opened to addr.
+func (d *dials) to(addr string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.count[addr]
+}
+
+// user is a person who runs the tool on a machine: the machine's data
+// directory, which the local commands use, their own config directory, which
+// holds their login, and the dialer of the machine.
+type user struct {
+	env   Env
+	dials *dials
+}
+
+// userOf returns a user of the machine that n runs on, who has not logged
+// in.
+func userOf(t *testing.T, n *node) *user {
+	d := &dials{}
+	return &user{env: Env{DataDir: n.cfg.DataDir, ConfigDir: t.TempDir(), Dialer: d}, dials: d}
+}
+
+// result is what one run of the tool did.
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+func (r result) String() string {
+	return fmt.Sprintf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+}
+
+// run runs the tool as u, with args, and stdin as its standard input.
+func (u *user) run(stdin string, args ...string) result {
+	var stdout, stderr bytes.Buffer
+	code := Run(args, strings.NewReader(stdin), &stdout, &stderr, u.env)
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+// succeeds runs the tool as u, and fails the test unless it exits 0.
+func (u *user) succeeds(t *testing.T, stdin string, args ...string) result {
+	t.Helper()
+	r := u.run(stdin, args...)
+	if r.code != 0 {
+		t.Fatalf("homestead %s = %v, want exit 0", strings.Join(args, " "), r)
+	}
+	return r
+}
+
+// setupCodeLine finds the setup code that homestead init and homestead
+// reset-password print.
+var setupCodeLine = regexp.MustCompile(`(?m)^Setup code: ([A-Z0-9]{8})$`)
+
+// initialized runs homestead init as u on n, which must succeed, and returns
+// the setup code it printed, once n's member serves its port.
+func (u *user) initialized(t *testing.T, n *node) string {
+	t.Helper()
+	r := u.succeeds(t, "", "init")
+	m := setupCodeLine.FindStringSubmatch(r.stdout)
+	if m == nil {
+		t.Fatalf("homestead init printed no setup code: %v", r)
+	}
+	n.await(t, "the member serves its port", func() bool {
+		conn, err := net.Dial("tcp", n.cfg.ListenAddr)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+	return m[1]
+}
+
+// caOf returns the cluster CA certificate of n, a member, from its files.
+func caOf(t *testing.T, n *node) []byte {
+	t.Helper()
+	certs, err := nodefiles.LoadCerts(n.cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certs.CA
+}
+
+// setUp sets the admin password on n with code, as the web page's setup form
+// does.
+func setUp(t *testing.T, n *node, code string) {
+	t.Helper()
+	client, err := transport.PublicClient(&net.Dialer{}, caOf(t, n), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	setup := pbconnect.NewSetupServiceClient(connect.NewClient(connecthttp.NewTransport(client, n.url())))
+	if _, err := setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Code: code, Password: password}); err != nil {
+		t.Fatalf("SetupService.Complete = %v", err)
+	}
+}
+
+// fingerprintLine finds the CA fingerprint that homestead login and
+// homestead status print: 64 hex digits.
+var fingerprintLine = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
+
+// fingerprintIn returns the one fingerprint that out shows.
+func fingerprintIn(t *testing.T, what, out string) string {
+	t.Helper()
+	found := fingerprintLine.FindAllString(out, -1)
+	if len(found) == 0 {
+		t.Fatalf("%s shows no CA fingerprint: %q", what, out)
+	}
+	for _, f := range found[1:] {
+		if f != found[0] {
+			t.Fatalf("%s shows two fingerprints, %s and %s: %q", what, found[0], f, out)
+		}
+	}
+	return found[0]
+}
+
+// cluster is a one-node cluster that the tests make: n, made the first member
+// by homestead init, with the admin password set, and admin, a user of n who
+// has logged in to it.
+type cluster struct {
+	n     *node
+	admin *user
+}
+
+// newCluster makes a cluster on a machine whose GPU is gpu.
+func newCluster(t *testing.T, gpu nodeinfo.GPUSource) cluster {
+	t.Helper()
+	n := startNode(t, "leader", gpu)
+	admin := userOf(t, n)
+	setUp(t, n, admin.initialized(t, n))
+	admin.succeeds(t, "yes\n"+password+"\n", "login", n.url())
+	return cluster{n: n, admin: admin}
+}
+
+// api is the public API of the cluster that u logged in to, as u's saved
+// login calls it, which the tests use to look at the cluster apart from the
+// tool under test.
+type api struct {
+	nodes  pbconnect.NodesServiceClient
+	tokens pbconnect.TokenServiceClient
+}
+
+func (u *user) api(t *testing.T) api {
+	t.Helper()
+	cfg, err := loadConfig(u.env.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := transport.PublicClient(&net.Dialer{}, []byte(cfg.CACertPEM), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.CloseIdleConnections)
+	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), bearer(cfg.Token))
+	return api{nodes: pbconnect.NewNodesServiceClient(conn), tokens: pbconnect.NewTokenServiceClient(conn)}
+}
+
+// pendingNode returns the one PENDING node of the cluster that u logged in
+// to, once there is one.
+func (u *user) pendingNode(t *testing.T, n *node) *pb.Node {
+	t.Helper()
+	nodes := u.api(t).nodes
+	var pending *pb.Node
+	n.await(t, "a node is PENDING", func() bool {
+		resp, err := nodes.List(t.Context(), &pb.NodesServiceListRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range resp.GetNodes() {
+			if node.GetState() == pb.NodeState_NODE_STATE_PENDING {
+				pending = node
+				return true
+			}
+		}
+		return false
+	})
+	return pending
+}
+
+// syncBuffer is a buffer that one goroutine writes while another reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// joinCodeLine finds the join code that homestead join prints.
+var joinCodeLine = regexp.MustCompile(`(?m)^Join code: ([0-9]{6})$`)
+
+// joining starts homestead join, through the member at addr, as u, and
+// returns its standard output, as it writes it, and the run's result, once
+// it ends.
+func (u *user) joining(addr string) (*syncBuffer, <-chan result) {
+	var stdout, stderr syncBuffer
+	ended := make(chan result, 1)
+	go func() {
+		code := Run([]string{"join", addr}, strings.NewReader(""), &stdout, &stderr, u.env)
+		ended <- result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	}()
+	return &stdout, ended
+}
+
+// joinedWorker joins a new machine, named hostname, to c's cluster as a
+// worker, with homestead join and homestead node approve, and returns it and
+// its user.
+func (c cluster) joinedWorker(t *testing.T, hostname string) (*node, *user) {
+	t.Helper()
+	n := startNode(t, hostname, noGPU)
+	u := userOf(t, n)
+	stdout, ended := u.joining(c.n.cfg.ListenAddr)
+	n.await(t, "homestead join prints the join code", func() bool { return joinCodeLine.MatchString(stdout.String()) })
+	c.admin.succeeds(t, "", "node", "approve", c.admin.pendingNode(t, c.n).GetId(), "--priority", "never")
+	if r := <-ended; r.code != 0 {
+		t.Fatalf("homestead join, approved = %v, want exit 0", r)
+	}
+	return n, u
+}
+
+// stubDaemon serves LocalService on the local socket in a new data
+// directory, with leave answering its Leave calls, and returns the directory.
+// It stands in for a daemon in the cases that a test cannot make one reach on
+// demand: a hand-off that times out after 30 seconds, and a removal that no
+// peer confirms within them.
+func stubDaemon(t *testing.T, leave func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)) string {
+	t.Helper()
+	dir := shortDir(t)
+	ln, err := net.Listen("unix", nodefiles.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpc := connect.NewServer()
+	pbconnect.RegisterLocalServiceHandler(rpc, stubLocal{leave: leave})
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := &http.Server{Handler: mux}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+// stubLocal is the LocalService of stubDaemon.
+type stubLocal struct {
+	pbconnect.UnimplementedLocalServiceHandler
+	leave func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
+}
+
+func (s stubLocal) Leave(_ context.Context, req *pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error) {
+	return s.leave(req)
+}
+
+// serveAnotherCluster serves, at addr, the port of a node of another
+// cluster, as a daemon serves it (transport.ServerTLS), with a node
+// certificate from that cluster's own CA. It returns the number of requests
+// that reach it, which it answers 200 with no body.
+func serveAnotherCluster(t *testing.T, addr string) *atomic.Int32 {
+	t.Helper()
+	now := time.Now()
+	caPEM, caKey, err := ca.Create(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, err := ca.SignNode(caPEM, caKey, key.PublicKey(), uuid.New(), "other", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatal("the other cluster's node certificate is not PEM")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeCert := &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}
+	noWebCertificate := func() (*tls.Certificate, error) {
+		return nil, errors.New("the other cluster's node shows no browser its web certificate in this test")
+	}
+	noNodeClients := func([][]byte) (uuid.UUID, *x509.Certificate, error) {
+		return uuid.Nil, nil, errors.New("the other cluster's node takes no node connections in this test")
+	}
+	var requests atomic.Int32
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }),
+		TLSConfig: transport.ServerTLS(func() (*tls.Certificate, error) { return nodeCert, nil }, noWebCertificate, noNodeClients,
+			slog.New(slog.DiscardHandler), clock.Real()),
+		ErrorLog: log.New(io.Discard, "", 0), // the handshakes that fail are the test's point
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	return &requests
+}
