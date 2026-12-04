@@ -100,11 +100,12 @@ func (c *invocation) login(args []string) error {
 	return nil
 }
 
-// retire revokes the token of replaced, the saved login that saved, a login
-// to the cluster whose CA's fingerprint is fingerprint, replaced: with
-// saved's token, over client, when replaced is a login to the same cluster;
-// otherwise it says that the token stays live. replacedErr is the error of
-// reading replaced: none was saved, os.ErrNotExist, retires nothing.
+// retire deals with the token of replaced, the saved login that saved
+// replaces, which loadConfig read with the error replacedErr:
+//   - none saved, os.ErrNotExist, has no token;
+//   - a login to the same cluster as saved, whose CA's fingerprint is
+//     fingerprint, has its token revoked, with saved's token, over client;
+//   - a login to another cluster keeps its token, which retire names.
 func (c *invocation) retire(client *http.Client, saved ClientConfig, fingerprint string, replaced ClientConfig, replacedErr error) error {
 	switch {
 	case errors.Is(replacedErr, os.ErrNotExist):
