@@ -439,7 +439,7 @@ func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 
 // ErrNoStore means a node was asked for its store, or for what needs one, and
 // holds none.
-var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster")
+var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster, or it has stopped")
 
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
@@ -519,11 +519,13 @@ func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
 // record is back.
 func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
-// Close closes the store of a member, which must not be running. An
-// uninitialized Core, a worker, and a node whose Run ended with
-// ErrNodeRemoved hold nothing to close.
+// Close closes the store of a member, which must not be running. It releases
+// the store first (release), as a demotion does: it waits for the uses of it
+// under way through WithStore, and every later one is ErrNoStore. An
+// uninitialized Core, a worker, a node whose Run ended with ErrNodeRemoved,
+// and a Core already closed hold nothing to close.
 func (c *Core) Close() error {
-	h := c.held.Load()
+	h := c.release()
 	if h == nil {
 		return nil
 	}
