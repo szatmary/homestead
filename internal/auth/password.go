@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -8,7 +9,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -159,17 +159,48 @@ func VerifyPassword(encoded, password string) (bool, error) {
 // hashGate lets one hash, of a password or a setup code, made or verified,
 // run at a time on a node.
 // A hash takes 64 MiB, and a Pi Zero 2 W has 415 MiB (task 16 addendum,
-// section 1). A hash that would start while another runs is refused at once:
-// it does not queue.
-type hashGate struct{ busy atomic.Bool }
+// section 1). An attempt from the network whose hash would start while
+// another runs is refused at once (run): it does not queue, so a flood of
+// attempts holds no memory. Only IssueSetupCode, a local call that only root
+// makes, waits its turn (wait), so that no flood of logins can keep the admin
+// from a new setup code.
+type hashGate struct {
+	slot chan struct{} // holds a value while a hash runs
+}
+
+// newHashGate returns a hashGate that no hash holds.
+func newHashGate() hashGate { return hashGate{slot: make(chan struct{}, 1)} }
 
 // run runs hash, which makes or verifies hashes, unless another
 // hash runs: then it returns an error satisfying errors.Is(err,
 // ErrRateLimited) at once, saying another login is being checked.
-func (g *hashGate) run(hash func() error) error {
-	if !g.busy.CompareAndSwap(false, true) {
+func (g hashGate) run(hash func() error) error {
+	select {
+	case g.slot <- struct{}{}:
+	default:
 		return fmt.Errorf("%w: another login is being checked on this node; try again in a moment", ErrRateLimited)
 	}
-	defer g.busy.Store(false)
+	return g.holding(hash)
+}
+
+// wait runs hash, which makes or verifies hashes, once no other hash runs,
+// waiting for the one under way, if any, until ctx ends. A ctx that has ended,
+// before or during the wait, is an error wrapping ctx's error, and hash does
+// not run.
+func (g hashGate) wait(ctx context.Context, hash func() error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("auth: wait for the password hash under way: %w", err)
+	}
+	select {
+	case g.slot <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("auth: wait for the password hash under way: %w", ctx.Err())
+	}
+	return g.holding(hash)
+}
+
+// holding runs hash, which holds the gate's slot, and then frees the slot.
+func (g hashGate) holding(hash func() error) error {
+	defer func() { <-g.slot }()
 	return hash()
 }

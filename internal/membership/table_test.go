@@ -352,6 +352,159 @@ func TestMarkSkewedHoldsUntilNextHeartbeat(t *testing.T) {
 	}
 }
 
+// reporting is a heartbeat from id, sent now, that reports skewed as the
+// peers id counts skewed.
+func reporting(id uuid.UUID, now time.Time, skewed ...uuid.UUID) Heartbeat {
+	hb := heartbeat(id, idle, now)
+	hb.SkewedPeers = skewed
+	return hb
+}
+
+// wantSkewedPairs fails unless tb's SkewedPairs are want.
+func wantSkewedPairs(t *testing.T, tb *Table, want []SkewedPair, why string) {
+	t.Helper()
+	if got := tb.SkewedPairs(); !slices.Equal(got, want) {
+		t.Fatalf("SkewedPairs = %v, want %v: %s", got, want, why)
+	}
+}
+
+// A node knows the skewed pairs that its peers report, as well as its own:
+// with b and c skewed against each other, and neither against this node, it
+// reports the pair b–c once, though both report it.
+func TestSkewedPairsHoldThePairsPeersReport(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now(), c))
+	tb.Observe(reporting(c, clk.Now(), b))
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b and c each report the other")
+}
+
+// A node's own skewed pairs, with the peers it counts Skewed, are among the
+// pairs it reports, each with its UUIDs in order, and the pairs in order.
+func TestSkewedPairsHoldThisNodesOwn(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(heartbeat(d, idle, clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(a, idle, clk.Now()))
+	tb.MarkSkewed(a)
+	tb.Observe(reporting(c, clk.Now(), b))
+	wantSkewedPairs(t, tb, []SkewedPair{{A: a, B: self}, {A: b, B: c}, {A: d, B: self}},
+		"d's clock is off, a is marked skewed, and c reports b")
+}
+
+// A pair that only one peer reports goes once that peer's report stops
+// listing it.
+func TestSkewedPairGoesWhenTheReportStops(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now(), c))
+	tb.Observe(reporting(c, clk.Now()))
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b reports c")
+	clk.Advance(Interval)
+	tb.Observe(reporting(b, clk.Now()))
+	wantSkewedPairs(t, tb, nil, "b's report no longer lists c")
+}
+
+// A peer's report goes when the peer goes down, though the pair's other node
+// is still connected; a node the table has forgotten is in no pair.
+func TestSkewedPairsDropWhatIsNoLongerHeard(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now(), c, d))
+	tb.Forget(d)
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b reports c, and d, which is forgotten")
+	clk.Advance(DownAfter)
+	tb.Observe(reporting(c, clk.Now()))
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b is down only once more than DownAfter has passed")
+	clk.Advance(time.Millisecond)
+	wantSkewedPairs(t, tb, nil, "b, the node that reported the pair, is down")
+}
+
+// A peer's report fires OnChange when it changes the set of SkewedPairs, and
+// only then: a report that adds a pair fires it once, and the same report
+// again fires nothing; a report of a pair already known, or one that drops a
+// pair another peer still reports, leaves the set as it was and fires
+// nothing; and the report that drops the pair's last mention fires it.
+func TestOnChangeFiresWhenAReportChangesTheSkewedPairs(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now()))
+	tb.Observe(reporting(c, clk.Now()))
+
+	changed := tb.OnChange()
+	clk.Advance(Interval)
+	tb.Observe(reporting(b, clk.Now(), c))
+	if !closed(changed) {
+		t.Fatal("b's report that added the pair b–c did not fire OnChange")
+	}
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "b reports c")
+
+	changed = tb.OnChange()
+	for _, step := range []struct {
+		hb  Heartbeat
+		why string
+	}{
+		{reporting(b, clk.Now(), c), "b's same report again"},
+		{reporting(c, clk.Now(), b), "c's report of the pair b reports already"},
+		{reporting(b, clk.Now()), "b's report that drops the pair c still reports"},
+	} {
+		clk.Advance(Interval)
+		step.hb.Wall = clk.Now()
+		tb.Observe(step.hb)
+		if closed(changed) {
+			t.Fatalf("%s left SkewedPairs as they were, and fired OnChange", step.why)
+		}
+	}
+	wantSkewedPairs(t, tb, []SkewedPair{{A: b, B: c}}, "c reports b")
+
+	clk.Advance(Interval)
+	tb.Observe(reporting(c, clk.Now()))
+	if !closed(changed) {
+		t.Fatal("c's report that dropped the pair's last mention did not fire OnChange")
+	}
+	wantSkewedPairs(t, tb, nil, "neither b nor c reports the other")
+}
+
+// A peer going down drops its report, and the sweep that finds it down fires
+// OnChange, though the pair's other node is still connected.
+func TestOnChangeFiresWhenAReportingPeerGoesDown(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now(), c))
+	clk.Advance(DownAfter)
+	tb.Observe(reporting(c, clk.Now()))
+
+	changed := tb.OnChange()
+	clk.Advance(time.Millisecond)
+	tb.sweep()
+	if !closed(changed) {
+		t.Fatal("b, which reported the pair b–c, went down, and the sweep did not fire OnChange")
+	}
+	wantSkewedPairs(t, tb, nil, "b, the node that reported the pair, is down")
+}
+
+// Forgetting a node drops every pair that names it, and fires OnChange if
+// that changes SkewedPairs, though the table held no heartbeat or address
+// of the node.
+func TestForgetFiresWhenItDropsASkewedPair(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone)
+	tb.Observe(reporting(b, clk.Now(), d))
+
+	changed := tb.OnChange()
+	tb.Forget(d)
+	if !closed(changed) {
+		t.Fatal("forgetting d, which b reported skewed, did not fire OnChange")
+	}
+	wantSkewedPairs(t, tb, nil, "d is forgotten")
+
+	changed = tb.OnChange()
+	tb.Forget(d)
+	if closed(changed) {
+		t.Fatal("forgetting d again fired OnChange")
+	}
+}
+
 func TestMarkSkewedOnUnseenPeerChangesNothing(t *testing.T) {
 	tb := NewTable(self, clock.NewFake(start), everyone)
 	mustHint(t, tb, PeerAddr{ID: a, Addr: "10.0.0.1:7443"})

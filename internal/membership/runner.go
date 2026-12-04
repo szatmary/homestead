@@ -241,7 +241,7 @@ func (r *Runner) heartbeat() Heartbeat {
 	if _, _, err := s.rank(r.table.self); err != nil {
 		panic("membership: this node's own status is invalid: " + err.Error())
 	}
-	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs()}
+	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs(), SkewedPeers: r.table.skewedPeers()}
 	if err := hb.check(); err != nil {
 		panic("membership: this node's own heartbeat is invalid: " + err.Error())
 	}

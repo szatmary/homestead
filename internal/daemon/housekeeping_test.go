@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,8 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
@@ -235,6 +239,45 @@ func TestHousekeepingCutShortByLosingTheLeadIsNoFailure(t *testing.T) {
 		t.Error("a run that the write path refused for want of a leader reports that the node still leads")
 	}
 	wantLines(t, lines)
+}
+
+// putSession writes, through core, the record of a new session that expires
+// at expires, and returns the record's store key.
+func putSession(t *testing.T, core *Core, expires time.Time) store.Key {
+	t.Helper()
+	var id [32]byte
+	rand.Read(id[:])
+	sum := sha256.Sum256(id[:])
+	k := store.Key{Kind: store.KindSession, ID: records.SessionID(sum[:])}
+	if err := core.Write(k, encode(t, &pb.SessionRecord{Sha256: sum[:], Expires: timestamppb.New(expires)}), false); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// The leader deletes the record of every session that has expired
+// (auth.Service.SweepSessions), on housekeeping's interval, and leaves a live
+// one alone.
+func TestHousekeepingSweepsExpiredSessions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		expiring := putSession(t, core, start.Add(housekeepingInterval/2))
+		live := putSession(t, core, start.Add(auth.SessionLifetime))
+
+		startHousekeeping(t, core) // its first round: neither session has expired
+		if !hasRecord(t, core, expiring) || !hasRecord(t, core, live) {
+			t.Fatal("housekeeping deleted a session that had not expired")
+		}
+		fake.Advance(housekeepingInterval)
+		synctest.Wait()
+		if hasRecord(t, core, expiring) {
+			t.Fatal("housekeeping did not delete the session that expired")
+		}
+		if !hasRecord(t, core, live) {
+			t.Fatal("housekeeping deleted the session that is still live")
+		}
+	})
 }
 
 // The leader deletes a pending join an hour after it began (spec §11), on

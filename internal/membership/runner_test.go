@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,24 @@ func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
 	}
 	if p, ok := n.table.Peer(a); !ok || !reflect.DeepEqual(p.Report, caller) || !p.LastSeen.Equal(clk.Now()) {
 		t.Fatalf("the caller's heartbeat was not observed: (%+v, %v)", p, ok)
+	}
+}
+
+// A node's heartbeat reports the connected peers it counts skewed, in order
+// of UUID, so that every node knows every skewed pair.
+func TestHeartbeatReportsTheSkewedPeers(t *testing.T) {
+	clk := clock.NewFake(start)
+	n := newNode(newNetwork(), clk, self, "", worker)
+	n.table.Observe(heartbeat(c, idle, clk.Now().Add(-SkewLimit-time.Second)))
+	n.table.Observe(heartbeat(b, idle, clk.Now()))
+	n.table.MarkSkewed(b)
+	n.table.Observe(heartbeat(d, idle, clk.Now()))
+	got, err := n.runner.answer(a, heartbeat(a, idle, clk.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []uuid.UUID{b, c}; !slices.Equal(got.SkewedPeers, want) {
+		t.Fatalf("the heartbeat reports skewed peers %v, want %v", got.SkewedPeers, want)
 	}
 }
 

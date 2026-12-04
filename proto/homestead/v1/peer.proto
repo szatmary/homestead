@@ -171,6 +171,7 @@ message Heartbeat {
   // limit, and it is re-syncing: its peers treat it as skewed until it no
   // longer says so.
   bool resyncing = 8;
+  repeated string skewed_peers = 9; // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
 }
 
 message PeerAddr {

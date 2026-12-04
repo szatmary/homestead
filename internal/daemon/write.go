@@ -178,9 +178,12 @@ func (c *Core) writable() (*holding, error) {
 }
 
 // release makes this node hold no store, and returns what it held, or nil if
-// it held none. It waits for the write under way, if any (writeMu), so that
-// no write is made to the store once it is released.
+// it held none. It waits for the uses of the store under way through
+// WithStore (roleMu), and for the write under way, if any (writeMu), so that
+// nothing uses the store, and no write is made to it, once it is released.
 func (c *Core) release() *holding {
+	c.roleMu.Lock()
+	defer c.roleMu.Unlock()
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	return c.held.Swap(nil)

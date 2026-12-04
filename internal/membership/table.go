@@ -3,6 +3,7 @@ package membership
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -106,6 +107,7 @@ func (e *entry) state() state {
 func (e *entry) peer() Peer {
 	hb := e.hb
 	hb.Peers = slices.Clone(hb.Peers)
+	hb.SkewedPeers = slices.Clone(hb.SkewedPeers)
 	hb.Usage.Disks = slices.Clone(hb.Usage.Disks)
 	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed}
 }
@@ -170,14 +172,14 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 		e = &entry{}
 		t.peers[hb.From] = e
 	}
-	wasConnected, before := e.connected(now), e.state()
+	wasConnected, before, pairs := e.connected(now), e.state(), t.skewedPairs(now)
 	e.hb, e.lastSeen = hb, now
 	e.skewed = hb.Resyncing || hb.Wall.Sub(now).Abs() > SkewLimit
 	e.seen, e.up = true, true
 	if calledAddr != "" && calledAddr == e.addr {
 		e.answered = now
 	}
-	if !wasConnected || e.state() != before {
+	if !wasConnected || e.state() != before || !slices.Equal(t.skewedPairs(now), pairs) {
 		t.changed.fire()
 	}
 	for _, p := range hints {
@@ -316,17 +318,19 @@ func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 // Forget removes node id and its address from the table, as when it is
 // removed from the cluster, and the table never holds id again: a hint for
 // it, or a heartbeat from it, that was under way at its removal is ignored.
+// No skewed pair names id any longer, though a peer reports it.
 func (t *Table) Forget(id uuid.UUID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.clock.Now()
+	pairs := t.skewedPairs(now)
 	t.forgotten[id] = true
 	e := t.peers[id]
-	if e == nil {
-		return
-	}
 	delete(t.peers, id)
-	t.changed.fire()
-	if e.addr != "" {
+	if e != nil || !slices.Equal(t.skewedPairs(now), pairs) {
+		t.changed.fire()
+	}
+	if e != nil && e.addr != "" {
 		t.addrs.fire()
 	}
 }
@@ -363,15 +367,18 @@ func (t *Table) KnownAddrs() []PeerAddr {
 }
 
 // OnChange returns a channel that is closed at the table's next change. A
-// change is anything that alters which peers are connected, or a connected
-// peer's Tier, Eligible, Leader, or Skewed, and Forget and MarkSkewed.
-// A heartbeat that changes only Wall, Usage, LastSeen, or Peers is no change.
+// change is anything that alters which peers are connected, a connected
+// peer's Tier, Eligible, Leader, or Skewed, or the set of SkewedPairs; and
+// Forget of a node the table holds, and MarkSkewed.
+// A heartbeat that changes only Wall, Usage, LastSeen, or Peers is no change,
+// nor is one whose SkewedPeers leave the set of SkewedPairs as it was.
 // Nor is a change of the member view, which the table only consults: the
 // view's owner knows of it, and asks Leader and StorePeers again.
 //
 // A peer goes down by the passing of time, which nothing announces: the
 // Runner sweeps the table every Interval, and a peer down by then fires
-// OnChange. Connected is exact at any moment.
+// OnChange, its skewed pairs gone with it. Connected and SkewedPairs are
+// exact at any moment.
 func (t *Table) OnChange() <-chan struct{} {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -401,6 +408,69 @@ func (t *Table) sweep() {
 	if down {
 		t.changed.fire()
 	}
+}
+
+// SkewedPair is two nodes whose clocks are too far apart for them to share
+// records (spec section 12, "Clock skew"), A before B in order of UUID.
+type SkewedPair struct{ A, B uuid.UUID }
+
+// skewedPairOf returns the SkewedPair of nodes x and y.
+func skewedPairOf(x, y uuid.UUID) SkewedPair {
+	if bytes.Compare(y[:], x[:]) < 0 {
+		x, y = y, x
+	}
+	return SkewedPair{A: x, B: y}
+}
+
+// compareSkewedPairs orders pairs by A, and then by B.
+func compareSkewedPairs(p, q SkewedPair) int {
+	if c := bytes.Compare(p.A[:], q.A[:]); c != 0 {
+		return c
+	}
+	return bytes.Compare(p.B[:], q.B[:])
+}
+
+// SkewedPairs returns every skewed pair this node knows of (spec section 12,
+// "Visibility"), each once, in order of A and then B: this node with each
+// connected peer it counts Skewed, and each connected peer with each node
+// its latest heartbeat reports skewed (Heartbeat.SkewedPeers). A peer's
+// report goes when the peer goes down. A node the table has forgotten is in
+// no pair. OnChange fires when the set changes.
+func (t *Table) SkewedPairs() []SkewedPair {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.skewedPairs(t.clock.Now())
+}
+
+// skewedPairs is SkewedPairs at now. t.mu must be held.
+func (t *Table) skewedPairs(now time.Time) []SkewedPair {
+	known := map[SkewedPair]bool{}
+	for id, e := range t.peers {
+		if !e.connected(now) {
+			continue
+		}
+		if e.skewed {
+			known[skewedPairOf(t.self, id)] = true
+		}
+		for _, other := range e.hb.SkewedPeers {
+			if !t.forgotten[other] {
+				known[skewedPairOf(id, other)] = true
+			}
+		}
+	}
+	return slices.SortedFunc(maps.Keys(known), compareSkewedPairs)
+}
+
+// skewedPeers returns the connected peers this node counts skewed, in order
+// of UUID, as its heartbeats report them (Heartbeat.SkewedPeers).
+func (t *Table) skewedPeers() []uuid.UUID {
+	var out []uuid.UUID
+	for _, p := range t.connected() {
+		if p.Skewed {
+			out = append(out, p.From)
+		}
+	}
+	return out
 }
 
 // StorePeers returns the peers this node keeps its store in step with, in
