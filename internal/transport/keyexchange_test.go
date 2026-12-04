@@ -18,10 +18,12 @@ import (
 )
 
 // The reasons a daemon gives for refusing a client at the handshake, as its
-// log shows them.
+// log shows them: each names the browsers known to make the key exchange,
+// written out here so that the tests do not share the package's list.
 const (
-	reasonNoHybridMLKEM = "offered no post-quantum key exchange (hybrid ML-KEM); see the supported browsers"
-	reasonNoTLS13       = "offered no TLS 1.3"
+	knownBrowsers       = "the browsers known to make it are Chrome 158, Chromium 150 and Safari 26 (WebKit)"
+	reasonNoHybridMLKEM = "offered no post-quantum key exchange (hybrid ML-KEM); " + knownBrowsers
+	reasonNoTLS13       = "offered no TLS 1.3, which post-quantum key exchange (hybrid ML-KEM) needs; " + knownBrowsers
 )
 
 func TestNodeConnectionUsesHybridMLKEM(t *testing.T) {

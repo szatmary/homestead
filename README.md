@@ -60,6 +60,9 @@ full web UI.
   - Node identity uses ML-DSA certificates.
   - Browsers are shown an ECDSA certificate from a separate web-only CA,
     because they cannot verify ML-DSA yet.
+  - The browsers known to make the hybrid ML-KEM key exchange are Chrome
+    158, Chromium 150 and Safari 26 (WebKit). `homestead status` names them
+    too.
 
 Supported platforms: Linux on arm64 and amd64 (Raspberry Pi included), and
 macOS on Apple silicon. Windows is not a goal for now.
