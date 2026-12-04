@@ -30,11 +30,19 @@ func postQuantum(config *tls.Config) *tls.Config {
 	return config
 }
 
+// SupportedBrowsers names the browser versions known to make the hybrid
+// ML-KEM key exchange that every connection needs (spec §10), as Risk check 5
+// recorded them (docs/superpowers/plans/2026-12-03-cluster-core-risk-results.md).
+// It is the code's one list of them: `homestead status` shows it, and a
+// daemon's refusal of a client that cannot make the exchange names it. The
+// README names the same browsers.
+const SupportedBrowsers = "Chrome 158, Chromium 150 and Safari 26 (WebKit)"
+
 // The errors with which a server refuses, at the handshake, a client that
 // cannot make a post-quantum key exchange.
 var (
-	errNoTLS13       = errors.New("transport: the client offered no TLS 1.3, which post-quantum key exchange (hybrid ML-KEM) needs; see the supported browsers")
-	errNoHybridMLKEM = errors.New("transport: the client offered no post-quantum key exchange (hybrid ML-KEM); see the supported browsers")
+	errNoTLS13       = errors.New("transport: the client offered no TLS 1.3, which post-quantum key exchange (hybrid ML-KEM) needs; the browsers known to make it are " + SupportedBrowsers)
+	errNoHybridMLKEM = errors.New("transport: the client offered no post-quantum key exchange (hybrid ML-KEM); the browsers known to make it are " + SupportedBrowsers)
 )
 
 // checkKeyExchange returns nil if the client that sent hello offers TLS 1.3

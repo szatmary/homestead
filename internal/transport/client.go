@@ -271,10 +271,15 @@ func PublicClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Clien
 
 // BootstrapClient returns a client that verifies nothing about the server: it
 // will talk to anyone who answers, including an attacker in the middle. It
-// exists only for the join exchange, which a node runs before it has the
-// cluster CA and which proves who it was talking to afterwards, by the short
-// code the user compares. Nothing else may use it. A call whose URL is not
-// https fails before anything is sent.
+// exists only for the two exchanges that run before the caller has the
+// cluster CA, and that prove afterwards who the caller was talking to, with
+// the user's help:
+//   - the join exchange, by the short code the user compares;
+//   - the ClusterService.Info call of `homestead login`, whose CA certificate
+//     the user confirms by its fingerprint before anything is sent with it.
+//
+// Nothing else may use it. A call whose URL is not https fails before
+// anything is sent.
 //
 // It sends ToolServerName, so a node shows it the node certificate, whatever
 // address it dials. The certificates the server presented come with each

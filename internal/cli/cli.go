@@ -1,0 +1,271 @@
+// Package cli is Homestead's command-line tool (spec §5): every command of
+// the homestead binary but the node's own, `homestead daemon`, `install` and
+// `uninstall`, which cmd/homestead runs. It also holds what every command of
+// the binary shares, the node's own too: the usage, the parser of a command
+// line, --data-dir, the usage error, and the exit status of an error. Its
+// files:
+//   - cli.go: Run, the commands' table, the usage, how a command line is
+//     parsed, and how a command's error makes the exit status;
+//   - input.go: what a command reads from standard input;
+//   - answer.go: how a command reads the error of a call it made;
+//   - local.go: the local commands, which call this machine's daemon on its
+//     local socket: init, join, leave, status, reset-password;
+//   - status.go: how status shows the node;
+//   - login.go: homestead login, which trusts a cluster by its CA's
+//     fingerprint and saves a token for it;
+//   - session.go: the admin session in which login makes the token;
+//   - config.go: the saved login;
+//   - remote.go: how the remote commands call the cluster's API, with the
+//     saved token, over a client that trusts only the saved CA, and the
+//     errors that every call of it shares;
+//   - nodes.go, secrets.go, tokens.go: the remote commands: nodes and node,
+//     secret, token;
+//   - nodelist.go: how nodes shows the cluster's nodes;
+//   - show.go: what status and nodes show alike;
+//   - enum.go: how the tool names the values of the protos' enums.
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// Usage is the usage of the homestead binary: every command it takes, the
+// node's own and the tool's, in one text, which cmd/homestead prints too.
+const Usage = `usage:
+  homestead daemon [--data-dir DIR] [--listen HOST:PORT] [--log-file FILE]
+                                       run this machine's node, logging to stderr,
+                                       or to FILE, which it rotates at 10 MiB
+  homestead install [--data-dir DIR]   run it as the system service (as root)
+  homestead uninstall                  stop running it as the system service (as root)
+
+Local commands call this machine's daemon, as root. Each takes
+[--data-dir DIR], the daemon's data directory.
+  homestead init                       make a new cluster, with this node its first
+                                       member, and print the setup code
+  homestead join [ADDRESS]             ask to join the cluster of the member at ADDRESS,
+                                       HOST:PORT, print the join code, and wait for
+                                       the approval
+  homestead leave [--force] [--destroy-cluster]
+                                       take this node out of its cluster
+  homestead status                     print this node's state, role, leader and peers
+  homestead reset-password             print a new setup code, which sets a new admin
+                                       password at the web page's setup form
+
+Remote commands call the cluster's API with the token that login saves.
+  homestead login URL [--ca-fingerprint FINGERPRINT]
+                                       trust the cluster at URL, https://HOST[:PORT]
+                                       (port 7443 by default), once its CA is
+                                       confirmed, and log in to it
+  homestead nodes                      list the nodes, with their role, state and usage
+  homestead node approve ID [--priority PRIORITY]
+                                       admit a pending node; PRIORITY is prefer, normal,
+                                       avoid or never, by default the one the node's
+                                       machine suggests
+  homestead node reject ID             refuse a pending node
+  homestead node remove ID             take a node out of the cluster for good
+  homestead node set ID [--name NAME] [--priority PRIORITY]
+                                       rename a node, or change its priority
+  homestead secret set NAME            store the value read from standard input
+  homestead secret list                list the secrets' names
+  homestead secret rm NAME             delete a secret
+  homestead token create NAME --scope read|write|shell
+                                       make an API token, and print it, once
+  homestead token list                 list the API tokens
+  homestead token revoke ID            delete an API token
+`
+
+// Env is what Run takes from the process it runs in.
+type Env struct {
+	// DataDir is the data directory that --data-dir names by default: the
+	// daemon's, whose local socket the local commands call.
+	DataDir string
+	// ConfigDir is the user's config directory, which holds the saved login
+	// (config.go). Empty: the one os.UserConfigDir names, asked for only by
+	// a command that needs the login, which fails with its error when it
+	// names none.
+	ConfigDir string
+	// Dialer opens every connection the tool makes: to the local socket, and
+	// to the cluster.
+	Dialer transport.Dialer
+	// IsTerminal says that standard input is a terminal: a password or a
+	// secret's value is then read from it with echo off.
+	IsTerminal bool
+}
+
+// Run runs the tool's command that args name, with stdin as its standard
+// input, and returns the exit status, as Exit makes it from the command's
+// error: a command line that names no command of the tool is a usage error.
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
+	c := &invocation{stdin: stdin, in: bufio.NewReader(stdin), out: stdout, env: env}
+	return Exit(c.run(args), stderr)
+}
+
+// Exit returns the exit status of a command of the homestead binary whose
+// error is err, and prints err on stderr as the user is to see it:
+//   - 0 for success, and for -h or --help, flag.ErrHelp, whose usage is
+//     printed already;
+//   - 1 for an error marked ErrReported, which its command reported already,
+//     and which Exit does not print;
+//   - 2 for a UsageError, printed with the usage;
+//   - 1 for any other error, printed.
+func Exit(err error, stderr io.Writer) int {
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.Is(err, ErrReported):
+		return 1
+	case errors.As(err, new(UsageError)):
+		fmt.Fprintf(stderr, "homestead: %v\n%s", err, Usage)
+		return 2
+	}
+	fmt.Fprintf(stderr, "homestead: %v\n", err)
+	return 1
+}
+
+// ErrReported marks the error of a command that has reported it already, as
+// the daemon does to its log file: Exit returns 1 for it, and does not print
+// it again. A command marks its error err with
+// fmt.Errorf("%w: %w", ErrReported, err).
+var ErrReported = errors.New("the error is reported already")
+
+// invocation is one run of the tool: its standard streams, and its Env.
+type invocation struct {
+	stdin io.Reader     // standard input, as Run was given it: a terminal's file, when env.IsTerminal
+	in    *bufio.Reader // standard input, read a line at a time (input.go)
+	out   io.Writer     // standard output
+	env   Env
+}
+
+// run runs the command that args name.
+func (c *invocation) run(args []string) error {
+	commands := c.commands()
+	for n := min(2, len(args)); n > 0; n-- {
+		if command, ok := commands[strings.Join(args[:n], " ")]; ok {
+			return command(args[n:])
+		}
+	}
+	switch {
+	case len(args) == 0:
+		return UsageError{errors.New("name a command")}
+	case args[0] == "-h", args[0] == "-help", args[0] == "--help":
+		fmt.Fprint(c.out, Usage)
+		return flag.ErrHelp
+	case len(args) > 1 && isGroup(commands, args[0]):
+		return UsageError{fmt.Errorf("no command %q", args[0]+" "+args[1])}
+	}
+	return UsageError{fmt.Errorf("no command %q", args[0])}
+}
+
+// commands are the tool's commands, by the one or two words that name them.
+func (c *invocation) commands() map[string]func(args []string) error {
+	return map[string]func([]string) error{
+		"init":           c.initialize,
+		"join":           c.join,
+		"leave":          c.leave,
+		"status":         c.status,
+		"reset-password": c.resetPassword,
+
+		"login":        c.login,
+		"nodes":        c.nodes,
+		"node approve": c.approveNode,
+		"node reject":  c.rejectNode,
+		"node remove":  c.removeNode,
+		"node set":     c.setNode,
+		"secret set":   c.setSecret,
+		"secret list":  c.listSecrets,
+		"secret rm":    c.removeSecret,
+		"token create": c.createToken,
+		"token list":   c.listTokens,
+		"token revoke": c.revokeToken,
+	}
+}
+
+// isGroup reports whether word is the first of the two words of a command.
+func isGroup(commands map[string]func([]string) error, word string) bool {
+	for name := range commands {
+		if strings.HasPrefix(name, word+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// UsageError is a command line that its command does not take.
+type UsageError struct{ Err error }
+
+func (e UsageError) Error() string { return e.Err.Error() }
+func (e UsageError) Unwrap() error { return e.Err }
+
+// Operand is the one argument besides its flags that a command takes, if
+// any.
+type Operand struct {
+	// Name is the operand's name, as the usage gives it: ID, for one. Empty
+	// for a command that takes no operand.
+	Name string
+	// Optional says that the command may be given no operand.
+	Optional bool
+}
+
+// NoOperand is the operand of a command that takes none.
+var NoOperand = Operand{}
+
+// Parse parses args, the arguments of command, into the flags that define
+// sets, and returns the operand, the one argument that is not a flag, which
+// may stand before, among or after the flags; "" when an optional operand is
+// not given. It returns a UsageError, which names command, for a flag that
+// define does not define, and unless args hold the operand that command
+// takes. -h or --help prints the usage on stdout, and returns flag.ErrHelp.
+func Parse(stdout io.Writer, command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	define(flags)
+	var operands []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(stdout, Usage)
+				return "", err
+			}
+			return "", UsageError{fmt.Errorf("%s: %w", command, err)}
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		operands = append(operands, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+	switch {
+	case want.Name == "" && len(operands) > 0:
+		return "", UsageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
+	case len(operands) > 1:
+		return "", UsageError{fmt.Errorf("%s takes one %s, and was given %q too", command, want.Name, operands[1])}
+	case len(operands) == 1:
+		return operands[0], nil
+	case want.Name != "" && !want.Optional:
+		return "", UsageError{fmt.Errorf("%s needs its %s", command, want.Name)}
+	}
+	return "", nil
+}
+
+// parse parses the arguments of command, a command of the tool, as Parse
+// does, with the usage, for -h, on the invocation's standard output.
+func (c *invocation) parse(command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
+	return Parse(c.out, command, args, want, define)
+}
+
+// noFlags defines no flag.
+func noFlags(*flag.FlagSet) {}
+
+// DataDirFlag defines --data-dir on flags, into dir, by default def: the
+// node's data directory (spec §6), which the daemon keeps, and whose local
+// socket the local commands call.
+func DataDirFlag(flags *flag.FlagSet, dir *string, def string) {
+	flags.StringVar(dir, "data-dir", def, "the node's data directory")
+}
