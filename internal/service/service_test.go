@@ -66,17 +66,37 @@ func TestUnitFileQuotesPaths(t *testing.T) {
 	}
 }
 
-// binaryIn makes a homestead binary, mode 0755, in a directory of mode
-// 0755 inside a fresh temporary directory, and returns its path.
+// binaryIn makes a homestead binary in a directory of its own inside a
+// fresh temporary directory, and returns its path. It sets the mode of each
+// path the test made, 0755, whatever the umask made it (0775 under the
+// umask 002 of the Pi's user): the binary, its directory, and the
+// directories from t.TempDir() up to os.TempDir(), which the testing package
+// made for the test. os.TempDir() and the directories above it, which the
+// test does not own, are left as they are: on Linux, /tmp, which is sticky,
+// and on macOS, $TMPDIR, which only its user may write, under directories
+// that only root may.
 func binaryIn(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "bin")
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "bin")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "homestead")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	made := []string{path, dir}
+	for d := tmp; d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
+		if d == filepath.Dir(d) {
+			t.Fatalf("t.TempDir(), %s, is not inside os.TempDir(), %s", tmp, os.TempDir())
+		}
+		made = append(made, d)
+	}
+	for _, p := range made {
+		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return path
 }
