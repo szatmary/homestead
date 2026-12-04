@@ -1,0 +1,393 @@
+// A small made-up cluster, served through createRouterTransport, for the
+// preview page and the tests. Nothing in the built page imports this file.
+//
+// The cluster: nuc-office leads; pi-garage is leader-eligible but missing the
+// data key; pi-attic is a worker that went offline at 09:14; mac-studio is
+// waiting for approval.
+
+import { create } from "@bufbuild/protobuf";
+import { EmptySchema, timestampFromDate, timestampFromMs, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError, createRouterTransport, type ServiceImpl, type Transport } from "@connectrpc/connect";
+import {
+  AuthService,
+  ClusterService,
+  ClusterServiceInfoResponseSchema,
+  ClusterSnapshotSchema,
+  GpuMeasurementSchema,
+  GpuUsageSchema,
+  NodeDiskSchema,
+  NodeDiskUsageSchema,
+  NodeFactsSchema,
+  NodeSchema,
+  NodesService,
+  NodesServiceWatchResponseSchema,
+  NodeUsageSchema,
+  SetupService,
+  TokenSchema,
+  TokenScope,
+  TokenService,
+  type ClusterSnapshot,
+  type GpuUsage,
+  type Node,
+  type NodesServiceWatchResponse,
+  type NodeUsage,
+  type Token,
+} from "../gen/homestead/v1/public_pb";
+import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
+
+export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
+export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
+export const WORKER_ID = "c5e7a9b1-3d5f-4c7e-8a9b-1d3f5a7c9e25";
+export const PENDING_ID = "e1a3c5e7-9b2d-4f6a-b8c0-3e5a7c9e1b37";
+
+// The moment the fixtures describe, in local time, so that times print the
+// same in every time zone.
+const NOW = new Date(2026, 11, 4, 10, 30);
+export const WORKER_LAST_HEARD = new Date(2026, 11, 4, 9, 14);
+
+const SAMPLE_MS = 5_000;
+const HISTORY_SAMPLES = 720;
+
+const GB = 1_000_000_000n;
+
+function unavailableGpu(): GpuUsage {
+  return create(GpuUsageSchema, { reading: { case: "unavailable", value: create(EmptySchema) } });
+}
+
+function measuredGpu(percent: number, memUsedBytes: bigint): GpuUsage {
+  return create(GpuUsageSchema, {
+    reading: { case: "measured", value: create(GpuMeasurementSchema, { percent, memUsedBytes }) },
+  });
+}
+
+interface Load {
+  cpu(i: number): number;
+  memUsedBytes: bigint;
+  disk: { mount: string; usedBytes: bigint; totalBytes: bigint };
+  gpu(i: number): GpuUsage;
+}
+
+function sample(load: Load, i: number, at: Timestamp): NodeUsage {
+  return create(NodeUsageSchema, {
+    at,
+    cpuPercent: load.cpu(i),
+    memUsedBytes: load.memUsedBytes,
+    disks: [create(NodeDiskUsageSchema, load.disk)],
+    gpu: load.gpu(i),
+  });
+}
+
+// A wavy, repeatable CPU curve between low and high.
+function wave(low: number, high: number, period: number): (i: number) => number {
+  return (i) => {
+    const t = (Math.sin(i / period) + Math.sin(i / (period * 0.37)) * 0.4 + 1.4) / 2.8;
+    return low + (high - low) * t;
+  };
+}
+
+const loads: Record<string, Load> = {
+  [LEADER_ID]: {
+    cpu: wave(18, 52, 40),
+    memUsedBytes: 6_100_000_000n,
+    disk: { mount: "/", usedBytes: 210n * GB, totalBytes: 512n * GB },
+    gpu: (i) => measuredGpu(wave(4, 20, 25)(i), 900_000_000n),
+  },
+  [ELIGIBLE_ID]: {
+    cpu: wave(3, 14, 30),
+    memUsedBytes: 1_900_000_000n,
+    disk: { mount: "/", usedBytes: 43n * GB, totalBytes: 64n * GB },
+    gpu: unavailableGpu,
+  },
+  [WORKER_ID]: {
+    cpu: wave(1, 9, 55),
+    memUsedBytes: 210_000_000n,
+    disk: { mount: "/", usedBytes: 9n * GB, totalBytes: 32n * GB },
+    gpu: unavailableGpu,
+  },
+};
+
+// The node's last hour of samples, oldest first, ending at end.
+function samplesUntil(id: string, end: Date): NodeUsage[] {
+  const load = loads[id];
+  if (load === undefined) return [];
+  const samples: NodeUsage[] = [];
+  for (let i = 0; i < HISTORY_SAMPLES; i++) {
+    const ms = end.getTime() - (HISTORY_SAMPLES - 1 - i) * SAMPLE_MS;
+    samples.push(sample(load, i, timestampFromMs(ms)));
+  }
+  return samples;
+}
+
+export function fixtureHistory(id: string): NodeUsage[] {
+  return samplesUntil(id, id === WORKER_ID ? WORKER_LAST_HEARD : NOW);
+}
+
+function latest(id: string): NodeUsage {
+  const last = fixtureHistory(id).at(-1);
+  if (last === undefined) throw new Error(`fixtures: node ${id} has no usage`);
+  return last;
+}
+
+export function leaderNode(): Node {
+  return create(NodeSchema, {
+    id: LEADER_ID,
+    name: "nuc-office",
+    hostname: "nuc-office",
+    address: "https://nuc-office.local:7443",
+    state: NodeState.APPROVED,
+    priority: Priority.PREFER,
+    facts: create(NodeFactsSchema, {
+      os: "linux",
+      osVersion: "Debian 13",
+      cpuModel: "Intel Core i7-8559U",
+      cores: 8,
+      arch: "amd64",
+      memTotalBytes: 16n * GB,
+      disks: [create(NodeDiskSchema, { mount: "/", totalBytes: 512n * GB })],
+      gpuModel: "Intel Iris Plus 655",
+      battery: false,
+      wired: true,
+    }),
+    usage: latest(LEADER_ID),
+    reportedTime: timestampFromDate(NOW),
+    connected: true,
+    leader: true,
+    ranked: true,
+    eligible: true,
+  });
+}
+
+export function eligibleNode(): Node {
+  return create(NodeSchema, {
+    id: ELIGIBLE_ID,
+    name: "pi-garage",
+    hostname: "pi-garage",
+    address: "https://pi-garage.local:7443",
+    state: NodeState.APPROVED,
+    priority: Priority.NORMAL,
+    facts: create(NodeFactsSchema, {
+      os: "linux",
+      osVersion: "Debian 13",
+      cores: 4,
+      arch: "arm64",
+      memTotalBytes: 8n * GB,
+      disks: [create(NodeDiskSchema, { mount: "/", totalBytes: 64n * GB })],
+      wired: true,
+    }),
+    usage: latest(ELIGIBLE_ID),
+    reportedTime: timestampFromDate(NOW),
+    connected: true,
+    ranked: true,
+    missingDataKey: true,
+  });
+}
+
+export function offlineWorkerNode(): Node {
+  return create(NodeSchema, {
+    id: WORKER_ID,
+    name: "pi-attic",
+    hostname: "pi-attic",
+    address: "https://pi-attic.local:7443",
+    state: NodeState.APPROVED,
+    priority: Priority.NEVER,
+    facts: create(NodeFactsSchema, {
+      os: "linux",
+      osVersion: "Debian 13",
+      cores: 4,
+      arch: "arm64",
+      memTotalBytes: 416_000_000n,
+      disks: [create(NodeDiskSchema, { mount: "/", totalBytes: 32n * GB })],
+    }),
+    usage: latest(WORKER_ID),
+    reportedTime: timestampFromDate(WORKER_LAST_HEARD),
+    connected: false,
+    lastHeard: timestampFromDate(WORKER_LAST_HEARD),
+  });
+}
+
+export function pendingNode(): Node {
+  return create(NodeSchema, {
+    id: PENDING_ID,
+    name: "mac-studio",
+    hostname: "mac-studio",
+    state: NodeState.PENDING,
+    facts: create(NodeFactsSchema, {
+      os: "darwin",
+      osVersion: "15.2",
+      cpuModel: "Apple M2 Max",
+      cores: 12,
+      arch: "arm64",
+      memTotalBytes: 32n * GB,
+      disks: [create(NodeDiskSchema, { mount: "/", totalBytes: 1000n * GB })],
+      gpuModel: "Apple M2 Max",
+      wired: true,
+    }),
+    joinCode: "482913",
+    defaultPriority: Priority.NORMAL,
+  });
+}
+
+// Every node, as Watch's snapshot lists them: by name, then id.
+export function fixtureSnapshot(): ClusterSnapshot {
+  return create(ClusterSnapshotSchema, {
+    nodes: [pendingNode(), leaderNode(), offlineWorkerNode(), eligibleNode()],
+    leaderId: LEADER_ID,
+    missingDataKeyIds: [ELIGIBLE_ID],
+  });
+}
+
+export function fixtureTokens(): Token[] {
+  return [
+    create(TokenSchema, {
+      id: "tok_5d2e8a1f",
+      name: "backup-script",
+      scope: TokenScope.READ,
+      created: timestampFromDate(new Date(2026, 10, 20, 18, 5)),
+    }),
+    create(TokenSchema, {
+      id: "tok_9c4b7e3a",
+      name: "deploy from laptop",
+      scope: TokenScope.WRITE,
+      created: timestampFromDate(new Date(2026, 11, 1, 8, 42)),
+    }),
+  ];
+}
+
+export const CREATED_TOKEN_PLAINTEXT = "hst_8Jq2vX0dLr5sNw3pYc7eTb9uKm4aHf6g";
+export const CA_FINGERPRINT = "5e0c3a9f7d21b4e86a1f0c9d3b7e5a2f4c8d6b0e1a3f5c7e9d2b4a6c8e0f1a3b";
+export const WEB_CA_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\nMIIBfixturefixturefixturefixture\n-----END CERTIFICATE-----\n";
+
+export interface FixtureStart {
+  // SetupService.Status says the setup form is to be shown.
+  setupNeeded: boolean;
+  // The browser holds a valid session.
+  loggedIn: boolean;
+}
+
+export interface FixtureOverrides {
+  setup?: Partial<ServiceImpl<typeof SetupService>>;
+  auth?: Partial<ServiceImpl<typeof AuthService>>;
+  tokens?: Partial<ServiceImpl<typeof TokenService>>;
+  cluster?: Partial<ServiceImpl<typeof ClusterService>>;
+  nodes?: Partial<ServiceImpl<typeof NodesService>>;
+}
+
+function untilAborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+}
+
+// A Watch stream: the snapshot, then nothing until the caller ends it.
+export async function* snapshotThenHold(
+  snapshot: ClusterSnapshot,
+  signal: AbortSignal,
+): AsyncGenerator<NodesServiceWatchResponse> {
+  yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: snapshot } });
+  await untilAborted(signal);
+}
+
+// The public API, answering from the fixtures. It keeps two facts: whether
+// setup is needed and whether the browser is logged in, so the preview can
+// walk from Setup to Login to the Frame. Any password logs in. Changes to
+// nodes and tokens succeed and change nothing. overrides replace single
+// methods, for the tests.
+export function fixtureTransport(
+  start: FixtureStart = { setupNeeded: false, loggedIn: true },
+  overrides: FixtureOverrides = {},
+): Transport {
+  let setupNeeded = start.setupNeeded;
+  let loggedIn = start.loggedIn;
+  const session = (): void => {
+    if (!loggedIn) throw new ConnectError("no valid session", Code.Unauthenticated);
+  };
+
+  return createRouterTransport(({ service }) => {
+    service(SetupService, {
+      status: () => ({ needed: setupNeeded }),
+      complete: () => {
+        if (!setupNeeded) throw new ConnectError("no setup code is waiting to be used", Code.FailedPrecondition);
+        setupNeeded = false;
+        loggedIn = false;
+        return {};
+      },
+      ...overrides.setup,
+    });
+    service(AuthService, {
+      login: () => {
+        loggedIn = true;
+        return {};
+      },
+      logout: () => {
+        session();
+        loggedIn = false;
+        return {};
+      },
+      changePassword: () => {
+        session();
+        loggedIn = false;
+        return {};
+      },
+      ...overrides.auth,
+    });
+    service(TokenService, {
+      list: () => {
+        session();
+        return { tokens: fixtureTokens() };
+      },
+      create: (req) => {
+        session();
+        const token = create(TokenSchema, {
+          id: "tok_1a2b3c4d",
+          name: req.name,
+          scope: req.scope,
+          created: timestampFromDate(NOW),
+        });
+        return { token, plaintext: CREATED_TOKEN_PLAINTEXT };
+      },
+      revoke: () => {
+        session();
+        return {};
+      },
+      ...overrides.tokens,
+    });
+    service(ClusterService, {
+      info: () =>
+        create(ClusterServiceInfoResponseSchema, {
+          caFingerprint: CA_FINGERPRINT,
+          leaderId: LEADER_ID,
+          leaderName: "nuc-office",
+          caCertPem: WEB_CA_CERT_PEM,
+          webCaCertPem: WEB_CA_CERT_PEM,
+        }),
+      ...overrides.cluster,
+    });
+    service(NodesService, {
+      async *watch(_req, ctx) {
+        session();
+        yield* snapshotThenHold(fixtureSnapshot(), ctx.signal);
+      },
+      history: (req) => {
+        session();
+        return { samples: fixtureHistory(req.id) };
+      },
+      approve: () => {
+        session();
+        return {};
+      },
+      reject: () => {
+        session();
+        return {};
+      },
+      remove: () => {
+        session();
+        return { confirmed: true };
+      },
+      update: () => {
+        session();
+        return { confirmed: true };
+      },
+      ...overrides.nodes,
+    });
+  });
+}

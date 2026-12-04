@@ -1,0 +1,134 @@
+// How the page writes the API's values: sizes, percents, GPU readings,
+// times, roles and priorities.
+
+import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { TokenScope, type GpuUsage, type Node, type NodeDiskUsage, type NodeFacts } from "../gen/homestead/v1/public_pb";
+import { Priority } from "../gen/homestead/v1/records_pb";
+
+const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
+
+// A size in decimal units: one decimal place below 10 ("6.1G"), whole
+// numbers from 10 ("16G"), and never a trailing ".0".
+export function bytes(n: bigint): string {
+  if (n < 0n) throw new RangeError(`bytes: a size cannot be negative, got ${n}`);
+  let value = Number(n);
+  let unit = 0;
+  let text = sizeText(value, unit);
+  while (Number(text) >= 1000 && unit < UNITS.length - 1) {
+    value /= 1000;
+    unit++;
+    text = sizeText(value, unit);
+  }
+  return `${text}${UNITS[unit]}`;
+}
+
+function sizeText(value: number, unit: number): string {
+  if (unit === 0 || value >= 10) return Math.round(value).toString();
+  return value.toFixed(1).replace(/\.0$/, "");
+}
+
+export function percent(n: number): string {
+  return `${Math.round(n)}%`;
+}
+
+// How full the node's fullest disk is: the one disk figure a row has room
+// for, and the one that explains a problem. A dash when no disk has a size.
+export function fullestDisk(disks: readonly NodeDiskUsage[]): string {
+  let fullest: number | null = null;
+  for (const d of disks) {
+    if (d.totalBytes === 0n) continue;
+    const used = (Number(d.usedBytes) / Number(d.totalBytes)) * 100;
+    if (fullest === null || used > fullest) fullest = used;
+  }
+  return fullest === null ? "—" : percent(fullest);
+}
+
+export function gpu(u: GpuUsage): string {
+  switch (u.reading.case) {
+    case "unavailable":
+      return "—";
+    case "measured":
+      return percent(u.reading.value.percent);
+    case undefined:
+      throw new Error("gpu: a GPU usage with no reading; the API always sets one");
+  }
+}
+
+function twoDigits(n: number): string {
+  return n.toString().padStart(2, "0");
+}
+
+// The local time of day, as HH:MM.
+export function clockTime(t: Timestamp): string {
+  const d = timestampDate(t);
+  return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
+}
+
+// The local date and time, as YYYY-MM-DD HH:MM.
+export function dateTime(t: Timestamp): string {
+  const d = timestampDate(t);
+  return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())} ${clockTime(t)}`;
+}
+
+// A node's machine in one line: system, architecture, cores and memory.
+export function machine(facts: NodeFacts): string {
+  const system = facts.osVersion === "" ? facts.os : `${facts.os} ${facts.osVersion}`;
+  const cores = `${facts.cores} ${facts.cores === 1 ? "core" : "cores"}`;
+  return `${system}, ${facts.arch}, ${cores}, ${bytes(facts.memTotalBytes)} memory`;
+}
+
+// A node's role, as its row shows it. "eligible" means leader-eligible: the
+// node is ranked, whether or not it may lead at this moment.
+export function role(node: Node): "leader" | "eligible" | "worker" {
+  if (node.leader) return "leader";
+  if (node.ranked) return "eligible";
+  return "worker";
+}
+
+// The priorities a user can choose, in rank order (spec §11, "Default
+// priority").
+export const priorityChoices: readonly Priority[] = [Priority.PREFER, Priority.NORMAL, Priority.AVOID, Priority.NEVER];
+
+export function scopeName(scope: TokenScope): string {
+  switch (scope) {
+    case TokenScope.READ:
+      return "read";
+    case TokenScope.WRITE:
+      return "write";
+    case TokenScope.SHELL:
+      return "shell";
+    case TokenScope.UNSPECIFIED:
+      throw new Error("scopeName: UNSPECIFIED is not a scope a token can have");
+  }
+}
+
+// What a priority means (spec §12, "Rank").
+export function priorityMeaning(p: Priority): string {
+  switch (p) {
+    case Priority.PREFER:
+      return "Leader-eligible, and chosen to lead before normal and avoid nodes.";
+    case Priority.NORMAL:
+      return "Leader-eligible: holds the store, and may lead.";
+    case Priority.AVOID:
+      return "Leader-eligible, but leads only when no prefer or normal node can.";
+    case Priority.NEVER:
+      return "A worker: never holds the store, and never leads.";
+    case Priority.UNSPECIFIED:
+      throw new Error("priorityMeaning: UNSPECIFIED is not a priority a node can hold");
+  }
+}
+
+export function priorityName(p: Priority): string {
+  switch (p) {
+    case Priority.PREFER:
+      return "prefer";
+    case Priority.NORMAL:
+      return "normal";
+    case Priority.AVOID:
+      return "avoid";
+    case Priority.NEVER:
+      return "never";
+    case Priority.UNSPECIFIED:
+      throw new Error("priorityName: UNSPECIFIED is not a priority a node can hold");
+  }
+}
