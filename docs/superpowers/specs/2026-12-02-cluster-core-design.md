@@ -471,6 +471,15 @@ question in the architecture document.
 A pending record that is neither approved nor rejected within one hour is
 deleted.
 
+- Rejection and expiry are the only reasons to delete a node record. The
+  leader refuses to delete one in any other state. A node that finds its own
+  record missing logs the error, reports it, and keeps running outside the
+  cluster.
+- Anyone on the network can start the exchange, so the leader bounds it: at
+  most 16 exchanges at once, each forgotten if not completed within 5
+  minutes, and at most 16 pending records. Past a limit the call fails with
+  an error naming it. (Designer's call, 2026-12-03.)
+
 ### The short-code exchange
 
 The new node has no way to verify the cluster before joining, and the
