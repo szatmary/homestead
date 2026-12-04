@@ -626,10 +626,14 @@ func TestLeaderLeavesWithForceWhenItsHandOffFails(t *testing.T) {
 				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
 				tc.fail(c, leader, peer)
 
-				done := c.inBackground(func() error { return leader.Core.Leave(t.Context(), true, false) })
+				var forced bool
+				done := c.inBackground(func() (err error) {
+					forced, err = leader.Core.Leave(t.Context(), true, false)
+					return err
+				})
 				c.Advance(daemon.HandoffTimeout)
-				if err := c.returned(done, "the leave"); err != nil {
-					t.Fatalf("the leader leaving with force = %v, want nil", err)
+				if err := c.returned(done, "the leave"); err != nil || !forced {
+					t.Fatalf("the leader leaving with force = forced %v, %v; want forced, and no error", forced, err)
 				}
 				if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
 					t.Fatalf("the leader forced out stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -750,8 +754,8 @@ func TestLeaveThenJoinIsNewNode(t *testing.T) {
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
 		old := member.Core.ID()
 
-		if err := member.Core.Leave(t.Context(), false, false); err != nil {
-			t.Fatal(err)
+		if forced, err := member.Core.Leave(t.Context(), false, false); err != nil || forced {
+			t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(member); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -786,8 +790,8 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 		c.Cut(worker, leader)
 		c.Advance(11 * time.Second)
 
-		if err := worker.Core.Leave(t.Context(), false, false); err == nil || !strings.Contains(err.Error(), "force") {
-			t.Fatalf("leaving an unreachable cluster = %v, want an error that names force", err)
+		if _, err := worker.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrNoLeaderAnswered) || !strings.Contains(err.Error(), "force") {
+			t.Fatalf("leaving an unreachable cluster = %v, want daemon.ErrNoLeaderAnswered, naming force", err)
 		}
 		c.Advance(oneRound)
 		stillRunning(t, worker)
@@ -795,8 +799,8 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 			t.Fatalf("the worker that failed to leave lost its identity: %v", err)
 		}
 
-		if err := worker.Core.Leave(t.Context(), true, false); err != nil {
-			t.Fatal(err)
+		if forced, err := worker.Core.Leave(t.Context(), true, false); err != nil || !forced {
+			t.Fatalf("leaving an unreachable cluster with force = forced %v, %v; want forced, and no error", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(worker); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node forced out stopped with %v, want daemon.ErrNodeRemoved", err)
@@ -822,18 +826,18 @@ func TestLeaveLastEligibleNeedsDestroyCluster(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 
-		if err := worker.Core.Leave(t.Context(), false, true); err == nil || !strings.Contains(err.Error(), "destroyCluster") {
-			t.Fatalf("a worker leaving with destroyCluster = %v, want an error that names destroyCluster", err)
+		if _, err := worker.Core.Leave(t.Context(), false, true); !errors.Is(err, daemon.ErrNotLastEligible) || !strings.Contains(err.Error(), "destroyCluster") {
+			t.Fatalf("a worker leaving with destroyCluster = %v, want daemon.ErrNotLastEligible, naming destroyCluster", err)
 		}
-		if err := leader.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrLastEligible) {
+		if _, err := leader.Core.Leave(t.Context(), false, false); !errors.Is(err, daemon.ErrLastEligible) {
 			t.Fatalf("the last leader-eligible node leaving = %v, want daemon.ErrLastEligible", err)
 		}
 		c.Advance(oneRound)
 		stillRunning(t, leader)
 		stillRunning(t, worker)
 
-		if err := leader.Core.Leave(t.Context(), false, true); err != nil {
-			t.Fatal(err)
+		if forced, err := leader.Core.Leave(t.Context(), false, true); err != nil || forced {
+			t.Fatalf("the last leader-eligible node leaving with destroyCluster = forced %v, %v; want no error, and not forced", forced, err)
 		}
 		if err := c.stoppedOnItsOwn(leader); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the last leader-eligible node, leaving, stopped with %v, want daemon.ErrNodeRemoved", err)
