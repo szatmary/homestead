@@ -61,10 +61,11 @@ func (d *daemonClient) close() { d.client.CloseIdleConnections() }
 // names the daemon's state for a call the state does not allow; or, when no
 // answer came, that the daemon could not be reached.
 func (d *daemonClient) fail(err error) error {
-	if !answered(err) {
+	a, ok := answer(err)
+	if !ok {
 		return fmt.Errorf("no answer from this machine's daemon on its socket %s: is the daemon running, and are you root? %w", d.socket, err)
 	}
-	return errors.New(message(err))
+	return errors.New(a.Message())
 }
 
 // initialize is `homestead init`: it makes a new cluster with this node its
@@ -91,10 +92,10 @@ func (c *invocation) resetPassword(args []string) error {
 	}
 	defer d.close()
 	resp, err := d.local.ResetPassword(context.Background(), &pb.LocalServiceResetPasswordRequest{})
-	switch {
-	case connect.CodeOf(err) == connect.CodeUnavailable && answered(err):
-		return fmt.Errorf("no leader can be reached, and only the leader makes a setup code: %s", message(err))
-	case err != nil:
+	if err != nil {
+		if a, ok := answer(err); ok && a.Code() == connect.CodeUnavailable {
+			return fmt.Errorf("no leader can be reached, and only the leader makes a setup code: %s", a.Message())
+		}
 		return d.fail(err)
 	}
 	fmt.Fprintf(c.out, "Setup code: %s\nEnter the setup code at the web page's setup form to set a new admin password. It replaces any earlier code.\n", resp.GetSetupCode())
@@ -148,18 +149,19 @@ func (c *invocation) leave(args []string) error {
 // leaveError is the error of a leave that the daemon refused, as the user is
 // told it, for each code of local.proto's Leave table.
 func (d *daemonClient) leaveError(err error) error {
-	if !answered(err) {
+	a, ok := answer(err)
+	if !ok {
 		return d.fail(err)
 	}
-	switch connect.CodeOf(err) {
+	switch a.Code() {
 	case connect.CodeUnavailable:
-		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", message(err))
+		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", a.Message())
 	case connect.CodeAborted:
-		return fmt.Errorf("the hand-off to another leader-eligible node timed out, and nothing changed: this node is still a member, and leads. You may retry homestead leave (%s)", message(err))
+		return fmt.Errorf("the hand-off to another leader-eligible node timed out, and nothing changed: this node is still a member, and leads. You may retry homestead leave (%s)", a.Message())
 	case connect.CodePermissionDenied:
 		return errors.New("this is the cluster's last leader-eligible node, so leaving would end the cluster. homestead leave --destroy-cluster deletes the cluster for good: its store, its CA, and every secret in it")
 	case connect.CodeInvalidArgument:
-		return fmt.Errorf("--destroy-cluster is only for the cluster's last leader-eligible node, and this node is not it: run homestead leave without it (%s)", message(err))
+		return fmt.Errorf("--destroy-cluster is only for the cluster's last leader-eligible node, and this node is not it: run homestead leave without it (%s)", a.Message())
 	}
 	return d.fail(err)
 }

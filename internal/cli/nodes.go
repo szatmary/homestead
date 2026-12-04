@@ -173,8 +173,8 @@ const unconfirmedHandoff = "The change is written, but not yet confirmed by anot
 // as the user is told it: Aborted, a hand-off that timed out, changed
 // nothing, and may be retried (public.proto).
 func (r *remoteCluster) handoffError(err error) error {
-	if answered(err) && connect.CodeOf(err) == connect.CodeAborted {
-		return fmt.Errorf("the node led the cluster, and its hand-off to another leader-eligible node timed out, so nothing changed: you may retry (%s)", message(err))
+	if a, ok := answer(err); ok && a.Code() == connect.CodeAborted {
+		return fmt.Errorf("the node led the cluster, and its hand-off to another leader-eligible node timed out, so nothing changed: you may retry (%s)", a.Message())
 	}
 	return r.fail(err)
 }

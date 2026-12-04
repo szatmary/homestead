@@ -74,7 +74,7 @@ func (r *remoteCluster) close() { r.client.CloseIdleConnections() }
 // accepts, Unauthenticated, is the one code that asks the user to log in
 // again; any other is callError's.
 func (r *remoteCluster) fail(err error) error {
-	if answered(err) && connect.CodeOf(err) == connect.CodeUnauthenticated {
+	if a, ok := answer(err); ok && a.Code() == connect.CodeUnauthenticated {
 		return fmt.Errorf("the cluster no longer accepts the token that homestead login saved: it was revoked, or the cluster was made anew. Run homestead login %s again", r.url)
 	}
 	return callError(r.url, err)
@@ -86,14 +86,15 @@ func (r *remoteCluster) fail(err error) error {
 // that got no answer either reached no server, or reached one that is not a
 // node of the cluster whose CA the client trusts.
 func callError(base string, err error) error {
-	if !answered(err) {
+	a, ok := answer(err)
+	if !ok {
 		if errors.As(err, new(x509.UnknownAuthorityError)) {
 			return fmt.Errorf("the server at %s is not a node of the cluster you logged in to: its certificate is not from that cluster's CA, so nothing was sent to it. If the cluster was made anew, run homestead login %s again, and compare the fingerprint it shows with the one homestead status shows on a member: %w", base, base, err)
 		}
 		return fmt.Errorf("no answer from the cluster at %s: %w", base, err)
 	}
-	if connect.CodeOf(err) == connect.CodeUnavailable {
-		return fmt.Errorf("the cluster knows no leader now, and this needs one: %s", message(err))
+	if a.Code() == connect.CodeUnavailable {
+		return fmt.Errorf("the cluster knows no leader now, and this needs one: %s", a.Message())
 	}
-	return errors.New(message(err))
+	return errors.New(a.Message())
 }

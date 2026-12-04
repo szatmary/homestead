@@ -179,8 +179,8 @@ func makeToken(client *http.Client, base, password string) (*pb.TokenServiceCrea
 // loginError is the error of a Login call to the node at base that failed,
 // as the user is told it.
 func loginError(base string, err error) error {
-	if answered(err) {
-		switch connect.CodeOf(err) {
+	if a, ok := answer(err); ok {
+		switch a.Code() {
 		case connect.CodePermissionDenied:
 			return errors.New("the password is wrong")
 		case connect.CodeFailedPrecondition:
