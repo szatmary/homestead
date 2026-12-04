@@ -26,7 +26,8 @@ the leader makes another node take over with the same state.
 - One binary containing the daemon and the command-line tool.
 - Installing the daemon as a system service on Linux and macOS.
 - Creating a cluster on the first node: data key, CA, setup code.
-- Wrapping the data key per node, and rotating it.
+- Wrapping the data key per node. The key is never rotated (owner,
+  2026-12-03).
 - The store: versioned records, on-disk format, merge rule.
 - Secrets: encrypted values in the store.
 - Discovery on the LAN, joining by address, and the join and approve flow.
@@ -132,7 +133,6 @@ that only root can open. They need no login.
 | `homestead nodes` | Lists nodes with role, state, and usage. |
 | `homestead node approve <id> [--priority ...]`, `reject`, `remove`, `set` | Manage nodes. |
 | `homestead secret set <name>`, `list`, `rm` | Manage secrets. `set` reads the value from standard input. |
-| `homestead rotate-key` | Replaces the data key (section 8). |
 | `homestead token create <name> --scope ...`, `list`, `revoke` | Manage API tokens. |
 
 **How the command-line tool trusts the cluster.** The cluster's certificates
@@ -282,47 +282,35 @@ store, wrapped separately for each leader-eligible node.
 data key and wraps it for the first node, binding the cluster CA's
 fingerprint into the wrap. Then it stores both CA keys as secrets.
 
-### Keeping wraps and secrets consistent
+### Keeping wraps consistent
 
-The leader runs one repeating housekeeping task. It is the only mechanism;
-promotion, removal, rotation, and healing after a split all rely on it.
+There is one data key per cluster. `homestead init` creates it, and it is
+never replaced.
 
-1. Every leader-eligible node in the store has a wrap of the current data
-   key. If one is missing, the leader writes it.
-2. Every secret is encrypted under the current data key. Any that is not is
-   decrypted and re-encrypted as an ordinary write.
-3. Any data key that is not current and that no secret refers to has its
-   wraps deleted.
-4. Wraps belonging to nodes that are no longer leader-eligible are deleted.
+The leader runs one repeating housekeeping task. It is the only mechanism
+that writes or deletes wraps; promotion, demotion, and removal all rely on
+it.
 
-If the leader does not itself hold a data key that the store refers to
-(possible after a split in which it was promoted on the other side), it
-asks a connected leader-eligible peer that holds the key to wrap it for the
-leader. The peer does so only if its own store says the asking node is
-approved and leader-eligible. If no such peer is connected, the leader
-reports the key as unavailable on the web page and retries; it does not
-skip the affected secrets.
+1. Every leader-eligible node in the store has a wrap of the data key. If
+   one is missing, the leader writes it.
+2. Wraps belonging to nodes that are no longer leader-eligible are deleted.
 
-### Rotation
+A node whose own wrap does not unwrap logs the error and reports the key as
+unavailable in its status. It keeps running. It cannot open secrets until
+it has a wrap it can unwrap.
 
-Rotation means: the leader creates a new data key and makes it current.
-Housekeeping does the rest.
+### No rotation
 
-It happens:
+The data key is not rotated (owner, 2026-12-03).
+- A machine that is removed or demoted loses its wrap, and it no longer
+  receives the store.
+- It still knows the data key. So it could decrypt any copy of the store it
+  already holds or obtains some other way.
+- The user should change the secret values such a machine could read. The
+  remove dialog says so.
 
-- automatically, whenever a leader-eligible node is removed, demoted, or
-  leaves;
-- on request, with `homestead rotate-key` or the matching API call.
-
-After rotation, the old data key decrypts nothing in the live store. A
-machine that kept the old key can still read whatever copy of the store it
-already had. So rotation protects every secret written or changed
-afterwards, and every later copy or backup of the store. It does not
-un-reveal values the removed machine could already read; those the user
-must change. The remove dialog says so.
-
-The CA key is not replaced by rotation. See section 9 for why a leaked CA
-key cannot be used to impersonate a node.
+The CA keys are not replaced either. See section 9 for why a leaked CA key
+cannot be used to impersonate a node.
 
 ## 9. Identity, certificates, and trust
 
@@ -630,7 +618,7 @@ records, and neither can tell which of them is wrong.
   peers, unwraps the data key from its own record, and starts probation.
   No key is sent to it directly.
 - **Leader-eligible to worker:** the node deletes `store.db`, subject to
-  the two rules below, and the leader rotates the data key (section 8).
+  the two rules below, and housekeeping deletes its wrap (section 8).
 
 Two rules protect the store when a leader-eligible node is demoted, removed,
 or leaves:
@@ -663,8 +651,9 @@ or leaves:
   - On the last leader-eligible node, the command fails unless given
     `--destroy-cluster`, which deletes the cluster for good.
 - **What removal does and does not do for a leader-eligible machine.**
-  - The data key is rotated, so the machine cannot read anything written
-    afterwards (section 8).
+  - Its wrap is deleted, and it no longer receives the store. It still
+    knows the data key, so it could decrypt a copy of the store obtained
+    some other way (section 8).
   - It cannot rejoin or impersonate another node, even though it knows the
     CA key, because nodes check each other's public keys against the
     member list (section 9).
@@ -749,7 +738,7 @@ available as JSON over HTTPS.
 | Tokens | Create (the token is returned once), list, revoke. |
 | Cluster | Cluster fingerprint, current leader, CA certificate. |
 | Nodes | List, get, approve, reject, remove, change name or priority. Watch: a stream of membership, leader, and usage changes. Usage history for a node. |
-| Secrets | Set, delete, list names. Rotate the data key. |
+| Secrets | Set, delete, list names. |
 
 Scopes: `read` allows the list, get, and watch calls. `write` adds every
 change. `shell` is defined and unused.
@@ -865,11 +854,10 @@ any two nodes. Required scenarios:
     new node; its old record stays `removed`.
 16. A promoted worker obtains the data key only by unwrapping its own
     record.
-17. Removing a leader-eligible node rotates the data key: every secret is
-    re-encrypted, the old wraps are gone, and the old key decrypts nothing
-    in the live store.
-18. Both sides of a split rotate; after healing there is one current key,
-    every secret is under it, and every leader-eligible node can decrypt.
+17. Removing or demoting a leader-eligible node deletes its wrap, and it
+    receives no further store records.
+18. (Withdrawn: it tested key rotation, which the owner dropped on
+    2026-12-03. The number is kept so later numbers do not move.)
 19. A certificate signed by the CA for a member's UUID but with a different
     public key is refused.
 
@@ -932,6 +920,9 @@ to the owner; do not work around it.
 - No shared master key file. The data key is wrapped per node in the
   store.
 - Everything inherited from the approved architecture document.
+- No data-key rotation (2026-12-03). This replaces the earlier "automatic
+  data-key rotation stays" and the designer's automatic and manual
+  rotation.
 
 ### Designer's calls, accepted with this document's approval
 
@@ -967,10 +958,8 @@ to the owner; do not work around it.
   only for what browsers see. The public port picks the certificate by the
   server name: `tool.homestead.internal` (Homestead's own programs) gets
   ML-DSA, and every other name gets the web certificate.
-- Data keys identified by random ids; one leader housekeeping task keeps
-  wraps and secrets consistent.
-- Automatic rotation when a leader-eligible node is removed, demoted, or
-  leaves, plus a manual command.
+- One data key per cluster, identified by a random id; one leader
+  housekeeping task keeps the wraps consistent.
 - No replacement of the CA in the core.
 - Writes are acknowledged once on the leader's disk.
 - Certificates valid 30 days, with renewal allowed after expiry for

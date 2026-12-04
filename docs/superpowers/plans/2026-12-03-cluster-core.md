@@ -619,12 +619,11 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
 
 ---
 
-### Task 13: Key housekeeping and rotation
+### Task 13: Wrap housekeeping
 
 **Files:**
-- Modify: `proto/homestead/v1/peer.proto` (add `WrapForLeader`), `gen/…`
 - Create: `internal/secrets/housekeeping.go`, `internal/secrets/housekeeping_test.go`
-- Modify: `internal/daemon/core.go` (run housekeeping while leading; `Core.RotateDataKey()`)
+- Modify: `internal/daemon/` (run housekeeping while leading)
 - Create: `internal/clustertest/keys_test.go`
 
 **Interfaces:**
@@ -634,22 +633,16 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
       Store *store.Store; Keyring *Keyring; Cluster string
       Write func(k store.Key, value []byte, sticky bool) error
       Delete func(k store.Key) error
-      AskPeer func(ctx context.Context, keyID string) ([]byte, error) // WrapForLeader on a connected eligible peer
   }
-  type Report struct { MissingKeys []string }      // data keys the leader cannot obtain; surfaced on the web page
-  func (h *Housekeeper) Run(ctx context.Context) (Report, error) // the four steps of spec §8, idempotent
-  func (h *Housekeeper) Rotate() error             // new data key, wrap for every eligible node, set SettingCurrentDataKey
-  func (c *Core) RotateDataKey() error
-  // RPC: WrapForLeader(WrapForLeaderRequest{data_key_id}) → {wrapped}; the responder checks in its own store that
-  // the caller is APPROVED and ranked, and wraps to the caller's recorded wrap_public_key.
+  func (h *Housekeeper) Run(ctx context.Context) error // the two steps of spec §8 "Keeping wraps consistent", idempotent
   ```
-  The leader runs `Run` after every store change that touches `node`, `keywrap`, `secret`, or the current-key setting, and every 60s.
+  There is one data key per cluster, made by init and never rotated (owner, 2026-12-03). The leader runs `Run` after every store change that touches `node` or `keywrap`, and every 60s.
 
 - [ ] **tests:**
-  - unit: `TestRunWrapsForEveryEligibleNode`; `TestRunReencryptsSecretsUnderOldKey`; `TestRunDeletesWrapsOfUnusedKey`; `TestRunDeletesWrapsOfDemotedNode`; `TestRunIsIdempotent` (second run performs zero writes); `TestRunReportsMissingKeyAndLeavesSecretAlone`.
-  - cluster: `TestRotationOnBothSidesOfSplitConverges` [18] — after heal: one current key id on all nodes, every secret under it, `OpenSecret` succeeds on every eligible node; `TestLeaderWithoutKeyAsksPeer` — a node promoted on one side of a split becomes leader after heal and obtains the other side's key through `WrapForLeader`.
-- [ ] **fail → implement → pass** — `make gen && go test ./internal/secrets/ ./internal/clustertest/`
-- [ ] **commit** — `feat: add data key housekeeping and rotation`
+  - unit: `TestRunWrapsForEveryEligibleNode`; `TestRunDeletesWrapsOfDemotedNode`; `TestRunDeletesWrapsOfRemovedNode`; `TestRunIsIdempotent` (a second run performs zero writes).
+  - cluster: `TestAddedMemberGetsItsWrapFromHousekeeping`: `AddMember` writes no wrap of its own. Housekeeping writes it, and `OpenSecret(SecretCAKey)` then works on the new member.
+- [ ] **fail → implement → pass** — `go test ./internal/secrets/ ./internal/clustertest/`
+- [ ] **commit** — `feat: add wrap housekeeping`
 
 ---
 
@@ -718,8 +711,8 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   var ErrHandoffTimeout = errors.New("no leader-eligible node confirmed the change within 30s")
   const HandoffTimeout = 30 * time.Second
 
-  func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error // ranked→NEVER applies both rules of spec §12 and rotates the data key
-  func (c *Core) RemoveNode(id uuid.UUID) error                 // REMOVED + sticky; both rules; rotates if the node was ranked
+  func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error // ranked→NEVER applies both rules of spec §12; housekeeping then deletes its wrap
+  func (c *Core) RemoveNode(id uuid.UUID) error                 // REMOVED + sticky; both rules; housekeeping then deletes its wrap
   func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) error
   func (c *Core) OnRemoved()                                    // called when a verified member answers with ca.ErrRemoved: WipeCluster, return to uninitialized
   func (c *Core) ResyncIfAhead() error                          // spec §12 "A clock that was ahead"
@@ -728,7 +721,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
 
 - [ ] **tests:**
   - `TestPromotedWorkerUnwrapsOwnKeyAndCanLead` [9][16] — no RPC carries a raw data key (assert with a recording dialer that no response body contains the key bytes); after probation and stopping the others it leads and `OpenSecret(SecretCAKey)` works.
-  - `TestRemovingEligibleNodeRotatesKey` [17] — every secret's `data_key_id` changes; no keywrap for the old key id remains live; `Open` with the old key fails on the live record.
+  - `TestRemovingEligibleNodeDeletesItsWrap` [17] — after removal no keywrap for that node remains live, and it receives no further store records.
   - `TestRemovedOnOneSideStaysRemovedAfterHeal` [5] — remove on side A; on side B change that node's name later in time; after heal the record is REMOVED everywhere.
   - `TestDemoteLeaderHandsOffFirst` [14] — write a setting, demote the leader immediately: the new leader holds that setting and the demotion; the old leader has no `store.db`.
   - `TestDemoteLastEligibleRefused` and `TestRemoveLastEligibleRefused` [14] → `ErrLastEligible`, nothing changed.
@@ -810,7 +803,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   | `ClusterService` | `Info` (fingerprint, leader, CA certificate PEM) | none |
   | `NodesService` | `List`, `Get`, `Watch` (stream), `History` | read |
   | `NodesService` | `Approve`, `Reject`, `Remove`, `Update` (name, priority) | write |
-  | `SecretsService` | `Set`, `Delete`, `RotateKey` | write |
+  | `SecretsService` | `Set`, `Delete` | write |
   | `SecretsService` | `ListNames` | read |
 
   ```go
@@ -936,7 +929,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   type Env struct { DataDir string; ConfigDir string; Dialer transport.Dialer; IsTerminal bool }
   type ClientConfig struct { URL string; Token string; CACertPEM string }         // <ConfigDir>/homestead/client.json, 0600
   ```
-  Commands and flags exactly as spec §5, plus `homestead rotate-key`. `login <url>`: fetch `ClusterService.Info` without verification, print the CA fingerprint, require the user to type `yes` (or match `--ca-fingerprint`); only then prompt for the password, log in, create a write token named after the hostname, log out the session, and save the config. Every later remote command uses `transport.PublicClient` with the saved CA.
+  Commands and flags exactly as spec §5. `login <url>`: fetch `ClusterService.Info` without verification, print the CA fingerprint, require the user to type `yes` (or match `--ca-fingerprint`); only then prompt for the password, log in, create a write token named after the hostname, log out the session, and save the config. Every later remote command uses `transport.PublicClient` with the saved CA.
 
 - [ ] **tests** (against an in-process cluster): `TestLoginRequiresFingerprintConfirmation` (answering `no` → exit 1; the server saw no login attempt); `TestLoginWithMatchingFingerprintFlag`; `TestLoginWithWrongFingerprintFlag` (exit 1, no password prompt written to stdout); `TestRemoteCommandRejectsDifferentCA` (server restarted with another CA → TLS error, token not sent); `TestConfigFileMode0600`; `TestNodesListsUsage`; `TestSecretSetReadsStdin` (the value does not appear in stdout or stderr); `TestLeaveFlagsReachDaemon`; `TestJoinPrintsCodeAndWaits`; `TestUnknownCommandExits2`.
 - [ ] **fail → implement → pass** — `go test ./internal/cli/`
@@ -993,7 +986,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
 | §5 binary and commands | 19, 20 |
 | §6 files on disk | 3, 19 |
 | §7 store, stamps, merge | 1, 2 |
-| §8 secrets, wrapping, housekeeping, rotation | 4, 13, 15 |
+| §8 secrets, wrapping, housekeeping (no rotation) | 4, 13, 15 |
 | §9 identity, certificates, peer checks | 3, 5, 14 |
 | §10 one port, TLS split, discovery, cluster name | 9, 18 |
 | §11 joining, short code, default priority | 6, 7, 14 |

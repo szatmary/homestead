@@ -688,7 +688,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Workloads have health checks.
 - Optional trusted HTTPS through Let's Encrypt on a domain the user owns,
   built as a fast follow to the cluster core.
-- Automatic leader takeover and automatic data-key rotation stay.
+- Automatic leader takeover stays. Data-key rotation was dropped from the
+  cluster core (owner, 2026-12-03), replacing the earlier "automatic
+  data-key rotation stays".
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
