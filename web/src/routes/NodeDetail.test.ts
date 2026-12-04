@@ -1,12 +1,20 @@
 import { Code, ConnectError } from "@connectrpc/connect";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import type { NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { nodeHref } from "../lib/route";
-import { fixtureTransport, LEADER_ID, PENDING_ID, WORKER_ID, type FixtureOverrides } from "../testing/fixtures";
+import {
+  fixtureSnapshot,
+  fixtureTransport,
+  LEADER_ID,
+  PENDING_ID,
+  snapshotThenHold,
+  WORKER_ID,
+  type FixtureOverrides,
+} from "../testing/fixtures";
 
 async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise<void> {
   location.hash = nodeHref(id);
@@ -79,6 +87,20 @@ describe("NodeDetail", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByRole("dialog", { name: "Approve mac-studio?" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull();
+  });
+
+  it("draws memory against the total, and says so when the node reports no total", async () => {
+    await renderNode(LEADER_ID);
+    expect(screen.getByRole("img", { name: "Memory in use over the last hour" })).toBeTruthy();
+    cleanup();
+
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) {
+      if (node.id === LEADER_ID && node.facts) node.facts.memTotalBytes = 0n;
+    }
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    expect(screen.queryByRole("img", { name: "Memory in use over the last hour" })).toBeNull();
+    expect(screen.getByText("It reports no total memory, so its memory use cannot be drawn.")).toBeTruthy();
   });
 
   it("says when no node has the id", async () => {

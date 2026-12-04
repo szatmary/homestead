@@ -69,7 +69,7 @@
   {#if error}<p class="error" role="alert"><bdi>{error}</bdi></p>{/if}
 
   <div class="actions">
-    <button type="button" onclick={() => dialog.close()}>Cancel</button>
+    <button type="button" disabled={busy} onclick={() => dialog.close()}>Cancel</button>
     <button type="button" class="danger" disabled={busy} onclick={() => decide(() => nodes.reject({ id: node.id }))}>
       Reject
     </button>

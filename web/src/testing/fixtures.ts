@@ -106,7 +106,8 @@ const loads: Record<string, Load> = {
   },
 };
 
-// The node's last hour of samples, oldest first, ending at end.
+// The node's last hour of samples, oldest first, ending at end. The pending
+// node has none: it reports no usage until approved.
 function samplesUntil(id: string, end: Date): NodeUsage[] {
   const load = loads[id];
   if (load === undefined) return [];

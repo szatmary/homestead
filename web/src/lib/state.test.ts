@@ -330,11 +330,13 @@ describe("reconnecting", () => {
     h.store.start();
     await vi.advanceTimersByTimeAsync(0);
     feed(h, 0).fail(new ConnectError("no valid session", Code.Unauthenticated));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(10 * RECONNECT_DELAY_MS);
     expect(h.feeds).toHaveLength(1);
   });
 
-  it("stop ends the stream and any wait to reconnect", async () => {
+  it("stop ends the stream and leaves no wait to reconnect", async () => {
     vi.useFakeTimers();
     const h = harness();
     h.store.start();
@@ -345,6 +347,21 @@ describe("reconnecting", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(feed(h, 0).aborted).toBe(true);
     expect(h.store.live).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * RECONNECT_DELAY_MS);
+    expect(h.feeds).toHaveLength(1);
+  });
+
+  it("stop during the wait to reconnect ends the wait", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    feed(h, 0).end();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS / 2);
+    h.store.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(10 * RECONNECT_DELAY_MS);
     expect(h.feeds).toHaveLength(1);
   });

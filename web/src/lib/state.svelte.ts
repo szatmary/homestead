@@ -273,8 +273,13 @@ function checkReferences(s: Standing): void {
   for (const id of s.missingDataKeyIds) held(id, "the nodes missing the data key include");
 }
 
+// Resolves after ms, or as soon as stopped is aborted, which it may already be.
 function delay(ms: number, stopped: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
+    if (stopped.aborted) {
+      resolve();
+      return;
+    }
     const cancel = (): void => {
       clearTimeout(timer);
       resolve();

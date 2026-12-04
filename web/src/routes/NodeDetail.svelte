@@ -170,11 +170,16 @@
       <h3>CPU, last hour</h3>
       <Sparkline values={samples.map((s) => s.cpuPercent)} height={48} label="CPU over the last hour" />
       <h3>Memory, last hour</h3>
-      <Sparkline
-        values={samples.map((s) => (Number(s.memUsedBytes) / Number(node.facts.memTotalBytes)) * 100)}
-        height={48}
-        label="Memory in use over the last hour"
-      />
+      {#if node.facts.memTotalBytes > 0n}
+        <Sparkline
+          values={samples.map((s) => Number(s.memUsedBytes))}
+          max={Number(node.facts.memTotalBytes)}
+          height={48}
+          label="Memory in use over the last hour"
+        />
+      {:else}
+        <p class="hint">It reports no total memory, so its memory use cannot be drawn.</p>
+      {/if}
     </section>
 
     <section>

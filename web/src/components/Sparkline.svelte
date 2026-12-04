@@ -10,6 +10,7 @@
   const WIDTH = 100;
 
   const points = $derived.by(() => {
+    if (!(max > 0)) throw new Error(`Sparkline "${label}": max is ${max}; it must be above 0`);
     const step = WIDTH / Math.max(values.length - 1, 1);
     return values.map((v, i) => `${(i * step).toFixed(2)},${(height - (v / max) * height).toFixed(2)}`).join(" ");
   });

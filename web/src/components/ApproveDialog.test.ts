@@ -51,6 +51,21 @@ describe("ApproveDialog", () => {
     expect(reject).toHaveBeenCalledTimes(1);
   });
 
+  it("holds every button while the decision is on its way", async () => {
+    let answer: (() => void) | undefined;
+    const approve = () => new Promise<object>((resolve) => (answer = () => resolve({})));
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
+    const onclose = vi.fn();
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose } });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    for (const name of ["Cancel", "Reject", "Approve"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
+    }
+    answer?.();
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
+  });
+
   it("shows why approving failed, with the server's message, and stays open", async () => {
     const approve = () => {
       throw new ConnectError("node e1a3 is APPROVED", Code.NotFound);
