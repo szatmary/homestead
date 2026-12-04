@@ -58,7 +58,7 @@ func (c *invocation) listTokens(args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tSCOPE\tCREATED")
 	for _, t := range resp.GetTokens() {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.GetId(), t.GetName(), word(t.GetScope()), localTime(t.GetCreated()))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.GetId(), t.GetName(), word(t.GetScope()), localTime(t.GetCreated().AsTime()))
 	}
 	return tw.Flush()
 }

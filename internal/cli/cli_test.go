@@ -517,11 +517,14 @@ func TestLeaveOutcomes(t *testing.T) {
 
 // status shows the node's standing and every problem the daemon reports:
 // the certificate's error, a missing data key, a missing own record, and
-// every skewed pair, between peers too, by name.
+// every skewed pair, between peers too, by name; and this node's clock beside
+// the times its peers reported, so a skew can be read off it.
 func TestStatusShowsEveryProblem(t *testing.T) {
 	const self, a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
+	attic := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	now := attic.Add(20 * time.Minute) // this node's clock, which attic's is skewed from
 	var out strings.Builder
-	err := printStatus(&out, &pb.LocalServiceStatusResponse{
+	err := printStatus(&out, now, &pb.LocalServiceStatusResponse{
 		State:            pb.DaemonState_DAEMON_STATE_MEMBER,
 		NodeId:           self,
 		Name:             "kitchen",
@@ -531,7 +534,7 @@ func TestStatusShowsEveryProblem(t *testing.T) {
 		MissingDataKey:   true,
 		OwnRecordMissing: true,
 		Peers: []*pb.StatusPeer{
-			{Id: a, Name: "attic", Connected: true, Skewed: true, ReportedTime: timestamppb.New(time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC))},
+			{Id: a, Name: "attic", Connected: true, Skewed: true, ReportedTime: timestamppb.New(attic)},
 			{Id: b, Name: "basement"},
 		},
 		SkewedPairs: []*pb.SkewedPair{{NodeAId: self, NodeBId: a}, {NodeAId: a, NodeBId: b}},
@@ -545,10 +548,11 @@ func TestStatusShowsEveryProblem(t *testing.T) {
 		"can neither open secrets nor lead",
 		"own record is missing",
 		"attic", "basement",
+		"This node's clock: "+now.Local().Format(time.DateTime), attic.Local().Format(time.DateTime)+" (skewed)",
 		"kitchen and attic", "attic and basement",
 		transport.SupportedBrowsers)
 
-	err = printStatus(&strings.Builder{}, &pb.LocalServiceStatusResponse{
+	err = printStatus(&strings.Builder{}, now, &pb.LocalServiceStatusResponse{
 		State: pb.DaemonState_DAEMON_STATE_MEMBER, NodeId: self, Name: "kitchen",
 		SkewedPairs: []*pb.SkewedPair{{NodeAId: self, NodeBId: a}},
 	})

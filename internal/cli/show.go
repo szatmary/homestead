@@ -5,8 +5,6 @@ import (
 	"io"
 	"time"
 
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
@@ -56,6 +54,6 @@ func nameOf(names map[string]string, id string) (string, error) {
 }
 
 // localTime is at, in this machine's time zone, as the tool shows times.
-func localTime(at *timestamppb.Timestamp) string {
-	return at.AsTime().Local().Format(time.DateTime)
+func localTime(at time.Time) string {
+	return at.Local().Format(time.DateTime)
 }

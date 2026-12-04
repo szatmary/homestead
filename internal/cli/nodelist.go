@@ -115,7 +115,7 @@ func notesOf(n *pb.Node) string {
 	switch {
 	case n.GetConnected():
 	case n.GetLastHeard() != nil:
-		notes = append(notes, "offline since "+localTime(n.GetLastHeard()))
+		notes = append(notes, "offline since "+localTime(n.GetLastHeard().AsTime()))
 	default:
 		notes = append(notes, "offline")
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -103,7 +104,8 @@ func (c *invocation) resetPassword(args []string) error {
 }
 
 // status is `homestead status`: it prints this node's state, role, leader and
-// peers, and every problem the daemon reports (status.go).
+// peers, and every problem the daemon reports (status.go); and this node's
+// clock, which is this machine's, where the tool runs beside the daemon.
 func (c *invocation) status(args []string) error {
 	d, _, err := c.localDaemon("status", args, NoOperand, noFlags)
 	if err != nil {
@@ -114,7 +116,7 @@ func (c *invocation) status(args []string) error {
 	if err != nil {
 		return d.fail(err)
 	}
-	return printStatus(c.out, resp)
+	return printStatus(c.out, time.Now(), resp)
 }
 
 // leave is `homestead leave`: it takes this node out of its cluster, and

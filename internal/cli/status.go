@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
+	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -13,16 +14,16 @@ import (
 
 // printStatus writes status, this node's as its daemon reports it, to w: its
 // state, and for a member its role, its leader, the cluster's identity, its
-// peers, and every problem the daemon reports, then the browsers known to
-// work with the web page (spec §10).
-func printStatus(w io.Writer, status *pb.LocalServiceStatusResponse) error {
+// clock, which reads now, its peers, and every problem the daemon reports,
+// then the browsers known to work with the web page (spec §10).
+func printStatus(w io.Writer, now time.Time, status *pb.LocalServiceStatusResponse) error {
 	switch status.GetState() {
 	case pb.DaemonState_DAEMON_STATE_UNINITIALIZED:
 		fmt.Fprintln(w, "This node is UNINITIALIZED: it is in no cluster. homestead init makes a new cluster, and homestead join joins one.")
 	case pb.DaemonState_DAEMON_STATE_JOINING:
 		fmt.Fprintln(w, "This node is JOINING: it has asked to join a cluster, and waits for the approval.")
 	case pb.DaemonState_DAEMON_STATE_MEMBER:
-		if err := printMember(w, status); err != nil {
+		if err := printMember(w, now, status); err != nil {
 			return err
 		}
 	default:
@@ -32,8 +33,8 @@ func printStatus(w io.Writer, status *pb.LocalServiceStatusResponse) error {
 	return nil
 }
 
-// printMember writes the status of a member to w.
-func printMember(w io.Writer, status *pb.LocalServiceStatusResponse) error {
+// printMember writes the status of a member, whose clock reads now, to w.
+func printMember(w io.Writer, now time.Time, status *pb.LocalServiceStatusResponse) error {
 	names := map[string]string{status.GetNodeId(): status.GetName()}
 	for _, p := range status.GetPeers() {
 		names[p.GetId()] = p.GetName()
@@ -64,6 +65,8 @@ func printMember(w io.Writer, status *pb.LocalServiceStatusResponse) error {
 	if status.GetOwnRecordMissing() {
 		fmt.Fprintln(w, "Member list: this node's own record is missing from it, so the node runs outside its cluster.")
 	}
+	// The peers' clocks are compared with this one (spec §12, "Clock skew").
+	fmt.Fprintf(w, "This node's clock: %s\n", localTime(now))
 	if len(status.GetPeers()) == 0 {
 		fmt.Fprintln(w, "Peers: none")
 	} else {
@@ -107,7 +110,7 @@ func yesNo(b bool) string {
 func reportedTime(at *timestamppb.Timestamp, skewed bool) string {
 	shown := "-"
 	if at != nil {
-		shown = localTime(at)
+		shown = localTime(at.AsTime())
 	}
 	if skewed {
 		shown += " (skewed)"
