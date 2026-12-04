@@ -62,7 +62,20 @@ service PeerService {
   // responder stops, and FailedPrecondition from a worker, which holds no
   // list to serve.
   rpc Members(MembersRequest) returns (stream MembersResponse);
+
+  // Leave asks the leader to remove the caller from the cluster (spec §12,
+  // "Leaving and removal"): the leader records it as REMOVED, under the rule
+  // that the last leader-eligible node is never removed. Like RenewCert, only
+  // the leader answers, and the call is never relayed, since the caller's
+  // identity, from its certificate, is what it asks about: any other node
+  // refuses it with FailedPrecondition and a NotLeader detail. A caller
+  // already removed is refused as removed.
+  rpc Leave(LeaveRequest) returns (LeaveResponse);
 }
+
+message LeaveRequest {}
+
+message LeaveResponse {}
 
 message RenewCertRequest {
   string hostname = 1; // the caller's hostname, one DNS label, which the certificates name
@@ -73,8 +86,8 @@ message RenewCertResponse {
   bytes web_cert_pem = 2;
 }
 
-// NotLeader is the detail of RenewCert's refusal by a node that does not
-// lead: the leader it knows of, at which the caller calls again.
+// NotLeader is the detail of the refusal of RenewCert or Leave by a node that
+// does not lead: the leader it knows of, at which the caller calls again.
 message NotLeader {
   string leader_id = 1; // canonical UUID text; empty when the node knows of no leader
   string leader_addr = 2; // host:port; empty when the node knows of no leader, or not its address

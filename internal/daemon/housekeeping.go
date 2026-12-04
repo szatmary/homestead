@@ -14,8 +14,8 @@ import (
 // when nothing else sets them off.
 const housekeepingInterval = 60 * time.Second
 
-// housekeep runs the leader's housekeeping jobs while this node leads, until
-// ctx ends:
+// housekeep runs the leader's housekeeping jobs, over h, the store this node
+// holds, while this node leads, until ctx ends:
 //   - wrap housekeeping keeps the key wraps in the store in step with the
 //     leader-eligible nodes (secrets.Housekeeper, spec §8);
 //   - pending-join expiry deletes each pending join an hour old
@@ -31,8 +31,13 @@ const housekeepingInterval = 60 * time.Second
 //
 // Rounds never overlap. A round covers every change announced before it
 // starts, so a change announced during a round calls for one more, after it.
-func (c *Core) housekeep(ctx context.Context) error {
-	hk := newHousekeeping(c)
+func (c *Core) housekeep(ctx context.Context, h *holding) error {
+	return newHousekeeping(c, h).run(ctx)
+}
+
+// run is housekeep, with hk's jobs.
+func (hk *housekeeping) run(ctx context.Context) error {
+	c := hk.core
 	look := c.cfg.Clock.NewTicker(membership.Interval)
 	defer look.Stop()
 	interval := c.cfg.Clock.NewTicker(housekeepingInterval)
@@ -78,17 +83,21 @@ type housekeepingJob struct {
 	failures      *failureLog[struct{}] // of its runs
 }
 
-// newHousekeeping returns c's housekeeping. Its jobs write through c's own
-// write path, Write and Delete.
-func newHousekeeping(c *Core) *housekeeping {
-	wraps := &secrets.Housekeeper{Store: c.store, Keyring: c.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete}
-	job := func(name string, onStoreChange bool, run func(context.Context) error) *housekeepingJob {
-		return &housekeepingJob{name: name, onStoreChange: onStoreChange, run: run, failures: newFailureLog[struct{}](c.cfg.Log, slog.LevelError, "")}
-	}
+// newHousekeeping returns the housekeeping of c, which holds h. Its jobs
+// write through c's own write path, Write and Delete.
+func newHousekeeping(c *Core, h *holding) *housekeeping {
+	wraps := &secrets.Housekeeper{Store: h.store, Keyring: h.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete}
 	return &housekeeping{core: c, jobs: []*housekeepingJob{
-		job("wrap housekeeping", true, wraps.Run),
-		job("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
+		c.newHousekeepingJob("wrap housekeeping", true, wraps.Run),
+		c.newHousekeepingJob("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
 	}}
+}
+
+// newHousekeepingJob returns the job name, which run runs, and which a store
+// change sets off if onStoreChange is true. Its failures are logged to c's
+// log.
+func (c *Core) newHousekeepingJob(name string, onStoreChange bool, run func(context.Context) error) *housekeepingJob {
+	return &housekeepingJob{name: name, onStoreChange: onStoreChange, run: run, failures: newFailureLog[struct{}](c.cfg.Log, slog.LevelError, "")}
 }
 
 // round runs, in turn, every job if all is true, and otherwise the jobs a
@@ -136,9 +145,4 @@ func (j *housekeepingJob) runOnce(ctx context.Context) (leading bool) {
 
 // wakeHousekeeping tells housekeep that a store change calls for a round,
 // unless one is called for already.
-func (c *Core) wakeHousekeeping() {
-	select {
-	case c.housekeepingDue <- struct{}{}:
-	default: // a round is called for already
-	}
-}
+func (c *Core) wakeHousekeeping() { wake(c.housekeepingDue) }

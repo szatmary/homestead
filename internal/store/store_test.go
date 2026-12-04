@@ -383,23 +383,71 @@ func TestLatestOfEmptyStoreIsZero(t *testing.T) {
 	}
 }
 
-func TestWipe(t *testing.T) {
+// Replace leaves the store holding the records it is given, and only those:
+// what it held before, markers included, is gone, though its stamps were
+// later; of two given records at one key the winner is kept. It announces
+// what it stored, and the store takes writes after it.
+func TestReplace(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))
-	mustPut(t, s, c, Key{KindSetting, "a"}, "1", false)
+	mustPut(t, s, c, Key{KindSetting, "a"}, "held", false)
 	if _, err := s.Delete(c, Key{KindToken, "gone"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Wipe(); err != nil {
+	ch, cancel := s.Subscribe()
+	defer cancel()
+
+	older := setting("a", "older", -2*time.Second)
+	newer := setting("a", "newer", -time.Second)
+	other := setting("b", "other", -3*time.Second)
+	if err := s.Replace(c, []Record{newer, other, older}); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := s.Digest()
-	if err != nil || len(digest) != 0 {
-		t.Fatalf("Digest after Wipe = %+v, %v", digest, err)
+
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{newer, other}) {
+		t.Fatalf("state = %+v, want only the records given, winners at each key, %+v", got, []Record{newer, other})
 	}
-	mustPut(t, s, c, Key{KindSetting, "a"}, "2", false)
-	if got, ok, _ := s.Get(Key{KindSetting, "a"}); !ok || string(got.Value) != "2" {
-		t.Fatalf("store unusable after Wipe: %+v %v", got, ok)
+	for i, want := range []Record{newer, other} {
+		if got := receive(t, ch); !reflect.DeepEqual(got, want) {
+			t.Fatalf("announcement %d = %+v, want %+v", i, got, want)
+		}
+	}
+	mustPut(t, s, c, Key{KindSetting, "c"}, "after", false)
+	if got, ok, _ := s.Get(Key{KindSetting, "c"}); !ok || string(got.Value) != "after" {
+		t.Fatalf("store unusable after Replace: %+v %v", got, ok)
+	}
+}
+
+// Replace with no records empties the store.
+func TestReplaceWithNothingEmptiesTheStore(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	mustPut(t, s, c, Key{KindSetting, "a"}, "1", false)
+	if err := s.Replace(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if digest, err := s.Digest(); err != nil || len(digest) != 0 {
+		t.Fatalf("Digest after Replace with nothing = %+v, %v; want empty", digest, err)
+	}
+}
+
+// Replace refuses a batch that ApplyBatch would refuse before changing
+// anything: the store keeps what it held, and the clock is left alone.
+func TestReplaceRefusesAFutureStampAndChangesNothing(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	held := mustPut(t, s, c, Key{KindSetting, "a"}, "held", false)
+	before := c.Latest()
+
+	err := s.Replace(c, []Record{setting("future", "f", 11*time.Minute)})
+	if !errors.Is(err, hlc.ErrFuture) {
+		t.Fatalf("Replace = %v; want an error wrapping hlc.ErrFuture", err)
+	}
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{held}) {
+		t.Fatalf("state = %+v, want what the store held, %+v", got, []Record{held})
+	}
+	if got := c.Latest(); got != before {
+		t.Fatalf("Latest = %+v, want %+v: a refused batch leaves the clock alone", got, before)
 	}
 }
 
@@ -414,17 +462,18 @@ func committedWrites(t *testing.T, s *Store) int {
 	return tx.ID()
 }
 
-func TestWipeIsOneTransaction(t *testing.T) {
+func TestReplaceIsOneTransaction(t *testing.T) {
 	s := newStore(t)
-	mustPut(t, s, newClock(clock.NewFake(epoch)), Key{KindSetting, "a"}, "1", false)
+	c := newClock(clock.NewFake(epoch))
+	mustPut(t, s, c, Key{KindSetting, "a"}, "1", false)
 	before := committedWrites(t, s)
 
-	if err := s.Wipe(); err != nil {
+	if err := s.Replace(c, []Record{setting("b", "2", -time.Second), setting("c", "3", -time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 
 	if got := committedWrites(t, s) - before; got != 1 {
-		t.Fatalf("Wipe committed %d write transactions, want 1", got)
+		t.Fatalf("Replace committed %d write transactions, want 1", got)
 	}
 }
 
@@ -464,7 +513,7 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 		"Put":        func() error { _, err := s.Put(c, k, []byte("2"), false); return err },
 		"Delete":     func() error { _, err := s.Delete(c, k); return err },
 		"ApplyBatch": func() error { return s.ApplyBatch(c, []Record{setting("b", "1", -time.Second)}) },
-		"Wipe":       s.Wipe,
+		"Replace":    func() error { return s.Replace(c, []Record{setting("b", "1", -time.Second)}) },
 	} {
 		if err := call(); !errors.Is(err, ErrClosed) {
 			t.Errorf("%s on a closed store = %v, want ErrClosed", name, err)

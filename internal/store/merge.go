@@ -33,6 +33,19 @@ func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 	if len(recs) == 0 {
 		return nil
 	}
+	if err := observeBatch(c, recs); err != nil {
+		return err
+	}
+	_, err := s.write(recs)
+	return err
+}
+
+// observeBatch is step 1 of ApplyBatch: it checks each record's kind, and
+// observes the batch's latest stamp on c. An empty batch observes nothing.
+func observeBatch(c *hlc.Clock, recs []Record) error {
+	if len(recs) == 0 {
+		return nil
+	}
 	for _, r := range recs {
 		if err := CheckKind(r.Key.Kind); err != nil {
 			return fmt.Errorf("apply %s/%s: %w", r.Key.Kind, r.Key.ID, err)
@@ -42,8 +55,7 @@ func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 	if err := c.Observe(latest.Stamp); err != nil {
 		return fmt.Errorf("apply %s/%s: %w", latest.Key.Kind, latest.Key.ID, err)
 	}
-	_, err := s.write(recs)
-	return err
+	return nil
 }
 
 // write stores, in one transaction, each of recs that wins against the record
@@ -52,24 +64,38 @@ func (s *Store) ApplyBatch(c *hlc.Clock, recs []Record) error {
 func (s *Store) write(recs []Record) ([]Record, error) {
 	var stored []Record
 	err := s.update(func(tx *bbolt.Tx) error {
-		for _, r := range recs {
-			won, err := putIfWins(tx, r)
-			if err != nil {
-				return err
-			}
-			if won {
-				stored = append(stored, r)
-			}
-		}
-		return nil
+		var err error
+		stored, err = putWinners(tx, recs)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range stored {
-		s.subs.publish(r)
+	s.announce(stored)
+	return stored, nil
+}
+
+// putWinners puts in tx, in order, each of recs that wins against the record
+// at its key, and returns those it put.
+func putWinners(tx *bbolt.Tx, recs []Record) ([]Record, error) {
+	var stored []Record
+	for _, r := range recs {
+		won, err := putIfWins(tx, r)
+		if err != nil {
+			return nil, err
+		}
+		if won {
+			stored = append(stored, r)
+		}
 	}
 	return stored, nil
+}
+
+// announce announces recs, just committed, to subscribers, in order.
+func (s *Store) announce(recs []Record) {
+	for _, r := range recs {
+		s.subs.publish(r)
+	}
 }
 
 // putIfWins puts r in tx if it wins against the record at its key, and

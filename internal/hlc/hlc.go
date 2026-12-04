@@ -79,7 +79,7 @@ func (c *Clock) Now() Stamp {
 func (c *Clock) Observe(s Stamp) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s.Wall > c.wallLimit() {
+	if c.Future(s) {
 		return fmt.Errorf("%w: wall %d is beyond local time plus %v", ErrFuture, s.Wall, MaxDrift)
 	}
 	if s.Compare(c.latest) > 0 {
@@ -98,12 +98,11 @@ func (c *Clock) Latest() Stamp {
 // AheadOfWall reports whether the latest stamp is more than MaxDrift ahead of
 // the wall clock: this node holds data its own peers would refuse.
 func (c *Clock) AheadOfWall() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.latest.Wall > c.wallLimit()
+	return c.Future(c.Latest())
 }
 
-// wallLimit is the newest Wall, in Unix milliseconds, that is not too far ahead.
-func (c *Clock) wallLimit() int64 {
-	return c.wall.Now().Add(MaxDrift).UnixMilli()
+// Future reports whether s is more than MaxDrift ahead of the wall clock: a
+// stamp Observe refuses.
+func (c *Clock) Future(s Stamp) bool {
+	return s.Wall > c.wall.Now().Add(MaxDrift).UnixMilli()
 }

@@ -2,7 +2,6 @@ package secrets
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -72,23 +71,16 @@ type eligibleNode struct {
 }
 
 // leaderEligible returns the leader-eligible nodes of s, in store order: each
-// node whose record records.CheckReplicator accepts. An error from
-// CheckReplicator other than ErrNotReplicator is returned.
+// node whose record records.CheckReplicator accepts (records.Replicators).
 func leaderEligible(s *store.Store) ([]eligibleNode, error) {
-	nodes, err := records.Nodes(s)
+	replicators, err := records.Replicators(s)
 	if err != nil {
 		return nil, err
 	}
-	var eligible []eligibleNode
-	for _, n := range nodes {
+	eligible := make([]eligibleNode, len(replicators))
+	for i, n := range replicators {
 		// records.Nodes checked that the id is a UUID in canonical form.
-		id := uuid.MustParse(n.GetId())
-		switch err := records.CheckReplicator(s, id); {
-		case err == nil:
-			eligible = append(eligible, eligibleNode{id: id, record: n})
-		case !errors.Is(err, records.ErrNotReplicator):
-			return nil, err
-		}
+		eligible[i] = eligibleNode{id: uuid.MustParse(n.GetId()), record: n}
 	}
 	return eligible, nil
 }

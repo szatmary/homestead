@@ -49,7 +49,7 @@ func (c *Core) writeRecord(r store.Record) error {
 	if r.Key.Kind == store.KindNode {
 		return fmt.Errorf("%w: refused the write of %s/%s", errNodeRecord, r.Key.Kind, r.Key.ID)
 	}
-	return c.write(func() (store.Record, bool, error) { return r, true, nil })
+	return c.write(func(*store.Store) (store.Record, bool, error) { return r, true, nil })
 }
 
 // UpdateNode changes the record of node id, if this node leads. It is the
@@ -69,8 +69,19 @@ func (c *Core) writeRecord(r store.Record) error {
 // runs under writeMu: it may read the store, which no write changes before
 // its record is written, and must not write.
 func (c *Core) UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error {
-	return c.requireMember("UpdateNode").write(func() (store.Record, bool, error) {
-		return c.nodeChange(id, change)
+	return c.requireMember("UpdateNode").updateNode(id, func(_ *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		return change(current)
+	})
+}
+
+// nodeUpdate is a change of a node record, as UpdateNode takes it, that may
+// also read s, the store the record is written to.
+type nodeUpdate func(s *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error)
+
+// updateNode is UpdateNode, with a change that is given the store.
+func (c *Core) updateNode(id uuid.UUID, change nodeUpdate) error {
+	return c.write(func(s *store.Store) (store.Record, bool, error) {
+		return c.nodeChange(s, id, change)
 	})
 }
 
@@ -78,10 +89,10 @@ func (c *Core) UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb
 // PENDING.
 var errDeleteNotPending = errors.New("daemon: only a PENDING node record may be deleted, as a join is rejected or expires")
 
-// nodeChange returns the record that UpdateNode writes for change of node
-// id's record, and false if it writes none. writeMu must be held.
-func (c *Core) nodeChange(id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRecord, error)) (store.Record, bool, error) {
-	current, held, err := records.Node(c.store, id)
+// nodeChange returns the record that UpdateNode writes in s for change of
+// node id's record, and false if it writes none. writeMu must be held.
+func (c *Core) nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (store.Record, bool, error) {
+	current, held, err := records.Node(s, id)
 	if err != nil {
 		return store.Record{}, false, err
 	}
@@ -89,7 +100,7 @@ func (c *Core) nodeChange(id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRec
 	if held {
 		given = proto.Clone(current).(*pb.NodeRecord)
 	}
-	next, err := change(given)
+	next, err := change(s, given)
 	if err != nil {
 		return store.Record{}, false, err
 	}
@@ -115,9 +126,9 @@ func (c *Core) nodeChange(id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRec
 // this node's in-memory state up to date with it before returning, so a
 // caller that changed a node record sees the leader it now chooses. next
 // runs under writeMu, which serializes this node's writes, so no write comes
-// between its reads of the store and the write of the record it returns; it
-// returns false to write nothing.
-func (c *Core) write(next func() (store.Record, bool, error)) error {
+// between its reads of the store it is given and the write of the record it
+// returns; it returns false to write nothing.
+func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) error {
 	if err := c.checkLeading(); err != nil {
 		return err
 	}
@@ -132,18 +143,44 @@ func (c *Core) write(next func() (store.Record, bool, error)) error {
 
 // lockedPut stores the record that next returns with put, under writeMu, and
 // returns it, and whether next returned one.
-func (c *Core) lockedPut(next func() (store.Record, bool, error)) (store.Record, bool, error) {
+func (c *Core) lockedPut(next func(*store.Store) (store.Record, bool, error)) (store.Record, bool, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	r, ok, err := next()
+	h, err := c.writable()
+	if err != nil {
+		return store.Record{}, false, err
+	}
+	r, ok, err := next(h.store)
 	if err != nil || !ok {
 		return store.Record{}, false, err
 	}
-	stored, err := put(c.store, c.hlc, r)
+	stored, err := put(h.store, h.hlc, r)
 	if err != nil {
 		return store.Record{}, false, err
 	}
 	return stored, true, nil
+}
+
+// writable returns the store this node holds, to write to; writeMu must be
+// held. A node that leads holds a store; one that became a worker since it
+// last led, or was removed, holds none, and refuses the write. The store
+// changes only under writeMu (release, resync), so it stays the node's until
+// writeMu is released.
+func (c *Core) writable() (*holding, error) {
+	h := c.held.Load()
+	if h == nil {
+		return nil, fmt.Errorf("%w: it holds no store: it became a worker, or was removed", ErrNotLeader)
+	}
+	return h, nil
+}
+
+// release makes this node hold no store, and returns what it held, or nil if
+// it held none. It waits for the write under way, if any (writeMu), so that
+// no write is made to the store once it is released.
+func (c *Core) release() *holding {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.held.Swap(nil)
 }
 
 // checkLeading returns nil if this node leads, and ErrNoLeader or
@@ -182,9 +219,10 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
-// view for a node record, the keyring for a key wrap, and the probation
-// period for its setting. Records of any other kind change nothing here. It
-// is safe to call more than once for the same record.
+// view for a node record, the keyring for a key wrap or the setting that
+// names the current data key, and the probation period for its setting.
+// Records of any other kind change nothing here. It is safe to call more
+// than once for the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
@@ -192,8 +230,11 @@ func (c *Core) applied(r store.Record) error {
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
 	case store.KindSetting:
-		if r.Key.ID == records.SettingProbationSeconds {
+		switch r.Key.ID {
+		case records.SettingProbationSeconds:
 			return c.reloadProbation()
+		case records.SettingCurrentDataKey:
+			return c.refreshKeyring()
 		}
 	}
 	return nil
@@ -210,18 +251,26 @@ func (c *Core) reload() error {
 	return c.reloadProbation()
 }
 
-// refreshKeyring refreshes the keyring from the store, and reports the wraps
-// for this node that do not unwrap (reportUnusable). They are not an error:
-// only the addressee can tell a wrap is bad, so one bad wrap from a faulty
-// leader would otherwise stop the node, and stop it again at every start.
+// refreshKeyring refreshes the keyring from the store, reports the wraps for
+// this node that do not unwrap (reportUnusable), and tells eligibility
+// whether this node holds the current data key (spec §12). Unusable wraps
+// are not an error: only the addressee can tell a wrap is bad, so one bad
+// wrap from a faulty leader would otherwise stop the node, and stop it again
+// at every start.
 func (c *Core) refreshKeyring() error {
 	c.keyringMu.Lock()
 	defer c.keyringMu.Unlock()
-	unusable, err := c.keyring.Refresh(c.store)
+	h := c.heldStore("refreshKeyring")
+	unusable, err := h.keyring.Refresh(h.store)
 	if err != nil {
 		return err
 	}
 	c.reportUnusable(unusable)
+	holds, err := h.keyring.HoldsCurrent(h.store)
+	if err != nil {
+		return err
+	}
+	c.eligibility.SetHoldsKey(holds)
 	return nil
 }
 
@@ -249,7 +298,7 @@ func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
 // Removal, the way a node leaves, is permanent; a node whose record is
 // deleted or set back to PENDING is gone for this process too.
 func (c *Core) reloadMembers() error {
-	left, err := c.view.load(c.store)
+	left, err := c.view.load(c.heldStore("reloadMembers").store)
 	if err != nil {
 		return err
 	}
@@ -269,11 +318,17 @@ func (c *Core) reloadMembers() error {
 }
 
 // announceViewChange wakes what waits on a change of the member view, which
-// the Table does not announce: the replicator, or on a worker,
-// followMembers.
+// the Table does not announce: the replicator and the role watch, or on a
+// worker, followMembers.
 func (c *Core) announceViewChange() {
+	wake(c.viewChanged)
+	wake(c.roleDue)
+}
+
+// wake sends on ch, whose buffer holds one wake-up, unless one is pending.
+func wake(ch chan struct{}) {
 	select {
-	case c.viewChanged <- struct{}{}:
+	case ch <- struct{}{}:
 	default: // a wake-up is already pending
 	}
 }
@@ -282,7 +337,7 @@ func (c *Core) announceViewChange() {
 func (c *Core) reloadProbation() error {
 	c.probationMu.Lock()
 	defer c.probationMu.Unlock()
-	p, err := probationOf(c.store)
+	p, err := probationOf(c.heldStore("reloadProbation").store)
 	if err != nil {
 		return err
 	}

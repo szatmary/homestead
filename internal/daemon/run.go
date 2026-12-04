@@ -26,22 +26,57 @@ import (
 // heartbeats, samples its usage, and renews its certificates when they need
 // it (renewCerts). A member that holds a store also keeps it in step with its
 // peers' (replicator), runs the leader's housekeeping while it leads
-// (housekeep), and keeps what it holds in memory in step with its store; a
-// worker follows the member list instead (followMembers). Run returns nil
-// once ctx has ended and everything it started has stopped, the calls it was
-// serving included. Anything that stops on its own is an error, and stops
-// the rest: a store record the node cannot take in, a peer refusing it as
-// removed (transport.ErrRemoved), or the port failing.
+// (housekeep), keeps what it holds in memory in step with its store, and
+// watches its own role (watchRole); a worker follows the member list instead
+// (followMembers). Run returns nil once ctx has ended and everything it
+// started has stopped, the calls it was serving included.
+//
+// The node's role changes between runs of its tasks (runRole): a run that
+// finds the node's role must change, or its clock-ahead store must be
+// replaced, ends; Run makes the change with nothing of the node running, its
+// port closed too, and runs the node's tasks again (roleChange).
+//
+// A node removed from its cluster, as a peer refusing it as removed tells it
+// (transport.ErrRemoved), or as Leave ends it, is done: Run deletes its
+// cluster files and returns an error that satisfies errors.Is(err,
+// ErrNodeRemoved) (removed). Anything else that stops on its own is an error,
+// and stops the rest: a store record the node cannot take in, or the port
+// failing.
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
+	for {
+		err := c.runRole(ctx)
+		var change *roleChange
+		switch {
+		case errors.As(err, &change):
+			if err := change.make(); err != nil {
+				return fmt.Errorf("daemon: run: %s: %w", change.what, err)
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+		case errors.Is(err, transport.ErrRemoved), errors.Is(err, errLeft):
+			return c.removed(err)
+		default:
+			return err
+		}
+	}
+}
+
+// runRole runs this member's tasks, for the role it has now, as Run
+// describes them, until ctx ends or a task stops on its own: a role change
+// among them.
+func (c *Core) runRole(ctx context.Context) error {
+	h := c.held.Load()
 	var stored <-chan store.Record
-	if c.holdsStore() {
-		// Subscribe before reloading, so no record stored since NewCore or
-		// Bootstrap loaded the node's state is missed.
+	if h != nil {
+		// Subscribe before reloading, so no record stored since NewCore,
+		// Bootstrap, or the last role change loaded the node's state is
+		// missed.
 		var unsubscribe func()
-		stored, unsubscribe = c.store.Subscribe()
+		stored, unsubscribe = h.store.Subscribe()
 		defer unsubscribe()
 		if err := c.reload(); err != nil {
 			return err
@@ -61,7 +96,7 @@ func (c *Core) Run(ctx context.Context) error {
 	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	served := newInflight()
 	srv := &http.Server{
-		Handler:   served.handler(c.handler(runner)),
+		Handler:   served.handler(c.handler(runner, h)),
 		TLSConfig: transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock),
 		ErrorLog:  slog.NewLogLogger(c.cfg.Log.Handler(), slog.LevelWarn),
 		// Each call ends when the node stops, a stream included.
@@ -83,10 +118,19 @@ func (c *Core) Run(ctx context.Context) error {
 	})
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
-	if c.holdsStore() {
+	tasks.start("leaving", func() error {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-c.leaving:
+			return err
+		}
+	})
+	if h != nil {
 		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
-		tasks.start("replication", func() error { c.replicate(ctx); return nil })
-		tasks.start("housekeeping", func() error { return c.housekeep(ctx) })
+		tasks.start("replication", func() error { return c.replicate(ctx, h) })
+		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
+		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
 	}
@@ -119,13 +163,14 @@ func (c *Core) Run(ctx context.Context) error {
 // a request for that path only if it names it exactly: a path that cleans
 // to it is redirected to it, and comes back as a call of its own.
 //
-// runner is the heartbeat runner, which answers Heartbeat.
-func (c *Core) handler(runner *membership.Runner) http.Handler {
+// runner is the heartbeat runner, which answers Heartbeat, and h the store
+// this node holds, or nil on a worker.
+func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
 
 	node := connect.NewServer()
-	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner))
+	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node)
 	services.Handle("/", publicMux)
@@ -143,13 +188,14 @@ func (c *Core) handler(runner *membership.Runner) http.Handler {
 }
 
 // peerService is PeerService as this node serves it: a worker's
-// (workerPeerService), or a store holder's (storePeerService).
-func (c *Core) peerService(runner *membership.Runner) pbconnect.PeerServiceHandler {
-	if !c.holdsStore() {
+// (workerPeerService), with h nil, or that of a node that holds h
+// (storePeerService).
+func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
+	if h == nil {
 		return workerPeerService{id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
-		Server: replication.NewServer(c.store, c.hlc, c.IsLeader, c.table.MarkSkewed),
+		Server: replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
 		runner: runner,
 		joins:  c.joins,
 	}
@@ -200,8 +246,8 @@ func (g *taskGroup) wait() error {
 }
 
 // storePeerService is PeerService as a node that holds a store serves it:
-// replication's calls, the Runner's heartbeat, and join.Server's RenewCert
-// and Members.
+// replication's calls, the Runner's heartbeat, and join.Server's RenewCert,
+// Members, and Leave.
 type storePeerService struct {
 	*replication.Server
 	runner *membership.Runner
@@ -222,6 +268,10 @@ func (p storePeerService) Members(ctx context.Context, req *pb.MembersRequest, s
 	return p.joins.Members(ctx, req, stream)
 }
 
+func (p storePeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
+	return p.joins.Leave(ctx, req)
+}
+
 // peerClient returns the PeerService client for the node at addr, over the
 // node client.
 func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
@@ -229,14 +279,16 @@ func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
 }
 
 // heartbeatStatus is this node's Status as its heartbeats carry it: the
-// status of leader choice, with the leader it chooses and its latest usage.
-// Resyncing stays false until the clock-ahead resync (Task 15) sets it.
+// status of leader choice, with the leader it chooses, its latest usage, and
+// whether its store's clock is ahead (aheadOfWall): its peers then treat the
+// pair as skewed until it resyncs (resync.go).
 func (c *Core) heartbeatStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {
 		s.Leader = leader
 	}
 	s.Usage = c.latestUsage()
+	s.Resyncing = c.aheadOfWall()
 	return s
 }
 

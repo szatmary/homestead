@@ -132,6 +132,18 @@ func (k *Keyring) Current(s *store.Store) (DataKey, error) {
 	return k.Get(keyID)
 }
 
+// HoldsCurrent reports whether the keyring holds the data key the cluster
+// settings name as current: false while the setting is unset, or names a key
+// this node holds no usable wrap of. A store that cannot be read is an error.
+func (k *Keyring) HoldsCurrent(s *store.Store) (bool, error) {
+	keyID, ok, err := records.Setting(s, records.SettingCurrentDataKey)
+	if err != nil || !ok {
+		return false, err
+	}
+	_, err = k.Get(keyID) // Get fails only with ErrNoKey
+	return err == nil, nil
+}
+
 // OpenSecret decrypts the named secret with the data key its record names.
 // The value never leaves the daemon; no API exposes this.
 func (k *Keyring) OpenSecret(s *store.Store, name string) ([]byte, error) {

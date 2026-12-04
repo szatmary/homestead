@@ -2,7 +2,9 @@ package join_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -121,33 +123,67 @@ func TestMembersIsRefusedToANodeThatIsNotAnApprovedMember(t *testing.T) {
 	wantCode(t, err, connect.CodePermissionDenied, "not an approved member")
 }
 
-// FollowMembers applies each list, as members.json holds it, until its
-// context ends, and then returns nil.
+// FollowMembers applies each list, as members.json holds it and as the
+// store records it came from, with their stamps, until its context ends, and
+// then returns nil.
 func TestFollowMembersAppliesEachList(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	ctx, cancel := context.WithCancel(t.Context())
-	lists := make(chan []nodefiles.Member)
+	lists := make(chan join.MemberList)
 	done := make(chan error, 1)
 	go func() {
-		done <- join.FollowMembers(ctx, l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr), func(m []nodefiles.Member) { lists <- m })
+		done <- join.FollowMembers(ctx, l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr), func(m join.MemberList) error {
+			lists <- m
+			return nil
+		})
 	}()
 	first := <-lists
-	if len(first) != 2 || !slices.IsSortedFunc(first, func(a, b nodefiles.Member) int { return strings.Compare(a.ID.String(), b.ID.String()) }) {
-		t.Fatalf("the first list applied is %+v, want the two members in order of UUID", first)
+	if len(first.Members) != 2 || !slices.IsSortedFunc(first.Members, func(a, b nodefiles.Member) int { return strings.Compare(a.ID.String(), b.ID.String()) }) {
+		t.Fatalf("the first list applied is %+v, want the two members in order of UUID", first.Members)
 	}
-	for _, m := range first {
+	for _, m := range first.Members {
 		if m.State != pb.NodeState_NODE_STATE_APPROVED || m.Addr != "" || len(m.CertPublicKey) == 0 {
 			t.Errorf("the list applied holds %+v, want an APPROVED member with its key and no address", m)
 		}
 	}
+	held, ok, err := l.core.Store().Lookup(nodeKey(l.worker.ID))
+	if err != nil || !ok {
+		t.Fatalf("the leader's record of the worker: %v, %v", ok, err)
+	}
+	if own, ok := first.Own(l.worker.ID); !ok || !reflect.DeepEqual(own, held) {
+		t.Fatalf("the list's record of the worker is %+v, %v; want the leader's, with its stamp, %+v", own, ok, held)
+	}
 	added := recordNode(t, l.core, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
 	second := <-lists
-	if !slices.ContainsFunc(second, func(m nodefiles.Member) bool { return m.ID == added.ID && m.Priority == pb.Priority_PRIORITY_AVOID }) {
-		t.Fatalf("the second list applied is %+v, want the added member, at AVOID, in it", second)
+	if !slices.ContainsFunc(second.Members, func(m nodefiles.Member) bool { return m.ID == added.ID && m.Priority == pb.Priority_PRIORITY_AVOID }) {
+		t.Fatalf("the second list applied is %+v, want the added member, at AVOID, in it", second.Members)
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("FollowMembers = %v once its context ended, want nil", err)
+	}
+}
+
+// FollowMembers ends with the error that applying a list returns, which it
+// wraps.
+func TestFollowMembersEndsWithTheErrorOfApplyingAList(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	refused := errors.New("refused by the test")
+	err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr), func(join.MemberList) error { return refused })
+	if !errors.Is(err, refused) {
+		t.Fatalf("FollowMembers = %v, want the error the list's apply returned", err)
+	}
+}
+
+// MembersOf returns the first list the Members stream sends.
+func TestMembersOfReturnsTheList(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Members) != 2 || len(list.Records) != 2 {
+		t.Fatalf("MembersOf = %+v, want the list of the leader and the worker", list)
 	}
 }
 
@@ -158,8 +194,9 @@ func TestFollowMembersRefusesAListWithoutTheFollower(t *testing.T) {
 	nodes := nodetest.New(t)
 	server, worker := nodes.AddNode(t), nodes.AddNode(t)
 	addr := servePeer(t, server, withoutCaller{core: core})
-	err := join.FollowMembers(t.Context(), worker.ID, server.ID, peerClient(t, worker, addr), func([]nodefiles.Member) {
+	err := join.FollowMembers(t.Context(), worker.ID, server.ID, peerClient(t, worker, addr), func(join.MemberList) error {
 		t.Error("FollowMembers applied a list that does not hold the follower")
+		return nil
 	})
 	if err == nil || !strings.Contains(err.Error(), "no APPROVED record of this node") {
 		t.Fatalf("FollowMembers = %v, want an error saying the list does not hold the follower", err)

@@ -2,7 +2,6 @@ package clustertest
 
 import (
 	"errors"
-	"log/slog"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -112,37 +111,5 @@ func TestWorkerReceivesMemberList(t *testing.T) {
 		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
 		c.Advance(oneRound)
 		c.Eventually(connected(first, member), "the restarted worker does not let in a member that joined after its restart")
-	})
-}
-
-// A worker that the member list gives a ranked priority says, once, that
-// this is not yet supported, and runs on as a worker: with no store, and
-// never saying it is eligible. It keeps the new priority in node.json.
-func TestWorkerWhosePriorityChangesRunsOnAsAWorker(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c := New(t)
-		leader := c.Init()
-		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 4)
-		c.Advance(oneRound)
-		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
-
-		updateNode(t, leader, worker, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
-		c.Eventually(func() bool { return len(worker.logged(slog.LevelWarn, "not yet supported")) > 0 },
-			"the worker does not say that a change of its priority is not yet supported")
-		savedPriority(t, worker, pb.Priority_PRIORITY_PREFER)
-		c.Advance(twoRounds)
-		if got := worker.logged(slog.LevelWarn, "not yet supported"); len(got) != 1 {
-			t.Errorf("the worker says %d times that the change is not yet supported, want once: %q", len(got), got)
-		}
-		select {
-		case err := <-worker.done:
-			worker.stop = nil
-			t.Fatalf("the worker stopped: %v", err)
-		default:
-		}
-		holdsNoStore(t, worker)
-		if p, ok := leader.Core.Table().Peer(worker.Core.ID()); !ok || p.Eligible {
-			t.Errorf("the leader's last heartbeat from the worker: %+v, %v; want one that does not say it is eligible", p.Heartbeat, ok)
-		}
 	})
 }

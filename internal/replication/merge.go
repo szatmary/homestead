@@ -93,6 +93,29 @@ func mergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer uuid.UUID
 	return nil
 }
 
+// Fetch returns every record that node peer holds, which client calls,
+// deletion markers included: what Merge answers a node that holds nothing.
+// It is the copy that a node whose clock ran ahead takes in place of its
+// own store (spec section 12, "A clock that was ahead"). It first checks, in
+// s, the store this node holds now, that peer may replicate
+// (records.CheckReplicator): a failed check is an error that satisfies
+// errors.Is(err, records.ErrNotReplicator), and nothing is called. It
+// changes neither store, and names peer on its call (transport.WithPeer).
+func Fetch(ctx context.Context, s *store.Store, peer uuid.UUID, client pbconnect.PeerServiceClient) ([]store.Record, error) {
+	if err := records.CheckReplicator(s, peer); err != nil {
+		return nil, fmt.Errorf("replication: fetch the records of node %s: %w", peer, err)
+	}
+	res, err := client.Merge(transport.WithPeer(ctx, peer), &pb.MergeRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("replication: fetch the records of node %s: %w", peer, err)
+	}
+	recs, err := decodeRecords(res.GetRecords())
+	if err != nil {
+		return nil, fmt.Errorf("replication: fetch the records of node %s: the peer's records: %w", peer, err)
+	}
+	return recs, nil
+}
+
 // Merge answers MergeWith's first call: the records this node holds that win
 // against the caller's digest, and this node's own digest.
 func (sv *Server) Merge(ctx context.Context, req *pb.MergeRequest) (*pb.MergeResponse, error) {

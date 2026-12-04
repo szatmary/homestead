@@ -19,10 +19,10 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records/recordstest"
-	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -142,45 +142,6 @@ func TestNewCoreRefusesAWorkerWithoutItsMemberList(t *testing.T) {
 	}
 }
 
-// A worker, whose priority in node.json is NEVER, holds no store: a store in
-// its directory is refused, naming it.
-func TestNewCoreRefusesAWorkerWithAStore(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	_, dir := newWorker(t, first, fake)
-	s, err := store.Open(nodefiles.StorePath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.StorePath(dir)) || !strings.Contains(err.Error(), "NEVER") {
-		t.Fatalf("NewCore = %v, want an error naming %s and the priority NEVER", err, nodefiles.StorePath(dir))
-	}
-}
-
-// A worker keeps its own priority in node.json: a list that gives it another
-// saves that one, which the worker starts with next.
-func TestWorkerSavesItsOwnPriority(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	worker, dir := newWorker(t, first, fake)
-	list, err := nodefiles.LoadMembers(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range list {
-		if list[i].ID == worker.ID() {
-			list[i].Priority = pb.Priority_PRIORITY_PREFER
-		}
-	}
-	worker.takeMembers(list)
-	if l, err := nodefiles.LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_PREFER {
-		t.Fatalf("node.json holds the priority %v (%v), want the one the list gives, %v", l.Priority, err, pb.Priority_PRIORITY_PREFER)
-	}
-}
-
 // A worker whose members.json holds a list it cannot run with is refused,
 // with an error naming the file and what is wrong.
 func TestNewCoreRefusesAWorkerWithABadMemberList(t *testing.T) {
@@ -241,7 +202,10 @@ func TestWorkerKeepsLastKnownAddresses(t *testing.T) {
 	}
 	other := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
 	otherID := uuid.MustParse(other.GetId())
-	worker.takeMembers(append(list, nodefiles.Member{ID: otherID, CertPublicKey: other.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID}))
+	list = append(list, nodefiles.Member{ID: otherID, CertPublicKey: other.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID})
+	if err := worker.takeMembers(join.MemberList{Members: list}); err != nil {
+		t.Fatal(err)
+	}
 	if got := savedAddrs(t, dir); len(got) != 3 || got[first.ID()] != firstAddr || got[otherID] != "" {
 		t.Fatalf("members.json holds the addresses %v; want three members, the first node at its last known address", got)
 	}

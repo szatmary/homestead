@@ -184,13 +184,37 @@ func CheckReplicator(s *store.Store, id uuid.UUID) error {
 	if !ok {
 		return fmt.Errorf("%w: the member list has no node record of %s", ErrNotReplicator, id)
 	}
-	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		return fmt.Errorf("%w: the member list records %s as %v, not APPROVED", ErrNotReplicator, id, n.GetState())
+	return replicatorRefusal(n)
+}
+
+// Replicators returns the node records of s that CheckReplicator accepts,
+// in store order: the approved, leader-eligible members. A record that Check
+// refuses is an error naming its key.
+func Replicators(s *store.Store) ([]*pb.NodeRecord, error) {
+	nodes, err := Nodes(s)
+	if err != nil {
+		return nil, err
 	}
-	// Node checked the priority: NEVER is the one valid priority without a
+	var replicators []*pb.NodeRecord
+	for _, n := range nodes {
+		if replicatorRefusal(n) == nil {
+			replicators = append(replicators, n)
+		}
+	}
+	return replicators, nil
+}
+
+// replicatorRefusal is the rule of CheckReplicator for n, a node record that
+// Check accepts: nil if it is APPROVED with a rank, and otherwise an error
+// that satisfies errors.Is(err, ErrNotReplicator), naming the node and why.
+func replicatorRefusal(n *pb.NodeRecord) error {
+	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		return fmt.Errorf("%w: the member list records %s as %v, not APPROVED", ErrNotReplicator, n.GetId(), n.GetState())
+	}
+	// Check checked the priority: NEVER is the one valid priority without a
 	// rank.
 	if n.GetPriority() == pb.Priority_PRIORITY_NEVER {
-		return fmt.Errorf("%w: the member list records %s as a worker (priority %v)", ErrNotReplicator, id, n.GetPriority())
+		return fmt.Errorf("%w: the member list records %s as a worker (priority %v)", ErrNotReplicator, n.GetId(), n.GetPriority())
 	}
 	return nil
 }

@@ -41,6 +41,10 @@ func (p peers) Members(ctx context.Context, req *pb.MembersRequest, stream pbcon
 	return p.joins.Members(ctx, req, stream)
 }
 
+func (p peers) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
+	return p.joins.Leave(ctx, req)
+}
+
 // servePeer serves h as n's port until the test ends, and returns its
 // address.
 func servePeer(t *testing.T, n *nodetest.Node, h pbconnect.PeerServiceHandler) string {

@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -570,6 +571,48 @@ func TestCheckReplicator(t *testing.T) {
 				t.Fatalf("CheckReplicator = %v, want an error naming %s and saying %q", err, id, tc.word)
 			}
 		})
+	}
+}
+
+// Replicators returns just the records CheckReplicator accepts: approved,
+// ranked members, and no PENDING, REMOVED or NEVER node.
+func TestReplicators(t *testing.T) {
+	f := storetest.New(t)
+	approved := pb.NodeState_NODE_STATE_APPROVED
+	want := map[string]bool{}
+	for _, n := range []struct {
+		state      pb.NodeState
+		priority   pb.Priority
+		replicator bool
+	}{
+		{approved, pb.Priority_PRIORITY_PREFER, true},
+		{approved, pb.Priority_PRIORITY_AVOID, true},
+		{approved, pb.Priority_PRIORITY_NEVER, false},
+		{pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL, false},
+		{pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL, false},
+	} {
+		id := uuid.New()
+		b, err := proto.Marshal(recordstest.Node(t, id, n.state, n.priority))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Store.Put(f.Clock, store.Key{Kind: store.KindNode, ID: id.String()}, b, n.state == pb.NodeState_NODE_STATE_REMOVED); err != nil {
+			t.Fatal(err)
+		}
+		if n.replicator {
+			want[id.String()] = true
+		}
+	}
+	replicators, err := Replicators(f.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, n := range replicators {
+		got[n.GetId()] = true
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("Replicators = %v, want %v", got, want)
 	}
 }
 

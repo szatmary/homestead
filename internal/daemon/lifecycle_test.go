@@ -1,0 +1,320 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// memberListOf returns the member list that core serves (join.Server.Members):
+// its APPROVED and REMOVED node records, with their stamps.
+func memberListOf(t *testing.T, core *Core) join.MemberList {
+	t.Helper()
+	recs, err := core.Store().List(store.KindNode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list join.MemberList
+	for _, r := range recs {
+		n, err := records.CheckedNode(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := n.GetState(); s == pb.NodeState_NODE_STATE_APPROVED || s == pb.NodeState_NODE_STATE_REMOVED {
+			list.Members = append(list.Members, nodefiles.Member{ID: uuid.MustParse(n.GetId()), CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
+			list.Records = append(list.Records, r)
+		}
+	}
+	return list
+}
+
+// promotion has first, which leads, rank worker AVOID, and returns the
+// promotion that worker's taking of first's member list calls for, not yet
+// made.
+func promotion(t *testing.T, first, worker *Core) *roleChange {
+	t.Helper()
+	if err := first.SetPriority(worker.ID(), pb.Priority_PRIORITY_AVOID); err != nil {
+		t.Fatal(err)
+	}
+	var change *roleChange
+	if err := worker.takeMembers(memberListOf(t, first)); !errors.As(err, &change) {
+		t.Fatalf("the worker took a member list that ranks it with %v, want the promotion", err)
+	}
+	return change
+}
+
+// promoteWorker promotes worker, ranked AVOID by first, as Run does: it
+// makes the promotion, and reloads what the worker keeps of its new store, as
+// the next run of its tasks does as it starts. It then merges first's store
+// into the worker's, as the worker's replicator does.
+func promoteWorker(t *testing.T, first, worker *Core) {
+	t.Helper()
+	if err := promotion(t, first, worker).make(); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.reload(); err != nil {
+		t.Fatal(err)
+	}
+	mergeInto(t, first, worker)
+}
+
+// mergeInto gives to every record of from's store that wins against its own
+// (store.ApplyBatch), and has it take them in, as a merge does.
+func mergeInto(t *testing.T, from, to *Core) {
+	t.Helper()
+	recs, err := from.Store().NewerThan(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := to.held.Load()
+	if err := h.store.ApplyBatch(h.hlc, recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := to.reload(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deliverWrap has first's housekeeping wrap the data key for every
+// leader-eligible node, and merges first's store, with the wrap for worker,
+// into worker's.
+func deliverWrap(t *testing.T, first, worker *Core) {
+	t.Helper()
+	if leading := newHousekeeping(first, first.held.Load()).round(t.Context(), true); !leading {
+		t.Fatal("the first node does not lead, to run its housekeeping")
+	}
+	if !hasRecord(t, first, wrapKeyFor(t, first, worker.ID())) {
+		t.Fatal("the first node's housekeeping wrote no wrap for the promoted worker")
+	}
+	mergeInto(t, first, worker)
+}
+
+// A promoted worker holds a store at once, seeded with the cluster's node
+// records, but it is not eligible until its wrap of the data key arrives,
+// which the leader's housekeeping writes: however long its probation has
+// passed, without the wrap it never says it is eligible.
+func TestPromotedNodeIsNotEligibleUntilItsWrapArrives(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, dir := newWorker(t, first, fake)
+	promoteWorker(t, first, worker)
+
+	if l, err := nodefiles.LoadLocal(dir); err != nil || l.Priority != pb.Priority_PRIORITY_AVOID {
+		t.Fatalf("node.json holds the priority %v (%v), want the rank the list gives, %v", l.Priority, err, pb.Priority_PRIORITY_AVOID)
+	}
+	if _, err := os.Stat(nodefiles.MembersPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the promoted worker's members.json: %v, want it deleted", err)
+	}
+	for _, id := range []uuid.UUID{first.ID(), worker.ID()} {
+		mine, ok, err := worker.Store().Get(nodeKey(id))
+		if err != nil || !ok {
+			t.Fatalf("the promoted worker's store holds no record of node %s: %v", id, err)
+		}
+		if theirs, _, _ := first.Store().Get(nodeKey(id)); mine.Stamp != theirs.Stamp {
+			t.Errorf("the promoted worker holds node %s's record stamped %+v, want the first node's stamp, %+v", id, mine.Stamp, theirs.Stamp)
+		}
+	}
+
+	fake.Advance(worker.probationPeriod() + time.Second) // housekeeping held back
+	if worker.status().Eligible {
+		t.Fatal("the promoted worker is eligible with no wrap of the data key")
+	}
+	mergeInto(t, first, worker)
+	if worker.status().Eligible {
+		t.Fatal("the promoted worker is eligible with no wrap of the data key, after a merge")
+	}
+	deliverWrap(t, first, worker)
+	if !worker.status().Eligible {
+		t.Fatal("the promoted worker is not eligible once its wrap arrived, its probation past")
+	}
+	if _, err := worker.Keyring().OpenSecret(worker.Store(), secrets.SecretCAKey); err != nil {
+		t.Fatalf("the promoted worker does not open the CA key with the data key from its wrap: %v", err)
+	}
+}
+
+// A promoted worker starts its probation as it is promoted: the time it ran
+// as a worker does not count.
+func TestPromotedNodeServesItsProbationFromThePromotion(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	probation := first.probationPeriod()
+	worker, _ := newWorker(t, first, fake)
+
+	fake.Advance(probation - time.Second) // as a worker
+	promoteWorker(t, first, worker)
+	deliverWrap(t, first, worker)
+	fake.Advance(2 * time.Second) // a probation since the worker started
+	if worker.status().Eligible {
+		t.Fatal("the promoted worker is eligible two seconds after its promotion")
+	}
+	fake.Advance(probation - 2*time.Second)
+	if !worker.status().Eligible {
+		t.Fatal("the promoted worker is not eligible once a probation has passed since its promotion")
+	}
+}
+
+// A role change makes its steps in an order such that a crash at any point
+// leaves files that NewCore accepts, as the priority in node.json says: it
+// removes the file of the other role, which the change left, and logs that
+// at Warn.
+func TestRoleChangeCutShortByACrash(t *testing.T) {
+	// Each crash leaves the files of a node in dir, which it returns, as the
+	// change left them, with nothing open.
+	for _, tc := range []struct {
+		name     string
+		crash    func(t *testing.T, fake *clock.Fake) string
+		worker   bool                    // what the node starts again as
+		leftover func(dir string) string // the file removed: store.db or members.json
+	}{
+		{"promotion, after creating the store", func(t *testing.T, fake *clock.Fake) string {
+			first, _ := bootstrapped(t, fake)
+			worker, dir := newWorker(t, first, fake)
+			list := memberListOf(t, first)
+			if err := createStore(nodefiles.StorePath(dir), hlc.New(worker.ID(), fake, hlc.Stamp{}), list.Records); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, true, nodefiles.StorePath},
+		{"promotion, after saving the rank", func(t *testing.T, fake *clock.Fake) string {
+			first, _ := bootstrapped(t, fake)
+			worker, dir := newWorker(t, first, fake)
+			promotion(t, first, worker)
+			return dir
+		}, false, nodefiles.MembersPath},
+		{"demotion, after saving the member list", func(t *testing.T, fake *clock.Fake) string {
+			first, dir := bootstrapped(t, fake)
+			if err := nodefiles.SaveMembers(dir, memberListOf(t, first).Members); err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, false, nodefiles.MembersPath},
+		{"demotion, after saving NEVER", func(t *testing.T, fake *clock.Fake) string {
+			first, dir := bootstrapped(t, fake)
+			members := memberListOf(t, first).Members
+			for i := range members {
+				members[i].Priority = pb.Priority_PRIORITY_NEVER
+			}
+			if _, err := first.demoteWith(members, uuid.New()); err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, true, nodefiles.StorePath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := clock.NewFake(start)
+			dir := tc.crash(t, fake)
+			restarted, lines := newLoggingCore(t, dir, fake)
+			if restarted.holdsStore() == tc.worker {
+				t.Fatalf("the node starts again holding a store: %v; want it a worker: %v", restarted.holdsStore(), tc.worker)
+			}
+			if _, err := os.Stat(tc.leftover(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s: %v, want it removed", tc.leftover(dir), err)
+			}
+			if got := lines.take(); !slices.ContainsFunc(got, func(l string) bool {
+				return strings.HasPrefix(l, "WARN removed a file left by a change of this node's role that did not finish") && strings.Contains(l, "file="+tc.leftover(dir))
+			}) {
+				t.Fatalf("logged %q, want a warning that names %s", got, tc.leftover(dir))
+			}
+		})
+	}
+}
+
+// A change of a node record that SetPriority or RemoveNode cannot make is an
+// error that says why, and writes nothing.
+func TestNodeChangesThatAreRefused(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	pending := approve(t, first, pb.NodeState_NODE_STATE_PENDING).ID
+	approved := approve(t, first, pb.NodeState_NODE_STATE_APPROVED).ID
+	unknown := uuid.New()
+	for _, tc := range []struct {
+		name   string
+		change func() error
+		says   string
+	}{
+		{"an invalid priority", func() error { return first.SetPriority(approved, pb.Priority(99)) }, "invalid priority"},
+		{"the priority of a PENDING node", func() error { return first.SetPriority(pending, pb.Priority_PRIORITY_AVOID) }, "only an APPROVED member's priority may change"},
+		{"the priority of an unknown node", func() error { return first.SetPriority(unknown, pb.Priority_PRIORITY_AVOID) }, "holds no record"},
+		{"NEVER for an unknown node", func() error { return first.SetPriority(unknown, pb.Priority_PRIORITY_NEVER) }, "holds no record"},
+		{"the removal of a PENDING node", func() error { return first.RemoveNode(pending) }, "reject its join instead"},
+		{"the removal of an unknown node", func() error { return first.RemoveNode(unknown) }, "holds no record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, err := first.Store().Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.change(); err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("the change = %v, want an error saying %q", err, tc.says)
+			}
+			if after, err := first.Store().Digest(); err != nil || !slices.Equal(after, before) {
+				t.Fatalf("the refused change changed the store (%v)", err)
+			}
+		})
+	}
+}
+
+// RemoveNode records an APPROVED node as REMOVED, sticky, so that no later
+// change of it wins; a node already REMOVED is left as it is.
+func TestRemoveNodeRecordsTheNodeRemoved(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	peer := approve(t, first, pb.NodeState_NODE_STATE_APPROVED).ID
+	if err := first.RemoveNode(peer); err != nil {
+		t.Fatal(err)
+	}
+	removed, ok, err := first.Store().Get(nodeKey(peer))
+	if err != nil || !ok || !removed.Sticky {
+		t.Fatalf("the removed node's record: %+v, %v, %v; want it live and sticky", removed, ok, err)
+	}
+	if n, _, err := records.Node(first.Store(), peer); err != nil || n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		t.Fatalf("the removed node's record is %v (%v), want REMOVED", n.GetState(), err)
+	}
+	if err := first.RemoveNode(peer); err != nil {
+		t.Fatalf("removing a REMOVED node again = %v, want nil", err)
+	}
+	if again, _, _ := first.Store().Get(nodeKey(peer)); again.Stamp != removed.Stamp {
+		t.Fatal("removing a REMOVED node again wrote its record again")
+	}
+}
+
+// Only the leader writes, so a node that does not lead refuses every change
+// of a node record, naming the leader, or saying there is none.
+func TestNodeChangesNeedTheLeader(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	peer := withPeer(t, first, fake)
+	promote(t, first, peer)
+	for name, change := range map[string]func() error{
+		"SetPriority": func() error { return first.SetPriority(peer, pb.Priority_PRIORITY_AVOID) },
+		"SetPriority NEVER of itself": func() error {
+			return first.SetPriority(first.ID(), pb.Priority_PRIORITY_NEVER)
+		},
+		"RemoveNode":        func() error { return first.RemoveNode(peer) },
+		"RemoveNode itself": func() error { return first.RemoveNode(first.ID()) },
+	} {
+		if err := change(); !errors.Is(err, ErrNotLeader) {
+			t.Errorf("%s on a node that does not lead = %v, want ErrNotLeader", name, err)
+		}
+	}
+}

@@ -36,6 +36,8 @@ const (
 	PeerServiceRenewCertProcedure = "/homestead.v1.PeerService/RenewCert"
 	// PeerServiceMembersProcedure is the procedure name of the PeerService's Members RPC.
 	PeerServiceMembersProcedure = "/homestead.v1.PeerService/Members"
+	// PeerServiceLeaveProcedure is the procedure name of the PeerService's Leave RPC.
+	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
 )
 
 var (
@@ -79,6 +81,13 @@ var (
 			StreamType: connect.StreamTypeServer,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Members"),
 			Procedure:  PeerServiceMembersProcedure,
+		}
+	})
+	peerServiceLeaveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Leave"),
+			Procedure:  PeerServiceLeaveProcedure,
 		}
 	})
 )
@@ -128,6 +137,14 @@ type PeerServiceClient interface {
 	// responder stops, and FailedPrecondition from a worker, which holds no
 	// list to serve.
 	Members(context.Context, *v1.MembersRequest) (PeerServiceMembersClientStream, error)
+	// Leave asks the leader to remove the caller from the cluster (spec §12,
+	// "Leaving and removal"): the leader records it as REMOVED, under the rule
+	// that the last leader-eligible node is never removed. Like RenewCert, only
+	// the leader answers, and the call is never relayed, since the caller's
+	// identity, from its certificate, is what it asks about: any other node
+	// refuses it with FailedPrecondition and a NotLeader detail. A caller
+	// already removed is refused as removed.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -221,6 +238,14 @@ type PeerServiceHandler interface {
 	// responder stops, and FailedPrecondition from a worker, which holds no
 	// list to serve.
 	Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error
+	// Leave asks the leader to remove the caller from the cluster (spec §12,
+	// "Leaving and removal"): the leader records it as REMOVED, under the rule
+	// that the last leader-eligible node is never removed. Like RenewCert, only
+	// the leader answers, and the call is never relayed, since the caller's
+	// identity, from its certificate, is what it asks about: any other node
+	// refuses it with FailedPrecondition and a NotLeader detail. A caller
+	// already removed is refused as removed.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -234,6 +259,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceReplicateSpec(), Handler: adapter.replicate},
 		connect.Method{Spec: peerServiceRenewCertSpec(), Handler: adapter.renewCert},
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
+		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
 	)
 }
 
@@ -294,6 +320,10 @@ func (UnimplementedPeerServiceHandler) Members(context.Context, *v1.MembersReque
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Members is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Leave is not implemented")
+}
+
 type peerServiceClient struct {
 	client *connect.Client
 }
@@ -344,6 +374,14 @@ func (c *peerServiceClient) Members(ctx context.Context, req *v1.MembersRequest)
 		return PeerServiceMembersClientStream{}, err
 	}
 	return PeerServiceMembersClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.LeaveResponse, error) {
+	var res v1.LeaveResponse
+	if err := c.client.CallUnary(ctx, peerServiceLeaveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -410,4 +448,16 @@ func (h peerServiceHandler) members(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return h.svc.Members(ctx, &req, PeerServiceMembersServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) leave(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LeaveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Leave(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

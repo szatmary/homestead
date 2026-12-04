@@ -103,11 +103,15 @@ func lastKnownAddrs(self uuid.UUID, members []nodefiles.Member) []membership.Pee
 // stream sends (takeMembers). It moves to the leader whenever another node
 // leads. A stream that ends is followed again, from the node chosen then, at
 // the next membership.Interval; its error is logged at Warn when the errors
-// from that peer start or change, and the next list from it at Info. A peer
-// refusing this node as removed (transport.ErrRemoved) is an error, which
-// stops the node, as renewCerts's is. It saves members.json whenever the
-// table knows a new address for a member, looking when the table or the
-// member view changes and every membership.Interval.
+// from that peer start or change, and the next list from it at Info. It
+// saves members.json whenever the table knows a new address for a member,
+// looking when the table or the member view changes and every
+// membership.Interval.
+//
+// Two endings of a stream end followMembers with their error: a peer
+// refusing this node as removed (transport.ErrRemoved), which ends the node,
+// as renewCerts's does, and a list that ranks this node, which ends the run
+// with its promotion (*roleChange).
 func (c *Core) followMembers(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
@@ -139,7 +143,7 @@ func (c *Core) followMembers(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ended:
-			if errors.Is(following.err, transport.ErrRemoved) {
+			if errors.Is(following.err, transport.ErrRemoved) || errors.As(following.err, new(*roleChange)) {
 				return following.err
 			}
 			following, resting = nil, true
@@ -187,39 +191,50 @@ func (r *membersRun) stop() {
 // followMembersOf follows the Members stream of peer, at addr, in a
 // goroutine of its own, until ctx ends, the run is stopped, or the stream
 // ends, and keeps in the run the error it ended with. It logs to failures
-// any such error but a refusal of this node as removed, which stops the node
-// (followMembers).
+// any such error but those that end followMembers, and a failed promotion,
+// which takeMembers logs.
 func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string, failures *failureLog[uuid.UUID]) *membersRun {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &membersRun{peer: peer, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
-		r.err = join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(members []nodefiles.Member) {
+		r.err = join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(list join.MemberList) error {
 			failures.recovered(peer, "following the member list of peer works again")
-			c.takeMembers(members)
+			return c.takeMembers(list)
 		})
-		if r.err != nil && !errors.Is(r.err, transport.ErrRemoved) {
+		if r.err != nil && !errors.Is(r.err, transport.ErrRemoved) && !errors.As(r.err, new(*roleChange)) && !errors.Is(r.err, errPromotion) {
 			failures.failed(peer, "following the member list of peer failed", r.err)
 		}
 	}()
 	return r
 }
 
-// takeMembers makes members, a member list just received, this worker's
-// member view: the Table forgets every node that left the list, node.json is
-// saved if this node's own priority changed (keepOwnPriority), and
-// members.json is saved, with the last known address of each member. A
-// change of this node's own priority to one other than NEVER is logged at
-// Warn: a worker cannot yet become leader-eligible, and runs on as a worker.
-func (c *Core) takeMembers(members []nodefiles.Member) {
-	for _, id := range c.view.set(members) {
+// takeMembers makes list, a member list just received, this worker's member
+// view: the Table forgets every node that left the list, and members.json is
+// saved, with the last known address of each member. A list that ranks this
+// node calls for its promotion to leader-eligible (spec §12, "Role
+// changes"): takeMembers makes ready the files of a node that holds a store
+// (promote), and returns the *roleChange that ends the run, which Run
+// completes. A promotion that fails is an error, wrapping errPromotion,
+// logged at Error: it ends the stream, which followMembers follows again at
+// the next membership.Interval, and so tries the promotion again.
+func (c *Core) takeMembers(list join.MemberList) error {
+	for _, id := range c.view.set(list.Members) {
 		c.table.Forget(id)
 	}
 	c.announceViewChange()
-	if priority, changed := c.keepOwnPriority(); changed && priority != pb.Priority_PRIORITY_NEVER {
-		c.cfg.Log.Warn("the member list gives this node a priority other than NEVER, which is not yet supported: a worker cannot become leader-eligible, and this node runs on as a worker", "priority", priority)
+	c.cached.take(list.Members, c.table.KnownAddrs())
+	priority, ranked := c.view.own()
+	if !ranked {
+		return nil
 	}
-	c.cached.take(members, c.table.KnownAddrs())
+	change, err := c.promote(list, priority)
+	if err != nil {
+		c.promotions.failed(struct{}{}, "promoting this worker to leader-eligible failed: it runs on as a worker, and tries again", err)
+		return fmt.Errorf("%w: %w", errPromotion, err)
+	}
+	c.promotions.recovered(struct{}{}, "promoting this worker to leader-eligible works again")
+	return change
 }
 
 // take saves members, a new member list, as members.json, with each member
@@ -242,17 +257,7 @@ func (m *memberCache) readdress(addrs []membership.PeerAddr) {
 // saveLocked saves members, with the addresses addrs gives, unless members.json
 // holds that already. m.mu must be held.
 func (m *memberCache) saveLocked(members []nodefiles.Member, addrs []membership.PeerAddr) {
-	known := make(map[uuid.UUID]string, len(m.members)+len(addrs))
-	for _, held := range m.members {
-		known[held.ID] = held.Addr
-	}
-	for _, p := range addrs {
-		known[p.ID] = p.Addr
-	}
-	next := slices.Clone(members)
-	for i := range next {
-		next[i].Addr = known[next[i].ID]
-	}
+	next := addressed(members, m.members, addrs)
 	if slices.EqualFunc(next, m.members, sameMember) {
 		return
 	}
@@ -264,14 +269,32 @@ func (m *memberCache) saveLocked(members []nodefiles.Member, addrs []membership.
 	m.members = next
 }
 
+// addressed returns members, a member list, with each member at the address
+// addrs, a table's, gives it, or at the address held, a list before it, gives
+// it if addrs gives none.
+func addressed(members, held []nodefiles.Member, addrs []membership.PeerAddr) []nodefiles.Member {
+	known := make(map[uuid.UUID]string, len(held)+len(addrs))
+	for _, m := range held {
+		known[m.ID] = m.Addr
+	}
+	for _, p := range addrs {
+		known[p.ID] = p.Addr
+	}
+	next := slices.Clone(members)
+	for i := range next {
+		next[i].Addr = known[next[i].ID]
+	}
+	return next
+}
+
 // sameMember reports whether a and b say the same of a member.
 func sameMember(a, b nodefiles.Member) bool {
 	return a.ID == b.ID && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers
-// heartbeats, and refuses RenewCert, as a node that does not lead, naming
-// the leader (join.Server.RenewCert). It holds no store, so it refuses the
+// heartbeats, and refuses RenewCert and Leave, as a node that does not lead,
+// naming the leader (join.Server). It holds no store, so it refuses the
 // calls that carry store records, and Members, with FailedPrecondition.
 type workerPeerService struct {
 	id     uuid.UUID
@@ -303,6 +326,10 @@ func (w workerPeerService) Replicate(context.Context, *pb.ReplicateRequest, pbco
 
 func (w workerPeerService) Members(context.Context, *pb.MembersRequest, pbconnect.PeerServiceMembersServerStream) error {
 	return w.holdsNoStore("Members")
+}
+
+func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
+	return w.joins.Leave(ctx, req)
 }
 
 // holdsNoStore is a worker's refusal of call, which needs a store.

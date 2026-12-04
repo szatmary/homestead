@@ -602,6 +602,38 @@ func TestKeyringCurrent(t *testing.T) {
 	}
 }
 
+// HoldsCurrent says whether the keyring holds the current data key: not while
+// no key is current, nor while this node's wrap of it has not arrived.
+func TestKeyringHoldsCurrent(t *testing.T) {
+	f := newFixture(t)
+	me := mustIdentity(t)
+	dk := mustDataKey(t)
+	k := NewKeyring(me, cluster)
+	holds := func(want bool, when string) {
+		t.Helper()
+		if got, err := k.HoldsCurrent(f.Store); err != nil || got != want {
+			t.Fatalf("HoldsCurrent %s = %v, %v; want %v", when, got, err, want)
+		}
+	}
+
+	holds(false, "with the setting unset")
+	f.setCurrent(t, dk.ID)
+	holds(false, "before the wrap arrives")
+	f.wrapFor(t, dk, me)
+	mustRefresh(t, k, f.Store)
+	holds(true, "once the wrap unwraps")
+}
+
+func TestKeyringHoldsCurrentOnClosedStoreIsError(t *testing.T) {
+	f := newFixture(t)
+	if err := f.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewKeyring(mustIdentity(t), cluster).HoldsCurrent(f.Store); !errors.Is(err, store.ErrClosed) {
+		t.Fatalf("HoldsCurrent = %v, want store.ErrClosed", err)
+	}
+}
+
 func TestKeyringCurrentWithEmptySettingIsError(t *testing.T) {
 	f := newFixture(t)
 	f.setCurrent(t, "")

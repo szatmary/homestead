@@ -214,9 +214,22 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 	return latest, err
 }
 
-// Wipe deletes every record, markers included, in one transaction.
-func (s *Store) Wipe() error {
-	return s.update(func(tx *bbolt.Tx) error {
+// Replace makes recs, records received from another node, the whole of the
+// store, in one transaction: a crash leaves the store as it was or as recs
+// make it, never empty between the two. It checks recs as ApplyBatch does,
+// before anything changes: a record of unknown kind, or a latest stamp more
+// than hlc.MaxDrift ahead of c, is an error, and the store and c are left as
+// they were. Of two records of recs at one key, the one that Wins is kept.
+//
+// Once the transaction commits, it announces the records it stored to
+// subscribers, in batch order. It announces nothing of the records it
+// removed: a subscriber that keeps state from the store must load it again.
+func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
+	if err := observeBatch(c, recs); err != nil {
+		return err
+	}
+	var stored []Record
+	err := s.update(func(tx *bbolt.Tx) error {
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
@@ -225,8 +238,15 @@ func (s *Store) Wipe() error {
 				return fmt.Errorf("create bucket %q: %w", k, err)
 			}
 		}
-		return nil
+		var err error
+		stored, err = putWinners(tx, recs)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.announce(stored)
+	return nil
 }
 
 func (s *Store) scanAll(fn func(Record) error) error {

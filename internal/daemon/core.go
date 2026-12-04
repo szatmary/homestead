@@ -11,6 +11,12 @@
 //     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
+//   - lifecycle.go: changing a node's priority, removing a node, leaving the
+//     cluster, and the hand-off of a leader that does either to itself;
+//   - role.go: a node's own role changes, which Run makes between runs of
+//     its tasks: promotion to leader-eligible, demotion to worker, and the
+//     end of a removed node;
+//   - resync.go: the resync of a node whose clock ran ahead;
 //   - renew.go: renewing this node's certificates;
 //   - leader.go: this node's status, leader choice, and the leader client;
 //   - write.go: the store writer, and keeping in-memory state in step with
@@ -131,10 +137,10 @@ type Core struct {
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
 
-	// The store, and what is kept of it; all nil on a worker.
-	store   *store.Store
-	hlc     *hlc.Clock
-	keyring *secrets.Keyring
+	// held is the store this node holds, and what is kept of it: nil on a
+	// worker. Run changes it, and cached, only between runs of the node's
+	// tasks, as the node's role changes (role.go, resync.go).
+	held atomic.Pointer[holding]
 
 	// cached is a worker's member list, as members.json holds it; nil on a
 	// node that holds a store.
@@ -154,7 +160,8 @@ type Core struct {
 	keyringMu   sync.Mutex          // serializes refreshKeyring, so its log follows the refreshes in order
 	keyFailures *failureLog[string] // of the key wraps for this node, by data key
 
-	ownRecord *failureLog[struct{}] // of this node's own node record, missing from its store
+	ownRecord  *failureLog[struct{}] // of this node's own node record, missing from its store
+	promotions *failureLog[struct{}] // of this worker's promotions to leader-eligible
 
 	usageMu sync.Mutex
 	usage   nodeinfo.Usage        // the latest usage sample
@@ -164,6 +171,20 @@ type Core struct {
 	// the member view changes, which the Table does not announce
 	// (membership.Table.OnChange, announceViewChange).
 	viewChanged chan struct{}
+	// roleDue wakes the role watch (watchRole) when the member view changes,
+	// or a hand-off ends.
+	roleDue chan struct{}
+	// refusals carries a store peer that refused this node's merge or follow
+	// as no replicator: the role watch asks it for this node's own record
+	// (learnOwnRecord).
+	refusals chan uuid.UUID
+	// leaving carries the end of this node's membership, as Leave decides
+	// it: Run deletes the node's cluster files and returns ErrNodeRemoved.
+	leaving chan error
+	// handoff serializes the hand-offs of a leader that demotes or removes
+	// itself (handOff), and the role watch's changes of this node's role
+	// with them.
+	handoff sync.Mutex
 	// housekeepingDue wakes housekeeping after a store change to a node
 	// record or a key wrap, which may leave the wraps out of step with the
 	// leader-eligible nodes (wakeHousekeeping).
@@ -178,9 +199,10 @@ type Core struct {
 // uninitialized. With one it loads the node's certificates, and, as the
 // priority in node.json says (isWorker), its store, or for a worker, which
 // holds none, its member list (members.json); a missing file, or a
-// certificate that does not match its key, is an error naming it. A store
-// that holds no node record of this node is not: the node runs outside the
-// cluster (OwnRecordMissing).
+// certificate that does not match its key, is an error naming it, and a file
+// of the other role, left by a role change that a crash cut short, is
+// removed. A store that holds no node record of this node is not an error:
+// the node runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -194,10 +216,14 @@ func NewCore(cfg Config) (*Core, error) {
 			Wired:    cfg.Facts.GetWired(),
 		}),
 		viewChanged:     make(chan struct{}, 1),
+		roleDue:         make(chan struct{}, 1),
+		refusals:        make(chan uuid.UUID, 1),
+		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
+		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 		renewals:        newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
@@ -215,7 +241,7 @@ func NewCore(cfg Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	worker, err := isWorker(cfg.DataDir, local.Priority)
+	worker, err := isWorker(cfg.DataDir, local.Priority, cfg.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -229,18 +255,29 @@ func NewCore(cfg Config) (*Core, error) {
 		}
 		return c, nil
 	}
-	s, err := store.Open(nodefiles.StorePath(cfg.DataDir))
+	s, stamps, err := c.openStore(id.ID)
 	if err != nil {
-		return nil, fmt.Errorf("daemon: open the store: %w", err)
+		return nil, err
 	}
-	latest, err := s.Latest()
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("daemon: read the latest stamp in the store: %w", err), s.Close())
-	}
-	if err := c.load(id, local.Priority, certs, s, hlc.New(id.ID, cfg.Clock, latest)); err != nil {
+	if err := c.load(id, local.Priority, certs, s, stamps); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return c, nil
+}
+
+// openStore opens the store in this node's directory, and returns it, with
+// the clock that stamps node id's writes to it, which starts from the latest
+// stamp it holds.
+func (c *Core) openStore(id uuid.UUID) (*store.Store, *hlc.Clock, error) {
+	s, err := store.Open(nodefiles.StorePath(c.cfg.DataDir))
+	if err != nil {
+		return nil, nil, fmt.Errorf("daemon: open the store: %w", err)
+	}
+	latest, err := s.Latest()
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("daemon: read the latest stamp in the store: %w", err), s.Close())
+	}
+	return s, hlc.New(id, c.cfg.Clock, latest), nil
 }
 
 // load sets up the state of a member that holds a store from its identity,
@@ -258,22 +295,24 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err != nil {
 		return err
 	}
-	keyring := secrets.NewKeyring(id, m.fingerprint)
-	unusable, err := keyring.Refresh(s)
-	if err != nil {
-		return err
-	}
 	probation, err := probationOf(s)
 	if err != nil {
 		return err
 	}
-
-	c.store, c.hlc, c.keyring = s, stamps, keyring
-	c.probation.Store(int64(probation))
-	c.reportUnusable(unusable)
 	c.become(id, priority, m, view)
+	if err := c.hold(id, s, stamps); err != nil {
+		return err
+	}
+	c.probation.Store(int64(probation))
 	c.id = id // last: a Core with an identity is a member
 	return nil
+}
+
+// hold makes s, whose writes stamps stamps, the store this node holds, with
+// a new keyring of node id's, which it fills from s (refreshKeyring).
+func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) error {
+	c.held.Store(&holding{store: s, hlc: stamps, keyring: secrets.NewKeyring(id, c.fingerprint)})
+	return c.refreshKeyring()
 }
 
 // loadWorker sets up the state of a worker, which holds no store, from its
@@ -352,18 +391,33 @@ func (c *Core) requireMember(what string) *Core {
 	return c
 }
 
-// requireStore returns c if it is a member that holds a store, and panics
-// with a message naming what was asked of it otherwise: a worker holds none,
-// and nothing that needs one may be reached on it.
-func (c *Core) requireStore(what string) *Core {
-	if !c.requireMember(what).holdsStore() {
+// holding is the store a member holds, and what is kept of it.
+type holding struct {
+	store   *store.Store
+	hlc     *hlc.Clock       // stamps this node's writes to store
+	keyring *secrets.Keyring // the data keys this node unwraps from store
+}
+
+// requireStore returns what this member holds of its store, and panics with
+// a message naming what was asked of it otherwise: a worker holds none, and
+// nothing that needs one may be reached on it.
+func (c *Core) requireStore(what string) *holding {
+	return c.requireMember(what).heldStore(what)
+}
+
+// heldStore returns what this node holds of its store, and panics, as
+// requireStore does, if it holds none. It does not ask for a member: it
+// serves the loading of one too.
+func (c *Core) heldStore(what string) *holding {
+	h := c.held.Load()
+	if h == nil {
 		panic("daemon: " + what + " on a worker, which holds no store: its priority is NEVER")
 	}
-	return c
+	return h
 }
 
 // holdsStore reports whether this member holds a store: it is not a worker.
-func (c *Core) holdsStore() bool { return c.store != nil }
+func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
@@ -402,12 +456,14 @@ func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
 func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
 // Close closes the store of a member, which must not be running. An
-// uninitialized Core, and a worker, hold nothing to close.
+// uninitialized Core, a worker, and a node whose Run ended with
+// ErrNodeRemoved hold nothing to close.
 func (c *Core) Close() error {
-	if c.id == nil || !c.holdsStore() {
+	h := c.held.Load()
+	if h == nil {
 		return nil
 	}
-	if err := c.store.Close(); err != nil {
+	if err := h.store.Close(); err != nil {
 		return fmt.Errorf("daemon: close the store: %w", err)
 	}
 	return nil

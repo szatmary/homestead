@@ -133,6 +133,10 @@ func (peerService) Members(context.Context, *pb.MembersRequest, pbconnect.PeerSe
 	return connect.NewError(connect.CodeUnimplemented, "replication tests serve no member list")
 }
 
+func (peerService) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no leaving")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex
@@ -484,6 +488,47 @@ func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 	wantUnchanged(t, "server", p.server.Store, before)
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
+	}
+}
+
+// Fetch returns every record the server holds, markers included, and changes
+// neither store: it is the copy a node whose clock ran ahead takes in place
+// of its own.
+func TestFetchReturnsEveryRecordOfThePeer(t *testing.T) {
+	p := newPair(t)
+	putSecret(t, p.server, "a", "1")
+	deleteRecord(t, p.server, secretKey("a"))
+	putSecret(t, p.server, "b", "2")
+	putSecret(t, p.caller, "caller-only", "c")
+	callerBefore, serverBefore := all(t, p.caller.Store), all(t, p.server.Store)
+
+	got, err := Fetch(t.Context(), p.caller.Store, p.server.ID, p.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, serverBefore) {
+		t.Fatalf("Fetch = %+v, want every record of the server, %+v", got, serverBefore)
+	}
+	wantUnchanged(t, "caller", p.caller.Store, callerBefore)
+	wantUnchanged(t, "server", p.server.Store, serverBefore)
+	if got, want := p.calls.all(), []string{pbconnect.PeerServiceMergeProcedure}; !slices.Equal(got, want) {
+		t.Errorf("Fetch called %v, want only %v", got, want)
+	}
+}
+
+// Fetch takes records only from a peer that the caller's store records as a
+// node it may replicate with, and calls nothing otherwise.
+func TestFetchRefusesPeerThatMayNotReplicate(t *testing.T) {
+	for name, set := range mayNotReplicate {
+		t.Run(name, func(t *testing.T) {
+			p := newPair(t)
+			set(t, p)
+			_, err := Fetch(t.Context(), p.caller.Store, p.server.ID, p.client)
+			wantNotReplicator(t, p, err)
+			if got := p.calls.all(); len(got) != 0 {
+				t.Errorf("Fetch called %v, want no call", got)
+			}
+		})
 	}
 }
 

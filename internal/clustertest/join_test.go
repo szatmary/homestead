@@ -131,6 +131,14 @@ func nodeCertificate(t *testing.T, n *Node) *tls.Certificate {
 // cluster CA and the member list of checker's store.
 func (c *Cluster) peerService(t *testing.T, from string, cert *tls.Certificate, checker *Node, addr string) pbconnect.PeerServiceClient {
 	t.Helper()
+	return peerServiceOver(c.nodeClient(t, from, cert, checker), addr)
+}
+
+// nodeClient returns a node client that calls from the address from,
+// presenting cert, and checks the server against the cluster CA and the
+// member list of checker's store.
+func (c *Cluster) nodeClient(t *testing.T, from string, cert *tls.Certificate, checker *Node) *http.Client {
+	t.Helper()
 	caPEM, _ := checker.Core.CACertificates()
 	verify, err := ca.VerifyPeer(caPEM, memberLookup(t, checker), checker.clock.Now, false)
 	if err != nil {
@@ -140,6 +148,12 @@ func (c *Cluster) peerService(t *testing.T, from string, cert *tls.Certificate, 
 		func() (*tls.Certificate, error) { return cert, nil },
 		func(bool) func([][]byte) error { return verify })
 	t.Cleanup(client.CloseIdleConnections)
+	return client
+}
+
+// peerServiceOver returns the PeerService client of the node at addr, over
+// client.
+func peerServiceOver(client *http.Client, addr string) pbconnect.PeerServiceClient {
 	return pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(client, "https://"+addr)))
 }
 
@@ -1064,7 +1078,7 @@ func savedPriority(t *testing.T, n *Node, want pb.Priority) {
 
 // A removed node is refused both ways (spec §17 [6]): a member that calls it
 // refuses it as removed (ca.ErrRemoved), and its own heartbeat is refused,
-// which stops it (transport.ErrRemoved).
+// which stops it (daemon.ErrNodeRemoved).
 func TestRemovedNodeRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -1072,17 +1086,23 @@ func TestRemovedNodeRefused(t *testing.T) {
 		removed := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, removed), "the first node does not lead")
+		// Cut off, the removed node learns of its removal only once the link
+		// is back, and serves meanwhile.
+		c.Cut(leader, removed)
 		updateNode(t, leader, removed, func(rec *pb.NodeRecord) { rec.State = pb.NodeState_NODE_STATE_REMOVED })
 
-		peers := c.peerService(t, leader.addr, nodeCertificate(t, leader), leader, removed.addr)
+		// The leader's call, from an address the cut does not reach.
+		const callerAddr = "caller.test:7443"
+		peers := c.peerService(t, callerAddr, nodeCertificate(t, leader), leader, removed.addr)
 		ctx := transport.WithPeer(t.Context(), removed.Core.ID())
 		if _, err := peers.Heartbeat(ctx, &pb.HeartbeatRequest{}); !errors.Is(err, ca.ErrRemoved) {
 			t.Errorf("a heartbeat call to the removed node = %v, want ca.ErrRemoved", err)
 		}
 
-		c.Advance(oneRound)
-		if err := c.stoppedOnItsOwn(removed); !errors.Is(err, transport.ErrRemoved) {
-			t.Fatalf("the removed node stopped with %v, want transport.ErrRemoved", err)
+		c.Heal(leader, removed)
+		c.Advance(twoRounds)
+		if err := c.stoppedOnItsOwn(removed); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the removed node stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
 	})
 }

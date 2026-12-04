@@ -11,10 +11,11 @@ import (
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
-// replicate keeps this node's store in step with its peers' (spec §13) until
-// ctx ends:
+// replicate keeps h, the store this node holds, in step with its peers'
+// (spec §13) until ctx ends:
 //   - Merge on connect. It merges with every store peer (Table.StorePeers)
 //     once the peer becomes one, and marks the merge done for eligibility.
 //     A peer that sends a stamp too far ahead (hlc.ErrFuture) is marked
@@ -34,13 +35,19 @@ import (
 //
 // A node whose own record is missing from its store runs outside the
 // cluster: it stops every merge and its follow, and starts none, until the
-// record is back (Core.OwnRecordMissing).
+// record is back (Core.OwnRecordMissing). A peer that refuses a merge or the
+// follow as from no replicator is reported to the role watch (refusedBy):
+// its store may record this node demoted, which this node's own does not
+// yet. A peer that refuses this node as removed (transport.ErrRemoved) ends
+// replicate with that error, which ends the node, as the heartbeat runner's
+// does.
 //
 // It looks again whenever the Table changes, the member view changes, a merge
-// or a follow ends, and every membership.Interval.
-func (c *Core) replicate(ctx context.Context) {
+// or a follow ends, and every membership.Interval. It returns nil once ctx
+// ends.
+func (c *Core) replicate(ctx context.Context, h *holding) error {
 	ctx, cancel := context.WithCancel(ctx)
-	r := newReplicator(ctx, c)
+	r := newReplicator(ctx, c, h)
 	defer r.wg.Wait()
 	defer cancel()
 
@@ -51,10 +58,13 @@ func (c *Core) replicate(ctx context.Context) {
 		r.reconcile()
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-tableChanged:
 		case <-c.viewChanged:
 		case e := <-r.ended:
+			if errors.Is(e.err, transport.ErrRemoved) {
+				return e.err
+			}
 			r.handle(e)
 		case <-tick.C():
 			r.retry()
@@ -67,6 +77,7 @@ func (c *Core) replicate(ctx context.Context) {
 // ended on ended.
 type replicator struct {
 	core  *Core
+	held  *holding
 	ctx   context.Context
 	ended chan ending
 	wg    sync.WaitGroup
@@ -80,11 +91,11 @@ type replicator struct {
 	failures *failureLog[uuid.UUID] // of the merges, by peer
 }
 
-// newReplicator returns c's replicator, whose merges and follow run until ctx
-// ends.
-func newReplicator(ctx context.Context, c *Core) *replicator {
+// newReplicator returns the replicator of c, which holds h, whose merges and
+// follow run until ctx ends.
+func newReplicator(ctx context.Context, c *Core, h *holding) *replicator {
 	return &replicator{
-		core: c, ctx: ctx, ended: make(chan ending), merges: map[uuid.UUID]*run{},
+		core: c, held: h, ctx: ctx, ended: make(chan ending), merges: map[uuid.UUID]*run{},
 		failures: newFailureLog[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer"),
 	}
 }
@@ -194,7 +205,7 @@ func (r *replicator) startMerge(peer uuid.UUID) {
 		return
 	}
 	m := r.start(peer, false, func(ctx context.Context) error {
-		return replication.MergeWith(ctx, c.store, c.hlc, peer, c.peerClient(addr))
+		return replication.MergeWith(ctx, r.held.store, r.held.hlc, peer, c.peerClient(addr))
 	})
 	r.merges[peer] = m
 }
@@ -207,7 +218,7 @@ func (r *replicator) startFollow(leader uuid.UUID) {
 		return
 	}
 	r.follow = r.start(leader, true, func(ctx context.Context) error {
-		return replication.Follow(ctx, c.store, c.hlc, leader, c.peerClient(addr))
+		return replication.Follow(ctx, r.held.store, r.held.hlc, leader, c.peerClient(addr))
 	})
 }
 
@@ -257,6 +268,7 @@ func (r *replicator) mergeEnded(e ending) {
 	default:
 		e.run.state = failed
 		r.failures.failed(peer, "merge with peer failed", e.err)
+		c.refusedBy(peer, e.err)
 	}
 }
 
@@ -275,6 +287,7 @@ func (r *replicator) followEnded(e ending) {
 	if errors.Is(e.err, hlc.ErrFuture) {
 		r.core.table.MarkSkewed(leader)
 	}
+	r.core.refusedBy(leader, e.err)
 	r.pausedOn = leader
 	r.core.cfg.Log.Warn("following the leader failed", "leader", leader, "err", e.err)
 }

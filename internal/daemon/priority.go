@@ -16,15 +16,23 @@ import (
 // node knows its rank before it reaches anyone: NewCore chooses from it alone
 // whether the node is a worker, which holds no store, or holds one
 // (isWorker). Bootstrap and the join save it first; the node saves it again
-// whenever its own record's priority changes (keepOwnPriority).
+// whenever its own record's priority changes to another rank
+// (keepOwnPriority), and as a step of a change across NEVER, a role change
+// (role.go), which orders its steps so that a crash at any point leaves
+// files that isWorker accepts:
+//   - a promotion creates store.db, saves its rank, then deletes
+//     members.json;
+//   - a demotion saves members.json, saves NEVER, then deletes store.db.
 
 // isWorker reports whether a member is a worker, from p, its own priority as
 // node.json in dir, its directory, records it: NEVER is a worker, which holds
-// no store, and a ranked priority a member that holds one. It checks that dir
-// holds a store just when p says it does. A priority that is not valid, as an
-// unspecified one, is an error naming node.json; a store missing, or one held
-// by a worker, is an error naming store.db.
-func isWorker(dir string, p pb.Priority) (bool, error) {
+// no store, and a ranked priority a member that holds one. A priority that is
+// not valid, as an unspecified one, is an error naming node.json, and a
+// ranked member's store missing an error naming store.db: no role change
+// leaves either. The file of the other role, left by a role change that a
+// crash cut short, is removed, and logged at Warn: store.db of a worker, or
+// members.json of a member that holds a store.
+func isWorker(dir string, p pb.Priority, log *slog.Logger) (bool, error) {
 	_, ranked, err := rank.PriorityValue(p)
 	if err != nil {
 		return false, fmt.Errorf("daemon: %s records no valid priority of this node (%w): its bootstrap or join did not finish; wipe the cluster state and set the node up again", nodefiles.LocalPath(dir), err)
@@ -35,10 +43,31 @@ func isWorker(dir string, p pb.Priority) (bool, error) {
 		return false, err
 	case ranked && !held:
 		return false, fmt.Errorf("daemon: %s is missing: this node's priority, in %s, is %v, so it holds a store", nodefiles.StorePath(dir), nodefiles.LocalPath(dir), p)
-	case !ranked && held:
-		return false, fmt.Errorf("daemon: %s exists, but this node's priority, in %s, is NEVER: it is a worker, which holds no store", nodefiles.StorePath(dir), nodefiles.LocalPath(dir))
+	}
+	leftover := nodefiles.MembersPath(dir)
+	if !ranked {
+		leftover = nodefiles.StorePath(dir)
+	}
+	removed, err := removeIfThere(leftover)
+	if err != nil {
+		return false, fmt.Errorf("daemon: remove %s, left by a role change that did not finish: %w", leftover, err)
+	}
+	if removed {
+		log.Warn("removed a file left by a change of this node's role that did not finish: this node's priority, in node.json, says it does not use it", "file", leftover, "priority", p)
 	}
 	return !ranked, nil
+}
+
+// removeIfThere removes the file at path, and reports whether there was one.
+func removeIfThere(path string) (bool, error) {
+	switch err := os.Remove(path); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // storeIn reports whether dir, a member's directory, holds a store.
@@ -70,31 +99,40 @@ func newOwnPriority(dir string, saved pb.Priority, log *slog.Logger) *ownPriorit
 	return &ownPriority{dir: dir, failures: newFailureLog[struct{}](log, slog.LevelError, ""), saved: saved}
 }
 
-// keep saves p in node.json unless node.json holds it already, and reports
-// whether it did not.
-func (o *ownPriority) keep(p pb.Priority) (changed bool) {
+// keep saves p in node.json unless node.json holds it already.
+func (o *ownPriority) keep(p pb.Priority) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if p == o.saved {
-		return false
+		return
 	}
 	if err := nodefiles.SavePriority(o.dir, p); err != nil {
 		o.failures.failed(struct{}{}, "saving this node's priority to node.json failed: it runs on, and would start again with the priority last saved", err)
-		return true
+		return
 	}
 	o.failures.recovered(struct{}{}, "saving this node's priority to node.json works again")
 	o.saved = p
-	return true
+}
+
+// save saves p in node.json, as a step of a role change, which fails with
+// its error. It is no failure of keep's: keep goes on as it was.
+func (o *ownPriority) save(p pb.Priority) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := nodefiles.SavePriority(o.dir, p); err != nil {
+		return err
+	}
+	o.saved = p
+	return nil
 }
 
 // keepOwnPriority saves to node.json this node's own priority, as the member
-// view's APPROVED record of it gives it, if it is not the priority saved
-// there. It returns that priority, and whether it was not; a view with no
-// APPROVED record of this node changes nothing.
-func (c *Core) keepOwnPriority() (pb.Priority, bool) {
-	p, approved := c.view.member(c.view.self)
-	if !approved {
-		return p, false
+// view's APPROVED record of it gives it, if that priority is ranked and is
+// not the priority saved there. A change to or from NEVER is a role change,
+// which saves the priority as one of its steps (role.go): a view that does
+// not rank this node changes nothing.
+func (c *Core) keepOwnPriority() {
+	if p, ranked := c.view.own(); ranked {
+		c.priority.keep(p)
 	}
-	return p, c.priority.keep(p)
 }

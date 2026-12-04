@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/x509"
 	"errors"
+	"io/fs"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -120,11 +122,13 @@ func TestExpiredCertRenews(t *testing.T) {
 
 		c.Start(removed)
 		c.Advance(oneRound)
-		if err := c.stoppedOnItsOwn(removed); !errors.Is(err, transport.ErrRemoved) {
-			t.Fatalf("the removed node stopped with %v, want transport.ErrRemoved", err)
+		if err := c.stoppedOnItsOwn(removed); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the removed node stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
-		if c.validNow(removed)() {
-			t.Fatal("the removed node renewed its certificates")
+		// Refused as removed, it renewed nothing, and deleted its
+		// certificates with the rest of its cluster files.
+		if _, err := nodefiles.LoadCerts(removed.dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the removed node's certificates: %v, want none", err)
 		}
 	})
 }

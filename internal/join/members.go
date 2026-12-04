@@ -110,16 +110,39 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	return list, nil
 }
 
+// MemberList is one member list a store holder serves (Members), checked: as
+// a worker keeps it, and as the store records it came from.
+type MemberList struct {
+	// Members are the APPROVED and REMOVED members, as members.json holds
+	// them, in order of UUID, with no address known.
+	Members []nodefiles.Member
+	// Records are the node records the list carried, with their stamps, in
+	// the order it carried them: what a worker that becomes leader-eligible
+	// seeds its store with.
+	Records []store.Record
+}
+
+// Own returns the node record of node self that l carries, with its stamp;
+// ok is false if l carries none.
+func (l MemberList) Own(self uuid.UUID) (r store.Record, ok bool) {
+	for _, r := range l.Records {
+		if r.Key.ID == self.String() {
+			return r, true
+		}
+	}
+	return store.Record{}, false
+}
+
 // FollowMembers follows the member list that node peer serves, with client
 // (Members), for node self, a worker, and calls apply with each list it
-// sends, checked, in order, until the stream or ctx ends. Each list must
-// hold live node records that records.Check accepts, each APPROVED or
-// REMOVED, and self's as APPROVED: a list that does not ends the stream.
-// FollowMembers names peer on its call (transport.WithPeer).
+// sends, checked (checkList), in order, until the stream or ctx ends, or
+// apply returns an error. FollowMembers names peer on its call
+// (transport.WithPeer).
 //
 // It returns nil only once ctx has ended. Any other ending is an error: the
-// peer's, which carries its code, or this node's own.
-func FollowMembers(ctx context.Context, self, peer uuid.UUID, client pbconnect.PeerServiceClient, apply func([]nodefiles.Member)) error {
+// peer's, which carries its code, this node's own, or apply's, which it
+// wraps.
+func FollowMembers(ctx context.Context, self, peer uuid.UUID, client pbconnect.PeerServiceClient, apply func(MemberList) error) error {
 	err := followMembers(transport.WithPeer(ctx, peer), self, client, apply)
 	if ctx.Err() != nil {
 		return nil
@@ -127,9 +150,25 @@ func FollowMembers(ctx context.Context, self, peer uuid.UUID, client pbconnect.P
 	return fmt.Errorf("join: follow the member list of node %s: %w", peer, err)
 }
 
+// MembersOf returns the member list that node peer serves, with client, to
+// node self, checked as FollowMembers checks each: the first the Members
+// stream sends. It names peer on its call (transport.WithPeer).
+func MembersOf(ctx context.Context, self, peer uuid.UUID, client pbconnect.PeerServiceClient) (MemberList, error) {
+	var list MemberList
+	errTaken := errors.New("the first list is taken")
+	err := followMembers(transport.WithPeer(ctx, peer), self, client, func(l MemberList) error {
+		list = l
+		return errTaken
+	})
+	if !errors.Is(err, errTaken) {
+		return MemberList{}, fmt.Errorf("join: read the member list of node %s: %w", peer, err)
+	}
+	return list, nil
+}
+
 // followMembers runs FollowMembers until the stream ends. It always returns
 // an error.
-func followMembers(ctx context.Context, self uuid.UUID, client pbconnect.PeerServiceClient, apply func([]nodefiles.Member)) error {
+func followMembers(ctx context.Context, self uuid.UUID, client pbconnect.PeerServiceClient, apply func(MemberList) error) error {
 	stream, err := client.Members(ctx, &pb.MembersRequest{})
 	if err != nil {
 		return err
@@ -142,8 +181,8 @@ func followMembers(ctx context.Context, self uuid.UUID, client pbconnect.PeerSer
 }
 
 // applyLists checks each list stream carries, and applies it, until
-// receiving or checking one fails. It always returns an error.
-func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream, apply func([]nodefiles.Member)) error {
+// receiving, checking or applying one fails. It always returns an error.
+func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream, apply func(MemberList) error) error {
 	for {
 		msg, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
@@ -152,20 +191,33 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 		if err != nil {
 			return err
 		}
-		_, nodes, err := checkMembers("the member list carries", msg.GetMembers())
+		list, err := checkList(self, msg)
 		if err != nil {
 			return err
 		}
-		for id, n := range nodes {
-			if s := n.GetState(); s != pb.NodeState_NODE_STATE_APPROVED && s != pb.NodeState_NODE_STATE_REMOVED {
-				return fmt.Errorf("join: the member list carries node %s as %v, where only APPROVED and REMOVED nodes belong", id, s)
-			}
+		if err := apply(list); err != nil {
+			return err
 		}
-		if own, ok := nodes[self]; !ok || own.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-			return fmt.Errorf("join: the member list carries no APPROVED record of this node, %s", self)
-		}
-		apply(memberEntries(nodes))
 	}
+}
+
+// checkList checks msg, a member list sent to node self: it must hold live
+// node records that records.Check accepts, each APPROVED or REMOVED, and
+// self's as APPROVED.
+func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
+	recs, nodes, err := checkMembers("the member list carries", msg.GetMembers())
+	if err != nil {
+		return MemberList{}, err
+	}
+	for id, n := range nodes {
+		if s := n.GetState(); s != pb.NodeState_NODE_STATE_APPROVED && s != pb.NodeState_NODE_STATE_REMOVED {
+			return MemberList{}, fmt.Errorf("join: the member list carries node %s as %v, where only APPROVED and REMOVED nodes belong", id, s)
+		}
+	}
+	if own, ok := nodes[self]; !ok || own.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		return MemberList{}, fmt.Errorf("join: the member list carries no APPROVED record of this node, %s", self)
+	}
+	return MemberList{Members: memberEntries(nodes), Records: recs}, nil
 }
 
 // memberEntries returns the APPROVED and REMOVED members among nodes, node

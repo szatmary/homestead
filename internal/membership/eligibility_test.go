@@ -12,9 +12,17 @@ import (
 // probation is the default probation period, a cluster setting.
 const probation = 60 * time.Second
 
+// holding returns a new Eligibility, on clk, of a node that holds the
+// cluster's data key: every rule but that one is left to the test.
+func holding(clk clock.Clock) *Eligibility {
+	e := NewEligibility(clk)
+	e.SetHoldsKey(true)
+	return e
+}
+
 func TestEligibleNeedsProbation(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	clk.Advance(59 * time.Second)
 	if e.Eligible(true, probation, nil) {
 		t.Error("eligible 59s after start; probation lasts 60s")
@@ -27,7 +35,7 @@ func TestEligibleNeedsProbation(t *testing.T) {
 
 func TestEligibleNeedsMergeWithEveryStorePeer(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	clk.Advance(probation)
 
 	if e.Eligible(true, probation, []uuid.UUID{a, b}) {
@@ -51,7 +59,7 @@ func TestEligibleNeedsMergeWithEveryStorePeer(t *testing.T) {
 }
 
 func TestInitExemption(t *testing.T) {
-	e := NewEligibility(clock.NewFake(start))
+	e := holding(clock.NewFake(start))
 	e.ExemptInit()
 	if !e.Eligible(true, probation, nil) {
 		t.Error("the node that ran init is not eligible at once")
@@ -59,7 +67,7 @@ func TestInitExemption(t *testing.T) {
 }
 
 func TestInitExemptionWaivesOnlyProbation(t *testing.T) {
-	e := NewEligibility(clock.NewFake(start))
+	e := holding(clock.NewFake(start))
 	e.ExemptInit()
 	if e.Eligible(true, probation, []uuid.UUID{a}) {
 		t.Error("exempt node eligible before merging with a store peer")
@@ -71,11 +79,16 @@ func TestInitExemptionWaivesOnlyProbation(t *testing.T) {
 	if e.Eligible(true, probation, nil) {
 		t.Error("exempt node eligible while a resync is pending")
 	}
+	e.SetResyncPending(false)
+	e.SetHoldsKey(false)
+	if e.Eligible(true, probation, nil) {
+		t.Error("exempt node eligible without the data key")
+	}
 }
 
 func TestResyncPendingBlocksEligibility(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	clk.Advance(probation)
 	e.SetResyncPending(true)
 	if e.Eligible(true, probation, nil) {
@@ -89,7 +102,7 @@ func TestResyncPendingBlocksEligibility(t *testing.T) {
 
 func TestUnrankedNeverEligible(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	clk.Advance(probation)
 	if e.Eligible(false, probation, nil) {
 		t.Error("a worker (no rank) is eligible")
@@ -98,7 +111,7 @@ func TestUnrankedNeverEligible(t *testing.T) {
 
 func TestRestartRestartsProbation(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	clk.Advance(probation)
 	e.Restart()
 	if e.Eligible(true, probation, nil) {
@@ -112,7 +125,7 @@ func TestRestartRestartsProbation(t *testing.T) {
 
 func TestRestartEndsInitExemption(t *testing.T) {
 	clk := clock.NewFake(start)
-	e := NewEligibility(clk)
+	e := holding(clk)
 	e.ExemptInit()
 	e.Restart()
 	if e.Eligible(true, probation, nil) {
@@ -121,5 +134,42 @@ func TestRestartEndsInitExemption(t *testing.T) {
 	clk.Advance(probation)
 	if !e.Eligible(true, probation, nil) {
 		t.Error("not eligible once the restarted probation has passed")
+	}
+}
+
+// A node that does not hold the cluster's data key is never eligible (spec
+// §12): a leader without it could neither sign certificates nor wrap the key
+// for anyone. A new Eligibility does not hold it until told.
+func TestEligibleNeedsTheDataKey(t *testing.T) {
+	clk := clock.NewFake(start)
+	e := NewEligibility(clk)
+	clk.Advance(probation)
+	if e.Eligible(true, probation, nil) {
+		t.Error("eligible before it is told it holds the data key")
+	}
+	e.SetHoldsKey(true)
+	if !e.Eligible(true, probation, nil) {
+		t.Error("not eligible once it holds the data key")
+	}
+	e.SetHoldsKey(false)
+	if e.Eligible(true, probation, nil) {
+		t.Error("eligible after it no longer holds the data key")
+	}
+}
+
+// Restart forgets every merge: the store the node merged is not the one it
+// holds now, so it merges with each store peer again.
+func TestRestartForgetsMerges(t *testing.T) {
+	clk := clock.NewFake(start)
+	e := holding(clk)
+	e.MarkMerged(a)
+	e.Restart()
+	clk.Advance(probation)
+	if e.Eligible(true, probation, []uuid.UUID{a}) {
+		t.Error("eligible after a restart, though it has not merged with store peer a since")
+	}
+	e.MarkMerged(a)
+	if !e.Eligible(true, probation, []uuid.UUID{a}) {
+		t.Error("not eligible once it has merged with store peer a again")
 	}
 }

@@ -29,7 +29,7 @@ func heardFrom(t *testing.T, core *Core, c clock.Clock) uuid.UUID {
 // the core closes.
 func newTestReplicator(t *testing.T, core *Core) *replicator {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := newReplicator(ctx, core)
+	r := newReplicator(ctx, core, core.held.Load())
 	t.Cleanup(func() {
 		cancel()
 		r.wg.Wait()
@@ -249,7 +249,8 @@ func TestNodeThatDidNotLeadHandsNothingOff(t *testing.T) {
 	before := &run{peer: peer, cancel: func() {}, state: done}
 	r.merges[peer] = before
 
-	stored, err := put(core.store, core.hlc, promotedRecord(t, core, peer))
+	h := core.held.Load()
+	stored, err := put(h.store, h.hlc, promotedRecord(t, core, peer))
 	if err != nil {
 		t.Fatal(err)
 	}

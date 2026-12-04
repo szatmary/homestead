@@ -645,7 +645,8 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 		// The write path deletes no APPROVED record, but a deletion may
 		// still arrive from a peer.
 		{"its record deleted", func(t *testing.T, core *Core, peer uuid.UUID) {
-			marker, err := core.store.Delete(core.hlc, nodeKey(peer))
+			h := core.held.Load()
+			marker, err := h.store.Delete(h.hlc, nodeKey(peer))
 			if err != nil {
 				t.Fatal(err)
 			}

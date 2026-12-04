@@ -173,7 +173,8 @@ func (c *Core) IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error
 	if err := c.requireMember("IssueCerts").checkLeading(); err != nil {
 		return nodefiles.Certs{}, err
 	}
-	rec, ok, err := records.Node(c.store, id)
+	h := c.heldStore("IssueCerts") // a node that leads holds a store
+	rec, ok, err := records.Node(h.store, id)
 	if err != nil {
 		return nodefiles.Certs{}, err
 	}
@@ -188,7 +189,7 @@ func (c *Core) IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error
 	if err != nil {
 		return nodefiles.Certs{}, err
 	}
-	auth, err := c.openAuthorities()
+	auth, err := c.openAuthorities(h)
 	if err != nil {
 		return nodefiles.Certs{}, err
 	}
@@ -217,13 +218,13 @@ func newAuthorities(now time.Time) (authorities, error) {
 }
 
 // openAuthorities returns the cluster's CAs: the certificates this node
-// holds, and the keys it opens from their secrets.
-func (c *Core) openAuthorities() (authorities, error) {
-	caKey, err := openPrivateKey[*mldsa.PrivateKey](c, secrets.SecretCAKey)
+// holds, and the keys it opens from their secrets in h, its store.
+func (c *Core) openAuthorities(h *holding) (authorities, error) {
+	caKey, err := openPrivateKey[*mldsa.PrivateKey](h, secrets.SecretCAKey)
 	if err != nil {
 		return authorities{}, err
 	}
-	webCAKey, err := openPrivateKey[*ecdsa.PrivateKey](c, secrets.SecretWebCAKey)
+	webCAKey, err := openPrivateKey[*ecdsa.PrivateKey](h, secrets.SecretWebCAKey)
 	if err != nil {
 		return authorities{}, err
 	}
@@ -231,11 +232,11 @@ func (c *Core) openAuthorities() (authorities, error) {
 	return authorities{caPEM: caPEM, caKey: caKey, webCAPEM: webCAPEM, webCAKey: webCAKey}, nil
 }
 
-// openPrivateKey opens the secret called name, a PKCS#8 private key, which
-// must be a K.
-func openPrivateKey[K any](c *Core, name string) (K, error) {
+// openPrivateKey opens the secret called name in h, a PKCS#8 private key,
+// which must be a K.
+func openPrivateKey[K any](h *holding, name string) (K, error) {
 	var zero K
-	der, err := c.keyring.OpenSecret(c.store, name)
+	der, err := h.keyring.OpenSecret(h.store, name)
 	if err != nil {
 		return zero, err
 	}

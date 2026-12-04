@@ -1,0 +1,365 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// Changing a node's role, and its membership (spec §12, "Role changes",
+// "Leaving and removal"). The leader writes the change of the node's record
+// (UpdateNode); the node itself then acts on its own record (role.go). Two
+// rules guard a change that ends a node's eligibility:
+//   - the last leader-eligible node cannot be demoted or removed
+//     (ErrLastEligible): the cluster would have no store, and no data key;
+//   - a leader that demotes or removes itself hands off first (handOff): a
+//     peer that will lead next must hold all it wrote, and the change.
+
+var (
+	// ErrLastEligible means a change would demote or remove the cluster's
+	// last leader-eligible node: the last APPROVED node whose priority is not
+	// NEVER, as the store records it (records.Replicators).
+	ErrLastEligible = errors.New("daemon: the last leader-eligible node cannot be demoted or removed")
+	// ErrHandoffTimeout means a leader that demotes or removes itself brought
+	// no leader-eligible peer up to date within HandoffTimeout: nothing was
+	// written, and the node still leads.
+	ErrHandoffTimeout = errors.New("daemon: no leader-eligible peer was brought up to date within the hand-off's time, so nothing changed")
+	// ErrHandoffUnconfirmed means a leader that demotes or removes itself
+	// wrote the change, but the peer it handed off to did not confirm that it
+	// holds it within HandoffTimeout. The node keeps its files, and deletes
+	// them once a leader-eligible peer confirms the change (watchRole).
+	ErrHandoffUnconfirmed = errors.New("daemon: the change is written, but no leader-eligible peer has confirmed it yet: this node keeps its files until one does")
+	// ErrNodeRemoved is how Run ends for a node that is no longer a member of
+	// its cluster: a peer refused it as removed, its own record became
+	// REMOVED, or it left (Leave). Its cluster files are deleted, and it is
+	// uninitialized: the daemon starts it again as such, with a new Core.
+	ErrNodeRemoved = errors.New("daemon: this node is no longer a member of its cluster: its cluster files are deleted, and it is uninitialized")
+)
+
+// HandoffTimeout bounds the hand-off of a leader that demotes or removes
+// itself, all of its steps together (handOff).
+const HandoffTimeout = 30 * time.Second
+
+// SetPriority sets the priority of node id, an APPROVED member, to p, if this
+// node leads. It is an error if the store holds no record of id, or one that
+// is not APPROVED, or if p is not a valid priority.
+//
+// Setting NEVER on a leader-eligible node makes it a worker, under both
+// rules of spec §12: it is refused with ErrLastEligible, and nothing is
+// written, if the node is the last leader-eligible one; and on the node that
+// leads, it is made only after a hand-off (handOff), which may fail with
+// ErrHandoffTimeout or ErrHandoffUnconfirmed. The node deletes its store once
+// a leader-eligible peer confirms the change, and the leader's housekeeping
+// deletes its wrap. Setting a rank on a worker promotes it (takeMembers).
+func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error {
+	c.requireMember("SetPriority")
+	if _, _, err := rank.PriorityValue(p); err != nil {
+		return fmt.Errorf("daemon: set the priority of node %s: %w", id, err)
+	}
+	change := func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if current == nil {
+			return nil, fmt.Errorf("daemon: set the priority of node %s: the store holds no record of it", id)
+		}
+		if current.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+			return nil, fmt.Errorf("daemon: set the priority of node %s: it is %v; only an APPROVED member's priority may change", id, current.GetState())
+		}
+		current.Priority = p
+		return current, nil
+	}
+	if p == pb.Priority_PRIORITY_NEVER {
+		return c.endEligibility(context.Background(), id, change)
+	}
+	return c.UpdateNode(id, change)
+}
+
+// RemoveNode records node id, an APPROVED or REMOVED member, as REMOVED, if
+// this node leads (spec §12, "Leaving and removal"). The record is sticky: no
+// later change of it wins (records.Check). Every peer then refuses the node as
+// removed, the node deletes its cluster files as it finds out (removed), and
+// the leader's housekeeping deletes its wrap. A node already REMOVED is left
+// as it is.
+//
+// It is under both rules of spec §12, as SetPriority's NEVER is. A PENDING
+// node is not a member: its join is rejected (join.Server.Reject), and
+// RemoveNode refuses it, as it does a node the store holds no record of.
+func (c *Core) RemoveNode(id uuid.UUID) error {
+	c.requireMember("RemoveNode")
+	return c.removeNode(context.Background(), id)
+}
+
+// removeNode is RemoveNode, whose hand-off, if this node removes itself, ends
+// when ctx does.
+func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
+	return c.endEligibility(ctx, id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if current == nil {
+			return nil, fmt.Errorf("daemon: remove node %s: the store holds no record of it", id)
+		}
+		switch current.GetState() {
+		case pb.NodeState_NODE_STATE_APPROVED:
+			current.State = pb.NodeState_NODE_STATE_REMOVED
+			return current, nil
+		case pb.NodeState_NODE_STATE_REMOVED:
+			return current, nil
+		case pb.NodeState_NODE_STATE_PENDING:
+			return nil, fmt.Errorf("daemon: remove node %s: it is PENDING, not a member: reject its join instead", id)
+		}
+		return nil, fmt.Errorf("daemon: remove node %s: its record is %v", id, current.GetState())
+	})
+}
+
+// endEligibility writes change, which leaves node id NEVER or REMOVED, so
+// with no eligibility, under both rules of spec §12: change is refused with
+// ErrLastEligible if id is the last leader-eligible node
+// (checkNotLastEligible); and if id is this node, it is written by a hand-off
+// (handOff), which ends when ctx does.
+func (c *Core) endEligibility(ctx context.Context, id uuid.UUID, change func(*pb.NodeRecord) (*pb.NodeRecord, error)) error {
+	guarded := func(s *store.Store, current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		if err := checkNotLastEligible(s, id); err != nil {
+			return nil, err
+		}
+		return change(current)
+	}
+	if id == c.id.ID {
+		return c.handOff(ctx, guarded)
+	}
+	return c.updateNode(id, guarded)
+}
+
+// checkNotLastEligible returns ErrLastEligible if node id is the only node
+// that s records as leader-eligible (records.Replicators), and nil
+// otherwise.
+func checkNotLastEligible(s *store.Store, id uuid.UUID) error {
+	replicators, err := records.Replicators(s)
+	if err != nil {
+		return err
+	}
+	if len(replicators) == 1 && replicators[0].GetId() == id.String() {
+		return fmt.Errorf("%w: node %s is the only APPROVED node whose priority is not NEVER", ErrLastEligible, id)
+	}
+	return nil
+}
+
+// handOff writes change of this node's own record, which may end its
+// eligibility, if this node leads (spec §12, "Role changes"). In order, all
+// within HandoffTimeout and ctx:
+//  1. it checks that change would be written, under the rules UpdateNode and
+//     change apply, and writes nothing, and calls no peer, if not;
+//  2. it brings a store peer up to date (bringUpToDate): failing that, it
+//     returns ErrHandoffTimeout, and nothing is written;
+//  3. it writes change (UpdateNode);
+//  4. it has that peer confirm that it holds the change (confirmWith):
+//     failing that, it returns ErrHandoffUnconfirmed.
+//
+// Then, as the change says, the role watch, which no look makes meanwhile,
+// confirms the change again, and deletes the node's files (watchRole): no
+// file is deleted that no peer has confirmed the node no longer needs.
+func (c *Core) handOff(ctx context.Context, change nodeUpdate) error {
+	c.handoff.Lock()
+	defer func() {
+		c.handoff.Unlock()
+		wake(c.roleDue)
+	}()
+	if err := c.checkLeading(); err != nil {
+		return err
+	}
+	h, due, err := c.changeDue(c.id.ID, change)
+	if err != nil || !due {
+		return err
+	}
+	ctx, cancel := c.withTimeout(ctx, HandoffTimeout)
+	defer cancel()
+	peer, err := c.bringUpToDate(ctx, h)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHandoffTimeout, err)
+	}
+	if err := c.updateNode(c.id.ID, change); err != nil {
+		return err
+	}
+	c.cfg.Log.Info("this node's change of its own record is written: confirming it with a peer", "peer", peer.ID)
+	if err := c.confirmWith(ctx, h, peer); err != nil {
+		return fmt.Errorf("%w: %w", ErrHandoffUnconfirmed, err)
+	}
+	return nil
+}
+
+// changeDue reports whether updateNode would write change of node id's
+// record now: change accepts the record, and returns one that differs. It
+// writes nothing, and returns the store it read, which this node holds.
+func (c *Core) changeDue(id uuid.UUID, change nodeUpdate) (*holding, bool, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	h, err := c.writable()
+	if err != nil {
+		return nil, false, err
+	}
+	_, due, err := c.nodeChange(h.store, id, change)
+	return h, due, err
+}
+
+// bringUpToDate merges h, the store this node holds, with a store peer
+// (replication.MergeWith), each in turn, until one merge succeeds, and
+// returns that peer. It tries every membership.Interval, until ctx ends: it
+// is then an error, which joins the last round's.
+func (c *Core) bringUpToDate(ctx context.Context, h *holding) (membership.PeerAddr, error) {
+	tick := c.cfg.Clock.NewTicker(membership.Interval)
+	defer tick.Stop()
+	for {
+		var errs []error
+		for _, p := range c.storePeerAddrs() {
+			err := replication.MergeWith(ctx, h.store, h.hlc, p.ID, c.peerClient(p.Addr))
+			if err == nil {
+				return p, nil
+			}
+			errs = append(errs, err)
+		}
+		if len(errs) == 0 {
+			errs = append(errs, errors.New("no leader-eligible peer is connected"))
+		}
+		select {
+		case <-ctx.Done():
+			return membership.PeerAddr{}, errors.Join(append(errs, context.Cause(ctx))...)
+		case <-tick.C():
+		}
+	}
+}
+
+// confirmWith merges h, the store this node holds, with peer, which pushes
+// this node's change of its own record to it, until peer confirms that it
+// holds it (confirmedBy). It tries every membership.Interval, until ctx
+// ends: it is then an error, which joins the last try's.
+func (c *Core) confirmWith(ctx context.Context, h *holding, peer membership.PeerAddr) error {
+	tick := c.cfg.Clock.NewTicker(membership.Interval)
+	defer tick.Stop()
+	for {
+		err := replication.MergeWith(ctx, h.store, h.hlc, peer.ID, c.peerClient(peer.Addr))
+		if confirmedBy(err) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, context.Cause(ctx))
+		case <-tick.C():
+		}
+	}
+}
+
+// errTimedOut is the cause with which a context of withTimeout ends at its
+// timeout.
+var errTimedOut = errors.New("daemon: timed out")
+
+// withTimeout returns a copy of ctx that ends d from now on this node's clock,
+// with the cause errTimedOut, and the function that releases it, which must
+// be called.
+func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	timer := c.cfg.Clock.NewTicker(d)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-timer.C():
+			cancel(fmt.Errorf("%w after %v", errTimedOut, d))
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { cancel(nil) }
+}
+
+// Leave takes this node out of its cluster (spec §12, "Leaving and
+// removal"). The cluster first records it as REMOVED, under both rules of
+// spec §12: a node that leads removes itself after a hand-off (handOff), and
+// any other asks the leader to (join.Leave). Leave then returns nil, and Run
+// deletes the node's cluster files, and ends with ErrNodeRemoved.
+//
+// If the cluster cannot be reached, so that nothing records the node as
+// REMOVED, Leave is an error, and the node stays a member; with force, the
+// node deletes its files anyway, and logs, at Warn, that it is to be removed
+// on the web page, where it shows as offline until then. On the last
+// leader-eligible node, Leave is refused with ErrLastEligible unless
+// destroyCluster is set: the node then deletes its cluster files without
+// asking anyone, which ends the cluster. destroyCluster on any other node is
+// an error.
+func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) error {
+	c.requireMember("Leave")
+	last, err := c.lastEligible()
+	switch {
+	case err != nil:
+		return err
+	case last && !destroyCluster:
+		return fmt.Errorf("daemon: leave: %w: leaving would end the cluster, and needs destroyCluster", ErrLastEligible)
+	case last:
+		c.leave(fmt.Errorf("%w: it was the last leader-eligible node, and destroyed the cluster", errLeft))
+		return nil
+	case destroyCluster:
+		return errors.New("daemon: leave: destroyCluster is only for the last leader-eligible node, and this node is not")
+	}
+	if c.IsLeader() {
+		// The role watch deletes the files once a peer confirms the removal.
+		err = c.removeNode(ctx, c.id.ID)
+		unreachable := errors.Is(err, ErrHandoffTimeout) || errors.Is(err, ErrHandoffUnconfirmed)
+		if !force || !unreachable {
+			return err
+		}
+	} else {
+		err = join.Leave(ctx, c.id.ID, c.leaderFirst(), c.peerClient)
+		switch {
+		case err == nil, errors.Is(err, transport.ErrRemoved):
+			c.leave(fmt.Errorf("%w: the leader recorded it as REMOVED", errLeft))
+			return nil
+		case !force:
+			return fmt.Errorf("daemon: leave: the cluster could not be reached, so this node is still a member (force deletes its files anyway): %w", err)
+		}
+	}
+	c.cfg.Log.Warn("this node left its cluster with no member confirming that the cluster records it as REMOVED: remove it on the web page, where it shows as offline until then", "id", c.id.ID, "err", err)
+	c.leave(fmt.Errorf("%w: it was forced out, with no member confirming its removal", errLeft))
+	return nil
+}
+
+// lastEligible reports whether this node is the last leader-eligible node in
+// the store it holds (checkNotLastEligible). A worker, which holds no store,
+// is not leader-eligible at all.
+func (c *Core) lastEligible() (bool, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	h := c.held.Load()
+	if h == nil {
+		return false, nil
+	}
+	err := checkNotLastEligible(h.store, c.id.ID)
+	if errors.Is(err, ErrLastEligible) {
+		return true, nil
+	}
+	return false, err
+}
+
+// leave ends this node's membership with cause, which satisfies
+// errors.Is(cause, errLeft): Run's leaving task ends the run with it, and Run
+// deletes the node's cluster files (removed). A cause already waiting wins.
+func (c *Core) leave(cause error) {
+	select {
+	case c.leaving <- cause:
+	default:
+	}
+}
+
+// leaderFirst are the members to ask a call that only the leader answers
+// (join.Renew, join.Leave): the leader, if this node knows it and its
+// address, then every member whose address the table knows.
+func (c *Core) leaderFirst() []membership.PeerAddr {
+	var peers []membership.PeerAddr
+	if leader, addr, ok := c.LeaderAddr(); ok && addr != "" {
+		peers = append(peers, membership.PeerAddr{ID: leader, Addr: addr})
+	}
+	return append(peers, c.table.KnownAddrs()...)
+}

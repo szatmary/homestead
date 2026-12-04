@@ -119,23 +119,31 @@ func (c *Cluster) Init() *Node {
 // starts with the member list the approval delivers (members.json).
 func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node {
 	c.t.Helper()
+	n := c.newNode(tier)
+	c.admit(n, priority)
+	return n
+}
+
+// admit joins n, a node that is not running and holds no identity, new or
+// wiped, through the leader, which approves it with priority, and starts it,
+// as AddMember describes.
+func (c *Cluster) admit(n *Node, priority pb.Priority) {
+	c.t.Helper()
 	if _, _, err := rank.PriorityValue(priority); err != nil {
-		c.t.Fatalf("clustertest: AddMember(%v): %v", priority, err)
+		c.t.Fatalf("clustertest: admit %s at %v: %v", n.Name, priority, err)
 	}
 	leader := c.leader()
-	n := c.newNode(tier)
 	progress, id := c.join(c.t.Context(), n, leader.addr)
 	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_PENDING || p.Err != nil {
-		c.t.Fatalf("clustertest: AddMember: %s reports %v, %v; want it PENDING", n.Name, p.State, p.Err)
+		c.t.Fatalf("clustertest: admit: %s reports %v, %v; want it PENDING", n.Name, p.State, p.Err)
 	}
 	if err := leader.Core.Joins().Approve(id, priority); err != nil {
 		c.t.Fatal(err)
 	}
 	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_APPROVED || p.Err != nil {
-		c.t.Fatalf("clustertest: AddMember: %s reports %v, %v; want it APPROVED", n.Name, p.State, p.Err)
+		c.t.Fatalf("clustertest: admit: %s reports %v, %v; want it APPROVED", n.Name, p.State, p.Err)
 	}
 	c.Start(n)
-	return n
 }
 
 // join starts joining n, a new node that is not running, to the cluster
@@ -483,15 +491,42 @@ type nodeLog struct {
 
 	mu    sync.Mutex
 	lines []string
+	hooks []logHook // of onLogged, not yet called
+}
+
+// logHook is a function to call as a node logs a line that contains msg.
+type logHook struct {
+	msg string
+	f   func()
 }
 
 func (l *nodeLog) Write(p []byte) (int, error) {
 	line := strings.TrimSuffix(string(p), "\n")
 	l.t.Log(line)
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)
+	var due []logHook
+	l.hooks = slices.DeleteFunc(l.hooks, func(h logHook) bool {
+		if strings.Contains(line, h.msg) {
+			due = append(due, h)
+			return true
+		}
+		return false
+	})
+	l.mu.Unlock()
+	for _, h := range due {
+		h.f()
+	}
 	return len(p), nil
+}
+
+// onLogged calls f, once, as n next logs a line that contains msg: in the
+// goroutine that logs it, before the line's log call returns, so that f
+// comes between what the node does before the line and what it does after.
+func (n *Node) onLogged(msg string, f func()) {
+	n.log.mu.Lock()
+	defer n.log.mu.Unlock()
+	n.log.hooks = append(n.log.hooks, logHook{msg: msg, f: f})
 }
 
 // logged returns the lines n has logged at level, in every run, whose

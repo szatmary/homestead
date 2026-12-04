@@ -85,6 +85,7 @@ type Deps interface {
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
+	RemoveNode(id uuid.UUID) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	Clock() clock.Clock
 	CACertificates() (caPEM, webCAPEM []byte)

@@ -123,6 +123,15 @@ func (v *memberView) own() (priority pb.Priority, ranked bool) {
 	return n.priority, n.state == pb.NodeState_NODE_STATE_APPROVED && n.priority != pb.Priority_PRIORITY_NEVER
 }
 
+// ownState returns the state and the priority of this node's own record; ok
+// is false if the view holds none.
+func (v *memberView) ownState() (state pb.NodeState, priority pb.Priority, ok bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	n, ok := v.nodes[v.self]
+	return n.state, n.priority, ok
+}
+
 // holdsOwn reports whether the view holds a record of this node itself.
 func (v *memberView) holdsOwn() bool {
 	v.mu.RLock()

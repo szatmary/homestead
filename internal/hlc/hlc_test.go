@@ -102,6 +102,24 @@ func TestAheadOfWall(t *testing.T) {
 	}
 }
 
+// Future marks a stamp more than MaxDrift ahead of the wall clock, as Observe
+// refuses it, and follows the wall clock as it moves.
+func TestFuture(t *testing.T) {
+	fake := clock.NewFake(t0)
+	c := New(node, fake, Stamp{})
+	ahead := Stamp{Wall: t0.Add(MaxDrift).UnixMilli() + 1}
+	if !c.Future(ahead) {
+		t.Fatal("Future of a stamp past MaxDrift = false, want true")
+	}
+	if c.Future(Stamp{Wall: t0.Add(MaxDrift).UnixMilli()}) {
+		t.Fatal("Future of a stamp at exactly MaxDrift = true, want false")
+	}
+	fake.Advance(time.Millisecond)
+	if c.Future(ahead) {
+		t.Fatal("Future = true after the wall clock caught up, want false")
+	}
+}
+
 func TestNowPanicsWhenCounterIsExhausted(t *testing.T) {
 	c := New(node, clock.NewFake(t0), Stamp{Wall: t0.UnixMilli(), Counter: math.MaxUint32})
 

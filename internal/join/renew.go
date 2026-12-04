@@ -35,7 +35,7 @@ func (s *Server) RenewCert(ctx context.Context, req *pb.RenewCertRequest) (*pb.R
 		return nil, connect.NewError(connect.CodeInternal, "join: RenewCert names no calling node: it must be served behind transport.RequireNode")
 	}
 	if !s.d.IsLeader() {
-		return nil, s.notLeader()
+		return nil, s.notLeader("RenewCert")
 	}
 	certs, err := s.Reissue(caller, req.GetHostname())
 	if err != nil {
@@ -74,26 +74,26 @@ func (s *Server) Reissue(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	return certs, nil
 }
 
-// notLeader returns RenewCert's refusal by a node that does not lead:
-// FailedPrecondition, with a NotLeader detail naming the leader this node
-// knows of, and its address, or neither.
-func (s *Server) notLeader() *connect.Error {
+// notLeader returns the refusal of call, RenewCert or Leave, by a node that
+// does not lead: FailedPrecondition, with a NotLeader detail naming the
+// leader this node knows of, and its address, or neither.
+func (s *Server) notLeader(call string) *connect.Error {
 	leader, addr, ok := s.d.LeaderAddr()
 	detail := &pb.NotLeader{}
-	msg := "join: RenewCert: this node does not lead, and knows of no leader: call again later"
+	msg := "join: " + call + ": this node does not lead, and knows of no leader: call again later"
 	if ok {
 		detail.LeaderId, detail.LeaderAddr = leader.String(), addr
-		msg = fmt.Sprintf("join: RenewCert: this node does not lead: node %s leads, at the address %q", leader, addr)
+		msg = fmt.Sprintf("join: %s: this node does not lead: node %s leads, at the address %q", call, leader, addr)
 	}
 	d, err := connectproto.NewErrorDetail(detail)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, "join: RenewCert: encode the NotLeader detail: "+err.Error()).WithCause(err)
+		return connect.NewError(connect.CodeInternal, "join: "+call+": encode the NotLeader detail: "+err.Error()).WithCause(err)
 	}
 	return connect.NewError(connect.CodeFailedPrecondition, msg).WithDetail(d)
 }
 
-// NotLeaderError is RenewCert's refusal by a node that does not lead, as
-// AsNotLeader finds it in a call's error.
+// NotLeaderError is the refusal of RenewCert or Leave by a node that does
+// not lead, as AsNotLeader finds it in a call's error.
 type NotLeaderError struct {
 	Leader uuid.UUID // the leader the refusing node knows of; uuid.Nil if none
 	Addr   string    // its address; empty if the node knows of no leader, or not its address
@@ -106,8 +106,8 @@ func (e *NotLeaderError) Error() string {
 	return fmt.Sprintf("join: the node does not lead: node %s leads, at the address %q", e.Leader, e.Addr)
 }
 
-// AsNotLeader returns the refusal that err, a RenewCert call's error, carries
-// if the node called does not lead: the server's FailedPrecondition with a
+// AsNotLeader returns the refusal that err, the error of a RenewCert or
+// Leave call, carries if the node called does not lead: the server's FailedPrecondition with a
 // NotLeader detail. A detail that does not parse is no refusal of this kind.
 func AsNotLeader(err error) (*NotLeaderError, bool) {
 	ce, ok := errors.AsType[*connect.Error](err)
@@ -159,9 +159,9 @@ type Renewal struct {
 // Renew asks the leader for the node's new certificates, with RenewCert,
 // and returns them, checked as issuedTo checks them, and naming the
 // hostname, with both CA certificates. It asks r.Peers in turn, and the
-// leader that any of them names, each node once, until one renews. A node
-// whose certificate has expired cannot heartbeat, so a refusal that names
-// the leader is how it learns which node leads.
+// leader that any of them names, each node once, until one renews
+// (askLeader): a node whose certificate has expired cannot heartbeat, so a
+// refusal that names the leader is how it learns which node leads.
 //
 // A peer that refuses the node as removed ends Renew at once with an error
 // that satisfies errors.Is(err, transport.ErrRemoved). Otherwise the error
@@ -172,35 +172,19 @@ func Renew(ctx context.Context, r Renewal) (nodefiles.Certs, error) {
 		return nodefiles.Certs{}, fmt.Errorf("join: renew: %w", err)
 	}
 	to := issuedTo{id: r.ID, webKey: r.WebKey, caPEM: r.CAPEM, webCA: webCA, members: r.Members, now: r.Now}
-	asked := map[uuid.UUID]bool{}
-	queue := append([]membership.PeerAddr(nil), r.Peers...)
-	var errs []error
-	for len(queue) > 0 {
-		p := queue[0]
-		queue = queue[1:]
-		if asked[p.ID] {
-			continue
-		}
-		asked[p.ID] = true
-		resp, err := r.Client(p.Addr).RenewCert(transport.WithPeer(ctx, p.ID), &pb.RenewCertRequest{Hostname: r.Hostname})
-		switch {
-		case err == nil:
-			if err := checkRenewed(to, r.Hostname, resp); err != nil {
-				return nodefiles.Certs{}, err
-			}
-			return nodefiles.Certs{Node: resp.GetNodeCertPem(), Web: resp.GetWebCertPem(), CA: r.CAPEM, WebCA: r.WebCAPEM}, nil
-		case errors.Is(err, transport.ErrRemoved), ctx.Err() != nil:
-			return nodefiles.Certs{}, fmt.Errorf("join: renew at node %s: %w", p.ID, err)
-		}
-		if nl, ok := AsNotLeader(err); ok && nl.Leader != uuid.Nil && nl.Addr != "" {
-			queue = append([]membership.PeerAddr{{ID: nl.Leader, Addr: nl.Addr}}, queue...)
-		}
-		errs = append(errs, fmt.Errorf("node %s at %s: %w", p.ID, p.Addr, err))
+	var resp *pb.RenewCertResponse
+	err = askLeader(ctx, r.Peers, func(ctx context.Context, p membership.PeerAddr) error {
+		var err error
+		resp, err = r.Client(p.Addr).RenewCert(ctx, &pb.RenewCertRequest{Hostname: r.Hostname})
+		return err
+	})
+	if err != nil {
+		return nodefiles.Certs{}, fmt.Errorf("join: renew: no member renewed this node's certificates: %w", err)
 	}
-	if len(errs) == 0 {
-		return nodefiles.Certs{}, errors.New("join: renew: this node knows the address of no member to ask")
+	if err := checkRenewed(to, r.Hostname, resp); err != nil {
+		return nodefiles.Certs{}, err
 	}
-	return nodefiles.Certs{}, fmt.Errorf("join: renew: no member renewed this node's certificates: %w", errors.Join(errs...))
+	return nodefiles.Certs{Node: resp.GetNodeCertPem(), Web: resp.GetWebCertPem(), CA: r.CAPEM, WebCA: r.WebCAPEM}, nil
 }
 
 // checkRenewed checks the certificates RenewCert returned, as to checks them,

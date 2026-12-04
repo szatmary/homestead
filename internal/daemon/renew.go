@@ -122,17 +122,7 @@ func (c *Core) renewed(ctx context.Context) (nodefiles.Certs, error) {
 		WebCAPEM: held.WebCA,
 		Members:  c.view.lookup,
 		Now:      c.cfg.Clock.Now,
-		Peers:    c.renewalPeers(),
+		Peers:    c.leaderFirst(),
 		Client:   c.peerClient,
 	})
-}
-
-// renewalPeers are the members renew asks: the leader, if this node knows it
-// and its address, then every member whose address the table knows.
-func (c *Core) renewalPeers() []membership.PeerAddr {
-	var peers []membership.PeerAddr
-	if leader, addr, ok := c.LeaderAddr(); ok && addr != "" {
-		peers = append(peers, membership.PeerAddr{ID: leader, Addr: addr})
-	}
-	return append(peers, c.table.KnownAddrs()...)
 }

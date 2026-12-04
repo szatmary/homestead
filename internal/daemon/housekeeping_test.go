@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,9 +42,16 @@ func startTask(t *testing.T, name string, task func(ctx context.Context) error) 
 // startStoreWatch runs core's store watch until the test ends.
 func startStoreWatch(t *testing.T, core *Core) {
 	t.Helper()
-	stored, unsubscribe := core.store.Subscribe()
+	stored, unsubscribe := core.Store().Subscribe()
 	t.Cleanup(unsubscribe) // after the watch stops: cleanups run last first
 	startTask(t, "watchStore", func(ctx context.Context) error { return core.watchStore(ctx, stored) })
+}
+
+// startHousekeeping runs core's housekeeping until the test ends.
+func startHousekeeping(t *testing.T, core *Core) {
+	t.Helper()
+	h := core.held.Load()
+	startTask(t, "housekeep", func(ctx context.Context) error { return core.housekeep(ctx, h) })
 }
 
 // wrapKeyFor returns the store key of the wrap of the current data key for
@@ -72,7 +81,7 @@ func TestHousekeepingRunsEveryInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
 		core, _ := bootstrapped(t, fake)
-		startTask(t, "housekeep", core.housekeep) // no store watch wakes it
+		startHousekeeping(t, core) // no store watch wakes it
 		peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
 		wrap := wrapKeyFor(t, core, peer.ID)
 
@@ -107,7 +116,7 @@ func TestHousekeepingStartsWhenTheNodeBeginsLeading(t *testing.T) {
 
 		restarted := newCore(t, dir, fake) // serves its probation
 		wrap := wrapKeyFor(t, restarted, peer.ID)
-		startTask(t, "housekeep", restarted.housekeep)
+		startHousekeeping(t, restarted)
 		restarted.wakeHousekeeping() // as a store change does
 		synctest.Wait()
 		fake.Advance(probation - time.Second)
@@ -143,9 +152,25 @@ func newLoggingCore(t *testing.T, dir string, c clock.Clock) (*Core, *logLines) 
 	return core, lines
 }
 
-// Housekeeping runs after a store change to a node record or a key wrap. A
-// failing run is logged once, at Error, however often it fails the same way,
-// and the next run that works is logged at Info.
+// startFailingJob runs, until the test ends, core's housekeeping with one job
+// alone, which a store change sets off, and which fails with the error that
+// failing holds, or works if it holds nil.
+func startFailingJob(t *testing.T, core *Core, failing *atomic.Pointer[error]) {
+	t.Helper()
+	hk := &housekeeping{core: core, jobs: []*housekeepingJob{
+		core.newHousekeepingJob("the job", true, func(context.Context) error {
+			if err := failing.Load(); err != nil {
+				return *err
+			}
+			return nil
+		}),
+	}}
+	startTask(t, "housekeep", hk.run)
+}
+
+// A failing run is logged once, at Error, however often it fails the same
+// way, and the next run that works is logged at Info. A store change to a
+// node record or a key wrap sets off a run (wakeHousekeeping).
 func TestHousekeepingFailureIsLoggedOnceAndItsRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
@@ -153,36 +178,20 @@ func TestHousekeepingFailureIsLoggedOnceAndItsRecovery(t *testing.T) {
 		if err := core.Bootstrap("first"); err != nil {
 			t.Fatal(err)
 		}
-		startStoreWatch(t, core)
-		startTask(t, "housekeep", core.housekeep)
-		dk, err := core.Keyring().Current(core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		own := wrapKeyFor(t, core, core.ID())
-		ownWrap, ok, err := core.Store().Get(own)
-		if err != nil || !ok {
-			t.Fatalf("the first node holds no wrap of its own: %v", err)
-		}
+		var failing atomic.Pointer[error]
+		broken := errors.New("broken")
+		failing.Store(&broken)
+		startFailingJob(t, core, &failing)
+		wantLines(t, lines, "ERROR the job failed err=broken")
 
-		// Without its own wrap, the leader does not hold the data key.
-		if err := core.Delete(own); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		wantLines(t, lines, "ERROR wrap housekeeping failed err=secrets: data key not held: "+dk.ID)
-		peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+		core.wakeHousekeeping()
 		synctest.Wait()
 		wantLines(t, lines) // the same failure, not logged again
 
-		if err := core.Write(own, ownWrap.Value, false); err != nil {
-			t.Fatal(err)
-		}
+		failing.Store(nil)
+		core.wakeHousekeeping()
 		synctest.Wait()
-		wantLines(t, lines, "INFO wrap housekeeping works again")
-		if !hasRecord(t, core, wrapKeyFor(t, core, peer.ID)) {
-			t.Fatal("the run that worked did not wrap the data key for the node approved while runs failed")
-		}
+		wantLines(t, lines, "INFO the job works again")
 	})
 }
 
@@ -196,23 +205,16 @@ func TestHousekeepingFailureIsClosedWhenTheLeadIsLost(t *testing.T) {
 			t.Fatal(err)
 		}
 		peer := withPeer(t, core, fake)
-		startStoreWatch(t, core)
-		startTask(t, "housekeep", core.housekeep)
-		dk, err := core.Keyring().Current(core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		// Without its own wrap, the leader does not hold the data key.
-		if err := core.Delete(wrapKeyFor(t, core, core.ID())); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		wantLines(t, lines, "ERROR wrap housekeeping failed err=secrets: data key not held: "+dk.ID)
+		var failing atomic.Pointer[error]
+		broken := errors.New("broken")
+		failing.Store(&broken)
+		startFailingJob(t, core, &failing)
+		wantLines(t, lines, "ERROR the job failed err=broken")
 
 		promote(t, core, peer)
+		core.wakeHousekeeping()
 		synctest.Wait()
-		wantLines(t, lines, "INFO wrap housekeeping stopped: this node does not lead")
+		wantLines(t, lines, "INFO the job stopped: this node does not lead")
 	})
 }
 
@@ -229,7 +231,7 @@ func TestHousekeepingCutShortByLosingTheLeadIsNoFailure(t *testing.T) {
 	}
 
 	restarted, lines := newLoggingCore(t, dir, fake)
-	if leading := newHousekeeping(restarted).round(t.Context(), true); leading {
+	if leading := newHousekeeping(restarted, restarted.held.Load()).round(t.Context(), true); leading {
 		t.Error("a run that the write path refused for want of a leader reports that the node still leads")
 	}
 	wantLines(t, lines)
@@ -241,7 +243,7 @@ func TestHousekeepingExpiresPendingJoins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(recordstest.PendingSince) // when the fixture's pending join began
 		core, _ := bootstrapped(t, fake)
-		startTask(t, "housekeep", core.housekeep)
+		startHousekeeping(t, core)
 		pending := approve(t, core, pb.NodeState_NODE_STATE_PENDING).ID
 
 		// One interval at a time, so housekeeping takes each tick as it comes.
