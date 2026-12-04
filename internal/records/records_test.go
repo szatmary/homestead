@@ -7,14 +7,17 @@ import (
 	"crypto/hpke"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -467,15 +470,193 @@ func TestCheckSecrets(t *testing.T) {
 	})
 }
 
-// Tokens and sessions have no content rules yet: the tasks that write them
-// bring their rules.
-func TestCheckOtherKinds(t *testing.T) {
+func TestCheckUnknownKind(t *testing.T) {
 	runCheckCases(t, map[string]checkCase{
-		"a token":         {r: store.Record{Key: store.Key{Kind: store.KindToken, ID: "t"}, Value: []byte("anything")}},
-		"a session":       {r: store.Record{Key: store.Key{Kind: store.KindSession, ID: "s"}, Value: []byte("anything")}},
-		"a sticky token":  {r: store.Record{Key: store.Key{Kind: store.KindToken, ID: "t"}, Sticky: true}, wantErr: "only a REMOVED node record"},
 		"an unknown kind": {r: store.Record{Key: store.Key{Kind: "widget", ID: "w"}, Value: []byte("v")}, wantErr: "widget"},
 	})
+}
+
+// paddedTo returns b, an encoded record, with an unknown field appended that
+// makes it size bytes: decoding keeps such a field, and no rule reads it.
+func paddedTo(t *testing.T, b []byte, size int) []byte {
+	t.Helper()
+	const field = 1000
+	for n := size - len(b) - protowire.SizeTag(field) - 1; n >= 0; n-- {
+		padded := protowire.AppendBytes(protowire.AppendTag(slices.Clone(b), field, protowire.BytesType), make([]byte, n))
+		if len(padded) == size {
+			return padded
+		}
+	}
+	t.Fatalf("no padding makes %d bytes %d", len(b), size)
+	return nil
+}
+
+// tokenID is the ID of the token fixture.
+const tokenID = "0123456789abcdef"
+
+// validToken is a token record that Check accepts, stored under tokenID.
+func validToken() *pb.TokenRecord {
+	return &pb.TokenRecord{Id: tokenID, Name: "laptop", Scope: ScopeWrite, Sha256: make([]byte, 32), Created: timestamppb.New(time.Unix(1, 0))}
+}
+
+func TestCheckTokens(t *testing.T) {
+	key := store.Key{Kind: store.KindToken, ID: tokenID}
+	// token returns the record of validToken, as edit changes it.
+	token := func(edit func(tr *pb.TokenRecord)) store.Record {
+		tr := validToken()
+		edit(tr)
+		return store.Record{Key: key, Value: encode(t, tr)}
+	}
+	keep := func(*pb.TokenRecord) {}
+	withScope := func(s string) func(*pb.TokenRecord) { return func(tr *pb.TokenRecord) { tr.Scope = s } }
+	withName := func(name string) func(*pb.TokenRecord) { return func(tr *pb.TokenRecord) { tr.Name = name } }
+	withSha256 := func(b []byte) func(*pb.TokenRecord) { return func(tr *pb.TokenRecord) { tr.Sha256 = b } }
+	withCreated := func(ts *timestamppb.Timestamp) func(*pb.TokenRecord) {
+		return func(tr *pb.TokenRecord) { tr.Created = ts }
+	}
+	sized := func(size int) store.Record {
+		return store.Record{Key: key, Value: paddedTo(t, encode(t, validToken()), size)}
+	}
+	// A name that is not UTF-8, which proto.Marshal refuses to encode, is
+	// spliced in by hand: field 2, name, of wire type 2, holding 2 bytes.
+	nonUTF8 := append(token(withName("")).Value, 2<<3|2, 2, 'a', 0xff)
+
+	runCheckCases(t, map[string]checkCase{
+		"a write token":                   {r: token(keep)},
+		"a read token":                    {r: token(withScope(ScopeRead))},
+		"a shell token":                   {r: token(withScope(ScopeShell))},
+		"a deleted token":                 {r: store.Record{Key: key, Deleted: true}},
+		"a token that does not decode":    {r: store.Record{Key: key, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode token record"},
+		"a token stored under another ID": {r: store.Record{Key: store.Key{Kind: store.KindToken, ID: "fedcba9876543210"}, Value: encode(t, validToken())}, wantErr: "id"},
+		"a sticky token":                  {r: store.Record{Key: key, Value: encode(t, validToken()), Sticky: true}, wantErr: "only a REMOVED node record"},
+
+		// The scope: a known scope's name.
+		"no scope":              {r: token(withScope("")), wantErr: "scope"},
+		"an unknown scope":      {r: token(withScope("admin")), wantErr: "scope"},
+		"a scope in upper case": {r: token(withScope("READ")), wantErr: "scope"},
+
+		// The SHA-256 of the token: 32 bytes.
+		"no sha256":              {r: token(withSha256(nil)), wantErr: "sha256"},
+		"a sha256 of 31 bytes":   {r: token(withSha256(make([]byte, 31))), wantErr: "sha256"},
+		"a sha256 of 33 bytes":   {r: token(withSha256(make([]byte, 33))), wantErr: "sha256"},
+		"no created":             {r: token(withCreated(nil)), wantErr: "created"},
+		"a created out of range": {r: token(withCreated(&timestamppb.Timestamp{Seconds: 1, Nanos: -1})), wantErr: "created"},
+
+		// The name, by the rule of display names: UTF-8, of 64 bytes at most,
+		// and no control characters.
+		"no name":                  {r: token(withName(""))},
+		"a name of 64 bytes":       {r: token(withName(strings.Repeat("é", 32)))},
+		"a name of 65 bytes":       {r: token(withName(strings.Repeat("a", 65))), wantErr: "name"},
+		"a name with a newline":    {r: token(withName("my\nlaptop")), wantErr: "control character"},
+		"a name with a C1 control": {r: token(withName("my\u0085laptop")), wantErr: "control character"},
+		"a name that is not UTF-8": {r: store.Record{Key: key, Value: nonUTF8}, wantErr: "UTF-8"},
+
+		// The encoded record: 1 KiB at most.
+		"1 KiB encoded":       {r: sized(1 << 10)},
+		"1 KiB and 1 encoded": {r: sized(1<<10 + 1), wantErr: "1024"},
+	})
+}
+
+// sessionSum is the SHA-256 the session fixture holds.
+var sessionSum = sha256.Sum256([]byte("a session ID"))
+
+// validSession is a session record that Check accepts, stored under
+// SessionID(sessionSum).
+func validSession() *pb.SessionRecord {
+	return &pb.SessionRecord{Sha256: sessionSum[:], Expires: timestamppb.New(time.Unix(1, 0))}
+}
+
+func TestCheckSessions(t *testing.T) {
+	key := store.Key{Kind: store.KindSession, ID: SessionID(sessionSum[:])}
+	// session returns the record of validSession, as edit changes it, stored
+	// under storeID.
+	session := func(storeID string, edit func(s *pb.SessionRecord)) store.Record {
+		s := validSession()
+		edit(s)
+		return store.Record{Key: store.Key{Kind: store.KindSession, ID: storeID}, Value: encode(t, s)}
+	}
+	keep := func(*pb.SessionRecord) {}
+	withSha256 := func(b []byte) func(*pb.SessionRecord) { return func(s *pb.SessionRecord) { s.Sha256 = b } }
+	withExpires := func(ts *timestamppb.Timestamp) func(*pb.SessionRecord) {
+		return func(s *pb.SessionRecord) { s.Expires = ts }
+	}
+	other := sha256.Sum256([]byte("another session ID"))
+	long := make([]byte, 33)
+	sized := func(size int) store.Record {
+		return store.Record{Key: key, Value: paddedTo(t, encode(t, validSession()), size)}
+	}
+
+	runCheckCases(t, map[string]checkCase{
+		"a session":                      {r: session(key.ID, keep)},
+		"a deleted session":              {r: store.Record{Key: key, Deleted: true}},
+		"a session that does not decode": {r: store.Record{Key: key, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode session record"},
+		"a sticky session":               {r: store.Record{Key: key, Value: encode(t, validSession()), Sticky: true}, wantErr: "only a REMOVED node record"},
+
+		// The SHA-256 of the session ID: 32 bytes, whose lowercase hex is
+		// the store ID.
+		"no sha256":                          {r: session(key.ID, withSha256(nil)), wantErr: "sha256"},
+		"a sha256 of 33 bytes":               {r: session(SessionID(long), withSha256(long)), wantErr: "sha256"},
+		"stored under another session's ID":  {r: session(SessionID(other[:]), keep), wantErr: "lowercase hex"},
+		"stored under its hex in upper case": {r: session(strings.ToUpper(key.ID), keep), wantErr: "lowercase hex"},
+
+		// The time it expires: set, and a valid time.
+		"no expires":              {r: session(key.ID, withExpires(nil)), wantErr: "expires"},
+		"an expires out of range": {r: session(key.ID, withExpires(&timestamppb.Timestamp{Seconds: 1, Nanos: -1})), wantErr: "expires"},
+
+		// The encoded record: 1 KiB at most.
+		"1 KiB encoded":       {r: sized(1 << 10)},
+		"1 KiB and 1 encoded": {r: sized(1<<10 + 1), wantErr: "1024"},
+	})
+}
+
+func TestSessionIDIsLowercaseHex(t *testing.T) {
+	if got := SessionID([]byte{0xab, 0x01, 0xf0}); got != "ab01f0" {
+		t.Fatalf("SessionID = %q, want %q", got, "ab01f0")
+	}
+}
+
+func TestTokensAndSessions(t *testing.T) {
+	f := storetest.New(t)
+	sessionID := SessionID(sessionSum[:])
+	f.Put(t, store.Key{Kind: store.KindToken, ID: tokenID}, validToken())
+	f.Put(t, store.Key{Kind: store.KindSession, ID: sessionID}, validSession())
+
+	tokens, err := Tokens(f.Store)
+	if err != nil || len(tokens) != 1 || tokens[0].GetName() != "laptop" {
+		t.Fatalf("Tokens = %v, %v", tokens, err)
+	}
+	sessions, err := Sessions(f.Store)
+	if err != nil || len(sessions) != 1 || !proto.Equal(sessions[0], validSession()) {
+		t.Fatalf("Sessions = %v, %v", sessions, err)
+	}
+	got, ok, err := Session(f.Store, sessionID)
+	if err != nil || !ok || !proto.Equal(got, validSession()) {
+		t.Fatalf("Session = %v, %v, %v", got, ok, err)
+	}
+	other := sha256.Sum256([]byte("another session ID"))
+	if _, ok, err := Session(f.Store, SessionID(other[:])); ok || err != nil {
+		t.Fatalf("Session(unknown) = %v, %v", ok, err)
+	}
+}
+
+// The token and session readers return only records that pass Check: one
+// that does not is an error naming it.
+func TestTokenAndSessionReadersCheckEachRecord(t *testing.T) {
+	f := storetest.New(t)
+	badToken := "fedcba9876543210"
+	f.Put(t, store.Key{Kind: store.KindToken, ID: badToken}, validToken()) // its id is tokenID
+	if _, err := Tokens(f.Store); err == nil || !strings.Contains(err.Error(), badToken) {
+		t.Fatalf("Tokens = %v; want an error naming %s", err, badToken)
+	}
+
+	badSession := SessionID(sessionSum[:])
+	f.PutRaw(t, store.Key{Kind: store.KindSession, ID: badSession}, []byte{0xff, 0xff, 0xff})
+	if _, err := Sessions(f.Store); err == nil || !strings.Contains(err.Error(), badSession) {
+		t.Fatalf("Sessions = %v; want an error naming %s", err, badSession)
+	}
+	if _, _, err := Session(f.Store, badSession); err == nil || !strings.Contains(err.Error(), badSession) {
+		t.Fatalf("Session = %v; want an error naming %s", err, badSession)
+	}
 }
 
 func TestKeyWrapIDIsDataKeyIDSlashNode(t *testing.T) {

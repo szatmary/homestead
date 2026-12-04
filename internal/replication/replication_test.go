@@ -1057,8 +1057,6 @@ func TestFromProto(t *testing.T) {
 		"a deletion marker": {Key: secretKey("s"), Stamp: stamp, Deleted: true},
 		"a sticky removal":  {Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp, Sticky: true},
 		"an approved node":  {Key: nodeKey(node), Value: encode(t, recordstest.Node(t, node, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)), Stamp: stamp},
-		// A token, which has no content rules yet, may be empty.
-		"an empty live value": {Key: store.Key{Kind: store.KindToken, ID: "t"}, Stamp: stamp},
 	}
 	for name, r := range valid {
 		t.Run("keeps "+name, func(t *testing.T) {
@@ -1103,6 +1101,10 @@ func TestFromProto(t *testing.T) {
 		"an approved node with no certificate key": {
 			ToProto(store.Record{Key: nodeKey(node), Value: encode(t, &pb.NodeRecord{Id: node.String(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL}), Stamp: stamp}),
 			"cert_public_key",
+		},
+		"an empty live token": {
+			ToProto(store.Record{Key: store.Key{Kind: store.KindToken, ID: "t"}, Stamp: stamp}),
+			`token record "t"`,
 		},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
