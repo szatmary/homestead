@@ -201,9 +201,10 @@ func unsent(req *http.Request, err error) error {
 // ca.VerifyServer against caCertPEM, the pinned cluster CA: a node
 // certificate from the cluster CA, with an ML-DSA-65 key and signature,
 // within its validity period at now(). Any node's certificate passes,
-// whatever address the client dials; hostnames are not checked. The check runs on every handshake, and the client keeps no TLS
-// sessions. It never presents a client certificate. A call whose URL is not
-// https fails before anything is sent.
+// whatever address the client dials; hostnames are not checked. The check
+// runs on every handshake, and the client keeps no TLS sessions. It never
+// presents a client certificate. A call whose URL is not https fails before
+// anything is sent.
 //
 // A server that fails the check fails the call with ca.VerifyServer's error,
 // which errors.Is finds through *url.Error: ca.ErrNotNodeKey for a web
