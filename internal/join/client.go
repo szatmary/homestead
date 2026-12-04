@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -57,6 +58,8 @@ type Config struct {
 	// real ones; tests pass an in-memory network and a fake clock.
 	Dialer transport.Dialer
 	Clock  clock.Clock
+	// Log receives what Join logs.
+	Log *slog.Logger
 }
 
 // check returns an error naming the first field of cfg that is unset or
@@ -73,6 +76,7 @@ func (cfg Config) check() (addr string, err error) {
 		{"Facts", cfg.Facts == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Clock", cfg.Clock == nil},
+		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
 			return "", fmt.Errorf("join: Config.%s is required", f.name)
@@ -469,8 +473,13 @@ func (j *joiner) awaitOnce(ctx context.Context, w *wait) (Progress, error) {
 		return Progress{}, err
 	}
 	outcome, err := j.decision(ctx, w, stream)
-	if closeErr := stream.Close(); closeErr != nil && err == nil {
-		err = fmt.Errorf("close the stream: %w", closeErr)
+	if closeErr := stream.Close(); closeErr != nil {
+		// Closing only releases the stream, once the call has ended, with
+		// an outcome or the error that ended it first; that is the call's
+		// result. A failure to release it cannot change that result: an
+		// APPROVED that was received and checked has saved the node's
+		// certificates, and must stand. So it is only logged.
+		j.cfg.Log.Debug("join: the JoinAwait stream did not close; the call's result stands", "err", closeErr)
 	}
 	return outcome, err
 }

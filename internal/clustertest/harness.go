@@ -147,6 +147,7 @@ func (c *Cluster) join(ctx context.Context, n *Node, addr string) (<-chan join.P
 		Facts:    n.facts,
 		Dialer:   c.net.dialer(n.addr),
 		Clock:    n.clock,
+		Log:      n.logger(),
 	})
 	if err != nil {
 		c.t.Fatal(err)
@@ -238,8 +239,13 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.net.listen,
 		GPU:        noGPU{},
-		Log:        slog.New(slog.NewTextHandler(n.log, nil)).With("node", n.Name),
+		Log:        n.logger(),
 	}
+}
+
+// logger is the logger of n, which writes to n.log.
+func (n *Node) logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(n.log, nil)).With("node", n.Name)
 }
 
 // Start starts n, stopped, again, from its files.
