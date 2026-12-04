@@ -774,23 +774,30 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 		// Once the removal is written, the end of the leader's run may wait
 		// on a mutex for the leave, which synctest.Wait (Advance, Eventually)
 		// would wait for for ever. So, until the leave goes on, this moves
-		// the clock and spins without it.
-		spin := func(until func() bool) {
-			for !until() {
+		// the clock and spins without it, for spinLimit of real time at most
+		// each time.
+		spin := func(what string, until func() bool) {
+			for ticks := 0; !until(); runtime.Gosched() {
 				if len(leader.done) > 0 {
 					t.Fatalf("the leader's run ended while its leave was handing off; its directory holds a store: %v", hasStoreFile(t, leader))
 				}
-				runtime.Gosched()
+				select {
+				case <-realTicks:
+					if ticks++; time.Duration(ticks)*realTick >= spinLimit {
+						t.Fatalf("still waiting, after %v, for %s", spinLimit, what)
+					}
+				default:
+				}
 			}
 		}
-		spin(closed(written))
-		spin(func() bool {
+		spin("the leave's hand-off to write the leader's removal", closed(written))
+		spin("the peer to hold the leader's REMOVED record", func() bool {
 			return recordOf(t, peer, leader.Core.ID()).GetState() == pb.NodeState_NODE_STATE_REMOVED
 		})
 		// The peer refuses the leader's next heartbeat, if no call of the
 		// leader's has been refused already.
 		c.clock.Advance(oneRound)
-		spin(releaseWaits)
+		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits)
 		if !hasStoreFile(t, leader) {
 			t.Fatal("the leader deleted its files while its leave was handing off")
 		}
@@ -805,6 +812,21 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 		c.wiped(leader)
 	})
 }
+
+// spinLimit bounds each wait of a test that spins, in real time: a wait for
+// what synctest.Wait would wait for for ever (a goroutine that waits on a
+// mutex is not durably blocked), so a fake clock cannot bound it. A wait
+// that outlasts it fails, naming what it waited for, long before go test's
+// own timeout would end the tests.
+const spinLimit = time.Minute
+
+// realTick is the period of realTicks.
+const realTick = 100 * time.Millisecond
+
+// realTicks ticks each realTick of real time. It is made as the package
+// starts, outside every synctest bubble, so no bubble's fake clock governs
+// it: a bubble's clock stands still while its goroutines spin.
+var realTicks = time.Tick(realTick)
 
 // releaseWaits reports whether a goroutine waits, in daemon.Core.release, for
 // a node's role (its roleMu): a release that a holder of the role holds off.
