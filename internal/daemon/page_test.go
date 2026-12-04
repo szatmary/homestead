@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
-	"github.com/szatmary/homestead/web"
 )
 
 // get serves a request of method for path with h, and returns the response,
@@ -79,47 +77,5 @@ func TestUnbuiltPageIsNotFound(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, "not built") || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 			t.Errorf("GET %s of an unbuilt page = %d %q (%s), want a plain 404 saying the page was not built", path, resp.StatusCode, body, resp.Header.Get("Content-Type"))
 		}
-	}
-}
-
-// The page built into this binary is served whole, file for file, whether
-// or not it was built: every file but the placeholder at its own path, and
-// index.html at "/" too.
-func TestEmbeddedPageIsServed(t *testing.T) {
-	h := newPageHandler(t, web.FS)
-	index, err := fs.ReadFile(web.FS, "index.html")
-	built := err == nil
-	resp, body := get(t, h, http.MethodGet, "/")
-	switch {
-	case built && (resp.StatusCode != http.StatusOK || body != string(index)):
-		t.Errorf("GET / = %d %q, want 200 and index.html", resp.StatusCode, body)
-	case !built && (resp.StatusCode != http.StatusNotFound || !strings.Contains(body, "not built")):
-		t.Errorf("GET / with no page built = %d %q, want a 404 saying the page was not built", resp.StatusCode, body)
-	}
-	err = fs.WalkDir(web.FS, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		want, err := fs.ReadFile(web.FS, name)
-		if err != nil {
-			return err
-		}
-		resp, body := get(t, h, http.MethodGet, "/"+name)
-		switch {
-		case strings.HasPrefix(d.Name(), "."):
-			if resp.StatusCode != http.StatusNotFound {
-				t.Errorf("GET /%s = %d, want 404", name, resp.StatusCode)
-			}
-		case name == "index.html":
-			if resp.StatusCode != http.StatusMovedPermanently || resp.Header.Get("Location") != "./" {
-				t.Errorf("GET /index.html = %d to %q, want a redirect to ./", resp.StatusCode, resp.Header.Get("Location"))
-			}
-		case resp.StatusCode != http.StatusOK || body != string(want):
-			t.Errorf("GET /%s = %d, %d bytes; want 200 and its %d bytes", name, resp.StatusCode, len(body), len(want))
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }

@@ -153,7 +153,7 @@ func (c *Core) runRole(ctx context.Context) error {
 //     services, which a member reaches the leader's through, to relay a
 //     joining node's calls (join.Server).
 //   - Any other goes to the public services alone: JoinService for now,
-//     and the web page at "/" (pageHandler). The node-only services are not
+//     and the web page at "/" (webPage). The node-only services are not
 //     served on it.
 //
 // Every node call needs a certificate valid now, but RenewCert: a node whose
@@ -169,7 +169,7 @@ func (c *Core) runRole(ctx context.Context) error {
 func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
-	publicMux.Handle("/", c.page)
+	publicMux.Handle("/", webPage)
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))

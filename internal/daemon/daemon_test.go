@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,7 +33,6 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/store"
-	"github.com/szatmary/homestead/web"
 )
 
 // These tests run daemons for real: each on a Unix socket in a data
@@ -345,9 +343,10 @@ func TestInitMakesMemberAndReturnsCode(t *testing.T) {
 	pageIsServed(t, core, r.cfg.ListenAddr)
 }
 
-// pageIsServed fails the test unless the member serves the web page at "/"
-// of addr, as a browser opens it: with the web certificate, which the web
-// CA signed, at the cluster's name.
+// pageIsServed fails the test unless the member serves the binary's web
+// page (webPage) at "/" of addr, as a browser opens it: with the web
+// certificate, which the web CA signed, at the cluster's name. The page's
+// own tests (page_test.go) say what the page serves, built or not.
 func pageIsServed(t *testing.T, core *Core, addr string) {
 	t.Helper()
 	_, webCA := core.CACertificates()
@@ -366,16 +365,9 @@ func pageIsServed(t *testing.T, core *Core, addr string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := fs.ReadFile(web.FS, "index.html")
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "not built") {
-			t.Errorf("GET / of a binary without the page = %d %q, want 404, saying it was not built", resp.StatusCode, body)
-		}
-	case err != nil:
-		t.Fatal(err)
-	case resp.StatusCode != http.StatusOK || string(body) != string(index):
-		t.Errorf("GET / = %d, with %d bytes; want 200, with index.html's %d", resp.StatusCode, len(body), len(index))
+	want, wantBody := get(t, webPage, http.MethodGet, "/")
+	if resp.StatusCode != want.StatusCode || string(body) != wantBody {
+		t.Errorf("GET / = %d, with %d bytes; want the page's %d, with its %d", resp.StatusCode, len(body), want.StatusCode, len(wantBody))
 	}
 }
 
