@@ -1,0 +1,488 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "homestead/v1/records.proto";
+
+// The public API (spec §15): what browsers, the command-line tool and
+// scripts call. Every node serves it on its one port, as Connect and as JSON
+// over HTTPS. Its messages are its own: it takes only the NodeState and
+// Priority enums from records.proto, so that replication can change without
+// changing this API.
+//
+// Access. Each call says what it needs:
+//   - none: anyone may call it.
+//   - session: the browser session cookie that AuthService.Login sets. An API
+//     token does not allow it.
+//   - read, write: a session, or an API token sent as
+//     "Authorization: Bearer <token>" whose scope allows the call. A write
+//     token allows read too.
+//
+// Errors are Connect error codes, never response fields. These hold for
+// every call:
+//   - Unauthenticated: the call needs a session or a token, and came with
+//     none that is valid. It is the only code that means "log in": a wrong
+//     password or code inside a request is PermissionDenied.
+//   - PermissionDenied: the token's scope does not allow the call, or the
+//     password or code in the request is wrong.
+//   - ResourceExhausted: too many failed password or code attempts from the
+//     caller's address, or another attempt is being checked; try again later.
+//   - Unavailable: the call must reach the leader, and no leader is known.
+//
+// Forwarding (spec §15) is hidden from the caller. A leader-eligible node
+// answers reads from its own store, which may be slightly behind the
+// leader's, and forwards writes to the leader; a worker forwards every call.
+// No message names the leader for a caller to retry at.
+//
+// Nothing secret leaves. No response carries a secret's value, a private
+// key, a key wrap, a password or code hash, or a session or token plaintext,
+// with one exception: TokenService.Create returns the new token, once. The
+// session travels only in its HTTP cookie.
+
+// SetupService sets the admin password (spec §15, "Setup and login") with
+// the setup code that `homestead init` or `homestead reset-password` printed.
+service SetupService {
+  // Status reports whether the setup form is to be shown. Access: none.
+  rpc Status(SetupServiceStatusRequest) returns (SetupServiceStatusResponse);
+  // Complete sets the admin password and destroys the setup code. It does
+  // not log in: the caller then logs in with the new password. Access: none.
+  // A wrong code is PermissionDenied, and counts as a failed attempt from the
+  // caller's address. FailedPrecondition when no setup code is waiting to be
+  // used.
+  rpc Complete(SetupServiceCompleteRequest) returns (SetupServiceCompleteResponse);
+}
+
+message SetupServiceStatusRequest {}
+
+message SetupServiceStatusResponse {
+  // The setup form is to be shown: from `homestead init` until setup
+  // completes, and again from `homestead reset-password` until the new
+  // password is set. False otherwise.
+  bool needed = 1;
+}
+
+message SetupServiceCompleteRequest {
+  string code = 1; // the setup code that `homestead init` or `homestead reset-password` printed, eight characters
+  string password = 2; // the new admin password
+}
+
+message SetupServiceCompleteResponse {}
+
+// AuthService starts and ends browser sessions and changes the admin
+// password (spec §15, "Setup and login").
+service AuthService {
+  // Login checks the admin password and starts a session that lasts 30 days.
+  // The session travels only in the cookie that the response's Set-Cookie
+  // header sets: scripts cannot read it, and it is sent only over HTTPS and
+  // never on cross-site requests. Access: none. A wrong password is
+  // PermissionDenied, and counts as a failed attempt from the caller's
+  // address. FailedPrecondition before the first setup, when no admin
+  // password is set.
+  rpc Login(AuthServiceLoginRequest) returns (AuthServiceLoginResponse);
+  // Logout ends the call's session and clears its cookie. Access: session.
+  rpc Logout(AuthServiceLogoutRequest) returns (AuthServiceLogoutResponse);
+  // ChangePassword sets a new admin password. Access: session. A wrong
+  // old_password is PermissionDenied.
+  rpc ChangePassword(AuthServiceChangePasswordRequest) returns (AuthServiceChangePasswordResponse);
+}
+
+message AuthServiceLoginRequest {
+  string password = 1; // the admin password
+}
+
+// AuthServiceLoginResponse is empty: the session is in the Set-Cookie
+// header, never in a message.
+message AuthServiceLoginResponse {}
+
+message AuthServiceLogoutRequest {}
+
+message AuthServiceLogoutResponse {}
+
+message AuthServiceChangePasswordRequest {
+  string old_password = 1; // the current admin password
+  string new_password = 2; // the password that replaces it
+}
+
+message AuthServiceChangePasswordResponse {}
+
+// TokenService manages API tokens (spec §15): the credentials of scripts and
+// the command-line tool, each with a scope.
+service TokenService {
+  // Create makes a token and returns it, the only time it is ever shown.
+  // Access: write. InvalidArgument for a malformed name or an UNSPECIFIED
+  // scope.
+  rpc Create(TokenServiceCreateRequest) returns (TokenServiceCreateResponse);
+  // List lists every token, oldest first, without the tokens themselves.
+  // Access: read.
+  rpc List(TokenServiceListRequest) returns (TokenServiceListResponse);
+  // Revoke deletes a token: a call that sends it is Unauthenticated from then
+  // on. Access: write. NotFound when no token has the id.
+  rpc Revoke(TokenServiceRevokeRequest) returns (TokenServiceRevokeResponse);
+}
+
+// TokenScope is what an API token allows (spec §15, "Who can call what").
+enum TokenScope {
+  TOKEN_SCOPE_UNSPECIFIED = 0;
+  TOKEN_SCOPE_READ = 1; // the calls whose access is read: list, get, watch and history
+  TOKEN_SCOPE_WRITE = 2; // every read call, and every call whose access is write
+  TOKEN_SCOPE_SHELL = 3; // defined for later projects: allows no call in the cluster core
+}
+
+// Token describes an API token. It never carries the token itself, nor its
+// hash.
+message Token {
+  string id = 1; // the token's random id, which Revoke takes
+  string name = 2; // what the user called it
+  TokenScope scope = 3; // what it allows; never UNSPECIFIED
+  google.protobuf.Timestamp created = 4; // when it was made
+}
+
+message TokenServiceCreateRequest {
+  string name = 1; // what to call the token: at most 64 bytes of UTF-8, with no control characters
+  TokenScope scope = 2; // what it allows; UNSPECIFIED is refused
+}
+
+message TokenServiceCreateResponse {
+  Token token = 1; // the new token's description
+  string plaintext = 2; // the token itself, to send as "Authorization: Bearer <plaintext>"; no other call returns it
+}
+
+message TokenServiceListRequest {}
+
+message TokenServiceListResponse {
+  repeated Token tokens = 1; // every token, oldest first; empty when there are none
+}
+
+message TokenServiceRevokeRequest {
+  string id = 1; // the id of the token to revoke, as Token.id
+}
+
+message TokenServiceRevokeResponse {}
+
+// ClusterService tells a caller which cluster it has reached, before the
+// caller trusts it (spec §5, "How the command-line tool trusts the cluster").
+service ClusterService {
+  // Info reports the cluster's identity and leader. Access: none, so it
+  // carries only what anyone may see.
+  rpc Info(ClusterServiceInfoRequest) returns (ClusterServiceInfoResponse);
+}
+
+message ClusterServiceInfoRequest {}
+
+message ClusterServiceInfoResponse {
+  // The cluster's identity: the SHA-256 of the cluster CA certificate's DER,
+  // as 64 lowercase hex digits (ca.Fingerprint). `homestead status` and the
+  // web page's Settings screen show the same text.
+  string ca_fingerprint = 1;
+  string leader_id = 2; // the leader's UUID, canonical text; empty when the answering node knows of no leader
+  string leader_name = 3; // the leader's display name; empty when leader_id is
+  // The cluster CA certificate, PEM: the only CA that the command-line tool
+  // trusts, which it saves on `homestead login`.
+  string ca_cert_pem = 4;
+  // The web CA certificate, PEM: the CA of the certificates that browsers
+  // see, which a user installs on their devices to see no browser warning
+  // (spec §9). The Settings screen offers it for download.
+  string web_ca_cert_pem = 5;
+}
+
+// NodesService shows and manages the cluster's nodes (spec §15, §16). Its
+// nodes are those whose record is PENDING or APPROVED. A REMOVED node is in
+// none of its answers, and a call that names one, or an id no node has,
+// fails NotFound.
+service NodesService {
+  // List returns every node, ordered by name, then id. Access: read.
+  rpc List(NodesServiceListRequest) returns (NodesServiceListResponse);
+  // Get returns one node. Access: read.
+  rpc Get(NodesServiceGetRequest) returns (NodesServiceGetResponse);
+  // Watch streams the nodes and the cluster's health (spec §16). The first
+  // message is a snapshot; each later one is an event that carries the new
+  // value of what changed. A caller can compute everything the web page
+  // shows from the stream alone, its header status included: the cluster is
+  // healthy unless it has no leader, a skewed pair, a node missing the data
+  // key, or an APPROVED node that is not connected.
+  //
+  // The nodes in the stream stay current. A change to any field of a node,
+  // its standing included, is sent as a node event, except for usage and
+  // reported_time, which change every few seconds and travel in usage
+  // events. So one change may bring several events: a new leader brings a
+  // leader event, and node events for the old leader and the new one.
+  //
+  // The stream may end at any time, as when the answering node stops; the
+  // caller calls Watch again, and starts over from its new snapshot.
+  // Access: read.
+  rpc Watch(NodesServiceWatchRequest) returns (stream NodesServiceWatchResponse);
+  // History returns the usage samples of the last hour that the answering
+  // node holds for a node (spec §14). Access: read.
+  rpc History(NodesServiceHistoryRequest) returns (NodesServiceHistoryResponse);
+  // Approve admits a PENDING node with the priority the user chose (spec
+  // §11): the leader signs its certificates and the node becomes a member.
+  // Access: write. FailedPrecondition when the node is not PENDING;
+  // InvalidArgument for an UNSPECIFIED priority.
+  rpc Approve(NodesServiceApproveRequest) returns (NodesServiceApproveResponse);
+  // Reject refuses a PENDING node (spec §11): its record is deleted, the
+  // joining machine is told, and its id can never join. Access: write.
+  // FailedPrecondition when the node is not PENDING.
+  rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
+  // Remove takes an APPROVED node out of the cluster for good (spec §12,
+  // "Leaving and removal"). Removing the leader hands off first (spec §12,
+  // "Role changes"). Access: write. FailedPrecondition when the node is not
+  // APPROVED (a PENDING node is rejected, not removed), and when it is the
+  // last leader-eligible node.
+  rpc Remove(NodesServiceRemoveRequest) returns (NodesServiceRemoveResponse);
+  // Update changes an APPROVED node's display name, its priority, or both. A
+  // priority change can change its role (spec §12, "Role changes"), and
+  // demoting the leader hands off first. Access: write. InvalidArgument when
+  // it sets neither, or sets a malformed name or an UNSPECIFIED priority;
+  // FailedPrecondition when the node is not APPROVED, and when it would make
+  // the last leader-eligible node a worker.
+  rpc Update(NodesServiceUpdateRequest) returns (NodesServiceUpdateResponse);
+}
+
+// Node is one node of the cluster, as the answering node sees it: its
+// record, its fixed facts, its latest usage, and its standing.
+message Node {
+  string id = 1; // the node's UUID, canonical text
+  string name = 2; // its display name
+  string hostname = 3; // the machine's hostname, one DNS label, which its certificates name
+  // Where the user reaches this node's own web page directly (spec §10):
+  // https://<hostname>.local:<port>. Empty for a PENDING node, and while the
+  // answering node knows no port for it.
+  string address = 4;
+  NodeState state = 5; // PENDING or APPROVED; never REMOVED or UNSPECIFIED
+  // The priority the user chose (spec §12, "Rank"). UNSPECIFIED for a
+  // PENDING node, which is given one at approval: see default_priority.
+  Priority priority = 6;
+  NodeFacts facts = 7; // its fixed facts, which a PENDING node sent when it asked to join; always set
+  // Its latest usage sample. Unset for a PENDING node, and for one the
+  // answering node has not heard from since it started.
+  NodeUsage usage = 8;
+  // The wall-clock time in the node's latest heartbeat (spec §12, "Clock
+  // skew"); for the answering node, its own clock. Unset for a PENDING node,
+  // and for one the answering node has not heard from since it started.
+  google.protobuf.Timestamp reported_time = 9;
+  // Heartbeats pass between the node and the answering node, in at least
+  // one direction (spec §12, "Heartbeats"). Always true for the answering
+  // node; false for a PENDING node.
+  bool connected = 10;
+
+  // Its standing (spec §12). Every flag is false for a PENDING node.
+
+  bool leader = 11; // the answering node takes it as the leader
+  bool ranked = 12; // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
+  bool eligible = 13; // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false whenever ranked is
+  // Ranked, connected, and not yet eligible, though neither skewed nor
+  // missing the data key: it is in its probation period, or completing the
+  // merges it needs before it is eligible (spec §12, "Eligibility and
+  // probation").
+  bool in_probation = 14;
+  bool skewed = 15; // its clock and another node's are too far apart: it is in one of the skewed pairs
+  // Ranked, and has no wrap of the data key that it can use (spec §8): it
+  // can neither open secrets nor become eligible until it has one.
+  bool missing_data_key = 16;
+
+  // For a PENDING node only: what the Approve dialog shows.
+
+  // The six-digit join code, the one the joining machine shows, for the
+  // user to compare (spec §11). Empty unless PENDING.
+  string join_code = 17;
+  // The priority the Approve dialog offers first (spec §11, "Default
+  // priority"): NEVER for a machine with a battery, otherwise NORMAL.
+  // UNSPECIFIED unless PENDING.
+  Priority default_priority = 18;
+}
+
+// NodeFacts are a node's fixed facts, read when its daemon starts (spec
+// §14).
+message NodeFacts {
+  string os = 1; // the operating system, as Go names it: "linux" or "darwin"
+  string os_version = 2; // its version; empty when the platform reports none
+  string cpu_model = 3; // empty when the platform reports none, as on some ARM boards
+  uint32 cores = 4; // logical CPU cores; at least 1
+  string arch = 5; // the CPU architecture, as Go names it: "arm64" or "amd64"
+  uint64 mem_total_bytes = 6; // total memory
+  repeated NodeDisk disks = 7; // the local disks, one per filesystem it reports; empty when it reports none
+  string gpu_model = 8; // empty when the node has no GPU whose model it can read
+  bool battery = 9; // the machine has a battery
+  bool wired = 10; // the default route is on a wired interface
+}
+
+// NodeDisk is one of a node's disks, as its fixed facts give it.
+message NodeDisk {
+  string mount = 1; // where the filesystem is mounted
+  uint64 total_bytes = 2; // its size
+}
+
+// NodeUsage is one sample of a node's live usage, taken every 5 seconds
+// (spec §14).
+message NodeUsage {
+  google.protobuf.Timestamp at = 1; // when the node took the sample, by its own clock
+  double cpu_percent = 2; // all cores together, 0 to 100
+  uint64 mem_used_bytes = 3; // memory in use, of NodeFacts.mem_total_bytes
+  repeated NodeDiskUsage disks = 4; // space on each disk; empty when the node reports no disk
+  GpuUsage gpu = 5; // always set: unavailable is a value of its own
+}
+
+// NodeDiskUsage is the space in use on one of a node's disks.
+message NodeDiskUsage {
+  string mount = 1; // where the filesystem is mounted
+  uint64 used_bytes = 2; // space in use
+  uint64 total_bytes = 3; // the filesystem's size
+}
+
+// GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of
+// its own, never a zero reading (spec §14).
+message GpuUsage {
+  oneof reading {
+    // The sample has no GPU reading: the node has no GPU it can read, or
+    // reading it failed.
+    google.protobuf.Empty unavailable = 1;
+    GpuMeasurement measured = 2; // what the sample read
+  }
+}
+
+// GpuMeasurement is a GPU reading.
+message GpuMeasurement {
+  double percent = 1; // how busy the GPU was, 0 to 100
+  uint64 mem_used_bytes = 2; // GPU memory in use
+}
+
+message NodesServiceListRequest {}
+
+message NodesServiceListResponse {
+  repeated Node nodes = 1; // every node, ordered by name, then id
+}
+
+message NodesServiceGetRequest {
+  string id = 1; // the node's UUID, canonical text
+}
+
+message NodesServiceGetResponse {
+  Node node = 1; // always set
+}
+
+message NodesServiceWatchRequest {}
+
+// NodesServiceWatchResponse is one message of the Watch stream: the snapshot
+// first, then one event each.
+message NodesServiceWatchResponse {
+  oneof event {
+    ClusterSnapshot snapshot = 1; // the first message, and only the first
+    Node node = 2; // a node was added (a new PENDING node) or changed: the whole node, as it now is
+    // The id of a node that left: its join was rejected or expired, or it
+    // was removed. It is in none of the later events.
+    string node_left_id = 3;
+    string leader_id = 4; // the new leader's UUID; empty: there is no leader now
+    SkewChange skew = 5; // the skewed pairs changed: every pair now skewed
+    MissingDataKeyChange missing_data_key = 6; // the nodes missing the data key changed: every one now missing it
+    UsageChange usage = 7; // a node's usage changed
+  }
+}
+
+// ClusterSnapshot is the whole of what Watch reports, as it stands when the
+// stream starts.
+message ClusterSnapshot {
+  repeated Node nodes = 1; // every node, as List returns them
+  string leader_id = 2; // the leader's UUID; empty when there is no leader
+  repeated SkewedPair skewed_pairs = 3; // every skewed pair; empty when there are none
+  repeated string missing_data_key_ids = 4; // the UUIDs of the nodes missing the data key; empty when there are none
+}
+
+// SkewedPair is two nodes whose clocks are more than 10 minutes apart (spec
+// §12, "Clock skew"): they share no records until that ends.
+message SkewedPair {
+  string node_a_id = 1; // one node's UUID; it sorts before node_b_id
+  string node_b_id = 2; // the other node's UUID
+}
+
+// SkewChange is the new set of skewed pairs.
+message SkewChange {
+  repeated SkewedPair pairs = 1; // every pair now skewed; empty when none is
+}
+
+// MissingDataKeyChange is the new set of nodes missing the data key.
+message MissingDataKeyChange {
+  repeated string node_ids = 1; // the UUIDs of every node now missing it; empty when none is
+}
+
+// UsageChange is a node's new usage sample, sent as the node reports it.
+message UsageChange {
+  string node_id = 1; // the node's UUID
+  NodeUsage usage = 2; // its new latest sample, which replaces Node.usage
+  google.protobuf.Timestamp reported_time = 3; // its new reported time, which replaces Node.reported_time
+}
+
+message NodesServiceHistoryRequest {
+  string id = 1; // the node's UUID, canonical text
+}
+
+message NodesServiceHistoryResponse {
+  // The node's samples, oldest first: one per 5 seconds, at most 720, which
+  // is an hour. Empty when the answering node holds none, as for a PENDING
+  // node; samples are kept in memory and lost when the answering node
+  // restarts.
+  repeated NodeUsage samples = 1;
+}
+
+message NodesServiceApproveRequest {
+  string id = 1; // the PENDING node's UUID, canonical text
+  Priority priority = 2; // the priority the user chose for it; never UNSPECIFIED
+}
+
+message NodesServiceApproveResponse {}
+
+message NodesServiceRejectRequest {
+  string id = 1; // the PENDING node's UUID, canonical text
+}
+
+message NodesServiceRejectResponse {}
+
+message NodesServiceRemoveRequest {
+  string id = 1; // the APPROVED node's UUID, canonical text
+}
+
+message NodesServiceRemoveResponse {}
+
+message NodesServiceUpdateRequest {
+  string id = 1; // the APPROVED node's UUID, canonical text
+  optional string name = 2; // the new display name, at most 64 bytes of UTF-8 with no control characters; unset keeps the name
+  optional Priority priority = 3; // the new priority, never UNSPECIFIED; unset keeps the priority
+}
+
+message NodesServiceUpdateResponse {}
+
+// SecretsService stores secret values (spec §8). Values travel only inward:
+// no call returns one. Names that start with "system/" are the cluster's own
+// secrets (the CA keys, the admin password hash, the setup code's hash): Set
+// and Delete refuse them with PermissionDenied, and ListNames leaves them out.
+service SecretsService {
+  // Set stores a value under a name, replacing the value the name held, if
+  // any. Access: write. InvalidArgument for a malformed name, or a value
+  // larger than the cluster accepts.
+  rpc Set(SecretsServiceSetRequest) returns (SecretsServiceSetResponse);
+  // Delete deletes a secret. Access: write. NotFound when no secret has the
+  // name.
+  rpc Delete(SecretsServiceDeleteRequest) returns (SecretsServiceDeleteResponse);
+  // ListNames lists the secrets' names. Access: read.
+  rpc ListNames(SecretsServiceListNamesRequest) returns (SecretsServiceListNamesResponse);
+}
+
+message SecretsServiceSetRequest {
+  string name = 1; // the secret's name, which is stored in the clear
+  bytes value = 2; // the value, which is stored encrypted and never returned
+}
+
+message SecretsServiceSetResponse {}
+
+message SecretsServiceDeleteRequest {
+  string name = 1; // the name of the secret to delete
+}
+
+message SecretsServiceDeleteResponse {}
+
+message SecretsServiceListNamesRequest {}
+
+message SecretsServiceListNamesResponse {
+  repeated string names = 1; // every secret's name, sorted, the system secrets left out; empty when there are none
+}

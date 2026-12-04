@@ -1,0 +1,167 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/timestamp.proto";
+import "homestead/v1/join.proto";
+
+// LocalService is the daemon's local socket (spec §5, "Local commands"): the
+// calls that `homestead init`, `join`, `leave`, `status` and `reset-password`
+// make to the daemon on the same machine. The daemon serves it as plain HTTP
+// on a Unix socket, mode 0600, that only root can open. Opening the socket is
+// the credential, so no call takes a login.
+//
+// Errors are Connect error codes. A call that the daemon's state does not
+// allow is refused with FailedPrecondition, and the message names the state.
+service LocalService {
+  // Init creates a new cluster with this node as its first member and
+  // leader, and returns the setup code with which the admin sets the
+  // password (spec §15, "Setup and login"). Refused unless the daemon is
+  // UNINITIALIZED.
+  rpc Init(LocalServiceInitRequest) returns (LocalServiceInitResponse);
+  // Join asks to join a cluster (spec §11) and streams how the join goes.
+  //
+  // With no address, the daemon looks for clusters by discovery (spec §10).
+  // If it finds more than one, it sends their list, in clusters_found, as the
+  // stream's only message, joins none, and stays UNINITIALIZED: the user
+  // calls again with one of the addresses. If it finds none, the call fails
+  // with NotFound.
+  //
+  // Otherwise it sends the code once the leader holds this node's PENDING
+  // record, and again, with a new code, if the join starts over; then the
+  // outcome, in state, as the stream's last message. Any other failure ends
+  // the stream with an error, and the daemon is UNINITIALIZED again.
+  //
+  // The join lasts as long as the call: a caller that ends the call abandons
+  // the join, and the daemon returns to UNINITIALIZED. Refused unless the
+  // daemon is UNINITIALIZED.
+  rpc Join(LocalServiceJoinRequest) returns (stream LocalServiceJoinResponse);
+  // Leave takes this node out of its cluster (spec §12, "Leaving and
+  // removal"): it asks the leader to mark the node REMOVED, deletes its
+  // certificates, store and identity, and returns the daemon to
+  // UNINITIALIZED. Unavailable when the leader cannot be reached, unless
+  // force; FailedPrecondition on the last leader-eligible node, unless
+  // destroy_cluster. Refused unless the daemon is a MEMBER.
+  rpc Leave(LocalServiceLeaveRequest) returns (LocalServiceLeaveResponse);
+  // Status reports this node's state, role, leader and peers, and the
+  // problems the spec says it reports. It answers in every state.
+  rpc Status(LocalServiceStatusRequest) returns (LocalServiceStatusResponse);
+  // ResetPassword issues a new setup code, replacing any earlier one, with
+  // which the admin sets a new password at the web page's setup form (spec
+  // §15, "Setup and login"). Refused on a worker, which holds no secrets
+  // (spec §5: leader-eligible nodes only), and unless the daemon is a MEMBER.
+  // Unavailable when the leader, which writes the code, cannot be reached.
+  rpc ResetPassword(LocalServiceResetPasswordRequest) returns (LocalServiceResetPasswordResponse);
+}
+
+// DaemonState is the daemon's state (spec §5, "Daemon states").
+enum DaemonState {
+  DAEMON_STATE_UNSPECIFIED = 0;
+  DAEMON_STATE_UNINITIALIZED = 1; // no identity and no cluster: the daemon serves only the local socket
+  DAEMON_STATE_JOINING = 2; // a Join call is under way: the node has asked to join, and waits for approval
+  DAEMON_STATE_MEMBER = 3; // the node holds a certificate and takes part in the cluster
+}
+
+// NodeRole is a member's part in leader selection (spec §12).
+enum NodeRole {
+  NODE_ROLE_UNSPECIFIED = 0;
+  NODE_ROLE_LEADER = 1; // the node leads
+  NODE_ROLE_RANKED = 2; // leader-eligible (priority PREFER, NORMAL or AVOID): holds the store, and may lead, but does not
+  NODE_ROLE_WORKER = 3; // priority NEVER: holds no store, and never leads
+}
+
+message LocalServiceInitRequest {
+  string name = 1; // the node's display name: at most 64 bytes of UTF-8, with no control characters
+}
+
+message LocalServiceInitResponse {
+  string setup_code = 1; // the eight-character code that sets the admin password, at the web page's setup form
+}
+
+message LocalServiceJoinRequest {
+  string address = 1; // a member's address, host:port, to join through; empty: find the cluster by discovery
+}
+
+// LocalServiceJoinResponse is one message of the Join stream.
+message LocalServiceJoinResponse {
+  oneof event {
+    ClustersFound clusters_found = 1; // discovery found more than one cluster: the stream's only message
+    // The six-digit join code, which the user compares with the one the web
+    // page shows: sent once the leader holds this node's PENDING record, and
+    // again, with a new code, if the join starts over.
+    string code = 2;
+    // The join's outcome, the stream's last message: APPROVED, and the
+    // daemon is a MEMBER; or REJECTED, as the user rejected the node or its
+    // join expired, and the daemon is UNINITIALIZED again. Never PENDING,
+    // which code stands for, or UNSPECIFIED.
+    JoinState state = 3;
+  }
+}
+
+// ClustersFound is the clusters that discovery found, for the user to choose
+// one of.
+message ClustersFound {
+  repeated FoundCluster clusters = 1; // two or more, one per cluster
+}
+
+// FoundCluster is one cluster that discovery found.
+message FoundCluster {
+  string ca_fingerprint = 1; // the cluster's identity, as ClusterServiceInfoResponse.ca_fingerprint
+  string address = 2; // the address of one of its members, host:port, to call Join with
+}
+
+message LocalServiceLeaveRequest {
+  // Delete this node's files even when the leader cannot be reached, or
+  // does not confirm the removal. The node then shows as offline until the
+  // user removes it on the web page.
+  bool force = 1;
+  // On the last leader-eligible node, which leave otherwise refuses: delete
+  // the cluster for good.
+  bool destroy_cluster = 2;
+}
+
+message LocalServiceLeaveResponse {}
+
+message LocalServiceStatusRequest {}
+
+message LocalServiceStatusResponse {
+  DaemonState state = 1; // never UNSPECIFIED
+  string node_id = 2; // this node's UUID, canonical text; empty when UNINITIALIZED
+  string name = 3; // this node's display name; empty when UNINITIALIZED
+  NodeRole role = 4; // set for a MEMBER; UNSPECIFIED otherwise
+  string leader_id = 5; // the leader's UUID, canonical text; empty when this node knows of no leader, or is not a MEMBER
+  string leader_name = 6; // the leader's display name; empty when leader_id is
+  // The cluster's identity, as ClusterServiceInfoResponse.ca_fingerprint, for
+  // the user to compare with the one `homestead login` shows. Empty unless a
+  // MEMBER.
+  string ca_fingerprint = 7;
+  // Every other APPROVED member in this node's member list, ordered by name,
+  // then id. Empty unless a MEMBER.
+  repeated StatusPeer peers = 8;
+  // Why this node's certificate cannot be used now, said plainly: as when
+  // the clock is before the certificate's start (spec §9, "Clocks at boot").
+  // Empty when it can be used, and unless a MEMBER.
+  string cert_error = 9;
+  // This node is leader-eligible and holds no wrap of the data key that it
+  // can unwrap (spec §8): it can neither open secrets nor lead until it has
+  // one. False for a worker, which holds no key by design.
+  bool missing_data_key = 10;
+  // This node's own record is missing from its member list (spec §11): it
+  // keeps running outside the cluster.
+  bool own_record_missing = 11;
+}
+
+// StatusPeer is one of this node's peers, as this node sees it.
+message StatusPeer {
+  string id = 1; // the peer's UUID, canonical text
+  string name = 2; // its display name
+  bool connected = 3; // heartbeats pass between it and this node, in at least one direction
+  bool skewed = 4; // its clock and this node's are more than 10 minutes apart (spec §12, "Clock skew")
+  google.protobuf.Timestamp reported_time = 5; // the wall-clock time in its latest heartbeat; unset when none has arrived since this node started
+}
+
+message LocalServiceResetPasswordRequest {}
+
+message LocalServiceResetPasswordResponse {
+  string setup_code = 1; // the new eight-character setup code, which replaces any earlier one
+}
