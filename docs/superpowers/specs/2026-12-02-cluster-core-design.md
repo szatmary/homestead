@@ -189,7 +189,7 @@ Kinds in the core:
 
 | Kind | One record per | Notes |
 |---|---|---|
-| `node` | node | UUID, name, public key, state (`pending`, `approved`, `removed`), priority, fixed facts. |
+| `node` | node | UUID, display name, hostname (which its certificates name), its three public keys, state (`pending`, `approved`, `removed`), priority, fixed facts. |
 | `secret` | secret | Name in the clear, value encrypted, id of the data key used. A `system` flag marks internal ones. |
 | `keywrap` | data key and leader-eligible node | The data key wrapped for that node. |
 | `token` | API token | Name, scope, SHA-256 of the token, created time. |
