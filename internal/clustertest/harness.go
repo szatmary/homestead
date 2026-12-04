@@ -412,12 +412,17 @@ func (c *Cluster) Partition(groups ...[]*Node) {
 func (c *Cluster) HealAll() { c.net.healAll() }
 
 // Advance moves the fake clock forward by d, one second at a time. After each
-// step, every node finishes all that the step set off before the next.
+// step, every node finishes all that the step set off before the next. The
+// bubble's own time passes by each step too, as the wall time would: what a
+// node waits for by that time, not by the fake clock, then happens as well.
+// A node whose port stops waits so: http.Server.Shutdown polls by it for its
+// connections to close (daemon.Core.runRole).
 func (c *Cluster) Advance(d time.Duration) {
 	for d > 0 {
 		step := min(d, time.Second)
 		c.clock.Advance(step)
 		d -= step
+		time.Sleep(step)
 		synctest.Wait()
 	}
 }

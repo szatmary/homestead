@@ -8,10 +8,11 @@ import (
 
 // inflight counts the connections the node's server has open and the
 // handlers it is running, so that Run returns only once they have all
-// ended. The server's Close does not wait for them, and an HTTP/2 handler
-// runs on in a goroutine of its own after its connection has closed. Once
-// closed, inflight turns away a handler that starts, so that nothing starts
-// while it waits.
+// ended. The server's Close, which cuts the connections of a call that
+// outlasts the shutdown limit (stopPort), does not wait for them, and an
+// HTTP/2 handler runs on in a goroutine of its own after its connection has
+// closed. Once closed, inflight turns away a handler that starts, so that
+// nothing starts while it waits.
 type inflight struct {
 	mu     sync.Mutex
 	n      int

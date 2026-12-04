@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -956,8 +957,10 @@ func TestWatchReportsUnavailableGPUDistinctly(t *testing.T) {
 	})
 }
 
-// A Watch stream that a node serves ends as the node's role changes, before
-// the node releases its store; the node then forwards the next Watch.
+// A Watch stream that a node serves ends cleanly as the node's role changes,
+// before the node releases its store: the run's end lets the call write its
+// end of stream before it closes the connection. The node then forwards the
+// next Watch.
 func TestWatchEndsAcrossARoleChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -977,10 +980,9 @@ func TestWatchEndsAcrossARoleChange(t *testing.T) {
 
 		setPriority(t, leader, member, pb.Priority_PRIORITY_NEVER)
 		c.Eventually(isWorker(t, member), "the member made NEVER does not become a worker")
-		// Watch ends with no error, but the caller may see the stream cut
-		// instead: the run closes its connections as the call's context ends
-		// (daemon.Core.runRole).
-		w.end(t)
+		if err := w.end(t); !errors.Is(err, io.EOF) {
+			t.Fatalf("the Watch stream ended with %v as the node's role changed, want a clean end of stream", err)
+		}
 		c.watch(t, public, read).snapshot(t)
 	})
 }

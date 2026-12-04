@@ -31,7 +31,8 @@
 //   - leader.go: this node's status, leader choice, and the leader client;
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
-//   - run.go: the port and the goroutines of a running node;
+//   - run.go: the goroutines of a running node, and the handler of its port;
+//   - port.go: the server of the port for one run, and its graceful stop;
 //   - api.go: the public API, as the port serves it (package api);
 //   - page.go: the web page, which the port serves at "/";
 //   - replicator.go: merge on connect, following the leader, and hand-off;
