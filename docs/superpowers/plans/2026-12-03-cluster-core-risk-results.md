@@ -4,9 +4,13 @@ Task 0 of `2026-12-03-cluster-core.md`; the risks are spec §18. Run on
 2026-12-03.
 
 Machine: MacBook Air, Apple M4, macOS 27.2.1 (build 26B131), darwin/arm64, on
-Wi-Fi (`en0`, 192.168.1.71/23). The system mDNS responder was running
+Wi-Fi (`en0`, 192.0.2.71/24). The system mDNS responder was running
 (`pgrep -lf mDNSResponder` → `489 /usr/sbin/mDNSResponder`). The application
 firewall is off (`socketfilterfw --getglobalstate` → `Firewall is disabled`).
+
+The Mac's addresses and host name in this record are documentation stand-ins:
+`192.0.2.71` for its LAN address, `2001:db8::` addresses for its IPv6
+addresses, and `mac.local` for its host name.
 
 ## Summary
 
@@ -131,16 +135,20 @@ other's announcements too.
 zeroconf announcing (evidence/1):
 
 ```
-zeroconf-browse: found instance="node-57e53c2e" host=hs-57e53c2e.local. port=7443 ipv4=[192.168.1.71] txt=[cluster=abc node=57e53c2e-e064-4ab7-9c20-5d2425e0e76f]
-dnssd-browse: found instance="node-57e53c2e" host=hs-57e53c2e port=7443 ips=[192.168.1.71] iface=en0 txt=map[cluster:abc node:57e53c2e-e064-4ab7-9c20-5d2425e0e76f]
+zeroconf-browse: found instance="node-57e53c2e" host=hs-57e53c2e.local. port=7443 ipv4=[192.0.2.71] txt=[cluster=abc node=57e53c2e-e064-4ab7-9c20-5d2425e0e76f]
+dnssd-browse: found instance="node-57e53c2e" host=hs-57e53c2e port=7443 ips=[192.0.2.71] iface=en0 txt=map[cluster:abc node:57e53c2e-e064-4ab7-9c20-5d2425e0e76f]
 ```
 
 dnssd announcing (evidence/2):
 
 ```
-zeroconf-browse: found instance="node-aed0926f" host=hs-aed0926f.local. port=7443 ipv4=[192.168.1.71] txt=[cluster=abc node=aed0926f-b852-4711-a0e8-ccdfbdaef3b3]
-dnssd-browse: found instance="node-aed0926f" host=hs-aed0926f port=7443 ips=[192.168.1.71 fe80::18e3:b4df:60a6:9b6c fd0f:1f30:2209:9378:1039:8afc:c37b:c423] iface=en0 txt=map[cluster:abc node:aed0926f-b852-4711-a0e8-ccdfbdaef3b3]
+zeroconf-browse: found instance="node-aed0926f" host=hs-aed0926f.local. port=7443 ipv4=[192.0.2.71] txt=[cluster=abc node=aed0926f-b852-4711-a0e8-ccdfbdaef3b3]
+dnssd-browse: found instance="node-aed0926f" host=hs-aed0926f port=7443 ips=[192.0.2.71 2001:db8::18e3 2001:db8:1::c423] iface=en0 txt=map[cluster:abc node:aed0926f-b852-4711-a0e8-ccdfbdaef3b3]
 ```
+
+dnssd reported every address on `en0`: the LAN address, then the Mac's IPv6
+link-local address (`2001:db8::18e3` here), then its IPv6 unique local
+address (`2001:db8:1::c423` here).
 
 ### `homestead.local` through the system resolver: zeroconf FAIL, dnssd PASS
 
@@ -155,12 +163,12 @@ service-type, service, instance and subtype names.
 ```
 [08:34:57] dscacheutil right after start:
 name: homestead.local
-ip_address: 192.168.1.71                       <- cached from the start-up announcement
+ip_address: 192.0.2.71                         <- cached from the start-up announcement
 [08:35:02] direct query right after start:
 query: 0 response(s) mentioning homestead.local. in 3s
 announcement capture:
-  answer: homestead.local. 120 CLASS32769 A 192.168.1.71 cache-flush=true   (08:34:44)
-  answer: homestead.local. 120 CLASS32769 A 192.168.1.71 cache-flush=true   (08:34:45)
+  answer: homestead.local. 120 CLASS32769 A 192.0.2.71 cache-flush=true   (08:34:44)
+  answer: homestead.local. 120 CLASS32769 A 192.0.2.71 cache-flush=true   (08:34:45)
 [08:37:20] dscacheutil after TTL:
                                                <- nothing
 [08:37:31] direct query after TTL:
@@ -173,14 +181,14 @@ dnssd answers queries for the host name.
 ```
 [08:38:29] dscacheutil right after start:
 name: homestead.local
-ip_address: 192.168.1.71
+ip_address: 192.0.2.71
 [08:40:49] dscacheutil after TTL:
 name: homestead.local
-ip_address: 192.168.1.71
+ip_address: 192.0.2.71
 [08:40:50] direct query after TTL:
-query: response from 192.168.1.71:5353:
+query: response from 192.0.2.71:5353:
   additional: homestead.local. 450 IN NSEC homestead.local. A cache-flush=false
-  answer: homestead.local. 120 CLASS32769 A 192.168.1.71 cache-flush=true
+  answer: homestead.local. 120 CLASS32769 A 192.0.2.71 cache-flush=true
 ```
 
 `ping` and `curl` on this Mac also reached the name, using a version of the
@@ -188,10 +196,10 @@ step 3 recipe below:
 
 ```
 $ ping -c 2 homestead.local
-PING homestead.local (192.168.1.71): 56 data bytes
-64 bytes from 192.168.1.71: icmp_seq=0 ttl=64 time=0.106 ms
+PING homestead.local (192.0.2.71): 56 data bytes
+64 bytes from 192.0.2.71: icmp_seq=0 ttl=64 time=0.106 ms
 $ curl -sS http://homestead.local:7443/
-homestead spike: you reached szatmarys-MacBook-Air.local (192.168.1.71) as "homestead.local:7443"
+homestead spike: you reached mac.local (192.0.2.71) as "homestead.local:7443"
 ```
 
 ### Shared (non-unique) record: FAIL with both libraries
@@ -224,7 +232,7 @@ The two-announcer test with dnssd showed unique-record behaviour, not shared:
 # run 1 (evidence/3)
 query homestead.local:
   answer: homestead.local. 120 CLASS32769 A 192.0.2.10 cache-flush=true
-  answer: homestead.local. 120 CLASS32769 A 192.168.1.71 cache-flush=true
+  answer: homestead.local. 120 CLASS32769 A 192.0.2.71 cache-flush=true
   answer: homestead.local. 120 CLASS32769 A 192.0.2.10 cache-flush=true   <- B re-announces after reprobe
   answer: homestead.local. 120 CLASS32769 A 192.0.2.10 cache-flush=true
 dscacheutil -q host -a name homestead.local:
@@ -238,7 +246,7 @@ B: responder.go:260: Reprobe for &{homestead _homestead-name._tcp local homestea
 B: responder.go:380: Reannouncing services ...
 dscacheutil -q host -a name homestead.local:
 name: homestead.local
-ip_address: 192.168.1.71
+ip_address: 192.0.2.71
 ip_address: 192.0.2.10                       <- both, this time: the outcome depends on timing
 ```
 
