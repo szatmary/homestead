@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -50,6 +51,19 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
+// noLAN is the Discoverer of a node that runs nothing, and so never uses it.
+type noLAN struct{}
+
+func (noLAN) LANAddress() (net.IP, error) { return nil, errNoNetwork }
+
+func (noLAN) Announce(context.Context, discovery.Announcement) error { return errNoNetwork }
+
+func (noLAN) Browse(context.Context) (<-chan discovery.Announcement, error) {
+	return nil, errNoNetwork
+}
+
+func (noLAN) AnnounceClusterName(context.Context, net.IP) error { return errNoNetwork }
+
 // newLeader returns a new cluster's first node, closed when the test ends,
 // and its clock.
 func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
@@ -63,6 +77,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
+		Discoverer: noLAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	})

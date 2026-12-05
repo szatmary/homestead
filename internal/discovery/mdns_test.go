@@ -1,0 +1,215 @@
+package discovery
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/brutella/dnssd"
+	"github.com/google/uuid"
+)
+
+// These tests send nothing on the network: they check what mdns makes of
+// what dnssd gives it, and refuses before anything is sent.
+
+// memberEntry returns the entry a browse finds for node's announcement at
+// 192.0.2.7:7443, in the cluster "fingerprint".
+func memberEntry(node uuid.UUID) dnssd.BrowseEntry {
+	return dnssd.BrowseEntry{
+		Name:   node.String(),
+		Type:   Service,
+		Domain: domain,
+		IPs:    []net.IP{net.ParseIP("fe80::1"), net.ParseIP("192.0.2.7")},
+		Port:   7443,
+		Text:   map[string]string{txtCluster: "fingerprint", txtNode: node.String()},
+	}
+}
+
+// bare returns e as a browse finds it before its TXT record: dnssd learns a
+// service's address from its probes, which carry none.
+func bare(e dnssd.BrowseEntry) dnssd.BrowseEntry {
+	e.Text = map[string]string{}
+	return e
+}
+
+// An entry that a browse finds is a member's announcement only if it
+// carries a cluster, a node UUID in canonical form, an IPv4 address and a
+// port; it is refused, saying what it lacks, otherwise.
+func TestAnnouncementOfABrowseEntry(t *testing.T) {
+	node := uuid.New()
+	entry := func(change func(e *dnssd.BrowseEntry)) dnssd.BrowseEntry {
+		e := memberEntry(node)
+		change(&e)
+		return e
+	}
+	got, err := announcementOf(entry(func(*dnssd.BrowseEntry) {}))
+	if want := (Announcement{Cluster: "fingerprint", Node: node, Addr: "192.0.2.7:7443"}); err != nil || got != want {
+		t.Fatalf("announcementOf = %+v, %v; want %+v", got, err, want)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(e *dnssd.BrowseEntry)
+		says   string
+	}{
+		{"no cluster", func(e *dnssd.BrowseEntry) { delete(e.Text, txtCluster) }, "no cluster"},
+		{"no node", func(e *dnssd.BrowseEntry) { delete(e.Text, txtNode) }, "node"},
+		{"a node that is no UUID", func(e *dnssd.BrowseEntry) { e.Text[txtNode] = "node-1" }, "not a UUID"},
+		{"no IPv4 address", func(e *dnssd.BrowseEntry) { e.IPs = e.IPs[:1] }, "no IPv4 address"},
+		{"no port", func(e *dnssd.BrowseEntry) { e.Port = 0 }, "port"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := announcementOf(entry(tc.change)); err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("announcementOf = %v, want an error saying %q", err, tc.says)
+			}
+		})
+	}
+}
+
+// An announcement is published only at an IPv4 address of this machine,
+// with a port; anything else is refused before anything is sent.
+func TestAnnounceRefusesAnAddressItCannotPublish(t *testing.T) {
+	d := newMDNS(t)
+	for _, tc := range []struct {
+		addr string
+		says string
+	}{
+		{"node1.test:7443", "not an IPv4 address"},
+		{"[2001:db8::1]:7443", "not an IPv4 address"},
+		{"192.0.2.1", "host:port"},
+		{"192.0.2.1:0", "port"},
+		{"192.0.2.1:7443", "no interface of this machine"},
+	} {
+		t.Run(tc.addr, func(t *testing.T) {
+			err := d.Announce(t.Context(), Announcement{Cluster: "fingerprint", Node: uuid.New(), Addr: tc.addr})
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("Announce at %s = %v, want an error saying %q", tc.addr, err, tc.says)
+			}
+		})
+	}
+}
+
+// fakeLookup stands in for dnssd.LookupType: its nth call is a browse's nth
+// round, which finds the entries of rounds[n], if any, then lasts until its
+// context ends.
+type fakeLookup struct {
+	rounds [][]dnssd.BrowseEntry
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (f *fakeLookup) lookup(ctx context.Context, service string, add dnssd.AddFunc, _ dnssd.RmvFunc) error {
+	f.mu.Lock()
+	n := f.calls
+	f.calls++
+	f.mu.Unlock()
+	if service != Service+"."+domain+"." {
+		panic("fakeLookup: a browse for " + service)
+	}
+	if n < len(f.rounds) {
+		for _, e := range f.rounds[n] {
+			add(e)
+		}
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// called returns how many rounds have begun.
+func (f *fakeLookup) called() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// warnings is a slog.Handler that keeps the message of each record at Warn
+// or above.
+type warnings struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (w *warnings) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelWarn }
+func (w *warnings) WithAttrs([]slog.Attr) slog.Handler           { panic("warnings: WithAttrs is not used") }
+func (w *warnings) WithGroup(string) slog.Handler                { panic("warnings: WithGroup is not used") }
+
+func (w *warnings) Handle(_ context.Context, r slog.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.messages = append(w.messages, r.Message)
+	return nil
+}
+
+func (w *warnings) logged() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.messages...)
+}
+
+// browseWith runs m's browse with lookup until the test ends, and returns
+// what it delivers.
+func browseWith(t *testing.T, m mdns, lookup lookupFunc) <-chan Announcement {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	found := make(chan Announcement)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.browse(ctx, lookup, found)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return found
+}
+
+// A member that starts while a browse runs is found first from its probe,
+// before its TXT record, and dnssd reports each service once: the browse
+// asks again settle later, once the member answers, and delivers its whole
+// announcement then.
+func TestBrowseAsksAgainForAServiceFoundBeforeItsTXTRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		node := uuid.New()
+		l := &fakeLookup{rounds: [][]dnssd.BrowseEntry{{bare(memberEntry(node))}, {memberEntry(node)}}}
+		start := time.Now()
+		found := browseWith(t, mdns{log: slog.New(slog.DiscardHandler)}, l.lookup)
+
+		got := <-found
+		if want := (Announcement{Cluster: "fingerprint", Node: node, Addr: "192.0.2.7:7443"}); got != want {
+			t.Fatalf("the browse delivered %+v, want %+v", got, want)
+		}
+		if waited := time.Since(start); waited != settle {
+			t.Errorf("the browse asked again after %v, want settle, %v", waited, settle)
+		}
+		if n := l.called(); n != 2 {
+			t.Errorf("the browse ran %d rounds, want 2", n)
+		}
+	})
+}
+
+// A service that still has no TXT record in its answer to the browse's own
+// query has none: it is no member's announcement, which the browse logs at
+// Warn, and does not ask about again.
+func TestBrowseIgnoresAServiceThatAnswersWithNoTXTRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		other := bare(memberEntry(uuid.New()))
+		l := &fakeLookup{rounds: [][]dnssd.BrowseEntry{{other}, {other}}}
+		w := &warnings{}
+		browseWith(t, mdns{log: slog.New(w)}, l.lookup)
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := l.called(); n != 2 {
+			t.Errorf("the browse ran %d rounds in an hour, want 2", n)
+		}
+		if got := w.logged(); len(got) != 1 || !strings.Contains(got[0], "no member's announcement") {
+			t.Errorf("the browse warned %q, want once that the service is no member's announcement", got)
+		}
+	})
+}

@@ -89,6 +89,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Discoverer: quietLAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}
@@ -490,29 +491,17 @@ func TestJoinWithTwoClustersListsThem(t *testing.T) {
 }
 
 // Join with no address, given no cluster on the local network, is
-// NotFound; with no discovery at all, it asks for an address.
+// NotFound, and asks for an address.
 func TestJoinWithNoAddressNeedsACluster(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		discovery discovery.Discoverer
-		code      connect.Code
-		says      string
-	}{
-		{"none found", announced{}, connect.CodeNotFound, "give an address"},
-		{"no discovery", nil, connect.CodeUnimplemented, "give an address: LAN discovery is not built yet"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-			cfg.Discoverer = c.discovery
-			r := startDaemon(t, cfg)
-			_, err := joined(t.Context(), r.client, "")
-			if connect.CodeOf(err) != c.code || !strings.Contains(err.Error(), c.says) {
-				t.Errorf("Join with no address = %v, want %v, saying %q", err, c.code, c.says)
-			}
-			if r.d.State() != Uninitialized {
-				t.Errorf("the state is %v, want UNINITIALIZED", r.d.State())
-			}
-		})
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	cfg.Discoverer = announced{}
+	r := startDaemon(t, cfg)
+	_, err := joined(t.Context(), r.client, "")
+	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "give an address") {
+		t.Errorf("Join with no address = %v, want NotFound, saying %q", err, "give an address")
+	}
+	if r.d.State() != Uninitialized {
+		t.Errorf("the state is %v, want UNINITIALIZED", r.d.State())
 	}
 }
 
@@ -529,8 +518,14 @@ func TestJoinWithABadAddressRefused(t *testing.T) {
 	}
 }
 
-// announced is a Discoverer that finds its announcements at once.
+// announced is a Discoverer, for a node that joins with no address, whose
+// browse finds its announcements at once, and then ends: the join need not
+// wait out its browse window, by a clock these tests never advance.
 type announced []discovery.Announcement
+
+func (announced) LANAddress() (net.IP, error) {
+	return nil, errors.New("daemon test: a joining node needs no address on the local network")
+}
 
 func (a announced) Browse(context.Context) (<-chan discovery.Announcement, error) {
 	found := make(chan discovery.Announcement, len(a))

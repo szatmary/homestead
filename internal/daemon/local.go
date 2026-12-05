@@ -154,8 +154,6 @@ func localError(err error) error {
 		errors.Is(err, ErrNoLeader),
 		errors.Is(err, ErrNotLeader):
 		code = connect.CodeUnavailable
-	case errors.Is(err, errNoDiscovery):
-		code = connect.CodeUnimplemented
 	case errors.Is(err, errNoClusterFound):
 		code = connect.CodeNotFound
 	case errors.Is(err, context.Canceled):

@@ -24,6 +24,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -49,6 +50,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
+		Discoverer: quietLAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}
@@ -60,6 +62,46 @@ type noNetwork struct{}
 
 func (noNetwork) DialContext(context.Context, string, string) (net.Conn, error) {
 	return nil, errNoNetwork
+}
+
+// quietLAN is a Discoverer on a local network where no other node is: the
+// machine is at 127.0.0.1 on it, an announcement or a claim lasts until its
+// context ends, and a browse finds nothing.
+type quietLAN struct{}
+
+func (quietLAN) LANAddress() (net.IP, error) { return net.IPv4(127, 0, 0, 1), nil }
+
+func (quietLAN) Announce(ctx context.Context, _ discovery.Announcement) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (quietLAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {
+	found := make(chan discovery.Announcement)
+	go func() {
+		<-ctx.Done()
+		close(found)
+	}()
+	return found, nil
+}
+
+func (quietLAN) AnnounceClusterName(ctx context.Context, _ net.IP) error {
+	<-ctx.Done()
+	return nil
+}
+
+// A Config with no Discoverer is refused, naming it: every node is on a
+// local network, which a join with no address, and every member, uses.
+func TestConfigRequiresADiscoverer(t *testing.T) {
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.Discoverer = nil
+	const says = "Config.Discoverer is required"
+	if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("NewCore with no Discoverer = %v, want an error saying %q", err, says)
+	}
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("New with no Discoverer = %v, want an error saying %q", err, says)
+	}
 }
 
 type noGPU struct{}

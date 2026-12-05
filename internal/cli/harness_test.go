@@ -31,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
@@ -79,11 +80,39 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 		Clock:      clock.NewFake(time.Now()),
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Discoverer: quietLAN{},
 		GPU:        gpu,
 		Log:        slog.New(slog.DiscardHandler),
 	}}
 	n.start(t)
 	return n
+}
+
+// quietLAN is the Discoverer of a machine on a local network where no other
+// node is: the machine is at 127.0.0.1 on it, an announcement or a claim of
+// the cluster's name lasts until its context ends, and a browse finds
+// nothing, until its context ends.
+type quietLAN struct{}
+
+func (quietLAN) LANAddress() (net.IP, error) { return net.IPv4(127, 0, 0, 1), nil }
+
+func (quietLAN) Announce(ctx context.Context, _ discovery.Announcement) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (quietLAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {
+	found := make(chan discovery.Announcement)
+	go func() {
+		<-ctx.Done()
+		close(found)
+	}()
+	return found, nil
+}
+
+func (quietLAN) AnnounceClusterName(ctx context.Context, _ net.IP) error {
+	<-ctx.Done()
+	return nil
 }
 
 // start runs n's daemon until the test ends, and returns once it answers on

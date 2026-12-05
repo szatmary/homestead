@@ -3,7 +3,8 @@
 // replication, and the one port that serves its peers, the public API
 // (package api) and the web page; and the daemon that runs it, in each of
 // the node's states, with the local socket through which the machine's own
-// commands drive it. The command line and mDNS are built on it, not in it.
+// commands drive it. The command line is built on it, and mDNS
+// (discovery.NewMDNS) given to it, not built in it.
 //
 // The files split it by responsibility:
 //   - daemon.go: the daemon's states, and the run of each;
@@ -34,6 +35,8 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the goroutines of a running node, and the handler of its port;
+//   - lan.go: this node on the local network: its announcement, the peers
+//     it finds there, and the leader's claim of the cluster's name;
 //   - port.go: the server of the port for one run, and its graceful stop;
 //   - inflight.go: the count of the port's connections and calls, which the
 //     end of a run waits for;
@@ -77,7 +80,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Config is what a node is run with. Every field but Discoverer is required.
+// Config is what a node is run with. Every field is required.
 type Config struct {
 	// DataDir holds the node's files (nodefiles).
 	DataDir string
@@ -95,11 +98,10 @@ type Config struct {
 	Clock  clock.Clock
 	Dialer transport.Dialer
 	Listen func(addr string) (net.Listener, error)
-	// Discoverer finds clusters and peers on the local network. A join with
-	// no address looks for clusters with it (Daemon); with none, such a join
-	// is refused, and asks for an address. The Core does not use it until
-	// announcements are taken (Task 18); until then a node learns its peers'
-	// addresses from Table hints and its peers' heartbeats.
+	// Discoverer is the node on the local network: a join with no address
+	// looks for clusters with it (Daemon); a member announces itself with
+	// it, and finds its peers, and the leader claims the cluster's name
+	// (lan.go). The daemon passes discovery.NewMDNS's; tests pass their own.
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
@@ -121,6 +123,7 @@ func (cfg Config) check() (port string, err error) {
 		{"Clock", cfg.Clock == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Listen", cfg.Listen == nil},
+		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Log", cfg.Log == nil},
 	} {

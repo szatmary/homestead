@@ -19,9 +19,6 @@ import (
 const browseWindow = 3 * time.Second
 
 var (
-	// errNoDiscovery refuses a join with no address until discovery is built
-	// (Task 18): Config.Discoverer is nil.
-	errNoDiscovery = errors.New("daemon: join: give an address: LAN discovery is not built yet")
 	// errNoClusterFound means a join with no address found no cluster on the
 	// local network.
 	errNoClusterFound = errors.New("daemon: join: no cluster answered on the local network: give an address")
@@ -170,12 +167,9 @@ func (d *Daemon) approved(core *Core, last join.Progress, addr string) *pb.JoinO
 }
 
 // discover looks for clusters on the local network for browseWindow, or
-// until the Discoverer stops, and returns one member's address of each,
-// ordered by fingerprint. Finding none is errNoClusterFound.
+// until the browse ends, and returns one member's address of each, ordered
+// by fingerprint. Finding none is errNoClusterFound.
 func (d *Daemon) discover(ctx context.Context) ([]*pb.FoundCluster, error) {
-	if d.cfg.Discoverer == nil {
-		return nil, errNoDiscovery
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	found, err := d.cfg.Discoverer.Browse(ctx)
