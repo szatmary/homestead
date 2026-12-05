@@ -50,24 +50,35 @@ func isLocal(host string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSuffix(host, ".")), "."+domain)
 }
 
+// localQuestions is how many one-shot questions lookupLocal asks, one after
+// another, before it gives up: multicast on 2.4 GHz Wi-Fi drops packets, as
+// Wi-Fi does not resend multicast, and a dial that one lost question failed
+// would fail at random. Each waits answerWait, so a name that no host answers
+// for fails within about 3 s, inside transport's bound on a dial.
+const localQuestions = 3
+
 // lookupLocal returns the IPv4 address of name, a host name in the .local
 // domain: the first that a host on the local network answers a one-shot mDNS
-// question for it with (ask), from this machine's LAN address. It is an
-// error, naming name, if no host answers within answerWait.
+// question for it with (ask), from this machine's LAN address. A question
+// that goes unanswered within answerWait is asked again, up to
+// localQuestions in all. It is an error, naming name, and how many questions
+// went unanswered, if no host answers any.
 func lookupLocal(ctx context.Context, name string) (net.IP, error) {
 	from, err := lanAddress()
 	if err != nil {
 		return nil, fmt.Errorf("discovery: resolve %s, by mDNS: %w", name, err)
 	}
 	var found net.IP
-	if err := ask(ctx, name, from, func(ip net.IP) bool {
-		found = ip
-		return true
-	}); err != nil {
-		return nil, err
+	for range localQuestions {
+		if err := ask(ctx, name, from, func(ip net.IP) bool {
+			found = ip
+			return true
+		}); err != nil {
+			return nil, err
+		}
+		if found != nil {
+			return found, nil
+		}
 	}
-	if found == nil {
-		return nil, fmt.Errorf("discovery: no host on the local network answered for %s within %v, asked by mDNS from %s: check that the machine is on, and on this network, or give its IP address", name, answerWait, from)
-	}
-	return found, nil
+	return nil, fmt.Errorf("discovery: no host on the local network answered for %s: %d questions for its address, asked by mDNS from %s, each waiting %v, went unanswered: check that the machine is on, and on this network, or give its IP address", name, localQuestions, from, answerWait)
 }
