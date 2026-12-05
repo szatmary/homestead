@@ -154,12 +154,12 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 // "0.0.0.0:7443" do, which listen on every address of the machine. An
 // IPv4-mapped IPv6 address is its IPv4 one.
 //
-// It is an error, saying what --listen takes, if addr names no port, or a
-// host at which the node could not be announced (lanAddress): one that is not
-// an IP address, as the daemon does not resolve a name, which may stand for
-// another address than the one its port listens on; or an IP address that
-// discovery cannot announce at (discovery.CheckIPv4), unless it is loopback,
-// at which the node announces nothing.
+// It is an error if addr names no port; and, saying what --listen takes, if
+// it names a host at which the node could not be announced (lanAddress): one
+// that is not an IP address, as the daemon does not resolve a name, which may
+// stand for another address than the one its port listens on; or an IP
+// address that discovery cannot announce at (discovery.CheckIPv4), unless it
+// is loopback, at which the node announces nothing.
 func listenAddrOf(addr string) (ip net.IP, port string, err error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
