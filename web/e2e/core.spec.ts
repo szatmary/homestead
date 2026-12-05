@@ -1,10 +1,13 @@
-// The page end to end, against two real daemons (spec §16): setup, login and
-// the overview on a new cluster's first node; a second node's join, pending
-// with the code that homestead join printed, then approved; and Settings' API
-// token and cluster CA fingerprint.
+// The page end to end, against two real daemons (spec §16). A new cluster is
+// open until an admin password is set, so the page needs no login at first:
+// the overview of the cluster's first node; a second node's join, pending with
+// the code that homestead join printed, then approved; and Settings' cluster
+// CA fingerprint and API token. Then the red banner sets the first password,
+// which leads to Login; and the setup code that homestead reset-password
+// prints sets a new one, through the Setup form.
 
 import { randomBytes } from "node:crypto";
-import { init, status } from "./cli";
+import { init, resetPassword, status } from "./cli";
 import { expect, test } from "./fixtures";
 
 // The daemon samples its usage every 5 seconds (nodeinfo.SampleInterval).
@@ -13,28 +16,40 @@ const USAGE_LIMIT_MS = 15_000;
 // A token's plaintext: 32 random bytes in unpadded base64url (auth.NewOpaque).
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
-test("a new cluster is set up, joined and managed through the page", async ({ page, cluster, startJoin }) => {
-  // Each run makes its own password, so none is written down.
-  const password = randomBytes(18).toString("base64url");
+// Login's note once a password is set, from the banner or the Setup form.
+const PASSWORD_SET = "The password is set. Log in with it.";
+
+test("a new cluster is managed through the open page, then given a password, and a new one", async ({
+  page,
+  cluster,
+  startJoin,
+}) => {
+  // Each run makes its own passwords, so none is written down.
+  const firstPassword = randomBytes(18).toString("base64url");
+  const newPassword = randomBytes(18).toString("base64url");
   const nodeRow = (id: string) => page.locator(`a[href="#/nodes/${id}"]`);
+  const noPasswordBanner = page.getByRole("region", { name: "No password" });
+  const logOut = page.getByRole("button", { name: "Log out" });
+  const loginHeading = page.getByRole("heading", { name: "Log in to Homestead" });
 
-  const setupCode = await test.step("homestead init makes the leader a new cluster", () => init(cluster.leader));
-  const leader = await status(cluster.leader);
-
-  await test.step("setup sets the admin password", async () => {
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Set up Homestead" })).toBeVisible();
-    await page.getByLabel("Setup code").fill(setupCode);
-    await page.getByLabel("New password", { exact: true }).fill(password);
-    await page.getByLabel("New password, again").fill(password);
-    await page.getByRole("button", { name: "Set the password" }).click();
-  });
-
-  await test.step("login opens the overview", async () => {
-    await expect(page.getByRole("heading", { name: "Log in to Homestead" })).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("The password is set. Log in with it.");
+  async function logIn(password: string): Promise<void> {
+    await expect(loginHeading).toBeVisible();
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Log in" }).click();
+  }
+
+  await test.step("homestead init makes the leader a new cluster, with no password", async () => {
+    expect(await init(cluster.leader)).toBe(
+      "This node is the first member of a new cluster, and leads it.\n" +
+        "Its web page, at this node's port, needs no password until you set one there.\n",
+    );
+  });
+  const leader = await status(cluster.leader);
+
+  await test.step("the page opens with no login, under the No password banner, with no Log out", async () => {
+    await page.goto("/");
+    await expect(noPasswordBanner).toBeVisible();
+    await expect(logOut).toHaveCount(0);
   });
 
   await test.step("the overview shows this node as leader, with its CPU, memory and disk", async () => {
@@ -45,6 +60,8 @@ test("a new cluster is set up, joined and managed through the page", async ({ pa
     await expect(row).toContainText(/DISK \d+%/);
   });
 
+  // By address: a join with none would find the owner's cluster on the LAN
+  // too.
   const joining = startJoin(cluster.joiner, cluster.leader.address);
 
   const joinCode = await test.step("the joining node is a pending banner with the code homestead join printed", async () => {
@@ -67,8 +84,13 @@ test("a new cluster is set up, joined and managed through the page", async ({ pa
     await expect(page.getByText(/^Waiting for approval: /)).toHaveCount(0);
   });
 
-  await test.step("Settings creates an API token and shows it once", async () => {
+  await test.step("Settings shows the cluster CA fingerprint that homestead status shows", async () => {
     await page.getByRole("link", { name: "Settings" }).click();
+    const certificates = page.getByRole("region", { name: "Certificates" });
+    await expect(certificates.getByText(leader.caFingerprint, { exact: true })).toBeVisible();
+  });
+
+  await test.step("Settings creates an API token and shows it once", async () => {
     const tokens = page.getByRole("region", { name: "API tokens" });
     await tokens.getByLabel("Token name").fill("e2e");
     await tokens.getByRole("button", { name: "Create the token" }).click();
@@ -85,8 +107,47 @@ test("a new cluster is set up, joined and managed through the page", async ({ pa
     expect(await page.content()).not.toContain(plaintext);
   });
 
-  await test.step("Settings shows the cluster CA fingerprint that homestead status shows", async () => {
-    const certificates = page.getByRole("region", { name: "Certificates" });
-    await expect(certificates.getByText(leader.caFingerprint, { exact: true })).toBeVisible();
+  await test.step("Set password, from the banner, sets the first password and leads to Login", async () => {
+    await noPasswordBanner.getByRole("button", { name: "Set password" }).click();
+    const dialog = page.getByRole("dialog", { name: "Set password" });
+    await dialog.getByLabel("New password", { exact: true }).fill(firstPassword);
+    await dialog.getByLabel("New password, again").fill(firstPassword);
+    await dialog.getByRole("button", { name: "Set password" }).click();
+    await expect(loginHeading).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(PASSWORD_SET);
+  });
+
+  await test.step("logging in with it shows Log out, and no banner", async () => {
+    await logIn(firstPassword);
+    await expect(logOut).toBeVisible();
+    await expect(noPasswordBanner).toHaveCount(0);
+  });
+
+  const setupCode = await test.step("homestead reset-password prints a setup code", () => resetPassword(cluster.leader));
+
+  await test.step("the Setup form, with that code and a new password, leads to Login", async () => {
+    // The page shows the Setup form while a setup code is outstanding, from
+    // when it is opened.
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Reset the password" })).toBeVisible();
+    await page.getByLabel("Setup code").fill(setupCode);
+    await page.getByLabel("New password", { exact: true }).fill(newPassword);
+    await page.getByLabel("New password, again").fill(newPassword);
+    await page.getByRole("button", { name: "Set the password" }).click();
+    await expect(loginHeading).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(PASSWORD_SET);
+  });
+
+  await test.step("the new password logs in, and the old one is refused", async () => {
+    // The new one first: after a refusal the daemon makes the address wait
+    // before its next attempt (auth.Limiter).
+    await logIn(newPassword);
+    await expect(logOut).toBeVisible();
+    // Log out leads to Login. Its note, "You are logged out.", is not checked:
+    // the Watch stream's end can reach the page before Logout's answer, and
+    // Login then shows no note.
+    await logOut.click();
+    await logIn(firstPassword);
+    await expect(page.getByRole("alert")).toHaveText(/^Wrong password\./);
   });
 });

@@ -1,7 +1,7 @@
-// The command-line tool, run as a user runs it beside a daemon: init, status
-// and join, each through the local socket in the daemon's data directory
-// (--data-dir). Each wait is bounded, and each error carries what the tool
-// printed.
+// The command-line tool, run as a user runs it beside a daemon: init, status,
+// join and reset-password, each through the local socket in the daemon's data
+// directory (--data-dir). Each wait is bounded, and each error carries what
+// the tool printed.
 
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -30,10 +30,16 @@ function printed(command: string, output: string, pattern: RegExp, what: string)
 }
 
 // homestead init: makes node's daemon the first member of a new cluster, and
-// returns the setup code it printed.
-export async function init(node: Node): Promise<string> {
-  const output = await homestead(["init", "--data-dir", node.dataDir]);
-  return printed("init", output, /^Setup code: (\S+)$/m, "setup code");
+// returns what it printed.
+export function init(node: Node): Promise<string> {
+  return homestead(["init", "--data-dir", node.dataDir]);
+}
+
+// homestead reset-password on a member: returns the setup code it printed,
+// which the page's Setup form takes with a new admin password.
+export async function resetPassword(node: Node): Promise<string> {
+  const output = await homestead(["reset-password", "--data-dir", node.dataDir]);
+  return printed("reset-password", output, /^Setup code: (\S+)$/m, "setup code");
 }
 
 export interface Status {
