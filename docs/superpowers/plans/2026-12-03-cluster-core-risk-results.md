@@ -928,10 +928,47 @@ serves the production `transport.ServerTLS`.
 | Chrome (headless, installed app) | 158.0.8127.88 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
 | Chromium (VS Code's built-in browser) | Chrome 150 / Electron 43 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
 | WebKit (Playwright build, using macOS's WebKit networking process; Safari 26 user agent) | Safari 26.0 engine | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | no | **PASS** |
-| Firefox | | | | | Not run yet: no Firefox on this Mac. Runs when Task 21 installs Playwright. |
+| Firefox (Playwright build v1572) | 159.0 | not reached | not reached | not reached | **NOT RUN** (2026-12-04): the browser exits as it starts, before it connects, so neither pass nor fail. See "Firefox" below. |
 
 Chrome already offers ML-DSA signatures. Under the earlier rule, choosing
 the certificate by the signature algorithms a client offers, Chrome would
 have been shown the ML-DSA node certificate from a CA it does not trust.
 Choosing by server name is what makes today's Chrome work, not only some
 future browser.
+
+### Firefox
+
+Tried on 2026-12-04 in Task 21b, which installed Playwright 1.65.2 and its
+Firefox 159.0 (build v1572) on this Mac (macOS 27.2.1). It was tried twice:
+- against a daemon at `https://127.0.0.1:17491/`;
+- as a Firefox project of the end-to-end test (`web/e2e`).
+
+Both times Firefox exited with status 1 before it opened any connection,
+printing only:
+
+```
+*** You are running in headless mode.
+Could not find profile folder.
+```
+
+Started by hand, it does the same with a fresh `-profile` directory, with
+another `HOME`, and outside the agent's sandbox.
+
+What was seen:
+- Creating `~/Library/Application Support/Firefox` is refused with
+  "Operation not permitted", from a sandboxed and an unsandboxed shell alike.
+  Creating a file elsewhere in `~/Library/Application Support` succeeds.
+- Reading `~/Library/Application Support/Google/Chrome` is refused the same
+  way.
+
+So the environment that runs the agents withholds browsers' profile folders.
+The likely cause of the failure is that environment, not Homestead and not
+the key exchange. This is inferred, not traced: Firefox prints that line when
+its profile service cannot start, and that service keeps its files in
+`~/Library/Application Support/Firefox`, whatever profile directory it is
+given.
+
+Chromium and WebKit ran the end-to-end test in the same run. Playwright
+starts both with a profile in a temporary directory. No trust store or folder
+was changed to get past this. Firefox stays out of the supported browsers
+until a run from an ordinary login session passes.
