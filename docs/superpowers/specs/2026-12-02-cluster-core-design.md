@@ -420,6 +420,15 @@ first kind.
 
 - Members announce a DNS-SD service, `_homestead._tcp`, carrying the cluster
   fingerprint, node UUID, and port.
+- A node announces itself, and as leader claims `homestead.local`, only at
+  an address its port listens on. With `--listen` naming no host, or an
+  unspecified one (`:7443`, the default), that is the machine's address on
+  the LAN; with a specific IP, that IP. A node that listens on loopback only
+  is reached by nothing on the LAN: it announces nothing and claims no name,
+  says so once at Info, and still browses. `--listen` takes an IP address
+  or no host: a hostname is refused at start, and never resolved. (Task
+  18d, 2026-12-05, after the end-to-end test found nodes listening on
+  127.0.0.1 announcing the Mac's LAN address, where nothing listened.)
 - Members browse for the same service and connect to any peer with a
   matching fingerprint. Discovery is only a hint; the checks in section 9
   decide trust.
