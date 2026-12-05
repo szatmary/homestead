@@ -33,6 +33,11 @@ import (
 // Run returns nil once ctx has ended and everything it started has stopped,
 // the calls it was serving included.
 //
+// A member whose port listens on loopback only, which nothing on the local
+// network reaches, neither announces itself nor claims the cluster's name
+// there, but browses for its peers: Run says so once, at Info, as it
+// starts.
+//
 // The node's role changes between runs of its tasks (runRole): a run that
 // finds the node's role must change, or its clock-ahead store must be
 // replaced, ends; Run makes the change with nothing of the node running, its
@@ -47,6 +52,9 @@ import (
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
+	}
+	if c.listensOnLoopback() {
+		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}
 	for {
 		err := c.runRole(ctx)
@@ -136,7 +144,9 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
-		tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
+		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
+			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
+		}
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
@@ -303,6 +313,62 @@ func (g *taskGroup) wait() error {
 	g.wg.Wait()
 	g.cancel()
 	return g.err
+}
+
+// workRun is one run of a piece of a task's work, in a goroutine of its own
+// (startWorkRun): the task stops it when it no longer wants the work, and
+// waits, in its select, for the work to stop on its own (stoppedOnItsOwn).
+// A nil *workRun is no run: it never stops on its own, and stopping it does
+// nothing.
+type workRun struct {
+	cancel  context.CancelFunc
+	done    chan struct{} // closed once the work has returned, however
+	stopped chan struct{} // closed once the work has stopped on its own, after err is set
+	err     error         // why the work stopped on its own
+}
+
+// startWorkRun runs work, which what names, in a goroutine of its own, until
+// ctx ends or the run is stopped. Work that returns while its context is
+// live has stopped on its own (stoppedOnItsOwn): the run's err says why,
+// naming the work if the work's own error does not. Work that returns once
+// its context has ended did as it was told, whatever it returns: it has not
+// stopped on its own, which the task that waits for that, and whose own
+// context ends with the run's, must never see.
+func startWorkRun(ctx context.Context, what string, work func(ctx context.Context) error) *workRun {
+	ctx, cancel := context.WithCancel(ctx)
+	r := &workRun{cancel: cancel, done: make(chan struct{}), stopped: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		err := work(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			err = fmt.Errorf("daemon: %s stopped on its own", what)
+		}
+		r.err = err
+		close(r.stopped)
+	}()
+	return r
+}
+
+// stoppedOnItsOwn returns a channel that is closed once the work has stopped
+// on its own, with err set, or nil, which never fires, if r is no run. A run
+// that was stopped, or whose context ended, never closes it.
+func (r *workRun) stoppedOnItsOwn() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.stopped
+}
+
+// stop stops the run, if r is one, and waits for its work to return.
+func (r *workRun) stop() {
+	if r == nil {
+		return
+	}
+	r.cancel()
+	<-r.done
 }
 
 // storePeerService is PeerService as a node that holds a store serves it:

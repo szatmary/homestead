@@ -40,11 +40,12 @@ var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 var tier2 = &pb.Facts{Cores: 4, MemBytes: 4 << 30}
 
 // testConfig is the configuration of a node in dir that these tests never
-// run: it can neither listen nor dial.
+// run: it can neither listen nor dial. Its port is the daemon's by default,
+// on every address of the machine.
 func testConfig(dir string, c clock.Clock) Config {
 	return Config{
 		DataDir:    dir,
-		ListenAddr: "node.test:7443",
+		ListenAddr: ":7443",
 		Hostname:   "node",
 		Facts:      tier2,
 		Clock:      c,
@@ -275,6 +276,49 @@ func TestNewCoreRefusesAListenAddrWithNoPort(t *testing.T) {
 			cfg.ListenAddr = addr
 			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), "ListenAddr") || !strings.Contains(err.Error(), addr) {
 				t.Fatalf("NewCore = %v, want an error naming Config.ListenAddr and %q", err, addr)
+			}
+		})
+	}
+}
+
+// A listen address at which the node could not be announced is refused at
+// start, naming --listen, which takes an IPv4 address or no host, and saying
+// why: one whose host is a name, not an IP address, which the daemon does not
+// resolve, as it announces only an address it listens on; or one whose host
+// is an IPv6 address other than loopback's, a link-local one with its zone
+// among them, as discovery announces by mDNS on IPv4 only
+// (discovery.CheckIPv4).
+func TestNewCoreRefusesAListenAddrItCannotAnnounce(t *testing.T) {
+	for _, tc := range []struct{ addr, why string }{
+		{"localhost:7443", "not an IP address"},
+		{"node.test:7443", "not an IP address"},
+		{"[fd00::5]:7443", "by mDNS on IPv4 only"},
+		{"[fe80::1%en0]:7443", "by mDNS on IPv4 only"},
+	} {
+		t.Run(tc.addr, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.ListenAddr = tc.addr
+			const takes = "--listen takes an IPv4 address, or no host"
+			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), tc.addr) || !strings.Contains(err.Error(), tc.why) || !strings.Contains(err.Error(), takes) {
+				t.Errorf("NewCore = %v, want an error naming %q, and saying %q, and %q", err, tc.addr, tc.why, takes)
+			}
+			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), takes) {
+				t.Errorf("New = %v, want an error saying %q", err, takes)
+			}
+		})
+	}
+}
+
+// A listen address is a node's to listen on with an IPv4 address for its
+// host, an IPv4-mapped IPv6 one among them; or a loopback one, IPv6's too, at
+// which the node announces nothing; or no host, or an unspecified one.
+func TestNewCoreTakesAListenAddrWithAnIPv4OrLoopbackOrNoHost(t *testing.T) {
+	for _, addr := range []string{":7443", "0.0.0.0:7443", "[::]:7443", "192.0.2.7:7443", "[::ffff:192.0.2.7]:7443", "127.0.0.1:7443", "[::1]:7443"} {
+		t.Run(addr, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.ListenAddr = addr
+			if _, err := NewCore(cfg); err != nil {
+				t.Errorf("NewCore = %v, want a node that listens on %s", err, addr)
 			}
 		})
 	}

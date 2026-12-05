@@ -123,22 +123,22 @@ func (m mdns) Announce(ctx context.Context, a Announcement) error {
 	}, ip)
 }
 
-// publishable returns the IPv4 address and the port of addr, host:port, or
-// an error saying why mDNS cannot publish it.
+// publishable returns the IPv4 address (CheckIPv4) and the port of addr,
+// host:port, or an error saying why mDNS cannot publish it.
 func publishable(addr string) (net.IP, int, error) {
 	host, portText, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, 0, fmt.Errorf("the address %q is not host:port: %w", addr, err)
 	}
-	ip := net.ParseIP(host).To4()
-	if ip == nil {
-		return nil, 0, fmt.Errorf("the host of the address %q is not an IPv4 address, which mDNS publishes", addr)
+	ip := net.ParseIP(host)
+	if err := CheckIPv4(ip); err != nil {
+		return nil, 0, fmt.Errorf("the host of the address %q: %w", addr, err)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
 		return nil, 0, fmt.Errorf("the address %q has no port from 1 to 65535", addr)
 	}
-	return ip, port, nil
+	return ip.To4(), port, nil
 }
 
 // clusterHost is ClusterName's label, without the domain.
@@ -192,8 +192,8 @@ const maxPacket = 9000
 // ip, and this machine's own responders hear it too: a claim of host here
 // answers it.
 func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) (holders []net.IP, err error) {
-	if ip.To4() == nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s from %s: it is not an IPv4 address, which mDNS publishes", host, ip)
+	if err := CheckIPv4(ip); err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s from %s: %w", host, ip, err)
 	}
 	iface, err := interfaceOf(ip)
 	if err != nil {
@@ -272,8 +272,8 @@ func answersTo(question *dns.Msg, packet []byte) []net.IP {
 // interface that holds ip alone, until ctx is done. dnssd probes the
 // service's names first, and renames what another machine holds.
 func (m mdns) announce(ctx context.Context, cfg dnssd.Config, ip net.IP) error {
-	if ip.To4() == nil {
-		return fmt.Errorf("discovery: announce %s at %s: it is not an IPv4 address, which mDNS publishes", cfg.Name, ip)
+	if err := CheckIPv4(ip); err != nil {
+		return fmt.Errorf("discovery: announce %s at %s: %w", cfg.Name, ip, err)
 	}
 	iface, err := interfaceOf(ip)
 	if err != nil {
@@ -335,11 +335,11 @@ func (m mdns) Browse(ctx context.Context) (<-chan Announcement, error) {
 // with an error if it cannot browse.
 type lookupFunc func(ctx context.Context, service string, add dnssd.AddFunc, rmv dnssd.RmvFunc) error
 
-// settle is how long a browse waits, after it finds a service with no TXT
-// record, before it asks again: dnssd's responder probes for a service's
-// names for about a second (three probes, 250 ms apart, after up to 250 ms),
-// and answers for it only after. Twice that leaves the member time to have
-// done.
+// settle is how long a browse waits, after the last service it finds with
+// no TXT record, before it asks again: dnssd's responder probes for a
+// service's names for about a second (three probes, 250 ms apart, after up
+// to 250 ms), and answers for it only after. Twice that leaves the member
+// time to have done.
 const settle = 2 * time.Second
 
 // browse looks for members' announcements with lookup, and delivers each
@@ -364,19 +364,23 @@ func (m mdns) browse(ctx context.Context, lookup lookupFunc, found chan<- Announ
 
 // browseRound is one round of a browse: a lookup, which delivers each
 // member's announcement it finds on found, and lasts until ctx is done, or
-// until settle after it finds a service with no TXT record, which it
+// until settle after the last service it finds with no TXT record, which it
 // returns the names of.
 //
 // dnssd reports each service once, when it first learns its address, and
 // it learns that of a member that starts while it browses from the member's
 // probes, which carry no TXT record. Such an entry names no cluster; the
-// round ends settle later, and the next one's query is answered with the
-// member's whole announcement. A service in asked, one that had no TXT
-// record when the round began, that the round still finds with none has
-// none: it is no member's announcement, logged at Warn, and put in ignored,
-// and the round goes on. A later round, which another member's start sets
-// off, passes over a service in ignored that it finds with no TXT record,
-// and logs nothing of it again.
+// round ends settle after the last of them, so that each member has done
+// probing, and the next round's query is answered with each one's whole
+// announcement. A member found later in the round than another would
+// otherwise still probe as the next round begins, which the question at
+// its start goes unanswered for, and be found from its next probe with no
+// TXT record again. A service in asked, one that had no TXT record when the
+// round began, that the round still finds with none has none: it is no
+// member's announcement, logged at Warn, and put in ignored, and the round
+// goes on. A later round, which another member's start sets off, passes
+// over a service in ignored that it finds with no TXT record, and logs
+// nothing of it again.
 func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- Announcement, asked, ignored map[string]bool) (map[string]bool, error) {
 	lib, stop := libraryContext(ctx)
 	defer stop()
@@ -394,9 +398,11 @@ func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- A
 				return
 			}
 			bare[name] = true
+			m.log.Debug("discovery: found a service before its TXT record: browsing again once it has announced", "service", name, "in", settle)
 			if ending == nil {
-				m.log.Debug("discovery: found a service before its TXT record: browsing again once it has announced", "service", name, "in", settle)
 				ending = time.AfterFunc(settle, stop)
+			} else {
+				ending.Reset(settle)
 			}
 			return
 		}

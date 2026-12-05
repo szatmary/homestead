@@ -60,6 +60,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -86,7 +87,11 @@ import (
 type Config struct {
 	// DataDir holds the node's files (nodefiles).
 	DataDir string
-	// ListenAddr is the address the node's one port listens on, host:port.
+	// ListenAddr is the address the node's one port listens on, host:port,
+	// as homestead daemon's --listen gives it. Its host is an IPv4 address,
+	// or a loopback one, or none, or an unspecified one, which listens on
+	// every address of the machine (listenAddrOf); it decides where the node
+	// is reached on the local network (lanAddress).
 	ListenAddr string
 	// Hostname is the machine's hostname, one DNS label (ca.CheckLabel),
 	// which certificates name.
@@ -110,10 +115,11 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// check returns the port ListenAddr names, which this node's own web page is
-// at; or an error naming the first required field that is unset, ListenAddr
-// if it names no port, or Hostname if it is not one DNS label.
-func (cfg Config) check() (port string, err error) {
+// check returns the IP and the port that ListenAddr names (listenAddrOf);
+// or an error naming the first required field that is unset, ListenAddr if
+// it names no port, or a host at which the node could not be announced, or
+// Hostname if it is not one DNS label.
+func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
 		name  string
 		unset bool
@@ -130,17 +136,57 @@ func (cfg Config) check() (port string, err error) {
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
-			return "", fmt.Errorf("daemon: Config.%s is required", f.name)
+			return nil, "", fmt.Errorf("daemon: Config.%s is required", f.name)
 		}
 	}
-	port, err = listenPort(cfg.ListenAddr)
+	ip, port, err = listenAddrOf(cfg.ListenAddr)
 	if err != nil {
-		return "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
+		return nil, "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
 	if err := ca.CheckLabel(cfg.Hostname); err != nil {
-		return "", fmt.Errorf("daemon: Config.Hostname: %w", err)
+		return nil, "", fmt.Errorf("daemon: Config.Hostname: %w", err)
 	}
-	return port, nil
+	return ip, port, nil
+}
+
+// listenAddrOf returns the IP and the port of addr, a ListenAddr: ip is nil
+// if addr names no host, or an unspecified one, as ":7443" and
+// "0.0.0.0:7443" do, which listen on every address of the machine. An
+// IPv4-mapped IPv6 address is its IPv4 one.
+//
+// It is an error if addr names no port; and, saying what --listen takes, if
+// it names a host at which the node could not be announced (lanAddress): one
+// that is not an IP address, as the daemon does not resolve a name, which may
+// stand for another address than the one its port listens on; or an IP
+// address that discovery cannot announce at (discovery.CheckIPv4), unless it
+// is loopback, at which the node announces nothing.
+func listenAddrOf(addr string) (ip net.IP, port string, err error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, "", err
+	}
+	if port == "" {
+		return nil, "", fmt.Errorf("%q names no port", addr)
+	}
+	if host == "" {
+		return nil, port, nil
+	}
+	takes := fmt.Sprintf("--listen takes an IPv4 address, or no host, as in %q, which listens on every address", ":"+port)
+	parsed, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil, "", fmt.Errorf("%q names the host %q, which is not an IP address: %s", addr, host, takes)
+	}
+	if parsed.IsUnspecified() {
+		return nil, port, nil
+	}
+	ip = net.IP(parsed.Unmap().AsSlice())
+	if ip.IsLoopback() {
+		return ip, port, nil
+	}
+	if err := discovery.CheckIPv4(ip); err != nil {
+		return nil, "", fmt.Errorf("%q names the host %q, at which this node could not announce itself: %w: %s", addr, host, err, takes)
+	}
+	return ip, port, nil
 }
 
 // Core is one node's cluster engine. A Core made for a data directory with no
@@ -157,8 +203,10 @@ type Core struct {
 	cfg  Config
 	tier int // rank.Tier of cfg.Facts
 	// port is the port cfg.ListenAddr names, which this node's own web page
-	// is at (Config.check).
-	port string
+	// is at, and listenIP the IP it names, nil if the port listens on every
+	// address, as by default (Config.check).
+	port     string
+	listenIP net.IP
 
 	// A member's state, set once by NewCore or Bootstrap, before Run.
 	id          *nodefiles.Identity
@@ -260,13 +308,14 @@ type Core struct {
 // removed. A store that holds no node record of this node is not an error:
 // the node runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
-	port, err := cfg.check()
+	listenIP, port, err := cfg.check()
 	if err != nil {
 		return nil, err
 	}
 	c := &Core{
-		cfg:  cfg,
-		port: port,
+		cfg:      cfg,
+		port:     port,
+		listenIP: listenIP,
 		tier: rank.Tier(rank.TierInput{
 			Cores:    int(cfg.Facts.GetCores()),
 			MemBytes: cfg.Facts.GetMemBytes(),

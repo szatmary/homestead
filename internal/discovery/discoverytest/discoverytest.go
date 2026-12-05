@@ -11,12 +11,13 @@ import (
 	"github.com/szatmary/homestead/internal/discovery"
 )
 
-// LAN is a Discoverer on a local network where the machine is at 127.0.0.1:
-// an announcement, or a claim of the cluster's name, lasts until its context
-// ends, and a browse finds Found at once. No other host holds the cluster's
+// LAN is a Discoverer on a local network where the machine is at 192.0.2.1
+// (TEST-NET-1): an announcement, or a claim of the cluster's name, lasts
+// until its context ends, and a browse finds Found at once. The test reads
+// the announcements that run (Announced). No other host holds the cluster's
 // name: a question for it finds this machine while its claim runs, and no
 // host otherwise. The zero LAN is a network where no other node is; a LAN is
-// used by pointer, as it keeps the claims that run.
+// used by pointer, as it keeps the announcements and claims that run.
 //
 // A browse then lasts until its context ends, as a member's does, unless
 // BrowseEnds: then it ends once it has delivered Found. That is for a node
@@ -27,17 +28,32 @@ type LAN struct {
 	Found      []discovery.Announcement
 	BrowseEnds bool
 
-	mu      sync.Mutex
-	claimed []net.IP // the addresses of the claims of the cluster's name that run, one for each
+	mu        sync.Mutex
+	announced []discovery.Announcement // the announcements that run, in the order they began
+	claimed   []net.IP                 // the addresses of the claims of the cluster's name that run, one for each
 }
 
 var _ discovery.Discoverer = (*LAN)(nil)
 
-func (*LAN) LANAddress() (net.IP, error) { return net.IPv4(127, 0, 0, 1), nil }
+func (*LAN) LANAddress() (net.IP, error) { return net.IPv4(192, 0, 2, 1), nil }
 
-func (*LAN) Announce(ctx context.Context, _ discovery.Announcement) error {
+func (l *LAN) Announce(ctx context.Context, a discovery.Announcement) error {
+	l.mu.Lock()
+	l.announced = append(l.announced, a)
+	l.mu.Unlock()
 	<-ctx.Done()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.Index(l.announced, a) // this announcement, or another the same
+	l.announced = slices.Delete(l.announced, i, i+1)
 	return nil
+}
+
+// Announced returns the announcements that run, in the order they began.
+func (l *LAN) Announced() []discovery.Announcement {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.announced)
 }
 
 func (l *LAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {

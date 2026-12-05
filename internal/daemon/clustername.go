@@ -54,25 +54,27 @@ const nameFreeAfter = 15 * lanInterval
 // clock, as a Raspberry Pi's has when it boots, frees no name.
 const nameFreeQuestions = int(nameFreeAfter / lanInterval)
 
-// holdClusterName holds the cluster's name, discovery.ClusterName, at the
-// machine's address on the local network, while this node leads, until ctx
-// ends: from claimDelay after it begins to lead, it asks who holds the name,
-// and claims it once it is free (nameHold.at). It runs again at a new
-// address, where it claims the name at once if it held it, and gives the
+// holdClusterName holds the cluster's name, discovery.ClusterName, at this
+// node's address on the local network (lanAddress), while this node leads,
+// until ctx ends: from claimDelay after it begins to lead, it asks who holds
+// the name, and claims it once it is free (nameHold.at). It runs again at a
+// new address, where it claims the name at once if it held it, and gives the
 // name up when it ceases to lead. It looks every lanInterval, and when the
 // Table changes: it gives the name up within lanInterval of ceasing to lead.
-// A failure of the machine's address, or of the claim, is logged at Error,
-// once until it changes, and the hold that works again for a look at Info
+// A failure of the node's address, or of the claim, is logged at Error, once
+// until it changes, and the hold that works again for a look at Info
 // (lanWork): meanwhile the name does not reach the cluster. A question that
 // fails changes nothing, and is logged at Warn (nameHold.at).
 //
 // It is one of the tasks of a node that holds a store, which alone can
-// lead: a role change drains it with the rest, and the claim with it.
+// lead: a role change drains it with the rest, and the claim with it. A
+// node whose port listens on loopback only has no address on the local
+// network, and does not run it (runRole).
 func (c *Core) holdClusterName(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(lanInterval)
 	defer tick.Stop()
 	hold := &nameHold{log: c.cfg.Log, clock: c.cfg.Clock, discovery: c.cfg.Discoverer, questions: newFailureLog[struct{}](c.cfg.Log, slog.LevelWarn, "")}
-	w := c.newLANWork("holding the cluster's name on the local network", slog.LevelError, hold.at)
+	w := c.newLANWork("holding the cluster's name on the local network", slog.LevelError, c.lanAddress, hold.at)
 	defer w.stop()
 	leading := false
 	var due <-chan time.Time // fires claimDelay after this node began to lead, until it has
@@ -105,8 +107,8 @@ func (c *Core) holdClusterName(ctx context.Context) error {
 
 // nameHold is this node's hold on the cluster's name while it leads: whether
 // it claims the name, and what its questions have found of who else holds
-// it. The runs of at, one at each of the machine's addresses in turn, share
-// it: only one runs at a time (lanWork), and holdClusterName releases it,
+// it. The runs of at, one at each of the node's addresses in turn, share it:
+// only one runs at a time (lanWork), and holdClusterName releases it,
 // between them, when the node ceases to lead.
 type nameHold struct {
 	log       *slog.Logger
@@ -130,7 +132,7 @@ func (h *nameHold) release() {
 	h.questions.recovered(struct{}{}, "asking who holds the cluster's name on the local network stopped: this node does not lead")
 }
 
-// at holds the name at ip, the machine's address, until ctx ends. It asks
+// at holds the name at ip, the node's address, until ctx ends. It asks
 // who holds the name at once, and then every lanInterval, or every
 // nameFreeAfter while this node holds it, and claims the name, or withdraws
 // its claim, as the answers say (take). A node that held the name at its
@@ -145,7 +147,7 @@ func (h *nameHold) release() {
 func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 	tick := h.clock.NewTicker(lanInterval)
 	defer tick.Stop()
-	var claim *lanRun // the claim at ip, while this node holds the name
+	var claim *workRun // the claim at ip, while this node holds the name
 	defer func() { claim.stop() }()
 	wait := 0 // the ticks until the next question
 	if h.holds {
@@ -172,7 +174,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-claim.failure():
+		case <-claim.stoppedOnItsOwn():
 			return claim.err
 		case <-tick.C():
 			wait--
@@ -192,7 +194,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 //   - A node that does not hold the name claims it once nameFreeQuestions
 //     questions in a row found no other host. Until then, it says once, at
 //     Warn, which hosts answered.
-func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim *lanRun) *lanRun {
+func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim *workRun) *workRun {
 	others := slices.DeleteFunc(slices.Clone(holders), ip.Equal)
 	if h.holds {
 		renamed := !slices.ContainsFunc(holders, ip.Equal)
@@ -228,6 +230,8 @@ func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim 
 }
 
 // claim claims the name at ip, until ctx ends or the claim is withdrawn.
-func (h *nameHold) claim(ctx context.Context, ip net.IP) *lanRun {
-	return startLANRun(ctx, "claiming the cluster's name", ip, h.discovery.AnnounceClusterName)
+func (h *nameHold) claim(ctx context.Context, ip net.IP) *workRun {
+	return startWorkRun(ctx, fmt.Sprintf("claiming the cluster's name at %s", ip), func(ctx context.Context) error {
+		return h.discovery.AnnounceClusterName(ctx, ip)
+	})
 }

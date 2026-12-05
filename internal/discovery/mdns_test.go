@@ -292,6 +292,84 @@ func TestBrowseIgnoresAServiceThatAnswersWithNoTXTRecord(t *testing.T) {
 	})
 }
 
+// probing is how long a member's responder probes as it starts, with no TXT
+// record, before it announces itself: dnssd probes three times, 250 ms apart,
+// after up to 250 ms.
+const probing = time.Second
+
+// startingMember is a member whose responder starts at start, as a browse's
+// lookup sees it.
+type startingMember struct {
+	entry dnssd.BrowseEntry
+	start time.Time
+}
+
+// startingLAN is a local network whose members start at times of their own.
+// A lookup, a browse's round, finds each member once, as dnssd's does: one
+// that has done probing as the round begins answers the round's query with
+// its whole announcement; one that probes then, or starts later, is found
+// from its next probe, with no TXT record, as it leaves the question at the
+// round's start unanswered. Two lookups of dnssd's own found a responder
+// that started on a real LAN so (Task 18d).
+type startingLAN struct{ members []startingMember } // in the order they start
+
+func (l startingLAN) lookup(ctx context.Context, service string, add dnssd.AddFunc, _ dnssd.RmvFunc) error {
+	if service != Service+"."+domain+"." {
+		panic("startingLAN: a browse for " + service)
+	}
+	for _, m := range l.members {
+		select {
+		case <-time.After(time.Until(m.start)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if time.Since(m.start) < probing {
+			add(bare(m.entry))
+		} else {
+			add(m.entry)
+		}
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A member that starts late in a round, after the round found another
+// service before its TXT record, has as long as the first to announce
+// itself: the round ends settle after the last such service it finds. The
+// next round does not find the member still probing, with no TXT record
+// though it asked, and take it for no member's announcement, as a leader's
+// browse did with its joiner in the end-to-end test (Task 21b).
+func TestBrowseGivesEachServiceFoundBeforeItsTXTRecordTimeToAnnounce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, late := uuid.New(), uuid.New()
+		now := time.Now()
+		l := startingLAN{members: []startingMember{
+			{memberEntry(first), now},
+			{memberEntry(late), now.Add(settle - 100*time.Millisecond)},
+		}}
+		w := &warnings{}
+		found := browseWith(t, mdns{log: slog.New(w)}, l.lookup)
+
+		delivered := map[uuid.UUID]bool{}
+		waited := time.After(time.Hour)
+	collect:
+		for len(delivered) < 2 {
+			select {
+			case a := <-found:
+				delivered[a.Node] = true
+			case <-waited:
+				break collect
+			}
+		}
+		if !delivered[first] || !delivered[late] {
+			t.Errorf("in an hour, the browse delivered the announcements of %v, want both members', %s and %s", delivered, first, late)
+		}
+		if got := w.logged(); len(got) != 0 {
+			t.Errorf("the browse warned %q, want nothing: both services are members' announcements", got)
+		}
+	})
+}
+
 // A lookup that returns before the browse ends, with no error, stops the
 // browse, which logs at Error that the lookup returned on its own.
 func TestBrowseWhoseLookupReturnsOnItsOwnSaysSo(t *testing.T) {

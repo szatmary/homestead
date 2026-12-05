@@ -39,7 +39,7 @@ import (
 // Usage is the usage of the homestead binary: every command it takes, the
 // node's own and the tool's, in one text, which cmd/homestead prints too.
 const Usage = `usage:
-  homestead daemon [--data-dir DIR] [--listen HOST:PORT] [--log-file FILE]
+  homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
                                        or to FILE, which it rotates at 10 MiB
   homestead install [--data-dir DIR]   run it as the system service (as root)

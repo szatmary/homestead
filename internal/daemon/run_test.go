@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -53,4 +54,63 @@ func TestTaskGroupStoppedFromOutsideIsNoError(t *testing.T) {
 			t.Fatalf("wait returned %v after the parent context ended, want nil", err)
 		}
 	})
+}
+
+// A run of a task's work whose context ends, as the node's does when it
+// stops or its role changes, has not stopped on its own, whatever its work
+// returns then. The channel a task waits on for that (stoppedOnItsOwn) stays
+// open: the task, whose own context ends too, cannot take the end for the
+// work's own, whichever of the two its select picks.
+func TestWorkRunEndedByItsContextIsNoStopOfItsOwn(t *testing.T) {
+	for name, returns := range map[string]func(ctx context.Context) error{
+		"nil":                 func(context.Context) error { return nil },
+		"its context's error": func(ctx context.Context) error { return ctx.Err() },
+	} {
+		t.Run("work that returns "+name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				r := startWorkRun(ctx, "the work", func(ctx context.Context) error {
+					<-ctx.Done()
+					return returns(ctx)
+				})
+				cancel()
+				synctest.Wait() // the work has returned
+				select {
+				case <-r.stoppedOnItsOwn():
+					t.Errorf("the run's channel of its own stop is ready once its context ended, with the error %v: a task would take the end for the work's own", r.err)
+				default:
+				}
+				r.stop()
+			})
+		})
+	}
+}
+
+// Work that returns while its context is live has stopped on its own, with
+// the work's error, or one that names the work if it returned none.
+func TestWorkRunThatReturnsStopsOnItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		returns error
+		want    string
+	}{
+		{"with an error", errors.New("the browse broke"), "the browse broke"},
+		{"with none", nil, "daemon: the work stopped on its own"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := startWorkRun(t.Context(), "the work", func(context.Context) error { return tc.returns })
+				synctest.Wait()
+				select {
+				case <-r.stoppedOnItsOwn():
+					if r.err == nil || !strings.Contains(r.err.Error(), tc.want) {
+						t.Errorf("the run stopped with %v, want an error that says %q", r.err, tc.want)
+					}
+				default:
+					t.Error("the run's channel of its own stop is not ready once its work returned on its own")
+				}
+				r.stop()
+			})
+		})
+	}
 }
