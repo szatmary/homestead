@@ -12,14 +12,16 @@ import (
 // address, host:port. Each node dials with a dialer of its own, so the
 // network knows both ends of every connection, and can cut the link between
 // any two nodes: a cut closes their connections, and refuses their dials
-// until it is healed. It keeps every dial, from where to where, for the test
-// to check (dialed).
+// until it is healed. It can also hold the dials from one node to another
+// (hold). It keeps every dial, from where to where, for the test to check
+// (dialed).
 type network struct {
 	mu        sync.Mutex
 	listeners map[string]*listener    // by address
 	cut       map[link]bool           // the links that are cut
 	conns     map[link]map[*conn]bool // the open connections of each link, both ends
 	dials     map[dial]bool           // every dial so far
+	held      map[dial]chan struct{}  // the dials that wait, each until its channel is closed
 }
 
 // dial is a dial from one address to another.
@@ -36,7 +38,46 @@ func linkOf(x, y string) link {
 }
 
 func newNetwork() *network {
-	return &network{listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}, dials: map[dial]bool{}}
+	return &network{listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}, dials: map[dial]bool{}, held: map[dial]chan struct{}{}}
+}
+
+// hold holds every dial from address from to address to: each waits until
+// release is called, or its own context ends, and then dials as it would
+// have. The dials from to to from, and the connections already open between
+// the two, are left as they are. A dial already held is a programming error,
+// and hold panics.
+func (n *network) hold(from, to string) (release func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	d := dial{from, to}
+	if n.held[d] != nil {
+		panic("clustertest: the dials from " + from + " to " + to + " are held already")
+	}
+	ch := make(chan struct{})
+	n.held[d] = ch
+	return sync.OnceFunc(func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		delete(n.held, d)
+		close(ch)
+	})
+}
+
+// waitHeld waits, if the dials from address from to address to are held,
+// until they are released, or ctx ends, whose error it returns.
+func (n *network) waitHeld(ctx context.Context, from, to string) error {
+	n.mu.Lock()
+	ch := n.held[dial{from, to}]
+	n.mu.Unlock()
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // listen is a node's Config.Listen: it listens on addr, which no other
@@ -61,11 +102,15 @@ type dialer struct {
 	from    string
 }
 
-// DialContext connects to the node listening on addr. A dial across a cut
+// DialContext connects to the node listening on addr, once the dials from
+// this node to addr are no longer held (network.hold). A dial across a cut
 // link fails with ENETUNREACH, and a dial to an address nobody listens on
 // with ECONNREFUSED.
 func (d dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	n := d.network
+	if err := n.waitHeld(ctx, d.from, addr); err != nil {
+		return nil, &net.OpError{Op: "dial", Net: network, Source: nodeAddr(d.from), Addr: nodeAddr(addr), Err: err}
+	}
 	l, client, server, err := n.connect(d.from, addr)
 	if err != nil {
 		return nil, &net.OpError{Op: "dial", Net: network, Source: nodeAddr(d.from), Addr: nodeAddr(addr), Err: err}

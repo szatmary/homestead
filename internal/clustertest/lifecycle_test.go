@@ -155,7 +155,7 @@ func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 
 		setPriority(t, leader, worker, pb.Priority_PRIORITY_AVOID)
 		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
-		c.Advance(twoRounds) // the leader merges with it, and leads again
+		c.Advance(twoRounds) // the promoted node merges with the leader, and follows it
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
@@ -267,12 +267,10 @@ func (b recordingBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// A promoted worker becomes a store peer of the leader at once, and the
-// leader is ineligible until it has merged with it, as after a split. The
-// leader merges as soon as its member view changes, so it leads again within
-// two heartbeat rounds, and writes: the cluster is not left without a
-// leader.
-func TestLeaderLeadsAgainRightAfterPromotingAWorker(t *testing.T) {
+// A promoted worker becomes a store peer of the leader at once, as a node
+// that joins does: the leader leads on while the two merge, and writes (spec
+// §12, "Eligibility and probation").
+func TestPromotingAWorkerDoesNotUnseatTheLeader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
@@ -281,9 +279,12 @@ func TestLeaderLeadsAgainRightAfterPromotingAWorker(t *testing.T) {
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 
 		setPriority(t, leader, worker, pb.Priority_PRIORITY_AVOID)
+		if !leader.Core.IsLeader() {
+			t.Fatal("the leader does not lead once it has promoted a worker, which is its store peer now")
+		}
 		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
-		c.Advance(twoRounds)
-		c.Eventually(leads(leader, leader, worker), "the leader does not lead again within two rounds of promoting a worker")
+		c.leadsThroughout(twoRounds, leader, leader, worker)
+		c.Eventually(leads(leader, leader, worker), "the promoted node does not take the leader to lead")
 		writeSecret(t, leader, "after-promotion", "v")
 		c.Eventually(c.storesEqual(leader, worker), "the promoted worker does not follow the leader's write")
 	})
@@ -549,12 +550,14 @@ func testLastEligibleRefused(t *testing.T, change func(n *Node) error) {
 	})
 }
 
-// A leader that demotes itself right after promoting a worker, before its
-// housekeeping has written the promoted node's wrap of the data key, hands
-// off only once that wrap is written (spec §12, "Role changes", step 1): a
-// node with no wrap is never eligible, and only a leader writes wraps, so a
-// hand-off to it would leave the cluster with no node that can lead.
-func TestHandOffWaitsForAPeerHoldingTheDataKey(t *testing.T) {
+// A leader that demotes itself right after promoting a worker hands off to
+// the promoted node, which holds its wrap of the data key by then (spec §12,
+// "Role changes", step 1): the leader leads on as the promoted node becomes
+// its store peer, and its housekeeping writes the wrap as the promotion is
+// stored. A hand-off passes over a peer whose wrap is not written yet, as one
+// that starts between the two writes would find:
+// TestHandOffSkipsAPeerWithoutTheDataKey, in package daemon, shows that.
+func TestLeaderHandsOffToTheWorkerItJustPromoted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
@@ -564,21 +567,16 @@ func TestHandOffWaitsForAPeerHoldingTheDataKey(t *testing.T) {
 
 		setPriority(t, leader, worker, pb.Priority_PRIORITY_AVOID)
 		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
+		if !leader.Core.IsLeader() {
+			t.Fatal("the leader does not lead once the worker it promoted holds a store")
+		}
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
 		}
 		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, worker.Core.ID())}
-		// The leader leads again once it has merged with the promoted node;
-		// its housekeeping writes the wrap at its next look.
-		for i := 0; !leader.Core.IsLeader(); i++ {
-			if i == 8 {
-				t.Fatal("the leader does not lead again within two rounds of the promotion")
-			}
-			c.Advance(oneRound / 4)
-		}
-		if holds(t, leader, wrap)() {
-			t.Fatal("the leader wrote the promoted node's wrap before it led again: this test needs it to lead first")
+		if !holds(t, leader, wrap)() {
+			t.Fatal("the leader's housekeeping has not written the promoted node's wrap")
 		}
 
 		demoted := c.inBackground(func() error {
@@ -586,7 +584,7 @@ func TestHandOffWaitsForAPeerHoldingTheDataKey(t *testing.T) {
 		})
 		c.Advance(twoRounds)
 		if err := c.returned(demoted, "the demotion"); err != nil {
-			t.Fatalf("the demotion = %v, want it made once the promoted node's wrap is written", err)
+			t.Fatalf("the demotion = %v, want it handed off to the promoted node", err)
 		}
 		c.Eventually(isWorker(t, leader), "the old leader does not become a worker")
 		c.Eventually(holds(t, worker, wrap), "the node handed off to holds no wrap of the data key")

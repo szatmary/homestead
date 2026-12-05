@@ -10,10 +10,11 @@ import (
 )
 
 // Eligibility decides whether this node may lead (spec section 12,
-// "Eligibility and probation"). A node is eligible when it is ranked, its
-// probation has passed, it has merged with every store peer, it is not
-// waiting to resync after a clock correction, and it holds the cluster's
-// data key.
+// "Eligibility and probation"). A node is eligible while it is ranked, its
+// probation has passed, it is not waiting to resync after a clock
+// correction, and it holds the cluster's data key; and it becomes eligible
+// only once it has also merged with every store peer. A node that is
+// eligible stays so while it merges with a store peer that connects later.
 type Eligibility struct {
 	clock clock.Clock
 
@@ -23,6 +24,10 @@ type Eligibility struct {
 	resyncPending bool
 	holdsKey      bool
 	merged        map[uuid.UUID]bool
+	// eligible is what Eligible last decided: once it is true, the merges
+	// with the store peers no longer gate the node, until another condition
+	// fails, or Restart.
+	eligible bool
 }
 
 // NewEligibility starts probation now, at daemon start. The node holds no
@@ -75,33 +80,54 @@ func (e *Eligibility) SetHoldsKey(held bool) {
 }
 
 // Restart starts probation again from now, as after a resync or on becoming
-// ranked, and forgets every merge: the node holds a new store, which must
-// merge with each store peer again. It ends init's exemption: the store is
-// no longer one that nobody else holds.
+// ranked, ends the node's eligibility, and forgets every merge: the node
+// holds a new store, which must merge with each store peer again before it
+// is eligible. It ends init's exemption: the store is no longer one that
+// nobody else holds.
 func (e *Eligibility) Restart() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.probationFrom = e.clock.Now()
 	e.exempt = false
+	e.eligible = false
 	clear(e.merged)
 }
 
-// Eligible reports whether this node may lead. ranked is whether its priority
-// is other than NEVER, and probation is the cluster's probation period.
-// storePeers are the connected, ranked, non-skewed peers, as Table.StorePeers
-// gives them: this node must have merged with every one of them.
+// Eligible decides whether this node may lead now, and reports it. ranked is
+// whether its priority is other than NEVER, and probation is the cluster's
+// probation period. storePeers are the connected, ranked, non-skewed peers,
+// as Table.StorePeers gives them.
+//
+// The merges with storePeers gate only the node's becoming eligible (spec
+// section 12, "Eligibility and probation"): a node that was not eligible
+// when Eligible last decided becomes so only once it has merged with every
+// one of them, but one that was stays eligible while it merges with a peer
+// that has connected since, as one that joined or came back. So a join, or a
+// peer's return, unseats no leader. Every other condition must hold at every
+// call: a node that fails one is no longer eligible, and becomes so again
+// only once it has merged with every store peer, as at first.
 func (e *Eligibility) Eligible(ranked bool, probation time.Duration, storePeers []uuid.UUID) bool {
-	if !ranked {
-		return false
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.resyncPending || !e.holdsKey {
+	e.eligible = e.qualifies(ranked, probation) && (e.eligible || e.mergedWithAll(storePeers))
+	return e.eligible
+}
+
+// qualifies reports whether every condition of eligibility holds but the
+// merges with the store peers. e.mu must be held.
+func (e *Eligibility) qualifies(ranked bool, probation time.Duration) bool {
+	switch {
+	case !ranked, e.resyncPending, !e.holdsKey:
 		return false
+	case e.exempt:
+		return true
 	}
-	if !e.exempt && e.clock.Now().Sub(e.probationFrom) < probation {
-		return false
-	}
+	return e.clock.Now().Sub(e.probationFrom) >= probation
+}
+
+// mergedWithAll reports whether this node has merged with every one of
+// storePeers. e.mu must be held.
+func (e *Eligibility) mergedWithAll(storePeers []uuid.UUID) bool {
 	for _, p := range storePeers {
 		if !e.merged[p] {
 			return false
