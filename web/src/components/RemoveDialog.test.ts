@@ -94,6 +94,22 @@ describe("RemoveDialog", () => {
     expect(p.onclose).not.toHaveBeenCalled();
   });
 
+  it("does nothing with an answer that arrives once the page has taken it away, as when the session ends", async () => {
+    const answer = held<{ confirmed: boolean }>();
+    const remove = vi.fn(() => answer.promise);
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { remove } }));
+    const p = { node: checkedNode(leaderNode()), nodes, onclose: vi.fn(), onremoved: vi.fn() };
+    const { unmount } = render(RemoveDialog, { props: p });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    unmount();
+    // Acting on it would throw, as the dialog is gone: vitest fails the run
+    // on the unhandled rejection.
+    answer.resolve({ confirmed: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(p.onremoved).not.toHaveBeenCalled();
+  });
+
   it("explains a refusal from the call's code table, with the server's message", async () => {
     const remove = () => {
       throw new ConnectError("the last leader-eligible node", Code.FailedPrecondition);

@@ -1,9 +1,12 @@
 // One call that a dialog or a form makes: whether it is in flight, and the
 // words for why it failed. While a call is in flight its screen holds still:
 // the buttons that would send another are disabled, and a dialog cannot be
-// dismissed (CallDialog), so the outcome is always shown.
+// dismissed (CallDialog), so the outcome is always shown, unless the page
+// takes the whole screen away, as when the session ends: then the outcome
+// changes nothing.
 
 import { Code, ConnectError } from "@connectrpc/connect";
+import { onDestroy } from "svelte";
 import { errorText, type Meanings } from "./outcomes";
 
 // The answer of send, or "stale" when it fails with code: a code that means
@@ -24,15 +27,23 @@ export class Call {
   error = $state<string | null>(null);
 
   readonly #meanings: Meanings;
+  // The component that made the call is gone.
+  #destroyed = false;
 
   // meanings: what the call's codes mean, from its table in public.proto.
+  // Made as its component starts, so that it knows when the component goes.
   constructor(meanings: Meanings = {}) {
     this.#meanings = meanings;
+    onDestroy(() => {
+      this.#destroyed = true;
+    });
   }
 
   // Sends the call, then hands its answer to answered once running is false
   // again; a failure becomes error instead. Only one call is in flight at a
-  // time: the screen disables whatever would send a second.
+  // time: the screen disables whatever would send a second. An answer or a
+  // failure that arrives once the component is gone is dropped: nothing is
+  // left to show it, or to act on it.
   async run<T>(send: () => Promise<T>, answered: (answer: T) => void): Promise<void> {
     if (this.running) throw new Error("Call.run: a call is already in flight");
     this.running = true;
@@ -41,11 +52,11 @@ export class Call {
     try {
       answer = await send();
     } catch (err) {
-      this.error = errorText(err, this.#meanings);
+      if (!this.#destroyed) this.error = errorText(err, this.#meanings);
       return;
     } finally {
       this.running = false;
     }
-    answered(answer);
+    if (!this.#destroyed) answered(answer);
   }
 }
