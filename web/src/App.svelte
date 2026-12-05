@@ -7,6 +7,7 @@
   import { onDestroy, onMount } from "svelte";
   import Frame from "./components/Frame.svelte";
   import type { Clients } from "./lib/api";
+  import type { EndSession } from "./lib/call.svelte";
   import { errorText } from "./lib/outcomes";
   import { ClusterStore } from "./lib/state.svelte";
   import Login from "./routes/Login.svelte";
@@ -26,6 +27,9 @@
   const PASSWORD_SET = "The password is set. Log in with it.";
 
   let screen = $state.raw<Screen>({ name: "checking" });
+  // Login's note while a call that ends the session is in flight
+  // (endSession), for when the session's end reaches the page first.
+  let sessionEnding: string | null = null;
   // Calls that answer after the page is gone change nothing: above all, they
   // start no store, which nothing would stop.
   let destroyed = false;
@@ -58,14 +62,30 @@
     screen = { name: "login", note };
   }
 
+  // Sends send, a call that ends the session, and once it answers shows
+  // Login with note, unless the session's end led there first, with the same
+  // note: Watch ends Unauthenticated as soon as the session ends, which can
+  // be before send answers. The answer comes back here, not to the Frame,
+  // which the session's end may already have taken away.
+  const endSession: EndSession = async (note, send) => {
+    sessionEnding = note;
+    try {
+      await send();
+    } finally {
+      sessionEnding = null;
+    }
+    if (screen.name === "frame") showLogin(note);
+  };
+
   onMount(() => {
     void check();
     // Only the Frame's calls need a session, so only they can lead to Login.
     // On an open Frame, that means a password is set now: Watch, which
     // started with no session, ends Unauthenticated as soon as one is, even
-    // before the call that set it answers.
+    // before the call that set it answers. Otherwise the session ended: by
+    // a call of endSession's, still in flight, or on its own.
     return clients.onUnauthenticated(() => {
-      if (screen.name === "frame") showLogin(screen.open ? PASSWORD_SET : null);
+      if (screen.name === "frame") showLogin(screen.open ? PASSWORD_SET : sessionEnding);
     });
   });
 
@@ -102,7 +122,7 @@
       store={screen.store}
       open={screen.open}
       onpasswordset={() => showLogin(PASSWORD_SET)}
-      onsessionend={showLogin}
+      {endSession}
     />
   {:else}
     <main class="card">

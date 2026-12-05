@@ -26,6 +26,9 @@ const OPEN: FixtureStart = { setupNeeded: false, passwordSet: false, loggedIn: f
 
 const PASSWORD_SET = "The password is set. Log in with it.";
 
+const LOGGED_OUT_NOTE = "You are logged out.";
+const PASSWORD_CHANGED = "The password was changed, which ended every session. Log in with the new password.";
+
 const loginHeading = () => screen.findByRole("heading", { name: "Log in to Homestead" });
 const setupHeading = () => screen.findByRole("heading", { name: "Reset the password" });
 const openBanner = () => screen.queryByRole("region", { name: "No password" });
@@ -116,12 +119,94 @@ describe("the session", () => {
     expect(await loginHeading()).toBeTruthy();
   });
 
-  it("logs out to Login", async () => {
+  // A Watch stream that ends Unauthenticated once ended resolves, as the
+  // daemon ends a session's stream when the session ends: which can reach
+  // the page before the answer of the call that ended it.
+  function watchUntilSessionEnds(ended: Promise<void>): FixtureOverrides["nodes"] {
+    return {
+      async *watch() {
+        yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+        await ended;
+        throw new ConnectError("no valid session", Code.Unauthenticated);
+      },
+    };
+  }
+
+  async function changePassword(): Promise<void> {
+    await fireEvent.input(await screen.findByLabelText("Current password"), { target: { value: "old password" } });
+    await fireEvent.input(screen.getByLabelText("New password"), { target: { value: "new password" } });
+    await fireEvent.input(screen.getByLabelText("New password, again"), { target: { value: "new password" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Change the password" }));
+  }
+
+  it("logs out to Login, saying so", async () => {
     renderApp(LOGGED_IN);
     await screen.findByRole("banner");
     await fireEvent.click(screen.getByRole("button", { name: "Log out" }));
     await loginHeading();
-    expect(screen.getByText("You are logged out.")).toBeTruthy();
+    expect(screen.getByText(LOGGED_OUT_NOTE)).toBeTruthy();
+  });
+
+  it("logs out to Login, saying so, when Watch ends Unauthenticated before Logout answers", async () => {
+    const sessionEnded = held<void>();
+    const logout = held<object>();
+    renderApp(LOGGED_IN, {
+      nodes: watchUntilSessionEnds(sessionEnded.promise),
+      auth: {
+        logout: () => {
+          sessionEnded.resolve();
+          return logout.promise;
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    await loginHeading();
+    expect(screen.getByText(LOGGED_OUT_NOTE)).toBeTruthy();
+    logout.resolve({});
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the late answer lands
+    expect(screen.getByText(LOGGED_OUT_NOTE)).toBeTruthy();
+  });
+
+  it("leads from a password change to Login, saying why, when Watch ends Unauthenticated before the change answers", async () => {
+    location.hash = "#/settings";
+    const sessionEnded = held<void>();
+    const change = held<object>();
+    renderApp(LOGGED_IN, {
+      nodes: watchUntilSessionEnds(sessionEnded.promise),
+      auth: {
+        changePassword: () => {
+          sessionEnded.resolve();
+          return change.promise;
+        },
+      },
+    });
+    await changePassword();
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_CHANGED)).toBeTruthy();
+    change.resolve({});
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the late answer lands
+    expect(screen.getByText(PASSWORD_CHANGED)).toBeTruthy();
+  });
+
+  it("says nothing of a logout that failed when the session ends later", async () => {
+    const sessionEnded = held<void>();
+    renderApp(LOGGED_IN, {
+      nodes: watchUntilSessionEnds(sessionEnded.promise),
+      auth: {
+        logout: () => {
+          throw new ConnectError("no leader is known", Code.Unavailable);
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "No leader is known, so the cluster cannot do this now. (no leader is known)",
+    );
+    sessionEnded.resolve();
+    await loginHeading();
+    expect(screen.queryByText(LOGGED_OUT_NOTE)).toBeNull();
   });
 });
 

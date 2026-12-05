@@ -4,11 +4,11 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { AuthService } from "../../gen/homestead/v1/public_pb";
-  import { Call } from "../../lib/call.svelte";
+  import { Call, type EndSession } from "../../lib/call.svelte";
   import { CHANGE_PASSWORD } from "../../lib/outcomes";
   import { newPasswordProblem } from "../../lib/rules";
 
-  let { auth, onsessionend }: { auth: Client<typeof AuthService>; onsessionend: (note: string) => void } = $props();
+  let { auth, endSession }: { auth: Client<typeof AuthService>; endSession: EndSession } = $props();
 
   const uid = $props.id();
   const call = new Call(CHANGE_PASSWORD);
@@ -23,9 +23,13 @@
       call.error = problem;
       return;
     }
+    // App shows Login once the session ends (endSession).
     void call.run(
-      () => auth.changePassword({ oldPassword: current, newPassword: next }),
-      () => onsessionend("The password was changed, which ended every session. Log in with the new password."),
+      () =>
+        endSession("The password was changed, which ended every session. Log in with the new password.", () =>
+          auth.changePassword({ oldPassword: current, newPassword: next }),
+        ),
+      () => {},
     );
   }
 </script>
