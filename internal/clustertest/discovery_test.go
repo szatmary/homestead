@@ -1,6 +1,7 @@
 package clustertest
 
 import (
+	"errors"
 	"log/slog"
 	"net"
 	"slices"
@@ -36,10 +37,17 @@ var (
 	outsiderBelow = net.IPv4(192, 0, 2, 0).To4()
 )
 
-// Lines that a node that leads logs, at Warn, of the cluster's name.
+// Lines that a node that leads logs of the cluster's name: at Warn, that
+// another host holds it, that the node withdraws its claim, and that a
+// question for it failed; at Info, that the node claims it, as it found it
+// free, or again, as it holds it, and that the questions work again.
 const (
-	heldElsewhere = "another host holds the cluster's name"
-	withdrawn     = "this node withdraws its claim of the cluster's name"
+	heldElsewhere  = "another host holds the cluster's name"
+	withdrawn      = "this node withdraws its claim of the cluster's name"
+	questionFailed = "asking who holds the cluster's name on the local network failed"
+	claimsFree     = "no other host answered 15 questions in a row for the cluster's name"
+	claimsAgain    = "this node holds the cluster's name on the local network: it claims it again"
+	questionsWork  = "asking who holds the cluster's name on the local network works again"
 )
 
 // warnedOnce fails the test unless n has logged one line at Warn that says
@@ -363,6 +371,41 @@ func TestClusterNameReRegistersOnAddressChange(t *testing.T) {
 		wantClaims(t, c, leader)
 		if now := c.lan.claiming()[0]; now.start.After(moved.Add(membership.Interval)) {
 			t.Errorf("the leader claimed the name at its new address at %v, want by %v", now.start, moved.Add(membership.Interval))
+		}
+		// Each claim says why it is made: the first, as no other host
+		// answered; the second, at once, with no question, as the node
+		// holds the name.
+		if free, again := leader.logged(slog.LevelInfo, claimsFree), leader.logged(slog.LevelInfo, claimsAgain); len(free) != 1 || len(again) != 1 {
+			t.Errorf("the leader logged %q and %q at Info, want one line of each: %q, then %q", free, again, claimsFree, claimsAgain)
+		}
+	})
+}
+
+// A question for the cluster's name that fails, as a send on a busy Wi-Fi
+// may, changes no claim: the leader keeps the name, says once, at Warn, that
+// the questions fail, asks again every heartbeat interval, and says once, at
+// Info, that they work again.
+func TestFailedQuestionsKeepTheClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		c.Advance(nameClaimed)
+		wantClaims(t, c, leader)
+
+		c.lan.failQuestions(errors.New("write udp4: sendto: no buffer space available"))
+		c.Advance(3 * nameFree)
+		wantClaims(t, c, leader)
+		c.lan.failQuestions(nil)
+		c.Advance(2 * membership.Interval)
+		wantClaims(t, c, leader)
+		if claims := c.lan.claims(); len(claims) != 1 {
+			t.Errorf("the leader claimed the cluster's name %d times, want once, kept through the failed questions", len(claims))
+		}
+		if failed := leader.logged(slog.LevelWarn, questionFailed); len(failed) != 1 || !strings.Contains(failed[0], "no buffer space available") {
+			t.Errorf("the leader logged %q at Warn, want one line that says %q, with the error", failed, questionFailed)
+		}
+		if works := leader.logged(slog.LevelInfo, questionsWork); len(works) != 1 {
+			t.Errorf("the leader logged %q at Info, want one line that says %q", works, questionsWork)
 		}
 	})
 }

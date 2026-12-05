@@ -24,8 +24,10 @@ import (
 // when it began and ended by the cluster's clock, for the test to check
 // (claims), and a question for it is answered by every claim that lasts
 // (holders). The test may have a machine that is no node of the cluster hold
-// the name too (holdName), as another cluster's leader would, and rename a
-// node's claim (rename), as mDNS does when another machine claims the name.
+// the name too (holdName), as another cluster's leader would, rename a
+// node's claim (rename), as mDNS does when another machine claims the name,
+// and have the questions fail (failQuestions), as a send on a busy Wi-Fi
+// does.
 //
 // It is not the in-memory network the nodes call each other over: a cut link
 // stops no announcement, no browse and no question, as a split of a cluster
@@ -41,6 +43,7 @@ type lan struct {
 	browses   map[*browse]bool
 	claimed   []*claim // in the order they began
 	outsiders map[*outsider]bool
+	questions error // what each question for the name fails with; nil while they work
 }
 
 func newLAN(c *clock.Fake, multicast bool) *lan {
@@ -226,12 +229,24 @@ func (l *lan) rename(t *testing.T, n *Node) {
 	t.Fatalf("clustertest: rename %s's claim of the cluster's name: it has none", n.Name)
 }
 
-// holders returns the addresses that answer a question for the cluster's
-// name now: that of every claim that lasts and was not renamed, and that of
-// every outsider that answers this question.
-func (l *lan) holders() []net.IP {
+// failQuestions has each question for the cluster's name fail with err from
+// now on, or, with nil, work again.
+func (l *lan) failQuestions(err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.questions = err
+}
+
+// holders returns the addresses that answer a question for the cluster's
+// name now: that of every claim that lasts and was not renamed, and that of
+// every outsider that answers this question. While the questions fail
+// (failQuestions), it returns their error, and no outsider hears it.
+func (l *lan) holders() ([]net.IP, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.questions != nil {
+		return nil, l.questions
+	}
 	var ips []net.IP
 	for _, cl := range l.claimed {
 		if cl.end.IsZero() && !cl.renamed {
@@ -244,7 +259,7 @@ func (l *lan) holders() []net.IP {
 		}
 		o.heard++
 	}
-	return ips
+	return ips, nil
 }
 
 // atAddress returns an error unless ip is the address of n's machine, as
@@ -327,5 +342,5 @@ func (d discoverer) ClusterNameHolders(_ context.Context, ip net.IP) ([]net.IP, 
 	if err := d.lan.atAddress(d.node, ip); err != nil {
 		return nil, err
 	}
-	return d.lan.holders(), nil
+	return d.lan.holders()
 }
