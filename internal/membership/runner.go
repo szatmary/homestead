@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"strconv"
 	"sync"
 
 	"connectrpc.com/connect/v2"
@@ -25,21 +27,27 @@ import (
 type Runner struct {
 	table   *Table
 	clock   clock.Clock
+	port    uint16 // this node's port, which its heartbeats carry
 	clients func(addr string) pbconnect.PeerServiceClient
 	status  func() Status
 	log     *slog.Logger
 }
 
-// NewRunner returns a Runner for table t. clients returns the client for a
-// peer's address, host:port; the daemon builds it on transport.NodeClient.
+// NewRunner returns a Runner for table t, whose node listens on port, which
+// its heartbeats carry. clients returns the client for a peer's address,
+// host:port; the daemon builds it on transport.NodeClient.
 // status returns this node's Status for each heartbeat, and is called from
 // several goroutines at once. c must be the table's clock, or NewRunner
-// panics: a heartbeat's Wall and the table's LastSeen are compared.
-func NewRunner(t *Table, c clock.Clock, clients func(addr string) pbconnect.PeerServiceClient, status func() Status, log *slog.Logger) *Runner {
+// panics: a heartbeat's Wall and the table's LastSeen are compared. A port of
+// 0 names none, and NewRunner panics.
+func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) pbconnect.PeerServiceClient, status func() Status, log *slog.Logger) *Runner {
 	if c != t.clock {
 		panic("membership: NewRunner: the Runner's clock is not its table's")
 	}
-	return &Runner{table: t, clock: c, clients: clients, status: status, log: log}
+	if port == 0 {
+		panic("membership: NewRunner: port 0 names no port")
+	}
+	return &Runner{table: t, clock: c, port: port, clients: clients, status: status, log: log}
 }
 
 // Run sends heartbeats until ctx ends. It runs one goroutine for each address
@@ -199,20 +207,38 @@ func (r *Runner) withCallDeadline(ctx context.Context, p PeerAddr) (_ context.Co
 // transport.RequireNode proved, never one the message names: a heartbeat from
 // any other node is refused with PermissionDenied, and a malformed one with
 // InvalidArgument, naming the field.
+//
+// It also learns where the caller can be called back: the call's remote IP
+// with the port the heartbeat carries, as a hint to the table. Without it, a
+// node that only ever calls out, as one that joined through another member
+// does, is never called by anyone, so no peer can merge with it, and none
+// can lead (spec section 12).
 func (r *Runner) ServeHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, "membership: the heartbeat handler has no proven caller: PeerService must be served behind transport.RequireNode")
 	}
-	return r.serve(caller, req)
-}
-
-// serve answers req, which node caller sent: it decodes the heartbeat,
-// answers it, and encodes the reply.
-func (r *Runner) serve(caller uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok || info.PeerAddr == "" {
+		return nil, connect.NewError(connect.CodeInternal, "membership: the heartbeat handler has no remote address for the call")
+	}
+	host, _, err := net.SplitHostPort(info.PeerAddr)
+	if err != nil {
+		return nil, connect.Errorf(connect.CodeInternal, "membership: the call's remote address: %v", err)
+	}
 	hb, err := decodeHeartbeat(req.GetHeartbeat())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	if hb.From == caller {
+		// Before answer observes the caller, so that its address is known
+		// by the time it counts as connected: the replicator merges with
+		// each connected store peer, and can call only one whose address it
+		// knows. A heartbeat from another node, answer refuses.
+		addr := net.JoinHostPort(host, strconv.FormatUint(uint64(hb.Port), 10))
+		if err := r.table.Hint(PeerAddr{ID: caller, Addr: addr}); err != nil {
+			return nil, connect.Errorf(connect.CodeInternal, "membership: %v", err)
+		}
 	}
 	reply, err := r.answer(caller, hb)
 	if err != nil {
@@ -241,7 +267,7 @@ func (r *Runner) heartbeat() Heartbeat {
 	if _, _, err := s.rank(r.table.self); err != nil {
 		panic("membership: this node's own status is invalid: " + err.Error())
 	}
-	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs(), SkewedPeers: r.table.skewedPeers()}
+	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs(), SkewedPeers: r.table.skewedPeers(), Port: r.port}
 	if err := hb.check(); err != nil {
 		panic("membership: this node's own heartbeat is invalid: " + err.Error())
 	}

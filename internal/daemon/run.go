@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"sync"
 
 	"connectrpc.com/connect/v2"
@@ -90,8 +92,18 @@ func (c *Core) runRole(ctx context.Context) error {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
 
+	// The port the listener is at, which ListenAddr may leave to the system.
+	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return fmt.Errorf("daemon: run: the listener on %s is at %v: %w", c.cfg.ListenAddr, ln.Addr(), err)
+	}
+	boundPort, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || boundPort == 0 {
+		return fmt.Errorf("daemon: run: the listener on %s is at %v, which names no port", c.cfg.ListenAddr, ln.Addr())
+	}
+
 	tasks, ctx := newTaskGroup(ctx)
-	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
+	runner := membership.NewRunner(c.table, c.cfg.Clock, uint16(boundPort), c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h))
 
 	tasks.start("the server", func() error {

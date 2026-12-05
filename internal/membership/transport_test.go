@@ -53,7 +53,7 @@ func newOverTransport(t *testing.T) *overTransport {
 	noCalls := func(addr string) pbconnect.PeerServiceClient {
 		panic("the server's Runner does not run, so it calls nobody; asked for " + addr)
 	}
-	serverRunner := NewRunner(o.serverTable, o.clock, noCalls, func() Status { return worker }, slog.New(newLogRecorder()))
+	serverRunner := NewRunner(o.serverTable, o.clock, 7443, noCalls, func() Status { return worker }, slog.New(newLogRecorder()))
 	rpc := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(rpc, peerService{runner: serverRunner})
 	mux := http.NewServeMux()
@@ -61,7 +61,7 @@ func newOverTransport(t *testing.T) *overTransport {
 	o.serverAddr = o.server.Serve(t, mux)
 
 	o.callerTable = NewTable(o.caller.ID, o.clock, everyone, nodeinfo.NewHistory())
-	o.callerRunner = NewRunner(o.callerTable, o.clock, o.clients, func() Status { return worker }, slog.New(o.callerLog))
+	o.callerRunner = NewRunner(o.callerTable, o.clock, 7443, o.clients, func() Status { return worker }, slog.New(o.callerLog))
 	mustHint(t, o.callerTable, PeerAddr{ID: o.server.ID, Addr: o.serverAddr})
 	return o
 }

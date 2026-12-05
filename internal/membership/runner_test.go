@@ -36,7 +36,7 @@ func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Heartbeat{From: self, Report: me.Report, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}}
+	want := Heartbeat{From: self, Report: me.Report, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}, Port: 7443}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("answer replied\n%+v\nwant\n%+v", got, want)
 	}
@@ -108,7 +108,7 @@ func TestNewRunnerNeedsTheTablesClock(t *testing.T) {
 			t.Fatal("NewRunner accepted a clock other than its table's")
 		}
 	}()
-	NewRunner(tb, clock.NewFake(start), newNetwork().clients(self), func() Status { return worker }, slog.New(newLogRecorder()))
+	NewRunner(tb, clock.NewFake(start), 7443, newNetwork().clients(self), func() Status { return worker }, slog.New(newLogRecorder()))
 }
 
 func TestSelfStatusMustBeValid(t *testing.T) {

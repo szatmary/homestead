@@ -210,7 +210,7 @@ func TestJoinApproveProducesMember(t *testing.T) {
 		}
 		savedPriority(t, n, pb.Priority_PRIORITY_NORMAL)
 
-		c.Start(n)
+		c.startJoined(n, leader)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, n), "the new member does not take the first node to lead")
 		c.Eventually(c.storesEqual(leader, n), "the new member's store does not come to match the leader's")
@@ -295,7 +295,7 @@ func TestJoinViaNonLeaderIsRelayed(t *testing.T) {
 		if p := c.approved(progress); p.Via != member.Core.ID() {
 			t.Errorf("APPROVED came through node %s, by the join's report, want the member the join called, %s", p.Via, member.Core.ID())
 		}
-		c.Start(n)
+		c.startJoined(n, member)
 		c.Eventually(c.storesEqual(leader, member, n), "the relayed node's store does not come to match the leader's")
 	})
 }
@@ -990,7 +990,7 @@ func TestRankedJoinerStartsWithSeededStore(t *testing.T) {
 			t.Fatalf("the approved node's store holds node records %v, want the leader's %v", got, want)
 		}
 
-		c.Start(n)
+		c.startJoined(n, leader)
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
@@ -1221,5 +1221,35 @@ func TestNodeOnlyCallsAreRefusedOnAPublicConnection(t *testing.T) {
 		if _, err := peers.Merge(t.Context(), &pb.MergeRequest{}); connect.CodeOf(err) != connect.CodeUnimplemented {
 			t.Fatalf("Merge over a public connection = %v, want it not served (%v)", err, connect.CodeUnimplemented)
 		}
+	})
+}
+
+// Found on three Raspberry Pis: a node that joins through a member other than
+// the leader knows only that member's address, and only ever calls out. Its
+// peers learn its address from its heartbeats; without that, none could merge
+// with it, so none could lead.
+func TestNodeJoinedThroughAMemberLeavesTheClusterALeader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		first := c.Init()
+		second := c.AddMember(pb.Priority_PRIORITY_NORMAL, 2)
+		c.Advance(oneRound)
+		c.Eventually(leads(first, first, second), "the first node does not lead")
+
+		third := c.newNode(2)
+		progress, id := c.join(t.Context(), third, second.addr)
+		c.pending(progress)
+		if err := first.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+		c.startJoined(third, second)
+
+		all := []*Node{first, second, third}
+		c.Advance(probation + oneRound)
+		leader := c.leader()
+		c.Eventually(leads(leader, all...), "the three nodes do not agree on a leader")
+		writeSetting(t, leader, records.SettingProbationSeconds, "30")
+		c.Eventually(c.storesEqual(all...), "a write on the leader does not reach every node")
 	})
 }
