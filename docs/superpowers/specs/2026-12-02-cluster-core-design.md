@@ -433,14 +433,32 @@ first kind.
 
 The leader announces `homestead.local` as an address record pointing at
 itself. One machine owns the name at a time: it is an ordinary unique mDNS
-record, announced with `brutella/dnssd`.
+record, announced with `brutella/dnssd`. The leader holds the name itself,
+or no name at all: it never keeps a renamed claim such as
+`homestead-2.local`, which nobody would type.
 
-- When leadership changes, the old leader stops announcing and the new one
-  claims the name.
-- During a network split with two leaders, only one keeps the name. mDNS
-  renames the other's claim (to something like `homestead-2.local`). That
-  leader, like every node, is always reachable at its own hostname, for
-  example `https://nuc-office.local:7443`.
+- The first leader to hold the name keeps it while it leads. mDNS alone
+  does not: `brutella/dnssd` gives a contested name to the higher address
+  and renames the other claim without saying so. So before it claims the
+  name, the leader asks the LAN who answers for it, with a one-shot mDNS
+  query, and it keeps asking while it holds the name.
+- A leader that finds another host answering for the name does not claim
+  it. It logs once at Warn, naming that host's address, and asks again
+  every heartbeat interval.
+- It claims the name once no other host has answered for 30 seconds (15
+  questions in a row). Wi-Fi drops multicast, so one lost answer must not
+  let a leader take a name another leader holds.
+- A leader whose claim is renamed anyway, or that hears another host
+  answer from a higher address, withdraws its claim, logs it at Warn, and
+  waits for the name to come free as above. It checks its claim every 30
+  seconds.
+- When leadership changes, the old leader stops announcing within one
+  heartbeat interval. The new one claims the name once it is free, about
+  30 seconds after it begins to lead.
+- During a network split with two leaders, the leader that held the name
+  keeps it and the other leads without a name. The same holds for a second
+  cluster on the LAN. Every node is always reachable at its own hostname,
+  for example `https://nuc-office.local:7443`.
 - The web page lists every node's own address so the user can reach a
   particular node directly.
 - The library does not notice when the machine's address changes on macOS,
