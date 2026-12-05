@@ -50,7 +50,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
-		Discoverer: discoverytest.LAN{},
+		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}

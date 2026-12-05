@@ -2,8 +2,10 @@ package clustertest
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
@@ -574,4 +577,43 @@ func TestClusterFormsAgainAfterEveryNodeRestarts(t *testing.T) {
 		writeSetting(t, leader, records.SettingProbationSeconds, "30")
 		c.Eventually(c.storesEqual(first, second), "a write on the leader does not reach the other store")
 	})
+}
+
+// A node whose first usage sample takes its time, as a GPU's may, serves its
+// port from as soon as it listens, but its heartbeats carry the sample: a
+// peer's heartbeat waits for it, with nothing failing meanwhile, and the
+// node, once it has it, is a connected member again.
+func TestHeartbeatsWaitForTheFirstUsageSample(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		a := c.Init()
+		b := c.AddMember(pb.Priority_PRIORITY_NORMAL, 2)
+		c.Advance(twoRounds)
+		c.Eventually(connected(a, b), "the nodes are not connected")
+
+		c.Stop(b)
+		gpu := gatedGPU{open: make(chan struct{})}
+		b.gpu = gpu
+		c.Start(b)
+		c.Advance(5 * membership.Interval)
+		if panics := b.logged(slog.LevelWarn, "panic"); len(panics) != 0 {
+			t.Errorf("%s, with no usage sample yet, logged %q", b.Name, panics)
+		}
+		close(gpu.open)
+		c.Advance(twoRounds)
+		c.Eventually(connected(a, b), "the restarted node is not connected once it has its first usage sample")
+	})
+}
+
+// gatedGPU is a machine whose GPU reads wait until open is closed, or their
+// context ends: a usage sample that takes its time.
+type gatedGPU struct{ open chan struct{} }
+
+func (g gatedGPU) Read(ctx context.Context) (nodeinfo.GPUUsage, error) {
+	select {
+	case <-g.open:
+		return nodeinfo.GPUUsage{}, nil
+	case <-ctx.Done():
+		return nodeinfo.GPUUsage{}, ctx.Err()
+	}
 }
