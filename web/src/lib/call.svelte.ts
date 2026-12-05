@@ -21,10 +21,17 @@ export async function staleOn<T>(code: Code, send: () => Promise<T>): Promise<T 
   }
 }
 
-// How a screen makes a call that ends the session, as Log out and a password
-// change do: send, through App, which shows Login with note once the session
-// ends (App.svelte, endSession). It fails as send fails.
-export type EndSession = (note: string, send: () => Promise<unknown>) => Promise<void>;
+// The session, as a screen ends it with a call, as Log out and a password
+// change do (App.svelte makes it). One such call is in flight at a time:
+// while ending is true, a screen disables what would send another, and end
+// throws.
+export interface Session {
+  // A call that ends the session is in flight.
+  readonly ending: boolean;
+  // Sends send, a call that ends the session, and shows Login with note once
+  // the session ends. It fails as send fails.
+  end(note: string, send: () => Promise<unknown>): Promise<void>;
+}
 
 export class Call {
   running = $state(false);

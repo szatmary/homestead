@@ -4,11 +4,11 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { AuthService } from "../../gen/homestead/v1/public_pb";
-  import { Call, type EndSession } from "../../lib/call.svelte";
+  import { Call, type Session } from "../../lib/call.svelte";
   import { CHANGE_PASSWORD } from "../../lib/outcomes";
   import { newPasswordProblem } from "../../lib/rules";
 
-  let { auth, endSession }: { auth: Client<typeof AuthService>; endSession: EndSession } = $props();
+  let { auth, session }: { auth: Client<typeof AuthService>; session: Session } = $props();
 
   const uid = $props.id();
   const call = new Call(CHANGE_PASSWORD);
@@ -23,10 +23,10 @@
       call.error = problem;
       return;
     }
-    // App shows Login once the session ends (endSession).
+    // App shows Login once the session ends (Session.end).
     void call.run(
       () =>
-        endSession("The password was changed, which ended every session. Log in with the new password.", () =>
+        session.end("The password was changed, which ended every session. Log in with the new password.", () =>
           auth.changePassword({ oldPassword: current, newPassword: next }),
         ),
       () => {},
@@ -45,7 +45,7 @@
     <label for="{uid}-again">New password, again</label>
     <input id="{uid}-again" type="password" bind:value={again} autocomplete="new-password" />
     {#if call.error}<p class="error" role="alert"><bdi>{call.error}</bdi></p>{/if}
-    <button type="submit" class="primary" disabled={call.running}>
+    <button type="submit" class="primary" disabled={call.running || session.ending}>
       {call.running ? "Changing the password…" : "Change the password"}
     </button>
   </form>
