@@ -5,6 +5,7 @@
 //     shows what the daemons did.
 //   - startJoin: starts homestead join; any join still running when the test
 //     ends is interrupted then.
+// And expectListening, which waits for a new member's port.
 
 import { test as base, expect } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -13,14 +14,12 @@ import { Join } from "./cli";
 import { BROWSERS, clusterOf, isBrowser, type Cluster, type Node } from "./cluster";
 
 // How long a daemon the webServer started may take to listen on its local
-// socket.
-const SOCKET_LIMIT_MS = 10_000;
+// socket, and a new member to listen on its port.
+const LISTEN_LIMIT_MS = 10_000;
 
-// Fails if anything listens on node's port, which the daemon listens on once
-// it is a member: else the browser would load whatever listens there, as a
-// daemon left by an earlier run does.
-async function expectPortFree(node: Node): Promise<void> {
-  const inUse = await new Promise<boolean>((resolve, reject) => {
+// Whether anything listens on node's port.
+function listening(node: Node): Promise<boolean> {
+  return new Promise((resolve, reject) => {
     const socket = connect(node.port, "127.0.0.1");
     socket.once("connect", () => {
       socket.destroy();
@@ -31,9 +30,27 @@ async function expectPortFree(node: Node): Promise<void> {
       else reject(err);
     });
   });
-  if (inUse) {
+}
+
+// Fails if anything listens on node's port, which the daemon listens on once
+// it is a member: else the browser would load whatever listens there, as a
+// daemon left by an earlier run does.
+async function expectPortFree(node: Node): Promise<void> {
+  if (await listening(node)) {
     throw new Error(`${node.address}, the port of the ${node.name}, is in use: stop what listens there, such as a daemon an earlier run left`);
   }
+}
+
+// Waits until node's daemon listens on its port. A new member does so a
+// moment after homestead init answers: its run takes the first usage sample
+// first.
+export async function expectListening(node: Node): Promise<void> {
+  await expect
+    .poll(() => listening(node), {
+      message: `the ${node.name} listens on its port, ${node.address}`,
+      timeout: LISTEN_LIMIT_MS,
+    })
+    .toBe(true);
 }
 
 interface Fixtures {
@@ -55,7 +72,7 @@ export const test = base.extend<Fixtures>({
         await expect
           .poll(() => existsSync(node.socket), {
             message: `the ${node.name} listens on its local socket, ${node.socket}`,
-            timeout: SOCKET_LIMIT_MS,
+            timeout: LISTEN_LIMIT_MS,
           })
           .toBe(true);
       }
