@@ -127,11 +127,11 @@ func (f *fakeLookup) called() int {
 	return f.calls
 }
 
-// warnings is a slog.Handler that keeps the message of each record at Warn
-// or above.
+// warnings is a slog.Handler that keeps each record at Warn or above, as its
+// message followed by its attributes.
 type warnings struct {
-	mu       sync.Mutex
-	messages []string
+	mu    sync.Mutex
+	lines []string
 }
 
 func (w *warnings) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelWarn }
@@ -141,14 +141,19 @@ func (w *warnings) WithGroup(string) slog.Handler                { panic("warnin
 func (w *warnings) Handle(_ context.Context, r slog.Record) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.messages = append(w.messages, r.Message)
+	line := r.Message
+	r.Attrs(func(a slog.Attr) bool {
+		line += " " + a.String()
+		return true
+	})
+	w.lines = append(w.lines, line)
 	return nil
 }
 
 func (w *warnings) logged() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return append([]string(nil), w.messages...)
+	return append([]string(nil), w.lines...)
 }
 
 // browseWith runs m's browse with lookup until the test ends, and returns
@@ -210,6 +215,20 @@ func TestBrowseIgnoresAServiceThatAnswersWithNoTXTRecord(t *testing.T) {
 		}
 		if got := w.logged(); len(got) != 1 || !strings.Contains(got[0], "no member's announcement") {
 			t.Errorf("the browse warned %q, want once that the service is no member's announcement", got)
+		}
+	})
+}
+
+// A lookup that returns before the browse ends, with no error, stops the
+// browse, which logs at Error that the lookup returned on its own.
+func TestBrowseWhoseLookupReturnsOnItsOwnSaysSo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &warnings{}
+		browseWith(t, mdns{log: slog.New(w)}, func(context.Context, string, dnssd.AddFunc, dnssd.RmvFunc) error { return nil })
+		synctest.Wait()
+		const says = "dnssd's lookup returned before the browse ended, with no error"
+		if got := w.logged(); len(got) != 1 || !strings.Contains(got[0], says) {
+			t.Errorf("the browse logged %q, want one line saying %q", got, says)
 		}
 	})
 }

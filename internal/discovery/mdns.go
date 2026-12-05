@@ -181,8 +181,11 @@ func (m mdns) announce(ctx context.Context, cfg dnssd.Config, ip net.IP) error {
 	lib, stop := libraryContext(ctx)
 	defer stop()
 	err = responder.Respond(lib)
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return nil
+	case err == nil:
+		return fmt.Errorf("discovery: announce %s: dnssd's responder returned before the announcement ended, with no error", srv.ServiceInstanceName())
 	}
 	return fmt.Errorf("discovery: announce %s: %w", srv.ServiceInstanceName(), err)
 }
@@ -289,8 +292,11 @@ func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- A
 	if ending != nil {
 		ending.Stop()
 	}
-	if lib.Err() != nil {
+	switch {
+	case lib.Err() != nil:
 		return bare, nil
+	case err == nil:
+		return bare, fmt.Errorf("discovery: browse for %s: dnssd's lookup returned before the browse ended, with no error", Service)
 	}
 	return bare, fmt.Errorf("discovery: browse for %s: %w", Service, err)
 }
