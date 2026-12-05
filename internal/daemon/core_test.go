@@ -24,6 +24,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -49,6 +50,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
+		Discoverer: discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}
@@ -60,6 +62,20 @@ type noNetwork struct{}
 
 func (noNetwork) DialContext(context.Context, string, string) (net.Conn, error) {
 	return nil, errNoNetwork
+}
+
+// A Config with no Discoverer is refused, naming it: every node is on a
+// local network, which a join with no address, and every member, uses.
+func TestConfigRequiresADiscoverer(t *testing.T) {
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.Discoverer = nil
+	const says = "Config.Discoverer is required"
+	if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("NewCore with no Discoverer = %v, want an error saying %q", err, says)
+	}
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("New with no Discoverer = %v, want an error saying %q", err, says)
+	}
 }
 
 type noGPU struct{}

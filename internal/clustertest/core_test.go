@@ -63,6 +63,16 @@ func (c *Cluster) storesEqual(nodes ...*Node) func() bool {
 	return func() bool { return c.StoresEqual(nodes...) }
 }
 
+// knowsAt reports whether n's table knows peer at peer's address.
+func knowsAt(n, peer *Node) bool {
+	return slices.Contains(n.Core.Table().KnownAddrs(), membership.PeerAddr{ID: peer.Core.ID(), Addr: peer.addr})
+}
+
+// hears reports whether n has heard from peer within membership.DownAfter.
+func hears(n, peer *Node) bool {
+	return slices.ContainsFunc(n.Core.Table().Connected(), func(p membership.Peer) bool { return p.From == peer.Core.ID() })
+}
+
 // The records these tests write, where any record would do, are secrets,
 // sealed with the cluster's current data key.
 

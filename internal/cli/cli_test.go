@@ -16,12 +16,15 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -673,13 +676,50 @@ func TestJoinInterruptedSaysTheDaemonsState(t *testing.T) {
 	}
 }
 
-// join with no address, before LAN discovery exists, prints the daemon's
-// error as it is.
-func TestJoinWithNoAddressPrintsTheDaemonsError(t *testing.T) {
-	n := startNode(t, "joiner", noGPU)
+// startJoiner runs a daemon, as startNode does, on a local network whose
+// browse finds found, and then ends, so that a join with no address does not
+// wait for the node's clock.
+func startJoiner(t *testing.T, found ...discovery.Announcement) *node {
+	t.Helper()
+	cfg := nodeConfig(t, "joiner", noGPU)
+	cfg.Discoverer = discoverytest.LAN{Found: found, BrowseEnds: true}
+	n := &node{cfg: cfg}
+	n.start(t)
+	return n
+}
+
+// join with no address, which finds no cluster on the local network, says
+// to run it again with the address of a member.
+func TestJoinWithNoAddressThatFindsNoClusterSaysToGiveOne(t *testing.T) {
+	r := userOf(t, startJoiner(t)).run("", "join")
+	const says = "homestead: no cluster answered on the local network, so this node joined none: run homestead join again with ADDRESS, the HOST:PORT of a member of the cluster to join\n"
+	if r.code != 1 || r.stderr != says {
+		t.Errorf("homestead join with no address, finding no cluster = %v, want exit 1, saying %q", r, says)
+	}
+}
+
+// join with no address, which finds more than one cluster on the local
+// network, joins none, and lists them, one member's address each, to run it
+// again with.
+func TestJoinWithNoAddressListsTheClustersFound(t *testing.T) {
+	n := startJoiner(t,
+		discovery.Announcement{Cluster: "fingerprint-b", Node: uuid.New(), Addr: "192.0.2.2:7443"},
+		discovery.Announcement{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.1:7443"},
+	)
 	r := userOf(t, n).run("", "join")
-	if r.code != 1 || !strings.Contains(r.stderr, "give an address: LAN discovery is not built yet") {
-		t.Errorf("homestead join with no address = %v, want exit 1 with the daemon's error", r)
+	const says = "homestead: more than one cluster answered on the local network, so this node joined none: run homestead join again with ADDRESS, the HOST:PORT of a member of the one to join:\n" +
+		"  192.0.2.1:7443  cluster fingerprint-a\n" +
+		"  192.0.2.2:7443  cluster fingerprint-b\n"
+	if r.code != 1 || r.stderr != says || n.state(t) != pb.DaemonState_DAEMON_STATE_UNINITIALIZED {
+		t.Errorf("homestead join with no address, finding two clusters = %v, and the node %v; want exit 1, saying %q, and the node UNINITIALIZED", r, n.state(t), says)
+	}
+}
+
+// The usage says what join does with no address.
+func TestUsageSaysWhatJoinDoesWithNoAddress(t *testing.T) {
+	const says = "or, with no ADDRESS, the one cluster on the local network"
+	if usage := strings.Join(strings.Fields(Usage), " "); !strings.Contains(usage, says) {
+		t.Errorf("the usage does not say what join does with no address: %q", says)
 	}
 }
 

@@ -31,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
@@ -71,7 +72,16 @@ var noGPU = gpuReading{}
 // must then return nil.
 func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 	t.Helper()
-	n := &node{cfg: daemon.Config{
+	n := &node{cfg: nodeConfig(t, hostname, gpu)}
+	n.start(t)
+	return n
+}
+
+// nodeConfig is the configuration of a daemon named hostname, on a machine
+// whose GPU is gpu, on a local network where no other node is.
+func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
+	t.Helper()
+	return daemon.Config{
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
@@ -79,11 +89,10 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 		Clock:      clock.NewFake(time.Now()),
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Discoverer: discoverytest.LAN{},
 		GPU:        gpu,
 		Log:        slog.New(slog.DiscardHandler),
-	}}
-	n.start(t)
-	return n
+	}
 }
 
 // start runs n's daemon until the test ends, and returns once it answers on

@@ -1228,7 +1228,9 @@ func TestNodeOnlyCallsAreRefusedOnAPublicConnection(t *testing.T) {
 // Found on three Raspberry Pis: a node that joins through a member other than
 // the leader knows only that member's address, and only ever calls out. Its
 // peers learn its address from its heartbeats; without that, none could merge
-// with it, so none could lead.
+// with it, so none could lead. Its discovery, as every node's here, finds
+// nothing: it learns every other member's address from heartbeats, and
+// connects to each.
 func TestNodeJoinedThroughAMemberLeavesTheClusterALeader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -1248,6 +1250,10 @@ func TestNodeJoinedThroughAMemberLeavesTheClusterALeader(t *testing.T) {
 
 		all := []*Node{first, second, third}
 		c.Advance(probation + oneRound)
+		for _, m := range []*Node{first, second} {
+			c.Eventually(func() bool { return knowsAt(third, m) && hears(third, m) && hears(m, third) },
+				"the node joined through "+second.Name+" does not know "+m.Name+"'s address, or the two do not hear each other")
+		}
 		leader := c.leader()
 		c.Eventually(leads(leader, all...), "the three nodes do not agree on a leader")
 		writeSetting(t, leader, records.SettingProbationSeconds, "30")

@@ -25,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/internal/cli"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -138,6 +139,10 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	lan, err := discovery.NewMDNS(log)
+	if err != nil {
+		return err
+	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
 		ListenAddr: listen,
@@ -146,6 +151,7 @@ func runDaemon(args []string) (err error) {
 		Clock:      clock.Real(),
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
 		Log:        log,
 	})

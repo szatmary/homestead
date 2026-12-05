@@ -50,8 +50,9 @@ Local commands call this machine's daemon, as root. Each takes
   homestead init                       make a new cluster, with this node its first
                                        member
   homestead join [ADDRESS]             ask to join the cluster of the member at ADDRESS,
-                                       HOST:PORT, print the join code, and wait for
-                                       the approval
+                                       HOST:PORT, or, with no ADDRESS, the one cluster
+                                       on the local network; print the join code, and
+                                       wait for the approval
   homestead leave [--force] [--destroy-cluster]
                                        take this node out of its cluster
   homestead status                     print this node's state, role, leader and peers
