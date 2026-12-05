@@ -33,6 +33,11 @@ import (
 // Run returns nil once ctx has ended and everything it started has stopped,
 // the calls it was serving included.
 //
+// A member whose port listens on loopback only, which nothing on the local
+// network reaches, neither announces itself nor claims the cluster's name
+// there, but browses for its peers: Run says so once, at Info, as it
+// starts.
+//
 // The node's role changes between runs of its tasks (runRole): a run that
 // finds the node's role must change, or its clock-ahead store must be
 // replaced, ends; Run makes the change with nothing of the node running, its
@@ -47,6 +52,9 @@ import (
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
+	}
+	if c.listensOnLoopback() {
+		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}
 	for {
 		err := c.runRole(ctx)
@@ -136,7 +144,9 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
-		tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
+		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
+			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
+		}
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })

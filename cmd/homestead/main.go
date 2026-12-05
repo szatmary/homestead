@@ -88,7 +88,7 @@ func runDaemon(args []string) (err error) {
 	var dataDir, listen, logFile string
 	if err := parse("daemon", args, func(flags *flag.FlagSet) {
 		dataDirFlag(flags, &dataDir)
-		flags.StringVar(&listen, "listen", fmt.Sprintf(":%d", transport.DefaultPort), "the address of the node's one port")
+		flags.StringVar(&listen, "listen", fmt.Sprintf(":%d", transport.DefaultPort), "the address of the node's one port: IP:PORT, or :PORT to listen on every address of the machine")
 		flags.StringVar(&logFile, "log-file", "", "the file to log to in place of stderr, which the daemon rotates by size")
 	}); err != nil {
 		return err

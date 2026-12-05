@@ -71,8 +71,9 @@ type Node struct {
 	// is stopped.
 	hostname string
 	dir      string
-	// addr is where the node listens, and dials from: its machine's address
-	// on the LAN as the node last started (Readdress), and the default port.
+	// addr is where the node dials from, and listens, unless it listens on
+	// loopback only: its machine's address on the LAN as the node last
+	// started (Readdress), and the default port.
 	addr  string
 	facts *pb.Facts
 	gpu   nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
@@ -80,6 +81,12 @@ type Node struct {
 	log   *nodeLog
 	stop  context.CancelFunc // nil while the node is stopped
 	done  chan error         // Run's result
+
+	// listenHost is the host of the node's listen address: none, as a
+	// daemon's by default, which listens on every address of the machine
+	// (listener), unless the test has the node listen on loopback only
+	// (InitOnLoopback).
+	listenHost string
 }
 
 // New returns an empty Cluster, whose nodes' discovery finds nothing: a
@@ -123,6 +130,24 @@ func newCluster(t *testing.T, multicast bool) *Cluster {
 func (c *Cluster) Init() *Node {
 	c.t.Helper()
 	n := c.newNode(2)
+	c.bootstrap(n)
+	return n
+}
+
+// InitOnLoopback starts the first node, as Init does, with its port
+// listening on loopback only, as a test's daemon may: nothing on the LAN
+// reaches it.
+func (c *Cluster) InitOnLoopback() *Node {
+	c.t.Helper()
+	n := c.newNode(2)
+	n.listenHost = "127.0.0.1"
+	c.bootstrap(n)
+	return n
+}
+
+// bootstrap starts n, new, as a cluster's first member (Init).
+func (c *Cluster) bootstrap(n *Node) {
+	c.t.Helper()
 	core, err := daemon.NewCore(c.config(n))
 	if err != nil {
 		c.t.Fatal(err)
@@ -131,7 +156,6 @@ func (c *Cluster) Init() *Node {
 		c.t.Fatal(err)
 	}
 	c.run(n, core)
-	return n
 }
 
 // AddMember starts a new member, with priority and a machine of tier. It
@@ -289,15 +313,31 @@ func (c *Cluster) Readdress(n *Node) {
 func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
 		DataDir:    n.dir,
-		ListenAddr: n.addr,
+		ListenAddr: net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
 		Hostname:   n.hostname,
 		Facts:      n.facts,
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
-		Listen:     c.net.listen,
+		Listen:     c.listener(n),
 		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
 		Log:        n.logger(),
+	}
+}
+
+// listener is n's Config.Listen. An address with no host listens on every
+// address of n's machine, which on the in-memory network is the one the
+// node started at, n.addr; an address with a host listens at it.
+func (c *Cluster) listener(n *Node) func(addr string) (net.Listener, error) {
+	return func(addr string) (net.Listener, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("clustertest: %s listens on %q: %w", n.Name, addr, err)
+		}
+		if host == "" {
+			addr = n.addr
+		}
+		return c.net.listen(addr)
 	}
 }
 

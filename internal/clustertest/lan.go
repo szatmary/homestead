@@ -50,9 +50,10 @@ func newLAN(c *clock.Fake, multicast bool) *lan {
 	return &lan{clock: c, multicast: multicast, ips: map[*Node]net.IP{}, announced: map[*discovery.Announcement]bool{}, browses: map[*browse]bool{}, outsiders: map[*outsider]bool{}}
 }
 
-// browse is a browse under way on the network: the announcements found and
-// not yet delivered, and wake, which says there are some.
+// browse is a browse under way on the network, by node: the announcements
+// found and not yet delivered, and wake, which says there are some.
 type browse struct {
+	node    *Node
 	pending []discovery.Announcement
 	wake    chan struct{}
 }
@@ -118,11 +119,38 @@ func (l *lan) remove(a *discovery.Announcement) {
 	delete(l.announced, a)
 }
 
-// open starts a browse, which finds every announcement on the network now.
-func (l *lan) open() *browse {
+// announcedBy returns the announcements on the network now that n's node
+// makes.
+func (l *lan) announcedBy(n *Node) []discovery.Announcement {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := &browse{wake: make(chan struct{}, 1)}
+	var by []discovery.Announcement
+	for a := range l.announced {
+		if a.Node == n.Core.ID() {
+			by = append(by, *a)
+		}
+	}
+	return by
+}
+
+// browsing reports whether n browses the network now.
+func (l *lan) browsing(n *Node) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for b := range l.browses {
+		if b.node == n {
+			return true
+		}
+	}
+	return false
+}
+
+// open starts a browse by n, which finds every announcement on the network
+// now.
+func (l *lan) open(n *Node) *browse {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := &browse{node: n, wake: make(chan struct{}, 1)}
 	l.browses[b] = true
 	for a := range l.announced {
 		l.deliverLocked(a, b)
@@ -300,7 +328,7 @@ func (d discoverer) Announce(ctx context.Context, a discovery.Announcement) erro
 // Browse delivers every announcement that reaches the node, in the order
 // they reached it, until ctx is done, and then closes the channel.
 func (d discoverer) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {
-	b := d.lan.open()
+	b := d.lan.open(d.node)
 	found := make(chan discovery.Announcement)
 	go func() {
 		defer close(found)

@@ -130,6 +130,31 @@ func TestMembersFindEachOtherByDiscovery(t *testing.T) {
 	})
 }
 
+// A node whose port listens on loopback only, as a test's daemon may, is
+// reached by nothing on the LAN: it announces nothing there, and never claims
+// the cluster's name, though it leads, and it says so once, at Info. It still
+// browses, to find its peers.
+func TestNodeOnLoopbackAnnouncesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewOnLAN(t)
+		n := c.InitOnLoopback()
+		c.Advance(nameClaimed + 5*time.Minute)
+		c.Eventually(leads(n, n), "the node does not lead")
+
+		if got := c.lan.announcedBy(n); len(got) != 0 {
+			t.Errorf("the node announces %v on the LAN, which does not reach its port", got)
+		}
+		if !c.lan.browsing(n) {
+			t.Error("the node does not browse the LAN for its peers")
+		}
+		const says = "this node neither announces itself nor claims the cluster's name on the local network"
+		if got := n.logged(slog.LevelInfo, says); len(got) != 1 || !strings.Contains(got[0], "loopback") {
+			t.Errorf("the node logged %q at Info, want one line that says %q, because it listens on loopback", got, says)
+		}
+		wantClaims(t, c)
+	})
+}
+
 // An announcement is a dial candidate only if it is of this cluster: one of
 // another cluster, though it names a member, is dialed by no node.
 func TestOtherClusterIgnored(t *testing.T) {

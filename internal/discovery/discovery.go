@@ -40,28 +40,30 @@ type Announcement struct {
 // implementation, NewMDNS's; tests supply their own.
 type Discoverer interface {
 	// LANAddress returns this machine's address on the local network now:
-	// where its node's port is reached from the LAN, at which the node
-	// announces itself, and the leader the cluster's name. It changes as
-	// the machine's network does, which the caller looks for.
+	// where a node whose port listens on every address of the machine, as
+	// by default, is reached from the LAN, and so announces itself, and, as
+	// the leader, claims the cluster's name. It changes as the machine's
+	// network does, which the caller looks for.
 	LANAddress() (net.IP, error)
-	// Announce announces a until ctx is done. a's address must be at
-	// LANAddress.
+	// Announce announces a until ctx is done. a's address must be one of
+	// this machine's on the local network, at which its node's port is
+	// reached.
 	Announce(ctx context.Context, a Announcement) error
 	// Browse delivers the announcements it finds on the returned channel,
 	// and closes it once ctx is done.
 	Browse(ctx context.Context) (<-chan Announcement, error)
 	// AnnounceClusterName publishes ClusterName as a unique address record
-	// for ip, which must be a LANAddress, through a carrier service, until
-	// ctx is done. Nothing notices on its own when the machine's address
-	// changes, so the caller registers the name again: it ends ctx, and
-	// calls again with the new address. mDNS renames the claim, with
-	// nothing said, if another host claims the name from a higher address:
-	// the claim then answers for another name, and ClusterNameHolders no
-	// longer finds it.
+	// for ip, an address of this machine on the local network, through a
+	// carrier service, until ctx is done. Nothing notices on its own when
+	// the machine's address changes, so the caller registers the name
+	// again: it ends ctx, and calls again with the new address. mDNS renames
+	// the claim, with nothing said, if another host claims the name from a
+	// higher address: the claim then answers for another name, and
+	// ClusterNameHolders no longer finds it.
 	AnnounceClusterName(ctx context.Context, ip net.IP) error
-	// ClusterNameHolders asks the local network, from ip, which must be a
-	// LANAddress, which hosts answer for ClusterName now, and returns their
-	// addresses: ip among them while this machine's own claim
+	// ClusterNameHolders asks the local network, from ip, an address of this
+	// machine on it, which hosts answer for ClusterName now, and returns
+	// their addresses: ip among them while this machine's own claim
 	// (AnnounceClusterName) answers for it. A host whose answer is lost on
 	// the way, as Wi-Fi loses multicast, is missing: the caller asks again.
 	ClusterNameHolders(ctx context.Context, ip net.IP) ([]net.IP, error)

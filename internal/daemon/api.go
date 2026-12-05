@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"fmt"
-	"net"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -32,19 +30,6 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		Port: c.port,
 		Log:  c.cfg.Log,
 	})
-}
-
-// listenPort returns the port of addr, a ListenAddr: the port this node's
-// own web page is at.
-func listenPort(addr string) (string, error) {
-	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "", err
-	}
-	if port == "" {
-		return "", fmt.Errorf("%q names no port", addr)
-	}
-	return port, nil
 }
 
 // apiNode is this node as the public API runs on it (api.Node), for one run

@@ -13,36 +13,67 @@ import (
 // This node on the local network (spec §10, "Discovery", "The cluster
 // name"): every member announces itself, and browses for its peers
 // (findPeers), and the leader holds the cluster's name (holdClusterName,
-// clustername.go). Both run at the machine's address on the local network,
-// as the Discoverer finds it (Discoverer.LANAddress), and run again at the
-// new address when it changes (lanWork).
+// clustername.go). Both run at this node's address on the local network
+// (lanAddress), and run again at a new one when it changes (lanWork). A node
+// whose port listens on loopback only, which nothing on the local network
+// reaches, has none: it announces itself nowhere, and claims no name, but
+// browses for its peers.
 
-// lanInterval is how often a member looks at its machine's address on the
-// local network, and the leader at whether it still leads: membership.
-// Interval, the heartbeat interval. Nothing announces either change: the
-// machine's own responder does not tell the library of a new address (risk
-// check 1), and a node ceases to lead as its member view and its peers'
-// heartbeats say, which its other tasks watch for. The leader must give the
-// name up within one heartbeat interval of ceasing to lead (spec §10), so it
-// looks that often, and at its address at the same looks.
+// lanInterval is how often a member looks at its address on the local
+// network, and the leader at whether it still leads: membership.Interval,
+// the heartbeat interval. Nothing announces either change: the machine's own
+// responder does not tell the library of a new address (risk check 1), and a
+// node ceases to lead as its member view and its peers' heartbeats say,
+// which its other tasks watch for. The leader must give the name up within
+// one heartbeat interval of ceasing to lead (spec §10), so it looks that
+// often, and at its address at the same looks.
 const lanInterval = membership.Interval
+
+// lanAddress returns this node's address on the local network now, where
+// its port is reached from the LAN: the address it announces itself at,
+// and, while it leads, claims the cluster's name with. That is the IP its
+// port listens on, if ListenAddr names one; or, as by default, if the port
+// listens on every address, the machine's address there, as the Discoverer
+// finds it, which changes as the machine's network does. A node whose port
+// listens on loopback only has none (listensOnLoopback): asking for it is a
+// programming error, and panics.
+func (c *Core) lanAddress() (net.IP, error) {
+	switch {
+	case c.listensOnLoopback():
+		panic("daemon: lanAddress of a node whose port listens on loopback only, which nothing on the local network reaches")
+	case c.listenIP != nil:
+		return c.listenIP, nil
+	}
+	return c.cfg.Discoverer.LANAddress()
+}
+
+// listensOnLoopback reports whether this node's port listens on loopback
+// only, which nothing on the local network reaches.
+func (c *Core) listensOnLoopback() bool { return c.listenIP.IsLoopback() }
 
 // findPeers announces this node on the local network, and browses it for
 // its peers, until ctx ends. An announcement of this cluster, by its
 // fingerprint, is an address hint for the Table, which keeps those of
 // members only (Hint): a dial candidate, which the peer checks decide
 // whether to trust as they decide for any (ca.VerifyPeer). An announcement
-// of another cluster is ignored.
+// of another cluster is ignored. A node whose port listens on loopback only
+// announces nothing, and only browses (browseForPeers).
 //
-// It looks at the machine's address every lanInterval, and announces and
-// browses again at a new one. A failure is logged at Warn, once until it
-// changes, and the work that runs again for a look at Info (lanWork): the
-// node runs on meanwhile with the addresses peers.json and its peers'
-// heartbeats give it.
+// It looks at the node's address every lanInterval (lanAddress), and
+// announces and browses again at a new one; a node that only browses looks
+// at the machine's, and browses again at a new one. A failure is logged at
+// Warn, once until it changes, and the work that runs again for a look at
+// Info (lanWork): the node runs on meanwhile with the addresses peers.json
+// and its peers' heartbeats give it.
 func (c *Core) findPeers(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(lanInterval)
 	defer tick.Stop()
-	w := c.newLANWork("discovery on the local network", slog.LevelWarn, c.announceAndBrowse)
+	var w *lanWork
+	if c.listensOnLoopback() {
+		w = c.newLANWork("browsing the local network for peers", slog.LevelWarn, c.cfg.Discoverer.LANAddress, c.browseForPeers)
+	} else {
+		w = c.newLANWork("discovery on the local network", slog.LevelWarn, c.lanAddress, c.announceAndBrowse)
+	}
 	defer w.stop()
 	for {
 		w.look(ctx)
@@ -68,6 +99,15 @@ func (c *Core) announceAndBrowse(ctx context.Context, ip net.IP) error {
 	return tasks.wait()
 }
 
+// browseForPeers takes what a browse finds (takeAnnouncements), and
+// announces nothing, until ctx ends, or until the browse stops, which is an
+// error: findPeers' work on a node whose port listens on loopback only. The
+// machine's address, at which findPeers browses again when it changes,
+// plays no other part in it.
+func (c *Core) browseForPeers(ctx context.Context, _ net.IP) error {
+	return c.takeAnnouncements(ctx)
+}
+
 // takeAnnouncements browses the local network until ctx ends, and hints the
 // Table with each announcement of this cluster it finds. The Table drops,
 // with no error, a hint for this node itself or for a node that is not a
@@ -89,40 +129,40 @@ func (c *Core) takeAnnouncements(ctx context.Context) error {
 	return nil
 }
 
-// lanWork keeps one piece of work on the local network running at the
-// machine's address there, for a task that looks every lanInterval (look):
-// it starts the work at the address, starts it again at a new one, and
-// stops it when asked. A failure, of the address or of the work, is logged
-// to failures, once until it changes: the work rests until the next tick,
-// so that work that fails at once is not started again and again, and its
-// failure is over once it has run from one tick to the next.
+// lanWork keeps one piece of work on the local network running at an
+// address there, which address gives, for a task that looks every
+// lanInterval (look): it starts the work at the address, starts it again at
+// a new one, and stops it when asked. A failure, of the address or of the
+// work, is logged to failures, once until it changes: the work rests until
+// the next tick, so that work that fails at once is not started again and
+// again, and its failure is over once it has run from one tick to the next.
 //
 // Only its task's goroutine uses it.
 type lanWork struct {
-	what      string // the work, as its log lines name it
-	discovery discovery.Discoverer
-	work      func(ctx context.Context, ip net.IP) error // runs until ctx ends
-	failures  *failureLog[struct{}]
+	what     string                                     // the work, as its log lines name it
+	address  func() (net.IP, error)                     // the address the work runs at now
+	work     func(ctx context.Context, ip net.IP) error // runs until ctx ends
+	failures *failureLog[struct{}]
 
 	run     *workRun // nil while the work does not run
 	ip      net.IP   // the address the run is at
 	resting bool     // the work failed since the last tick
 }
 
-// newLANWork returns the lanWork that runs work, named what, logging its
-// failures to c's log at level.
-func (c *Core) newLANWork(what string, level slog.Level, work func(ctx context.Context, ip net.IP) error) *lanWork {
-	return &lanWork{what: what, discovery: c.cfg.Discoverer, work: work, failures: newFailureLog[struct{}](c.cfg.Log, level, "")}
+// newLANWork returns the lanWork that runs work, named what, at the address
+// that address gives, logging its failures to c's log at level.
+func (c *Core) newLANWork(what string, level slog.Level, address func() (net.IP, error), work func(ctx context.Context, ip net.IP) error) *lanWork {
+	return &lanWork{what: what, address: address, work: work, failures: newFailureLog[struct{}](c.cfg.Log, level, "")}
 }
 
-// look runs the work at the machine's address now, unless it rests: it
-// leaves a run at that address as it is, and starts the work again at a new
-// one. An address it cannot find is a failure.
+// look runs the work at its address now, unless it rests: it leaves a run at
+// that address as it is, and starts the work again at a new one. An address
+// it cannot find is a failure.
 func (w *lanWork) look(ctx context.Context) {
 	if w.resting {
 		return
 	}
-	ip, err := w.discovery.LANAddress()
+	ip, err := w.address()
 	if err != nil {
 		w.stop()
 		w.rest(err)

@@ -40,11 +40,12 @@ var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 var tier2 = &pb.Facts{Cores: 4, MemBytes: 4 << 30}
 
 // testConfig is the configuration of a node in dir that these tests never
-// run: it can neither listen nor dial.
+// run: it can neither listen nor dial. Its port is the daemon's by default,
+// on every address of the machine.
 func testConfig(dir string, c clock.Clock) Config {
 	return Config{
 		DataDir:    dir,
-		ListenAddr: "node.test:7443",
+		ListenAddr: ":7443",
 		Hostname:   "node",
 		Facts:      tier2,
 		Clock:      c,
@@ -275,6 +276,39 @@ func TestNewCoreRefusesAListenAddrWithNoPort(t *testing.T) {
 			cfg.ListenAddr = addr
 			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), "ListenAddr") || !strings.Contains(err.Error(), addr) {
 				t.Fatalf("NewCore = %v, want an error naming Config.ListenAddr and %q", err, addr)
+			}
+		})
+	}
+}
+
+// A listen address whose host is a name, not an IP address, is refused at
+// start, naming --listen, which takes an IP address or no host: the daemon
+// does not resolve the name, and announces only an address it listens on.
+func TestNewCoreRefusesAListenAddrWhoseHostIsNoIP(t *testing.T) {
+	for _, addr := range []string{"localhost:7443", "node.test:7443"} {
+		t.Run(addr, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.ListenAddr = addr
+			const says = "--listen takes an IP address, or no host"
+			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), addr) {
+				t.Errorf("NewCore = %v, want an error naming %q, and saying %q", err, addr, says)
+			}
+			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("New = %v, want an error saying %q", err, says)
+			}
+		})
+	}
+}
+
+// A listen address with an IP address for its host, or none, or an
+// unspecified one, is a node's to listen on.
+func TestNewCoreTakesAListenAddrWithAnIPOrNoHost(t *testing.T) {
+	for _, addr := range []string{":7443", "0.0.0.0:7443", "[::]:7443", "192.0.2.7:7443", "127.0.0.1:7443", "[::1]:7443", "[fe80::1%en0]:7443"} {
+		t.Run(addr, func(t *testing.T) {
+			cfg := testConfig(t.TempDir(), clock.NewFake(start))
+			cfg.ListenAddr = addr
+			if _, err := NewCore(cfg); err != nil {
+				t.Errorf("NewCore = %v, want a node that listens on %s", err, addr)
 			}
 		})
 	}
