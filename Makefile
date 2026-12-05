@@ -1,6 +1,6 @@
 BUF = github.com/bufbuild/buf/cmd/buf@v1.75.0
 
-.PHONY: gen web build test cross remote-test
+.PHONY: gen web build test e2e cross remote-test
 
 gen:
 	go run $(BUF) generate
@@ -13,6 +13,11 @@ build: gen web
 
 test:
 	go test ./...
+
+# Run the web page end to end against real daemons (web/playwright.config.ts).
+# The first run needs Playwright's browsers: cd web && npx playwright install chromium webkit
+e2e: build
+	cd web && npx playwright test
 
 cross: web
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/homestead-linux-arm64 ./cmd/homestead
