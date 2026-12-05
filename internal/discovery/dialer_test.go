@@ -132,7 +132,8 @@ func TestDialerSaysNoHostAnsweredForALocalName(t *testing.T) {
 }
 
 // An address whose host is no name in .local is dialed as it is: a name in
-// another domain, or in none, an IP address, and a UNIX socket's path.
+// another domain, or in none, and an IP address. So is a UNIX socket's
+// path, whatever it holds.
 func TestDialerDialsOtherAddressesAsTheyAre(t *testing.T) {
 	for _, tc := range []struct{ network, addr string }{
 		{"tcp", "node-a.example:7443"},
@@ -141,6 +142,7 @@ func TestDialerDialsOtherAddressesAsTheyAre(t *testing.T) {
 		{"tcp", "192.0.2.7:7443"},
 		{"tcp", "[2001:db8::7]:7443"},
 		{"unix", "/var/lib/homestead/homestead.sock"},
+		{"unix", "/tmp/node-a.local:7443"},
 	} {
 		n := &recordingNetwork{}
 		if _, err := (Dialer{network: n}).DialContext(t.Context(), tc.network, tc.addr); !errors.Is(err, errReached) {

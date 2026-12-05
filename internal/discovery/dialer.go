@@ -30,10 +30,11 @@ type Dialer struct {
 func NewDialer() Dialer { return Dialer{network: &net.Dialer{}} }
 
 // DialContext dials addr on network, as the network beneath does, once a
-// host name in .local is resolved (lookupLocal).
+// host name in .local is resolved (lookupLocal). A UNIX socket's address is
+// a path, which names no host.
 func (d Dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || !isLocal(host) {
+	if strings.HasPrefix(network, "unix") || err != nil || !isLocal(host) {
 		return d.network.DialContext(ctx, network, addr)
 	}
 	ip, err := lookupLocal(ctx, host)
