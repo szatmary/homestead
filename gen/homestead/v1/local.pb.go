@@ -254,6 +254,7 @@ type LocalServiceJoinResponse struct {
 	//	*LocalServiceJoinResponse_ClustersFound
 	//	*LocalServiceJoinResponse_Code
 	//	*LocalServiceJoinResponse_Outcome
+	//	*LocalServiceJoinResponse_Problem
 	Event         isLocalServiceJoinResponse_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -323,6 +324,15 @@ func (x *LocalServiceJoinResponse) GetOutcome() *JoinOutcome {
 	return nil
 }
 
+func (x *LocalServiceJoinResponse) GetProblem() string {
+	if x != nil {
+		if x, ok := x.Event.(*LocalServiceJoinResponse_Problem); ok {
+			return x.Problem
+		}
+	}
+	return ""
+}
+
 type isLocalServiceJoinResponse_Event interface {
 	isLocalServiceJoinResponse_Event()
 }
@@ -342,11 +352,22 @@ type LocalServiceJoinResponse_Outcome struct {
 	Outcome *JoinOutcome `protobuf:"bytes,3,opt,name=outcome,proto3,oneof"` // how the join ended: the stream's last message
 }
 
+type LocalServiceJoinResponse_Problem struct {
+	// A problem that the join works around, as the daemon says it: the join
+	// keeps trying, since a member may be restarting, until it ends or the
+	// caller ends the call. Sent when the problem first happens, and again
+	// whenever it changes; a retry that meets the same problem sends nothing
+	// new.
+	Problem string `protobuf:"bytes,4,opt,name=problem,proto3,oneof"`
+}
+
 func (*LocalServiceJoinResponse_ClustersFound) isLocalServiceJoinResponse_Event() {}
 
 func (*LocalServiceJoinResponse_Code) isLocalServiceJoinResponse_Event() {}
 
 func (*LocalServiceJoinResponse_Outcome) isLocalServiceJoinResponse_Event() {}
+
+func (*LocalServiceJoinResponse_Problem) isLocalServiceJoinResponse_Event() {}
 
 // ClustersFound is the clusters that discovery found, for the user to choose
 // one of.
@@ -974,11 +995,12 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"\x17LocalServiceInitRequest\" \n" +
 	"\x18LocalServiceInitResponseJ\x04\b\x01\x10\x02\"3\n" +
 	"\x17LocalServiceJoinRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xb6\x01\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xd2\x01\n" +
 	"\x18LocalServiceJoinResponse\x12D\n" +
 	"\x0eclusters_found\x18\x01 \x01(\v2\x1b.homestead.v1.ClustersFoundH\x00R\rclustersFound\x12\x14\n" +
 	"\x04code\x18\x02 \x01(\tH\x00R\x04code\x125\n" +
-	"\aoutcome\x18\x03 \x01(\v2\x19.homestead.v1.JoinOutcomeH\x00R\aoutcomeB\a\n" +
+	"\aoutcome\x18\x03 \x01(\v2\x19.homestead.v1.JoinOutcomeH\x00R\aoutcome\x12\x1a\n" +
+	"\aproblem\x18\x04 \x01(\tH\x00R\aproblemB\a\n" +
 	"\x05event\"G\n" +
 	"\rClustersFound\x126\n" +
 	"\bclusters\x18\x01 \x03(\v2\x1a.homestead.v1.FoundClusterR\bclusters\"O\n" +
@@ -1114,6 +1136,7 @@ func file_homestead_v1_local_proto_init() {
 		(*LocalServiceJoinResponse_ClustersFound)(nil),
 		(*LocalServiceJoinResponse_Code)(nil),
 		(*LocalServiceJoinResponse_Outcome)(nil),
+		(*LocalServiceJoinResponse_Problem)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

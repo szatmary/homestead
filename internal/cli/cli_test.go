@@ -666,13 +666,61 @@ func TestJoinInterruptedSaysTheDaemonsState(t *testing.T) {
 		{states: []pb.DaemonState{joining, joining, uninitialized}, says: "interrupted: the join is abandoned, and this node is uninitialized"},
 		{states: []pb.DaemonState{joining, member}, says: "interrupted, but the approval arrived as the join ended: this node is a member of the cluster"},
 	} {
-		stdout, ended := userOn(t, stubDaemon(t, stubLocal{states: tc.states, statuses: &atomic.Int32{}})).joining("192.0.2.1:7443")
+		stdout, ended := userOn(t, stubDaemon(t, stubLocal{join: sendsCode, states: tc.states, statuses: &atomic.Int32{}})).joining("192.0.2.1:7443")
 		waitFor(t, "homestead join prints the join code", func() bool { return joinCodeLine.MatchString(stdout.String()) })
 		interrupt(t)
 		r := ended.await(t, "homestead join, interrupted")
 		if r.code != 1 || r.stderr != "homestead: "+tc.says+"\n" {
 			t.Errorf("homestead join, interrupted, with the daemon %v = %v, want exit 1, saying %q alone", tc.states, r, tc.says)
 		}
+	}
+}
+
+// keepsTrying is what homestead join prints after each problem that the
+// daemon's join works around.
+const keepsTrying = "The join keeps trying, as a member may be restarting. Ctrl-C stops it, and abandons the join.\n"
+
+// join prints each problem that the daemon sends, as it comes, saying that
+// the join keeps trying, and that Ctrl-C stops it; and goes on waiting.
+func TestJoinPrintsEachProblemAndWaits(t *testing.T) {
+	problems := []string{
+		"join: JoinStart: unavailable: dial tcp 192.0.2.1:7443: connect: connection refused",
+		"join: JoinStart: unavailable: the leader is restarting",
+	}
+	var sent []*pb.LocalServiceJoinResponse
+	for _, p := range problems {
+		sent = append(sent, &pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Problem{Problem: p}})
+	}
+	uninitialized := []pb.DaemonState{pb.DaemonState_DAEMON_STATE_UNINITIALIZED}
+	stdout, ended := userOn(t, stubDaemon(t, stubLocal{join: sent, states: uninitialized, statuses: &atomic.Int32{}})).joining("192.0.2.1:7443")
+	want := "Problem: " + problems[0] + "\n" + keepsTrying + "Problem: " + problems[1] + "\n" + keepsTrying
+	waitFor(t, "homestead join prints both problems", func() bool { return strings.Count(stdout.String(), "Ctrl-C") == 2 })
+	if got := stdout.String(); got != want {
+		t.Errorf("homestead join printed %q, want %q", got, want)
+	}
+	select {
+	case r := <-ended:
+		t.Fatalf("homestead join ended on a problem that the join works around: %v", r)
+	default:
+	}
+	interrupt(t)
+	if r := ended.await(t, "homestead join, interrupted"); r.code != 1 || !strings.Contains(r.stderr, "interrupted: the join is abandoned") {
+		t.Errorf("homestead join, interrupted = %v, want exit 1, saying the join is abandoned", r)
+	}
+}
+
+// join through an address where no member answers prints the problem that
+// the daemon's join meets there, as it keeps trying, rather than nothing
+// (docs/real-machine-checklist.md, "Results", finding 2).
+func TestJoinThroughAnAddressNoMemberAnswersPrintsTheProblem(t *testing.T) {
+	joiner := startNode(t, "joiner", noGPU)
+	nowhere := freeAddr(t)
+	stdout, ended := userOf(t, joiner).joining(nowhere)
+	joiner.await(t, "homestead join prints the problem", func() bool { return strings.Contains(stdout.String(), keepsTrying) })
+	wantIn(t, "join's output", stdout.String(), "Problem: ", nowhere)
+	interrupt(t)
+	if r := ended.await(t, "homestead join, interrupted"); r.code != 1 || !strings.Contains(r.stderr, "interrupted: the join is abandoned") {
+		t.Errorf("homestead join, interrupted = %v, want exit 1, saying the join is abandoned", r)
 	}
 }
 

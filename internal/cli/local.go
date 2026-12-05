@@ -169,10 +169,10 @@ func (d *daemonClient) leaveError(err error) error {
 
 // join is `homestead join [ADDRESS]`: it asks to join the cluster of the
 // member at ADDRESS, or, with no ADDRESS, the one cluster that the daemon
-// finds on the local network; prints the join code, and waits for the
-// outcome. The join lasts as long as the call: an interrupt, Ctrl-C, ends the
-// call, and so abandons the join, unless an approval arrives as it ends
-// (local.proto).
+// finds on the local network; prints the join code, and each problem that
+// the daemon's join meets as it keeps trying, and waits for the outcome. The
+// join lasts as long as the call: an interrupt, Ctrl-C, ends the call, and so
+// abandons the join, unless an approval arrives as it ends (local.proto).
 func (c *invocation) join(args []string) (err error) {
 	d, address, err := c.localDaemon("join", args, Operand{Name: "ADDRESS", Optional: true}, noFlags)
 	if err != nil {
@@ -202,6 +202,8 @@ func (c *invocation) join(args []string) (err error) {
 			}
 			codes++
 			fmt.Fprintf(c.out, "Join code: %s\nCheck that the web page shows the same code for this machine's pending node, then approve it there, or with homestead node approve. Waiting for the approval...\n", event.Code)
+		case *pb.LocalServiceJoinResponse_Problem:
+			fmt.Fprintf(c.out, "Problem: %s\nThe join keeps trying, as a member may be restarting. Ctrl-C stops it, and abandons the join.\n", event.Problem)
 		case *pb.LocalServiceJoinResponse_Outcome:
 			return c.joinOutcome(event.Outcome)
 		case *pb.LocalServiceJoinResponse_ClustersFound:

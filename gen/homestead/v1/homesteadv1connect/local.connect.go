@@ -93,11 +93,12 @@ type LocalServiceClient interface {
 	// with NotFound.
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
-	// record, and again, with a new code, if the join starts over; then the
-	// outcome as the stream's last message. Once the node is approved, the
-	// outcome is always that last message, APPROVED, and the daemon is a
-	// MEMBER. Any other failure ends the stream with an error, and the daemon
-	// is UNINITIALIZED again.
+	// record, and again, with a new code, if the join starts over; each
+	// problem that the join works around, by calling again, as it keeps
+	// trying; then the outcome as the stream's last message. Once the node is
+	// approved, the outcome is always that last message, APPROVED, and the
+	// daemon is a MEMBER. Any other failure ends the stream with an error, and
+	// the daemon is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
 	// the join, and the daemon returns to UNINITIALIZED. So does a restart of
@@ -188,11 +189,12 @@ type LocalServiceHandler interface {
 	// with NotFound.
 	//
 	// Otherwise it sends the code once the leader holds this node's PENDING
-	// record, and again, with a new code, if the join starts over; then the
-	// outcome as the stream's last message. Once the node is approved, the
-	// outcome is always that last message, APPROVED, and the daemon is a
-	// MEMBER. Any other failure ends the stream with an error, and the daemon
-	// is UNINITIALIZED again.
+	// record, and again, with a new code, if the join starts over; each
+	// problem that the join works around, by calling again, as it keeps
+	// trying; then the outcome as the stream's last message. Once the node is
+	// approved, the outcome is always that last message, APPROVED, and the
+	// daemon is a MEMBER. Any other failure ends the stream with an error, and
+	// the daemon is UNINITIALIZED again.
 	//
 	// The join lasts as long as the call: a caller that ends the call abandons
 	// the join, and the daemon returns to UNINITIALIZED. So does a restart of
