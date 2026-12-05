@@ -723,6 +723,15 @@ func TestUsageSaysWhatJoinDoesWithNoAddress(t *testing.T) {
 	}
 }
 
+// The usage says that the daemon's --listen takes an IP address, as the
+// daemon refuses a host name there (daemon.Config.ListenAddr).
+func TestUsageSaysListenTakesAnIP(t *testing.T) {
+	const says = "homestead daemon [--data-dir DIR] [--listen IP:PORT]"
+	if !strings.Contains(Usage, says) {
+		t.Errorf("the usage does not say that --listen takes an IP address: %q", says)
+	}
+}
+
 // --force and --destroy-cluster reach the daemon, and change what leave does.
 func TestLeaveFlagsReachDaemon(t *testing.T) {
 	c := newCluster(t, noGPU)
