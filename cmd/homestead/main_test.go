@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,6 +103,28 @@ func TestDaemonLogsItsExitErrorToItsLogFile(t *testing.T) {
 	}
 	if len(exits) != 1 {
 		t.Errorf("the log file holds %q; want one line at Error naming %s", log, dataDir)
+	}
+}
+
+// The tool resolves a host name in .local itself, by mDNS, on every OS, and
+// never asks the system's resolver, which on Linux asks the DNS server
+// (spec §10, "Discovery"): homestead login to a .local name that no host on
+// the local network answers for fails, naming the name, and saying that no
+// host answered. The question is real multicast, for a name of the test's
+// own, random, which nothing on the network holds.
+func TestToolResolvesLocalNamesByMDNS(t *testing.T) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(ifaces, func(i net.Interface) bool { return i.Flags&net.FlagMulticast != 0 }) {
+		t.Skip("no network interface of this machine has the multicast flag: mDNS cannot run here")
+	}
+	name := "homestead-test-" + strings.ToLower(rand.Text()[:8]) + ".local"
+	code, _, stderr := homestead(t, "login", "https://"+name+":7999", "--ca-fingerprint", strings.Repeat("0", 64))
+	const says = "no host on the local network answered for "
+	if code != 1 || !strings.Contains(stderr, says+name) {
+		t.Errorf("homestead login https://%s:7999 = exit %d, stderr %q; want exit 1, saying %q", name, code, stderr, says+name)
 	}
 }
 

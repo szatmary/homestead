@@ -169,11 +169,12 @@ func (m mdns) ClusterNameHolders(ctx context.Context, ip net.IP) ([]net.IP, erro
 	return m.holdersOf(ctx, clusterHost, ip)
 }
 
-// answerWait is how long a question for a host's address waits for answers.
-// A responder answers for a unique record at once (RFC 6762 §6), but a
-// Wi-Fi client that saves power, as a Raspberry Pi does, hears a multicast
-// question only at its access point's next beacon, some hundreds of
-// milliseconds later: a second leaves room for both.
+// answerWait is how long a question for a host's address waits for answers:
+// holdersOf's for every one, and lookupLocal's for the first, which gives up
+// after it. A responder answers for a unique record at once (RFC 6762 §6),
+// but a Wi-Fi client that saves power, as a Raspberry Pi does, hears a
+// multicast question only at its access point's next beacon, some hundreds
+// of milliseconds later: a second leaves room for both.
 const answerWait = time.Second
 
 // maxPacket is the largest mDNS packet (RFC 6762 §17).
