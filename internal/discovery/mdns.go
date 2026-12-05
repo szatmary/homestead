@@ -335,11 +335,11 @@ func (m mdns) Browse(ctx context.Context) (<-chan Announcement, error) {
 // with an error if it cannot browse.
 type lookupFunc func(ctx context.Context, service string, add dnssd.AddFunc, rmv dnssd.RmvFunc) error
 
-// settle is how long a browse waits, after it finds a service with no TXT
-// record, before it asks again: dnssd's responder probes for a service's
-// names for about a second (three probes, 250 ms apart, after up to 250 ms),
-// and answers for it only after. Twice that leaves the member time to have
-// done.
+// settle is how long a browse waits, after the last service it finds with
+// no TXT record, before it asks again: dnssd's responder probes for a
+// service's names for about a second (three probes, 250 ms apart, after up
+// to 250 ms), and answers for it only after. Twice that leaves the member
+// time to have done.
 const settle = 2 * time.Second
 
 // browse looks for members' announcements with lookup, and delivers each
@@ -364,19 +364,23 @@ func (m mdns) browse(ctx context.Context, lookup lookupFunc, found chan<- Announ
 
 // browseRound is one round of a browse: a lookup, which delivers each
 // member's announcement it finds on found, and lasts until ctx is done, or
-// until settle after it finds a service with no TXT record, which it
+// until settle after the last service it finds with no TXT record, which it
 // returns the names of.
 //
 // dnssd reports each service once, when it first learns its address, and
 // it learns that of a member that starts while it browses from the member's
 // probes, which carry no TXT record. Such an entry names no cluster; the
-// round ends settle later, and the next one's query is answered with the
-// member's whole announcement. A service in asked, one that had no TXT
-// record when the round began, that the round still finds with none has
-// none: it is no member's announcement, logged at Warn, and put in ignored,
-// and the round goes on. A later round, which another member's start sets
-// off, passes over a service in ignored that it finds with no TXT record,
-// and logs nothing of it again.
+// round ends settle after the last of them, so that each member has done
+// probing, and the next round's query is answered with each one's whole
+// announcement. A member found later in the round than another would
+// otherwise still probe as the next round begins, which the question at
+// its start goes unanswered for, and be found from its next probe with no
+// TXT record again. A service in asked, one that had no TXT record when the
+// round began, that the round still finds with none has none: it is no
+// member's announcement, logged at Warn, and put in ignored, and the round
+// goes on. A later round, which another member's start sets off, passes
+// over a service in ignored that it finds with no TXT record, and logs
+// nothing of it again.
 func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- Announcement, asked, ignored map[string]bool) (map[string]bool, error) {
 	lib, stop := libraryContext(ctx)
 	defer stop()
@@ -394,9 +398,11 @@ func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- A
 				return
 			}
 			bare[name] = true
+			m.log.Debug("discovery: found a service before its TXT record: browsing again once it has announced", "service", name, "in", settle)
 			if ending == nil {
-				m.log.Debug("discovery: found a service before its TXT record: browsing again once it has announced", "service", name, "in", settle)
 				ending = time.AfterFunc(settle, stop)
+			} else {
+				ending.Reset(settle)
 			}
 			return
 		}
