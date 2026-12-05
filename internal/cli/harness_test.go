@@ -72,7 +72,16 @@ var noGPU = gpuReading{}
 // must then return nil.
 func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 	t.Helper()
-	n := &node{cfg: daemon.Config{
+	n := &node{cfg: nodeConfig(t, hostname, gpu)}
+	n.start(t)
+	return n
+}
+
+// nodeConfig is the configuration of a daemon named hostname, on a machine
+// whose GPU is gpu, on a local network where no other node is.
+func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
+	t.Helper()
+	return daemon.Config{
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
@@ -83,9 +92,7 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 		Discoverer: discoverytest.LAN{},
 		GPU:        gpu,
 		Log:        slog.New(slog.DiscardHandler),
-	}}
-	n.start(t)
-	return n
+	}
 }
 
 // start runs n's daemon until the test ends, and returns once it answers on

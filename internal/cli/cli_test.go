@@ -22,7 +22,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
-	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -675,23 +675,14 @@ func TestJoinInterruptedSaysTheDaemonsState(t *testing.T) {
 }
 
 // join with no address, which finds no cluster on the local network, prints
-// the daemon's error as it is. The daemon browses for a while by its clock,
-// which the test moves on until the join ends.
+// the daemon's error as it is. The node's browse ends once it has found
+// nothing, so the join does not wait for its clock.
 func TestJoinWithNoAddressPrintsTheDaemonsError(t *testing.T) {
-	n := startNode(t, "joiner", noGPU)
-	u := userOf(t, n)
-	ended := make(chan result, 1)
-	go func() { ended <- u.run("", "join") }()
-	var r result
-	waitFor(t, "homestead join with no address ends", func() bool {
-		n.cfg.Clock.(*clock.Fake).Advance(time.Second)
-		select {
-		case r = <-ended:
-			return true
-		default:
-			return false
-		}
-	})
+	cfg := nodeConfig(t, "joiner", noGPU)
+	cfg.Discoverer = discoverytest.LAN{BrowseEnds: true}
+	n := &node{cfg: cfg}
+	n.start(t)
+	r := userOf(t, n).run("", "join")
 	if r.code != 1 || !strings.Contains(r.stderr, "no cluster answered on the local network: give an address") {
 		t.Errorf("homestead join with no address = %v, want exit 1 with the daemon's error", r)
 	}
