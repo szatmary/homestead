@@ -200,18 +200,27 @@ func TestBrowseAsksAgainForAServiceFoundBeforeItsTXTRecord(t *testing.T) {
 
 // A service that still has no TXT record in its answer to the browse's own
 // query has none: it is no member's announcement, which the browse logs at
-// Warn, and does not ask about again.
+// Warn, once, and does not ask about again. A member that starts later sets
+// off another round, which finds that service again, and says nothing of it.
 func TestBrowseIgnoresAServiceThatAnswersWithNoTXTRecord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		other := bare(memberEntry(uuid.New()))
-		l := &fakeLookup{rounds: [][]dnssd.BrowseEntry{{other}, {other}}}
+		node := uuid.New()
+		l := &fakeLookup{rounds: [][]dnssd.BrowseEntry{
+			{other},
+			{other, bare(memberEntry(node))},
+			{other, memberEntry(node)},
+		}}
 		w := &warnings{}
-		browseWith(t, mdns{log: slog.New(w)}, l.lookup)
+		found := browseWith(t, mdns{log: slog.New(w)}, l.lookup)
 
+		if got := <-found; got.Node != node {
+			t.Fatalf("the browse delivered %+v, want the announcement of the member that started, %s", got, node)
+		}
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		if n := l.called(); n != 2 {
-			t.Errorf("the browse ran %d rounds in an hour, want 2", n)
+		if n := l.called(); n != 3 {
+			t.Errorf("the browse ran %d rounds in an hour, want 3", n)
 		}
 		if got := w.logged(); len(got) != 1 || !strings.Contains(got[0], "no member's announcement") {
 			t.Errorf("the browse warned %q, want once that the service is no member's announcement", got)

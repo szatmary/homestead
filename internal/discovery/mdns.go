@@ -230,8 +230,9 @@ const settle = 2 * time.Second
 // asks for every service of type Service when it begins.
 func (m mdns) browse(ctx context.Context, lookup lookupFunc, found chan<- Announcement) {
 	var asked map[string]bool
+	ignored := map[string]bool{} // services that are no member's announcement, warned of already
 	for {
-		bare, err := m.browseRound(ctx, lookup, found, asked)
+		bare, err := m.browseRound(ctx, lookup, found, asked, ignored)
 		if ctx.Err() != nil {
 			return
 		}
@@ -254,9 +255,11 @@ func (m mdns) browse(ctx context.Context, lookup lookupFunc, found chan<- Announ
 // round ends settle later, and the next one's query is answered with the
 // member's whole announcement. A service in asked, one that had no TXT
 // record when the round began, that the round still finds with none has
-// none: it is no member's announcement, logged at Warn, and the round goes
-// on.
-func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- Announcement, asked map[string]bool) (map[string]bool, error) {
+// none: it is no member's announcement, logged at Warn, and put in ignored,
+// and the round goes on. A later round, which another member's start sets
+// off, passes over a service in ignored that it finds with no TXT record,
+// and logs nothing of it again.
+func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- Announcement, asked, ignored map[string]bool) (map[string]bool, error) {
 	lib, stop := libraryContext(ctx)
 	defer stop()
 	bare := map[string]bool{}
@@ -264,11 +267,15 @@ func (m mdns) browseRound(ctx context.Context, lookup lookupFunc, found chan<- A
 	err := lookup(lib, Service+"."+domain+".", func(e dnssd.BrowseEntry) {
 		name := e.ServiceInstanceName()
 		if len(e.Text) == 0 {
-			bare[name] = true
+			if ignored[name] {
+				return
+			}
 			if asked[name] {
+				ignored[name] = true
 				m.log.Warn("discovery: ignored a service of type "+Service+" that is no member's announcement", "service", name, "ips", e.IPs, "err", "it has no TXT record, even in its answer to a query")
 				return
 			}
+			bare[name] = true
 			if ending == nil {
 				m.log.Debug("discovery: found a service before its TXT record: browsing again once it has announced", "service", name, "in", settle)
 				ending = time.AfterFunc(settle, stop)
