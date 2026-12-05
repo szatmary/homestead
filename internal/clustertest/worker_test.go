@@ -47,6 +47,20 @@ func cachedMembers(t *testing.T, n *Node) map[uuid.UUID]nodefiles.Member {
 	return byID
 }
 
+// cachedPeers returns the address of each peer in n's peers.json, by UUID.
+func cachedPeers(t *testing.T, n *Node) map[uuid.UUID]string {
+	t.Helper()
+	peers, err := nodefiles.LoadPeers(n.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[uuid.UUID]string, len(peers))
+	for _, p := range peers {
+		byID[p.ID] = p.Addr
+	}
+	return byID
+}
+
 // holdsNoStore fails the test if n has a store.
 func holdsNoStore(t *testing.T, n *Node) {
 	t.Helper()
@@ -57,8 +71,9 @@ func holdsNoStore(t *testing.T, n *Node) {
 
 // A worker holds no store, and checks its peers against the member list the
 // leader streams it: a worker that joined after it is let in. It keeps the
-// list in members.json, with each peer's last known address, and after a
-// restart it checks its peers against that, before the stream is back.
+// list in members.json, and each peer's last known address in peers.json, and
+// after a restart it checks its peers against that, before the stream is
+// back.
 func TestWorkerReceivesMemberList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -76,9 +91,9 @@ func TestWorkerReceivesMemberList(t *testing.T) {
 		}
 
 		c.Eventually(func() bool {
-			cached := cachedMembers(t, first)
-			return len(cached) == 3 && cached[leader.Core.ID()].Addr == leader.addr && cached[second.Core.ID()].Addr == second.addr
-		}, "the first worker's members.json does not hold the three members, with the others' addresses")
+			peers := cachedPeers(t, first)
+			return len(cachedMembers(t, first)) == 3 && peers[leader.Core.ID()] == leader.addr && peers[second.Core.ID()] == second.addr
+		}, "the first worker's members.json does not hold the three members, or its peers.json the others' addresses")
 		cached := cachedMembers(t, first)
 		for _, n := range all {
 			m := cached[n.Core.ID()]

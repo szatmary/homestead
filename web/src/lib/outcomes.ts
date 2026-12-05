@@ -31,8 +31,16 @@ export const SETUP_COMPLETE: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the password.",
 };
 
-// AuthService.Login. Its FailedPrecondition, no admin password yet, is not
-// an error to show either: the page asks Status again, which leads to Setup.
+// SetupService.Complete with no code, for the first password. Its
+// FailedPrecondition, a password set first elsewhere, is not an error to
+// show: either way a password is set, and the page goes to Login.
+export const SET_FIRST_PASSWORD: Meanings = {
+  [Code.InvalidArgument]: "The cluster refused the password.",
+};
+
+// AuthService.Login. Its FailedPrecondition, no admin password set, is not
+// an error to show either: the page asks Status again, which leads to the
+// open Frame.
 export const LOGIN: Meanings = {
   [Code.PermissionDenied]: "Wrong password.",
 };

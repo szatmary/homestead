@@ -124,7 +124,7 @@ func rankOf(t testing.TB, id uuid.UUID, p pb.Priority, tier int) rank.Rank {
 
 // heartbeat is a heartbeat from id with report r, sent at wall.
 func heartbeat(id uuid.UUID, r Report, wall time.Time) Heartbeat {
-	return Heartbeat{From: id, Report: r, Wall: wall}
+	return Heartbeat{From: id, Report: r, Wall: wall, Port: 7443}
 }
 
 // mustHint gives tb the address hint p, which must be a node address.
@@ -248,10 +248,19 @@ func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*p
 }
 
 // handlerOf answers as r does, with the caller that the network names, as
-// ServeHeartbeat does with the caller that RequireNode names.
+// ServeHeartbeat does with the caller that RequireNode names. The network has
+// no remote addresses, so it learns none from the call.
 func handlerOf(r *Runner) handler {
 	return func(_ context.Context, from uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		return r.serve(from, req)
+		hb, err := decodeHeartbeat(req.GetHeartbeat())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		reply, err := r.answer(from, hb)
+		if err != nil {
+			return nil, err
+		}
+		return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
 	}
 }
 
@@ -274,7 +283,7 @@ type testNode struct {
 func newNode(net *network, clk clock.Clock, id uuid.UUID, addr string, s Status) *testNode {
 	tb := NewTable(id, clk, everyone, nodeinfo.NewHistory())
 	log := newLogRecorder()
-	r := NewRunner(tb, clk, net.clients(id), func() Status { return s }, slog.New(log))
+	r := NewRunner(tb, clk, 7443, net.clients(id), func() Status { return s }, slog.New(log))
 	if addr != "" {
 		net.listen(addr, handlerOf(r))
 	}

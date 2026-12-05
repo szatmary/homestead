@@ -3,7 +3,8 @@
 // replication, and the one port that serves its peers, the public API
 // (package api) and the web page; and the daemon that runs it, in each of
 // the node's states, with the local socket through which the machine's own
-// commands drive it. The command line and mDNS are built on it, not in it.
+// commands drive it. The command line is built on it, and mDNS
+// (discovery.NewMDNS) given to it, not built in it.
 //
 // The files split it by responsibility:
 //   - daemon.go: the daemon's states, and the run of each;
@@ -18,6 +19,8 @@
 //     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
+//   - peers.go: peers.json, the last known address of each peer, which every
+//     member saves, and calls at start;
 //   - lifecycle.go: changing a member's name and priority, removing a node,
 //     leaving the cluster, and the hand-off of a leader that ends its own
 //     eligibility;
@@ -32,6 +35,8 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the goroutines of a running node, and the handler of its port;
+//   - lan.go: this node on the local network: its announcement, the peers
+//     it finds there, and the leader's claim of the cluster's name;
 //   - port.go: the server of the port for one run, and its graceful stop;
 //   - inflight.go: the count of the port's connections and calls, which the
 //     end of a run waits for;
@@ -75,7 +80,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Config is what a node is run with. Every field but Discoverer is required.
+// Config is what a node is run with. Every field is required.
 type Config struct {
 	// DataDir holds the node's files (nodefiles).
 	DataDir string
@@ -93,11 +98,10 @@ type Config struct {
 	Clock  clock.Clock
 	Dialer transport.Dialer
 	Listen func(addr string) (net.Listener, error)
-	// Discoverer finds clusters and peers on the local network. A join with
-	// no address looks for clusters with it (Daemon); with none, such a join
-	// is refused, and asks for an address. The Core does not use it until
-	// announcements are taken (Task 18); until then a node learns its peers'
-	// addresses from Table hints and its peers' heartbeats.
+	// Discoverer is the node on the local network: a join with no address
+	// looks for clusters with it (Daemon); a member announces itself with
+	// it, and finds its peers, and the leader claims the cluster's name
+	// (lan.go). The daemon passes discovery.NewMDNS's; tests pass their own.
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
@@ -119,6 +123,7 @@ func (cfg Config) check() (port string, err error) {
 		{"Clock", cfg.Clock == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Listen", cfg.Listen == nil},
+		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Log", cfg.Log == nil},
 	} {
@@ -346,6 +351,9 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 		return err
 	}
 	c.become(id, priority, m, view)
+	if err := c.hintCachedPeers(); err != nil {
+		return err
+	}
 	if err := c.hold(id, s, stamps); err != nil {
 		return err
 	}
@@ -363,8 +371,8 @@ func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) e
 
 // loadWorker sets up the state of a worker, which holds no store, from its
 // identity, certificates, and members, its member list as members.json
-// holds it, which must pass checkCached. The table starts with the last
-// known address of every approved member.
+// holds it, which must pass checkCached. The table starts with the
+// addresses peers.json holds.
 func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members []nodefiles.Member) error {
 	if err := checkCached(id.ID, members); err != nil {
 		return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
@@ -377,10 +385,8 @@ func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members
 	}
 	c.cached = newMemberCache(c.cfg.DataDir, members, c.cfg.Log)
 	c.become(id, pb.Priority_PRIORITY_NEVER, m, view)
-	for _, p := range lastKnownAddrs(id.ID, members) {
-		if err := c.table.Hint(p); err != nil {
-			return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
-		}
+	if err := c.hintCachedPeers(); err != nil {
+		return err
 	}
 	c.id = id // last: a Core with an identity is a member
 	return nil

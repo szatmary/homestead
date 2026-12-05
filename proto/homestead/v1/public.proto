@@ -12,7 +12,10 @@ import "homestead/v1/records.proto";
 // Priority enums from records.proto, so that replication can change without
 // changing this API.
 //
-// Access. Each call says what it needs:
+// Access. While no admin password is set, the cluster is open: every call
+// is allowed with no credential, and the web page says so, and offers to set
+// one (SetupService.Complete, with no code). Once one is set, each call says
+// what it needs:
 //   - none: anyone may call it.
 //   - session: the browser session cookie that AuthService.Login sets. An API
 //     token does not allow it.
@@ -22,9 +25,10 @@ import "homestead/v1/records.proto";
 //
 // Errors are Connect error codes, never response fields. These hold for
 // every call:
-//   - Unauthenticated: the call needs a session or a token, and came with
-//     none that is valid. It is the only code that means "log in": a wrong
-//     password or code inside a request is PermissionDenied.
+//   - Unauthenticated: an admin password is set, the call needs a session
+//     or a token, and it came with none that is valid. It is the only code
+//     that means "log in": a wrong password or code inside a request is
+//     PermissionDenied.
 //   - PermissionDenied: the token's scope does not allow the call, or the
 //     password or code in the request is wrong.
 //   - ResourceExhausted: too many failed password or code attempts from the
@@ -41,16 +45,21 @@ import "homestead/v1/records.proto";
 // with one exception: TokenService.Create returns the new token, once. The
 // session travels only in its HTTP cookie.
 
-// SetupService sets the admin password (spec §15, "Setup and login") with
-// the setup code that `homestead init` or `homestead reset-password` printed.
+// SetupService sets the admin password (spec §15, "Setup and login"): the
+// first one, on a cluster that has none, with no code; and a new one with the
+// setup code that `homestead reset-password` printed.
 service SetupService {
-  // Status reports whether the setup form is to be shown. Access: none.
+  // Status reports whether an admin password is set, and whether the setup
+  // form is to be shown. Access: none.
   rpc Status(SetupServiceStatusRequest) returns (SetupServiceStatusResponse);
-  // Complete sets the admin password and destroys the setup code. It does
-  // not log in: the caller then logs in with the new password. Access: none.
-  // A wrong code is PermissionDenied, and counts as a failed attempt from the
-  // caller's address. FailedPrecondition when no setup code is waiting to be
-  // used. InvalidArgument for a password outside the limits that
+  // Complete sets the admin password. It does not log in: the caller then
+  // logs in with the new password. Access: none.
+  //
+  // With no code, it sets the first admin password: FailedPrecondition if one
+  // is set already. With a code, it sets a new one and destroys the code: a
+  // wrong code is PermissionDenied, and counts as a failed attempt from the
+  // caller's address; FailedPrecondition when no setup code is waiting to be
+  // used. Either way, InvalidArgument for a password outside the limits that
   // SetupServiceCompleteRequest.password states.
   rpc Complete(SetupServiceCompleteRequest) returns (SetupServiceCompleteResponse);
 }
@@ -58,14 +67,16 @@ service SetupService {
 message SetupServiceStatusRequest {}
 
 message SetupServiceStatusResponse {
-  // The setup form is to be shown: from `homestead init` until setup
-  // completes, and again from `homestead reset-password` until the new
-  // password is set. False otherwise.
+  // The setup form is to be shown: from `homestead reset-password` until the
+  // new password is set. False otherwise.
   bool needed = 1;
+  // An admin password is set. Until one is, the cluster is open: every call
+  // is allowed with no credential.
+  bool password_set = 2;
 }
 
 message SetupServiceCompleteRequest {
-  string code = 1; // the setup code that `homestead init` or `homestead reset-password` printed, eight characters
+  string code = 1; // empty for the first admin password; otherwise the setup code that `homestead reset-password` printed, eight characters
   string password = 2; // the new admin password: at least 8 characters (Unicode code points), and at most 1024 bytes
 }
 

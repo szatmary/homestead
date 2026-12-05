@@ -1030,15 +1030,18 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 		if len(members) != len(want) {
 			t.Fatalf("the worker's members.json holds %d members, want %d", len(members), len(want))
 		}
-		addrs := map[uuid.UUID]string{leader.Core.ID(): leader.addr}
 		names := map[uuid.UUID]string{leader.Core.ID(): leader.Name, id: n.Name}
 		for _, m := range members {
-			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != addrs[m.ID] {
-				t.Errorf("the worker's members.json holds %s, %v at %v, at %q; want the leader and the worker, APPROVED, each at its priority, and the leader at %s", m.ID, m.State, m.Priority, m.Addr, leader.addr)
+			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p {
+				t.Errorf("the worker's members.json holds %s, %v at %v; want the leader and the worker, APPROVED, each at its priority", m.ID, m.State, m.Priority)
 			}
 			if m.Name != names[m.ID] {
 				t.Errorf("the worker's members.json names %s %q, want %q", m.ID, m.Name, names[m.ID])
 			}
+		}
+		peers, err := nodefiles.LoadPeers(n.dir)
+		if want := []nodefiles.Peer{{ID: leader.Core.ID(), Addr: leader.addr}}; err != nil || !reflect.DeepEqual(peers, want) {
+			t.Errorf("the worker's peers.json holds %v, %v; want the leader at the address it joined through, %v", peers, err, want)
 		}
 	})
 }
@@ -1066,11 +1069,9 @@ func TestWorkerJoinedThroughAMemberRecordsItsAddress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		addrs := map[uuid.UUID]string{member.Core.ID(): member.addr}
-		for _, m := range members {
-			if m.Addr != addrs[m.ID] {
-				t.Errorf("the worker's members.json holds %s at %q, want %q", m.ID, m.Addr, addrs[m.ID])
-			}
+		peers, err := nodefiles.LoadPeers(n.dir)
+		if want := []nodefiles.Peer{{ID: member.Core.ID(), Addr: member.addr}}; err != nil || !reflect.DeepEqual(peers, want) {
+			t.Errorf("the worker's peers.json holds %v, %v; want the member it joined through, %v", peers, err, want)
 		}
 		if len(members) != 3 {
 			t.Errorf("the worker's members.json holds %d members, want 3", len(members))
@@ -1221,5 +1222,41 @@ func TestNodeOnlyCallsAreRefusedOnAPublicConnection(t *testing.T) {
 		if _, err := peers.Merge(t.Context(), &pb.MergeRequest{}); connect.CodeOf(err) != connect.CodeUnimplemented {
 			t.Fatalf("Merge over a public connection = %v, want it not served (%v)", err, connect.CodeUnimplemented)
 		}
+	})
+}
+
+// Found on three Raspberry Pis: a node that joins through a member other than
+// the leader knows only that member's address, and only ever calls out. Its
+// peers learn its address from its heartbeats; without that, none could merge
+// with it, so none could lead. Its discovery, as every node's here, finds
+// nothing: it learns every other member's address from heartbeats, and
+// connects to each.
+func TestNodeJoinedThroughAMemberLeavesTheClusterALeader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		first := c.Init()
+		second := c.AddMember(pb.Priority_PRIORITY_NORMAL, 2)
+		c.Advance(oneRound)
+		c.Eventually(leads(first, first, second), "the first node does not lead")
+
+		third := c.newNode(2)
+		progress, id := c.join(t.Context(), third, second.addr)
+		c.pending(progress)
+		if err := first.Core.Joins().Approve(id, pb.Priority_PRIORITY_NORMAL); err != nil {
+			t.Fatal(err)
+		}
+		c.approved(progress)
+		c.Start(third)
+
+		all := []*Node{first, second, third}
+		c.Advance(probation + oneRound)
+		for _, m := range []*Node{first, second} {
+			c.Eventually(func() bool { return knowsAt(third, m) && hears(third, m) && hears(m, third) },
+				"the node joined through "+second.Name+" does not know "+m.Name+"'s address, or the two do not hear each other")
+		}
+		leader := c.leader()
+		c.Eventually(leads(leader, all...), "the three nodes do not agree on a leader")
+		writeSetting(t, leader, records.SettingProbationSeconds, "30")
+		c.Eventually(c.storesEqual(all...), "a write on the leader does not reach every node")
 	})
 }

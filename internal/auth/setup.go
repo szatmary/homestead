@@ -57,8 +57,8 @@ var setupCode = credential{
 var setupCodeKey = store.Key{Kind: store.KindSecret, ID: secrets.SecretSetupCode}
 
 // SetupNeeded reports whether a setup code is outstanding, so the web page
-// shows its setup form: from IssueSetupCode, which homestead init and
-// homestead reset-password call, until CompleteSetup.
+// shows its setup form: from IssueSetupCode, which homestead reset-password
+// calls, until CompleteSetup.
 func (s *Service) SetupNeeded() (needed bool, err error) {
 	err = s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
 		var err error
@@ -93,6 +93,43 @@ func (s *Service) IssueSetupCode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return code, nil
+}
+
+// PasswordSet reports whether an admin password is set. Until one is, the
+// cluster is open: every call is allowed with no credential.
+func (s *Service) PasswordSet() (set bool, err error) {
+	err = s.node.WithStore(func(st *store.Store, _ *secrets.Keyring) error {
+		var err error
+		_, set, err = records.Secret(st, secrets.SecretAdminPassword)
+		return err
+	})
+	return set, err
+}
+
+// SetFirstPassword sets password as the admin password of a cluster that has
+// none, with no setup code: until one is set, anyone who can reach the page
+// can do anything, so a code would guard nothing. A password outside the
+// bounds of one is ErrPasswordLength; a cluster that has one already,
+// ErrPasswordSet, checked again under passwordMu, so two callers cannot both
+// set the first one. The hash runs through the hashGate.
+func (s *Service) SetFirstPassword(password string) error {
+	if err := checkPasswordLength(password); err != nil {
+		return err
+	}
+	var encoded string
+	if err := s.gate.run(func() error { encoded = HashPassword(password); return nil }); err != nil {
+		return err
+	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
+	set, err := s.PasswordSet()
+	if err != nil {
+		return err
+	}
+	if set {
+		return ErrPasswordSet
+	}
+	return s.putSecret(secrets.SecretAdminPassword, []byte(encoded))
 }
 
 // CompleteSetup sets password as the admin password, in place of any that

@@ -70,18 +70,17 @@ func (d *daemonClient) fail(err error) error {
 }
 
 // initialize is `homestead init`: it makes a new cluster with this node its
-// first member, and prints the setup code.
+// first member.
 func (c *invocation) initialize(args []string) error {
 	d, _, err := c.localDaemon("init", args, NoOperand, noFlags)
 	if err != nil {
 		return err
 	}
 	defer d.close()
-	resp, err := d.local.Init(context.Background(), &pb.LocalServiceInitRequest{})
-	if err != nil {
+	if _, err := d.local.Init(context.Background(), &pb.LocalServiceInitRequest{}); err != nil {
 		return d.fail(err)
 	}
-	fmt.Fprintf(c.out, "This node is the first member of a new cluster, and leads it.\nSetup code: %s\nEnter the setup code at the web page's setup form, at this node's port, to set the admin password.\n", resp.GetSetupCode())
+	fmt.Fprint(c.out, "This node is the first member of a new cluster, and leads it.\nIts web page, at this node's port, needs no password until you set one there.\n")
 	return nil
 }
 
@@ -169,9 +168,11 @@ func (d *daemonClient) leaveError(err error) error {
 }
 
 // join is `homestead join [ADDRESS]`: it asks to join the cluster of the
-// member at ADDRESS, prints the join code, and waits for the outcome. The
-// join lasts as long as the call: an interrupt, Ctrl-C, ends the call, and so
-// abandons the join, unless an approval arrives as it ends (local.proto).
+// member at ADDRESS, or, with no ADDRESS, the one cluster that the daemon
+// finds on the local network; prints the join code, and waits for the
+// outcome. The join lasts as long as the call: an interrupt, Ctrl-C, ends the
+// call, and so abandons the join, unless an approval arrives as it ends
+// (local.proto).
 func (c *invocation) join(args []string) (err error) {
 	d, address, err := c.localDaemon("join", args, Operand{Name: "ADDRESS", Optional: true}, noFlags)
 	if err != nil {
@@ -182,7 +183,7 @@ func (c *invocation) join(args []string) (err error) {
 	defer stop()
 	stream, err := d.local.Join(ctx, &pb.LocalServiceJoinRequest{Address: address})
 	if err != nil {
-		return d.joinError(ctx, stop, err)
+		return d.joinError(ctx, stop, address, err)
 	}
 	defer func() { err = errors.Join(err, stream.Close()) }()
 	codes := 0
@@ -192,7 +193,7 @@ func (c *invocation) join(args []string) (err error) {
 		case errors.Is(err, io.EOF):
 			return errors.New("the daemon ended the join with no outcome")
 		case err != nil:
-			return d.joinError(ctx, stop, err)
+			return d.joinError(ctx, stop, address, err)
 		}
 		switch event := msg.GetEvent().(type) {
 		case *pb.LocalServiceJoinResponse_Code:
@@ -226,22 +227,30 @@ func (c *invocation) joinOutcome(outcome *pb.JoinOutcome) error {
 	return fmt.Errorf("the daemon ended the join with the outcome %v, which local.proto never sends", outcome.GetState())
 }
 
-// clustersFound is the error of a join that found more than one cluster.
+// clustersFound is the error of a join with no address that found more than
+// one cluster on the local network: it lists them, with a member's address
+// for each, to join again with.
 func clustersFound(found *pb.ClustersFound) error {
 	list := ""
 	for _, cluster := range found.GetClusters() {
 		list += fmt.Sprintf("\n  %s  cluster %s", cluster.GetAddress(), cluster.GetCaFingerprint())
 	}
-	return fmt.Errorf("more than one cluster was found, and this node joined none: run homestead join again, with the address of a member of the one to join:%s", list)
+	return fmt.Errorf("more than one cluster answered on the local network, so this node joined none: run homestead join again with ADDRESS, the HOST:PORT of a member of the one to join:%s", list)
 }
 
 // joinError is the error of a join that ended without an outcome, as the
-// user is told it: err, unless ctx ended, as an interrupt ends it, which stop
-// stops taking.
-func (d *daemonClient) joinError(ctx context.Context, stop context.CancelFunc, err error) error {
+// user is told it. address is the join's ADDRESS, "" for none. If ctx ended,
+// as an interrupt ends it, the join was interrupted, and stop stops taking
+// interrupts. A join with no address that finds no cluster ends with
+// NotFound (local.proto), which says what to do instead; any other error is
+// the daemon's (fail).
+func (d *daemonClient) joinError(ctx context.Context, stop context.CancelFunc, address string, err error) error {
 	if ctx.Err() != nil {
 		stop() // a second interrupt ends the tool, as it ends any other
 		return d.interrupted()
+	}
+	if a, ok := answer(err); ok && address == "" && a.Code() == connect.CodeNotFound {
+		return errors.New("no cluster answered on the local network, so this node joined none: run homestead join again with ADDRESS, the HOST:PORT of a member of the cluster to join")
 	}
 	return d.fail(err)
 }

@@ -12,13 +12,18 @@ import (
 // address, host:port. Each node dials with a dialer of its own, so the
 // network knows both ends of every connection, and can cut the link between
 // any two nodes: a cut closes their connections, and refuses their dials
-// until it is healed.
+// until it is healed. It keeps every dial, from where to where, for the test
+// to check (dialed).
 type network struct {
 	mu        sync.Mutex
 	listeners map[string]*listener    // by address
 	cut       map[link]bool           // the links that are cut
 	conns     map[link]map[*conn]bool // the open connections of each link, both ends
+	dials     map[dial]bool           // every dial so far
 }
+
+// dial is a dial from one address to another.
+type dial struct{ from, to string }
 
 // link is the connection between two node addresses, in either direction.
 type link struct{ a, b string }
@@ -31,7 +36,7 @@ func linkOf(x, y string) link {
 }
 
 func newNetwork() *network {
-	return &network{listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}}
+	return &network{listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}, dials: map[dial]bool{}}
 }
 
 // listen is a node's Config.Listen: it listens on addr, which no other
@@ -82,10 +87,11 @@ func (d dialer) DialContext(ctx context.Context, network, addr string) (net.Conn
 
 // connect makes the two ends of a connection from address from to the
 // listener at to, and records them, unless the link is cut or nobody
-// listens there.
+// listens there. It keeps the dial, whatever comes of it.
 func (n *network) connect(from, to string) (*listener, *conn, *conn, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.dials[dial{from, to}] = true
 	lk := linkOf(from, to)
 	if n.cut[lk] {
 		return nil, nil, nil, syscall.ENETUNREACH
@@ -128,6 +134,13 @@ func (n *network) setCut(x, y string, cut bool) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// dialed reports whether the node at address from has dialed address to.
+func (n *network) dialed(from, to string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.dials[dial{from, to}]
 }
 
 // healAll heals every cut link.

@@ -3,6 +3,13 @@
 // browse for each other, and the leader holds the cluster's name. An
 // announcement is only a hint of where a member may be reached; trust is
 // decided by the peer checks, never by discovery.
+//
+// The files split it by responsibility:
+//   - discovery.go: the Discoverer, which the daemon uses, and what it
+//     announces;
+//   - mdns.go: the one real Discoverer, multicast DNS (NewMDNS);
+//   - lan.go: this machine's address on the local network, and the
+//     interface that holds it.
 package discovery
 
 import (
@@ -10,13 +17,16 @@ import (
 	"net"
 
 	"github.com/google/uuid"
+
+	"github.com/szatmary/homestead/internal/ca"
 )
 
 // Service is the DNS-SD service type that members announce.
 const Service = "_homestead._tcp"
 
-// ClusterName is the name on the local network at which the leader answers.
-const ClusterName = "homestead.local"
+// ClusterName is the name on the local network at which the leader answers:
+// the name every node certificate carries for the cluster.
+const ClusterName = ca.ClusterDNSName
 
 // Announcement is what a member announces about itself: the fingerprint of
 // its cluster's CA, its node UUID, and its address, host:port.
@@ -27,14 +37,23 @@ type Announcement struct {
 }
 
 // Discoverer announces this node and finds others. The daemon has one real
-// implementation; tests supply their own.
+// implementation, NewMDNS's; tests supply their own.
 type Discoverer interface {
-	// Announce announces a until ctx is done.
+	// LANAddress returns this machine's address on the local network now:
+	// where its node's port is reached from the LAN, at which the node
+	// announces itself, and the leader the cluster's name. It changes as
+	// the machine's network does, which the caller looks for.
+	LANAddress() (net.IP, error)
+	// Announce announces a until ctx is done. a's address must be at
+	// LANAddress.
 	Announce(ctx context.Context, a Announcement) error
-	// Browse delivers the announcements it finds on the returned channel.
+	// Browse delivers the announcements it finds on the returned channel,
+	// and closes it once ctx is done.
 	Browse(ctx context.Context) (<-chan Announcement, error)
 	// AnnounceClusterName publishes ClusterName as a unique address record
-	// for ip, through a carrier service, until ctx is done. It registers the
-	// record again when ip changes.
+	// for ip, which must be a LANAddress, through a carrier service, until
+	// ctx is done. Nothing notices on its own when the machine's address
+	// changes, so the caller registers the name again: it ends ctx, and
+	// calls again with the new address.
 	AnnounceClusterName(ctx context.Context, ip net.IP) error
 }

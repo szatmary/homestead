@@ -304,7 +304,6 @@ func (c *Core) demoteWith(h *holding, members []nodefiles.Member, peer uuid.UUID
 		return nil, fmt.Errorf("daemon: read the store, for the records this node wrote that no peer is known to hold: %w", err)
 	}
 	c.logDiscarded("that it wrote and that no leader-eligible peer is known to hold", unheld)
-	members = addressed(members, nil, c.table.KnownAddrs())
 	if err := nodefiles.SaveMembers(c.cfg.DataDir, members); err != nil {
 		return nil, err
 	}

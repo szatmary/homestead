@@ -103,6 +103,10 @@ type Heartbeat struct {
 	// of UUID, from its Table: none is the sender itself. Each node's
 	// SkewedPairs hold them.
 	SkewedPeers []uuid.UUID
+	// Port is the port the sender's node port listens on. A node that
+	// receives a heartbeat on a call in learns the sender's address from it
+	// (Runner.ServeHeartbeat).
+	Port uint16
 }
 
 // check returns an error naming the first field of hb that breaks a rule
@@ -127,6 +131,7 @@ func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 		Wall:      timestamppb.New(hb.Wall),
 		Usage:     encodeUsage(hb.Usage),
 		Resyncing: hb.Resyncing,
+		Port:      uint32(hb.Port),
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -170,6 +175,10 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 			return Heartbeat{}, fieldError("leader", err)
 		}
 	}
+	if m.GetPort() == 0 || m.GetPort() > 65535 {
+		return Heartbeat{}, fieldError("port", fmt.Errorf("%d is not a port", m.GetPort()))
+	}
+	hb.Port = uint16(m.GetPort())
 	if hb.Wall, err = decodeTime(m.GetWall()); err != nil {
 		return Heartbeat{}, fieldError("wall", err)
 	}

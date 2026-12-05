@@ -1,7 +1,10 @@
 // Package clustertest runs several nodes, each a daemon.Core, in one test
 // process (spec §17, "Cluster tests"): on a fake clock that the test moves,
 // with a clock offset per node, over an in-memory network whose links the
-// test can cut.
+// test can cut. The machines are on a local network (lan.go) on which
+// discovery finds nothing, so the nodes find each other only through their
+// joins, peers.json and heartbeats; a test of discovery asks for a network
+// on which they find each other as multicast DNS would have them (NewOnLAN).
 //
 // A Cluster lives in a testing/synctest bubble, which the test starts with
 // synctest.Test. That is what keeps the nodes in step with the fake clock:
@@ -31,7 +34,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/join"
-	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
@@ -54,6 +56,7 @@ type Cluster struct {
 	t     *testing.T
 	clock *clock.Fake
 	net   *network
+	lan   *lan
 	nodes []*Node
 }
 
@@ -68,21 +71,41 @@ type Node struct {
 	// is stopped.
 	hostname string
 	dir      string
-	addr     string
-	facts    *pb.Facts
-	gpu      nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
-	clock    *nodeClock
-	log      *nodeLog
-	stop     context.CancelFunc // nil while the node is stopped
-	done     chan error         // Run's result
+	// addr is where the node listens, and dials from: its machine's address
+	// on the LAN as the node last started (Readdress), and the default port.
+	addr  string
+	facts *pb.Facts
+	gpu   nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
+	clock *nodeClock
+	log   *nodeLog
+	stop  context.CancelFunc // nil while the node is stopped
+	done  chan error         // Run's result
 }
 
-// New returns an empty Cluster. t must be a synctest bubble's: New panics
-// otherwise. Every node still running when the test ends is stopped.
+// New returns an empty Cluster, whose nodes' discovery finds nothing: a
+// cluster must form, and keep a leader, without it. t must be a synctest
+// bubble's: New panics otherwise. Every node still running when the test
+// ends is stopped.
 func New(t *testing.T) *Cluster {
 	t.Helper()
+	return newCluster(t, false)
+}
+
+// NewOnLAN returns an empty Cluster, as New does, whose nodes find each
+// other by discovery too: what each announces reaches every other's browse,
+// as multicast DNS would have it. Only a test of discovery asks for it.
+func NewOnLAN(t *testing.T) *Cluster {
+	t.Helper()
+	return newCluster(t, true)
+}
+
+// newCluster returns an empty Cluster whose nodes' announcements reach each
+// other's browses if multicast is true.
+func newCluster(t *testing.T, multicast bool) *Cluster {
+	t.Helper()
 	synctest.Wait() // panics outside a bubble, here rather than at the first Advance
-	c := &Cluster{t: t, clock: clock.NewFake(start), net: newNetwork()}
+	fake := clock.NewFake(start)
+	c := &Cluster{t: t, clock: fake, net: newNetwork(), lan: newLAN(fake, multicast)}
 	t.Cleanup(func() {
 		for _, n := range c.nodes {
 			if n.stop != nil {
@@ -225,7 +248,8 @@ func (c *Cluster) leader() *Node {
 	return leader
 }
 
-// newNode adds a node, not yet started, on a machine of tier.
+// newNode adds a node, not yet started, on a machine of tier, with an
+// address of its own on the LAN.
 func (c *Cluster) newNode(tier int) *Node {
 	c.t.Helper()
 	name := fmt.Sprintf("node%d", len(c.nodes)+1)
@@ -233,14 +257,32 @@ func (c *Cluster) newNode(tier int) *Node {
 		Name:     name,
 		hostname: name,
 		dir:      c.t.TempDir(),
-		addr:     net.JoinHostPort(name+".test", fmt.Sprint(transport.DefaultPort)),
 		facts:    factsForTier(c.t, tier),
 		gpu:      noGPU{},
 		clock:    &nodeClock{fake: c.clock},
 		log:      &nodeLog{t: c.t},
 	}
+	c.lan.assign(n)
+	c.place(n)
 	c.nodes = append(c.nodes, n)
 	return n
+}
+
+// place makes n, which is not running, listen and dial at its machine's
+// address now.
+func (c *Cluster) place(n *Node) {
+	n.addr = net.JoinHostPort(c.lan.ipOf(n).String(), fmt.Sprint(transport.DefaultPort))
+}
+
+// Readdress gives n's machine a new address on the LAN, as when DHCP gives
+// it another. A stopped node starts at it. A running node's Discoverer
+// reports it at once, but the in-memory network does not move a listener:
+// the node is reached at the address it started at until it starts again.
+func (c *Cluster) Readdress(n *Node) {
+	c.lan.assign(n)
+	if n.stop == nil {
+		c.place(n)
+	}
 }
 
 // config is n's daemon configuration.
@@ -253,6 +295,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.net.listen,
+		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
 		Log:        n.logger(),
 	}
@@ -287,26 +330,43 @@ func (h hookHandler) WithGroup(name string) slog.Handler {
 	return hookHandler{Handler: h.Handler.WithGroup(name), log: h.log}
 }
 
-// Start starts n, stopped, again, from its files.
+// Start starts n, stopped, again, from its files, at its machine's address
+// now. It knows the peers whose addresses its files hold (peers.json), and
+// learns the rest from heartbeats, as a real node does.
 func (c *Cluster) Start(n *Node) {
 	c.t.Helper()
+	c.run(n, c.restarted(n))
+}
+
+// StartRemoved starts n, stopped, again, from its files, as a node that its
+// cluster has removed while it was off: it learns so from the first member
+// it reaches, and stops on its own. It returns the error n stopped with.
+func (c *Cluster) StartRemoved(n *Node) error {
+	c.t.Helper()
+	c.launch(n, c.restarted(n))
+	return c.stoppedOnItsOwn(n)
+}
+
+// restarted returns the Core of n, stopped, from its files, at its machine's
+// address now.
+func (c *Cluster) restarted(n *Node) *daemon.Core {
+	c.t.Helper()
 	if n.stop != nil {
-		c.t.Fatalf("clustertest: Start(%s): it is running", n.Name)
+		c.t.Fatalf("clustertest: start %s: it is running", n.Name)
 	}
+	c.place(n)
 	core, err := daemon.NewCore(c.config(n))
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	c.run(n, core)
+	return core
 }
 
-// run runs core as n, and once n listens, gives n and every other running
-// node each other's address.
+// run runs core as n, until it is stopped. A node that stops as it starts
+// fails the test.
 func (c *Cluster) run(n *Node, core *daemon.Core) {
 	c.t.Helper()
-	ctx, stop := context.WithCancel(context.Background())
-	n.Core, n.stop, n.done = core, stop, make(chan error, 1)
-	go func() { n.done <- core.Run(ctx) }()
+	c.launch(n, core)
 	synctest.Wait()
 	select {
 	case err := <-n.done:
@@ -314,21 +374,13 @@ func (c *Cluster) run(n *Node, core *daemon.Core) {
 		c.t.Fatalf("clustertest: %s stopped as it started: %v", n.Name, err)
 	default:
 	}
-	for _, m := range c.nodes {
-		if m != n && m.stop != nil {
-			c.hint(n, m)
-			c.hint(m, n)
-		}
-	}
-	synctest.Wait()
 }
 
-// hint tells a's table where b is.
-func (c *Cluster) hint(a, b *Node) {
-	c.t.Helper()
-	if err := a.Core.Table().Hint(membership.PeerAddr{ID: b.Core.ID(), Addr: b.addr}); err != nil {
-		c.t.Fatal(err)
-	}
+// launch runs core as n, in the background.
+func (c *Cluster) launch(n *Node, core *daemon.Core) {
+	ctx, stop := context.WithCancel(context.Background())
+	n.Core, n.stop, n.done = core, stop, make(chan error, 1)
+	go func() { n.done <- core.Run(ctx) }()
 }
 
 // Stop stops n and closes its store. Its files stay, for Start.

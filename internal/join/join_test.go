@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -63,6 +64,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
+		Discoverer: discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	})

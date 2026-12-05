@@ -988,8 +988,13 @@ type Heartbeat struct {
 	// The sender's store is ahead of its wall clock by more than the skew
 	// limit, and it is re-syncing: its peers treat it as skewed until it no
 	// longer says so.
-	Resyncing     bool     `protobuf:"varint,8,opt,name=resyncing,proto3" json:"resyncing,omitempty"`
-	SkewedPeers   []string `protobuf:"bytes,9,rep,name=skewed_peers,json=skewedPeers,proto3" json:"skewed_peers,omitempty"` // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
+	Resyncing   bool     `protobuf:"varint,8,opt,name=resyncing,proto3" json:"resyncing,omitempty"`
+	SkewedPeers []string `protobuf:"bytes,9,rep,name=skewed_peers,json=skewedPeers,proto3" json:"skewed_peers,omitempty"` // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
+	// The port the sender's node port listens on. The receiver of a heartbeat
+	// that called in records the sender's address as the call's remote IP
+	// with this port: it is how a node learns where a peer that calls it can
+	// be called back.
+	Port          uint32 `protobuf:"varint,10,opt,name=port,proto3" json:"port,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1085,6 +1090,13 @@ func (x *Heartbeat) GetSkewedPeers() []string {
 		return x.SkewedPeers
 	}
 	return nil
+}
+
+func (x *Heartbeat) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
 }
 
 type PeerAddr struct {
@@ -1390,7 +1402,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xb1\x02\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xc5\x02\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -1400,7 +1412,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x05usage\x18\x06 \x01(\v2\x13.homestead.v1.UsageR\x05usage\x12,\n" +
 	"\x05peers\x18\a \x03(\v2\x16.homestead.v1.PeerAddrR\x05peers\x12\x1c\n" +
 	"\tresyncing\x18\b \x01(\bR\tresyncing\x12!\n" +
-	"\fskewed_peers\x18\t \x03(\tR\vskewedPeers\".\n" +
+	"\fskewed_peers\x18\t \x03(\tR\vskewedPeers\x12\x12\n" +
+	"\x04port\x18\n" +
+	" \x01(\rR\x04port\".\n" +
 	"\bPeerAddr\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\"\xc8\x01\n" +

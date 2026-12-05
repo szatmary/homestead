@@ -95,13 +95,17 @@ var (
 
 // SetupServiceClient is a client for the homestead.v1.SetupService service.
 type SetupServiceClient interface {
-	// Status reports whether the setup form is to be shown. Access: none.
+	// Status reports whether an admin password is set, and whether the setup
+	// form is to be shown. Access: none.
 	Status(context.Context, *v1.SetupServiceStatusRequest) (*v1.SetupServiceStatusResponse, error)
-	// Complete sets the admin password and destroys the setup code. It does
-	// not log in: the caller then logs in with the new password. Access: none.
-	// A wrong code is PermissionDenied, and counts as a failed attempt from the
-	// caller's address. FailedPrecondition when no setup code is waiting to be
-	// used. InvalidArgument for a password outside the limits that
+	// Complete sets the admin password. It does not log in: the caller then
+	// logs in with the new password. Access: none.
+	//
+	// With no code, it sets the first admin password: FailedPrecondition if one
+	// is set already. With a code, it sets a new one and destroys the code: a
+	// wrong code is PermissionDenied, and counts as a failed attempt from the
+	// caller's address; FailedPrecondition when no setup code is waiting to be
+	// used. Either way, InvalidArgument for a password outside the limits that
 	// SetupServiceCompleteRequest.password states.
 	Complete(context.Context, *v1.SetupServiceCompleteRequest) (*v1.SetupServiceCompleteResponse, error)
 }
@@ -114,13 +118,17 @@ func NewSetupServiceClient(client *connect.Client) SetupServiceClient {
 
 // SetupServiceHandler is an implementation of the homestead.v1.SetupService service.
 type SetupServiceHandler interface {
-	// Status reports whether the setup form is to be shown. Access: none.
+	// Status reports whether an admin password is set, and whether the setup
+	// form is to be shown. Access: none.
 	Status(context.Context, *v1.SetupServiceStatusRequest) (*v1.SetupServiceStatusResponse, error)
-	// Complete sets the admin password and destroys the setup code. It does
-	// not log in: the caller then logs in with the new password. Access: none.
-	// A wrong code is PermissionDenied, and counts as a failed attempt from the
-	// caller's address. FailedPrecondition when no setup code is waiting to be
-	// used. InvalidArgument for a password outside the limits that
+	// Complete sets the admin password. It does not log in: the caller then
+	// logs in with the new password. Access: none.
+	//
+	// With no code, it sets the first admin password: FailedPrecondition if one
+	// is set already. With a code, it sets a new one and destroys the code: a
+	// wrong code is PermissionDenied, and counts as a failed attempt from the
+	// caller's address; FailedPrecondition when no setup code is waiting to be
+	// used. Either way, InvalidArgument for a password outside the limits that
 	// SetupServiceCompleteRequest.password states.
 	Complete(context.Context, *v1.SetupServiceCompleteRequest) (*v1.SetupServiceCompleteResponse, error)
 }

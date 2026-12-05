@@ -264,6 +264,9 @@ export const WEB_CA_CERT_PEM =
 export interface FixtureStart {
   // SetupService.Status says the setup form is to be shown.
   setupNeeded: boolean;
+  // An admin password is set. Until one is, the cluster is open: every call
+  // is allowed with no session.
+  passwordSet: boolean;
   // The browser holds a valid session.
   loggedIn: boolean;
 }
@@ -290,27 +293,35 @@ export async function* snapshotThenHold(
   await untilAborted(signal);
 }
 
-// The public API, answering from the fixtures. It keeps two facts: whether
-// setup is needed and whether the browser is logged in, so the preview can
-// walk from Setup to Login to the Frame. Any password logs in. Changes to
-// nodes and tokens succeed and change nothing. overrides replace single
+// The public API, answering from the fixtures. It keeps three facts: whether
+// setup is needed, whether an admin password is set, and whether the browser
+// is logged in, so the preview can walk from Setup to Login to the Frame, and
+// from the open Frame to one with a password. Any password logs in. Changes
+// to nodes and tokens succeed and change nothing. overrides replace single
 // methods, for the tests.
 export function fixtureTransport(
-  start: FixtureStart = { setupNeeded: false, loggedIn: true },
+  start: FixtureStart = { setupNeeded: false, passwordSet: true, loggedIn: true },
   overrides: FixtureOverrides = {},
 ): Transport {
   let setupNeeded = start.setupNeeded;
+  let passwordSet = start.passwordSet;
   let loggedIn = start.loggedIn;
   const session = (): void => {
-    if (!loggedIn) throw new ConnectError("no valid session", Code.Unauthenticated);
+    if (passwordSet && !loggedIn) throw new ConnectError("no valid session", Code.Unauthenticated);
   };
 
   return createRouterTransport(({ service }) => {
     service(SetupService, {
-      status: () => ({ needed: setupNeeded }),
-      complete: () => {
+      status: () => ({ needed: setupNeeded, passwordSet }),
+      complete: (req) => {
+        if (req.code === "") {
+          if (passwordSet) throw new ConnectError("auth: an admin password is set already", Code.FailedPrecondition);
+          passwordSet = true;
+          return {};
+        }
         if (!setupNeeded) throw new ConnectError("no setup code is waiting to be used", Code.FailedPrecondition);
         setupNeeded = false;
+        passwordSet = true;
         loggedIn = false;
         return {};
       },
@@ -318,6 +329,7 @@ export function fixtureTransport(
     });
     service(AuthService, {
       login: () => {
+        if (!passwordSet) throw new ConnectError("auth: no admin password is set", Code.FailedPrecondition);
         loggedIn = true;
         return {};
       },

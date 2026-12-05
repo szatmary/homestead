@@ -128,20 +128,26 @@ func wantCode(t *testing.T, what string, err error, code connect.Code) {
 // password is the admin password the tests set.
 const password = "correct horse battery"
 
-// setUp sets the admin password through api, with a setup code that n's
-// authentication service issues, as homestead init prints it.
+// setUp sets the first admin password through api, with no code, as the web
+// page's Set password banner does.
 func setUp(t *testing.T, n *Node, api publicAPI) {
+	t.Helper()
+	if _, err := api.setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Password: password}); err != nil {
+		t.Fatalf("SetupService.Complete = %v", err)
+	}
+}
+
+// passwordSet sets the first admin password of n's cluster, which ends its
+// open time: from then on, every call that needs a caller needs a
+// credential.
+func passwordSet(t *testing.T, n *Node) {
 	t.Helper()
 	svc, err := n.Core.Auth()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := svc.IssueSetupCode(t.Context())
-	if err != nil {
+	if err := svc.SetFirstPassword(password); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := api.setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Code: code, Password: password}); err != nil {
-		t.Fatalf("SetupService.Complete = %v", err)
 	}
 }
 
@@ -172,12 +178,47 @@ func (c *Cluster) pendingJoin(t *testing.T, n *Node) (uuid.UUID, <-chan join.Pro
 	return id, progress
 }
 
+// A new cluster has no admin password, and is open: a call that needs a
+// caller is allowed with no credential, until the first password is set,
+// with no code. Then the same call is Unauthenticated, and the first
+// password cannot be set again.
+func TestOpenUntilTheFirstPasswordIsSet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		public := c.publicAPI(t, browserAddr, leader)
+		status, err := public.setup.Status(t.Context(), &pb.SetupServiceStatusRequest{})
+		if err != nil || status.GetPasswordSet() || status.GetNeeded() {
+			t.Fatalf("SetupService.Status of a new cluster = %v, %v; want no password set, and no setup form", status, err)
+		}
+		if _, err := public.nodes.List(t.Context(), &pb.NodesServiceListRequest{}); err != nil {
+			t.Fatalf("NodesService.List with no credential, on an open cluster = %v", err)
+		}
+		if _, err := public.setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Password: "seven c"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("SetupService.Complete with a password of 7 characters = %v, want InvalidArgument", err)
+		}
+		setUp(t, leader, public)
+		if status, err := public.setup.Status(t.Context(), &pb.SetupServiceStatusRequest{}); err != nil || !status.GetPasswordSet() {
+			t.Fatalf("SetupService.Status once the password is set = %v, %v; want it set", status, err)
+		}
+		_, err = public.nodes.List(t.Context(), &pb.NodesServiceListRequest{})
+		wantCode(t, "NodesService.List with no credential, once the password is set", err, connect.CodeUnauthenticated)
+		_, err = public.setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Password: "another horse battery"})
+		wantCode(t, "SetupService.Complete with no code, once the password is set", err, connect.CodeFailedPrecondition)
+		session := withCookie(t.Context(), logInThrough(t, public))
+		if _, err := public.nodes.List(session, &pb.NodesServiceListRequest{}); err != nil {
+			t.Fatalf("NodesService.List with the session = %v", err)
+		}
+	})
+}
+
 // A call that needs a caller, with no credential or one that names nothing,
 // is Unauthenticated.
 func TestNoCredentialIsUnauthenticated(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		for name, ctx := range map[string]context.Context{
 			"no credential":                  t.Context(),
@@ -199,6 +240,7 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
 		if _, err := public.nodes.List(read, &pb.NodesServiceListRequest{}); err != nil {
@@ -227,6 +269,7 @@ func TestStoredTokenThatFailsItsCheckIsInternal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
 		const id = "corrupt-token"
@@ -500,6 +543,7 @@ func testForwardedWriteRefused(t *testing.T, credential func(leader *Node, ctx c
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		passwordSet(t, leader)
 		member := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
@@ -1039,6 +1083,7 @@ func TestWatchEndsWhenItsCredentialEnds(t *testing.T) {
 		begin func(t *testing.T, leader *Node, public publicAPI) (credential context.Context, end func() error)
 	}{
 		{"a token revoked", func(t *testing.T, leader *Node, public publicAPI) (context.Context, func() error) {
+			passwordSet(t, leader)
 			svc, err := leader.Core.Auth()
 			if err != nil {
 				t.Fatal(err)

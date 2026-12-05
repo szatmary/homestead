@@ -193,6 +193,11 @@ message Heartbeat {
   // longer says so.
   bool resyncing = 8;
   repeated string skewed_peers = 9; // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
+  // The port the sender's node port listens on. The receiver of a heartbeat
+  // that called in records the sender's address as the call's remote IP
+  // with this port: it is how a node learns where a peer that calls it can
+  // be called back.
+  uint32 port = 10;
 }
 
 message PeerAddr {

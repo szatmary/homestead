@@ -735,9 +735,9 @@ func TestLoadCertsNamesAMissingFile(t *testing.T) {
 func TestMembersRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := []Member{
-		{ID: uuid.New(), CertPublicKey: []byte{1, 2, 3}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NEVER, Addr: "10.0.0.2:7443"},
-		{ID: uuid.New(), CertPublicKey: []byte{4, 5}, State: pb.NodeState_NODE_STATE_REMOVED, Priority: pb.Priority_PRIORITY_PREFER, Addr: "10.0.0.3:7443"},
-		{ID: uuid.New(), CertPublicKey: []byte{6}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID}, // no address known
+		{ID: uuid.New(), CertPublicKey: []byte{1, 2, 3}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NEVER},
+		{ID: uuid.New(), CertPublicKey: []byte{4, 5}, State: pb.NodeState_NODE_STATE_REMOVED, Priority: pb.Priority_PRIORITY_PREFER},
+		{ID: uuid.New(), CertPublicKey: []byte{6}, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID},
 	}
 	if err := SaveMembers(dir, want); err != nil {
 		t.Fatal(err)
@@ -913,5 +913,29 @@ func TestPrepareDirNeedsTheParent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing", "data")
 	if err := PrepareDir(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("PrepareDir of a directory whose parent is missing = %v, want os.ErrNotExist", err)
+	}
+}
+
+func TestPeersRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := LoadPeers(dir); err != nil || got != nil {
+		t.Fatalf("LoadPeers with no peers.json = %v, %v; want no peers", got, err)
+	}
+	want := []Peer{{ID: uuid.New(), Addr: "10.0.0.2:7443"}, {ID: uuid.New(), Addr: "kitchen.local:7443"}}
+	if err := SavePeers(dir, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadPeers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("LoadPeers = %v, want %v", got, want)
+	}
+	if err := WipeCluster(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(PeersPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("peers.json after WipeCluster: %v, want it gone", err)
 	}
 }

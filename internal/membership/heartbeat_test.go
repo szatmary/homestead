@@ -25,12 +25,12 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 	}{
 		{"eligible, with a leader and peers", Heartbeat{
 			From: a, Report: leading, Wall: start,
-			Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}, {ID: c, Addr: "kitchen.local:7443"}},
+			Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}, {ID: c, Addr: "kitchen.local:7443"}}, Port: 17443,
 		}},
 		{"not eligible", heartbeat(a, report(4, false), start)},
 		{"resyncing", heartbeat(a, resyncing, start)},
 		{"tier 2", heartbeat(a, report(2, true), start)},
-		{"with skewed peers", Heartbeat{From: a, Report: idle, Wall: start, SkewedPeers: []uuid.UUID{b, c}}},
+		{"with skewed peers", Heartbeat{From: a, Report: idle, Wall: start, SkewedPeers: []uuid.UUID{b, c}, Port: 7443}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,7 +102,7 @@ func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
 
 func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 	valid := func() *pb.Heartbeat {
-		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}, SkewedPeers: []uuid.UUID{c}})
+		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}, SkewedPeers: []uuid.UUID{c}, Port: 7443})
 	}
 	tests := []struct {
 		name   string
@@ -130,6 +130,8 @@ func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 		{"peer address with no port", func(m *pb.Heartbeat) *pb.Heartbeat { m.Peers[0].Addr = "10.0.0.2"; return m }, "field peers[0].addr"},
 		{"skewed peer not a UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers[0] = "kitchen"; return m }, "field skewed_peers[0]"},
 		{"skewed peer the nil UUID", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers[0] = uuid.Nil.String(); return m }, "field skewed_peers[0]"},
+		{"no port", func(m *pb.Heartbeat) *pb.Heartbeat { m.Port = 0; return m }, "field port: 0 is not a port"},
+		{"port past 65535", func(m *pb.Heartbeat) *pb.Heartbeat { m.Port = 65536; return m }, "field port: 65536 is not a port"},
 		{"skewed peer the sender itself", func(m *pb.Heartbeat) *pb.Heartbeat { m.SkewedPeers = append(m.SkewedPeers, a.String()); return m }, "field skewed_peers[1]: node " + a.String() + " is the sender"},
 	}
 	for _, tt := range tests {

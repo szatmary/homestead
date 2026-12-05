@@ -8,7 +8,10 @@ import Setup from "./Setup.svelte";
 
 function renderSetup(complete: (req: SetupServiceCompleteRequest) => object = () => ({})) {
   const spy = vi.fn(complete);
-  const { setup } = createClients(fixtureTransport({ setupNeeded: true, loggedIn: false }, { setup: { complete: spy } }));
+  const { setup } = createClients(fixtureTransport(
+    { setupNeeded: true, passwordSet: true, loggedIn: false },
+    { setup: { complete: spy } },
+  ));
   const oncomplete = vi.fn();
   const onstale = vi.fn();
   render(Setup, { props: { setup, oncomplete, onstale } });

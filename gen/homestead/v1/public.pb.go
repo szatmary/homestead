@@ -114,10 +114,12 @@ func (*SetupServiceStatusRequest) Descriptor() ([]byte, []int) {
 
 type SetupServiceStatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The setup form is to be shown: from `homestead init` until setup
-	// completes, and again from `homestead reset-password` until the new
-	// password is set. False otherwise.
-	Needed        bool `protobuf:"varint,1,opt,name=needed,proto3" json:"needed,omitempty"`
+	// The setup form is to be shown: from `homestead reset-password` until the
+	// new password is set. False otherwise.
+	Needed bool `protobuf:"varint,1,opt,name=needed,proto3" json:"needed,omitempty"`
+	// An admin password is set. Until one is, the cluster is open: every call
+	// is allowed with no credential.
+	PasswordSet   bool `protobuf:"varint,2,opt,name=password_set,json=passwordSet,proto3" json:"password_set,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -159,9 +161,16 @@ func (x *SetupServiceStatusResponse) GetNeeded() bool {
 	return false
 }
 
+func (x *SetupServiceStatusResponse) GetPasswordSet() bool {
+	if x != nil {
+		return x.PasswordSet
+	}
+	return false
+}
+
 type SetupServiceCompleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`         // the setup code that `homestead init` or `homestead reset-password` printed, eight characters
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`         // empty for the first admin password; otherwise the setup code that `homestead reset-password` printed, eight characters
 	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"` // the new admin password: at least 8 characters (Unicode code points), and at most 1024 bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2970,9 +2979,10 @@ var File_homestead_v1_public_proto protoreflect.FileDescriptor
 const file_homestead_v1_public_proto_rawDesc = "" +
 	"\n" +
 	"\x19homestead/v1/public.proto\x12\fhomestead.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1ahomestead/v1/records.proto\"\x1b\n" +
-	"\x19SetupServiceStatusRequest\"4\n" +
+	"\x19SetupServiceStatusRequest\"W\n" +
 	"\x1aSetupServiceStatusResponse\x12\x16\n" +
-	"\x06needed\x18\x01 \x01(\bR\x06needed\"M\n" +
+	"\x06needed\x18\x01 \x01(\bR\x06needed\x12!\n" +
+	"\fpassword_set\x18\x02 \x01(\bR\vpasswordSet\"M\n" +
 	"\x1bSetupServiceCompleteRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x1e\n" +

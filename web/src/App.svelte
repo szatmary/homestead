@@ -1,7 +1,8 @@
 <!-- The page. It decides which screen shows, in one place: Setup while
      SetupService.Status says setup is needed; Login once any call is
-     Unauthenticated; otherwise the Frame. A screen that finds the server's
-     state has moved on asks for Status again (check). -->
+     Unauthenticated; otherwise the Frame, under a red banner while no admin
+     password is set. A screen that finds the server's state has moved on
+     asks for Status again (check). -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import Frame from "./components/Frame.svelte";
@@ -18,7 +19,11 @@
     | { name: "unreachable"; error: string }
     | { name: "setup" }
     | { name: "login"; note: string | null }
-    | { name: "frame"; store: ClusterStore };
+    // open: no admin password is set, so no call needs a session.
+    | { name: "frame"; store: ClusterStore; open: boolean };
+
+  // Login's note once a password is set, from any screen that set it.
+  const PASSWORD_SET = "The password is set. Log in with it.";
 
   let screen = $state.raw<Screen>({ name: "checking" });
   // Calls that answer after the page is gone change nothing: above all, they
@@ -27,25 +32,25 @@
 
   async function check(): Promise<void> {
     screen = { name: "checking" };
-    let needed: boolean;
+    let status: { needed: boolean; passwordSet: boolean };
     try {
-      ({ needed } = await clients.setup.status({}));
+      status = await clients.setup.status({});
     } catch (err) {
       if (!destroyed) screen = { name: "unreachable", error: errorText(err) };
       return;
     }
     if (destroyed) return;
-    if (needed) screen = { name: "setup" };
-    else showFrame();
+    if (status.needed) screen = { name: "setup" };
+    else showFrame(!status.passwordSet);
   }
 
   // The Frame reads the Watch store, which also proves the session: Watch
   // is Unauthenticated without one, and that leads to Login.
-  function showFrame(): void {
+  function showFrame(open: boolean): void {
     if (destroyed) return;
     const store = new ClusterStore(clients.nodes);
     store.start();
-    screen = { name: "frame", store };
+    screen = { name: "frame", store, open };
   }
 
   function showLogin(note: string | null): void {
@@ -56,8 +61,11 @@
   onMount(() => {
     void check();
     // Only the Frame's calls need a session, so only they can lead to Login.
+    // On an open Frame, that means a password is set now: Watch, which
+    // started with no session, ends Unauthenticated as soon as one is, even
+    // before the call that set it answers.
     return clients.onUnauthenticated(() => {
-      if (screen.name === "frame") showLogin(null);
+      if (screen.name === "frame") showLogin(screen.open ? PASSWORD_SET : null);
     });
   });
 
@@ -83,13 +91,19 @@
   {:else if screen.name === "setup"}
     <Setup
       setup={clients.setup}
-      oncomplete={() => showLogin("The password is set. Log in with it.")}
+      oncomplete={() => showLogin(PASSWORD_SET)}
       onstale={() => void check()}
     />
   {:else if screen.name === "login"}
-    <Login auth={clients.auth} note={screen.note} onloggedin={showFrame} onstale={() => void check()} />
+    <Login auth={clients.auth} note={screen.note} onloggedin={() => showFrame(false)} onstale={() => void check()} />
   {:else if screen.store.loaded}
-    <Frame {clients} store={screen.store} onsessionend={showLogin} />
+    <Frame
+      {clients}
+      store={screen.store}
+      open={screen.open}
+      onpasswordset={() => showLogin(PASSWORD_SET)}
+      onsessionend={showLogin}
+    />
   {:else}
     <main class="card">
       <p>Connecting to the cluster…</p>

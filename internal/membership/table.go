@@ -397,8 +397,8 @@ func (t *Table) OnChange() <-chan struct{} {
 	return t.changed.wait()
 }
 
-// addrsChanged returns a channel that is closed when KnownAddrs next changes.
-func (t *Table) addrsChanged() <-chan struct{} {
+// AddrsChanged returns a channel that is closed when KnownAddrs next changes.
+func (t *Table) AddrsChanged() <-chan struct{} {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.addrs.wait()

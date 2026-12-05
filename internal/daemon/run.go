@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"sync"
 
 	"connectrpc.com/connect/v2"
@@ -21,13 +23,15 @@ import (
 )
 
 // Run runs this member until ctx ends: it serves its one port, exchanges
-// heartbeats, samples its usage, and renews its certificates when they need
-// it (renewCerts). A member that holds a store also keeps it in step with its
-// peers' (replicator), runs the leader's housekeeping while it leads
-// (housekeep), keeps what it holds in memory in step with its store, and
-// watches its own role (watchRole); a worker follows the member list instead
-// (followMembers). Run returns nil once ctx has ended and everything it
-// started has stopped, the calls it was serving included.
+// heartbeats, samples its usage, renews its certificates when they need it
+// (renewCerts), and announces itself on the local network, and finds its
+// peers there (findPeers). A member that holds a store also keeps it in step
+// with its peers' (replicator), runs the leader's housekeeping, and claims
+// the cluster's name, while it leads (housekeep, holdClusterName), keeps
+// what it holds in memory in step with its store, and watches its own role
+// (watchRole); a worker follows the member list instead (followMembers).
+// Run returns nil once ctx has ended and everything it started has stopped,
+// the calls it was serving included.
 //
 // The node's role changes between runs of its tasks (runRole): a run that
 // finds the node's role must change, or its clock-ahead store must be
@@ -90,8 +94,18 @@ func (c *Core) runRole(ctx context.Context) error {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
 
+	// The port the listener is at, which ListenAddr may leave to the system.
+	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return fmt.Errorf("daemon: run: the listener on %s is at %v: %w", c.cfg.ListenAddr, ln.Addr(), err)
+	}
+	boundPort, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || boundPort == 0 {
+		return fmt.Errorf("daemon: run: the listener on %s is at %v, which names no port", c.cfg.ListenAddr, ln.Addr())
+	}
+
 	tasks, ctx := newTaskGroup(ctx)
-	runner := membership.NewRunner(c.table, c.cfg.Clock, c.peerClient, c.heartbeatStatus, c.cfg.Log)
+	runner := membership.NewRunner(c.table, c.cfg.Clock, uint16(boundPort), c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h))
 
 	tasks.start("the server", func() error {
@@ -107,7 +121,9 @@ func (c *Core) runRole(ctx context.Context) error {
 		return nil
 	})
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
+	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
+	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("leaving", func() error {
 		select {
 		case <-ctx.Done():
@@ -120,6 +136,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
+		tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })

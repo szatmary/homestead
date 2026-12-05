@@ -273,18 +273,11 @@ func (d *Daemon) member(call string) (*Core, error) {
 
 // initialize is LocalService.Init: it makes this uninitialized node the
 // first member of a new cluster (Core.Bootstrap), named after the machine's
-// hostname, and returns the setup code with which the admin sets the
-// password (Core.IssueSetupCode).
-func (d *Daemon) initialize(ctx context.Context) (string, error) {
-	core, err := d.bootstrap()
-	if err != nil {
-		return "", err
-	}
-	code, err := core.IssueSetupCode(ctx)
-	if err != nil {
-		return "", fmt.Errorf("daemon: init: the cluster is made, with this node its first member, but its setup code was not issued: run homestead reset-password for one: %w", err)
-	}
-	return code, nil
+// hostname. The cluster has no admin password: its page is open until one is
+// set there.
+func (d *Daemon) initialize() error {
+	_, err := d.bootstrap()
+	return err
 }
 
 // bootstrap makes this uninitialized node the first member of a new
