@@ -144,10 +144,8 @@ test("a new cluster is managed through the open page, then given a password, and
     // before its next attempt (auth.Limiter).
     await logIn(newPassword);
     await expect(logOut).toBeVisible();
-    // Log out leads to Login. Its note, "You are logged out.", is not checked:
-    // the Watch stream's end can reach the page before Logout's answer, and
-    // Login then shows no note.
     await logOut.click();
+    await expect(page.getByRole("status")).toHaveText("You are logged out.");
     await logIn(firstPassword);
     await expect(page.getByRole("alert")).toHaveText(/^Wrong password\./);
   });
