@@ -267,6 +267,36 @@ func TestFollowMembersStopsAWorkerRefusedAsRemoved(t *testing.T) {
 	})
 }
 
+// A worker's run that follows a peer's member list, whose context ends, as
+// the node's does when it stops or its role changes, has not ended on its
+// own: followMembers, whose own context ends too, cannot take the end for
+// the stream's, and rest, whichever of the two its select picks.
+func TestMembersRunEndedByItsContextIsNoEndOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return joinedList(t, first, w) })
+		cfg := testConfig(dir, fake)
+		cfg.Dialer = &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})} // nothing answers: the stream lasts until its context ends
+		worker, err := NewCore(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(worker.client.CloseIdleConnections)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		r := worker.followMembersOf(ctx, first.ID(), firstAddr, newFailureLog[uuid.UUID](cfg.Log, slog.LevelWarn, "peer"))
+		cancel()
+		synctest.Wait() // the run has returned
+		select {
+		case <-r.stoppedOnItsOwn():
+			t.Errorf("the run's channel of its own end is ready once its context ended, with the error %v: followMembers would take the end for the stream's, and rest", r.err)
+		default:
+		}
+		r.stop()
+	})
+}
+
 // servedRemoving serves, until the test ends, first's port as a node that
 // records every caller as removed, and returns the Dialer that reaches it,
 // whatever address is dialed.

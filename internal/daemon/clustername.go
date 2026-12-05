@@ -145,7 +145,7 @@ func (h *nameHold) release() {
 func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 	tick := h.clock.NewTicker(lanInterval)
 	defer tick.Stop()
-	var claim *lanRun // the claim at ip, while this node holds the name
+	var claim *workRun // the claim at ip, while this node holds the name
 	defer func() { claim.stop() }()
 	wait := 0 // the ticks until the next question
 	if h.holds {
@@ -172,7 +172,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-claim.failure():
+		case <-claim.stoppedOnItsOwn():
 			return claim.err
 		case <-tick.C():
 			wait--
@@ -192,7 +192,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 //   - A node that does not hold the name claims it once nameFreeQuestions
 //     questions in a row found no other host. Until then, it says once, at
 //     Warn, which hosts answered.
-func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim *lanRun) *lanRun {
+func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim *workRun) *workRun {
 	others := slices.DeleteFunc(slices.Clone(holders), ip.Equal)
 	if h.holds {
 		renamed := !slices.ContainsFunc(holders, ip.Equal)
@@ -228,6 +228,8 @@ func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim 
 }
 
 // claim claims the name at ip, until ctx ends or the claim is withdrawn.
-func (h *nameHold) claim(ctx context.Context, ip net.IP) *lanRun {
-	return startLANRun(ctx, "claiming the cluster's name", ip, h.discovery.AnnounceClusterName)
+func (h *nameHold) claim(ctx context.Context, ip net.IP) *workRun {
+	return startWorkRun(ctx, fmt.Sprintf("claiming the cluster's name at %s", ip), func(ctx context.Context) error {
+		return h.discovery.AnnounceClusterName(ctx, ip)
+	})
 }

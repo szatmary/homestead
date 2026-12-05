@@ -116,16 +116,22 @@ func (c *Core) followMembers(ctx context.Context) error {
 		}
 		var ended <-chan struct{} // nil, which never fires, while following none
 		if following != nil {
-			ended = following.done
+			ended = following.stoppedOnItsOwn()
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ended:
-			if errors.Is(following.err, transport.ErrRemoved) || errors.As(following.err, new(*roleChange)) {
-				return following.err
+			peer, err := following.peer, following.err
+			following.stop()
+			following = nil
+			if errors.Is(err, transport.ErrRemoved) || errors.As(err, new(*roleChange)) {
+				return err
 			}
-			following, resting = nil, true
+			if !errors.Is(err, errPromotion) {
+				failures.failed(peer, "following the member list of peer failed", err)
+			}
+			resting = true
 		case <-tableChanged:
 		case <-c.viewChanged:
 		case <-tick.C():
@@ -153,39 +159,25 @@ func (c *Core) membersSource() (peer uuid.UUID, addr string, ok bool) {
 	return uuid.Nil, "", false
 }
 
-// membersRun is a worker following the member list of one peer.
+// membersRun is a worker following the member list of one peer. It stops on
+// its own as the stream ends, with the stream's error (workRun); once it is
+// stopped, or its context ends, it takes in no list more.
 type membersRun struct {
-	peer   uuid.UUID
-	cancel context.CancelFunc
-	done   chan struct{} // closed once the run has ended, and takes in no list more
-	err    error         // the error the run ended with, set before done closes
-}
-
-// stop ends the run, and waits for it to end.
-func (r *membersRun) stop() {
-	r.cancel()
-	<-r.done
+	peer uuid.UUID
+	*workRun
 }
 
 // followMembersOf follows the Members stream of peer, at addr, in a
 // goroutine of its own, until ctx ends, the run is stopped, or the stream
-// ends, and keeps in the run the error it ended with. It logs to failures
-// any such error but those that end followMembers, and a failed promotion,
-// which takeMembers logs.
+// ends. It logs to failures that following peer works again, with the first
+// list after a failure, which followMembers logs.
 func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string, failures *failureLog[uuid.UUID]) *membersRun {
-	ctx, cancel := context.WithCancel(ctx)
-	r := &membersRun{peer: peer, cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(r.done)
-		r.err = join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(list join.MemberList) error {
+	return &membersRun{peer: peer, workRun: startWorkRun(ctx, "following the member list of node "+peer.String(), func(ctx context.Context) error {
+		return join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(list join.MemberList) error {
 			failures.recovered(peer, "following the member list of peer works again")
 			return c.takeMembers(list)
 		})
-		if r.err != nil && !errors.Is(r.err, transport.ErrRemoved) && !errors.As(r.err, new(*roleChange)) && !errors.Is(r.err, errPromotion) {
-			failures.failed(peer, "following the member list of peer failed", r.err)
-		}
-	}()
-	return r
+	})}
 }
 
 // takeMembers makes list, a member list just received, this worker's member

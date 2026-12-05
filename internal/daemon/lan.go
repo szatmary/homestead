@@ -104,8 +104,9 @@ type lanWork struct {
 	work      func(ctx context.Context, ip net.IP) error // runs until ctx ends
 	failures  *failureLog[struct{}]
 
-	run     *lanRun // nil while the work does not run
-	resting bool    // the work failed since the last tick
+	run     *workRun // nil while the work does not run
+	ip      net.IP   // the address the run is at
+	resting bool     // the work failed since the last tick
 }
 
 // newLANWork returns the lanWork that runs work, named what, logging its
@@ -127,17 +128,18 @@ func (w *lanWork) look(ctx context.Context) {
 		w.rest(err)
 		return
 	}
-	if w.run != nil && w.run.ip.Equal(ip) {
+	if w.run != nil && w.ip.Equal(ip) {
 		return
 	}
 	w.stop()
-	w.run = startLANRun(ctx, w.what, ip, w.work)
+	w.run = startWorkRun(ctx, fmt.Sprintf("%s at %s", w.what, ip), func(ctx context.Context) error { return w.work(ctx, ip) })
+	w.ip = ip
 }
 
 // failure returns a channel that is closed when the work stops on its own: a
 // failure (failed). It is nil, which never fires, while the work does not
-// run; a run stopped, or whose context ended, never closes it (lanRun).
-func (w *lanWork) failure() <-chan struct{} { return w.run.failure() }
+// run; a run stopped, or whose context ended, never closes it (workRun).
+func (w *lanWork) failure() <-chan struct{} { return w.run.stoppedOnItsOwn() }
 
 // failed takes the end of a run that stopped on its own (failure): a
 // failure, with its error.
@@ -171,60 +173,5 @@ func (w *lanWork) idle(why string) {
 // stop stops the work, if it runs, and waits for it to return.
 func (w *lanWork) stop() {
 	w.run.stop()
-	w.run = nil
-}
-
-// lanRun is one run of a piece of work on the local network, at one
-// address, in a goroutine of its own (startLANRun). A nil *lanRun is no run:
-// it never fails, and stopping it does nothing.
-type lanRun struct {
-	ip     net.IP
-	cancel context.CancelFunc
-	done   chan struct{} // closed once the work has returned, however
-	failed chan struct{} // closed once the work has stopped on its own, after err is set
-	err    error         // why the work stopped on its own
-}
-
-// startLANRun runs work at ip, in a goroutine of its own, until ctx ends or
-// the run is stopped. Work that returns while its context is live has
-// stopped on its own, which is a failure (failure): the run's err says why,
-// naming the work what if the work's own error does not. Work that returns
-// once its context has ended did as it was told, whatever it returns: no
-// failure, which the task that waits for one, and whose own context ends
-// with the run's, must never see.
-func startLANRun(ctx context.Context, what string, ip net.IP, work func(ctx context.Context, ip net.IP) error) *lanRun {
-	ctx, cancel := context.WithCancel(ctx)
-	r := &lanRun{ip: ip, cancel: cancel, done: make(chan struct{}), failed: make(chan struct{})}
-	go func() {
-		defer close(r.done)
-		err := work(ctx, ip)
-		if ctx.Err() != nil {
-			return
-		}
-		if err == nil {
-			err = fmt.Errorf("daemon: %s at %s stopped on its own", what, ip)
-		}
-		r.err = err
-		close(r.failed)
-	}()
-	return r
-}
-
-// failure returns a channel that is closed once the run has stopped on its
-// own, with err set, or nil, which never fires, if r is no run. A run that
-// was stopped, or whose context ended, never closes it.
-func (r *lanRun) failure() <-chan struct{} {
-	if r == nil {
-		return nil
-	}
-	return r.failed
-}
-
-// stop stops the run, if r is one, and waits for it to return.
-func (r *lanRun) stop() {
-	if r == nil {
-		return
-	}
-	r.cancel()
-	<-r.done
+	w.run, w.ip = nil, nil
 }
