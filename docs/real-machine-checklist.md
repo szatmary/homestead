@@ -276,34 +276,85 @@ To remove a node for good, run `homestead leave` (step 23) before
 
 ## Results
 
-Fill in as the checklist runs. For each step: the machines, the time, the
-exact output, and `pass`, `fail`, or `not run` with the reason. For step 18,
-which stand-in was used, if not the real unplug.
+Run on 2026-12-05 at commit 23a5669 on five Raspberry Pi Zero 2 W boards
+(Linux, arm64, Wi-Fi on a 2.4 GHz network), called `<node-a>` to `<node-e>`
+here. The browser was headless Chrome 158, driven by Playwright, with the
+certificate warning accepted. The Mac half was not run (see "Not run"). Where
+a step ran differently from its text, its row says how.
+
+Before step 2, the service already installed on the boards was uninstalled
+and its data directory deleted, so that the steps started from machines with
+neither.
 
 | Step | Machines | Observed | Result |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-| 5 | | | |
-| 6 | | | |
-| 7 | | | |
-| 8 | | | |
-| 9 | | | |
-| 10 | | | |
-| 11 | | | |
-| 12 | | | |
-| 13 | | | |
-| 14 | | | |
-| 15 | | | |
-| 16 | | | |
-| 17 | | | |
-| 18 | | | |
-| 19 | | | |
-| 20 | | | |
-| 21 | | | |
-| 22 | | | |
-| 23 | | | |
-| 24 | | | |
-| 25 | | | |
+| 1 | a Mac, a fresh checkout | `npm ci`, `npm run check`, `vite build`, then the three `go build`s; `ls bin/` listed `homestead-darwin-arm64`, `homestead-linux-amd64` and `homestead-linux-arm64` | pass |
+| 2 | all five | `sudo homestead install` printed nothing and exited 0; `active`, `enabled` | pass |
+| 3 | all five | `This node is UNINITIALIZED: it is in no cluster. homestead init makes a new cluster, and homestead join joins one.` and `Browsers known to work with the web page's post-quantum TLS: Chrome 158, Chromium 150 and Safari 26 (WebKit).` | pass |
+| 4 | all five | `700 root` | pass |
+| 5 | all five | the journal held only systemd's `Started homestead.service - Homestead cluster node.`: no error, but no line from the daemon, which logs nothing at start while it is in no cluster (finding 3) | fail as written |
+| 6 | all five | exit 1, `homestead: service: the service is installed already, at /etc/systemd/system/homestead.service: run homestead uninstall first` | pass |
+| 7 | `<node-a>`, 14:08:58 | both lines as written, exit 0; `status`: `This node: <node-a> (<id>), a MEMBER`, `Role: leader`, `Leader: <node-a> (<id>)`, and the `Cluster CA fingerprint` | pass |
+| 8 | `<node-a>`'s page, 14:09 | the banner with its exact text and `Set password`; the `Set password` dialog; after submitting it, neither the banner nor the dialog, and `Log in to Homestead`; logged in, the Overview listed `<node-a>` as `leader`; Settings showed step 7's fingerprint; no page errors | pass |
+| 9 | `<node-a>`, 14:09:20 | `Setup code: <8 characters>` and `Enter the setup code at the web page's setup form to set a new admin password. It replaces any earlier code.`; a fresh browser showed `Reset the password`; after the reset the new password logged in, and the old one got `Wrong password.` | pass |
+| 10 | `<node-e>` (Linux); the Mac, with the command line only | Linux, by name: `homestead: no answer from the cluster at https://<node-a>.local:7443: unavailable: dial tcp: lookup <node-a>.local on <the board's DNS server>: no such host` (finding 1). Linux, by IP address: a wrong `--ca-fingerprint` was refused before any password was sent (`... so login sends no password`) and nothing was saved; the right one printed `Logged in to the cluster at https://<address>:7443.`, and `homestead nodes` listed `<node-a>`, `approved`, `leader`. Mac, by name, with `HOME` set to a scratch directory: `Logged in to the cluster at https://<node-a>.local:7443.` and the same list | fail on Linux by name; pass by IP, and on the Mac |
+| 11 | `<node-b>`, 14:10:21 | `Join code: 038221` and `... Waiting for the approval...`; the page's banner read `Waiting for approval: <node-b>, code 038221` | pass |
+| 12 | `<node-b>`, `<node-a>`'s page | the dialog showed `038221` and priority `normal`; `Approve` made the join print `Approved: this node is a member of the cluster.`, and `homestead nodes` listed `<node-b>` as `approved` | pass |
+| 13 | `<node-c>`, 14:10:40 | `sudo homestead join <node-a>.local:7443` printed nothing for 2 minutes, while the daemon logged `join: a problem ... lookup <node-a>.local on <the board's DNS server>: no such host` at Info every 2 s (findings 1 and 2); Ctrl-C ended it and left `<node-c>` uninitialized. By IP address: `Join code: 554938`, a pending row with `join code 554938, suggested priority normal`; `homestead node approve <id> --priority normal` printed `Approved node <id>, "<node-c>", at priority normal.`, and the join `Approved: ...` | fail by name; pass by IP |
+| — | `<node-d>` by discovery, `<node-e>` by IP address | joined, the codes matched, and were approved with the command line. At each join of a leader-eligible node the leader stopped leading for a while (finding 4) | not a step |
+| 14 | all five; the page and the command line | every node showed `CPU <n>%`, `MEM <used>/435M`, `DISK 13%`, `GPU —` and a CPU trend graph; `homestead nodes` showed CPU, `0.2/0.4 GiB` and GPU `n/a`; `<node-c>`'s page showed Usage (CPU, memory, both disks, GPU `—`) and the graphs `CPU, last hour` and `Memory, last hour` | pass |
+| 15 | `<node-c>` | no `power_supply` entry; the default route on `wlan0`, which has a `wireless` entry; its page: `Battery no`, `Network not wired`. The Mac half was not run | pass, Linux |
+| 16 | `<node-c>`, with `avahi-daemon` and `libnss-mdns`; the Mac's browser | `<node-d>` began to lead at 14:14:32 and claimed the name at 14:15:05. At 14:15:30 `ping -c 3 homestead.local` (3 replies) and `getent hosts homestead.local` answered with `<node-d>`'s address, as did `getent hosts <node-d>.local`; `https://homestead.local:7443` showed the page, with `<node-d>` the leader | pass |
+| 17 | all five, 14:16:16 | one `leader` (`<node-d>`) and four `eligible`, 2.5 minutes after the last join | pass |
+| 18 | `<node-d>` stopped | stand-in: `sudo systemctl stop homestead.service` at 14:16:19, not a real unplug; a clean stop is gentler than a power cut. 9.2 s later `<node-a>` was `leader` and `<node-d>` `offline since 2026-12-05 14:16:18`, with the same five names and IDs; the page listed the same five, `<node-d>` `offline since 14:16` | pass, with a stand-in |
+| 19 | `<node-b>`, `<node-c>`, `<node-e>`; each running node's page | `<node-a>` claimed the name at 14:17:01, 34 s after it began to lead. `<node-c>`'s first `getent`, in that same second, still gave `<node-d>`'s address; by 14:17:50 all three gave `<node-a>`'s. The pages of `<node-a>`, `<node-b>`, `<node-c>` and `<node-e>` loaded throughout | pass |
+| 20 | `<node-d>` started | stand-in: `sudo systemctl start homestead.service` at 14:18:09.6. It was connected at once, `probation` for 60 s, and `leader` again at +60.1 s; the same five nodes | pass, with a stand-in |
+| 21 | all five rebooted | stand-in: `systemctl reboot` on all five at once, not a power cut. The daemons started from 14:20:08 to 14:20:19; `homestead nodes` named a leader, with all five connected, at 14:21:23: 64 s after the last start, 75 s after the first. `<node-d>`, the best ranked, then took over, and claimed the name at 14:21:57 | pass, slower than "about 50 s" (finding 6) |
+| 22 | `<node-c>` removed, 14:25:27 | `Removed node <id>.`; no longer listed; `<node-c>` reported `UNINITIALIZED` 0.8 s later; its data directory then held only the socket, and the service ran on | pass |
+| 23 | `<node-b>`, then the rest | `This node left its cluster, and is uninitialized.`, `UNINITIALIZED`, and no longer listed. At the end `<node-a>`, `<node-b>` and `<node-e>` left. `leave` on `<node-d>`, the last leader-eligible node, was refused with exit 1: `homestead: this is the cluster's last leader-eligible node, so leaving would end the cluster. homestead leave --destroy-cluster deletes the cluster for good: its store, its CA, and every secret in it`. `--destroy-cluster` printed `The cluster is destroyed: this node was its last leader-eligible node. The node is uninitialized.` | pass |
+| 24 | `<node-b>`, `<node-a>`'s page | by IP address: a new code, `351026`; the page's pending node with a new ID; `Approve`, then `Approved: ...`; the old record not listed | pass |
+| 25 | all five | exit 0; `inactive`; the unit file gone; the data directory kept (empty, as every node had left) and the binary kept; a second `uninstall` exited 1 with `the service is not installed: /etc/systemd/system/homestead.service does not exist` | pass |
+
+### Findings
+
+1. **On Linux, neither the command line nor the daemon resolves `.local`
+   names.** The binaries are built with `CGO_ENABLED=0`, so on Linux Go's own
+   resolver runs. It ignores `mdns4_minimal` in `/etc/nsswitch.conf` and asks
+   the DNS server, which knows no `.local` name. So `homestead login
+   https://<node>.local:7443` and `homestead join <node>.local:7443` fail on
+   Linux, while `getent hosts` on the same board answers. macOS resolves
+   them. Steps 10 and 13 work by IP address.
+2. **A join whose address does not resolve waits silently, for ever.** The
+   daemon tries again every 2 s and logs the error at Info only; `homestead
+   join` prints nothing until it is interrupted.
+3. **A daemon in no cluster logs nothing at start.** A member logs `this node
+   is a member of its cluster`; a fresh install's journal holds only
+   systemd's line (step 5).
+4. **Each join of a leader-eligible node unseats the leader for a while.**
+   - When `<node-b>`'s join was approved, `<node-a>` stopped leading within
+     a second and gave up `homestead.local`. It led again, and claimed the
+     name again 35 s later.
+   - At `<node-c>`'s join it stopped again. For about 20 s it followed
+     `<node-b>`, which answered that it was not the leader: no node led.
+   - A returning node (step 20) put another eligible node back into
+     `probation` for about 3 s.
+
+   This looks like spec "Eligibility and probation"'s condition, "completed
+   a store merge with every leader-eligible peer it is connected to",
+   applied to the leader itself when a new peer connects.
+5. **The page and `homestead nodes` name an offline node's role
+   differently:** `eligible` on the page, `ranked` on the command line
+   (step 18).
+6. **Step 21's figure.** A leader is chosen once the first node's 60 s
+   probation is over and it has merged with its peers. With daemons that
+   started over 11 s, a leader came 75 s after the first start, which was
+   64 s after the last. "About 50 s" holds only when they all start together.
+
+### Not run
+
+- **The Mac as a node:** steps 2 to 6 on macOS, the Mac half of step 15, and
+  a Mac among the nodes in steps 14 and 17 to 21. Making the Mac a node is
+  its owner's decision, which is still to be made. Step 10 ran on the Mac
+  with the command line only.
+- **The real unplug of step 18, and a power cut in steps 20 and 21:** the
+  stand-ins in their rows were used.
