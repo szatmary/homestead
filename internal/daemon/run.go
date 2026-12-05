@@ -84,28 +84,27 @@ func (c *Core) runRole(ctx context.Context) error {
 			return err
 		}
 	}
-	usage, err := c.sampler.Sample(ctx)
-	if err != nil {
-		return fmt.Errorf("daemon: run: the first usage sample: %w", err)
-	}
-	c.setUsage(usage)
 	ln, err := c.cfg.Listen(c.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
-
-	// The port the listener is at, which ListenAddr may leave to the system.
-	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	c.listened()
+	boundPort, err := c.boundPort(ln)
 	if err != nil {
-		return fmt.Errorf("daemon: run: the listener on %s is at %v: %w", c.cfg.ListenAddr, ln.Addr(), err)
+		return errors.Join(err, ln.Close())
 	}
-	boundPort, err := strconv.ParseUint(portText, 10, 16)
-	if err != nil || boundPort == 0 {
-		return fmt.Errorf("daemon: run: the listener on %s is at %v, which names no port", c.cfg.ListenAddr, ln.Addr())
+	// The first usage sample, which the heartbeats carry from the first, and
+	// answer a peer's with (heartbeatStatus), once the port listens: the port
+	// accepts connections meanwhile, and the server takes them once it starts,
+	// as a GPU's sample may take its time.
+	usage, err := c.sampler.Sample(ctx)
+	if err != nil {
+		return errors.Join(fmt.Errorf("daemon: run: the first usage sample: %w", err), ln.Close())
 	}
+	c.setUsage(usage)
 
 	tasks, ctx := newTaskGroup(ctx)
-	runner := membership.NewRunner(c.table, c.cfg.Clock, uint16(boundPort), c.peerClient, c.heartbeatStatus, c.cfg.Log)
+	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h))
 
 	tasks.start("the server", func() error {
@@ -151,6 +150,34 @@ func (c *Core) runRole(ctx context.Context) error {
 		err = errors.Join(err, fmt.Errorf("daemon: stop the server: %w", stopErr))
 	}
 	return err
+}
+
+// boundPort returns the port ln, this node's listener, is at, which
+// ListenAddr may leave to the system.
+func (c *Core) boundPort(ln net.Listener) (uint16, error) {
+	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return 0, fmt.Errorf("daemon: run: the listener on %s is at %v: %w", c.cfg.ListenAddr, ln.Addr(), err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return 0, fmt.Errorf("daemon: run: the listener on %s is at %v, which names no port", c.cfg.ListenAddr, ln.Addr())
+	}
+	return uint16(port), nil
+}
+
+// awaitPort returns once this node's port listens, as it does as the node's
+// first run of its tasks begins (runRole), or, if ctx ends first, ctx's
+// cause: the daemon's run ending, with its error, or the caller going away.
+// A caller that made this node a member waits for it before it says so, so
+// that the node's port, which it then points to, accepts connections.
+func (c *Core) awaitPort(ctx context.Context) error {
+	select {
+	case <-c.listening:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("daemon: this node is a member, but its port did not open: %w", context.Cause(ctx))
+	}
 }
 
 // handler is the handler of this node's port, which routes each request by

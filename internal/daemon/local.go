@@ -92,8 +92,8 @@ func (d *Daemon) localServer(ctx context.Context) *http.Server {
 // each call is the daemon's, and its error gets its code from localError.
 type localService struct{ d *Daemon }
 
-func (l localService) Init(context.Context, *pb.LocalServiceInitRequest) (*pb.LocalServiceInitResponse, error) {
-	if err := l.d.initialize(); err != nil {
+func (l localService) Init(ctx context.Context, _ *pb.LocalServiceInitRequest) (*pb.LocalServiceInitResponse, error) {
+	if err := l.d.initialize(ctx); err != nil {
 		return nil, localError(err)
 	}
 	return &pb.LocalServiceInitResponse{}, nil

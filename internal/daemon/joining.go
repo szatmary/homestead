@@ -30,9 +30,10 @@ var (
 // join is LocalService.Join: it joins this uninitialized node to a cluster
 // (join.Join), named after the machine's hostname, and sends each message of
 // the call's stream with send: the clusters found, if a join with no address
-// finds more than one, or the join's codes, and then its outcome. The
-// daemon is Joining for as long as the call lasts; a member once the node is
-// approved, and uninitialized again otherwise.
+// finds more than one, or the join's codes, and then its outcome: APPROVED
+// once the member's port accepts connections (Core.awaitPort), as the run
+// loop runs it. The daemon is Joining for as long as the call lasts; a
+// member once the node is approved, and uninitialized again otherwise.
 //
 // A caller that goes away, which ends ctx, abandons the join: join.Join
 // deletes what it wrote. Its files decide the daemon's state once it ends,
@@ -58,6 +59,11 @@ func (d *Daemon) join(ctx context.Context, addr string, send func(*pb.LocalServi
 	d.mu.Unlock()
 	if err != nil || outcome == nil {
 		return err
+	}
+	if core != nil {
+		if err := core.awaitPort(ctx); err != nil {
+			return err
+		}
 	}
 	return send(&pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Outcome{Outcome: outcome}})
 }

@@ -244,6 +244,10 @@ type Core struct {
 	// taken by the replicator's next look, which counts it as having led
 	// (the hand-off, replicate).
 	wroteLeading atomic.Bool
+	// listening is closed once this node's port first listens, in its first
+	// run of its tasks (runRole, awaitPort); listened closes it, once.
+	listening chan struct{}
+	listened  func()
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -273,12 +277,14 @@ func NewCore(cfg Config) (*Core, error) {
 		refusals:        make(chan uuid.UUID, 1),
 		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
+		listening:       make(chan struct{}),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 		renewals:        newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
+	c.listened = sync.OnceFunc(func() { close(c.listening) })
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
 		return c, nil

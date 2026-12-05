@@ -74,9 +74,10 @@ type Daemon struct {
 	// daemon is uninitialized: a leave waits for it.
 	ended chan struct{}
 	// failed is what ended the daemon from outside its run loop: Run returns
-	// it. stop ends the run loop.
+	// it. stop ends the run loop, and the local socket's calls, with the
+	// error that ends the daemon as their context's cause.
 	failed error
-	stop   context.CancelFunc
+	stop   context.CancelCauseFunc
 	// wake wakes the run loop once the daemon has a member to run.
 	wake chan struct{}
 }
@@ -129,8 +130,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	d.mu.Lock()
 	d.stop = stop
 	if core.id != nil {
@@ -147,7 +148,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	err = d.runMembers(ctx)
-	stop()
+	stop(err)
 	// The calls under way end with ctx; Shutdown waits for them, so none
 	// uses the member once it is closed.
 	shutdownErr := srv.Shutdown(context.Background())
@@ -257,7 +258,7 @@ func (d *Daemon) failLocked(err error) {
 	if d.failed == nil {
 		d.failed = err
 	}
-	d.stop()
+	d.stop(err)
 }
 
 // member returns this daemon's member, for call, which needs one, or a
@@ -273,11 +274,16 @@ func (d *Daemon) member(call string) (*Core, error) {
 
 // initialize is LocalService.Init: it makes this uninitialized node the
 // first member of a new cluster (Core.Bootstrap), named after the machine's
-// hostname. The cluster has no admin password: its page is open until one is
+// hostname, and returns once the member's port accepts connections
+// (Core.awaitPort), as the run loop runs it, or, if ctx ends first, ctx's
+// cause. The cluster has no admin password: its page is open until one is
 // set there.
-func (d *Daemon) initialize() error {
-	_, err := d.bootstrap()
-	return err
+func (d *Daemon) initialize(ctx context.Context) error {
+	core, err := d.bootstrap()
+	if err != nil {
+		return err
+	}
+	return core.awaitPort(ctx)
 }
 
 // bootstrap makes this uninitialized node the first member of a new

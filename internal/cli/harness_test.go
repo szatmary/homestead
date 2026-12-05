@@ -279,18 +279,11 @@ func (u *user) succeeds(t *testing.T, stdin string, args ...string) result {
 	return r
 }
 
-// initialized runs homestead init as u on n, which must succeed, and returns
-// once n's member serves its port.
+// initialized runs homestead init as u on n, which must succeed: n's
+// member's port then accepts connections.
 func (u *user) initialized(t *testing.T, n *node) {
 	t.Helper()
 	u.succeeds(t, "", "init")
-	n.await(t, "the member serves its port", func() bool {
-		conn, err := net.Dial("tcp", n.cfg.ListenAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
 }
 
 // caOf returns the cluster CA certificate of n, a member, from its files.

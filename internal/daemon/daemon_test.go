@@ -34,6 +34,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -156,6 +157,21 @@ func (r *running) await(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// ended returns what Run returned, once r stopped on its own, as it must
+// within patience.
+func (r *running) ended(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-r.done:
+		r.stop()
+		r.stop = nil
+		return err
+	case <-time.After(patience):
+		t.Fatalf("Run did not stop on its own within %v", patience)
+		return nil
+	}
+}
+
 // member returns r's member, which it must have.
 func (r *running) member(t *testing.T) *Core {
 	t.Helper()
@@ -188,20 +204,13 @@ func (r *running) status(t *testing.T) *pb.LocalServiceStatusResponse {
 	return status
 }
 
-// initialized runs Init on r, which must succeed, and returns once r's
-// member serves its port.
+// initialized runs Init on r, which must succeed: r's member's port then
+// accepts connections.
 func (r *running) initialized(t *testing.T) {
 	t.Helper()
 	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	r.await(t, "the member serves its port", func() bool {
-		conn, err := net.Dial("tcp", r.cfg.ListenAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
 }
 
 // joined calls Join on client with addr until the stream ends, and returns
@@ -345,6 +354,70 @@ func TestInitMakesAnOpenMember(t *testing.T) {
 		t.Errorf("SetFirstPassword after Init = %v", err)
 	}
 	pageIsServed(t, core, r.cfg.ListenAddr)
+}
+
+// Init answers once the member's port accepts connections, however long
+// the member's first usage sample takes: the web page that init's answer
+// points to is there to open (spec §5).
+func TestInitAnswersOnceThePortAcceptsConnections(t *testing.T) {
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	gpu := gatedGPU{open: make(chan struct{})}
+	defer close(gpu.open)
+	cfg.GPU = gpu
+	r := startDaemon(t, cfg)
+	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	accepts(t, "once Init has answered", cfg.ListenAddr)
+}
+
+// Init on a machine whose port is in use fails with the error the member's
+// run stopped with, which names the port, as the daemon stops with it: it
+// does not say the node leads a cluster whose page is not there.
+func TestInitOnAPortInUseFails(t *testing.T) {
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, err := net.SplitHostPort(cfg.ListenAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := startDaemon(t, cfg)
+	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err == nil || !strings.Contains(err.Error(), port) {
+		t.Errorf("Init with port %s in use = %v, want an error naming the port", port, err)
+	}
+	if err := r.ended(t); err == nil || !strings.Contains(err.Error(), port) {
+		t.Errorf("Run with port %s in use = %v, want an error naming the port", port, err)
+	}
+}
+
+// gatedGPU is a GPU whose reads wait until open is closed, or their context
+// ends: a usage sample that takes its time, as a GPU's may.
+type gatedGPU struct{ open chan struct{} }
+
+func (g gatedGPU) Read(ctx context.Context) (nodeinfo.GPUUsage, error) {
+	select {
+	case <-g.open:
+		return nodeinfo.GPUUsage{}, nil
+	case <-ctx.Done():
+		return nodeinfo.GPUUsage{}, ctx.Err()
+	}
+}
+
+// accepts fails the test unless a connection to addr, a member's port,
+// succeeds now, when, as what says.
+func accepts(t *testing.T, when, addr string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("%s, a connection to the member's port, %s, fails: %v", when, addr, err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // pageIsServed fails the test unless the member serves the binary's web
@@ -551,12 +624,17 @@ func TestApprovedJoinThatCannotNoteItsMemberSaysWhy(t *testing.T) {
 // A join through a member's address sends the code, then, once the leader
 // approves the node, the outcome: the daemon is then a member of the
 // leader's cluster, and reaches the cluster through the member it joined
-// through.
+// through. The outcome comes once the member's port accepts connections,
+// however long its first usage sample takes.
 func TestJoinThroughAMember(t *testing.T) {
 	c := clock.NewFake(time.Now())
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
 	leader.initialized(t)
-	joiner := startDaemon(t, daemonConfig(t, shortDir(t), "joiner", c))
+	cfg := daemonConfig(t, shortDir(t), "joiner", c)
+	gpu := gatedGPU{open: make(chan struct{})}
+	defer close(gpu.open)
+	cfg.GPU = gpu
+	joiner := startDaemon(t, cfg)
 
 	stream, err := joiner.client.Join(t.Context(), &pb.LocalServiceJoinRequest{Address: leader.cfg.ListenAddr})
 	if err != nil {
@@ -578,6 +656,7 @@ func TestJoinThroughAMember(t *testing.T) {
 	if err != nil || msg.GetOutcome().GetState() != pb.JoinState_JOIN_STATE_APPROVED || msg.GetOutcome().GetReason() != "" {
 		t.Fatalf("Join's next message is %v, %v; want the outcome, APPROVED", msg, err)
 	}
+	accepts(t, "once Join's outcome has come", cfg.ListenAddr)
 	if _, err := stream.Receive(); !errors.Is(err, io.EOF) {
 		t.Fatalf("Join's stream goes on after the outcome: %v", err)
 	}
