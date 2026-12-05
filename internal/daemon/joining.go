@@ -31,10 +31,10 @@ var (
 // (join.Join), named after the machine's hostname, and sends each message of
 // the call's stream with send: the clusters found, if a join with no address
 // finds more than one, or the join's codes and the problems it works around
-// (follow), and then its outcome: APPROVED
-// once the member's port accepts connections (Core.awaitPort), as the run
-// loop runs it. The daemon is Joining for as long as the call lasts; a
-// member once the node is approved, and uninitialized again otherwise.
+// (follow), and then its outcome: APPROVED once the member's port accepts
+// connections (Core.awaitPort), as the run loop runs it. The daemon is
+// Joining for as long as the call lasts; a member once the node is approved,
+// and uninitialized again otherwise.
 //
 // A caller that goes away, which ends ctx, abandons the join: join.Join
 // deletes what it wrote. Its files decide the daemon's state once it ends,

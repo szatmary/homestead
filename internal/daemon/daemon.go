@@ -103,11 +103,11 @@ func (d *Daemon) State() State {
 // is none (nodefiles.PrepareDir), listens on the local socket in it, and
 // loads the node from its files (NewCore): a member runs (Core.Run), and an
 // uninitialized node waits for Init or Join; each says which it is, at Info
-// (become, logInNoCluster). The files a join leaves until
-// it is approved are abandoned first (abandonInterruptedJoin). Any of those
-// failing is an error naming what failed: a corrupt store, a key file
-// others can read, a certificate missing, a port in use, which Core.Run
-// returns, and Run with it.
+// (become, logInNoCluster). The files a join leaves until it is approved are
+// abandoned first (abandonInterruptedJoin). Any of those failing is an error
+// naming what failed: a corrupt store, a key file others can read, a
+// certificate missing, a port in use, which Core.Run returns, and Run with
+// it.
 //
 // A member removed from its cluster, by Leave or by its peers, deletes its
 // cluster files (Core.Run), and the daemon serves on, uninitialized. Run
