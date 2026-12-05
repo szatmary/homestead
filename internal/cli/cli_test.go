@@ -682,7 +682,7 @@ func TestJoinInterruptedSaysTheDaemonsState(t *testing.T) {
 func startJoiner(t *testing.T, found ...discovery.Announcement) *node {
 	t.Helper()
 	cfg := nodeConfig(t, "joiner", noGPU)
-	cfg.Discoverer = discoverytest.LAN{Found: found, BrowseEnds: true}
+	cfg.Discoverer = &discoverytest.LAN{Found: found, BrowseEnds: true}
 	n := &node{cfg: cfg}
 	n.start(t)
 	return n

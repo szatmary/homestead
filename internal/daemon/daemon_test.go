@@ -91,7 +91,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Discoverer: discoverytest.LAN{},
+		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}
@@ -538,7 +538,7 @@ func TestJoinWhenJoiningRefused(t *testing.T) {
 // nothing.
 func TestJoinWithTwoClustersListsThem(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	cfg.Discoverer = discoverytest.LAN{BrowseEnds: true, Found: []discovery.Announcement{
+	cfg.Discoverer = &discoverytest.LAN{BrowseEnds: true, Found: []discovery.Announcement{
 		{Cluster: "fingerprint-b", Node: uuid.New(), Addr: "192.0.2.2:7443"},
 		{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.1:7443"},
 		{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.3:7443"},
@@ -568,7 +568,7 @@ func TestJoinWithTwoClustersListsThem(t *testing.T) {
 // NotFound, and asks for an address.
 func TestJoinWithNoAddressNeedsACluster(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	cfg.Discoverer = discoverytest.LAN{BrowseEnds: true}
+	cfg.Discoverer = &discoverytest.LAN{BrowseEnds: true}
 	r := startDaemon(t, cfg)
 	_, err := joined(t.Context(), r.client, "")
 	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "give an address") {

@@ -89,7 +89,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Clock:      clock.NewFake(time.Now()),
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Discoverer: discoverytest.LAN{},
+		Discoverer: &discoverytest.LAN{},
 		GPU:        gpu,
 		Log:        slog.New(slog.DiscardHandler),
 	}
