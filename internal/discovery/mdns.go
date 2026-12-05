@@ -180,28 +180,45 @@ const answerWait = time.Second
 const maxPacket = 9000
 
 // holdersOf asks the local network, from ip, an IPv4 address of this
-// machine, which hosts answer for host, in the domain, and returns the IPv4
-// addresses they answer with within answerWait, each once, or as soon as
-// ctx ends, ctx's error.
+// machine, which hosts answer for host, in the domain (ask), and returns the
+// IPv4 addresses they answer with within answerWait, each once, or as soon
+// as ctx ends, ctx's error.
+func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) ([]net.IP, error) {
+	var holders []net.IP
+	err := ask(ctx, host+"."+domain, ip, func(holder net.IP) bool {
+		holders = append(holders, holder)
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	return holders, nil
+}
+
+// ask asks the local network, from ip, an IPv4 address of this machine, for
+// the IPv4 address of name, a host name in the domain, and passes each
+// address that a host answers with to answer, each once, until answer
+// returns true, or answerWait has passed. As soon as ctx ends, it returns
+// ctx's error.
 //
 // It asks as a one-shot query (RFC 6762 §5.1), from a port of its own,
 // which every responder answers by unicast: the answers reach this socket
 // alone, as they would not from port 5353, which every mDNS socket of a
 // machine shares, and Wi-Fi resends unicast that it loses, as it does not
 // multicast. The question itself is multicast, on the interface that holds
-// ip, and this machine's own responders hear it too: a claim of host here
+// ip, and this machine's own responders hear it too: a claim of name here
 // answers it.
-func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) (holders []net.IP, err error) {
+func ask(ctx context.Context, name string, ip net.IP, answer func(net.IP) (enough bool)) (err error) {
 	if err := CheckIPv4(ip); err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s from %s: %w", host, ip, err)
+		return fmt.Errorf("discovery: ask the local network for %s from %s: %w", name, ip, err)
 	}
 	iface, err := interfaceOf(ip)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	if err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s: open a socket at %s: %w", host, ip, err)
+		return fmt.Errorf("discovery: ask the local network for %s: open a socket at %s: %w", name, ip, err)
 	}
 	// The socket closes once, when ctx ends, which ends the read, or once
 	// the question is done: whichever closes it, its error is returned.
@@ -210,39 +227,44 @@ func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) (holders []
 	defer func() {
 		unlink()
 		if closeErr := closeConn(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("discovery: ask who holds %s: close the socket: %w", host, closeErr))
+			err = errors.Join(err, fmt.Errorf("discovery: ask the local network for %s: close the socket: %w", name, closeErr))
 		}
 	}()
 	if err := ipv4.NewPacketConn(conn).SetMulticastInterface(iface); err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s: send on interface %s: %w", host, iface.Name, err)
+		return fmt.Errorf("discovery: ask the local network for %s: send on interface %s: %w", name, iface.Name, err)
 	}
 	question := new(dns.Msg)
-	question.SetQuestion(host+"."+domain+".", dns.TypeA)
+	question.SetQuestion(dns.Fqdn(name), dns.TypeA)
 	question.RecursionDesired = false // RFC 6762 §18.6
 	packet, err := question.Pack()
 	if err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s: %w", host, err)
+		return fmt.Errorf("discovery: ask the local network for %s: %w", name, err)
 	}
 	if err := conn.SetReadDeadline(time.Now().Add(answerWait)); err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s: %w", host, err)
+		return fmt.Errorf("discovery: ask the local network for %s: %w", name, err)
 	}
 	if _, err := conn.WriteTo(packet, mdnsGroup); err != nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s: send the question on interface %s: %w", host, iface.Name, err)
+		return fmt.Errorf("discovery: ask the local network for %s: send the question on interface %s: %w", name, iface.Name, err)
 	}
+	var seen []net.IP // the addresses passed to answer
 	buf := make([]byte, maxPacket)
 	for {
 		n, _, err := conn.ReadFromUDP(buf)
 		switch {
 		case ctx.Err() != nil:
-			return nil, ctx.Err()
+			return ctx.Err()
 		case errors.Is(err, os.ErrDeadlineExceeded):
-			return holders, nil
+			return nil
 		case err != nil:
-			return nil, fmt.Errorf("discovery: ask who holds %s: read the answers: %w", host, err)
+			return fmt.Errorf("discovery: ask the local network for %s: read the answers: %w", name, err)
 		}
-		for _, holder := range answersTo(question, buf[:n]) {
-			if !slices.ContainsFunc(holders, holder.Equal) {
-				holders = append(holders, holder)
+		for _, addr := range answersTo(question, buf[:n]) {
+			if slices.ContainsFunc(seen, addr.Equal) {
+				continue
+			}
+			seen = append(seen, addr)
+			if answer(addr) {
+				return nil
 			}
 		}
 	}
