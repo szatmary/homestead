@@ -86,9 +86,9 @@ func (c *Cluster) admitOverSlowLinks(slow ...*Node) (*Node, func()) {
 
 // When the leader approves a leader-eligible node, it leads on: through the
 // join, its merge with the new member, and the new member's probation. It
-// keeps the cluster's name on the local network all along. On the
-// real-machine checklist it stopped leading within a second, gave up the
-// name, and claimed it again 35 s later.
+// takes writes, and keeps the cluster's name on the local network, all along.
+// On the real-machine checklist it stopped leading within a second, gave up
+// the name, and claimed it again 35 s later.
 func TestJoinDoesNotUnseatTheLeader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -99,11 +99,13 @@ func TestJoinDoesNotUnseatTheLeader(t *testing.T) {
 		joiner, release := c.admitOverSlowLinks(leader)
 		all := []*Node{leader, joiner}
 		c.leadsThroughout(slowLink, leader, all...)
+		writeSecret(t, leader, "during-the-join", "v") // before the leader has merged with the joiner
 		release()
 		c.leadsThroughout(probation+oneRound, leader, all...)
 		if !joiner.Core.Eligible() {
 			t.Errorf("%s is not eligible once its probation has passed", joiner.Name)
 		}
+		c.Eventually(c.storesEqual(all...), "the joiner does not hold the write the leader took during the join")
 		if claims := c.lan.claims(); len(claims) != 1 || claims[0].node != leader || !claims[0].end.IsZero() {
 			t.Errorf("the cluster's name was claimed %v, want one claim, by %s, which lasts", claims, leader.Name)
 		}
