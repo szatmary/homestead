@@ -350,6 +350,39 @@ neither.
    started over 11 s, a leader came 75 s after the first start, which was
    64 s after the last. "About 50 s" holds only when they all start together.
 
+### Run again after the fixes
+
+On 2026-12-05 at commit a2a95ea, which fixes findings 1 to 4, the same five
+boards ran the steps those findings failed. They ran in the open cluster the
+boards were left in, with no password set.
+
+- **Step 5 (finding 3): pass.** A node left its cluster, and its service was
+  restarted. The daemon's first line was `this node is in no cluster: it
+  serves only its local socket, for homestead init or homestead join`.
+- **Finding 2: fixed.** `sudo homestead join nosuchnode.local:7443`:
+  - printed `Problem: ... no host on the local network answered for
+    nosuchnode.local: 3 questions for its address ... went unanswered ...`
+    once in 12 s;
+  - then printed `The join keeps trying, as a member may be restarting.
+    Ctrl-C stops it, and abandons the join.`;
+  - the daemon logged the problem once;
+  - Ctrl-C left the node uninitialized.
+- **Steps 10 and 13 by name, on Linux (finding 1): pass.**
+  - `homestead login https://homestead.local:7443` reached the cluster. A
+    wrong `--ca-fingerprint` was given on purpose, so it was refused, and
+    nothing was saved.
+  - `sudo homestead join <node-d>.local:7443` joined, and was approved on
+    the page at `https://homestead.local:7443`.
+  - `sudo homestead join homestead.local:7443`, on another node, did the
+    same.
+- **Finding 4: fixed.**
+  - Through a join, and a second join while the first joiner was still in
+    probation, every node named the same leader at every look. No node
+    logged `no longer leads` or `not the leader`.
+  - When a stopped node's service was started again 15 s later, only that
+    node showed `in probation` on the page. The other eligible nodes stayed
+    `eligible`, and the leader kept leading.
+
 ### Not run
 
 - **The Mac as a node:** steps 2 to 6 on macOS, the Mac half of step 15, and
