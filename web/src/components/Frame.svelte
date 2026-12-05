@@ -4,7 +4,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Clients } from "../lib/api";
-  import { Call } from "../lib/call.svelte";
+  import { Call, type Session } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
   import { parseRoute } from "../lib/route";
   import OpenBanner from "./OpenBanner.svelte";
@@ -19,14 +19,14 @@
     store,
     open,
     onpasswordset,
-    onsessionend,
+    session,
   }: {
     clients: Clients;
     store: ClusterStore;
     // No admin password is set: every call is allowed with no session.
     open: boolean;
     onpasswordset: () => void;
-    onsessionend: (note: string) => void;
+    session: Session;
   } = $props();
 
   let hash = $state(location.hash);
@@ -43,10 +43,11 @@
 
   const logoutCall = new Call();
 
+  // App shows Login once the session ends (Session.end).
   function logout(): void {
     void logoutCall.run(
-      () => clients.auth.logout({}),
-      () => onsessionend("You are logged out."),
+      () => session.end("You are logged out.", () => clients.auth.logout({})),
+      () => {},
     );
   }
 </script>
@@ -63,7 +64,7 @@
       <span class="dot" aria-hidden="true"></span>{health.text}
     </span>
     {#if !open}
-      <button type="button" class="logout" disabled={logoutCall.running} onclick={logout}>Log out</button>
+      <button type="button" class="logout" disabled={logoutCall.running || session.ending} onclick={logout}>Log out</button>
     {/if}
   </header>
 
@@ -87,7 +88,7 @@
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
       {/key}
     {:else if route.page === "settings"}
-      <Settings {clients} {open} {onsessionend} />
+      <Settings {clients} {open} {session} />
     {:else}
       <h1>No such page</h1>
       <p>Nothing is at <bdi>{route.hash}</bdi>. <a href="#/">Go to the overview.</a></p>

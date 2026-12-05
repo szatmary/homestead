@@ -7,6 +7,7 @@ import {
   type TokenServiceRevokeRequest,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
+import type { Session } from "../lib/call.svelte";
 import { held, pressEscape } from "../testing/dialog";
 import {
   CA_FINGERPRINT,
@@ -19,11 +20,21 @@ import {
 } from "../testing/fixtures";
 import Settings from "./Settings.svelte";
 
+// Settings, with the session as App gives it, no call that ends it in
+// flight. Its end sends the call, as App's does, and tells sessionEnded
+// once the call succeeds, where App shows Login (App.test.ts tests that).
 function renderSettings(overrides: FixtureOverrides = {}) {
   const clients = createClients(fixtureTransport(undefined, overrides));
-  const onsessionend = vi.fn();
-  render(Settings, { props: { clients, open: false, onsessionend } });
-  return { onsessionend };
+  const sessionEnded = vi.fn();
+  const session: Session = {
+    ending: false,
+    async end(note, send) {
+      await send();
+      sessionEnded(note);
+    },
+  };
+  render(Settings, { props: { clients, open: false, session } });
+  return { sessionEnded };
 }
 
 async function createToken(name: string): Promise<void> {
@@ -145,7 +156,7 @@ describe("Settings", () => {
   });
 
   it("says when the current password is wrong", async () => {
-    const { onsessionend } = renderSettings({
+    const { sessionEnded } = renderSettings({
       auth: {
         changePassword: () => {
           throw new ConnectError("auth: wrong password", Code.PermissionDenied);
@@ -159,6 +170,6 @@ describe("Settings", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "The current password is wrong. (auth: wrong password)",
     );
-    expect(onsessionend).not.toHaveBeenCalled();
+    expect(sessionEnded).not.toHaveBeenCalled();
   });
 });

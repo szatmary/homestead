@@ -7,6 +7,7 @@
   import { onDestroy, onMount } from "svelte";
   import Frame from "./components/Frame.svelte";
   import type { Clients } from "./lib/api";
+  import type { Session } from "./lib/call.svelte";
   import { errorText } from "./lib/outcomes";
   import { ClusterStore } from "./lib/state.svelte";
   import Login from "./routes/Login.svelte";
@@ -21,11 +22,15 @@
     | { name: "login"; note: string | null }
     // open: no admin password is set, so no call needs a session.
     | { name: "frame"; store: ClusterStore; open: boolean };
+  type FrameScreen = Extract<Screen, { name: "frame" }>;
 
   // Login's note once a password is set, from any screen that set it.
   const PASSWORD_SET = "The password is set. Log in with it.";
 
   let screen = $state.raw<Screen>({ name: "checking" });
+  // The one call that ends the session, while it is in flight (session.end):
+  // the Frame whose session it ends, and the note for Login.
+  let ending = $state.raw<{ frame: FrameScreen; note: string } | null>(null);
   // Calls that answer after the page is gone change nothing: above all, they
   // start no store, which nothing would stop.
   let destroyed = false;
@@ -58,14 +63,46 @@
     screen = { name: "login", note };
   }
 
+  // The session, as the Frame's screens end it. end sends send, a call that
+  // ends the session, and once it answers shows Login with note, if the Frame
+  // whose session it ended still shows. Watch ends Unauthenticated as soon
+  // as the session ends, which can be before send answers: Login then shows
+  // note too (onUnauthenticated). The answer comes back here, not to the
+  // screen that asked, which the session's end may have taken away. One such
+  // call is in flight at a time, page-wide: the screens disable what would
+  // send another, so a second is the page's own bug, and end throws.
+  const session: Session = {
+    get ending() {
+      return ending !== null;
+    },
+    async end(note, send) {
+      const frame = screen;
+      if (frame.name !== "frame") throw new Error("Session.end: no Frame shows, so there is no session to end");
+      if (ending !== null) {
+        throw new Error("Session.end: a call that ends the session is in flight already, so the page disables what would send another");
+      }
+      ending = { frame, note };
+      try {
+        await send();
+      } finally {
+        ending = null;
+      }
+      if (screen === frame) showLogin(note);
+    },
+  };
+
   onMount(() => {
     void check();
     // Only the Frame's calls need a session, so only they can lead to Login.
     // On an open Frame, that means a password is set now: Watch, which
     // started with no session, ends Unauthenticated as soon as one is, even
-    // before the call that set it answers.
+    // before the call that set it answers. Otherwise this Frame's session
+    // ended: by the call of session.end's in flight for it, whose note Login
+    // shows, or on its own, which needs none.
     return clients.onUnauthenticated(() => {
-      if (screen.name === "frame") showLogin(screen.open ? PASSWORD_SET : null);
+      if (screen.name !== "frame") return;
+      if (screen.open) showLogin(PASSWORD_SET);
+      else showLogin(ending?.frame === screen ? ending.note : null);
     });
   });
 
@@ -102,7 +139,7 @@
       store={screen.store}
       open={screen.open}
       onpasswordset={() => showLogin(PASSWORD_SET)}
-      onsessionend={showLogin}
+      {session}
     />
   {:else}
     <main class="card">

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p e2e/tsconfig.json",
     "build": "npm run check && vite build",
     "test": "vitest run",
     "preview:fixtures": "vite"
@@ -14,8 +14,10 @@
     "@connectrpc/connect-web": "2.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/svelte": "5.4.2",
+    "@types/node": "26.6.11",
     "jsdom": "31.0.1",
     "svelte": "5.60.2",
     "svelte-check": "4.7.9",
