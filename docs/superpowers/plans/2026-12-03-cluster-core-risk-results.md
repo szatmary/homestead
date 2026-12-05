@@ -17,7 +17,7 @@ firewall is off (`socketfilterfw --getglobalstate` → `Firewall is disabled`).
 | Risk 2, TLS split | **PASS** on every machine check. Browsers: Chromium (Chrome 158, and Chromium 150 in VS Code) and WebKit (Safari 26) loaded the public page from the production `ServerTLS` with no client-certificate request (see Risk check 5). |
 | Risk 3, Apple GPU | **PASS.** |
 | Risk 4, battery and wired | **PASS** on this Mac. Linux is unverified until Task 22. |
-| Risk check 5, post-quantum TLS (Task PQ2) | **PASS** on every machine check. The certificate is chosen by server name. Homestead's own client (`tool.homestead.internal`) is shown the ML-DSA-65 certificate. Every other name gets the ECDSA web certificate, even from clients that offer ML-DSA (Go, OpenSSL 4.1, curl). A client limited to classical groups, or to TLS 1.2, is refused. Browsers: **PASS** for Chromium (Chrome 158 headless, Chromium 150) and WebKit (Safari 26 engine): `X25519MLKEM768` and the web certificate. Firefox is not run yet, and runs when Task 21 installs Playwright. |
+| Risk check 5, post-quantum TLS (Task PQ2) | **PASS** on every machine check. The certificate is chosen by server name. Homestead's own client (`tool.homestead.internal`) is shown the ML-DSA-65 certificate. Every other name gets the ECDSA web certificate, even from clients that offer ML-DSA (Go, OpenSSL 4.1, curl). A client limited to classical groups, or to TLS 1.2, is refused. Browsers: **PASS** for Chromium (Chrome 158 headless, Chromium 150) and WebKit (Safari 26 engine): `X25519MLKEM768` and the web certificate. Firefox: **NOT RUN**. Playwright's Firefox exits as it starts, before it connects, in the environment that runs the agents, also with a fresh `HOME`. See Risk check 5, "Firefox". |
 
 **Step 8 decision:** a pass condition failed: spec §10 requires a shared
 `homestead.local` record. The checks stopped at that point. `spikes/` is kept
@@ -928,7 +928,7 @@ serves the production `transport.ServerTLS`.
 | Chrome (headless, installed app) | 158.0.8127.88 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
 | Chromium (VS Code's built-in browser) | Chrome 150 / Electron 43 | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | yes (MLDSA44/65/87) | **PASS** |
 | WebKit (Playwright build, using macOS's WebKit networking process; Safari 26 user agent) | Safari 26.0 engine | X25519MLKEM768, TLS 1.3, HTTP/2 | web certificate (ECDSA P-256) | no | **PASS** |
-| Firefox (Playwright build v1572) | 159.0 | not reached | not reached | not reached | **NOT RUN** (2026-12-04): the browser exits as it starts, before it connects, so neither pass nor fail. See "Firefox" below. |
+| Firefox (Playwright build v1572) | 159.0 | not reached | not reached | not reached | **NOT RUN** (2026-12-04, and again 2026-12-05 with a fresh `HOME`): the browser exits as it starts, before it connects, so neither pass nor fail. See "Firefox" below. |
 
 Chrome already offers ML-DSA signatures. Under the earlier rule, choosing
 the certificate by the signature algorithms a client offers, Chrome would
@@ -972,3 +972,21 @@ Chromium and WebKit ran the end-to-end test in the same run. Playwright
 starts both with a profile in a temporary directory. No trust store or folder
 was changed to get past this. Firefox stays out of the supported browsers
 until a run from an ordinary login session passes.
+
+**Retried once on 2026-12-05** (Task 21b, round 2), with the same Firefox
+159.0 (build v1572) and Playwright 1.65.2. Playwright launched it with `HOME`
+set, through its `env` launch option, to a new, empty directory under the
+agent's temporary directory, as a Firefox project of the end-to-end test. It
+failed as before, in under half a second, before any connection:
+
+```
+<launching> …/firefox-1572/firefox/Nightly.app/Contents/MacOS/firefox -no-remote -headless -profile …/playwright_firefoxdev_profile-eYnVE7 -juggler-pipe -silent
+[pid=26726][err] *** You are running in headless mode.
+[pid=26726][err] Could not find profile folder.
+[pid=26726] <process did exit: exitCode=1, signal=null>
+```
+
+The new `HOME` stayed empty: Firefox wrote nothing under it. So the key
+exchange group and the certificate shown are still not reached, and the result
+is still **NOT RUN**. Nothing under `~/Library` was changed, and nothing more
+was tried.
