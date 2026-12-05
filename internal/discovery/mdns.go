@@ -7,14 +7,18 @@ import (
 	stdlog "log"
 	"log/slog"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/brutella/dnssd"
 	dnssdlog "github.com/brutella/dnssd/log"
 	"github.com/google/uuid"
+	"github.com/miekg/dns"
+	"golang.org/x/net/ipv4"
 
 	"github.com/szatmary/homestead/internal/ca"
 )
@@ -46,8 +50,10 @@ const carrierType = "_homestead-name._tcp"
 const carrierPort = 9
 
 // mdns is the Discoverer on the local network: multicast DNS, through
-// github.com/brutella/dnssd. Each announcement has a responder of its own,
-// and each browse a socket of its own, for as long as its context lasts.
+// github.com/brutella/dnssd, and, for a question of who holds a name, which
+// dnssd does not ask, github.com/miekg/dns, which dnssd is built on. Each
+// announcement has a responder of its own, and each browse and each
+// question a socket of its own, for as long as it lasts.
 type mdns struct{ log *slog.Logger }
 
 // NewMDNS returns the Discoverer that announces and browses with multicast
@@ -135,18 +141,130 @@ func publishable(addr string) (net.IP, int, error) {
 	return ip, port, nil
 }
 
+// clusterHost is ClusterName's label, without the domain.
+var clusterHost = strings.TrimSuffix(ClusterName, "."+domain)
+
 // AnnounceClusterName publishes ClusterName as the host of a carrier
 // service (announceHost).
 func (m mdns) AnnounceClusterName(ctx context.Context, ip net.IP) error {
-	return m.announceHost(ctx, strings.TrimSuffix(ClusterName, "."+domain), ip)
+	return m.announceHost(ctx, clusterHost, ip)
 }
 
 // announceHost publishes host, in the domain, as a unique address record for
 // ip, until ctx is done: as the host of a service of carrierType, named host
-// too. If another machine holds the name as this one claims it, or claims it
-// later, mDNS renames one of the two claims, as host-2 (spec §10).
+// too.
+//
+// dnssd settles a claim of a name another machine holds by address alone,
+// not by who held it first (probe.go, isDenyingA): the claim of the higher
+// address keeps the name, whether it is the holder's or the newcomer's, and
+// the other is renamed, as host-2, with nothing said. So the caller asks
+// who holds the name before it claims it, and asks again while it holds it
+// (holdersOf).
 func (m mdns) announceHost(ctx context.Context, host string, ip net.IP) error {
 	return m.announce(ctx, dnssd.Config{Name: host, Type: carrierType, Host: host, Port: carrierPort}, ip)
+}
+
+// ClusterNameHolders asks who holds ClusterName (holdersOf).
+func (m mdns) ClusterNameHolders(ctx context.Context, ip net.IP) ([]net.IP, error) {
+	return m.holdersOf(ctx, clusterHost, ip)
+}
+
+// answerWait is how long a question for a host's address waits for answers.
+// A responder answers for a unique record at once (RFC 6762 §6), but a
+// Wi-Fi client that saves power, as a Raspberry Pi does, hears a multicast
+// question only at its access point's next beacon, some hundreds of
+// milliseconds later: a second leaves room for both.
+const answerWait = time.Second
+
+// maxPacket is the largest mDNS packet (RFC 6762 §17).
+const maxPacket = 9000
+
+// holdersOf asks the local network, from ip, an IPv4 address of this
+// machine, which hosts answer for host, in the domain, and returns the IPv4
+// addresses they answer with within answerWait, each once, or as soon as
+// ctx ends, ctx's error.
+//
+// It asks as a one-shot query (RFC 6762 §5.1), from a port of its own,
+// which every responder answers by unicast: the answers reach this socket
+// alone, as they would not from port 5353, which every mDNS socket of a
+// machine shares, and Wi-Fi resends unicast that it loses, as it does not
+// multicast. The question itself is multicast, on the interface that holds
+// ip, and this machine's own responders hear it too: a claim of host here
+// answers it.
+func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) (holders []net.IP, err error) {
+	if ip.To4() == nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s from %s: it is not an IPv4 address, which mDNS publishes", host, ip)
+	}
+	iface, err := interfaceOf(ip)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+	if err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s: open a socket at %s: %w", host, ip, err)
+	}
+	// The socket closes once, when ctx ends, which ends the read, or once
+	// the question is done: whichever closes it, its error is returned.
+	closeConn := sync.OnceValue(conn.Close)
+	unlink := context.AfterFunc(ctx, func() { closeConn() })
+	defer func() {
+		unlink()
+		if closeErr := closeConn(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("discovery: ask who holds %s: close the socket: %w", host, closeErr))
+		}
+	}()
+	if err := ipv4.NewPacketConn(conn).SetMulticastInterface(iface); err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s: send on interface %s: %w", host, iface.Name, err)
+	}
+	question := new(dns.Msg)
+	question.SetQuestion(host+"."+domain+".", dns.TypeA)
+	question.RecursionDesired = false // RFC 6762 §18.6
+	packet, err := question.Pack()
+	if err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s: %w", host, err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(answerWait)); err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s: %w", host, err)
+	}
+	if _, err := conn.WriteTo(packet, mdnsGroup); err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s: send the question on interface %s: %w", host, iface.Name, err)
+	}
+	buf := make([]byte, maxPacket)
+	for {
+		n, _, err := conn.ReadFromUDP(buf)
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return holders, nil
+		case err != nil:
+			return nil, fmt.Errorf("discovery: ask who holds %s: read the answers: %w", host, err)
+		}
+		for _, holder := range answersTo(question, buf[:n]) {
+			if !slices.ContainsFunc(holders, holder.Equal) {
+				holders = append(holders, holder)
+			}
+		}
+	}
+}
+
+// answersTo returns the IPv4 addresses that packet answers question, for a
+// host's address, with: the address records of the name it asks for, in
+// its answer section, if it is a response to question, which echoes its ID
+// (RFC 6762 §6.7). A packet that is anything else, which may come to the
+// question's port from anywhere, answers it with nothing.
+func answersTo(question *dns.Msg, packet []byte) []net.IP {
+	var answer dns.Msg
+	if err := answer.Unpack(packet); err != nil || !answer.Response || answer.Id != question.Id {
+		return nil
+	}
+	var ips []net.IP
+	for _, rr := range answer.Answer {
+		if a, ok := rr.(*dns.A); ok && strings.EqualFold(a.Hdr.Name, question.Question[0].Name) {
+			ips = append(ips, a.A.To4())
+		}
+	}
+	return ips
 }
 
 // announce publishes the service cfg describes, in the domain, with ip, an

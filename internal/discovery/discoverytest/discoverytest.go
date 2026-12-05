@@ -11,8 +11,9 @@ import (
 
 // LAN is a Discoverer on a local network where the machine is at 127.0.0.1:
 // an announcement, or a claim of the cluster's name, lasts until its context
-// ends, and a browse finds Found at once. The zero LAN is a network where no
-// other node is.
+// ends, and a browse finds Found at once. No other host holds the cluster's
+// name: a question for it finds this machine alone, as its claim would
+// answer. The zero LAN is a network where no other node is.
 //
 // A browse then lasts until its context ends, as a member's does, unless
 // BrowseEnds: then it ends once it has delivered Found. That is for a node
@@ -52,4 +53,8 @@ func (l LAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) 
 func (LAN) AnnounceClusterName(ctx context.Context, _ net.IP) error {
 	<-ctx.Done()
 	return nil
+}
+
+func (LAN) ClusterNameHolders(_ context.Context, ip net.IP) ([]net.IP, error) {
+	return []net.IP{ip}, nil
 }

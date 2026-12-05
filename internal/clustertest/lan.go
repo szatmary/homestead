@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -17,13 +18,18 @@ import (
 // network that carries multicast, which a test of discovery asks for
 // (NewOnLAN), what a node announces reaches every browse at once, as
 // multicast DNS would, and the test may announce what no node of the cluster
-// does (announce). On any other, nothing reaches a browse. Each claim of the
-// cluster's name is kept, with when it began and ended by the cluster's
-// clock, for the test to check (claims), on either.
+// does (announce). On any other, nothing reaches a browse.
+//
+// The cluster's name is the same on either: each claim of it is kept, with
+// when it began and ended by the cluster's clock, for the test to check
+// (claims), and a question for it is answered by every claim that lasts
+// (holders). The test may have a machine that is no node of the cluster hold
+// the name too (holdName), as another cluster's leader would, and rename a
+// node's claim (rename), as mDNS does when another machine claims the name.
 //
 // It is not the in-memory network the nodes call each other over: a cut link
-// stops no announcement and no browse, as a split of a cluster whose machines
-// share one LAN would not.
+// stops no announcement, no browse and no question, as a split of a cluster
+// whose machines share one LAN would not.
 type lan struct {
 	clock     *clock.Fake
 	multicast bool // what is announced reaches the browses
@@ -34,10 +40,11 @@ type lan struct {
 	announced map[*discovery.Announcement]bool
 	browses   map[*browse]bool
 	claimed   []*claim // in the order they began
+	outsiders map[*outsider]bool
 }
 
 func newLAN(c *clock.Fake, multicast bool) *lan {
-	return &lan{clock: c, multicast: multicast, ips: map[*Node]net.IP{}, announced: map[*discovery.Announcement]bool{}, browses: map[*browse]bool{}}
+	return &lan{clock: c, multicast: multicast, ips: map[*Node]net.IP{}, announced: map[*discovery.Announcement]bool{}, browses: map[*browse]bool{}, outsiders: map[*outsider]bool{}}
 }
 
 // browse is a browse under way on the network: the announcements found and
@@ -48,11 +55,22 @@ type browse struct {
 }
 
 // claim is a node's claim of the cluster's name at ip, from start to end,
-// which is zero while it lasts.
+// which is zero while it lasts. A claim that mDNS renamed lasts until its
+// node withdraws it, but no longer answers for the name.
 type claim struct {
 	node       *Node
 	ip         net.IP
 	start, end time.Time
+	renamed    bool
+}
+
+// outsider is a machine that is no node of the cluster, and holds the
+// cluster's name at ip. Of the questions for the name, it answers the first,
+// and then one in every every: Wi-Fi loses the answers to the others.
+type outsider struct {
+	ip    net.IP
+	every int
+	heard int // the questions it has heard
 }
 
 // assign gives n's machine a new address on the network, from 192.0.2.0/24
@@ -171,6 +189,64 @@ func (l *lan) claiming() []claim {
 	return slices.DeleteFunc(l.claims(), func(cl claim) bool { return !cl.end.IsZero() })
 }
 
+// holdName has a machine that is no node of the cluster hold the cluster's
+// name at ip, as another cluster's leader would, until dropName. It answers
+// the first question for the name, and then one in every every.
+func (l *lan) holdName(ip net.IP, every int) *outsider {
+	if every < 1 {
+		panic("clustertest: an outsider answers one question in every 1 or more")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o := &outsider{ip: ip, every: every}
+	l.outsiders[o] = true
+	return o
+}
+
+// dropName has o stop holding the cluster's name: it answers no more.
+func (l *lan) dropName(o *outsider) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.outsiders, o)
+}
+
+// rename renames n's claim of the cluster's name that lasts now, as mDNS does
+// when another machine claims the name: the claim lasts until n withdraws it,
+// but no longer answers for the name. n having no such claim fails the test.
+func (l *lan) rename(t *testing.T, n *Node) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, cl := range l.claimed {
+		if cl.node == n && cl.end.IsZero() && !cl.renamed {
+			cl.renamed = true
+			return
+		}
+	}
+	t.Fatalf("clustertest: rename %s's claim of the cluster's name: it has none", n.Name)
+}
+
+// holders returns the addresses that answer a question for the cluster's
+// name now: that of every claim that lasts and was not renamed, and that of
+// every outsider that answers this question.
+func (l *lan) holders() []net.IP {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var ips []net.IP
+	for _, cl := range l.claimed {
+		if cl.end.IsZero() && !cl.renamed {
+			ips = append(ips, cl.ip)
+		}
+	}
+	for o := range l.outsiders {
+		if o.heard%o.every == 0 {
+			ips = append(ips, o.ip)
+		}
+		o.heard++
+	}
+	return ips
+}
+
 // atAddress returns an error unless ip is the address of n's machine, as
 // multicast DNS publishes only an address of the machine's own.
 func (l *lan) atAddress(n *Node, ip net.IP) error {
@@ -243,4 +319,13 @@ func (d discoverer) AnnounceClusterName(ctx context.Context, ip net.IP) error {
 	<-ctx.Done()
 	d.lan.end(cl)
 	return nil
+}
+
+// ClusterNameHolders asks, from ip, which must be the machine's address, who
+// holds the cluster's name, and returns the addresses that answer (holders).
+func (d discoverer) ClusterNameHolders(_ context.Context, ip net.IP) ([]net.IP, error) {
+	if err := d.lan.atAddress(d.node, ip); err != nil {
+		return nil, err
+	}
+	return d.lan.holders(), nil
 }

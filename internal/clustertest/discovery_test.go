@@ -1,7 +1,10 @@
 package clustertest
 
 import (
+	"log/slog"
+	"net"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,11 +14,52 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// nameClaimed is long enough for a node that leads to have claimed the
-// cluster's name: it waits a little after it begins to lead, so that the
-// leader before it gives the name up first, and looks every heartbeat
-// interval.
-const nameClaimed = 3 * membership.Interval
+// The leader's hold on the cluster's name, as the daemon times it: a node
+// that leads asks who holds the name from two heartbeat intervals after it
+// begins to lead, so that the leader before it gives the name up first. It
+// asks every heartbeat interval, and claims the name once no other host has
+// answered for nameFree. Once it holds the name, it asks every nameFree
+// whether its claim still answers, and no other host's from a higher
+// address does.
+const (
+	nameFree = 15 * membership.Interval
+	// nameClaimed is long enough for a node that leads, on a LAN where no
+	// other host holds the cluster's name, to have claimed it.
+	nameClaimed = 2*membership.Interval + nameFree + membership.Interval
+)
+
+// Outsiders' addresses: machines that are no node of the cluster, on its
+// LAN, as another cluster's leader would be. The nodes' addresses lie
+// between them (lan.assign).
+var (
+	outsiderAbove = net.IPv4(192, 0, 2, 200).To4()
+	outsiderBelow = net.IPv4(192, 0, 2, 0).To4()
+)
+
+// Lines that a node that leads logs, at Warn, of the cluster's name.
+const (
+	heldElsewhere = "another host holds the cluster's name"
+	withdrawn     = "this node withdraws its claim of the cluster's name"
+)
+
+// warnedOnce fails the test unless n has logged one line at Warn that says
+// msg, and that it names ip in.
+func warnedOnce(t *testing.T, n *Node, msg string, ip net.IP) {
+	t.Helper()
+	if got := n.logged(slog.LevelWarn, msg); len(got) != 1 || !strings.Contains(got[0], ip.String()) {
+		t.Errorf("%s logged %q at Warn, want one line that says %q, naming %s", n.Name, got, msg, ip)
+	}
+}
+
+// claimedBy fails the test unless n claims the cluster's name now, alone,
+// with a claim that began by deadline.
+func claimedBy(t *testing.T, c *Cluster, n *Node, deadline time.Time) {
+	t.Helper()
+	wantClaims(t, c, n)
+	if cl := c.lan.claiming()[0]; cl.start.After(deadline) {
+		t.Errorf("%s claimed the cluster's name at %v, want by %v", n.Name, cl.start, deadline)
+	}
+}
 
 // wantClaims fails the test unless the claims of the cluster's name that
 // last now are those of nodes, each at its machine's address.
@@ -138,12 +182,13 @@ func TestOnlyLeaderAnnouncesClusterName(t *testing.T) {
 	})
 }
 
-// During a split each side's leader claims the cluster's name, which mDNS
-// settles as spec §10 accepts; once the split heals, only the one leader
-// holds it. (As the two sides meet, who leads may change more than once
-// before it settles: a node claims the name only once it has led for a
-// while.)
-func TestBothLeadersAnnounceDuringSplit(t *testing.T) {
+// During a split each side has a leader, and the one that held the cluster's
+// name keeps it: the other side's leader, which finds it held, does not
+// claim it, and says once, at Warn, which address holds it. Once the split
+// heals, the one leader holds it. (As the split heals, b may cease to lead
+// for a moment, and give the name up, as any leader that ceases to lead
+// does: so its claim is the same one until then, not after.)
+func TestOneLeaderHoldsTheNameDuringSplit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		a := c.Init() // NORMAL, tier 2
@@ -154,18 +199,151 @@ func TestBothLeadersAnnounceDuringSplit(t *testing.T) {
 		c.Eventually(leads(b, all...), "the PREFER node does not lead")
 		c.Advance(nameClaimed)
 		wantClaims(t, c, b)
+		held := c.lan.claiming()[0]
 
 		c.Partition([]*Node{b}, []*Node{a, d})
 		c.Advance(11 * time.Second)
 		c.Eventually(leads(a, a, d), "the NORMAL node does not lead its side of the split")
-		c.Advance(nameClaimed)
-		wantClaims(t, c, a, b)
+		c.Advance(5 * time.Minute)
+		wantClaims(t, c, b)
+		if now := c.lan.claiming()[0]; !now.start.Equal(held.start) {
+			t.Errorf("b claimed the cluster's name again at %v, want its claim from %v kept throughout the split", now.start, held.start)
+		}
+		warnedOnce(t, a, heldElsewhere, c.lan.ipOf(b))
 
 		c.HealAll()
 		c.Advance(twoRounds)
 		c.Eventually(leads(b, all...), "the PREFER node does not lead after the split heals")
 		c.Advance(nameClaimed)
 		wantClaims(t, c, b)
+	})
+}
+
+// A node that leads, on a LAN where another host holds the cluster's name,
+// as another cluster's leader would, does not claim it, and says once, at
+// Warn, which address holds it.
+func TestLeaderDoesNotTakeANameAnotherHostHolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		c.lan.holdName(outsiderAbove, 1)
+		leader := c.Init()
+		c.Advance(5 * time.Minute)
+		wantClaims(t, c)
+		warnedOnce(t, leader, heldElsewhere, outsiderAbove)
+	})
+}
+
+// Wi-Fi loses multicast: a host that holds the cluster's name, whose answers
+// are lost but for one question in ten, still holds it for the leader, which
+// does not claim it.
+func TestLostAnswersDoNotFreeTheName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		c.lan.holdName(outsiderAbove, 10)
+		c.Init()
+		c.Advance(5 * time.Minute)
+		wantClaims(t, c)
+	})
+}
+
+// Once the host that held the cluster's name no longer answers for it, as
+// when another cluster's leader stops, the leader claims it within nameFree.
+func TestLeaderClaimsTheNameOnceItIsFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		other := c.lan.holdName(outsiderAbove, 1)
+		leader := c.Init()
+		c.Advance(nameClaimed)
+		wantClaims(t, c)
+
+		c.lan.dropName(other)
+		freed := c.clock.Now()
+		c.Advance(nameFree)
+		claimedBy(t, c, leader, freed.Add(nameFree))
+	})
+}
+
+// A leader whose claim of the cluster's name mDNS renamed, as another host
+// claimed the name too, withdraws the claim within nameFree, and says so at
+// Warn, naming the host that holds the name. It claims the name again within
+// nameFree of that host giving it up.
+func TestLeaderWithdrawsARenamedClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		c.Advance(nameClaimed)
+		wantClaims(t, c, leader)
+
+		other := c.lan.holdName(outsiderAbove, 1)
+		c.lan.rename(t, leader)
+		renamed := c.clock.Now()
+		c.Advance(nameFree)
+		endedBy(t, c, leader, renamed, renamed.Add(nameFree))
+		wantClaims(t, c)
+		warnedOnce(t, leader, withdrawn, outsiderAbove)
+
+		c.Advance(5 * time.Minute)
+		wantClaims(t, c)
+		c.lan.dropName(other)
+		freed := c.clock.Now()
+		c.Advance(nameFree)
+		claimedBy(t, c, leader, freed.Add(nameFree))
+		if got := leader.logged(slog.LevelWarn, heldElsewhere); len(got) != 0 {
+			t.Errorf("the leader logged %q at Warn, want only the line that it withdrew its claim", got)
+		}
+	})
+}
+
+// A leader whose claim of the cluster's name was renamed by a host that has
+// since stopped, as another cluster's leader that took the name and then
+// stopped did on the owner's LAN, finds its claim answers no more, withdraws
+// it, and claims the name again: within nameFree of the rename, and again
+// within nameFree of that.
+func TestLeaderTakesBackTheNameARenamerLeft(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		c.Advance(nameClaimed)
+		wantClaims(t, c, leader)
+
+		c.lan.rename(t, leader)
+		renamed := c.clock.Now()
+		c.Advance(nameFree)
+		endedBy(t, c, leader, renamed, renamed.Add(nameFree))
+		if got := leader.logged(slog.LevelWarn, withdrawn); len(got) != 1 {
+			t.Errorf("the leader logged %q at Warn, want one line that says %q", got, withdrawn)
+		}
+		c.Advance(nameFree)
+		claimedBy(t, c, leader, renamed.Add(2*nameFree))
+	})
+}
+
+// Two hosts that claim the cluster's name at once, as mDNS failed to settle,
+// leave it to the higher address, as mDNS would: a leader keeps its claim
+// against a host's from a lower address, and withdraws it, saying so at
+// Warn, against one from a higher address.
+func TestOfTwoClaimsTheHigherAddressStands(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		c.Advance(nameClaimed)
+		wantClaims(t, c, leader)
+		held := c.lan.claiming()[0]
+
+		below := c.lan.holdName(outsiderBelow, 1)
+		c.Advance(2 * nameFree)
+		wantClaims(t, c, leader)
+		if now := c.lan.claiming()[0]; !now.start.Equal(held.start) {
+			t.Errorf("the leader claimed the cluster's name again at %v, want its claim from %v kept", now.start, held.start)
+		}
+
+		c.lan.dropName(below)
+		c.lan.holdName(outsiderAbove, 1)
+		above := c.clock.Now()
+		c.Advance(nameFree)
+		endedBy(t, c, leader, above, above.Add(nameFree))
+		wantClaims(t, c)
+		warnedOnce(t, leader, withdrawn, outsiderAbove)
 	})
 }
 
