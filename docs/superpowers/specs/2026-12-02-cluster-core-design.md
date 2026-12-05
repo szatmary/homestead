@@ -441,6 +441,17 @@ first kind.
   and cannot see announcements, learns about the rest of the cluster. Every
   member caches the last address of each peer in `peers.json` to reconnect
   after a restart.
+- Homestead resolves a host name in `.local` itself, by mDNS, on every OS,
+  wherever it dials one: `homestead login`'s URL, the saved login,
+  `homestead join`'s address, and a member's address that a join saves. It
+  asks the LAN once, with a one-shot question for the name's IPv4 address
+  from the machine's LAN address, dials the first address that answers, and
+  fails, naming the name, if no host answers within a second. No `.local`
+  name goes to the system's resolver: Go's own, which a binary built
+  without cgo runs on Linux, asks the DNS server, which knows none. Other
+  names resolve as before. Resolution changes only the address dialed;
+  every TLS check stays the same. (Task 18e, 2026-12-05, after the
+  real-machine checklist found `.local` names unresolved on Linux.)
 
 ### The cluster name
 
