@@ -29,7 +29,6 @@ export interface Node {
   // The node's one port, as the daemon listens on it and homestead join
   // takes it.
   address: string;
-  port: number;
 }
 
 export interface Cluster {
@@ -72,7 +71,6 @@ function node(browser: Browser, part: "leader" | "joiner", port: number): Node {
     socket: join(dataDir, "homestead.sock"),
     log: join(RUN, browser, `${part}.log`),
     address: `127.0.0.1:${port}`,
-    port,
   };
 }
 

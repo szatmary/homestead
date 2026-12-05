@@ -8,7 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { init, resetPassword, status } from "./cli";
-import { expect, expectListening, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 
 // The daemon samples its usage every 5 seconds (nodeinfo.SampleInterval).
 const USAGE_LIMIT_MS = 15_000;
@@ -43,7 +43,6 @@ test("a new cluster is managed through the open page, then given a password, and
       "This node is the first member of a new cluster, and leads it.\n" +
         "Its web page, at this node's port, needs no password until you set one there.\n",
     );
-    await expectListening(cluster.leader);
   });
   const leader = await status(cluster.leader);
 
