@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"time"
 
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/membership"
@@ -13,10 +12,10 @@ import (
 
 // This node on the local network (spec §10, "Discovery", "The cluster
 // name"): every member announces itself, and browses for its peers
-// (findPeers), and the leader claims the cluster's name (holdClusterName).
-// Both run at the machine's address on the local network, as the
-// Discoverer finds it (Discoverer.LANAddress), and run again at the new
-// address when it changes (lanWork).
+// (findPeers), and the leader holds the cluster's name (holdClusterName,
+// clustername.go). Both run at the machine's address on the local network,
+// as the Discoverer finds it (Discoverer.LANAddress), and run again at the
+// new address when it changes (lanWork).
 
 // lanInterval is how often a member looks at its machine's address on the
 // local network, and the leader at whether it still leads: membership.
@@ -27,14 +26,6 @@ import (
 // name up within one heartbeat interval of ceasing to lead (spec §10), so it
 // looks that often, and at its address at the same looks.
 const lanInterval = membership.Interval
-
-// claimDelay is how long this node leads before it claims the cluster's
-// name. The node that led before it gives the name up at its next look,
-// within lanInterval of ceasing to lead, which may be as late as this one
-// begins to lead; mDNS renames a claim made while another machine still
-// holds the name, as homestead-2 (spec §10). Twice lanInterval lets the
-// other give it up first.
-const claimDelay = 2 * lanInterval
 
 // findPeers announces this node on the local network, and browses it for
 // its peers, until ctx ends. An announcement of this cluster, by its
@@ -58,7 +49,7 @@ func (c *Core) findPeers(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-w.ended():
+		case <-w.failure():
 			w.failed()
 		case <-tick.C():
 			w.tick()
@@ -98,56 +89,6 @@ func (c *Core) takeAnnouncements(ctx context.Context) error {
 	return nil
 }
 
-// holdClusterName claims the cluster's name, discovery.ClusterName, at the
-// machine's address on the local network, while this node leads, until ctx
-// ends (spec §10, "The cluster name"). It claims it claimDelay after it
-// begins to lead, claims it again at a new address, and gives it up when it
-// ceases to lead. It looks every lanInterval, and when the Table changes:
-// it gives the name up within lanInterval of ceasing to lead. A failure is
-// logged at Error, once until it changes, and the claim that holds again
-// for a look at Info (lanWork): meanwhile the name does not reach the
-// cluster.
-//
-// It is one of the tasks of a node that holds a store, which alone can
-// lead: a role change drains it with the rest, and the claim with it.
-func (c *Core) holdClusterName(ctx context.Context) error {
-	tick := c.cfg.Clock.NewTicker(lanInterval)
-	defer tick.Stop()
-	w := c.newLANWork("claiming the cluster's name on the local network", slog.LevelError, c.cfg.Discoverer.AnnounceClusterName)
-	defer w.stop()
-	leading := false
-	var due <-chan time.Time // fires claimDelay after this node began to lead, until it has
-	for {
-		tableChanged := c.table.OnChange()
-		switch {
-		case !c.IsLeader():
-			if w.running() {
-				c.cfg.Log.Info("this node no longer leads: it gives up the cluster's name on the local network", "name", discovery.ClusterName)
-			}
-			w.stop()
-			w.idle("this node does not lead")
-			leading, due = false, nil
-		case !leading:
-			leading, due = true, c.cfg.Clock.After(claimDelay)
-		case due == nil:
-			if ip, started := w.look(ctx); started {
-				c.cfg.Log.Info("this node leads: it claims the cluster's name on the local network", "name", discovery.ClusterName, "ip", ip)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tableChanged:
-		case <-due:
-			due = nil
-		case <-w.ended():
-			w.failed()
-		case <-tick.C():
-			w.tick()
-		}
-	}
-}
-
 // lanWork keeps one piece of work on the local network running at the
 // machine's address there, for a task that looks every lanInterval (look):
 // it starts the work at the address, starts it again at a new one, and
@@ -167,65 +108,39 @@ type lanWork struct {
 	resting bool    // the work failed since the last tick
 }
 
-// lanRun is one run of a lanWork's work, at one address, in a goroutine of
-// its own.
-type lanRun struct {
-	ip     net.IP
-	cancel context.CancelFunc
-	done   chan struct{} // closed once the work has returned
-	err    error         // why the work stopped on its own; set before done closes
-}
-
 // newLANWork returns the lanWork that runs work, named what, logging its
 // failures to c's log at level.
 func (c *Core) newLANWork(what string, level slog.Level, work func(ctx context.Context, ip net.IP) error) *lanWork {
 	return &lanWork{what: what, discovery: c.cfg.Discoverer, work: work, failures: newFailureLog[struct{}](c.cfg.Log, level, "")}
 }
 
-// look runs the work at the machine's address now, unless it rests, and
-// returns the address, and whether it started the work there. An address
-// it cannot find is a failure.
-func (w *lanWork) look(ctx context.Context) (net.IP, bool) {
+// look runs the work at the machine's address now, unless it rests: it
+// leaves a run at that address as it is, and starts the work again at a new
+// one. An address it cannot find is a failure.
+func (w *lanWork) look(ctx context.Context) {
 	if w.resting {
-		return nil, false
+		return
 	}
 	ip, err := w.discovery.LANAddress()
 	if err != nil {
 		w.stop()
 		w.rest(err)
-		return nil, false
+		return
 	}
 	if w.run != nil && w.run.ip.Equal(ip) {
-		return ip, false
+		return
 	}
 	w.stop()
-	ctx, cancel := context.WithCancel(ctx)
-	r := &lanRun{ip: ip, cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(r.done)
-		r.err = w.work(ctx, ip)
-		if r.err == nil && ctx.Err() == nil {
-			r.err = fmt.Errorf("daemon: %s at %s stopped on its own", w.what, ip)
-		}
-	}()
-	w.run = r
-	return ip, true
+	w.run = startLANRun(ctx, w.what, ip, w.work)
 }
 
-// running reports whether the work runs.
-func (w *lanWork) running() bool { return w.run != nil }
-
-// ended returns a channel that is closed when the work stops on its own: a
+// failure returns a channel that is closed when the work stops on its own: a
 // failure (failed). It is nil, which never fires, while the work does not
-// run.
-func (w *lanWork) ended() <-chan struct{} {
-	if w.run == nil {
-		return nil
-	}
-	return w.run.done
-}
+// run; a run stopped, or whose context ended, never closes it (lanRun).
+func (w *lanWork) failure() <-chan struct{} { return w.run.failure() }
 
-// failed takes the end of a run that stopped on its own: a failure.
+// failed takes the end of a run that stopped on its own (failure): a
+// failure, with its error.
 func (w *lanWork) failed() {
 	err := w.run.err
 	w.stop()
@@ -255,10 +170,61 @@ func (w *lanWork) idle(why string) {
 
 // stop stops the work, if it runs, and waits for it to return.
 func (w *lanWork) stop() {
-	if w.run == nil {
+	w.run.stop()
+	w.run = nil
+}
+
+// lanRun is one run of a piece of work on the local network, at one
+// address, in a goroutine of its own (startLANRun). A nil *lanRun is no run:
+// it never fails, and stopping it does nothing.
+type lanRun struct {
+	ip     net.IP
+	cancel context.CancelFunc
+	done   chan struct{} // closed once the work has returned, however
+	failed chan struct{} // closed once the work has stopped on its own, after err is set
+	err    error         // why the work stopped on its own
+}
+
+// startLANRun runs work at ip, in a goroutine of its own, until ctx ends or
+// the run is stopped. Work that returns while its context is live has
+// stopped on its own, which is a failure (failure): the run's err says why,
+// naming the work what if the work's own error does not. Work that returns
+// once its context has ended did as it was told, whatever it returns: no
+// failure, which the task that waits for one, and whose own context ends
+// with the run's, must never see.
+func startLANRun(ctx context.Context, what string, ip net.IP, work func(ctx context.Context, ip net.IP) error) *lanRun {
+	ctx, cancel := context.WithCancel(ctx)
+	r := &lanRun{ip: ip, cancel: cancel, done: make(chan struct{}), failed: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		err := work(ctx, ip)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			err = fmt.Errorf("daemon: %s at %s stopped on its own", what, ip)
+		}
+		r.err = err
+		close(r.failed)
+	}()
+	return r
+}
+
+// failure returns a channel that is closed once the run has stopped on its
+// own, with err set, or nil, which never fires, if r is no run. A run that
+// was stopped, or whose context ended, never closes it.
+func (r *lanRun) failure() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.failed
+}
+
+// stop stops the run, if r is one, and waits for it to return.
+func (r *lanRun) stop() {
+	if r == nil {
 		return
 	}
-	w.run.cancel()
-	<-w.run.done
-	w.run = nil
+	r.cancel()
+	<-r.done
 }

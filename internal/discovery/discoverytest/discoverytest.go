@@ -5,14 +5,18 @@ package discoverytest
 import (
 	"context"
 	"net"
+	"slices"
+	"sync"
 
 	"github.com/szatmary/homestead/internal/discovery"
 )
 
 // LAN is a Discoverer on a local network where the machine is at 127.0.0.1:
 // an announcement, or a claim of the cluster's name, lasts until its context
-// ends, and a browse finds Found at once. The zero LAN is a network where no
-// other node is.
+// ends, and a browse finds Found at once. No other host holds the cluster's
+// name: a question for it finds this machine while its claim runs, and no
+// host otherwise. The zero LAN is a network where no other node is; a LAN is
+// used by pointer, as it keeps the claims that run.
 //
 // A browse then lasts until its context ends, as a member's does, unless
 // BrowseEnds: then it ends once it has delivered Found. That is for a node
@@ -22,18 +26,21 @@ import (
 type LAN struct {
 	Found      []discovery.Announcement
 	BrowseEnds bool
+
+	mu      sync.Mutex
+	claimed []net.IP // the addresses of the claims of the cluster's name that run, one for each
 }
 
-var _ discovery.Discoverer = LAN{}
+var _ discovery.Discoverer = (*LAN)(nil)
 
-func (LAN) LANAddress() (net.IP, error) { return net.IPv4(127, 0, 0, 1), nil }
+func (*LAN) LANAddress() (net.IP, error) { return net.IPv4(127, 0, 0, 1), nil }
 
-func (LAN) Announce(ctx context.Context, _ discovery.Announcement) error {
+func (*LAN) Announce(ctx context.Context, _ discovery.Announcement) error {
 	<-ctx.Done()
 	return nil
 }
 
-func (l LAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {
+func (l *LAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) {
 	found := make(chan discovery.Announcement, len(l.Found))
 	for _, a := range l.Found {
 		found <- a
@@ -49,7 +56,28 @@ func (l LAN) Browse(ctx context.Context) (<-chan discovery.Announcement, error) 
 	return found, nil
 }
 
-func (LAN) AnnounceClusterName(ctx context.Context, _ net.IP) error {
+func (l *LAN) AnnounceClusterName(ctx context.Context, ip net.IP) error {
+	l.mu.Lock()
+	l.claimed = append(l.claimed, ip)
+	l.mu.Unlock()
 	<-ctx.Done()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.claimed, ip.Equal) // this claim's, or another's at ip, which is the same
+	l.claimed = slices.Delete(l.claimed, i, i+1)
 	return nil
+}
+
+// ClusterNameHolders returns the addresses of the claims of the cluster's
+// name that run, each once.
+func (l *LAN) ClusterNameHolders(context.Context, net.IP) ([]net.IP, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var holders []net.IP
+	for _, ip := range l.claimed {
+		if !slices.ContainsFunc(holders, ip.Equal) {
+			holders = append(holders, ip)
+		}
+	}
+	return holders, nil
 }

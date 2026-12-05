@@ -35,8 +35,10 @@
 //   - write.go: the store writer, and keeping in-memory state in step with
 //     the store;
 //   - run.go: the goroutines of a running node, and the handler of its port;
-//   - lan.go: this node on the local network: its announcement, the peers
-//     it finds there, and the leader's claim of the cluster's name;
+//   - lan.go: this node on the local network: its announcement, and the
+//     peers it finds there;
+//   - clustername.go: the leader's hold on the cluster's name on the local
+//     network;
 //   - port.go: the server of the port for one run, and its graceful stop;
 //   - inflight.go: the count of the port's connections and calls, which the
 //     end of a run waits for;
@@ -242,6 +244,11 @@ type Core struct {
 	// taken by the replicator's next look, which counts it as having led
 	// (the hand-off, replicate).
 	wroteLeading atomic.Bool
+	// listening happens once this node's port first listens, in its first
+	// run of its tasks (runRole, awaitPort); sampled, once it has its first
+	// usage sample (setUsage), which its heartbeats wait for.
+	listening *event
+	sampled   *event
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -271,6 +278,8 @@ func NewCore(cfg Config) (*Core, error) {
 		refusals:        make(chan uuid.UUID, 1),
 		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
+		listening:       newEvent(),
+		sampled:         newEvent(),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),

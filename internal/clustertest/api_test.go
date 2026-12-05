@@ -91,6 +91,22 @@ func withHeader(ctx context.Context, key, value string) context.Context {
 	return ctx
 }
 
+// ownCall returns ctx for a call of its own, which sends the request
+// headers that ctx's call does (withHeader). connect keeps each call's
+// statistics in the CallInfo its context carries, so two calls at once must
+// not share one: connect.NewClientContext.
+func ownCall(ctx context.Context) context.Context {
+	shared, ok := connect.CallInfoForClientContext(ctx)
+	if !ok {
+		return ctx // no CallInfo: connect gives the call one of its own
+	}
+	ctx, own := connect.NewClientContext(ctx)
+	for key, values := range shared.RequestHeader().All() {
+		own.RequestHeader().SetValues(key, slices.Clone(values))
+	}
+	return ctx
+}
+
 // withCookie returns ctx for a call that sends cookie, as a browser that
 // holds it does.
 func withCookie(ctx context.Context, cookie *http.Cookie) context.Context {
@@ -855,10 +871,11 @@ type watching struct {
 }
 
 // watch calls Watch through public, with ctx, which carries the caller's
-// credential.
+// credential, as a call of its own (ownCall): the stream receives while the
+// test makes other calls with ctx.
 func (c *Cluster) watch(t *testing.T, public publicAPI, ctx context.Context) *watching {
 	t.Helper()
-	stream, err := public.nodes.Watch(ctx, &pb.NodesServiceWatchRequest{})
+	stream, err := public.nodes.Watch(ownCall(ctx), &pb.NodesServiceWatchRequest{})
 	if err != nil {
 		t.Fatalf("NodesService.Watch = %v", err)
 	}

@@ -1,8 +1,8 @@
 // Package discovery finds the cluster's members on the local network (spec
 // §10, "Discovery"): members announce themselves as a DNS-SD service and
-// browse for each other, and the leader holds the cluster's name. An
-// announcement is only a hint of where a member may be reached; trust is
-// decided by the peer checks, never by discovery.
+// browse for each other, and the leader holds the cluster's name, once it
+// has asked who holds it. An announcement is only a hint of where a member
+// may be reached; trust is decided by the peer checks, never by discovery.
 //
 // The files split it by responsibility:
 //   - discovery.go: the Discoverer, which the daemon uses, and what it
@@ -54,6 +54,15 @@ type Discoverer interface {
 	// for ip, which must be a LANAddress, through a carrier service, until
 	// ctx is done. Nothing notices on its own when the machine's address
 	// changes, so the caller registers the name again: it ends ctx, and
-	// calls again with the new address.
+	// calls again with the new address. mDNS renames the claim, with
+	// nothing said, if another host claims the name from a higher address:
+	// the claim then answers for another name, and ClusterNameHolders no
+	// longer finds it.
 	AnnounceClusterName(ctx context.Context, ip net.IP) error
+	// ClusterNameHolders asks the local network, from ip, which must be a
+	// LANAddress, which hosts answer for ClusterName now, and returns their
+	// addresses: ip among them while this machine's own claim
+	// (AnnounceClusterName) answers for it. A host whose answer is lost on
+	// the way, as Wi-Fi loses multicast, is missing: the caller asks again.
+	ClusterNameHolders(ctx context.Context, ip net.IP) ([]net.IP, error)
 }

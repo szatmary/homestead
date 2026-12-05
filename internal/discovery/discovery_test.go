@@ -212,3 +212,46 @@ func TestMDNSAnnouncesAHostThroughACarrier(t *testing.T) {
 	}
 	<-browsed
 }
+
+// A question for a host's name, as ClusterNameHolders asks for ClusterName,
+// finds the address the host is published at, through a carrier, while it
+// is: this machine's own claim answers it. A name that nothing publishes has
+// no holder, and neither has the host once its publication ends.
+func TestMDNSFindsWhoHoldsAHost(t *testing.T) {
+	d := newMDNS(t).(mdns)
+	ip, _ := lanOf(t, d)
+	host := randomLabel(t, "homestead-test-")
+	if got, err := d.holdersOf(t.Context(), randomLabel(t, "homestead-test-"), ip); err != nil || len(got) != 0 {
+		t.Fatalf("the holders of a name nothing publishes are %v, %v; want none", got, err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	announced := make(chan error, 1)
+	go func() { announced <- d.announceHost(ctx, host, ip) }()
+	// The publication probes for the name for about a second before it
+	// answers for it.
+	var got []net.IP
+	for !slices.ContainsFunc(got, ip.Equal) {
+		var err error
+		if got, err = d.holdersOf(ctx, host, ip); err != nil {
+			t.Fatalf("holdersOf %s = %v while it is published", host, err)
+		}
+		select {
+		case err := <-announced:
+			t.Fatalf("announceHost returned %v while its context was live", err)
+		default:
+		}
+	}
+	if len(got) != 1 {
+		t.Errorf("the holders of %s are %v, want only this machine, %s", host, got, ip)
+	}
+
+	cancel()
+	if err := <-announced; err != nil {
+		t.Errorf("announceHost = %v once its context ended, want nil", err)
+	}
+	if got, err := d.holdersOf(t.Context(), host, ip); err != nil || len(got) != 0 {
+		t.Errorf("the holders of %s once its publication ended are %v, %v; want none", host, got, err)
+	}
+}

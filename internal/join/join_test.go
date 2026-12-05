@@ -64,7 +64,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
-		Discoverer: discoverytest.LAN{},
+		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	})

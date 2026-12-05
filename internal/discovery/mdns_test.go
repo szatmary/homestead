@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/brutella/dnssd"
 	"github.com/google/uuid"
+	"github.com/miekg/dns"
 )
 
 // These tests send nothing on the network: they check what mdns makes of
@@ -88,6 +90,68 @@ func TestAnnounceRefusesAnAddressItCannotPublish(t *testing.T) {
 			err := d.Announce(t.Context(), Announcement{Cluster: "fingerprint", Node: uuid.New(), Addr: tc.addr})
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("Announce at %s = %v, want an error saying %q", tc.addr, err, tc.says)
+			}
+		})
+	}
+}
+
+// Who holds the cluster's name is asked only from an IPv4 address of this
+// machine; any other is refused before anything is sent.
+func TestClusterNameHoldersRefusesAnAddressNotThisMachines(t *testing.T) {
+	d := newMDNS(t)
+	for _, tc := range []struct {
+		ip   net.IP
+		says string
+	}{
+		{net.ParseIP("2001:db8::1"), "not an IPv4 address"},
+		{net.ParseIP("192.0.2.1"), "no interface of this machine"},
+	} {
+		if _, err := d.ClusterNameHolders(t.Context(), tc.ip); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("ClusterNameHolders from %s = %v, want an error saying %q", tc.ip, err, tc.says)
+		}
+	}
+}
+
+// A packet answers the question for a host's address with the address
+// records, in its answer section, of the name asked for, whatever its case,
+// if it is a response to the question. Anything else in it, or a packet that
+// is no response to the question, answers it with nothing.
+func TestAnswersToAQuestion(t *testing.T) {
+	question := new(dns.Msg)
+	question.SetQuestion("homestead.local.", dns.TypeA)
+	a := func(name, ip string) dns.RR {
+		return &dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120}, A: net.ParseIP(ip)}
+	}
+	response := func(change func(m *dns.Msg)) []byte {
+		m := new(dns.Msg)
+		m.SetReply(question)
+		m.Answer = []dns.RR{
+			a("homestead.local.", "192.0.2.7"),
+			a("Homestead.Local.", "192.0.2.8"),
+			a("homestead-2.local.", "192.0.2.9"),
+			&dns.AAAA{Hdr: dns.RR_Header{Name: "homestead.local.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 120}, AAAA: net.ParseIP("2001:db8::7")},
+		}
+		m.Extra = []dns.RR{a("homestead.local.", "192.0.2.10")}
+		change(m)
+		packet, err := m.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return packet
+	}
+	for _, tc := range []struct {
+		name   string
+		packet []byte
+		want   string
+	}{
+		{"an answer", response(func(*dns.Msg) {}), "[192.0.2.7 192.0.2.8]"},
+		{"another question's answer", response(func(m *dns.Msg) { m.Id++ }), "[]"},
+		{"a query", response(func(m *dns.Msg) { m.Response = false }), "[]"},
+		{"no DNS message", []byte("homestead"), "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fmt.Sprint(answersTo(question, tc.packet)); got != tc.want {
+				t.Errorf("answersTo = %s, want %s", got, tc.want)
 			}
 		})
 	}
