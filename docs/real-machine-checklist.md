@@ -213,7 +213,8 @@ To remove a node for good, run `homestead leave` (step 23) before
     disappeared, and no node was added. Open the page: the same nodes, and
     nothing reported as lost.
 19. **The name moves.** Repeat step 16's `getent hosts homestead.local` on
-    the Linux machine, from about 32 s after the new leader began to lead.
+    the Linux machine, which needs the same `avahi-daemon` and `libnss-mdns`
+    as step 16 (without them, record "not run: no mDNS resolver"), from about 32 s after the new leader began to lead.
     Passed when it answers with the new leader's address. Before then it may
     answer with the old address, or nothing: that is expected (spec §10).
     Throughout, `https://<name>.local:7443` of every node that is up keeps
@@ -240,12 +241,13 @@ To remove a node for good, run `homestead leave` (step 23) before
 22. **Remove a node from the cluster's side.** On a machine with a login:
     `homestead node remove <id of node-c>`. Passed when it prints `Removed
     node <id>.` (or, for a leader, `Node <id> led the cluster. ...`); then
-    `homestead nodes` no longer lists it. On `<node-c>`, within about 30
-    seconds, `sudo homestead status` prints `This node is UNINITIALIZED: it
+    `homestead nodes` no longer lists it. On `<node-c>`, `sudo homestead status`
+    (repeat it until it changes) prints `This node is UNINITIALIZED: it
     is in no cluster.` Its data directory then holds no certificate, store
     or identity; the service is still running. (The spec gives no figure
     for how soon a removed node hears of it: it learns when a peer refuses
-    it. Write down how long it took.)
+    it. Passed when it reports UNINITIALIZED, however long that takes;
+    write down how long it took.)
 23. **Leave from the node's side.** On `<node-b>`: `sudo homestead leave`.
     Passed when it prints `This node left its cluster, and is
     uninitialized.`; `sudo homestead status` prints `UNINITIALIZED`;
