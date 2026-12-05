@@ -95,7 +95,7 @@ func (c *Core) holdClusterName(ctx context.Context) error {
 		case <-tableChanged:
 		case <-due:
 			due = nil
-		case <-w.ended():
+		case <-w.failure():
 			w.failed()
 		case <-tick.C():
 			w.tick()
@@ -172,7 +172,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-claim.ended():
+		case <-claim.failure():
 			return claim.err
 		case <-tick.C():
 			wait--
