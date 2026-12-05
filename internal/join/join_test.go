@@ -58,7 +58,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 	fake := clock.NewFake(start)
 	core, err := daemon.NewCore(daemon.Config{
 		DataDir:    t.TempDir(),
-		ListenAddr: "leader.test:7443",
+		ListenAddr: ":7443",
 		Hostname:   "leader",
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
 		Clock:      fake,
