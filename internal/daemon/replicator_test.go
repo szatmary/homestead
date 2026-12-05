@@ -69,6 +69,8 @@ func TestMergeEndings(t *testing.T) {
 			if got, kept := r.merges[peer]; kept != tc.kept || (kept && got.state != tc.state) {
 				t.Errorf("the merge is kept %v (%v), want kept %v (%v)", kept, got, tc.kept, tc.state)
 			}
+			// The node's first look at its eligibility, which the merge alone
+			// decides: one that was eligible before would stay so.
 			if merged := core.eligibility.Eligible(true, 0, []uuid.UUID{peer}); merged != tc.merged {
 				t.Errorf("merged with the peer for eligibility: %v, want %v", merged, tc.merged)
 			}

@@ -738,7 +738,6 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 			if _, ok := core.Table().Peer(peer.ID); !ok {
 				t.Fatal("the table holds no heartbeat of the peer")
 			}
-			core.eligibility.MarkMerged(peer.ID) // as if the two had merged, so the node still leads
 
 			tc.leave(t, core, peer.ID)
 			core.Table().Observe(heartbeat)

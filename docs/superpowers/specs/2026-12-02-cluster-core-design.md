@@ -619,7 +619,7 @@ leaves the house. Otherwise the default is `normal`.
 
 ### Eligibility and probation
 
-A node is eligible to lead when all of these hold:
+A node becomes eligible to lead when all of these hold:
 
 - Its priority is not `never`.
 - The daemon has been running for the probation period (60 seconds by
@@ -634,6 +634,23 @@ A node is eligible to lead when all of these hold:
 
 One exemption: the node that runs `homestead init` is eligible at once,
 since there is nothing to sync with.
+
+The merge condition gates only a node's becoming eligible. A node that is
+eligible stays eligible while it merges with a peer that connects later: a
+node that joins, a worker just promoted, or a peer that comes back.
+- The leader keeps leading, and taking writes, meanwhile. The merge rule
+  resolves what the two hold.
+- So a join, or a peer's return, unseats no leader. What does still unseat
+  one is unchanged: a better-ranked node that finishes probation takes over;
+  a better-ranked eligible peer, as when a split heals, makes the
+  worse-ranked leader stop ("Choosing the leader"); and priority `never`, or
+  removal, ends the leader's eligibility ("Role changes", "Leaving and
+  removal").
+- Every other condition must hold all along. A node that stops being
+  eligible becomes eligible again only once all of them hold, the merge
+  condition included.
+(Designer's call, 2026-12-05, after the real-machine checklist found that
+each join of a leader-eligible node unseated the leader.)
 
 ### Choosing the leader
 

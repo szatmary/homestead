@@ -503,6 +503,16 @@ func (c *Cluster) Partition(groups ...[]*Node) {
 // HealAll heals every link.
 func (c *Cluster) HealAll() { c.net.healAll() }
 
+// HoldDials holds every connection that a opens to b, at b's address now,
+// until release: as on a slow link, where a's first call to a node it has not
+// called before takes its time. Each dial waits until release, or until the
+// call it is for gives up. The connections that b opens to a, and those open
+// already, are left as they are, so b's calls to a, its heartbeats among
+// them, go through meanwhile.
+func (c *Cluster) HoldDials(a, b *Node) (release func()) {
+	return c.net.hold(a.addr, b.addr)
+}
+
 // Advance moves the fake clock forward by d, one second at a time. After each
 // step, every node finishes all that the step set off before the next. The
 // bubble's own time passes by each step too, as the wall time would: what a
