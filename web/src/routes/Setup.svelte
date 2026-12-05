@@ -1,6 +1,6 @@
-<!-- The setup form: the setup code that `homestead init` or `homestead
-     reset-password` printed, and the new admin password (spec §15, "Setup
-     and login"). It does not log in; completing it leads to Login. -->
+<!-- The setup form: the setup code that `homestead reset-password` printed,
+     and the new admin password (spec §15, "Setup and login"). It does not
+     log in; completing it leads to Login. -->
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
   import type { SetupService } from "../gen/homestead/v1/public_pb";
@@ -46,11 +46,8 @@
 </script>
 
 <main class="card">
-  <h1>Set up Homestead</h1>
-  <p>
-    Enter the setup code that <code>homestead init</code> or <code>homestead reset-password</code> printed, and choose
-    the admin password.
-  </p>
+  <h1>Reset the password</h1>
+  <p>Enter the setup code that <code>homestead reset-password</code> printed, and choose the new admin password.</p>
   <form onsubmit={submit} novalidate>
     <label for="{uid}-code">Setup code</label>
     <input

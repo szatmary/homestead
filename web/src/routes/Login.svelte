@@ -23,7 +23,8 @@
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
-    // FailedPrecondition: no admin password is set yet, so setup is needed.
+    // FailedPrecondition: no admin password is set, so no login is needed:
+    // the cluster is open.
     void call.run(
       () => staleOn(Code.FailedPrecondition, () => auth.login({ password })),
       (answer) => (answer === "stale" ? onstale() : onloggedin()),

@@ -168,7 +168,6 @@ func (*LocalServiceInitRequest) Descriptor() ([]byte, []int) {
 
 type LocalServiceInitResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	SetupCode     string                 `protobuf:"bytes,1,opt,name=setup_code,json=setupCode,proto3" json:"setup_code,omitempty"` // the eight-character code that sets the admin password, at the web page's setup form
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,13 +200,6 @@ func (x *LocalServiceInitResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use LocalServiceInitResponse.ProtoReflect.Descriptor instead.
 func (*LocalServiceInitResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_local_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *LocalServiceInitResponse) GetSetupCode() string {
-	if x != nil {
-		return x.SetupCode
-	}
-	return ""
 }
 
 type LocalServiceJoinRequest struct {
@@ -979,10 +971,8 @@ var File_homestead_v1_local_proto protoreflect.FileDescriptor
 const file_homestead_v1_local_proto_rawDesc = "" +
 	"\n" +
 	"\x18homestead/v1/local.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17homestead/v1/join.proto\x1a\x19homestead/v1/public.proto\"\x19\n" +
-	"\x17LocalServiceInitRequest\"9\n" +
-	"\x18LocalServiceInitResponse\x12\x1d\n" +
-	"\n" +
-	"setup_code\x18\x01 \x01(\tR\tsetupCode\"3\n" +
+	"\x17LocalServiceInitRequest\" \n" +
+	"\x18LocalServiceInitResponseJ\x04\b\x01\x10\x02\"3\n" +
 	"\x17LocalServiceJoinRequest\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xb6\x01\n" +
 	"\x18LocalServiceJoinResponse\x12D\n" +

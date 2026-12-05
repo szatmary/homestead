@@ -1,6 +1,6 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { createClients } from "../lib/api";
 import { fixtureTransport, type FixtureOverrides, type FixtureStart } from "../testing/fixtures";
@@ -9,7 +9,7 @@ function renderApp(start: FixtureStart, overrides: FixtureOverrides = {}): void 
   render(App, { props: { clients: createClients(fixtureTransport(start, overrides)) } });
 }
 
-const LOGGED_OUT: FixtureStart = { setupNeeded: false, loggedIn: false };
+const LOGGED_OUT: FixtureStart = { setupNeeded: false, passwordSet: true, loggedIn: false };
 
 async function logIn(password: string): Promise<void> {
   await screen.findByRole("heading", { name: "Log in to Homestead" });
@@ -52,24 +52,20 @@ describe("Login", () => {
     );
   });
 
-  it("asks Status again when no admin password is set yet, which leads to Setup", async () => {
-    let needed = false;
+  it("asks Status again, rather than show an error, when no admin password is set", async () => {
+    const status = vi.fn(() => ({ needed: false, passwordSet: true }));
     renderApp(LOGGED_OUT, {
-      setup: { status: () => ({ needed }) },
-      auth: {
-        login: () => {
-          needed = true;
-          throw new ConnectError("no admin password is set", Code.FailedPrecondition);
-        },
-      },
+      setup: { status },
+      ...refusing(Code.FailedPrecondition, "auth: no admin password is set"),
     });
     await logIn("correct horse");
-    expect(await screen.findByRole("heading", { name: "Set up Homestead" })).toBeTruthy();
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("after a password change, says why it asks to log in again", async () => {
     location.hash = "#/settings";
-    renderApp({ setupNeeded: false, loggedIn: true });
+    renderApp({ setupNeeded: false, passwordSet: true, loggedIn: true });
     await screen.findByRole("heading", { name: "Change the password" });
     await fireEvent.input(screen.getByLabelText("Current password"), { target: { value: "old password" } });
     await fireEvent.input(screen.getByLabelText("New password"), { target: { value: "new password" } });

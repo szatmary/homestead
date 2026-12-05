@@ -186,12 +186,11 @@ func (r *running) status(t *testing.T) *pb.LocalServiceStatusResponse {
 	return status
 }
 
-// initialized runs Init on r, which must succeed, and returns the setup
-// code, once r's member serves its port.
-func (r *running) initialized(t *testing.T) string {
+// initialized runs Init on r, which must succeed, and returns once r's
+// member serves its port.
+func (r *running) initialized(t *testing.T) {
 	t.Helper()
-	resp, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{})
-	if err != nil {
+	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	r.await(t, "the member serves its port", func() bool {
@@ -201,7 +200,6 @@ func (r *running) initialized(t *testing.T) string {
 		}
 		return err == nil
 	})
-	return resp.GetSetupCode()
 }
 
 // joined calls Join on client with addr until the stream ends, and returns
@@ -316,11 +314,11 @@ func TestSocketMode0600(t *testing.T) {
 }
 
 // Init makes the node the first member of a new cluster, named after the
-// machine, and returns the setup code, which sets the admin password. The
+// machine, with no admin password: the first one is set with no code. The
 // member serves its port, the web page included.
-func TestInitMakesMemberAndReturnsCode(t *testing.T) {
+func TestInitMakesAnOpenMember(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
-	code := r.initialized(t)
+	r.initialized(t)
 	if r.d.State() != Member {
 		t.Fatalf("after Init the state is %v, want MEMBER", r.d.State())
 	}
@@ -338,8 +336,11 @@ func TestInitMakesMemberAndReturnsCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.CompleteSetup(code, "correct horse battery", "192.0.2.1"); err != nil {
-		t.Errorf("CompleteSetup with Init's code %q = %v", code, err)
+	if set, err := svc.PasswordSet(); err != nil || set {
+		t.Errorf("PasswordSet after Init = %v, %v; want false", set, err)
+	}
+	if err := svc.SetFirstPassword("correct horse battery"); err != nil {
+		t.Errorf("SetFirstPassword after Init = %v", err)
 	}
 	pageIsServed(t, core, r.cfg.ListenAddr)
 }
@@ -376,13 +377,10 @@ func pageIsServed(t *testing.T, core *Core, addr string) {
 // password.
 func TestResetPasswordGivesANewCode(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
-	first := r.initialized(t)
+	r.initialized(t)
 	resp, err := r.client.ResetPassword(t.Context(), &pb.LocalServiceResetPasswordRequest{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if resp.GetSetupCode() == first {
-		t.Fatalf("reset-password gave Init's code again, %q", first)
 	}
 	svc, err := r.member(t).Auth()
 	if err != nil {

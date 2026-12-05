@@ -94,7 +94,8 @@ func TestUnknownCommandExits2(t *testing.T) {
 func TestLoginRequiresFingerprintConfirmation(t *testing.T) {
 	n := startNode(t, "leader", noGPU)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	want, err := ca.Fingerprint(caOf(t, n))
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +134,8 @@ func savedLoginPath(u *user) string {
 func TestLoginWithMatchingFingerprintFlag(t *testing.T) {
 	n := startNode(t, "leader", noGPU)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	fp, err := ca.Fingerprint(caOf(t, n))
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +162,8 @@ func TestLoginWithMatchingFingerprintFlag(t *testing.T) {
 func TestLoginWithWrongFingerprintFlag(t *testing.T) {
 	n := startNode(t, "leader", noGPU)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	wrong := strings.Repeat("ab", 32)
 	r := admin.run(password+"\n", "login", n.url(), "--ca-fingerprint", wrong)
 	if r.code != 1 {
@@ -179,7 +182,8 @@ func TestLoginWithWrongFingerprintFlag(t *testing.T) {
 func TestLoginWithWrongPassword(t *testing.T) {
 	n := startNode(t, "leader", noGPU)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	r := admin.run("yes\nnot the password\n", "login", n.url())
 	if r.code != 1 || !strings.Contains(r.stderr, "the password is wrong") {
 		t.Errorf("homestead login with a wrong password = %v, want exit 1, saying the password is wrong", r)
@@ -334,7 +338,8 @@ func TestLoginToAnotherClusterRevokesNothing(t *testing.T) {
 	}
 	firstCluster := c.admin.api(t)
 	other := startNode(t, "other", noGPU)
-	setUp(t, other, userOf(t, other).initialized(t, other))
+	userOf(t, other).initialized(t, other)
+	setUp(t, other)
 
 	r := c.admin.succeeds(t, "yes\n"+password+"\n", "login", other.url())
 	wantIn(t, "the login to another cluster's output", r.stdout, "another cluster", first.TokenID)
@@ -352,7 +357,8 @@ func TestLoginToAnotherClusterRevokesNothing(t *testing.T) {
 func TestLoginFingerprintIsTheOneStatusShows(t *testing.T) {
 	n := startNode(t, "leader", noGPU)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	login := admin.succeeds(t, "yes\n"+password+"\n", "login", n.url())
 	status := admin.succeeds(t, "", "status")
 	if a, b := fingerprintIn(t, "login's output", login.stdout), fingerprintIn(t, "status's output", status.stdout); a != b {

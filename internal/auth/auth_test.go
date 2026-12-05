@@ -496,8 +496,8 @@ func TestLoginWithNoPassword(t *testing.T) {
 
 func wantNoPassword(t *testing.T, what string, err error) {
 	t.Helper()
-	if !errors.Is(err, ErrSetupNeeded) || errors.Is(err, ErrBadPassword) || !strings.Contains(err.Error(), "homestead reset-password") {
-		t.Fatalf("%s with no admin password = %v; want ErrSetupNeeded, saying to run homestead reset-password", what, err)
+	if !errors.Is(err, ErrSetupNeeded) || errors.Is(err, ErrBadPassword) || !strings.Contains(err.Error(), "Set password banner") {
+		t.Fatalf("%s with no admin password = %v; want ErrSetupNeeded, saying to set one from the page's Set password banner", what, err)
 	}
 }
 

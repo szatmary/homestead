@@ -270,19 +270,11 @@ func (u *user) succeeds(t *testing.T, stdin string, args ...string) result {
 	return r
 }
 
-// setupCodeLine finds the setup code that homestead init and homestead
-// reset-password print.
-var setupCodeLine = regexp.MustCompile(`(?m)^Setup code: ([A-Z0-9]{8})$`)
-
 // initialized runs homestead init as u on n, which must succeed, and returns
-// the setup code it printed, once n's member serves its port.
-func (u *user) initialized(t *testing.T, n *node) string {
+// once n's member serves its port.
+func (u *user) initialized(t *testing.T, n *node) {
 	t.Helper()
-	r := u.succeeds(t, "", "init")
-	m := setupCodeLine.FindStringSubmatch(r.stdout)
-	if m == nil {
-		t.Fatalf("homestead init printed no setup code: %v", r)
-	}
+	u.succeeds(t, "", "init")
 	n.await(t, "the member serves its port", func() bool {
 		conn, err := net.Dial("tcp", n.cfg.ListenAddr)
 		if err == nil {
@@ -290,7 +282,6 @@ func (u *user) initialized(t *testing.T, n *node) string {
 		}
 		return err == nil
 	})
-	return m[1]
 }
 
 // caOf returns the cluster CA certificate of n, a member, from its files.
@@ -303,9 +294,9 @@ func caOf(t *testing.T, n *node) []byte {
 	return certs.CA
 }
 
-// setUp sets the admin password on n with code, as the web page's setup form
-// does.
-func setUp(t *testing.T, n *node, code string) {
+// setUp sets the first admin password on n, with no code, as the web page's
+// Set password banner does.
+func setUp(t *testing.T, n *node) {
 	t.Helper()
 	client, err := transport.PublicClient(&net.Dialer{}, caOf(t, n), time.Now)
 	if err != nil {
@@ -313,7 +304,7 @@ func setUp(t *testing.T, n *node, code string) {
 	}
 	defer client.CloseIdleConnections()
 	setup := pbconnect.NewSetupServiceClient(connect.NewClient(connecthttp.NewTransport(client, n.url())))
-	if _, err := setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Code: code, Password: password}); err != nil {
+	if _, err := setup.Complete(t.Context(), &pb.SetupServiceCompleteRequest{Password: password}); err != nil {
 		t.Fatalf("SetupService.Complete = %v", err)
 	}
 }
@@ -350,7 +341,8 @@ func newCluster(t *testing.T, gpu nodeinfo.GPUSource) cluster {
 	t.Helper()
 	n := startNode(t, "leader", gpu)
 	admin := userOf(t, n)
-	setUp(t, n, admin.initialized(t, n))
+	admin.initialized(t, n)
+	setUp(t, n)
 	admin.succeeds(t, "yes\n"+password+"\n", "login", n.url())
 	return cluster{n: n, admin: admin}
 }
@@ -435,7 +427,7 @@ func (u *user) joining(addr string) (*syncBuffer, running) {
 }
 
 // running is a run of the tool that has not ended: its result comes once it
-// does.
+// Set password banner does.
 type running <-chan result
 
 // await returns the result of r, what, and fails the test unless it ends

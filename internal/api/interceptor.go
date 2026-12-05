@@ -29,8 +29,10 @@ func NewInterceptor(a *auth.Service) connect.ServerInterceptor {
 
 // authorize returns nil if the caller of the call whose context ctx is has
 // the access that procedure's policy states (Policies): anyone has
-// AccessNone; any other access, only the caller the call's cookie or token
-// proves, whom a authenticates now, and whose session or scope allows it.
+// AccessNone, and every access while no admin password is set, as the
+// cluster is open then; any other access, only the caller the call's cookie
+// or token proves, whom a authenticates now, and whose session or scope
+// allows it.
 // A call with no valid credential is Unauthenticated, and one whose caller
 // the access does not allow, PermissionDenied. A procedure with no policy,
 // or one whose access is unset, is refused, as Internal: the policy is
@@ -41,6 +43,13 @@ func authorize(ctx context.Context, a *auth.Service, procedure string) error {
 	case !ok || policy.Access == 0:
 		return fmt.Errorf("api: %s has no access policy, so no caller may call it", procedure)
 	case policy.Access == AccessNone:
+		return nil
+	}
+	set, err := a.PasswordSet()
+	if err != nil {
+		return err
+	}
+	if !set {
 		return nil
 	}
 	h, err := credentials(ctx)
@@ -92,6 +101,7 @@ func codes(errs Errors) []struct {
 		{auth.ErrRateLimited, connect.CodeResourceExhausted},
 		{auth.ErrSetupNeeded, connect.CodeFailedPrecondition},
 		{auth.ErrSetupDone, connect.CodeFailedPrecondition},
+		{auth.ErrPasswordSet, connect.CodeFailedPrecondition},
 		{auth.ErrPasswordLength, connect.CodeInvalidArgument},
 		{auth.ErrUnknownToken, connect.CodeNotFound},
 		{records.ErrInvalidName, connect.CodeInvalidArgument},

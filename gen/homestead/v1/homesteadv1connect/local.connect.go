@@ -77,8 +77,8 @@ var (
 // LocalServiceClient is a client for the homestead.v1.LocalService service.
 type LocalServiceClient interface {
 	// Init creates a new cluster with this node as its first member and
-	// leader, and returns the setup code with which the admin sets the
-	// password (spec §15, "Setup and login"). The daemon names the node after
+	// leader. The cluster has no admin password: its web page is open until
+	// one is set there (spec §15, "Setup and login"). The daemon names the node after
 	// the machine's hostname, as Join does; the user can rename it later with
 	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)
@@ -172,8 +172,8 @@ func (s LocalServiceJoinClientStream) Close() error {
 // LocalServiceHandler is an implementation of the homestead.v1.LocalService service.
 type LocalServiceHandler interface {
 	// Init creates a new cluster with this node as its first member and
-	// leader, and returns the setup code with which the admin sets the
-	// password (spec §15, "Setup and login"). The daemon names the node after
+	// leader. The cluster has no admin password: its web page is open until
+	// one is set there (spec §15, "Setup and login"). The daemon names the node after
 	// the machine's hostname, as Join does; the user can rename it later with
 	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)

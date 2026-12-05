@@ -22,7 +22,7 @@ import Settings from "./Settings.svelte";
 function renderSettings(overrides: FixtureOverrides = {}) {
   const clients = createClients(fixtureTransport(undefined, overrides));
   const onsessionend = vi.fn();
-  render(Settings, { props: { clients, onsessionend } });
+  render(Settings, { props: { clients, open: false, onsessionend } });
   return { onsessionend };
 }
 

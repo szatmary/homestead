@@ -16,8 +16,8 @@ import "homestead/v1/public.proto";
 // allow is refused with FailedPrecondition, and the message names the state.
 service LocalService {
   // Init creates a new cluster with this node as its first member and
-  // leader, and returns the setup code with which the admin sets the
-  // password (spec §15, "Setup and login"). The daemon names the node after
+  // leader. The cluster has no admin password: its web page is open until
+  // one is set there (spec §15, "Setup and login"). The daemon names the node after
   // the machine's hostname, as Join does; the user can rename it later with
   // NodesService.Update. Refused unless the daemon is UNINITIALIZED.
   rpc Init(LocalServiceInitRequest) returns (LocalServiceInitResponse);
@@ -103,7 +103,7 @@ enum NodeRole {
 message LocalServiceInitRequest {}
 
 message LocalServiceInitResponse {
-  string setup_code = 1; // the eight-character code that sets the admin password, at the web page's setup form
+  reserved 1; // setup_code: the cluster starts with no admin password, and needs no code to set one
 }
 
 message LocalServiceJoinRequest {

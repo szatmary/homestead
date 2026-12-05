@@ -70,18 +70,17 @@ func (d *daemonClient) fail(err error) error {
 }
 
 // initialize is `homestead init`: it makes a new cluster with this node its
-// first member, and prints the setup code.
+// first member.
 func (c *invocation) initialize(args []string) error {
 	d, _, err := c.localDaemon("init", args, NoOperand, noFlags)
 	if err != nil {
 		return err
 	}
 	defer d.close()
-	resp, err := d.local.Init(context.Background(), &pb.LocalServiceInitRequest{})
-	if err != nil {
+	if _, err := d.local.Init(context.Background(), &pb.LocalServiceInitRequest{}); err != nil {
 		return d.fail(err)
 	}
-	fmt.Fprintf(c.out, "This node is the first member of a new cluster, and leads it.\nSetup code: %s\nEnter the setup code at the web page's setup form, at this node's port, to set the admin password.\n", resp.GetSetupCode())
+	fmt.Fprint(c.out, "This node is the first member of a new cluster, and leads it.\nIts web page, at this node's port, needs no password until you set one there.\n")
 	return nil
 }
 

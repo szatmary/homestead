@@ -48,7 +48,7 @@ const Usage = `usage:
 Local commands call this machine's daemon, as root. Each takes
 [--data-dir DIR], the daemon's data directory.
   homestead init                       make a new cluster, with this node its first
-                                       member, and print the setup code
+                                       member
   homestead join [ADDRESS]             ask to join the cluster of the member at ADDRESS,
                                        HOST:PORT, print the join code, and wait for
                                        the approval

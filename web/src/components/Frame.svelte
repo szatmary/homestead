@@ -1,12 +1,13 @@
-<!-- The logged-in page's frame: a header with the one cluster status and a
-     log-out button, a sidebar of the areas that exist, and the page the hash
-     names. -->
+<!-- The page's frame: while the cluster has no password, the red banner
+     that says so; a header with the one cluster status and a log-out button;
+     a sidebar of the areas that exist; and the page the hash names. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Clients } from "../lib/api";
   import { Call } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
   import { parseRoute } from "../lib/route";
+  import OpenBanner from "./OpenBanner.svelte";
   import type { ClusterStore } from "../lib/state.svelte";
   import NodeDetail from "../routes/NodeDetail.svelte";
   import Nodes from "../routes/Nodes.svelte";
@@ -16,8 +17,19 @@
   let {
     clients,
     store,
+    open,
+    onpasswordset,
     onsessionend,
-  }: { clients: Clients; store: ClusterStore; onsessionend: (note: string) => void } = $props();
+    onstale,
+  }: {
+    clients: Clients;
+    store: ClusterStore;
+    // No admin password is set: every call is allowed with no session.
+    open: boolean;
+    onpasswordset: () => void;
+    onsessionend: (note: string) => void;
+    onstale: () => void;
+  } = $props();
 
   let hash = $state(location.hash);
   onMount(() => {
@@ -42,12 +54,19 @@
 </script>
 
 <div class="frame">
+  {#if open}
+    <div class="open">
+      <OpenBanner setup={clients.setup} auth={clients.auth} onset={onpasswordset} {onstale} />
+    </div>
+  {/if}
   <header class="top">
     <span class="brand">Homestead</span>
     <span class="status" class:healthy={health.healthy} role="status" aria-label="Cluster status">
       <span class="dot" aria-hidden="true"></span>{health.text}
     </span>
-    <button type="button" class="logout" disabled={logoutCall.running} onclick={logout}>Log out</button>
+    {#if !open}
+      <button type="button" class="logout" disabled={logoutCall.running} onclick={logout}>Log out</button>
+    {/if}
   </header>
 
   <nav class="side" aria-label="Areas">
@@ -70,7 +89,7 @@
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
       {/key}
     {:else if route.page === "settings"}
-      <Settings {clients} {onsessionend} />
+      <Settings {clients} {open} {onsessionend} />
     {:else}
       <h1>No such page</h1>
       <p>Nothing is at <bdi>{route.hash}</bdi>. <a href="#/">Go to the overview.</a></p>
@@ -82,11 +101,16 @@
   .frame {
     display: grid;
     grid-template-columns: 11rem minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     grid-template-areas:
+      "open open"
       "top top"
       "side page";
     min-height: 100vh;
+  }
+
+  .open {
+    grid-area: open;
   }
 
   .top {
@@ -162,8 +186,9 @@
   @media (max-width: 700px) {
     .frame {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto 1fr;
+      grid-template-rows: auto auto auto 1fr;
       grid-template-areas:
+        "open"
         "top"
         "side"
         "page";

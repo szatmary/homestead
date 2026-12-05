@@ -50,7 +50,7 @@ func loginError(base string, err error) error {
 		case connect.CodePermissionDenied:
 			return errors.New("the password is wrong")
 		case connect.CodeFailedPrecondition:
-			return errors.New("the cluster has no admin password yet: set one at the web page's setup form, with the setup code that homestead init printed")
+			return errors.New("the cluster has no admin password yet: set one at the web page, from its Set password banner")
 		}
 	}
 	return callError(base, err)

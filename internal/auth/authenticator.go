@@ -31,7 +31,10 @@ var (
 	ErrUnauthenticated = errors.New("auth: not authenticated")
 	// ErrSetupNeeded means no admin password is set, so no login can
 	// succeed.
-	ErrSetupNeeded = errors.New("auth: no admin password is set: set one with the setup code that homestead init printed, or run homestead reset-password on a leader-eligible node for a new code")
+	ErrSetupNeeded = errors.New("auth: no admin password is set: set one at the web page, from its Set password banner")
+	// ErrPasswordSet means the first admin password, which needs no setup
+	// code, was to be set, but one is set already.
+	ErrPasswordSet = errors.New("auth: an admin password is set already: change it after logging in, or set a new one with the setup code that homestead reset-password prints")
 	// ErrSetupDone means no setup code is outstanding: setup was completed
 	// with the last one. homestead reset-password issues another.
 	ErrSetupDone = errors.New("auth: setup is done: no setup code is outstanding; homestead reset-password issues a new one")
