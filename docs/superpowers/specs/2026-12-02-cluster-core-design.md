@@ -167,7 +167,8 @@ mode 0700.
 | `node.key` | joining nodes and members | The node's three private keys: one for its node certificate, one for its web certificate, and one for unwrapping the data key. Never leaves the machine. |
 | `node.crt`, `ca.crt` | members | The node's certificate and the cluster CA certificate. |
 | `web.crt`, `web-ca.crt` | members | The node's web certificate and the web CA certificate. |
-| `members.json` | members | A cached copy of the member list and last known peer addresses. |
+| `peers.json` | members | The last known address of each peer, which every member saves to reconnect after a restart. |
+| `members.json` | workers | A cached copy of the member list, which a worker receives from the leader. |
 | `store.db` | leader-eligible nodes | The store. |
 
 The daemon refuses to start, with an error naming the file, if a key file is
@@ -424,8 +425,9 @@ first kind.
   decide trust.
 - Every heartbeat reply includes the sender's list of known peers and their
   addresses. This is how a node on another subnet, which joined by address
-  and cannot see announcements, learns about the rest of the cluster. Nodes
-  cache the list in `members.json` to reconnect after a restart.
+  and cannot see announcements, learns about the rest of the cluster. Every
+  member caches the last address of each peer in `peers.json` to reconnect
+  after a restart.
 
 ### The cluster name
 
