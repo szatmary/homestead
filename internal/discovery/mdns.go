@@ -123,22 +123,22 @@ func (m mdns) Announce(ctx context.Context, a Announcement) error {
 	}, ip)
 }
 
-// publishable returns the IPv4 address and the port of addr, host:port, or
-// an error saying why mDNS cannot publish it.
+// publishable returns the IPv4 address (CheckIPv4) and the port of addr,
+// host:port, or an error saying why mDNS cannot publish it.
 func publishable(addr string) (net.IP, int, error) {
 	host, portText, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, 0, fmt.Errorf("the address %q is not host:port: %w", addr, err)
 	}
-	ip := net.ParseIP(host).To4()
-	if ip == nil {
-		return nil, 0, fmt.Errorf("the host of the address %q is not an IPv4 address, which mDNS publishes", addr)
+	ip := net.ParseIP(host)
+	if err := CheckIPv4(ip); err != nil {
+		return nil, 0, fmt.Errorf("the host of the address %q: %w", addr, err)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
 		return nil, 0, fmt.Errorf("the address %q has no port from 1 to 65535", addr)
 	}
-	return ip, port, nil
+	return ip.To4(), port, nil
 }
 
 // clusterHost is ClusterName's label, without the domain.
@@ -192,8 +192,8 @@ const maxPacket = 9000
 // ip, and this machine's own responders hear it too: a claim of host here
 // answers it.
 func (m mdns) holdersOf(ctx context.Context, host string, ip net.IP) (holders []net.IP, err error) {
-	if ip.To4() == nil {
-		return nil, fmt.Errorf("discovery: ask who holds %s from %s: it is not an IPv4 address, which mDNS publishes", host, ip)
+	if err := CheckIPv4(ip); err != nil {
+		return nil, fmt.Errorf("discovery: ask who holds %s from %s: %w", host, ip, err)
 	}
 	iface, err := interfaceOf(ip)
 	if err != nil {
@@ -272,8 +272,8 @@ func answersTo(question *dns.Msg, packet []byte) []net.IP {
 // interface that holds ip alone, until ctx is done. dnssd probes the
 // service's names first, and renames what another machine holds.
 func (m mdns) announce(ctx context.Context, cfg dnssd.Config, ip net.IP) error {
-	if ip.To4() == nil {
-		return fmt.Errorf("discovery: announce %s at %s: it is not an IPv4 address, which mDNS publishes", cfg.Name, ip)
+	if err := CheckIPv4(ip); err != nil {
+		return fmt.Errorf("discovery: announce %s at %s: %w", cfg.Name, ip, err)
 	}
 	iface, err := interfaceOf(ip)
 	if err != nil {

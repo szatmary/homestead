@@ -88,10 +88,10 @@ type Config struct {
 	// DataDir holds the node's files (nodefiles).
 	DataDir string
 	// ListenAddr is the address the node's one port listens on, host:port,
-	// as homestead daemon's --listen gives it. Its host is an IP address, or
-	// none, or an unspecified one, which listens on every address of the
-	// machine; it decides where the node is reached on the local network
-	// (lanAddress).
+	// as homestead daemon's --listen gives it. Its host is an IPv4 address,
+	// or a loopback one, or none, or an unspecified one, which listens on
+	// every address of the machine (listenAddrOf); it decides where the node
+	// is reached on the local network (lanAddress).
 	ListenAddr string
 	// Hostname is the machine's hostname, one DNS label (ca.CheckLabel),
 	// which certificates name.
@@ -117,8 +117,8 @@ type Config struct {
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
 // or an error naming the first required field that is unset, ListenAddr if
-// it names no port, or a host that is not an IP address, or Hostname if it
-// is not one DNS label.
+// it names no port, or a host at which the node could not be announced, or
+// Hostname if it is not one DNS label.
 func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
 		name  string
@@ -151,10 +151,15 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 
 // listenAddrOf returns the IP and the port of addr, a ListenAddr: ip is nil
 // if addr names no host, or an unspecified one, as ":7443" and
-// "0.0.0.0:7443" do, which listen on every address of the machine. An addr
-// that names no port is an error, as is one whose host is not an IP address:
-// the daemon does not resolve a name, which may stand for another address
-// than the one its port listens on, and that it announces (lanAddress).
+// "0.0.0.0:7443" do, which listen on every address of the machine. An
+// IPv4-mapped IPv6 address is its IPv4 one.
+//
+// It is an error, saying what --listen takes, if addr names no port, or a
+// host at which the node could not be announced (lanAddress): one that is not
+// an IP address, as the daemon does not resolve a name, which may stand for
+// another address than the one its port listens on; or an IP address that
+// discovery cannot announce at (discovery.CheckIPv4), unless it is loopback,
+// at which the node announces nothing.
 func listenAddrOf(addr string) (ip net.IP, port string, err error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -166,14 +171,22 @@ func listenAddrOf(addr string) (ip net.IP, port string, err error) {
 	if host == "" {
 		return nil, port, nil
 	}
+	takes := fmt.Sprintf("--listen takes an IPv4 address, or no host, as in %q, which listens on every address", ":"+port)
 	parsed, err := netip.ParseAddr(host)
 	if err != nil {
-		return nil, "", fmt.Errorf("%q names the host %q, which is not an IP address: --listen takes an IP address, or no host, as in %q, which listens on every address", addr, host, ":"+port)
+		return nil, "", fmt.Errorf("%q names the host %q, which is not an IP address: %s", addr, host, takes)
 	}
 	if parsed.IsUnspecified() {
 		return nil, port, nil
 	}
-	return net.IP(parsed.Unmap().AsSlice()), port, nil
+	ip = net.IP(parsed.Unmap().AsSlice())
+	if ip.IsLoopback() {
+		return ip, port, nil
+	}
+	if err := discovery.CheckIPv4(ip); err != nil {
+		return nil, "", fmt.Errorf("%q names the host %q, at which this node could not announce itself: %w: %s", addr, host, err, takes)
+	}
+	return ip, port, nil
 }
 
 // Core is one node's cluster engine. A Core made for a data directory with no
