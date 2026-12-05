@@ -356,10 +356,10 @@ func TestInitMakesAnOpenMember(t *testing.T) {
 	pageIsServed(t, core, r.cfg.ListenAddr)
 }
 
-// Init answers once the member's port accepts connections, however long
-// the member's first usage sample takes: the web page that init's answer
-// points to is there to open (spec §5).
-func TestInitAnswersOnceThePortAcceptsConnections(t *testing.T) {
+// Init answers once the member's port serves, and the port does not wait
+// for the member's first usage sample, however long it takes: the web page
+// that init's answer points to opens at once (spec §5).
+func TestInitAnswersOnceThePortServes(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
 	gpu := gatedGPU{open: make(chan struct{})}
 	defer close(gpu.open)
@@ -368,7 +368,7 @@ func TestInitAnswersOnceThePortAcceptsConnections(t *testing.T) {
 	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	accepts(t, "once Init has answered", cfg.ListenAddr)
+	pageIsServed(t, r.member(t), cfg.ListenAddr)
 }
 
 // Init on a machine whose port is in use fails with the error the member's
@@ -407,23 +407,11 @@ func (g gatedGPU) Read(ctx context.Context) (nodeinfo.GPUUsage, error) {
 	}
 }
 
-// accepts fails the test unless a connection to addr, a member's port,
-// succeeds now, when, as what says.
-func accepts(t *testing.T, when, addr string) {
-	t.Helper()
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("%s, a connection to the member's port, %s, fails: %v", when, addr, err)
-	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // pageIsServed fails the test unless the member serves the binary's web
-// page (webPage) at "/" of addr, as a browser opens it: with the web
-// certificate, which the web CA signed, at the cluster's name. The page's
-// own tests (page_test.go) say what the page serves, built or not.
+// page (webPage) at "/" of addr, as a browser opens it, within patience:
+// with the web certificate, which the web CA signed, at the cluster's name.
+// The page's own tests (page_test.go) say what the page serves, built or
+// not.
 func pageIsServed(t *testing.T, core *Core, addr string) {
 	t.Helper()
 	_, webCA := core.CACertificates()
@@ -431,7 +419,7 @@ func pageIsServed(t *testing.T, core *Core, addr string) {
 	if !roots.AppendCertsFromPEM(webCA) {
 		t.Fatal("the web CA certificate does not parse")
 	}
-	browser := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: ca.ClusterDNSName}}}
+	browser := &http.Client{Timeout: patience, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: ca.ClusterDNSName}}}
 	defer browser.CloseIdleConnections()
 	resp, err := browser.Get("https://" + addr + "/")
 	if err != nil {
@@ -624,8 +612,8 @@ func TestApprovedJoinThatCannotNoteItsMemberSaysWhy(t *testing.T) {
 // A join through a member's address sends the code, then, once the leader
 // approves the node, the outcome: the daemon is then a member of the
 // leader's cluster, and reaches the cluster through the member it joined
-// through. The outcome comes once the member's port accepts connections,
-// however long its first usage sample takes.
+// through. The outcome comes once the member's port serves, which does not
+// wait for its first usage sample, however long it takes.
 func TestJoinThroughAMember(t *testing.T) {
 	c := clock.NewFake(time.Now())
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
@@ -656,7 +644,7 @@ func TestJoinThroughAMember(t *testing.T) {
 	if err != nil || msg.GetOutcome().GetState() != pb.JoinState_JOIN_STATE_APPROVED || msg.GetOutcome().GetReason() != "" {
 		t.Fatalf("Join's next message is %v, %v; want the outcome, APPROVED", msg, err)
 	}
-	accepts(t, "once Join's outcome has come", cfg.ListenAddr)
+	pageIsServed(t, joiner.member(t), cfg.ListenAddr)
 	if _, err := stream.Receive(); !errors.Is(err, io.EOF) {
 		t.Fatalf("Join's stream goes on after the outcome: %v", err)
 	}

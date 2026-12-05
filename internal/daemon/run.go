@@ -88,21 +88,17 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
-	c.listened()
+	c.listening.happened()
 	boundPort, err := c.boundPort(ln)
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	// The first usage sample, which the heartbeats carry from the first, and
-	// answer a peer's with (heartbeatStatus), once the port listens: the port
-	// accepts connections meanwhile, and the server takes them once it starts,
-	// as a GPU's sample may take its time.
-	usage, err := c.sampler.Sample(ctx)
-	if err != nil {
-		return errors.Join(fmt.Errorf("daemon: run: the first usage sample: %w", err), ln.Close())
-	}
-	c.setUsage(usage)
 
+	// The port serves from as soon as it listens, and waits for nothing
+	// else. The heartbeats, which carry this node's usage (heartbeatStatus),
+	// wait for its first sample, which usage sampling takes at once, and
+	// which a GPU's reading may make slow: the runner's own, and a peer's
+	// that this node answers (afterFirstSample).
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h))
@@ -114,6 +110,11 @@ func (c *Core) runRole(ctx context.Context) error {
 		return nil
 	})
 	tasks.start("the heartbeat runner", func() error {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-c.sampled.done():
+		}
 		if err := runner.Run(ctx); ctx.Err() == nil {
 			return err
 		}
@@ -166,14 +167,15 @@ func (c *Core) boundPort(ln net.Listener) (uint16, error) {
 	return uint16(port), nil
 }
 
-// awaitPort returns once this node's port listens, as it does as the node's
-// first run of its tasks begins (runRole), or, if ctx ends first, ctx's
-// cause: the daemon's run ending, with its error, or the caller going away.
-// A caller that made this node a member waits for it before it says so, so
-// that the node's port, which it then points to, accepts connections.
+// awaitPort returns once this node's port listens, and so serves, as it
+// does as the node's first run of its tasks begins (runRole), or, if ctx
+// ends first, ctx's cause: the daemon's run ending, with its error, or the
+// caller going away. A caller that made this node a member waits for it
+// before it says so, so that the node's web page, which it then points to,
+// opens.
 func (c *Core) awaitPort(ctx context.Context) error {
 	select {
-	case <-c.listening:
+	case <-c.listening.done():
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("daemon: this node is a member, but its port did not open: %w", context.Cause(ctx))
@@ -190,6 +192,9 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //   - Any other goes to the public services alone: JoinService, the public
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
+//
+// A peer's Heartbeat waits for this node's first usage sample, which the
+// answer carries (afterFirstSample); no other call does.
 //
 // Every node call needs a certificate valid now, but RenewCert: a node whose
 // certificate expired while it was off renews with it (spec §9). The TLS
@@ -214,6 +219,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	services.Handle("/", publicMux)
 	nodeMux := http.NewServeMux()
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
+	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterFirstSample(services)))
 	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +228,22 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 			return
 		}
 		publicMux.ServeHTTP(w, r)
+	})
+}
+
+// afterFirstSample serves a call with next once this node has its first
+// usage sample, which a heartbeat's answer carries (heartbeatStatus): a
+// peer's heartbeat that comes sooner, as the port serves before the sample
+// is taken, waits for it. A call whose context ends first, as the run's
+// does when it stops, is refused, as Unavailable.
+func (c *Core) afterFirstSample(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-c.sampled.done():
+			next.ServeHTTP(w, r)
+		case <-r.Context().Done():
+			http.Error(w, "daemon: this node stopped before it had its first usage sample, which its heartbeat carries", http.StatusServiceUnavailable)
+		}
 	})
 }
 
@@ -357,11 +379,21 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 	}
 }
 
-// sampleUsage samples this node's usage every nodeinfo.SampleInterval until
-// ctx ends. A sample that fails is logged when the samples start failing,
-// or fail in a new way, and when they work again; meanwhile the heartbeats
-// carry on with the latest sample, whose time says how old it is.
+// sampleUsage samples this node's usage at once, and then every
+// nodeinfo.SampleInterval, until ctx ends. The first sample failing is an
+// error, which ends the run. A later sample that fails is logged when the
+// samples start failing, or fail in a new way, and when they work again;
+// meanwhile the heartbeats carry on with the latest sample, whose time says
+// how old it is.
 func (c *Core) sampleUsage(ctx context.Context) error {
+	usage, err := c.sampler.Sample(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("daemon: run: the first usage sample: %w", err)
+	}
+	c.setUsage(usage)
 	tick := c.cfg.Clock.NewTicker(nodeinfo.SampleInterval)
 	defer tick.Stop()
 	for {
@@ -383,12 +415,16 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 	}
 }
 
-// setUsage keeps u, this node's latest usage sample, in its history.
-func (c *Core) setUsage(u nodeinfo.Usage) { c.history.Add(c.id.ID, u) }
+// setUsage keeps u, this node's latest usage sample, in its history: the
+// first makes sampled happen.
+func (c *Core) setUsage(u nodeinfo.Usage) {
+	c.history.Add(c.id.ID, u)
+	c.sampled.happened()
+}
 
-// latestUsage is this node's latest usage sample. Each run of its tasks takes
-// one before it starts them, so a node with none is a programming error, and
-// latestUsage panics.
+// latestUsage is this node's latest usage sample. Its one caller, the
+// heartbeats, waits for the first (sampled), so a node with none is a
+// programming error, and latestUsage panics.
 func (c *Core) latestUsage() nodeinfo.Usage {
 	u, ok := c.history.Latest(c.id.ID)
 	if !ok {
@@ -396,3 +432,18 @@ func (c *Core) latestUsage() nodeinfo.Usage {
 	}
 	return u
 }
+
+// event is something that happens once in a Core's life, which callers wait
+// for: its channel is closed once it has happened, and stays closed.
+type event struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+func newEvent() *event { return &event{ch: make(chan struct{})} }
+
+// happened records that the event has happened; any later call does nothing.
+func (e *event) happened() { e.once.Do(func() { close(e.ch) }) }
+
+// done returns a channel that is closed once the event has happened.
+func (e *event) done() <-chan struct{} { return e.ch }
