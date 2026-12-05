@@ -553,7 +553,10 @@ func answerer(ctx context.Context) []*x509.Certificate {
 // approved checks APPROVED, and saves what it delivers: the node's
 // certificates; the cluster's node records: for a leader-eligible node as
 // its store, and for a worker, which holds no store, as its member list,
-// members.json (saveFirstMembers); and last, the node's priority, in
+// members.json (saveFirstMembers); the address the join called, as the last
+// known address of the member that sent APPROVED, in peers.json, so that a
+// node that starts again before it hears from any member reaches the cluster
+// through it; and last, the node's priority, in
 // node.json, which tells the node as it starts which of the two it holds
 // (spec §6). The node's own record must be APPROVED with its keys; its
 // certificates must pass issuedTo's checks against the cluster's CAs and
@@ -586,11 +589,14 @@ func (j *joiner) approved(t *trusted, msg *pb.JoinAwaitResponse, sender []*x509.
 		return uuid.Nil, err
 	}
 	if own.GetPriority() == pb.Priority_PRIORITY_NEVER {
-		err = j.saveFirstMembers(nodes, via)
+		err = j.saveFirstMembers(nodes)
 	} else {
 		err = j.seed(members)
 	}
 	if err != nil {
+		return uuid.Nil, err
+	}
+	if err := nodefiles.SavePeers(j.cfg.Dir, []nodefiles.Peer{{ID: via, Addr: j.addr}}); err != nil {
 		return uuid.Nil, err
 	}
 	return via, nodefiles.SavePriority(j.cfg.Dir, own.GetPriority())
@@ -623,18 +629,9 @@ func (j *joiner) sentBy(t *trusted, nodes map[uuid.UUID]*pb.NodeRecord, sender [
 }
 
 // saveFirstMembers saves a worker's first member list, members.json: nodes,
-// the node records APPROVED carries, as memberEntries gives them, with the
-// address the join called, j.addr, as the last known address of via, the
-// member that answered there and sent APPROVED, so that a worker that starts
-// again before it hears from any member reaches the cluster through it.
-func (j *joiner) saveFirstMembers(nodes map[uuid.UUID]*pb.NodeRecord, via uuid.UUID) error {
-	members := memberEntries(nodes)
-	for i := range members {
-		if members[i].ID == via {
-			members[i].Addr = j.addr
-		}
-	}
-	return nodefiles.SaveMembers(j.cfg.Dir, members)
+// the node records APPROVED carries, as memberEntries gives them.
+func (j *joiner) saveFirstMembers(nodes map[uuid.UUID]*pb.NodeRecord) error {
+	return nodefiles.SaveMembers(j.cfg.Dir, memberEntries(nodes))
 }
 
 // checkMembers checks node records that where says came, as in "APPROVED

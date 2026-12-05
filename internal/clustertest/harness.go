@@ -31,7 +31,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/join"
-	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
@@ -75,7 +74,6 @@ type Node struct {
 	log      *nodeLog
 	stop     context.CancelFunc // nil while the node is stopped
 	done     chan error         // Run's result
-	ran      bool               // the node has run before
 }
 
 // New returns an empty Cluster. t must be a synctest bubble's: New panics
@@ -145,17 +143,7 @@ func (c *Cluster) admit(n *Node, priority pb.Priority) {
 	if p := c.nextProgress(progress); p.State != pb.JoinState_JOIN_STATE_APPROVED || p.Err != nil {
 		c.t.Fatalf("clustertest: admit: %s reports %v, %v; want it APPROVED", n.Name, p.State, p.Err)
 	}
-	c.startJoined(n, leader)
-}
-
-// startJoined starts n, a node just approved through via, knowing only via's
-// address, as the daemon's join leaves it (daemon's joining.go). Every other
-// address it, and its peers, learn from heartbeats.
-func (c *Cluster) startJoined(n, via *Node) {
-	c.t.Helper()
 	c.Start(n)
-	c.hint(n, via)
-	synctest.Wait()
 }
 
 // join starts joining n, a new node that is not running, to the cluster
@@ -298,40 +286,42 @@ func (h hookHandler) WithGroup(name string) slog.Handler {
 	return hookHandler{Handler: h.Handler.WithGroup(name), log: h.log}
 }
 
-// Start starts n, stopped, again, from its files.
+// Start starts n, stopped, again, from its files. It knows the peers whose
+// addresses its files hold (peers.json), and learns the rest from
+// heartbeats, as a real node does.
 func (c *Cluster) Start(n *Node) {
 	c.t.Helper()
 	if n.stop != nil {
 		c.t.Fatalf("clustertest: Start(%s): it is running", n.Name)
 	}
-	restart := n.ran
 	core, err := daemon.NewCore(c.config(n))
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	c.run(n, core)
-	if !restart {
-		return
-	}
-	// A ranked node keeps no peer's address across a restart yet, so nodes
-	// that all restart at once could never find each other. Until each
-	// member caches the addresses it knows, a restarted node and every
-	// running node are given each other's address here.
-	for _, m := range c.nodes {
-		if m != n && m.stop != nil {
-			c.hint(n, m)
-			c.hint(m, n)
-		}
-	}
-	synctest.Wait()
 }
 
-// run runs core as n, until it is stopped.
+// StartRemoved starts n, stopped, again, from its files, as a node that its
+// cluster has removed while it was off: it learns so from the first member
+// it reaches, and stops on its own. It returns the error n stopped with.
+func (c *Cluster) StartRemoved(n *Node) error {
+	c.t.Helper()
+	if n.stop != nil {
+		c.t.Fatalf("clustertest: StartRemoved(%s): it is running", n.Name)
+	}
+	core, err := daemon.NewCore(c.config(n))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.launch(n, core)
+	return c.stoppedOnItsOwn(n)
+}
+
+// run runs core as n, until it is stopped. A node that stops as it starts
+// fails the test.
 func (c *Cluster) run(n *Node, core *daemon.Core) {
 	c.t.Helper()
-	ctx, stop := context.WithCancel(context.Background())
-	n.Core, n.stop, n.done = core, stop, make(chan error, 1)
-	go func() { n.done <- core.Run(ctx) }()
+	c.launch(n, core)
 	synctest.Wait()
 	select {
 	case err := <-n.done:
@@ -339,15 +329,13 @@ func (c *Cluster) run(n *Node, core *daemon.Core) {
 		c.t.Fatalf("clustertest: %s stopped as it started: %v", n.Name, err)
 	default:
 	}
-	n.ran = true
 }
 
-// hint tells a's table where b is.
-func (c *Cluster) hint(a, b *Node) {
-	c.t.Helper()
-	if err := a.Core.Table().Hint(membership.PeerAddr{ID: b.Core.ID(), Addr: b.addr}); err != nil {
-		c.t.Fatal(err)
-	}
+// launch runs core as n, in the background.
+func (c *Cluster) launch(n *Node, core *daemon.Core) {
+	ctx, stop := context.WithCancel(context.Background())
+	n.Core, n.stop, n.done = core, stop, make(chan error, 1)
+	go func() { n.done <- core.Run(ctx) }()
 }
 
 // Stop stops n and closes its store. Its files stay, for Start.

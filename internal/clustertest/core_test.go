@@ -539,3 +539,29 @@ func TestLeaderClientReachesTheLeader(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// After a power cut, every node starts again at once, and each knows its
+// peers only from peers.json: the cluster forms again, with one leader.
+func TestClusterFormsAgainAfterEveryNodeRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		first := c.Init()
+		second := c.AddMember(pb.Priority_PRIORITY_NORMAL, 2)
+		third := c.AddMember(pb.Priority_PRIORITY_NEVER, 4)
+		all := []*Node{first, second, third}
+		c.Advance(oneRound)
+		c.Eventually(leads(first, all...), "the first node does not lead")
+
+		for _, n := range all {
+			c.Stop(n)
+		}
+		for _, n := range all {
+			c.Start(n)
+		}
+		c.Advance(probation + oneRound)
+		leader := c.leader()
+		c.Eventually(leads(leader, all...), "the nodes do not agree on a leader after they all restart")
+		writeSetting(t, leader, records.SettingProbationSeconds, "30")
+		c.Eventually(c.storesEqual(first, second), "a write on the leader does not reach the other store")
+	})
+}

@@ -25,15 +25,14 @@ import (
 // it never replicates, merges, follows, leads, or runs housekeeping, and
 // holds no wrap of the data key. Its member view is the member list that a
 // leader-eligible node serves it (join.Server.Members), which it keeps in
-// members.json, with the last known address of each member, so that after a
-// restart it checks its peers against it until the stream is back.
+// members.json, so that after a restart it checks its peers against it until
+// the stream is back.
 
-// memberCache is a worker's member list as members.json holds it, with the
-// last known address of each member. A save that fails is logged at Error,
-// once until its error changes, and the save that works again at Info:
-// meanwhile the worker runs on with its member view, and tries the save
-// again at each look (take, readdress), but would start again from the list
-// last saved.
+// memberCache is a worker's member list as members.json holds it. A save that
+// fails is logged at Error, once until its error changes, and the save that
+// works again at Info: meanwhile the worker runs on with its member view, and
+// tries the save again with the next list (take), but would start again from
+// the list last saved.
 type memberCache struct {
 	dir      string
 	failures *failureLog[struct{}]
@@ -48,8 +47,8 @@ func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *m
 
 // checkCached returns an error unless members, a worker's member list as
 // members.json holds it, is one the worker can run with: each member has a
-// UUID, which no other has, is APPROVED or REMOVED, with a valid priority,
-// and has a node address as its last known address, or none; each APPROVED
+// UUID, which no other has, is APPROVED or REMOVED, with a valid priority;
+// each APPROVED
 // member's certificate key parses, as records.Check requires of its record
 // (records.ParseCertKey); and the list holds the worker itself.
 func checkCached(self uuid.UUID, members []nodefiles.Member) error {
@@ -71,29 +70,12 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 				return fmt.Errorf("member %s: cert_public_key: %w", m.ID, err)
 			}
 		}
-		if m.Addr != "" {
-			if _, err := transport.ParseNodeAddr(m.Addr); err != nil {
-				return fmt.Errorf("member %s: %w", m.ID, err)
-			}
-		}
 		seen[m.ID] = true
 	}
 	if !seen[self] {
 		return fmt.Errorf("it holds no entry for this node, %s", self)
 	}
 	return nil
-}
-
-// lastKnownAddrs returns the last known address of every approved member of
-// members but self that has one.
-func lastKnownAddrs(self uuid.UUID, members []nodefiles.Member) []membership.PeerAddr {
-	var addrs []membership.PeerAddr
-	for _, m := range members {
-		if m.ID != self && m.State == pb.NodeState_NODE_STATE_APPROVED && m.Addr != "" {
-			addrs = append(addrs, membership.PeerAddr{ID: m.ID, Addr: m.Addr})
-		}
-	}
-	return addrs
 }
 
 // followMembers keeps a worker's member view in step with the member list,
@@ -104,9 +86,7 @@ func lastKnownAddrs(self uuid.UUID, members []nodefiles.Member) []membership.Pee
 // leads. A stream that ends is followed again, from the node chosen then, at
 // the next membership.Interval; its error is logged at Warn when the errors
 // from that peer start or change, and the next list from it at Info. It
-// saves members.json whenever the table knows a new address for a member,
-// looking when the table or the member view changes and every
-// membership.Interval.
+// looks again when the table changes, and every membership.Interval.
 //
 // Two endings of a stream end followMembers with their error: a peer
 // refusing this node as removed (transport.ErrRemoved), which ends the node,
@@ -134,7 +114,6 @@ func (c *Core) followMembers(ctx context.Context) error {
 				following = c.followMembersOf(ctx, want, addr, failures)
 			}
 		}
-		c.cached.readdress(c.table.KnownAddrs())
 		var ended <-chan struct{} // nil, which never fires, while following none
 		if following != nil {
 			ended = following.done
@@ -223,7 +202,7 @@ func (c *Core) takeMembers(list join.MemberList) error {
 		c.table.Forget(id)
 	}
 	c.announceViewChange()
-	c.cached.take(list.Members, c.table.KnownAddrs())
+	c.cached.take(list.Members)
 	priority, ranked := c.view.own()
 	if !ranked {
 		return nil
@@ -237,59 +216,25 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	return change
 }
 
-// take saves members, a new member list, as members.json, with each member
-// at the address addrs, the table's, gives it, or at its last known address
-// if addrs gives none.
-func (m *memberCache) take(members []nodefiles.Member, addrs []membership.PeerAddr) {
+// take saves members, a new member list, as members.json, unless it holds
+// that already.
+func (m *memberCache) take(members []nodefiles.Member) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.saveLocked(members, addrs)
-}
-
-// readdress saves the list held again, as take does, if addrs gives a member
-// a new address.
-func (m *memberCache) readdress(addrs []membership.PeerAddr) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.saveLocked(m.members, addrs)
-}
-
-// saveLocked saves members, with the addresses addrs gives, unless members.json
-// holds that already. m.mu must be held.
-func (m *memberCache) saveLocked(members []nodefiles.Member, addrs []membership.PeerAddr) {
-	next := addressed(members, m.members, addrs)
-	if slices.EqualFunc(next, m.members, sameMember) {
+	if slices.EqualFunc(members, m.members, sameMember) {
 		return
 	}
-	if err := nodefiles.SaveMembers(m.dir, next); err != nil {
+	if err := nodefiles.SaveMembers(m.dir, members); err != nil {
 		m.failures.failed(struct{}{}, "saving this worker's member list failed: it runs on, and would start again from the list last saved", err)
 		return
 	}
 	m.failures.recovered(struct{}{}, "saving this worker's member list works again")
-	m.members = next
-}
-
-// addressed returns members, a member list, with each member at the address
-// addrs, a table's, gives it, or at the address held, a list before it, gives
-// it if addrs gives none.
-func addressed(members, held []nodefiles.Member, addrs []membership.PeerAddr) []nodefiles.Member {
-	known := make(map[uuid.UUID]string, len(held)+len(addrs))
-	for _, m := range held {
-		known[m.ID] = m.Addr
-	}
-	for _, p := range addrs {
-		known[p.ID] = p.Addr
-	}
-	next := slices.Clone(members)
-	for i := range next {
-		next[i].Addr = known[next[i].ID]
-	}
-	return next
+	m.members = members
 }
 
 // sameMember reports whether a and b say the same of a member.
 func sameMember(a, b nodefiles.Member) bool {
-	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority && a.Addr == b.Addr
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.CertPublicKey, b.CertPublicKey) && a.State == b.State && a.Priority == b.Priority
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers

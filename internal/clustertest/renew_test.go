@@ -120,9 +120,7 @@ func TestExpiredCertRenews(t *testing.T) {
 		c.Advance(twoRounds)
 		c.Eventually(leads(leader, leader, member), "the renewed member does not heartbeat with the leader")
 
-		c.Start(removed)
-		c.Advance(oneRound)
-		if err := c.stoppedOnItsOwn(removed); !errors.Is(err, daemon.ErrNodeRemoved) {
+		if err := c.StartRemoved(removed); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the removed node stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
 		// Refused as removed, it renewed nothing, and deleted its
@@ -145,8 +143,8 @@ func TestExpiredWorkerRenewsFromItsMemberList(t *testing.T) {
 		both := []*Node{leader, worker}
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, both...), "the worker does not take the first node to lead")
-		c.Eventually(func() bool { return cachedMembers(t, worker)[leader.Core.ID()].Addr == leader.addr },
-			"the worker's members.json does not hold the leader's address")
+		c.Eventually(func() bool { return cachedPeers(t, worker)[leader.Core.ID()] == leader.addr },
+			"the worker's peers.json does not hold the leader's address")
 
 		for _, n := range both {
 			c.Stop(n)

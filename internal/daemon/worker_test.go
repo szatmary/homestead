@@ -43,7 +43,7 @@ func joinedList(t *testing.T, first *Core, worker *nodefiles.Identity) []nodefil
 		t.Fatal(err)
 	}
 	return []nodefiles.Member{
-		{ID: first.ID(), CertPublicKey: firstKeys.Cert, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL, Addr: firstAddr},
+		{ID: first.ID(), CertPublicKey: firstKeys.Cert, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL},
 		{ID: worker.ID, CertPublicKey: workerKeys.Cert, State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NEVER},
 	}
 }
@@ -76,6 +76,10 @@ func workerFiles(t *testing.T, first *Core, list func(worker *nodefiles.Identity
 	if err := nodefiles.SaveMembers(dir, list(id)); err != nil {
 		t.Fatal(err)
 	}
+	// What the join saves: the address of the member it joined through.
+	if err := nodefiles.SavePeers(dir, []nodefiles.Peer{{ID: first.ID(), Addr: firstAddr}}); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -88,8 +92,8 @@ func newWorker(t *testing.T, first *Core, c clock.Clock) (*Core, string) {
 }
 
 // A member with no store is a worker: it starts from members.json, which
-// gives it its member view and the last known address of each peer, and it
-// is never eligible.
+// gives it its member view, and peers.json, the last known address of each
+// peer, and it is never eligible.
 func TestWorkerStartsFromItsMemberList(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
@@ -165,10 +169,6 @@ func TestNewCoreRefusesAWorkerWithABadMemberList(t *testing.T) {
 			list[0].Priority = pb.Priority(99)
 			return list
 		}, "priority"},
-		{"an address that is not a node address", func(list []nodefiles.Member) []nodefiles.Member {
-			list[0].Addr = "no port"
-			return list
-		}, "no port"},
 		{"an approved member whose certificate key does not parse", func(list []nodefiles.Member) []nodefiles.Member {
 			list[0].CertPublicKey = []byte("not a key")
 			return list
@@ -184,40 +184,50 @@ func TestNewCoreRefusesAWorkerWithABadMemberList(t *testing.T) {
 	}
 }
 
-// A worker keeps each list it takes in members.json, with each member's last
-// known address, and saves the list again when the table learns a member's
-// new address.
-func TestWorkerKeepsLastKnownAddresses(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	worker, dir := newWorker(t, first, fake)
+// A member saves the addresses its table knows in peers.json, and saves them
+// again when the table learns a new one.
+func TestMemberSavesPeerAddresses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		worker, dir := newWorker(t, first, fake)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- worker.savePeers(ctx) }()
 
-	// A list from the stream carries no address.
-	list, err := nodefiles.LoadMembers(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range list {
-		list[i].Addr = ""
-	}
-	other := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
-	otherID := uuid.MustParse(other.GetId())
-	list = append(list, nodefiles.Member{ID: otherID, CertPublicKey: other.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID})
-	if err := worker.takeMembers(join.MemberList{Members: list}); err != nil {
-		t.Fatal(err)
-	}
-	if got := savedAddrs(t, dir); len(got) != 3 || got[first.ID()] != firstAddr || got[otherID] != "" {
-		t.Fatalf("members.json holds the addresses %v; want three members, the first node at its last known address", got)
-	}
-
-	const otherAddr = "other.test:7443"
-	if err := worker.Table().Hint(membership.PeerAddr{ID: otherID, Addr: otherAddr}); err != nil {
-		t.Fatal(err)
-	}
-	worker.cached.readdress(worker.Table().KnownAddrs())
-	if got := savedAddrs(t, dir)[otherID]; got != otherAddr {
-		t.Fatalf("members.json holds the new member at %q, want the address the table learned, %q", got, otherAddr)
-	}
+		other := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID)
+		otherID := uuid.MustParse(other.GetId())
+		list, err := nodefiles.LoadMembers(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, nodefiles.Member{ID: otherID, CertPublicKey: other.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_AVOID})
+		if err := worker.takeMembers(join.MemberList{Members: list}); err != nil {
+			t.Fatal(err)
+		}
+		const otherAddr = "other.test:7443"
+		if err := worker.Table().Hint(membership.PeerAddr{ID: otherID, Addr: otherAddr}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		got, err := nodefiles.LoadPeers(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[uuid.UUID]string{first.ID(): firstAddr, otherID: otherAddr}
+		if len(got) != len(want) {
+			t.Fatalf("peers.json holds %v, want %v", got, want)
+		}
+		for _, p := range got {
+			if want[p.ID] != p.Addr {
+				t.Fatalf("peers.json holds %v, want %v", got, want)
+			}
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("savePeers returned %v, want nil once its context ends", err)
+		}
+	})
 }
 
 // A worker that the node whose member list it follows refuses as removed
@@ -326,18 +336,3 @@ type pipeAddr struct{}
 
 func (pipeAddr) Network() string { return "pipe" }
 func (pipeAddr) String() string  { return "pipe" }
-
-// savedAddrs returns the address of each member in dir's members.json, by
-// UUID.
-func savedAddrs(t *testing.T, dir string) map[uuid.UUID]string {
-	t.Helper()
-	members, err := nodefiles.LoadMembers(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addrs := make(map[uuid.UUID]string, len(members))
-	for _, m := range members {
-		addrs[m.ID] = m.Addr
-	}
-	return addrs
-}

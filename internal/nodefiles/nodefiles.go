@@ -33,6 +33,7 @@ const (
 	caCertFile    dataFile = "ca.crt"
 	webCACertFile dataFile = "web-ca.crt"
 	membersFile   dataFile = "members.json"
+	peersFile     dataFile = "peers.json"
 	storeFile     dataFile = "store.db"
 	socketFile    dataFile = "homestead.sock"
 )
@@ -100,15 +101,20 @@ type Local struct {
 // its peer checks, and its status. Name is the member's display name.
 // CertPublicKey is the PKIX DER of the member's ML-DSA-65 certificate key,
 // and Name, State and Priority are as its node record holds them: a REMOVED
-// member stays in the list, so the node can tell it so. Addr is its last
-// known address, host:port, or empty if none is known.
+// member stays in the list, so the node can tell it so.
 type Member struct {
 	ID            uuid.UUID    `json:"id"`
 	Name          string       `json:"name"`
 	CertPublicKey []byte       `json:"cert_public_key"`
 	State         pb.NodeState `json:"state"`
 	Priority      pb.Priority  `json:"priority"`
-	Addr          string       `json:"addr"`
+}
+
+// Peer is one entry of peers.json: the last address, host:port, at which a
+// member knew a peer.
+type Peer struct {
+	ID   uuid.UUID `json:"id"`
+	Addr string    `json:"addr"`
 }
 
 // ErrInsecure reports a key file readable by someone other than its owner.
@@ -130,6 +136,10 @@ func StorePath(dir string) string { return storeFile.in(dir) }
 
 // MembersPath is the path of the cached member list, members.json, in dir.
 func MembersPath(dir string) string { return membersFile.in(dir) }
+
+// PeersPath is the path of peers.json, the last known address of each peer,
+// in dir.
+func PeersPath(dir string) string { return peersFile.in(dir) }
 
 // LocalPath is the path of node.json, which holds Local, in dir.
 func LocalPath(dir string) string { return nodeJSONFile.in(dir) }
@@ -381,6 +391,24 @@ func LoadMembers(dir string) ([]Member, error) {
 	return m, nil
 }
 
+// SavePeers writes peers.json, atomically.
+func SavePeers(dir string, p []Peer) error {
+	return saveJSON(dir, peersFile, p)
+}
+
+// LoadPeers reads peers.json. A member that has known no peer's address yet
+// has saved none, so a missing file is no peers.
+func LoadPeers(dir string) ([]Peer, error) {
+	var p []Peer
+	if err := loadJSON(dir, peersFile, &p); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return p, nil
+}
+
 // dirMode is the data directory's mode (spec §6): root's alone. It holds the
 // node's keys, and the local socket, whose access is the local commands'
 // credential.
@@ -407,15 +435,15 @@ func PrepareDir(dir string) error {
 }
 
 // clusterFiles are the node's cluster state: its identity, which
-// SaveIdentity writes first, and then its certificates, member list, and
-// store.
-var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, storeFile}
+// SaveIdentity writes first, and then its certificates, member list, peer
+// addresses, and store.
+var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFile, caCertFile, webCACertFile, membersFile, peersFile, storeFile}
 
 // isIdentityFile reports whether f is one of the identity's files.
 func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
 
 // WipeCluster removes the node's cluster state: identity, certificates,
-// member list, and store. The directory and the control socket stay.
+// member list, peer addresses, and store. The directory and the control socket stay.
 func WipeCluster(dir string) error {
 	for _, f := range clusterFiles {
 		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {

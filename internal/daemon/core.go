@@ -18,6 +18,8 @@
 //     tells whether the node holds a store;
 //   - worker.go: a worker, a member that holds no store: its member list,
 //     from the Members stream and members.json, and the calls it serves;
+//   - peers.go: peers.json, the last known address of each peer, which every
+//     member saves, and calls at start;
 //   - lifecycle.go: changing a member's name and priority, removing a node,
 //     leaving the cluster, and the hand-off of a leader that ends its own
 //     eligibility;
@@ -346,6 +348,9 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 		return err
 	}
 	c.become(id, priority, m, view)
+	if err := c.hintCachedPeers(); err != nil {
+		return err
+	}
 	if err := c.hold(id, s, stamps); err != nil {
 		return err
 	}
@@ -363,8 +368,8 @@ func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) e
 
 // loadWorker sets up the state of a worker, which holds no store, from its
 // identity, certificates, and members, its member list as members.json
-// holds it, which must pass checkCached. The table starts with the last
-// known address of every approved member.
+// holds it, which must pass checkCached. The table starts with the
+// addresses peers.json holds.
 func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members []nodefiles.Member) error {
 	if err := checkCached(id.ID, members); err != nil {
 		return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
@@ -377,10 +382,8 @@ func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members
 	}
 	c.cached = newMemberCache(c.cfg.DataDir, members, c.cfg.Log)
 	c.become(id, pb.Priority_PRIORITY_NEVER, m, view)
-	for _, p := range lastKnownAddrs(id.ID, members) {
-		if err := c.table.Hint(p); err != nil {
-			return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
-		}
+	if err := c.hintCachedPeers(); err != nil {
+		return err
 	}
 	c.id = id // last: a Core with an identity is a member
 	return nil

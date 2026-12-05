@@ -75,7 +75,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	removed := make(chan error, 1)
 	callers := map[uuid.UUID]*caller{}
 	for {
-		addrsChanged := r.table.addrsChanged()
+		addrsChanged := r.table.AddrsChanged()
 		r.reconcile(ctx, callers, &wg, removed)
 		select {
 		case <-ctx.Done():

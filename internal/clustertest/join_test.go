@@ -210,7 +210,7 @@ func TestJoinApproveProducesMember(t *testing.T) {
 		}
 		savedPriority(t, n, pb.Priority_PRIORITY_NORMAL)
 
-		c.startJoined(n, leader)
+		c.Start(n)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, n), "the new member does not take the first node to lead")
 		c.Eventually(c.storesEqual(leader, n), "the new member's store does not come to match the leader's")
@@ -295,7 +295,7 @@ func TestJoinViaNonLeaderIsRelayed(t *testing.T) {
 		if p := c.approved(progress); p.Via != member.Core.ID() {
 			t.Errorf("APPROVED came through node %s, by the join's report, want the member the join called, %s", p.Via, member.Core.ID())
 		}
-		c.startJoined(n, member)
+		c.Start(n)
 		c.Eventually(c.storesEqual(leader, member, n), "the relayed node's store does not come to match the leader's")
 	})
 }
@@ -990,7 +990,7 @@ func TestRankedJoinerStartsWithSeededStore(t *testing.T) {
 			t.Fatalf("the approved node's store holds node records %v, want the leader's %v", got, want)
 		}
 
-		c.startJoined(n, leader)
+		c.Start(n)
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
@@ -1030,15 +1030,18 @@ func TestWorkerJoinerGetsNoStore(t *testing.T) {
 		if len(members) != len(want) {
 			t.Fatalf("the worker's members.json holds %d members, want %d", len(members), len(want))
 		}
-		addrs := map[uuid.UUID]string{leader.Core.ID(): leader.addr}
 		names := map[uuid.UUID]string{leader.Core.ID(): leader.Name, id: n.Name}
 		for _, m := range members {
-			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p || m.Addr != addrs[m.ID] {
-				t.Errorf("the worker's members.json holds %s, %v at %v, at %q; want the leader and the worker, APPROVED, each at its priority, and the leader at %s", m.ID, m.State, m.Priority, m.Addr, leader.addr)
+			if p, ok := want[m.ID]; !ok || m.State != pb.NodeState_NODE_STATE_APPROVED || m.Priority != p {
+				t.Errorf("the worker's members.json holds %s, %v at %v; want the leader and the worker, APPROVED, each at its priority", m.ID, m.State, m.Priority)
 			}
 			if m.Name != names[m.ID] {
 				t.Errorf("the worker's members.json names %s %q, want %q", m.ID, m.Name, names[m.ID])
 			}
+		}
+		peers, err := nodefiles.LoadPeers(n.dir)
+		if want := []nodefiles.Peer{{ID: leader.Core.ID(), Addr: leader.addr}}; err != nil || !reflect.DeepEqual(peers, want) {
+			t.Errorf("the worker's peers.json holds %v, %v; want the leader at the address it joined through, %v", peers, err, want)
 		}
 	})
 }
@@ -1066,11 +1069,9 @@ func TestWorkerJoinedThroughAMemberRecordsItsAddress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		addrs := map[uuid.UUID]string{member.Core.ID(): member.addr}
-		for _, m := range members {
-			if m.Addr != addrs[m.ID] {
-				t.Errorf("the worker's members.json holds %s at %q, want %q", m.ID, m.Addr, addrs[m.ID])
-			}
+		peers, err := nodefiles.LoadPeers(n.dir)
+		if want := []nodefiles.Peer{{ID: member.Core.ID(), Addr: member.addr}}; err != nil || !reflect.DeepEqual(peers, want) {
+			t.Errorf("the worker's peers.json holds %v, %v; want the member it joined through, %v", peers, err, want)
 		}
 		if len(members) != 3 {
 			t.Errorf("the worker's members.json holds %d members, want 3", len(members))
@@ -1243,7 +1244,7 @@ func TestNodeJoinedThroughAMemberLeavesTheClusterALeader(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.approved(progress)
-		c.startJoined(third, second)
+		c.Start(third)
 
 		all := []*Node{first, second, third}
 		c.Advance(probation + oneRound)

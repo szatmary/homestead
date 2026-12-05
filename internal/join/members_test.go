@@ -142,8 +142,8 @@ func TestFollowMembersAppliesEachList(t *testing.T) {
 		t.Fatalf("the first list applied is %+v, want the two members in order of UUID", first.Members)
 	}
 	for _, m := range first.Members {
-		if m.State != pb.NodeState_NODE_STATE_APPROVED || m.Addr != "" || len(m.CertPublicKey) == 0 {
-			t.Errorf("the list applied holds %+v, want an APPROVED member with its key and no address", m)
+		if m.State != pb.NodeState_NODE_STATE_APPROVED || len(m.CertPublicKey) == 0 {
+			t.Errorf("the list applied holds %+v, want an APPROVED member with its key", m)
 		}
 	}
 	held, ok, err := l.core.Store().Lookup(nodeKey(l.worker.ID))

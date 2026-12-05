@@ -119,6 +119,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		return nil
 	})
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
+	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("leaving", func() error {
 		select {
