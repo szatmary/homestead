@@ -20,7 +20,6 @@
     open,
     onpasswordset,
     onsessionend,
-    onstale,
   }: {
     clients: Clients;
     store: ClusterStore;
@@ -28,7 +27,6 @@
     open: boolean;
     onpasswordset: () => void;
     onsessionend: (note: string) => void;
-    onstale: () => void;
   } = $props();
 
   let hash = $state(location.hash);
@@ -56,7 +54,7 @@
 <div class="frame">
   {#if open}
     <div class="open">
-      <OpenBanner setup={clients.setup} auth={clients.auth} onset={onpasswordset} {onstale} />
+      <OpenBanner setup={clients.setup} onset={onpasswordset} />
     </div>
   {/if}
   <header class="top">

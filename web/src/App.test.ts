@@ -1,7 +1,9 @@
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.svelte";
+import { NodesServiceWatchResponseSchema } from "./gen/homestead/v1/public_pb";
 import { createClients } from "./lib/api";
 import { RECONNECT_DELAY_MS } from "./lib/state.svelte";
 import { held } from "./testing/dialog";
@@ -21,6 +23,8 @@ const LOGGED_IN: FixtureStart = { setupNeeded: false, passwordSet: true, loggedI
 const LOGGED_OUT: FixtureStart = { setupNeeded: false, passwordSet: true, loggedIn: false };
 const RESET: FixtureStart = { setupNeeded: true, passwordSet: true, loggedIn: false };
 const OPEN: FixtureStart = { setupNeeded: false, passwordSet: false, loggedIn: false };
+
+const PASSWORD_SET = "The password is set. Log in with it.";
 
 const loginHeading = () => screen.findByRole("heading", { name: "Log in to Homestead" });
 const setupHeading = () => screen.findByRole("heading", { name: "Reset the password" });
@@ -90,7 +94,7 @@ describe("the session", () => {
     await fireEvent.input(screen.getByLabelText("New password, again"), { target: { value: "correct horse" } });
     await fireEvent.click(screen.getByRole("button", { name: "Set the password" }));
     await loginHeading();
-    expect(screen.getByText("The password is set. Log in with it.")).toBeTruthy();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
   });
 
   it("asks Status again when Complete finds no setup code waiting, as when setup finished elsewhere", async () => {
@@ -146,33 +150,43 @@ describe("a cluster with no password", () => {
     expect(screen.queryByRole("heading", { name: "Change the password" })).toBeNull();
   });
 
-  it("sets the first password from the banner and logs in with it, so the same page carries on", async () => {
-    location.hash = "#/settings";
+  it("sets the first password from the banner, then asks to log in with it", async () => {
     renderApp(OPEN);
-    await screen.findByRole("heading", { name: "Settings" });
+    await screen.findByRole("banner");
     await setPassword("correct horse");
-    await vi.waitFor(() => expect(openBanner()).toBeNull());
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
-    // The session works: Settings now offers the change, and its calls pass.
-    expect(screen.getByRole("heading", { name: "Change the password" })).toBeTruthy();
-    expect(await screen.findByText("backup-script")).toBeTruthy();
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+    await fireEvent.input(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    expect(await screen.findByRole("button", { name: "Log out" })).toBeTruthy();
+    expect(openBanner()).toBeNull();
   });
 
-  it("asks Status again when a password was set first elsewhere, rather than show an error", async () => {
-    let passwordSet = false;
+  it("goes to Login, saying a password is set, when Watch ends Unauthenticated, even before the call that set it answers", async () => {
+    renderApp(OPEN, {
+      nodes: {
+        async *watch() {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          throw new ConnectError("no valid session", Code.Unauthenticated);
+        },
+      },
+    });
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+  });
+
+  it("goes to Login, rather than show an error, when a password was set first elsewhere", async () => {
     renderApp(OPEN, {
       setup: {
-        status: () => ({ needed: false, passwordSet }),
         complete: () => {
-          passwordSet = true;
           throw new ConnectError("auth: an admin password is set already", Code.FailedPrecondition);
         },
       },
     });
     await screen.findByRole("banner");
     await setPassword("correct horse");
-    await vi.waitFor(() => expect(openBanner()).toBeNull());
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

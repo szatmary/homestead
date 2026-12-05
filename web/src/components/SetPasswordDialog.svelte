@@ -1,9 +1,9 @@
 <!-- Sets the first admin password of a cluster that has none (public.proto,
-     SetupService.Complete with no code), then logs in with it, so the page
-     carries on where it was. -->
+     SetupService.Complete with no code). It does not log in: once a password
+     is set, the page's calls need a session, so the page goes to Login. -->
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
-  import type { AuthService, SetupService } from "../gen/homestead/v1/public_pb";
+  import type { SetupService } from "../gen/homestead/v1/public_pb";
   import { Call, staleOn } from "../lib/call.svelte";
   import { SET_FIRST_PASSWORD } from "../lib/outcomes";
   import { newPasswordProblem } from "../lib/rules";
@@ -11,17 +11,9 @@
 
   let {
     setup,
-    auth,
     onclose,
     onset,
-    onstale,
-  }: {
-    setup: Client<typeof SetupService>;
-    auth: Client<typeof AuthService>;
-    onclose: () => void;
-    onset: () => void;
-    onstale: () => void;
-  } = $props();
+  }: { setup: Client<typeof SetupService>; onclose: () => void; onset: () => void } = $props();
 
   const uid = $props.id();
   const call = new Call(SET_FIRST_PASSWORD);
@@ -37,17 +29,12 @@
       return;
     }
     // FailedPrecondition: a password was set first, in another tab or on
-    // another device.
+    // another device. Either way a password is set now.
     void call.run(
-      () =>
-        staleOn(Code.FailedPrecondition, async () => {
-          await setup.complete({ code: "", password });
-          await auth.login({ password });
-        }),
-      (answer) => {
+      () => staleOn(Code.FailedPrecondition, () => setup.complete({ code: "", password })),
+      () => {
         frame.close();
-        if (answer === "stale") onstale();
-        else onset();
+        onset();
       },
     );
   }

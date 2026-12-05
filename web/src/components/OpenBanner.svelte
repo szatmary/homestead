@@ -3,20 +3,10 @@
      Access). Its button sets one. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
-  import type { AuthService, SetupService } from "../gen/homestead/v1/public_pb";
+  import type { SetupService } from "../gen/homestead/v1/public_pb";
   import SetPasswordDialog from "./SetPasswordDialog.svelte";
 
-  let {
-    setup,
-    auth,
-    onset,
-    onstale,
-  }: {
-    setup: Client<typeof SetupService>;
-    auth: Client<typeof AuthService>;
-    onset: () => void;
-    onstale: () => void;
-  } = $props();
+  let { setup, onset }: { setup: Client<typeof SetupService>; onset: () => void } = $props();
 
   let setting = $state(false);
 </script>
@@ -27,7 +17,7 @@
 </div>
 
 {#if setting}
-  <SetPasswordDialog {setup} {auth} onclose={() => (setting = false)} {onset} {onstale} />
+  <SetPasswordDialog {setup} onclose={() => (setting = false)} {onset} />
 {/if}
 
 <style>

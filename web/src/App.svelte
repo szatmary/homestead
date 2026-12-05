@@ -22,13 +22,15 @@
     // open: no admin password is set, so no call needs a session.
     | { name: "frame"; store: ClusterStore; open: boolean };
 
+  // Login's note once a password is set, from any screen that set it.
+  const PASSWORD_SET = "The password is set. Log in with it.";
+
   let screen = $state.raw<Screen>({ name: "checking" });
   // Calls that answer after the page is gone change nothing: above all, they
   // start no store, which nothing would stop.
   let destroyed = false;
 
   async function check(): Promise<void> {
-    if (screen.name === "frame") screen.store.stop();
     screen = { name: "checking" };
     let status: { needed: boolean; passwordSet: boolean };
     try {
@@ -51,12 +53,6 @@
     screen = { name: "frame", store, open };
   }
 
-  // The first password is set, and the page logged in with it: the same
-  // Frame carries on, without the banner.
-  function passwordSet(): void {
-    if (screen.name === "frame") screen = { ...screen, open: false };
-  }
-
   function showLogin(note: string | null): void {
     if (screen.name === "frame") screen.store.stop();
     screen = { name: "login", note };
@@ -65,8 +61,11 @@
   onMount(() => {
     void check();
     // Only the Frame's calls need a session, so only they can lead to Login.
+    // On an open Frame, that means a password is set now: Watch, which
+    // started with no session, ends Unauthenticated as soon as one is, even
+    // before the call that set it answers.
     return clients.onUnauthenticated(() => {
-      if (screen.name === "frame") showLogin(null);
+      if (screen.name === "frame") showLogin(screen.open ? PASSWORD_SET : null);
     });
   });
 
@@ -92,7 +91,7 @@
   {:else if screen.name === "setup"}
     <Setup
       setup={clients.setup}
-      oncomplete={() => showLogin("The password is set. Log in with it.")}
+      oncomplete={() => showLogin(PASSWORD_SET)}
       onstale={() => void check()}
     />
   {:else if screen.name === "login"}
@@ -102,9 +101,8 @@
       {clients}
       store={screen.store}
       open={screen.open}
-      onpasswordset={passwordSet}
+      onpasswordset={() => showLogin(PASSWORD_SET)}
       onsessionend={showLogin}
-      onstale={() => void check()}
     />
   {:else}
     <main class="card">
