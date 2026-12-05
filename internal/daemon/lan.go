@@ -78,8 +78,10 @@ func (c *Core) announceAndBrowse(ctx context.Context, ip net.IP) error {
 }
 
 // takeAnnouncements browses the local network until ctx ends, and hints the
-// Table with each announcement of this cluster it finds. A hint the Table
-// refuses is logged at Warn: the node runs on without it.
+// Table with each announcement of this cluster it finds. The Table drops,
+// with no error, a hint for this node itself or for a node that is not a
+// member; it refuses one whose address is not a node address, which is
+// logged at Warn: the node runs on without it.
 func (c *Core) takeAnnouncements(ctx context.Context) error {
 	found, err := c.cfg.Discoverer.Browse(ctx)
 	if err != nil {
