@@ -3,11 +3,16 @@
 // browse for each other, and the leader holds the cluster's name, once it
 // has asked who holds it. An announcement is only a hint of where a member
 // may be reached; trust is decided by the peer checks, never by discovery.
+// It also resolves a host name in .local, by mDNS, for every connection
+// Homestead opens (Dialer).
 //
 // The files split it by responsibility:
 //   - discovery.go: the Discoverer, which the daemon uses, and what it
 //     announces;
-//   - mdns.go: the one real Discoverer, multicast DNS (NewMDNS);
+//   - mdns.go: the one real Discoverer, multicast DNS (NewMDNS), and the
+//     one-shot question for a host's address (ask);
+//   - dialer.go: the Dialer, which resolves a .local name with that
+//     question before it dials;
 //   - lan.go: this machine's address on the local network, and the
 //     interface that holds it.
 package discovery

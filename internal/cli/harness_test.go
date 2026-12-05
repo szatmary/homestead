@@ -505,23 +505,29 @@ func stubDaemon(t *testing.T, local stubLocal) string {
 }
 
 // stubLocal is the LocalService of stubDaemon: its Leave answers as leave
-// says; its Join sends a join code, and then waits for the caller to go away;
-// and its Status reports states, one a call, and the last of them from then
-// on.
+// says; its Join sends join, and then waits for the caller to go away; and
+// its Status reports states, one a call, and the last of them from then on.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
 	leave    func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
+	join     []*pb.LocalServiceJoinResponse
 	states   []pb.DaemonState
 	statuses *atomic.Int32 // the Status calls taken
 }
+
+// sendsCode is what the Join of a stubLocal sends that is waiting for its
+// approval: a join code.
+var sendsCode = []*pb.LocalServiceJoinResponse{{Event: &pb.LocalServiceJoinResponse_Code{Code: "123456"}}}
 
 func (s stubLocal) Leave(_ context.Context, req *pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error) {
 	return s.leave(req)
 }
 
 func (s stubLocal) Join(ctx context.Context, _ *pb.LocalServiceJoinRequest, stream pbconnect.LocalServiceJoinServerStream) error {
-	if err := stream.Send(&pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Code{Code: "123456"}}); err != nil {
-		return err
+	for _, msg := range s.join {
+		if err := stream.Send(msg); err != nil {
+			return err
+		}
 	}
 	<-ctx.Done()
 	return ctx.Err()

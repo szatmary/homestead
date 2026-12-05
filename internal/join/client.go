@@ -109,6 +109,10 @@ type Progress struct {
 	// Err is a problem: one that Join works around, by calling again, in
 	// every Progress but the last, or what ended the join in the last.
 	Err error
+	// Outcome marks the last Progress, the join's outcome, whose Err, if
+	// any, ended the join: an Err in any other is a problem that Join works
+	// around.
+	Outcome bool
 }
 
 // Join joins this machine to a cluster, through the member at cfg.Addr. It
@@ -122,13 +126,14 @@ type Progress struct {
 //     (mendable), as when no member answers, the leader changes, or an
 //     answer is lost; or a leader that holds no record of the join, in which
 //     case Join begins the exchange again, with a new code;
-//   - last, the outcome. APPROVED, naming the member it joined through
-//     (Via): Join has saved the node's certificates, the cluster's node
-//     records: for a leader-eligible node as its store, and for a worker as
-//     its member list (members.json), with the address of the member it
-//     joined through, and the node's priority, in node.json. REJECTED, with
-//     the leader's reason, and an error that satisfies errors.Is(err,
-//     ErrRejected). Or the error that ended the join.
+//   - last, the outcome, which alone is marked Outcome. APPROVED, naming the
+//     member it joined through (Via): Join has saved the node's
+//     certificates, the cluster's node records: for a leader-eligible node
+//     as its store, and for a worker as its member list (members.json), with
+//     the address of the member it joined through, and the node's priority,
+//     in node.json. REJECTED, with the leader's reason, and an error that
+//     satisfies errors.Is(err, ErrRejected). Or the error that ended the
+//     join.
 //
 // Any other failed call ends the join. The channel closes after the
 // outcome. A join that ends other than APPROVED removes what it wrote to
@@ -188,6 +193,7 @@ type joiner struct {
 func (j *joiner) run(ctx context.Context) {
 	defer close(j.progress)
 	outcome := j.join(ctx)
+	outcome.Outcome = true
 	if outcome.State != pb.JoinState_JOIN_STATE_APPROVED {
 		if err := nodefiles.WipeCluster(j.cfg.Dir); err != nil {
 			outcome.Err = errors.Join(outcome.Err, fmt.Errorf("join: remove what the join wrote: %w", err))

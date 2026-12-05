@@ -30,10 +30,11 @@ var (
 // join is LocalService.Join: it joins this uninitialized node to a cluster
 // (join.Join), named after the machine's hostname, and sends each message of
 // the call's stream with send: the clusters found, if a join with no address
-// finds more than one, or the join's codes, and then its outcome: APPROVED
-// once the member's port accepts connections (Core.awaitPort), as the run
-// loop runs it. The daemon is Joining for as long as the call lasts; a
-// member once the node is approved, and uninitialized again otherwise.
+// finds more than one, or the join's codes and the problems it works around
+// (follow), and then its outcome: APPROVED once the member's port accepts
+// connections (Core.awaitPort), as the run loop runs it. The daemon is
+// Joining for as long as the call lasts; a member once the node is approved,
+// and uninitialized again otherwise.
 //
 // A caller that goes away, which ends ctx, abandons the join: join.Join
 // deletes what it wrote. Its files decide the daemon's state once it ends,
@@ -128,23 +129,43 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 	return nil, nil, last.Err
 }
 
-// follow sends each new code of a join's progress with send, and returns
-// the join's last progress, its outcome, once the join has ended. A send
-// that fails, as when the caller went away, abandons the join: its error is
-// returned, once the join has ended.
+// follow sends with send each new code of a join's progress, and each
+// problem that the join works around, by calling again, when it first
+// happens, and again whenever it changes: a retry that meets the same
+// problem sends nothing new, and logs nothing new. A problem that comes back
+// after the join went on without one has changed. It returns the join's last
+// progress, its outcome, once the join has ended; the outcome's error is the
+// call's, logged once, as the join's end. A send that fails, as when the
+// caller went away, abandons the join: its error is returned, once the join
+// has ended.
 func (d *Daemon) follow(progress <-chan join.Progress, send func(*pb.LocalServiceJoinResponse) error, abandon context.CancelFunc) (last join.Progress, sendErr error) {
-	var code string
+	var code, problem string // the last of each sent; problem is "" while the join goes on without one
 	for p := range progress {
 		last = p
-		if p.Err != nil {
-			d.cfg.Log.Info("join: a problem", "state", p.State, "err", p.Err)
+		var news []*pb.LocalServiceJoinResponse
+		if p.Code != "" && p.Code != code {
+			code = p.Code
+			news = append(news, &pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Code{Code: code}})
 		}
-		if p.Code == "" || p.Code == code || sendErr != nil {
-			continue
+		switch {
+		case p.Outcome:
+			if p.Err != nil {
+				d.cfg.Log.Info("join: the join ended", "state", p.State, "err", p.Err)
+			}
+		case p.Err == nil:
+			problem = ""
+		case p.Err.Error() != problem:
+			problem = p.Err.Error()
+			d.cfg.Log.Info("join: a problem: the join keeps trying", "state", p.State, "err", p.Err)
+			news = append(news, &pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Problem{Problem: problem}})
 		}
-		code = p.Code
-		if sendErr = send(&pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Code{Code: code}}); sendErr != nil {
-			abandon()
+		for _, msg := range news {
+			if sendErr != nil {
+				break
+			}
+			if sendErr = send(msg); sendErr != nil {
+				abandon()
+			}
 		}
 	}
 	return last, sendErr

@@ -58,12 +58,13 @@ func run(args []string) int {
 
 // toolEnv is the command-line tool's Env, from this process: the system's
 // data directory, the user's config directory, which the tool asks
-// os.UserConfigDir for when a command needs it (cli.Env), and whether
+// os.UserConfigDir for when a command needs it (cli.Env), the network, on
+// which a .local name is resolved by mDNS (discovery.Dialer), and whether
 // standard input is a terminal.
 func toolEnv() cli.Env {
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
-		Dialer:     &net.Dialer{},
+		Dialer:     discovery.NewDialer(),
 		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
 	}
 }
@@ -149,7 +150,7 @@ func runDaemon(args []string) (err error) {
 		Hostname:   hostname,
 		Facts:      facts,
 		Clock:      clock.Real(),
-		Dialer:     &net.Dialer{},
+		Dialer:     discovery.NewDialer(),
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
