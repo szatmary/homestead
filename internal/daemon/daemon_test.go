@@ -30,6 +30,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -89,7 +90,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Discoverer: quietLAN{},
+		Discoverer: discoverytest.LAN{},
 		GPU:        noGPU{},
 		Log:        slog.New(slog.DiscardHandler),
 	}
@@ -464,11 +465,11 @@ func TestJoinWhenJoiningRefused(t *testing.T) {
 // nothing.
 func TestJoinWithTwoClustersListsThem(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	cfg.Discoverer = announced{
+	cfg.Discoverer = discoverytest.LAN{BrowseEnds: true, Found: []discovery.Announcement{
 		{Cluster: "fingerprint-b", Node: uuid.New(), Addr: "192.0.2.2:7443"},
 		{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.1:7443"},
 		{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.3:7443"},
-	}
+	}}
 	r := startDaemon(t, cfg)
 	before := dirHash(t, cfg.DataDir)
 	msgs, err := joined(t.Context(), r.client, "")
@@ -494,7 +495,7 @@ func TestJoinWithTwoClustersListsThem(t *testing.T) {
 // NotFound, and asks for an address.
 func TestJoinWithNoAddressNeedsACluster(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	cfg.Discoverer = announced{}
+	cfg.Discoverer = discoverytest.LAN{BrowseEnds: true}
 	r := startDaemon(t, cfg)
 	_, err := joined(t.Context(), r.client, "")
 	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "give an address") {
@@ -516,32 +517,6 @@ func TestJoinWithABadAddressRefused(t *testing.T) {
 	if r.d.State() != Uninitialized || dirHash(t, r.cfg.DataDir) != before {
 		t.Errorf("after a refused Join, the state is %v, and the files changed: %v; want UNINITIALIZED, none", r.d.State(), dirHash(t, r.cfg.DataDir) != before)
 	}
-}
-
-// announced is a Discoverer, for a node that joins with no address, whose
-// browse finds its announcements at once, and then ends: the join need not
-// wait out its browse window, by a clock these tests never advance.
-type announced []discovery.Announcement
-
-func (announced) LANAddress() (net.IP, error) {
-	return nil, errors.New("daemon test: a joining node needs no address on the local network")
-}
-
-func (a announced) Browse(context.Context) (<-chan discovery.Announcement, error) {
-	found := make(chan discovery.Announcement, len(a))
-	for _, x := range a {
-		found <- x
-	}
-	close(found)
-	return found, nil
-}
-
-func (announced) Announce(context.Context, discovery.Announcement) error {
-	return errors.New("daemon test: a joining node announces nothing")
-}
-
-func (announced) AnnounceClusterName(context.Context, net.IP) error {
-	return errors.New("daemon test: a joining node announces no name")
 }
 
 // A node approved, which cannot note the address of the member it joined
