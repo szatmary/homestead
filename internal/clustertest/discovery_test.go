@@ -46,9 +46,10 @@ func endedBy(t *testing.T, c *Cluster, n *Node, at, deadline time.Time) {
 	}
 }
 
-// Every member announces itself, and browses: the members find each other's
-// addresses on the LAN, the first member, which joined through none, and a
-// worker among them.
+// Every member announces itself, and browses. After a power cut in which
+// every machine got a new address, as DHCP may give, no address that
+// peers.json holds reaches a peer: the members, a worker among them, find
+// each other's new addresses by discovery alone.
 func TestMembersFindEachOtherByDiscovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewOnLAN(t)
@@ -56,11 +57,21 @@ func TestMembersFindEachOtherByDiscovery(t *testing.T) {
 		ranked := c.AddMember(pb.Priority_PRIORITY_NORMAL, 2)
 		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 2)
 		all := []*Node{first, ranked, worker}
+		c.Advance(oneRound)
+		c.Eventually(leads(first, all...), "the first node does not lead")
+
+		for _, n := range all {
+			c.Stop(n)
+			c.Readdress(n)
+		}
+		for _, n := range all {
+			c.Start(n)
+		}
 		c.Advance(twoRounds)
 		for _, n := range all {
 			for _, peer := range all {
 				if peer != n {
-					c.Eventually(func() bool { return knowsAt(n, peer) && hears(n, peer) }, n.Name+" does not know "+peer.Name+"'s address, or hear from it")
+					c.Eventually(func() bool { return knowsAt(n, peer) && hears(n, peer) }, n.Name+" does not know "+peer.Name+"'s new address, or hear from it")
 				}
 			}
 		}
