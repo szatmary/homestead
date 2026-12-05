@@ -445,16 +445,21 @@ or no name at all: it never keeps a renamed claim such as
 - A leader that finds another host answering for the name does not claim
   it. It logs once at Warn, naming that host's address, and asks again
   every heartbeat interval.
-- It claims the name once no other host has answered for 30 seconds (15
-  questions in a row). Wi-Fi drops multicast, so one lost answer must not
-  let a leader take a name another leader holds.
+- It claims the name once 15 questions in a row (`nameFreeQuestions`), one
+  each heartbeat interval, find no other host: 30 seconds
+  (`nameFreeAfter`) after the last answer. Wi-Fi drops multicast, so one
+  lost answer must not let a leader take a name another leader holds. A
+  question that fails changes nothing: the leader logs it once at Warn and
+  asks again at the next interval.
 - A leader whose claim is renamed anyway, or that hears another host
   answer from a higher address, withdraws its claim, logs it at Warn, and
-  waits for the name to come free as above. It checks its claim every 30
-  seconds.
+  waits for the name to come free as above. It checks its claim every
+  `nameFreeAfter`.
 - When leadership changes, the old leader stops announcing within one
-  heartbeat interval. The new one claims the name once it is free, about
-  30 seconds after it begins to lead.
+  heartbeat interval. The new one asks first `claimDelay` (two heartbeat
+  intervals) after it begins to lead, and claims the name at the 15th
+  question in a row that finds it free: `claimDelay` plus 14 heartbeat
+  intervals, 4 + 28 = 32 seconds after it begins to lead.
 - During a network split with two leaders, the leader that held the name
   keeps it and the other leads without a name. The same holds for a second
   cluster on the LAN. Every node is always reachable at its own hostname,
