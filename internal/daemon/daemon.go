@@ -102,7 +102,8 @@ func (d *Daemon) State() State {
 // Run runs the daemon until ctx ends. It makes the data directory if there
 // is none (nodefiles.PrepareDir), listens on the local socket in it, and
 // loads the node from its files (NewCore): a member runs (Core.Run), and an
-// uninitialized node waits for Init or Join. The files a join leaves until
+// uninitialized node waits for Init or Join; each says which it is, at Info
+// (become, logInNoCluster). The files a join leaves until
 // it is approved are abandoned first (abandonInterruptedJoin). Any of those
 // failing is an error naming what failed: a corrupt store, a key file
 // others can read, a certificate missing, a port in use, which Core.Run
@@ -136,6 +137,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.stop = stop
 	if core.id != nil {
 		d.become(core)
+	} else {
+		d.logInNoCluster("in no cluster")
 	}
 	d.mu.Unlock()
 
@@ -241,8 +244,15 @@ func (d *Daemon) uninitialized(removed error) error {
 	d.state, d.core = Uninitialized, nil
 	close(d.ended)
 	d.ended = nil
-	d.cfg.Log.Info("this node is no longer a member of a cluster: it serves only its local socket, for homestead init or homestead join", "socket", nodefiles.SocketPath(d.cfg.DataDir))
+	d.logInNoCluster("no longer a member of a cluster")
 	return nil
+}
+
+// logInNoCluster logs, at Info, that this node is in no cluster, as how
+// says it, and what the daemon then serves: as it starts uninitialized, and
+// once its node has left its cluster.
+func (d *Daemon) logInNoCluster(how string) {
+	d.cfg.Log.Info("this node is "+how+": it serves only its local socket, for homestead init or homestead join", "socket", nodefiles.SocketPath(d.cfg.DataDir))
 }
 
 // fail ends the daemon with err: a failure, outside the run loop, that
