@@ -134,9 +134,11 @@ func (e ErrInsecure) Error() string {
 // ErrNoIdentity reports that the directory holds no node identity yet.
 var ErrNoIdentity = errors.New("nodefiles: no identity")
 
-// identityExists formats SaveIdentity's refusal from the directory and the
-// identity file found in it.
-const identityExists = "nodefiles: %s already holds a node identity (%s exists); wipe the cluster state before saving a new one"
+// identityExists is SaveIdentity's refusal of dir, which holds an identity,
+// as found reports.
+func identityExists(dir string, found error) error {
+	return fmt.Errorf("nodefiles: %s already holds a node identity (%w); %s", dir, found, StartAfresh(dir))
+}
 
 // StorePath is the location of the store database inside dir.
 func StorePath(dir string) string { return storeFile.in(dir) }
@@ -221,7 +223,7 @@ func SaveIdentity(dir string, id *Identity) error {
 	// node.key was removed, is not paired with a new node.key.
 	_, err := os.Lstat(nodeJSONFile.in(dir))
 	if err == nil {
-		return fmt.Errorf(identityExists, dir, nodeJSONFile)
+		return identityExists(dir, fmt.Errorf("%s exists", nodeJSONFile.in(dir)))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("nodefiles: check %s for an existing identity: %w", dir, err)
@@ -232,7 +234,7 @@ func SaveIdentity(dir string, id *Identity) error {
 	}
 	err = createFileAtomic(dir, nodeKeyFile, keyPEM, keyFileMode)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf(identityExists+": %w", dir, nodeKeyFile, err)
+		return identityExists(dir, err)
 	}
 	if err != nil {
 		return err
@@ -257,7 +259,7 @@ func LoadIdentity(dir string) (*Identity, error) {
 	keyPath := nodeKeyFile.in(dir)
 	keyPEM, err := readKeyFile(keyPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing; wipe the cluster state and set the node up again: %w", nodeJSONFile.in(dir), keyPath, err)
+		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing: %w; %s", nodeJSONFile.in(dir), keyPath, err, StartAfresh(dir))
 	}
 	if err != nil {
 		return nil, err
@@ -281,7 +283,7 @@ func missingLocal(dir string) error {
 	if err != nil {
 		return fmt.Errorf("nodefiles: check %s for a half-saved identity: %w", dir, err)
 	}
-	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; wipe the cluster state and set the node up again", keyPath, jsonPath)
+	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; %s", keyPath, jsonPath, StartAfresh(dir))
 }
 
 // readKeyFile reads a private key file through a single handle, so the file
@@ -485,6 +487,19 @@ func removeIfThere(path string) error {
 // cluster files.
 func isClusterTemp(name string) bool {
 	return slices.ContainsFunc(clusterFiles, func(f dataFile) bool { return strings.HasPrefix(name, f.tempPrefix()) })
+}
+
+// StartAfresh says how to start the node whose data directory is dir
+// afresh, in no cluster, by hand: delete what WipeCluster deletes. It ends
+// the message of an error that stops the daemon starting, or the node
+// being set up, over files that an init, a join, or a wipe that did not
+// finish left in dir: no command can delete them then.
+func StartAfresh(dir string) string {
+	names := make([]string, len(clusterFiles))
+	for i, f := range clusterFiles {
+		names[i] = string(f)
+	}
+	return fmt.Sprintf("to start this node afresh, in no cluster, delete from %s each of %s that is there, and any file whose name is one of those followed by .tmp- and more; then set the node up again with homestead init or homestead join", dir, strings.Join(names, ", "))
 }
 
 // IdentityAlone reports whether dir holds a node identity, both its files,

@@ -49,7 +49,7 @@ func (c *Core) Bootstrap(name string) error {
 	storePath := nodefiles.StorePath(c.cfg.DataDir)
 	switch _, err := os.Stat(storePath); {
 	case err == nil:
-		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", storePath)
+		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; %s", storePath, nodefiles.StartAfresh(c.cfg.DataDir))
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("daemon: bootstrap: check for a store left from an earlier cluster: %w", err)
 	}

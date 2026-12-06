@@ -35,7 +35,7 @@ import (
 func isWorker(dir string, p pb.Priority, log *slog.Logger) (bool, error) {
 	_, ranked, err := rank.PriorityValue(p)
 	if err != nil {
-		return false, fmt.Errorf("daemon: %s records no valid priority of this node (%w): its bootstrap or join did not finish; wipe the cluster state and set the node up again", nodefiles.LocalPath(dir), err)
+		return false, fmt.Errorf("daemon: %s records no valid priority of this node (%w): its bootstrap or join did not finish; %s", nodefiles.LocalPath(dir), err, nodefiles.StartAfresh(dir))
 	}
 	held, err := storeIn(dir)
 	switch {

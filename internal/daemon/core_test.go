@@ -224,7 +224,7 @@ func TestBootstrapRefusesANodeThatHasAClusterAlready(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = newCore(t, leftover, fake).Bootstrap("again")
-	if want := fmt.Sprintf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", nodefiles.StorePath(leftover)); err == nil || err.Error() != want {
+	if want := fmt.Sprintf("daemon: bootstrap: %s exists, left from an earlier cluster; %s", nodefiles.StorePath(leftover), nodefiles.StartAfresh(leftover)); err == nil || err.Error() != want {
 		t.Errorf("Bootstrap over a leftover store = %v, want %q", err, want)
 	}
 	if _, err := nodefiles.LoadIdentity(leftover); !errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -503,10 +503,29 @@ func TestNewCoreRefusesAMemberWithNoPriority(t *testing.T) {
 			if err := nodefiles.SavePriority(dir, p); err != nil {
 				t.Fatal(err)
 			}
-			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.LocalPath(dir)) {
-				t.Fatalf("NewCore = %v, want an error naming %s", err, nodefiles.LocalPath(dir))
+			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.LocalPath(dir)) || !strings.HasSuffix(err.Error(), nodefiles.StartAfresh(dir)) {
+				t.Fatalf("NewCore = %v, want an error naming %s, and saying how to start afresh", err, nodefiles.LocalPath(dir))
 			}
 		})
+	}
+}
+
+// An init that stopped after it made its store, and before it saved the
+// certificates, leaves a member with none: it is refused, saying how to
+// start afresh.
+func TestNewCoreRefusesAMemberWithNoCertificates(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"node.crt", "web.crt", "ca.crt", "web-ca.crt"} {
+		if err := os.Remove(filepath.Join(dir, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := refusedCore(t, dir, fake); !errors.Is(err, os.ErrNotExist) || !strings.HasSuffix(err.Error(), nodefiles.StartAfresh(dir)) {
+		t.Fatalf("NewCore = %v, want an error naming the missing certificate, and saying how to start afresh", err)
 	}
 }
 

@@ -61,6 +61,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -306,10 +307,12 @@ type Core struct {
 // uninitialized. With one it loads the node's certificates, and, as the
 // priority in node.json says (isWorker), its store, or for a worker, which
 // holds none, its member list (members.json); a missing file, or a
-// certificate that does not match its key, is an error naming it, and a file
-// of the other role, left by a role change that a crash cut short, is
-// removed. A store that holds no node record of this node is not an error:
-// the node runs outside the cluster (OwnRecordMissing).
+// certificate that does not match its key, is an error naming it. Where
+// only an init or join that did not finish leaves the files so, the error
+// says how to start the node afresh (nodefiles.StartAfresh). A file of the
+// other role, left by a role change that a crash cut short, is removed. A
+// store that holds no node record of this node is not an error: the node
+// runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	listenIP, port, err := cfg.check()
 	if err != nil {
@@ -350,6 +353,12 @@ func NewCore(cfg Config) (*Core, error) {
 		return nil, err
 	}
 	certs, err := nodefiles.LoadCerts(cfg.DataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		// A member's certificates are only ever replaced, each file
+		// atomically (nodefiles.SaveCerts): a missing one is what an init
+		// or join that stopped before it saved them leaves.
+		return nil, fmt.Errorf("daemon: %w: this node's init or join did not finish; %s", err, nodefiles.StartAfresh(cfg.DataDir))
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -2,10 +2,13 @@ package join
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // startRefuser is a JoinService whose JoinStart answers Unavailable, which
@@ -81,6 +85,32 @@ func TestOnlyTheLastProgressIsTheOutcome(t *testing.T) {
 	}
 	if p, open := nextProgress(t, progress, fake); open {
 		t.Errorf("the join reports %v after its outcome, want its channel closed", p)
+	}
+}
+
+// A store left from an earlier cluster, as a wipe that did not finish
+// leaves it, refuses a join before it saves an identity, saying how to
+// start afresh.
+func TestJoinRefusesAStoreLeftFromAnEarlierCluster(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(nodefiles.StorePath(dir), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Join(t.Context(), Config{
+		Dir:      dir,
+		Name:     "joiner",
+		Hostname: "joiner",
+		Addr:     "member.example:7443",
+		Facts:    &pb.Facts{Cores: 2, MemBytes: 2 << 30},
+		Dialer:   dialerTo("member.example:7443"),
+		Clock:    clock.NewFake(time.Now()),
+		Log:      slog.New(slog.DiscardHandler),
+	})
+	if err == nil || !strings.Contains(err.Error(), nodefiles.StorePath(dir)) || !strings.HasSuffix(err.Error(), nodefiles.StartAfresh(dir)) {
+		t.Fatalf("Join = %v, want a refusal naming %s, and saying how to start afresh", err, nodefiles.StorePath(dir))
+	}
+	if _, err := nodefiles.LoadIdentity(dir); !errors.Is(err, nodefiles.ErrNoIdentity) {
+		t.Fatalf("the refused join left an identity behind: %v", err)
 	}
 }
 

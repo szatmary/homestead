@@ -159,7 +159,7 @@ func Join(ctx context.Context, cfg Config) (<-chan Progress, error) {
 	storePath := nodefiles.StorePath(cfg.Dir)
 	switch _, err := os.Stat(storePath); {
 	case err == nil:
-		return nil, fmt.Errorf("join: %s exists, left from an earlier cluster; wipe the cluster state first", storePath)
+		return nil, fmt.Errorf("join: %s exists, left from an earlier cluster; %s", storePath, nodefiles.StartAfresh(cfg.Dir))
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("join: check for a store left from an earlier cluster: %w", err)
 	}
