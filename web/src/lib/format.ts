@@ -92,12 +92,18 @@ export function machine(facts: NodeFacts): string {
   return `${system}, ${facts.arch}, ${cores}, ${bytes(facts.memTotalBytes)} memory`;
 }
 
-// A node's role, as its row shows it. "eligible" means leader-eligible: the
-// node is ranked, whether or not it may lead at this moment.
-export function role(node: Node): "leader" | "eligible" | "worker" {
+// An APPROVED node's role, by its standing (spec §12), in the words of
+// homestead nodes (internal/cli/nodelist.go, roleOf): the leader; eligible,
+// for a ranked node eligible to lead now; probation, for one in its
+// probation period; ranked, for any other ranked node, as one that is
+// offline or missing the data key; and worker, for a node that is not
+// ranked.
+export function role(node: Node): "leader" | "eligible" | "probation" | "ranked" | "worker" {
   if (node.leader) return "leader";
-  if (node.ranked) return "eligible";
-  return "worker";
+  if (!node.ranked) return "worker";
+  if (node.eligible) return "eligible";
+  if (node.inProbation) return "probation";
+  return "ranked";
 }
 
 // The priorities a user can choose, in rank order (spec §11, "Default

@@ -42,7 +42,6 @@
         {@const since = offline(node.lastHeard)}
         <li title={since.title}>{since.text}</li>
       {/if}
-      {#if node.inProbation}<li>in probation</li>{/if}
       {#if node.missingDataKey}<li class="flag">missing the data key</li>{/if}
       {#if node.skewed}<li class="flag">clock skewed</li>{/if}
     {/if}

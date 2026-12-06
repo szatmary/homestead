@@ -26,12 +26,12 @@ describe("NodeRow", () => {
     expect(screen.getByText("DISK 41%")).toBeTruthy();
   });
 
-  it("names the role: leader, eligible when ranked, or worker", () => {
+  it("names the role, as homestead nodes does: leader, or ranked for a ranked node that may not lead now", () => {
     const { unmount } = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [] } });
     expect(screen.getByText("leader")).toBeTruthy();
     unmount();
     render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [] } });
-    expect(screen.getByText("eligible")).toBeTruthy();
+    expect(screen.getByText("ranked")).toBeTruthy();
   });
 
   it("shows an offline node's time last heard in place of its usage", () => {

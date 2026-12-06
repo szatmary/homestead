@@ -147,11 +147,16 @@ describe("machine", () => {
 });
 
 describe("role", () => {
-  it("names the leader, a ranked node, and a worker", () => {
-    expect(role(create(NodeSchema, { leader: true, ranked: true }))).toBe("leader");
-    expect(role(create(NodeSchema, { ranked: true }))).toBe("eligible");
-    expect(role(create(NodeSchema, { ranked: true, eligible: true }))).toBe("eligible");
-    expect(role(create(NodeSchema, {}))).toBe("worker");
+  it("names the leader, a node eligible to lead now, one in probation, any other ranked node, and a worker, as homestead nodes does", () => {
+    expect(role(create(NodeSchema, { leader: true, ranked: true, eligible: true, connected: true }))).toBe("leader");
+    expect(role(create(NodeSchema, { ranked: true, eligible: true, connected: true }))).toBe("eligible");
+    expect(role(create(NodeSchema, { ranked: true, inProbation: true, connected: true }))).toBe("probation");
+    expect(role(create(NodeSchema, { ranked: true, connected: true, missingDataKey: true }))).toBe("ranked");
+    expect(role(create(NodeSchema, { connected: true }))).toBe("worker");
+  });
+
+  it("never calls an offline node eligible", () => {
+    expect(role(create(NodeSchema, { ranked: true, connected: false }))).toBe("ranked");
   });
 });
 
