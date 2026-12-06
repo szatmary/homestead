@@ -33,7 +33,8 @@ export const SETUP_COMPLETE: Meanings = {
 
 // SetupService.Complete with no code, for the first password. Its
 // FailedPrecondition, a password set first elsewhere, is not an error to
-// show: either way a password is set, and the page goes to Login.
+// show: a password is set, and the page goes to Login, saying it was set
+// elsewhere (App.svelte, FirstPassword).
 export const SET_FIRST_PASSWORD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the password.",
 };

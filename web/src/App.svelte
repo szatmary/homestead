@@ -4,10 +4,11 @@
      password is set. A screen that finds the server's state has moved on
      asks for Status again (check). -->
 <script lang="ts">
+  import { Code } from "@connectrpc/connect";
   import { onDestroy, onMount } from "svelte";
   import Frame from "./components/Frame.svelte";
   import type { Clients } from "./lib/api";
-  import type { Session } from "./lib/call.svelte";
+  import { staleOn, type FirstPassword, type Session } from "./lib/call.svelte";
   import { errorText } from "./lib/outcomes";
   import { ClusterStore } from "./lib/state.svelte";
   import Login from "./routes/Login.svelte";
@@ -24,13 +25,22 @@
     | { name: "frame"; store: ClusterStore; open: boolean };
   type FrameScreen = Extract<Screen, { name: "frame" }>;
 
-  // Login's note once a password is set, from any screen that set it.
+  // Login's note once a password is set, from any screen of this page that
+  // set it.
   const PASSWORD_SET = "The password is set. Log in with it.";
+  // Login's note once the first password is set, but not by this page.
+  const SET_ELSEWHERE =
+    "A password was set elsewhere first. If it wasn't yours, run homestead reset-password on a node: it prints a setup code to set a new one.";
 
   let screen = $state.raw<Screen>({ name: "checking" });
   // The one call that ends the session, while it is in flight (session.end):
   // the Frame whose session it ends, and the note for Login.
   let ending = $state.raw<{ frame: FrameScreen; note: string } | null>(null);
+  // The call that sets the first password, while it is in flight
+  // (firstPassword.set): the open Frame it was sent from, and whether a call
+  // came back Unauthenticated meanwhile, which means a password is set, by
+  // that call or elsewhere.
+  let settingFirst: { frame: FrameScreen; passwordSet: boolean } | null = null;
   // Calls that answer after the page is gone change nothing: above all, they
   // start no store, which nothing would stop.
   let destroyed = false;
@@ -91,18 +101,51 @@
     },
   };
 
+  // The first password, as the open Frame's dialog sets it. The answer of
+  // its call says whose password is set: this page's, or, on
+  // FailedPrecondition, one set elsewhere first. A call that fails
+  // otherwise, once a password is set meanwhile, did not set it either. One
+  // such call is in flight at a time: the dialog disables what would send
+  // another, so a second is the page's own bug, and set throws.
+  const firstPassword: FirstPassword = {
+    async set(send) {
+      const frame = screen;
+      if (frame.name !== "frame" || !frame.open) {
+        throw new Error("FirstPassword.set: no open Frame shows, so the cluster has a password already");
+      }
+      if (settingFirst !== null) {
+        throw new Error("FirstPassword.set: a call that sets the first password is in flight already, so the page disables what would send another");
+      }
+      const setting = { frame, passwordSet: false };
+      settingFirst = setting;
+      let answer: unknown;
+      try {
+        answer = await staleOn(Code.FailedPrecondition, send);
+      } catch (err) {
+        if (setting.passwordSet && screen === frame) showLogin(SET_ELSEWHERE);
+        throw err;
+      } finally {
+        settingFirst = null;
+      }
+      if (screen === frame) showLogin(answer === "stale" ? SET_ELSEWHERE : PASSWORD_SET);
+    },
+  };
+
   onMount(() => {
     void check();
     // Only the Frame's calls need a session, so only they can lead to Login.
     // On an open Frame, that means a password is set now: Watch, which
-    // started with no session, ends Unauthenticated as soon as one is, even
-    // before the call that set it answers. Otherwise this Frame's session
-    // ended: by the call of session.end's in flight for it, whose note Login
-    // shows, or on its own, which needs none.
+    // started with no session, ends Unauthenticated as soon as one is. While
+    // this page's call to set one is in flight, its answer says whose it is
+    // (firstPassword.set), even when Watch ends first; otherwise it was set
+    // elsewhere. On a Frame with a password, this Frame's session ended: by
+    // the call of session.end's in flight for it, whose note Login shows, or
+    // on its own, which needs none.
     return clients.onUnauthenticated(() => {
       if (screen.name !== "frame") return;
-      if (screen.open) showLogin(PASSWORD_SET);
-      else showLogin(ending?.frame === screen ? ending.note : null);
+      if (!screen.open) showLogin(ending?.frame === screen ? ending.note : null);
+      else if (settingFirst?.frame === screen) settingFirst.passwordSet = true;
+      else showLogin(SET_ELSEWHERE);
     });
   });
 
@@ -138,7 +181,7 @@
       {clients}
       store={screen.store}
       open={screen.open}
-      onpasswordset={() => showLogin(PASSWORD_SET)}
+      {firstPassword}
       {session}
     />
   {:else}

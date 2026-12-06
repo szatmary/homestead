@@ -4,7 +4,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Clients } from "../lib/api";
-  import { Call, type Session } from "../lib/call.svelte";
+  import { Call, type FirstPassword, type Session } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
   import { parseRoute } from "../lib/route";
   import OpenBanner from "./OpenBanner.svelte";
@@ -18,14 +18,14 @@
     clients,
     store,
     open,
-    onpasswordset,
+    firstPassword,
     session,
   }: {
     clients: Clients;
     store: ClusterStore;
     // No admin password is set: every call is allowed with no session.
     open: boolean;
-    onpasswordset: () => void;
+    firstPassword: FirstPassword;
     session: Session;
   } = $props();
 
@@ -55,7 +55,7 @@
 <div class="frame">
   {#if open}
     <div class="open">
-      <OpenBanner setup={clients.setup} onset={onpasswordset} />
+      <OpenBanner setup={clients.setup} {firstPassword} />
     </div>
   {/if}
   <header class="top">

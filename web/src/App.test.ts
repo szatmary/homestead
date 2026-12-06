@@ -49,6 +49,8 @@ const RESET: FixtureStart = { setupNeeded: true, passwordSet: true, loggedIn: fa
 const OPEN: FixtureStart = { setupNeeded: false, passwordSet: false, loggedIn: false };
 
 const PASSWORD_SET = "The password is set. Log in with it.";
+const SET_ELSEWHERE =
+  "A password was set elsewhere first. If it wasn't yours, run homestead reset-password on a node: it prints a setup code to set a new one.";
 
 const LOGGED_OUT_NOTE = "You are logged out.";
 const PASSWORD_CHANGED = "The password was changed, which ended every session. Log in with the new password.";
@@ -405,7 +407,34 @@ describe("a cluster with no password", () => {
     expect(openBanner()).toBeNull();
   });
 
-  it("goes to Login, saying a password is set, when Watch ends Unauthenticated, even before the call that set it answers", async () => {
+  it("goes to Login, saying a password is set, once the call that set it answers, though Watch ends Unauthenticated first", async () => {
+    const complete = held<object>();
+    const passwordSet = held<void>();
+    renderApp(OPEN, {
+      setup: {
+        complete: () => {
+          passwordSet.resolve();
+          return complete.promise;
+        },
+      },
+      nodes: {
+        async *watch() {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await passwordSet.promise;
+          throw new ConnectError("no valid session", Code.Unauthenticated);
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await setPassword("correct horse");
+    await vi.waitFor(() => expect(screen.getByText("Live updates stopped", { exact: false })).toBeTruthy());
+    expect(screen.queryByRole("heading", { name: "Log in to Homestead" })).toBeNull();
+    complete.resolve({});
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+  });
+
+  it("goes to Login, saying a password was set elsewhere first, when Watch ends Unauthenticated with no call of the page's setting one", async () => {
     renderApp(OPEN, {
       nodes: {
         async *watch() {
@@ -415,10 +444,11 @@ describe("a cluster with no password", () => {
       },
     });
     await loginHeading();
-    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
+    expect(screen.queryByText(PASSWORD_SET)).toBeNull();
   });
 
-  it("goes to Login, rather than show an error, when a password was set first elsewhere", async () => {
+  it("goes to Login, saying a password was set elsewhere first, when Complete finds one set", async () => {
     renderApp(OPEN, {
       setup: {
         complete: () => {
@@ -429,8 +459,33 @@ describe("a cluster with no password", () => {
     await screen.findByRole("banner");
     await setPassword("correct horse");
     await loginHeading();
-    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
+    expect(screen.queryByText(PASSWORD_SET)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes to Login, saying a password was set elsewhere first, when Watch ends Unauthenticated and the page's own call then fails", async () => {
+    const passwordSet = held<void>();
+    renderApp(OPEN, {
+      setup: {
+        complete: async () => {
+          passwordSet.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          throw new ConnectError("no leader is known", Code.Unavailable);
+        },
+      },
+      nodes: {
+        async *watch() {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await passwordSet.promise;
+          throw new ConnectError("no valid session", Code.Unauthenticated);
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await setPassword("correct horse");
+    await loginHeading();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
   });
 
   it("shows the cluster's refusal to make a token, which needs a password first", async () => {

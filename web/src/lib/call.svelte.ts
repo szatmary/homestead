@@ -33,6 +33,16 @@ export interface Session {
   end(note: string, send: () => Promise<unknown>): Promise<void>;
 }
 
+// The cluster's first admin password, as the open Frame's dialog sets it
+// (App.svelte makes it). Once a password is set, by this page or elsewhere,
+// the page goes to Login, saying which.
+export interface FirstPassword {
+  // Sends send, SetupService.Complete with no code, and shows Login once it
+  // answers: saying the password is set, or, on FailedPrecondition, that one
+  // was set elsewhere first. It fails as send fails otherwise.
+  set(send: () => Promise<unknown>): Promise<void>;
+}
+
 export class Call {
   running = $state(false);
   // Why the last call failed, or why a check made before sending refused it.
