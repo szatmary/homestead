@@ -394,6 +394,33 @@ func TestInitOnAPortInUseFails(t *testing.T) {
 	}
 }
 
+// portless is a listener whose address names no port, which the member's
+// run refuses (boundPort) after it listens.
+type portless struct{ net.Listener }
+
+func (portless) Addr() net.Addr { return &net.UnixAddr{Name: "portless", Net: "unix"} }
+
+// Init on a machine whose port listens, but at an address the member's run
+// then refuses, fails with the error the run stopped with: it does not say
+// the node leads a cluster whose page is not there.
+func TestInitOnAListenerWithNoPortFails(t *testing.T) {
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	cfg.Listen = func(addr string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		return portless{ln}, nil
+	}
+	r := startDaemon(t, cfg)
+	if _, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{}); err == nil || !strings.Contains(err.Error(), "portless") {
+		t.Errorf("Init on a listener with no port = %v, want an error naming its address", err)
+	}
+	if err := r.ended(t); err == nil || !strings.Contains(err.Error(), "portless") {
+		t.Errorf("Run on a listener with no port = %v, want an error naming its address", err)
+	}
+}
+
 // gatedGPU is a GPU whose reads wait until open is closed, or their context
 // ends: a usage sample that takes its time, as a GPU's may.
 type gatedGPU struct{ open chan struct{} }

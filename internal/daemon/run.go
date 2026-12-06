@@ -97,11 +97,11 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("daemon: run: listen on %s: %w", c.cfg.ListenAddr, err)
 	}
-	c.listening.happened()
 	boundPort, err := c.boundPort(ln)
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
+	c.listening.happened()
 
 	// The port serves from as soon as it listens, and waits for nothing
 	// else. The heartbeats, which carry this node's usage (heartbeatStatus),
