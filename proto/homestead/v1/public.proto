@@ -14,8 +14,10 @@ import "homestead/v1/records.proto";
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
-// one (SetupService.Complete, with no code). Once one is set, each call says
-// what it needs:
+// one (SetupService.Complete, with no code). The one exception is
+// TokenService.Create, which is refused then: setting the first password
+// revokes no token, so a token made while the cluster is open would outlive
+// it. Once a password is set, each call says what it needs:
 //   - none: anyone may call it.
 //   - session: the browser session cookie that AuthService.Login sets. An API
 //     token does not allow it.
@@ -125,7 +127,8 @@ message AuthServiceChangePasswordResponse {}
 service TokenService {
   // Create makes a token and returns it, the only time it is ever shown.
   // Access: write. InvalidArgument for a malformed name or an UNSPECIFIED
-  // scope.
+  // scope. FailedPrecondition while the cluster is open, with no admin
+  // password set: set one first.
   rpc Create(TokenServiceCreateRequest) returns (TokenServiceCreateResponse);
   // List lists every token, oldest first, without the tokens themselves.
   // Access: read.

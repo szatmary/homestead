@@ -228,6 +228,34 @@ func TestOpenUntilTheFirstPasswordIsSet(t *testing.T) {
 	})
 }
 
+// While the cluster is open, TokenService.Create is refused as
+// FailedPrecondition, saying to set a password first: every call is allowed
+// then, so a token would guard nothing, and setting the first password
+// revokes no token, so one made then would outlive the open time. Once the
+// password is set, a session makes one.
+func TestAnOpenClusterMakesNoToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		public := c.publicAPI(t, browserAddr, leader)
+		create := &pb.TokenServiceCreateRequest{Name: "laptop", Scope: pb.TokenScope_TOKEN_SCOPE_WRITE}
+		_, err := public.tokens.Create(t.Context(), create)
+		wantCode(t, "TokenService.Create on an open cluster", err, connect.CodeFailedPrecondition)
+		if !strings.Contains(err.Error(), "set a password first") {
+			t.Errorf("TokenService.Create on an open cluster = %v; want it to say to set a password first", err)
+		}
+		if list, err := public.tokens.List(t.Context(), &pb.TokenServiceListRequest{}); err != nil || len(list.GetTokens()) != 0 {
+			t.Fatalf("TokenService.List after the refused Create = %v, %v; want no token", list, err)
+		}
+
+		setUp(t, leader, public)
+		session := withCookie(t.Context(), logInThrough(t, public))
+		if _, err := public.tokens.Create(session, create); err != nil {
+			t.Fatalf("TokenService.Create with a session, once the password is set = %v", err)
+		}
+	})
+}
+
 // A call that needs a caller, with no credential or one that names nothing,
 // is Unauthenticated.
 func TestNoCredentialIsUnauthenticated(t *testing.T) {
@@ -315,6 +343,7 @@ func TestTokenCallsAnswerTheirCodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		create := func(name string, scope pb.TokenScope) error {

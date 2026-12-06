@@ -58,6 +58,12 @@ type Policy struct {
 	// Mutates says the call writes to the store, so only the leader can
 	// serve it: a node that does not lead forwards it (Forwarder).
 	Mutates bool
+	// MakesToken says the call issues an API token, so it is refused while
+	// the cluster is open, not allowed as every other call is then: setting
+	// the first password revokes no token, so one made while anyone could
+	// make it would outlive the open time (controller's ruling). A session,
+	// the other credential, needs Login, and so a password.
+	MakesToken bool
 }
 
 // Policies holds the policy of every call of the public API, by its Connect
@@ -71,7 +77,7 @@ var Policies = map[string]Policy{
 	pbconnect.AuthServiceLogoutProcedure:         {Access: AccessSession, Mutates: true},
 	pbconnect.AuthServiceChangePasswordProcedure: {Access: AccessSession, Mutates: true},
 
-	pbconnect.TokenServiceCreateProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.TokenServiceCreateProcedure: {Access: AccessWrite, Mutates: true, MakesToken: true},
 	pbconnect.TokenServiceListProcedure:   {Access: AccessRead},
 	pbconnect.TokenServiceRevokeProcedure: {Access: AccessWrite, Mutates: true},
 

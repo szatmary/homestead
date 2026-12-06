@@ -11,6 +11,7 @@ import {
   fixtureSnapshot,
   fixtureTransport,
   snapshotThenHold,
+  TOKEN_REFUSED_WHILE_OPEN,
   type FixtureOverrides,
   type FixtureStart,
 } from "./testing/fixtures";
@@ -430,6 +431,16 @@ describe("a cluster with no password", () => {
     await loginHeading();
     expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the cluster's refusal to make a token, which needs a password first", async () => {
+    location.hash = "#/settings";
+    renderApp(OPEN);
+    await screen.findByRole("heading", { name: "Settings" });
+    await fireEvent.input(screen.getByLabelText("Token name"), { target: { value: "laptop" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create the token" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(TOKEN_REFUSED_WHILE_OPEN);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

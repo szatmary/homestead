@@ -32,7 +32,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.AuthService/Login":          {Access: AccessNone, Mutates: true},
 		"/homestead.v1.AuthService/Logout":         {Access: AccessSession, Mutates: true},
 		"/homestead.v1.AuthService/ChangePassword": {Access: AccessSession, Mutates: true},
-		"/homestead.v1.TokenService/Create":        write,
+		"/homestead.v1.TokenService/Create":        {Access: AccessWrite, Mutates: true, MakesToken: true},
 		"/homestead.v1.TokenService/List":          read,
 		"/homestead.v1.TokenService/Revoke":        write,
 		"/homestead.v1.ClusterService/Info":        {Access: AccessNone},
