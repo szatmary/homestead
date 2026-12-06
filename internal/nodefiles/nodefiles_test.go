@@ -857,6 +857,30 @@ func removeFile(t *testing.T, path string) {
 	}
 }
 
+// A write that a crash cut short leaves its temp file, which may hold a
+// private key: a wipe removes those of the cluster files, and leaves any
+// other file.
+func TestWipeClusterRemovesLeftoverTempFiles(t *testing.T) {
+	dir, _ := savedIdentity(t)
+	for _, name := range []string{"node.key.tmp-123", "members.json.tmp-4", "store.db.tmp-5", "homestead.sock", "notes.txt", "node.key.old"} {
+		writeFile(t, filepath.Join(dir, name))
+	}
+	if err := WipeCluster(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if want := []string{"homestead.sock", "node.key.old", "notes.txt"}; !slices.Equal(left, want) {
+		t.Fatalf("dir entries after wipe = %v, want %v", left, want)
+	}
+}
+
 func TestWipeClusterOnEmptyDir(t *testing.T) {
 	if err := WipeCluster(t.TempDir()); err != nil {
 		t.Fatal(err)

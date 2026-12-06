@@ -17,6 +17,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -41,6 +43,10 @@ const (
 
 // in returns the path of f inside the data directory dir.
 func (f dataFile) in(dir string) string { return filepath.Join(dir, string(f)) }
+
+// tempPrefix begins the name of every temp file that a write of f makes
+// (writeTemp).
+func (f dataFile) tempPrefix() string { return string(f) + ".tmp-" }
 
 const (
 	// pemTypePrivate is the PEM block type of a PKCS#8 private key.
@@ -444,14 +450,41 @@ var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFi
 func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
 
 // WipeCluster removes the node's cluster state: identity, certificates,
-// member list, peer addresses, and store. The directory and the control socket stay.
+// member list, peer addresses, and store; and then any temp file of one of
+// them, left by a write that a crash cut short, which may hold a private key
+// (writeTemp). The directory, the control socket, and any other file stay.
 func WipeCluster(dir string) error {
 	for _, f := range clusterFiles {
-		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("nodefiles: wipe: %w", err)
+		if err := removeIfThere(f.in(dir)); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("nodefiles: wipe: look for temp files left in %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if isClusterTemp(e.Name()) {
+			if err := removeIfThere(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// removeIfThere removes path, for WipeCluster, if it exists.
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("nodefiles: wipe: %w", err)
+	}
+	return nil
+}
+
+// isClusterTemp reports whether name is that of a temp file of one of the
+// cluster files.
+func isClusterTemp(name string) bool {
+	return slices.ContainsFunc(clusterFiles, func(f dataFile) bool { return strings.HasPrefix(name, f.tempPrefix()) })
 }
 
 // IdentityAlone reports whether dir holds a node identity, both its files,
@@ -622,7 +655,7 @@ func createFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) err
 // writeTemp writes data with mode to a new temp file in dir named after f,
 // syncs it, and returns its path.
 func writeTemp(dir string, f dataFile, data []byte, mode os.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(dir, string(f)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, f.tempPrefix()+"*")
 	if err != nil {
 		return "", fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err)
 	}
