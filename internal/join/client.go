@@ -131,9 +131,9 @@ type Progress struct {
 //     certificates, the cluster's node records: for a leader-eligible node
 //     as its store, and for a worker as its member list (members.json); the
 //     address of the member it joined through, in peers.json; and the node's
-//     priority, in node.json. REJECTED, with the leader's reason, and an error that
-//     satisfies errors.Is(err, ErrRejected). Or the error that ended the
-//     join.
+//     priority, in node.json. REJECTED, with the leader's reason, and an
+//     error that satisfies errors.Is(err, ErrRejected). Or the error that
+//     ended the join.
 //
 // Any other failed call ends the join. The channel closes after the
 // outcome. A join that ends other than APPROVED removes what it wrote to
