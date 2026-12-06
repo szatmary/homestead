@@ -1326,6 +1326,19 @@ func TestOnePasswordHashAtATime(t *testing.T) {
 	}
 }
 
+// SetFirstPassword, which anyone may call with no credential and which no
+// Limiter guards, runs no hash once a password is set: it is ErrPasswordSet
+// at once. So it never takes the hashGate's one slot, and a flood of such
+// calls cannot keep the admin's logins refused as rate limited. While
+// another hash holds the slot it is still ErrPasswordSet: it never asked for
+// the slot.
+func TestSetFirstPasswordRunsNoHashOnceAPasswordIsSet(t *testing.T) {
+	f := newFixture(t)
+	f.setPassword(t, "correct horse")
+	f.holdGate(t)
+	wantErr(t, "SetFirstPassword with a password set, while another hash runs", f.svc.SetFirstPassword("battery staple"), ErrPasswordSet)
+}
+
 // IssueSetupCode, a local call that only root makes (homestead init and
 // homestead reset-password), is not refused while another hash runs, so no
 // flood of logins can lock the admin out: it waits for that hash, and then
