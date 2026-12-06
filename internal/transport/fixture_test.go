@@ -220,10 +220,10 @@ func (c *cluster) everyClient(t *testing.T, d Dialer) map[string]*http.Client {
 	}
 }
 
-// whoIs replies with the node that find reports, or "none".
-func whoIs(find func(*http.Request) (uuid.UUID, bool)) http.Handler {
+// whoIs replies with the node that NodeFromContext reports, or "none".
+func whoIs() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, ok := find(r); ok {
+		if id, ok := NodeFromContext(r.Context()); ok {
 			fmt.Fprint(w, id)
 			return
 		}
@@ -236,12 +236,10 @@ func whoIs(find func(*http.Request) (uuid.UUID, bool)) http.Handler {
 // and /stream sends its response headers and then holds the stream open until
 // the caller ends it, as a streaming call does.
 func routes(verify PeerVerifier) http.Handler {
-	fromContext := func(r *http.Request) (uuid.UUID, bool) { return NodeFromContext(r.Context()) }
 	mux := http.NewServeMux()
-	mux.Handle("/public", whoIs(NodePeer))
-	mux.Handle("/node", RequireNode(verify, false, whoIs(NodePeer)))
-	mux.Handle("/node-from-context", RequireNode(verify, false, whoIs(fromContext)))
-	mux.Handle("/renew", RequireNode(verify, true, whoIs(NodePeer)))
+	mux.Handle("/public", whoIs())
+	mux.Handle("/node", RequireNode(verify, false, whoIs()))
+	mux.Handle("/renew", RequireNode(verify, true, whoIs()))
 	mux.Handle("/proto", RequireNode(verify, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, r.ProtoMajor)
 	})))

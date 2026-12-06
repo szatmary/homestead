@@ -34,17 +34,6 @@ func TestNodeClientReachesNodeHandler(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body != member.id.String() {
 		t.Fatalf("GET /node = %d %q, want 200 and the caller's UUID %s", resp.StatusCode, body, member.id)
 	}
-}
-
-func TestNodeFromContext(t *testing.T) {
-	c := newCluster(t)
-	serverNode := c.join(t, c.now)
-	srv := c.daemon(t, serverNode)
-	member := c.join(t, c.now)
-	resp, body := get(t, WithPeer(t.Context(), serverNode.id), c.nodeClient(t, member), srv.url+"/node-from-context")
-	if resp.StatusCode != http.StatusOK || body != member.id.String() {
-		t.Fatalf("GET /node-from-context = %d %q, want 200 and the caller's UUID %s", resp.StatusCode, body, member.id)
-	}
 	if id, ok := NodeFromContext(t.Context()); ok {
 		t.Errorf("NodeFromContext outside RequireNode = %v, true; want false", id)
 	}
@@ -138,7 +127,7 @@ func TestRequireNodeRefusesRequestWithoutTLS(t *testing.T) {
 	wantRefusal(t, rec.Result(), rec.Body.String(), "not-node-connection", nil)
 }
 
-func TestNodePeerOnlyBehindRequireNode(t *testing.T) {
+func TestNodeFromContextOnlyBehindRequireNode(t *testing.T) {
 	c := newCluster(t)
 	serverNode := c.join(t, c.now)
 	srv := c.daemon(t, serverNode)
