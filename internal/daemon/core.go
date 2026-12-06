@@ -176,10 +176,13 @@ func listenAddrOf(addr string) (ip net.IP, port string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("%q names the host %q, which is not an IP address: %s", addr, host, takes)
 	}
+	// Unmapped first, so that an IPv4-mapped address is IPv4 for every check
+	// below, the unspecified one included.
+	parsed = parsed.Unmap()
 	if parsed.IsUnspecified() {
 		return nil, port, nil
 	}
-	ip = net.IP(parsed.Unmap().AsSlice())
+	ip = net.IP(parsed.AsSlice())
 	if ip.IsLoopback() {
 		return ip, port, nil
 	}
