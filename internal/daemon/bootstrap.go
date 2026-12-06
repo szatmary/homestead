@@ -27,7 +27,7 @@ import (
 const bootstrapPriority = pb.Priority_PRIORITY_NORMAL
 
 // Bootstrap makes this uninitialized node the first member of a new cluster,
-// as `homestead init` does, less the setup code (spec §8, §9). In order, it:
+// as `homestead init` does (spec §8, §9). In order, it:
 //  1. creates and saves the node's identity: its certificate, web, and
 //     wrapping keys;
 //  2. creates the cluster CA and the web CA;

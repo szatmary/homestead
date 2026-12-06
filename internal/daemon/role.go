@@ -286,8 +286,7 @@ func (c *Core) demote(ctx context.Context, h *holding, peer membership.PeerAddr)
 //     peer is known to hold (unheldWrites), which it loses with its store
 //     (logDiscarded), as a node that led its own side of a split does
 //     (spec §12, "A node demoted from the other side of a split");
-//  2. saves members as members.json, with the last known address of each
-//     member;
+//  2. saves members as members.json;
 //  3. saves NEVER in node.json: from here the node is a worker, should it
 //     start again, and NewCore removes store.db (isWorker).
 //

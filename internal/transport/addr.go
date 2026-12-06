@@ -22,8 +22,9 @@ const maxHostnameLen = 253
 // and the port has no leading zeros.
 //
 // It is the one definition of an address that a node may call: addresses
-// from discovery, the cached member list, a join, or another node's peer
-// list are checked with it, and NodeClient refuses a call to any other.
+// from discovery, peers.json, a join, a heartbeat's caller, or another
+// node's peer list are checked with it, and NodeClient refuses a call to any
+// other.
 func ParseNodeAddr(s string) (string, error) {
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {

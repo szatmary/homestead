@@ -129,9 +129,9 @@ type Progress struct {
 //   - last, the outcome, which alone is marked Outcome. APPROVED, naming the
 //     member it joined through (Via): Join has saved the node's
 //     certificates, the cluster's node records: for a leader-eligible node
-//     as its store, and for a worker as its member list (members.json), with
-//     the address of the member it joined through, and the node's priority,
-//     in node.json. REJECTED, with the leader's reason, and an error that
+//     as its store, and for a worker as its member list (members.json); the
+//     address of the member it joined through, in peers.json; and the node's
+//     priority, in node.json. REJECTED, with the leader's reason, and an error that
 //     satisfies errors.Is(err, ErrRejected). Or the error that ended the
 //     join.
 //

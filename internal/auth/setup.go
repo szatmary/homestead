@@ -73,9 +73,9 @@ func (s *Service) SetupNeeded() (needed bool, err error) {
 // secret, with the parameters of a password's (controller's ruling): a
 // machine removed from the cluster keeps its copy of the store and the data
 // key (spec §8), and must not recover an outstanding code from it quickly.
-// The hash runs through the hashGate. homestead init and homestead
-// reset-password call IssueSetupCode, locally and only as root, so it is never
-// refused for another hash under way, as an attempt from the network is: it
+// The hash runs through the hashGate. homestead reset-password calls
+// IssueSetupCode, locally and only as root, so it is never refused for
+// another hash under way, as an attempt from the network is: it
 // waits for that hash to finish, until ctx ends, and then returns an error
 // wrapping ctx's. The admin password, if one is set, stands until
 // CompleteSetup replaces it. It writes the code under passwordMu, so the code

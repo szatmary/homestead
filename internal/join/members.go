@@ -21,7 +21,8 @@ import (
 
 // The member list of a worker (spec §13), which holds no store: a node that
 // holds one serves it (Members), and the worker follows it (FollowMembers)
-// and keeps it, with its peers' addresses, in members.json.
+// and keeps it in members.json. Peers' addresses are kept apart, in
+// peers.json, by every member.
 
 // Members streams the member list to the calling node: see peer.proto. Only
 // a node that holds a store serves it; it must be served behind

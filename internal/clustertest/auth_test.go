@@ -23,8 +23,8 @@ func cookieHeader(c *http.Cookie) http.Header {
 }
 
 // logIn sets the admin password through n's authentication service with a
-// setup code it issues, as homestead init and the web page's setup form do,
-// logs in with it, and returns the session cookie. n must lead.
+// setup code it issues, as homestead reset-password and the web page's setup
+// form do, logs in with it, and returns the session cookie. n must lead.
 func logIn(t *testing.T, n *Node) *http.Cookie {
 	t.Helper()
 	svc, err := n.Core.Auth()

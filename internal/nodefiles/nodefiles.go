@@ -1,5 +1,6 @@
 // Package nodefiles owns everything a node keeps on disk besides the store:
-// its identity and private keys, its certificates, and a cached member list.
+// its identity and private keys, its certificates, a cached member list, and
+// the last known address of each peer.
 package nodefiles
 
 import (

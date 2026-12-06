@@ -256,7 +256,8 @@ func bearerHeader(token string) http.Header {
 }
 
 // Setup is needed exactly while a setup code is outstanding (controller's
-// ruling): from IssueSetupCode, which homestead init calls, to CompleteSetup.
+// ruling): from IssueSetupCode, which homestead reset-password calls, to
+// CompleteSetup.
 func TestSetupFlow(t *testing.T) {
 	f := newFixture(t)
 	wantSetupNeeded(t, f.svc, false) // no code has been issued
@@ -1339,8 +1340,8 @@ func TestSetFirstPasswordRunsNoHashOnceAPasswordIsSet(t *testing.T) {
 	wantErr(t, "SetFirstPassword with a password set, while another hash runs", f.svc.SetFirstPassword("battery staple"), ErrPasswordSet)
 }
 
-// IssueSetupCode, a local call that only root makes (homestead init and
-// homestead reset-password), is not refused while another hash runs, so no
+// IssueSetupCode, a local call that only root makes (homestead
+// reset-password), is not refused while another hash runs, so no
 // flood of logins can lock the admin out: it waits for that hash, and then
 // issues its code. A login meanwhile is still refused at once.
 func TestIssueSetupCodeWaitsForTheHashUnderWay(t *testing.T) {

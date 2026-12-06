@@ -182,7 +182,7 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved, with the last known address of each member. A list that ranks this
+// saved. A list that ranks this
 // node calls for its promotion to leader-eligible (spec §12, "Role
 // changes"): takeMembers makes ready the files of a node that holds a store
 // (promote), and returns the *roleChange that ends the run, which Run
