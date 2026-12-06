@@ -25,7 +25,9 @@ the leader makes another node take over with the same state.
 
 - One binary containing the daemon and the command-line tool.
 - Installing the daemon as a system service on Linux and macOS.
-- Creating a cluster on the first node: data key, CA, setup code.
+- Creating a cluster on the first node: data key and CA. The new cluster is
+  open until its first admin password is set (owner, 2026-12-04; section
+  15, "The open cluster").
 - Wrapping the data key per node. The key is never rotated (owner,
   2026-12-03).
 - The store: versioned records, on-disk format, merge rule.
@@ -119,7 +121,7 @@ that only root can open. They need no login.
 |---|---|
 | `homestead install` | Registers and starts the system service (a systemd unit on Linux, a launchd daemon on macOS). Creates the data directory. |
 | `homestead uninstall` | Stops and removes the service. Leaves the data directory. |
-| `homestead init` | Creates a new cluster on this node and prints the setup code. |
+| `homestead init` | Creates a new cluster on this node. It prints no setup code: the cluster is open until an admin password is set on the web page (owner, 2026-12-04; section 15, "The open cluster"). |
 | `homestead join [address]` | Finds a cluster (or uses the address), asks to join, prints the short code, and waits for approval. If more than one cluster is found, lists them and exits; the user re-runs with an address. |
 | `homestead leave` | Takes this node out of its cluster (section 12, "Leaving and removal"). The node returns to the uninitialized state. |
 | `homestead status` | Prints this node's state, role, current leader, and peers. |
@@ -436,11 +438,21 @@ first kind.
 - Members browse for the same service and connect to any peer with a
   matching fingerprint. Discovery is only a hint; the checks in section 9
   decide trust.
-- Every heartbeat reply includes the sender's list of known peers and their
-  addresses. This is how a node on another subnet, which joined by address
-  and cannot see announcements, learns about the rest of the cluster. Every
-  member caches the last address of each peer in `peers.json` to reconnect
-  after a restart.
+- Every heartbeat, and every heartbeat reply, includes the sender's list of
+  known peers and their addresses. This is how a node on another subnet,
+  which joined by address and cannot see announcements, learns about the
+  rest of the cluster. Every member caches the last address of each peer in
+  `peers.json` to reconnect after a restart.
+- A node that is called with a heartbeat records the caller's address as the
+  call's remote IP with the port the heartbeat carries (section 12), before
+  it counts the caller as connected. The address is a hint like any other:
+  it does not replace a known address that this node's own calls still
+  reach. This is how a cluster forms with no discovery at all. A node that
+  joined through a member knows only that member's address, and at first
+  only calls out; without this, no member would ever call it back, none
+  could merge with it, and no node could become eligible to lead.
+  (Controller's ruling, 2026-12-04, after three Pi boards were left with no
+  leader once a node joined through a member that did not lead.)
 - Homestead resolves a host name in `.local` itself, by mDNS, on every OS,
   wherever it dials one: `homestead login`'s URL, the saved login,
   `homestead join`'s address, and a member's address that a join saves. It
@@ -585,10 +597,19 @@ leaves the house. Otherwise the default is `normal`.
   heartbeat every 2 seconds. Two nodes count as connected if heartbeats
   arrive in at least one direction.
 - A peer is considered down when nothing has arrived from it for 10 seconds.
-- A heartbeat carries: UUID, capability tier, whether the sender is
-  currently eligible, which node the sender believes is leader, the
-  sender's wall-clock time, the sender's latest usage sample, and the
-  sender's peer list.
+- A heartbeat carries:
+  - the sender's UUID and capability tier;
+  - whether the sender is currently eligible, and which node it believes
+    is leader;
+  - the sender's wall-clock time;
+  - whether the sender is re-syncing after a clock that ran ahead ("Clock
+    skew"): its peers treat it as skewed until it no longer says so;
+  - the connected peers the sender counts as skewed now;
+  - the sender's latest usage sample;
+  - the sender's peer list, with their addresses;
+  - the port the sender's node port listens on, from which the receiver of
+    a heartbeat that called in records where to call the sender back
+    (section 10).
 - A heartbeat never carries the sender's priority. Each node reads a peer's
   priority from its own member list (see "Rank").
 
@@ -842,13 +863,43 @@ available as JSON over HTTPS.
 | Node | Client certificate (section 10) | Node-only calls. |
 | Browser | Session cookie | Everything the public API offers. |
 | Script or CLI | API token in an `Authorization` header | What the token's scope allows. |
-| Anyone | Nothing | Setup status, completing setup with the code, logging in, and the join exchange. |
+| Anyone | Nothing | Setup status, setting the first admin password, setting a new one with a setup code, logging in, and the join exchange. While the cluster is open, every public call but one (below). |
+
+**The open cluster.** A new cluster has no admin password, and until one is
+set it is open. (Owner's decision, 2026-12-04: "passwords make testing
+difficult; support unauthenticated with a red banner across the top that
+says set password". It replaces the first design, in which `homestead init`
+printed a setup code and the web page stayed closed until setup was
+completed with it.)
+- While it is open, every public call is allowed with no credential, and the
+  web page says so in a red banner across the top. Anyone who can reach a
+  node's port can do what the admin can: approve, reject, remove and change
+  nodes; set and delete secrets; list nodes, tokens and secret names; revoke
+  tokens.
+- The one call refused while it is open is creating an API token, as a
+  failed precondition saying to set a password first. Every call is allowed
+  then, so a token would guard nothing, and setting the first password
+  revokes no token, so one made while the cluster is open would outlive it.
+  A session needs a login, which needs a password, so none can be made
+  either. (Ruling of the final review's fixes, 2026-12-05.)
+- Setting the first password needs no code: until it is set, a code would
+  guard nothing that is not open already. It closes the cluster: from then
+  on, each call needs what this table says. Since no credential can be made
+  while the cluster is open, none made then outlives it. What was done while
+  it was open stays done, as nodes approved and secrets set.
+- Each node decides from its own store whether a password is set. A
+  leader-eligible node whose store has not yet merged the password, because
+  it was off or split away when it was set, still treats the cluster as open
+  until it merges. Meanwhile it answers reads with no credential, and, if it
+  leads its side of a split, takes writes with none, which merge back. It
+  still refuses to create a token. The window lasts until the node merges
+  with a peer that holds the password: seconds, once they are connected.
 
 ### Public services
 
 | Service | Calls |
 |---|---|
-| Setup | Report whether setup is needed. Complete setup with the code and a new password. |
+| Setup | Report whether an admin password is set, and whether the setup form is to be shown. Set the first admin password, with no code. Set a new one with the setup code that `homestead reset-password` printed. |
 | Auth | Log in, log out, change password. |
 | Tokens | Create (the token is returned once), list, revoke. |
 | Cluster | Cluster fingerprint, current leader, CA certificate. |
@@ -896,11 +947,18 @@ leader-eligible node that does not lead.
 
 ### Setup and login
 
-- `homestead init` generates an eight-character setup code, stores its hash
-  as a system secret, and prints it.
-- The first visit to the web page shows the setup form. Completing it sets
-  the admin password and destroys the code.
-- `homestead reset-password` generates a fresh code the same way.
+- `homestead init` makes an open cluster ("Who can call what"), and prints
+  no setup code (owner, 2026-12-04).
+- The web page of an open cluster shows the cluster with no login, under
+  the red banner. Its Set password button sets the first admin password,
+  with no code, and the page then asks to log in with it. If a password was
+  set elsewhere first, the page says so instead, and that if it was not
+  the user's, `homestead reset-password` on a node gives a setup code to set
+  a new one.
+- `homestead reset-password` generates an eight-character setup code, stores
+  its hash as a system secret, and prints it. While a code is outstanding,
+  the web page shows the setup form. Completing it with the code sets a new
+  admin password, ends every session, and destroys the code.
 - Logging in creates a `session` record and sets a cookie that scripts
   cannot read, is sent only over HTTPS, and is never sent on cross-site
   requests. Sessions last 30 days and are stored in the store so they
@@ -914,7 +972,11 @@ Built as described in the architecture document and embedded in the binary.
 The core delivers these screens, in the final layout's frame (header with
 cluster status, sidebar):
 
-- **Setup:** enter the code, choose a password.
+- **Open banner:** while no admin password is set, a red banner across the
+  top says that anyone who can reach the page can manage the cluster, and
+  its button sets the first password (owner, 2026-12-04).
+- **Setup:** after `homestead reset-password`, enter its code and choose a
+  new password.
 - **Login.**
 - **Overview:** a banner for each pending node with its short code and
   approve and reject buttons; the node list with role, state, and live
@@ -1050,6 +1112,10 @@ to the owner; do not work around it.
 - No data-key rotation (2026-12-03). This replaces the earlier "automatic
   data-key rotation stays" and the designer's automatic and manual
   rotation.
+- A new cluster is open until its first admin password is set, under a red
+  banner on the web page (2026-12-04). This replaces the setup code that
+  `homestead init` printed; the setup code remains for
+  `homestead reset-password`.
 
 ### Designer's calls, accepted with this document's approval
 

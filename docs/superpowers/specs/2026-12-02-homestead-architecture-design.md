@@ -214,9 +214,9 @@ This is accepted. The consequences and their handling:
   present on every leader-eligible node. Anyone with root on such a node
   controls the cluster. The "never lead" setting is the tool for machines the
   user trusts less.
-- **The user is separate from the nodes.** The web UI requires a login. The
-  command-line tool has its own credential. A node certificate cannot be used
-  to act as the admin.
+- **The user is separate from the nodes.** The web UI requires a login once
+  the admin password is set (section 13, "Login"). The command-line tool has
+  its own credential. A node certificate cannot be used to act as the admin.
 
 ### Adding a node
 
@@ -485,9 +485,16 @@ exist so that a script or an AI agent can be given less than full control.
   daemon. A JavaScript toolchain is needed to build the daemon, not to run
   it.
 - **Login:** a single admin password.
-  - Initializing the first node prints a one-time setup code. The user opens
-    the UI, enters the code, and sets the password. There is no default
-    password and no period in which the UI is open to whoever finds it.
+  - A new cluster has no password, and is open until one is set: the UI
+    needs no login, and a red banner across the top says that anyone who
+    can reach it can manage the cluster. The banner sets the first password,
+    with no code. From then on the UI needs a login. No API token can be
+    made while the cluster is open, so no credential made then outlives it.
+    (Owner's decision, 2026-12-04. It replaces the first design: a one-time
+    setup code printed when the first node was initialized, and no period in
+    which the UI was open to whoever found it.)
+  - `homestead reset-password` prints a one-time setup code, with which the
+    UI sets a new password.
   - The password is stored as a slow hash in the secrets system.
   - Failed attempts are rate-limited.
 - Shows nodes with their live CPU, memory, disk, and GPU usage, the current
@@ -707,7 +714,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   cluster, a built-in web proxy, published ports with no overlay network,
   ports as a placement rule, no outside access, and joining by address.
 - The web UI is embedded in the daemon, built as a browser application on
-  the public API, with password login set up through a one-time code.
+  the public API, with password login. A new cluster is open until its
+  first password is set (owner, 2026-12-04), replacing the earlier "password
+  login set up through a one-time code"; the one-time code now sets a new
+  password, after `homestead reset-password`.
 - Each node reports CPU, memory, disk, and where possible GPU usage.
 - About an hour of usage history, held in memory, is enough for now.
 - The web UI layout in section 13.
