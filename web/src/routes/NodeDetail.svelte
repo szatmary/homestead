@@ -8,7 +8,7 @@
   import Sparkline from "../components/Sparkline.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
-  import { bytes, dateTime, gpu, machine, offline, percent, role } from "../lib/format";
+  import { bytes, dateTime, diskUsage, gpu, machine, offline, percent, role } from "../lib/format";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
   import NameAndPriority from "./node/NameAndPriority.svelte";
 
@@ -105,7 +105,7 @@
           <dd>{bytes(node.usage.memUsedBytes)} of {bytes(node.facts.memTotalBytes)}</dd>
           {#each node.usage.disks as disk (disk.mount)}
             <dt>Disk <bdi>{disk.mount}</bdi></dt>
-            <dd>{bytes(disk.usedBytes)} of {bytes(disk.totalBytes)}</dd>
+            <dd>{diskUsage(disk)}</dd>
           {/each}
           <dt>GPU</dt>
           <dd>

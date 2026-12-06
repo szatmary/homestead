@@ -3,8 +3,6 @@ package nodeinfo
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -25,62 +23,53 @@ type Usage struct {
 	GPU        GPUUsage
 }
 
-// Sampler takes Usage samples. A failing GPU never fails a sample: the sample
-// reports the GPU unavailable and the failure is logged once per outage.
+// Unreadable is why a sample reports parts of the machine unavailable: the
+// GPU's failure, nil if it was read or the machine has none it can read,
+// and each disk's, by mount.
+type Unreadable struct {
+	GPU   error
+	Disks map[string]error
+}
+
+// Sampler takes Usage samples. A GPU or a disk that cannot be read never
+// fails a sample: the sample reports it unavailable, and Unreadable says
+// why. Logging that, once and not at every sample, is the caller's.
 type Sampler struct {
 	gpu   GPUSource
 	clock clock.Clock
-	log   *slog.Logger
-
-	mu         sync.Mutex
-	gpuFailing bool
 }
 
-func NewSampler(gpu GPUSource, c clock.Clock, log *slog.Logger) *Sampler {
-	return &Sampler{gpu: gpu, clock: c, log: log}
+func NewSampler(gpu GPUSource, c clock.Clock) *Sampler {
+	return &Sampler{gpu: gpu, clock: c}
 }
 
-// Sample reads CPU (since the previous sample), memory, disks, and the GPU.
-func (s *Sampler) Sample(ctx context.Context) (Usage, error) {
+// Sample reads CPU (since the previous sample), memory, disks, and the GPU,
+// and returns why it could not read any of them it reports unavailable.
+func (s *Sampler) Sample(ctx context.Context) (Usage, Unreadable, error) {
 	cpus, err := cpu.PercentWithContext(ctx, 0, false)
 	if err != nil {
-		return Usage{}, fmt.Errorf("sampling cpu: %w", err)
+		return Usage{}, Unreadable{}, fmt.Errorf("sampling cpu: %w", err)
 	}
 	if len(cpus) != 1 {
-		return Usage{}, fmt.Errorf("sampling cpu: got %d totals, want 1", len(cpus))
+		return Usage{}, Unreadable{}, fmt.Errorf("sampling cpu: got %d totals, want 1", len(cpus))
 	}
 	vm, err := mem.VirtualMemoryWithContext(ctx)
 	if err != nil {
-		return Usage{}, fmt.Errorf("sampling memory: %w", err)
+		return Usage{}, Unreadable{}, fmt.Errorf("sampling memory: %w", err)
 	}
-	disks, err := listDisks()
+	disks, unreadableDisks, err := listDisks()
 	if err != nil {
-		return Usage{}, err
+		return Usage{}, Unreadable{}, err
+	}
+	gpu, gpuErr := s.gpu.Read(ctx)
+	if gpuErr != nil {
+		gpu = GPUUsage{}
 	}
 	return Usage{
 		At:         s.clock.Now(),
 		CPUPercent: cpus[0],
 		MemUsed:    vm.Used,
 		Disks:      disks,
-		GPU:        s.readGPU(ctx),
-	}, nil
-}
-
-// readGPU reads the GPU, logging only when it starts or stops failing.
-func (s *Sampler) readGPU(ctx context.Context) GPUUsage {
-	g, err := s.gpu.Read(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		if !s.gpuFailing {
-			s.log.Error("gpu usage unavailable", "err", err)
-		}
-		s.gpuFailing = true
-		return GPUUsage{}
-	}
-	if s.gpuFailing {
-		s.log.Info("gpu usage available again")
-	}
-	s.gpuFailing = false
-	return g
+		GPU:        gpu,
+	}, Unreadable{GPU: gpuErr, Disks: unreadableDisks}, nil
 }

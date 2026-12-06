@@ -10,9 +10,12 @@ import (
 	"github.com/shirou/gopsutil/v4/disk"
 )
 
-// DiskUsage is the space used on one mounted filesystem.
+// DiskUsage is the space used on one mounted filesystem. Available ==
+// false is the only representation of "no reading": the space on it could
+// not be read. Used and Total are meaningful only when it is true.
 type DiskUsage struct {
 	Mount       string
+	Available   bool
 	Used, Total uint64
 }
 
@@ -46,21 +49,25 @@ func isReportableDisk(p disk.PartitionStat) bool {
 	return !strings.HasPrefix(p.Mountpoint, macSystemVolumes) || p.Mountpoint == macDataVolume
 }
 
-// listDisks returns the reportable filesystems, one per backing device.
-func listDisks() ([]DiskUsage, error) {
+// listDisks returns the reportable filesystems, one per backing device, and
+// why the space on each that is unavailable could not be read, by mount.
+func listDisks() ([]DiskUsage, map[string]error, error) {
 	parts, err := disk.Partitions(false)
 	if err != nil {
-		return nil, fmt.Errorf("listing partitions: %w", err)
+		return nil, nil, fmt.Errorf("listing partitions: %w", err)
 	}
-	return measureDisks(parts, disk.Usage)
+	disks, unreadable := measureDisks(parts, disk.Usage)
+	return disks, unreadable, nil
 }
 
 // measureDisks reads, with usage, the space on each reportable partition in
 // parts, once per backing device. A mount point that no longer exists was
-// unmounted after parts was listed and is left out; any other error fails.
-func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) ([]DiskUsage, error) {
+// unmounted after parts was listed and is left out. A disk whose space
+// cannot be read otherwise is unavailable, and unreadable holds why, by
+// mount: it never stops the other disks being read.
+func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) (disks []DiskUsage, unreadable map[string]error) {
 	seen := map[string]bool{}
-	var disks []DiskUsage
+	unreadable = map[string]error{}
 	for _, p := range parts {
 		if !isReportableDisk(p) || seen[p.Device] {
 			continue
@@ -69,11 +76,13 @@ func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.Us
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return nil, fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
-		}
 		seen[p.Device] = true
-		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Used: u.Used, Total: u.Total})
+		if err != nil {
+			unreadable[p.Mountpoint] = fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
+			disks = append(disks, DiskUsage{Mount: p.Mountpoint})
+			continue
+		}
+		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Available: true, Used: u.Used, Total: u.Total})
 	}
-	return disks, nil
+	return disks, unreadable
 }

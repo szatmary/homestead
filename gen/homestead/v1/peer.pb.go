@@ -1228,10 +1228,13 @@ func (x *Usage) GetGpu() *GPUUsage {
 }
 
 type DiskUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
-	Used          uint64                 `protobuf:"varint,2,opt,name=used,proto3" json:"used,omitempty"`
-	Total         uint64                 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mount string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
+	Used  uint64                 `protobuf:"varint,2,opt,name=used,proto3" json:"used,omitempty"`
+	Total uint64                 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	// False when the sample has no reading of the disk: reading the space on
+	// it failed. Used and total are meaningful only when it is true.
+	Available     bool `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1285,6 +1288,13 @@ func (x *DiskUsage) GetTotal() uint64 {
 		return x.Total
 	}
 	return 0
+}
+
+func (x *DiskUsage) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
 }
 
 type GPUUsage struct {
@@ -1424,11 +1434,12 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"cpuPercent\x12\x19\n" +
 	"\bmem_used\x18\x03 \x01(\x04R\amemUsed\x12-\n" +
 	"\x05disks\x18\x04 \x03(\v2\x17.homestead.v1.DiskUsageR\x05disks\x12(\n" +
-	"\x03gpu\x18\x05 \x01(\v2\x16.homestead.v1.GPUUsageR\x03gpu\"K\n" +
+	"\x03gpu\x18\x05 \x01(\v2\x16.homestead.v1.GPUUsageR\x03gpu\"i\n" +
 	"\tDiskUsage\x12\x14\n" +
 	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x12\n" +
 	"\x04used\x18\x02 \x01(\x04R\x04used\x12\x14\n" +
-	"\x05total\x18\x03 \x01(\x04R\x05total\"]\n" +
+	"\x05total\x18\x03 \x01(\x04R\x05total\x12\x1c\n" +
+	"\tavailable\x18\x04 \x01(\bR\tavailable\"]\n" +
 	"\bGPUUsage\x12\x1c\n" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
 	"\apercent\x18\x02 \x01(\x01R\apercent\x12\x19\n" +

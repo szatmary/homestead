@@ -153,7 +153,7 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 		Gpu:        &pb.GPUUsage{Available: u.GPU.Available, Percent: u.GPU.Percent, MemUsed: u.GPU.MemUsed},
 	}
 	for _, d := range u.Disks {
-		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Used: d.Used, Total: d.Total})
+		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Available: d.Available, Used: d.Used, Total: d.Total})
 	}
 	return m
 }
@@ -232,7 +232,7 @@ func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
 		GPU:        nodeinfo.GPUUsage{Available: gpu.GetAvailable(), Percent: gpu.GetPercent(), MemUsed: gpu.GetMemUsed()},
 	}
 	for _, d := range m.GetDisks() {
-		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Used: d.GetUsed(), Total: d.GetTotal()})
+		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal()})
 	}
 	return u, nil
 }

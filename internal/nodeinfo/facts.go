@@ -18,7 +18,8 @@ import (
 // ReadFacts reads this machine's fixed facts. Wired means the default route
 // is on a physical wired interface. CpuModel is empty when the
 // platform reports none (some ARM boards). Disks are the reportable
-// filesystems (see isReportableDisk).
+// filesystems (see isReportableDisk), less any whose size could not be
+// read, which is logged (diskFacts).
 func ReadFacts(log *slog.Logger) (*pb.Facts, error) {
 	return readFacts(context.Background(), log, gpuModel)
 }
@@ -57,13 +58,9 @@ func readFacts(ctx context.Context, log *slog.Logger, queryGPUModel func(context
 	if vm.Total == 0 {
 		return nil, fmt.Errorf("total memory is zero")
 	}
-	disks, err := listDisks()
+	disks, unreadable, err := listDisks()
 	if err != nil {
 		return nil, err
-	}
-	factDisks := make([]*pb.Disk, len(disks))
-	for i, d := range disks {
-		factDisks[i] = &pb.Disk{Mount: d.Mount, TotalBytes: d.Total}
 	}
 	gpu, err := queryGPUModel(ctx)
 	if err != nil {
@@ -85,9 +82,24 @@ func readFacts(ctx context.Context, log *slog.Logger, queryGPUModel func(context
 		Cores:     uint32(cores),
 		Arch:      runtime.GOARCH,
 		MemBytes:  vm.Total,
-		Disks:     factDisks,
+		Disks:     diskFacts(disks, unreadable, log),
 		GpuModel:  gpu,
 		Battery:   battery,
 		Wired:     wired,
 	}, nil
+}
+
+// diskFacts returns the facts of disks: of each whose size was read. Each
+// whose size was not, as unreadable says why by mount, is logged, and left
+// out: a size is never zero.
+func diskFacts(disks []DiskUsage, unreadable map[string]error, log *slog.Logger) []*pb.Disk {
+	var facts []*pb.Disk
+	for _, d := range disks {
+		if !d.Available {
+			log.Warn("disk size unavailable, so the node's facts leave the disk out", "mount", d.Mount, "err", unreadable[d.Mount])
+			continue
+		}
+		facts = append(facts, &pb.Disk{Mount: d.Mount, TotalBytes: d.Total})
+	}
+	return facts
 }

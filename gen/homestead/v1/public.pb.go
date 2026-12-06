@@ -1180,7 +1180,7 @@ type NodeFacts struct {
 	Cores         uint32                 `protobuf:"varint,4,opt,name=cores,proto3" json:"cores,omitempty"`                                        // logical CPU cores; at least 1
 	Arch          string                 `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`                                           // the CPU architecture, as Go names it: "arm64" or "amd64"
 	MemTotalBytes uint64                 `protobuf:"varint,6,opt,name=mem_total_bytes,json=memTotalBytes,proto3" json:"mem_total_bytes,omitempty"` // total memory
-	Disks         []*NodeDisk            `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`                                         // the local disks, one per filesystem it reports; empty when it reports none
+	Disks         []*NodeDisk            `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`                                         // the local disks, one per filesystem it reports, less any whose size it could not read; empty when it reports none
 	GpuModel      string                 `protobuf:"bytes,8,opt,name=gpu_model,json=gpuModel,proto3" json:"gpu_model,omitempty"`                   // empty when the node has no GPU whose model it can read
 	Battery       bool                   `protobuf:"varint,9,opt,name=battery,proto3" json:"battery,omitempty"`                                    // the machine has a battery
 	Wired         bool                   `protobuf:"varint,10,opt,name=wired,proto3" json:"wired,omitempty"`                                       // the default route is on a wired interface
@@ -1419,12 +1419,17 @@ func (x *NodeUsage) GetGpu() *GpuUsage {
 	return nil
 }
 
-// NodeDiskUsage is the space in use on one of a node's disks.
+// NodeDiskUsage is the space in use on one of a node's disks, in one
+// sample. "Unavailable" is a value of its own, never a zero reading (spec
+// §14).
 type NodeDiskUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`                              // where the filesystem is mounted
-	UsedBytes     uint64                 `protobuf:"varint,2,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`    // space in use
-	TotalBytes    uint64                 `protobuf:"varint,3,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"` // the filesystem's size
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mount string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"` // where the filesystem is mounted
+	// Types that are valid to be assigned to Reading:
+	//
+	//	*NodeDiskUsage_Unavailable
+	//	*NodeDiskUsage_Measured
+	Reading       isNodeDiskUsage_Reading `protobuf_oneof:"reading"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1466,14 +1471,96 @@ func (x *NodeDiskUsage) GetMount() string {
 	return ""
 }
 
-func (x *NodeDiskUsage) GetUsedBytes() uint64 {
+func (x *NodeDiskUsage) GetReading() isNodeDiskUsage_Reading {
+	if x != nil {
+		return x.Reading
+	}
+	return nil
+}
+
+func (x *NodeDiskUsage) GetUnavailable() *emptypb.Empty {
+	if x != nil {
+		if x, ok := x.Reading.(*NodeDiskUsage_Unavailable); ok {
+			return x.Unavailable
+		}
+	}
+	return nil
+}
+
+func (x *NodeDiskUsage) GetMeasured() *DiskMeasurement {
+	if x != nil {
+		if x, ok := x.Reading.(*NodeDiskUsage_Measured); ok {
+			return x.Measured
+		}
+	}
+	return nil
+}
+
+type isNodeDiskUsage_Reading interface {
+	isNodeDiskUsage_Reading()
+}
+
+type NodeDiskUsage_Unavailable struct {
+	// The sample has no reading of the disk: reading the space on it
+	// failed.
+	Unavailable *emptypb.Empty `protobuf:"bytes,4,opt,name=unavailable,proto3,oneof"`
+}
+
+type NodeDiskUsage_Measured struct {
+	Measured *DiskMeasurement `protobuf:"bytes,5,opt,name=measured,proto3,oneof"` // what the sample read
+}
+
+func (*NodeDiskUsage_Unavailable) isNodeDiskUsage_Reading() {}
+
+func (*NodeDiskUsage_Measured) isNodeDiskUsage_Reading() {}
+
+// DiskMeasurement is a disk reading.
+type DiskMeasurement struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UsedBytes     uint64                 `protobuf:"varint,1,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`    // space in use
+	TotalBytes    uint64                 `protobuf:"varint,2,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"` // the filesystem's size
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiskMeasurement) Reset() {
+	*x = DiskMeasurement{}
+	mi := &file_homestead_v1_public_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiskMeasurement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiskMeasurement) ProtoMessage() {}
+
+func (x *DiskMeasurement) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_public_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiskMeasurement.ProtoReflect.Descriptor instead.
+func (*DiskMeasurement) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *DiskMeasurement) GetUsedBytes() uint64 {
 	if x != nil {
 		return x.UsedBytes
 	}
 	return 0
 }
 
-func (x *NodeDiskUsage) GetTotalBytes() uint64 {
+func (x *DiskMeasurement) GetTotalBytes() uint64 {
 	if x != nil {
 		return x.TotalBytes
 	}
@@ -1495,7 +1582,7 @@ type GpuUsage struct {
 
 func (x *GpuUsage) Reset() {
 	*x = GpuUsage{}
-	mi := &file_homestead_v1_public_proto_msgTypes[24]
+	mi := &file_homestead_v1_public_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1507,7 +1594,7 @@ func (x *GpuUsage) String() string {
 func (*GpuUsage) ProtoMessage() {}
 
 func (x *GpuUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[24]
+	mi := &file_homestead_v1_public_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +1607,7 @@ func (x *GpuUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuUsage.ProtoReflect.Descriptor instead.
 func (*GpuUsage) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{24}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GpuUsage) GetReading() isGpuUsage_Reading {
@@ -1577,7 +1664,7 @@ type GpuMeasurement struct {
 
 func (x *GpuMeasurement) Reset() {
 	*x = GpuMeasurement{}
-	mi := &file_homestead_v1_public_proto_msgTypes[25]
+	mi := &file_homestead_v1_public_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1589,7 +1676,7 @@ func (x *GpuMeasurement) String() string {
 func (*GpuMeasurement) ProtoMessage() {}
 
 func (x *GpuMeasurement) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[25]
+	mi := &file_homestead_v1_public_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1602,7 +1689,7 @@ func (x *GpuMeasurement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuMeasurement.ProtoReflect.Descriptor instead.
 func (*GpuMeasurement) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{25}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GpuMeasurement) GetPercent() float64 {
@@ -1627,7 +1714,7 @@ type NodesServiceListRequest struct {
 
 func (x *NodesServiceListRequest) Reset() {
 	*x = NodesServiceListRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[26]
+	mi := &file_homestead_v1_public_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1639,7 +1726,7 @@ func (x *NodesServiceListRequest) String() string {
 func (*NodesServiceListRequest) ProtoMessage() {}
 
 func (x *NodesServiceListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[26]
+	mi := &file_homestead_v1_public_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1652,7 +1739,7 @@ func (x *NodesServiceListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceListRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceListRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{26}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{27}
 }
 
 type NodesServiceListResponse struct {
@@ -1664,7 +1751,7 @@ type NodesServiceListResponse struct {
 
 func (x *NodesServiceListResponse) Reset() {
 	*x = NodesServiceListResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[27]
+	mi := &file_homestead_v1_public_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1676,7 +1763,7 @@ func (x *NodesServiceListResponse) String() string {
 func (*NodesServiceListResponse) ProtoMessage() {}
 
 func (x *NodesServiceListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[27]
+	mi := &file_homestead_v1_public_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1689,7 +1776,7 @@ func (x *NodesServiceListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceListResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceListResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{27}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *NodesServiceListResponse) GetNodes() []*Node {
@@ -1708,7 +1795,7 @@ type NodesServiceGetRequest struct {
 
 func (x *NodesServiceGetRequest) Reset() {
 	*x = NodesServiceGetRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[28]
+	mi := &file_homestead_v1_public_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1720,7 +1807,7 @@ func (x *NodesServiceGetRequest) String() string {
 func (*NodesServiceGetRequest) ProtoMessage() {}
 
 func (x *NodesServiceGetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[28]
+	mi := &file_homestead_v1_public_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1733,7 +1820,7 @@ func (x *NodesServiceGetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceGetRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceGetRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{28}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *NodesServiceGetRequest) GetId() string {
@@ -1752,7 +1839,7 @@ type NodesServiceGetResponse struct {
 
 func (x *NodesServiceGetResponse) Reset() {
 	*x = NodesServiceGetResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[29]
+	mi := &file_homestead_v1_public_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1764,7 +1851,7 @@ func (x *NodesServiceGetResponse) String() string {
 func (*NodesServiceGetResponse) ProtoMessage() {}
 
 func (x *NodesServiceGetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[29]
+	mi := &file_homestead_v1_public_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1777,7 +1864,7 @@ func (x *NodesServiceGetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceGetResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceGetResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{29}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *NodesServiceGetResponse) GetNode() *Node {
@@ -1795,7 +1882,7 @@ type NodesServiceWatchRequest struct {
 
 func (x *NodesServiceWatchRequest) Reset() {
 	*x = NodesServiceWatchRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[30]
+	mi := &file_homestead_v1_public_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1807,7 +1894,7 @@ func (x *NodesServiceWatchRequest) String() string {
 func (*NodesServiceWatchRequest) ProtoMessage() {}
 
 func (x *NodesServiceWatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[30]
+	mi := &file_homestead_v1_public_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1820,7 +1907,7 @@ func (x *NodesServiceWatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceWatchRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceWatchRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{30}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{31}
 }
 
 // NodesServiceWatchResponse is one message of the Watch stream: the snapshot
@@ -1843,7 +1930,7 @@ type NodesServiceWatchResponse struct {
 
 func (x *NodesServiceWatchResponse) Reset() {
 	*x = NodesServiceWatchResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[31]
+	mi := &file_homestead_v1_public_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1855,7 +1942,7 @@ func (x *NodesServiceWatchResponse) String() string {
 func (*NodesServiceWatchResponse) ProtoMessage() {}
 
 func (x *NodesServiceWatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[31]
+	mi := &file_homestead_v1_public_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1868,7 +1955,7 @@ func (x *NodesServiceWatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceWatchResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceWatchResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{31}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *NodesServiceWatchResponse) GetEvent() isNodesServiceWatchResponse_Event {
@@ -2003,7 +2090,7 @@ type ClusterSnapshot struct {
 
 func (x *ClusterSnapshot) Reset() {
 	*x = ClusterSnapshot{}
-	mi := &file_homestead_v1_public_proto_msgTypes[32]
+	mi := &file_homestead_v1_public_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2015,7 +2102,7 @@ func (x *ClusterSnapshot) String() string {
 func (*ClusterSnapshot) ProtoMessage() {}
 
 func (x *ClusterSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[32]
+	mi := &file_homestead_v1_public_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2028,7 +2115,7 @@ func (x *ClusterSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterSnapshot.ProtoReflect.Descriptor instead.
 func (*ClusterSnapshot) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{32}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ClusterSnapshot) GetNodes() []*Node {
@@ -2071,7 +2158,7 @@ type SkewedPair struct {
 
 func (x *SkewedPair) Reset() {
 	*x = SkewedPair{}
-	mi := &file_homestead_v1_public_proto_msgTypes[33]
+	mi := &file_homestead_v1_public_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2083,7 +2170,7 @@ func (x *SkewedPair) String() string {
 func (*SkewedPair) ProtoMessage() {}
 
 func (x *SkewedPair) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[33]
+	mi := &file_homestead_v1_public_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2096,7 +2183,7 @@ func (x *SkewedPair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkewedPair.ProtoReflect.Descriptor instead.
 func (*SkewedPair) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{33}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SkewedPair) GetNodeAId() string {
@@ -2123,7 +2210,7 @@ type SkewChange struct {
 
 func (x *SkewChange) Reset() {
 	*x = SkewChange{}
-	mi := &file_homestead_v1_public_proto_msgTypes[34]
+	mi := &file_homestead_v1_public_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2135,7 +2222,7 @@ func (x *SkewChange) String() string {
 func (*SkewChange) ProtoMessage() {}
 
 func (x *SkewChange) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[34]
+	mi := &file_homestead_v1_public_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2148,7 +2235,7 @@ func (x *SkewChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkewChange.ProtoReflect.Descriptor instead.
 func (*SkewChange) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{34}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SkewChange) GetPairs() []*SkewedPair {
@@ -2168,7 +2255,7 @@ type MissingDataKeyChange struct {
 
 func (x *MissingDataKeyChange) Reset() {
 	*x = MissingDataKeyChange{}
-	mi := &file_homestead_v1_public_proto_msgTypes[35]
+	mi := &file_homestead_v1_public_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2180,7 +2267,7 @@ func (x *MissingDataKeyChange) String() string {
 func (*MissingDataKeyChange) ProtoMessage() {}
 
 func (x *MissingDataKeyChange) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[35]
+	mi := &file_homestead_v1_public_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2193,7 +2280,7 @@ func (x *MissingDataKeyChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MissingDataKeyChange.ProtoReflect.Descriptor instead.
 func (*MissingDataKeyChange) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{35}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MissingDataKeyChange) GetNodeIds() []string {
@@ -2215,7 +2302,7 @@ type UsageChange struct {
 
 func (x *UsageChange) Reset() {
 	*x = UsageChange{}
-	mi := &file_homestead_v1_public_proto_msgTypes[36]
+	mi := &file_homestead_v1_public_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2227,7 +2314,7 @@ func (x *UsageChange) String() string {
 func (*UsageChange) ProtoMessage() {}
 
 func (x *UsageChange) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[36]
+	mi := &file_homestead_v1_public_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2240,7 +2327,7 @@ func (x *UsageChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageChange.ProtoReflect.Descriptor instead.
 func (*UsageChange) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{36}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *UsageChange) GetNodeId() string {
@@ -2273,7 +2360,7 @@ type NodesServiceHistoryRequest struct {
 
 func (x *NodesServiceHistoryRequest) Reset() {
 	*x = NodesServiceHistoryRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[37]
+	mi := &file_homestead_v1_public_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2285,7 +2372,7 @@ func (x *NodesServiceHistoryRequest) String() string {
 func (*NodesServiceHistoryRequest) ProtoMessage() {}
 
 func (x *NodesServiceHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[37]
+	mi := &file_homestead_v1_public_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2298,7 +2385,7 @@ func (x *NodesServiceHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceHistoryRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{37}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *NodesServiceHistoryRequest) GetId() string {
@@ -2321,7 +2408,7 @@ type NodesServiceHistoryResponse struct {
 
 func (x *NodesServiceHistoryResponse) Reset() {
 	*x = NodesServiceHistoryResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[38]
+	mi := &file_homestead_v1_public_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2333,7 +2420,7 @@ func (x *NodesServiceHistoryResponse) String() string {
 func (*NodesServiceHistoryResponse) ProtoMessage() {}
 
 func (x *NodesServiceHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[38]
+	mi := &file_homestead_v1_public_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2346,7 +2433,7 @@ func (x *NodesServiceHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceHistoryResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{38}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *NodesServiceHistoryResponse) GetSamples() []*NodeUsage {
@@ -2366,7 +2453,7 @@ type NodesServiceApproveRequest struct {
 
 func (x *NodesServiceApproveRequest) Reset() {
 	*x = NodesServiceApproveRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[39]
+	mi := &file_homestead_v1_public_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2378,7 +2465,7 @@ func (x *NodesServiceApproveRequest) String() string {
 func (*NodesServiceApproveRequest) ProtoMessage() {}
 
 func (x *NodesServiceApproveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[39]
+	mi := &file_homestead_v1_public_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2391,7 +2478,7 @@ func (x *NodesServiceApproveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceApproveRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceApproveRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{39}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *NodesServiceApproveRequest) GetId() string {
@@ -2416,7 +2503,7 @@ type NodesServiceApproveResponse struct {
 
 func (x *NodesServiceApproveResponse) Reset() {
 	*x = NodesServiceApproveResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[40]
+	mi := &file_homestead_v1_public_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2428,7 +2515,7 @@ func (x *NodesServiceApproveResponse) String() string {
 func (*NodesServiceApproveResponse) ProtoMessage() {}
 
 func (x *NodesServiceApproveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[40]
+	mi := &file_homestead_v1_public_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2441,7 +2528,7 @@ func (x *NodesServiceApproveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceApproveResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceApproveResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{40}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{41}
 }
 
 type NodesServiceRejectRequest struct {
@@ -2453,7 +2540,7 @@ type NodesServiceRejectRequest struct {
 
 func (x *NodesServiceRejectRequest) Reset() {
 	*x = NodesServiceRejectRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[41]
+	mi := &file_homestead_v1_public_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2465,7 +2552,7 @@ func (x *NodesServiceRejectRequest) String() string {
 func (*NodesServiceRejectRequest) ProtoMessage() {}
 
 func (x *NodesServiceRejectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[41]
+	mi := &file_homestead_v1_public_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2478,7 +2565,7 @@ func (x *NodesServiceRejectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceRejectRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceRejectRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{41}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *NodesServiceRejectRequest) GetId() string {
@@ -2496,7 +2583,7 @@ type NodesServiceRejectResponse struct {
 
 func (x *NodesServiceRejectResponse) Reset() {
 	*x = NodesServiceRejectResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[42]
+	mi := &file_homestead_v1_public_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2508,7 +2595,7 @@ func (x *NodesServiceRejectResponse) String() string {
 func (*NodesServiceRejectResponse) ProtoMessage() {}
 
 func (x *NodesServiceRejectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[42]
+	mi := &file_homestead_v1_public_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2521,7 +2608,7 @@ func (x *NodesServiceRejectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceRejectResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceRejectResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{42}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{43}
 }
 
 type NodesServiceRemoveRequest struct {
@@ -2533,7 +2620,7 @@ type NodesServiceRemoveRequest struct {
 
 func (x *NodesServiceRemoveRequest) Reset() {
 	*x = NodesServiceRemoveRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[43]
+	mi := &file_homestead_v1_public_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +2632,7 @@ func (x *NodesServiceRemoveRequest) String() string {
 func (*NodesServiceRemoveRequest) ProtoMessage() {}
 
 func (x *NodesServiceRemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[43]
+	mi := &file_homestead_v1_public_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2558,7 +2645,7 @@ func (x *NodesServiceRemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceRemoveRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceRemoveRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{43}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *NodesServiceRemoveRequest) GetId() string {
@@ -2582,7 +2669,7 @@ type NodesServiceRemoveResponse struct {
 
 func (x *NodesServiceRemoveResponse) Reset() {
 	*x = NodesServiceRemoveResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[44]
+	mi := &file_homestead_v1_public_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2594,7 +2681,7 @@ func (x *NodesServiceRemoveResponse) String() string {
 func (*NodesServiceRemoveResponse) ProtoMessage() {}
 
 func (x *NodesServiceRemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[44]
+	mi := &file_homestead_v1_public_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2607,7 +2694,7 @@ func (x *NodesServiceRemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceRemoveResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceRemoveResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{44}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *NodesServiceRemoveResponse) GetConfirmed() bool {
@@ -2628,7 +2715,7 @@ type NodesServiceUpdateRequest struct {
 
 func (x *NodesServiceUpdateRequest) Reset() {
 	*x = NodesServiceUpdateRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[45]
+	mi := &file_homestead_v1_public_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2640,7 +2727,7 @@ func (x *NodesServiceUpdateRequest) String() string {
 func (*NodesServiceUpdateRequest) ProtoMessage() {}
 
 func (x *NodesServiceUpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[45]
+	mi := &file_homestead_v1_public_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2653,7 +2740,7 @@ func (x *NodesServiceUpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceUpdateRequest.ProtoReflect.Descriptor instead.
 func (*NodesServiceUpdateRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{45}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *NodesServiceUpdateRequest) GetId() string {
@@ -2691,7 +2778,7 @@ type NodesServiceUpdateResponse struct {
 
 func (x *NodesServiceUpdateResponse) Reset() {
 	*x = NodesServiceUpdateResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[46]
+	mi := &file_homestead_v1_public_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2703,7 +2790,7 @@ func (x *NodesServiceUpdateResponse) String() string {
 func (*NodesServiceUpdateResponse) ProtoMessage() {}
 
 func (x *NodesServiceUpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[46]
+	mi := &file_homestead_v1_public_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2716,7 +2803,7 @@ func (x *NodesServiceUpdateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodesServiceUpdateResponse.ProtoReflect.Descriptor instead.
 func (*NodesServiceUpdateResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{46}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *NodesServiceUpdateResponse) GetConfirmed() bool {
@@ -2736,7 +2823,7 @@ type SecretsServiceSetRequest struct {
 
 func (x *SecretsServiceSetRequest) Reset() {
 	*x = SecretsServiceSetRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[47]
+	mi := &file_homestead_v1_public_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2748,7 +2835,7 @@ func (x *SecretsServiceSetRequest) String() string {
 func (*SecretsServiceSetRequest) ProtoMessage() {}
 
 func (x *SecretsServiceSetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[47]
+	mi := &file_homestead_v1_public_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2761,7 +2848,7 @@ func (x *SecretsServiceSetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceSetRequest.ProtoReflect.Descriptor instead.
 func (*SecretsServiceSetRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{47}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SecretsServiceSetRequest) GetName() string {
@@ -2786,7 +2873,7 @@ type SecretsServiceSetResponse struct {
 
 func (x *SecretsServiceSetResponse) Reset() {
 	*x = SecretsServiceSetResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[48]
+	mi := &file_homestead_v1_public_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2798,7 +2885,7 @@ func (x *SecretsServiceSetResponse) String() string {
 func (*SecretsServiceSetResponse) ProtoMessage() {}
 
 func (x *SecretsServiceSetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[48]
+	mi := &file_homestead_v1_public_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2811,7 +2898,7 @@ func (x *SecretsServiceSetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceSetResponse.ProtoReflect.Descriptor instead.
 func (*SecretsServiceSetResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{48}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{49}
 }
 
 type SecretsServiceDeleteRequest struct {
@@ -2823,7 +2910,7 @@ type SecretsServiceDeleteRequest struct {
 
 func (x *SecretsServiceDeleteRequest) Reset() {
 	*x = SecretsServiceDeleteRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[49]
+	mi := &file_homestead_v1_public_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2835,7 +2922,7 @@ func (x *SecretsServiceDeleteRequest) String() string {
 func (*SecretsServiceDeleteRequest) ProtoMessage() {}
 
 func (x *SecretsServiceDeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[49]
+	mi := &file_homestead_v1_public_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2848,7 +2935,7 @@ func (x *SecretsServiceDeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceDeleteRequest.ProtoReflect.Descriptor instead.
 func (*SecretsServiceDeleteRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{49}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SecretsServiceDeleteRequest) GetName() string {
@@ -2866,7 +2953,7 @@ type SecretsServiceDeleteResponse struct {
 
 func (x *SecretsServiceDeleteResponse) Reset() {
 	*x = SecretsServiceDeleteResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[50]
+	mi := &file_homestead_v1_public_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2878,7 +2965,7 @@ func (x *SecretsServiceDeleteResponse) String() string {
 func (*SecretsServiceDeleteResponse) ProtoMessage() {}
 
 func (x *SecretsServiceDeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[50]
+	mi := &file_homestead_v1_public_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2891,7 +2978,7 @@ func (x *SecretsServiceDeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceDeleteResponse.ProtoReflect.Descriptor instead.
 func (*SecretsServiceDeleteResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{50}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{51}
 }
 
 type SecretsServiceListNamesRequest struct {
@@ -2902,7 +2989,7 @@ type SecretsServiceListNamesRequest struct {
 
 func (x *SecretsServiceListNamesRequest) Reset() {
 	*x = SecretsServiceListNamesRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[51]
+	mi := &file_homestead_v1_public_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2914,7 +3001,7 @@ func (x *SecretsServiceListNamesRequest) String() string {
 func (*SecretsServiceListNamesRequest) ProtoMessage() {}
 
 func (x *SecretsServiceListNamesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[51]
+	mi := &file_homestead_v1_public_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2927,7 +3014,7 @@ func (x *SecretsServiceListNamesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceListNamesRequest.ProtoReflect.Descriptor instead.
 func (*SecretsServiceListNamesRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{51}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{52}
 }
 
 type SecretsServiceListNamesResponse struct {
@@ -2939,7 +3026,7 @@ type SecretsServiceListNamesResponse struct {
 
 func (x *SecretsServiceListNamesResponse) Reset() {
 	*x = SecretsServiceListNamesResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[52]
+	mi := &file_homestead_v1_public_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2951,7 +3038,7 @@ func (x *SecretsServiceListNamesResponse) String() string {
 func (*SecretsServiceListNamesResponse) ProtoMessage() {}
 
 func (x *SecretsServiceListNamesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[52]
+	mi := &file_homestead_v1_public_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2964,7 +3051,7 @@ func (x *SecretsServiceListNamesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretsServiceListNamesResponse.ProtoReflect.Descriptor instead.
 func (*SecretsServiceListNamesResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{52}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *SecretsServiceListNamesResponse) GetNames() []string {
@@ -3066,12 +3153,17 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"cpuPercent\x12$\n" +
 	"\x0emem_used_bytes\x18\x03 \x01(\x04R\fmemUsedBytes\x121\n" +
 	"\x05disks\x18\x04 \x03(\v2\x1b.homestead.v1.NodeDiskUsageR\x05disks\x12(\n" +
-	"\x03gpu\x18\x05 \x01(\v2\x16.homestead.v1.GpuUsageR\x03gpu\"e\n" +
+	"\x03gpu\x18\x05 \x01(\v2\x16.homestead.v1.GpuUsageR\x03gpu\"\xce\x01\n" +
 	"\rNodeDiskUsage\x12\x14\n" +
-	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x1d\n" +
+	"\x05mount\x18\x01 \x01(\tR\x05mount\x12:\n" +
+	"\vunavailable\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\vunavailable\x12;\n" +
+	"\bmeasured\x18\x05 \x01(\v2\x1d.homestead.v1.DiskMeasurementH\x00R\bmeasuredB\t\n" +
+	"\areadingJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\n" +
+	"used_bytesR\vtotal_bytes\"Q\n" +
+	"\x0fDiskMeasurement\x12\x1d\n" +
 	"\n" +
-	"used_bytes\x18\x02 \x01(\x04R\tusedBytes\x12\x1f\n" +
-	"\vtotal_bytes\x18\x03 \x01(\x04R\n" +
+	"used_bytes\x18\x01 \x01(\x04R\tusedBytes\x12\x1f\n" +
+	"\vtotal_bytes\x18\x02 \x01(\x04R\n" +
 	"totalBytes\"\x8d\x01\n" +
 	"\bGpuUsage\x12:\n" +
 	"\vunavailable\x18\x01 \x01(\v2\x16.google.protobuf.EmptyH\x00R\vunavailable\x12:\n" +
@@ -3196,7 +3288,7 @@ func file_homestead_v1_public_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_public_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_homestead_v1_public_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_homestead_v1_public_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_homestead_v1_public_proto_goTypes = []any{
 	(TokenScope)(0),                           // 0: homestead.v1.TokenScope
 	(*SetupServiceStatusRequest)(nil),         // 1: homestead.v1.SetupServiceStatusRequest
@@ -3223,119 +3315,122 @@ var file_homestead_v1_public_proto_goTypes = []any{
 	(*NodeDisk)(nil),                          // 22: homestead.v1.NodeDisk
 	(*NodeUsage)(nil),                         // 23: homestead.v1.NodeUsage
 	(*NodeDiskUsage)(nil),                     // 24: homestead.v1.NodeDiskUsage
-	(*GpuUsage)(nil),                          // 25: homestead.v1.GpuUsage
-	(*GpuMeasurement)(nil),                    // 26: homestead.v1.GpuMeasurement
-	(*NodesServiceListRequest)(nil),           // 27: homestead.v1.NodesServiceListRequest
-	(*NodesServiceListResponse)(nil),          // 28: homestead.v1.NodesServiceListResponse
-	(*NodesServiceGetRequest)(nil),            // 29: homestead.v1.NodesServiceGetRequest
-	(*NodesServiceGetResponse)(nil),           // 30: homestead.v1.NodesServiceGetResponse
-	(*NodesServiceWatchRequest)(nil),          // 31: homestead.v1.NodesServiceWatchRequest
-	(*NodesServiceWatchResponse)(nil),         // 32: homestead.v1.NodesServiceWatchResponse
-	(*ClusterSnapshot)(nil),                   // 33: homestead.v1.ClusterSnapshot
-	(*SkewedPair)(nil),                        // 34: homestead.v1.SkewedPair
-	(*SkewChange)(nil),                        // 35: homestead.v1.SkewChange
-	(*MissingDataKeyChange)(nil),              // 36: homestead.v1.MissingDataKeyChange
-	(*UsageChange)(nil),                       // 37: homestead.v1.UsageChange
-	(*NodesServiceHistoryRequest)(nil),        // 38: homestead.v1.NodesServiceHistoryRequest
-	(*NodesServiceHistoryResponse)(nil),       // 39: homestead.v1.NodesServiceHistoryResponse
-	(*NodesServiceApproveRequest)(nil),        // 40: homestead.v1.NodesServiceApproveRequest
-	(*NodesServiceApproveResponse)(nil),       // 41: homestead.v1.NodesServiceApproveResponse
-	(*NodesServiceRejectRequest)(nil),         // 42: homestead.v1.NodesServiceRejectRequest
-	(*NodesServiceRejectResponse)(nil),        // 43: homestead.v1.NodesServiceRejectResponse
-	(*NodesServiceRemoveRequest)(nil),         // 44: homestead.v1.NodesServiceRemoveRequest
-	(*NodesServiceRemoveResponse)(nil),        // 45: homestead.v1.NodesServiceRemoveResponse
-	(*NodesServiceUpdateRequest)(nil),         // 46: homestead.v1.NodesServiceUpdateRequest
-	(*NodesServiceUpdateResponse)(nil),        // 47: homestead.v1.NodesServiceUpdateResponse
-	(*SecretsServiceSetRequest)(nil),          // 48: homestead.v1.SecretsServiceSetRequest
-	(*SecretsServiceSetResponse)(nil),         // 49: homestead.v1.SecretsServiceSetResponse
-	(*SecretsServiceDeleteRequest)(nil),       // 50: homestead.v1.SecretsServiceDeleteRequest
-	(*SecretsServiceDeleteResponse)(nil),      // 51: homestead.v1.SecretsServiceDeleteResponse
-	(*SecretsServiceListNamesRequest)(nil),    // 52: homestead.v1.SecretsServiceListNamesRequest
-	(*SecretsServiceListNamesResponse)(nil),   // 53: homestead.v1.SecretsServiceListNamesResponse
-	(*timestamppb.Timestamp)(nil),             // 54: google.protobuf.Timestamp
-	(NodeState)(0),                            // 55: homestead.v1.NodeState
-	(Priority)(0),                             // 56: homestead.v1.Priority
-	(*emptypb.Empty)(nil),                     // 57: google.protobuf.Empty
+	(*DiskMeasurement)(nil),                   // 25: homestead.v1.DiskMeasurement
+	(*GpuUsage)(nil),                          // 26: homestead.v1.GpuUsage
+	(*GpuMeasurement)(nil),                    // 27: homestead.v1.GpuMeasurement
+	(*NodesServiceListRequest)(nil),           // 28: homestead.v1.NodesServiceListRequest
+	(*NodesServiceListResponse)(nil),          // 29: homestead.v1.NodesServiceListResponse
+	(*NodesServiceGetRequest)(nil),            // 30: homestead.v1.NodesServiceGetRequest
+	(*NodesServiceGetResponse)(nil),           // 31: homestead.v1.NodesServiceGetResponse
+	(*NodesServiceWatchRequest)(nil),          // 32: homestead.v1.NodesServiceWatchRequest
+	(*NodesServiceWatchResponse)(nil),         // 33: homestead.v1.NodesServiceWatchResponse
+	(*ClusterSnapshot)(nil),                   // 34: homestead.v1.ClusterSnapshot
+	(*SkewedPair)(nil),                        // 35: homestead.v1.SkewedPair
+	(*SkewChange)(nil),                        // 36: homestead.v1.SkewChange
+	(*MissingDataKeyChange)(nil),              // 37: homestead.v1.MissingDataKeyChange
+	(*UsageChange)(nil),                       // 38: homestead.v1.UsageChange
+	(*NodesServiceHistoryRequest)(nil),        // 39: homestead.v1.NodesServiceHistoryRequest
+	(*NodesServiceHistoryResponse)(nil),       // 40: homestead.v1.NodesServiceHistoryResponse
+	(*NodesServiceApproveRequest)(nil),        // 41: homestead.v1.NodesServiceApproveRequest
+	(*NodesServiceApproveResponse)(nil),       // 42: homestead.v1.NodesServiceApproveResponse
+	(*NodesServiceRejectRequest)(nil),         // 43: homestead.v1.NodesServiceRejectRequest
+	(*NodesServiceRejectResponse)(nil),        // 44: homestead.v1.NodesServiceRejectResponse
+	(*NodesServiceRemoveRequest)(nil),         // 45: homestead.v1.NodesServiceRemoveRequest
+	(*NodesServiceRemoveResponse)(nil),        // 46: homestead.v1.NodesServiceRemoveResponse
+	(*NodesServiceUpdateRequest)(nil),         // 47: homestead.v1.NodesServiceUpdateRequest
+	(*NodesServiceUpdateResponse)(nil),        // 48: homestead.v1.NodesServiceUpdateResponse
+	(*SecretsServiceSetRequest)(nil),          // 49: homestead.v1.SecretsServiceSetRequest
+	(*SecretsServiceSetResponse)(nil),         // 50: homestead.v1.SecretsServiceSetResponse
+	(*SecretsServiceDeleteRequest)(nil),       // 51: homestead.v1.SecretsServiceDeleteRequest
+	(*SecretsServiceDeleteResponse)(nil),      // 52: homestead.v1.SecretsServiceDeleteResponse
+	(*SecretsServiceListNamesRequest)(nil),    // 53: homestead.v1.SecretsServiceListNamesRequest
+	(*SecretsServiceListNamesResponse)(nil),   // 54: homestead.v1.SecretsServiceListNamesResponse
+	(*timestamppb.Timestamp)(nil),             // 55: google.protobuf.Timestamp
+	(NodeState)(0),                            // 56: homestead.v1.NodeState
+	(Priority)(0),                             // 57: homestead.v1.Priority
+	(*emptypb.Empty)(nil),                     // 58: google.protobuf.Empty
 }
 var file_homestead_v1_public_proto_depIdxs = []int32{
 	0,  // 0: homestead.v1.Token.scope:type_name -> homestead.v1.TokenScope
-	54, // 1: homestead.v1.Token.created:type_name -> google.protobuf.Timestamp
+	55, // 1: homestead.v1.Token.created:type_name -> google.protobuf.Timestamp
 	0,  // 2: homestead.v1.TokenServiceCreateRequest.scope:type_name -> homestead.v1.TokenScope
 	11, // 3: homestead.v1.TokenServiceCreateResponse.token:type_name -> homestead.v1.Token
 	11, // 4: homestead.v1.TokenServiceListResponse.tokens:type_name -> homestead.v1.Token
-	55, // 5: homestead.v1.Node.state:type_name -> homestead.v1.NodeState
-	56, // 6: homestead.v1.Node.priority:type_name -> homestead.v1.Priority
+	56, // 5: homestead.v1.Node.state:type_name -> homestead.v1.NodeState
+	57, // 6: homestead.v1.Node.priority:type_name -> homestead.v1.Priority
 	21, // 7: homestead.v1.Node.facts:type_name -> homestead.v1.NodeFacts
 	23, // 8: homestead.v1.Node.usage:type_name -> homestead.v1.NodeUsage
-	54, // 9: homestead.v1.Node.reported_time:type_name -> google.protobuf.Timestamp
-	54, // 10: homestead.v1.Node.last_heard:type_name -> google.protobuf.Timestamp
-	56, // 11: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
+	55, // 9: homestead.v1.Node.reported_time:type_name -> google.protobuf.Timestamp
+	55, // 10: homestead.v1.Node.last_heard:type_name -> google.protobuf.Timestamp
+	57, // 11: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
 	22, // 12: homestead.v1.NodeFacts.disks:type_name -> homestead.v1.NodeDisk
-	54, // 13: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
+	55, // 13: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
 	24, // 14: homestead.v1.NodeUsage.disks:type_name -> homestead.v1.NodeDiskUsage
-	25, // 15: homestead.v1.NodeUsage.gpu:type_name -> homestead.v1.GpuUsage
-	57, // 16: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
-	26, // 17: homestead.v1.GpuUsage.measured:type_name -> homestead.v1.GpuMeasurement
-	20, // 18: homestead.v1.NodesServiceListResponse.nodes:type_name -> homestead.v1.Node
-	20, // 19: homestead.v1.NodesServiceGetResponse.node:type_name -> homestead.v1.Node
-	33, // 20: homestead.v1.NodesServiceWatchResponse.snapshot:type_name -> homestead.v1.ClusterSnapshot
-	20, // 21: homestead.v1.NodesServiceWatchResponse.node:type_name -> homestead.v1.Node
-	35, // 22: homestead.v1.NodesServiceWatchResponse.skew:type_name -> homestead.v1.SkewChange
-	36, // 23: homestead.v1.NodesServiceWatchResponse.missing_data_key:type_name -> homestead.v1.MissingDataKeyChange
-	37, // 24: homestead.v1.NodesServiceWatchResponse.usage:type_name -> homestead.v1.UsageChange
-	20, // 25: homestead.v1.ClusterSnapshot.nodes:type_name -> homestead.v1.Node
-	34, // 26: homestead.v1.ClusterSnapshot.skewed_pairs:type_name -> homestead.v1.SkewedPair
-	34, // 27: homestead.v1.SkewChange.pairs:type_name -> homestead.v1.SkewedPair
-	23, // 28: homestead.v1.UsageChange.usage:type_name -> homestead.v1.NodeUsage
-	54, // 29: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
-	23, // 30: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
-	56, // 31: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
-	56, // 32: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
-	1,  // 33: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
-	3,  // 34: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
-	5,  // 35: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
-	7,  // 36: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
-	9,  // 37: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
-	12, // 38: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
-	14, // 39: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
-	16, // 40: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
-	18, // 41: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
-	27, // 42: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
-	29, // 43: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
-	31, // 44: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
-	38, // 45: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
-	40, // 46: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
-	42, // 47: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
-	44, // 48: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
-	46, // 49: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
-	48, // 50: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
-	50, // 51: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
-	52, // 52: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
-	2,  // 53: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
-	4,  // 54: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
-	6,  // 55: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
-	8,  // 56: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
-	10, // 57: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
-	13, // 58: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
-	15, // 59: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
-	17, // 60: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
-	19, // 61: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
-	28, // 62: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
-	30, // 63: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
-	32, // 64: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
-	39, // 65: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
-	41, // 66: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
-	43, // 67: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
-	45, // 68: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
-	47, // 69: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
-	49, // 70: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
-	51, // 71: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
-	53, // 72: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
-	53, // [53:73] is the sub-list for method output_type
-	33, // [33:53] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	26, // 15: homestead.v1.NodeUsage.gpu:type_name -> homestead.v1.GpuUsage
+	58, // 16: homestead.v1.NodeDiskUsage.unavailable:type_name -> google.protobuf.Empty
+	25, // 17: homestead.v1.NodeDiskUsage.measured:type_name -> homestead.v1.DiskMeasurement
+	58, // 18: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
+	27, // 19: homestead.v1.GpuUsage.measured:type_name -> homestead.v1.GpuMeasurement
+	20, // 20: homestead.v1.NodesServiceListResponse.nodes:type_name -> homestead.v1.Node
+	20, // 21: homestead.v1.NodesServiceGetResponse.node:type_name -> homestead.v1.Node
+	34, // 22: homestead.v1.NodesServiceWatchResponse.snapshot:type_name -> homestead.v1.ClusterSnapshot
+	20, // 23: homestead.v1.NodesServiceWatchResponse.node:type_name -> homestead.v1.Node
+	36, // 24: homestead.v1.NodesServiceWatchResponse.skew:type_name -> homestead.v1.SkewChange
+	37, // 25: homestead.v1.NodesServiceWatchResponse.missing_data_key:type_name -> homestead.v1.MissingDataKeyChange
+	38, // 26: homestead.v1.NodesServiceWatchResponse.usage:type_name -> homestead.v1.UsageChange
+	20, // 27: homestead.v1.ClusterSnapshot.nodes:type_name -> homestead.v1.Node
+	35, // 28: homestead.v1.ClusterSnapshot.skewed_pairs:type_name -> homestead.v1.SkewedPair
+	35, // 29: homestead.v1.SkewChange.pairs:type_name -> homestead.v1.SkewedPair
+	23, // 30: homestead.v1.UsageChange.usage:type_name -> homestead.v1.NodeUsage
+	55, // 31: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
+	23, // 32: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
+	57, // 33: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
+	57, // 34: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
+	1,  // 35: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
+	3,  // 36: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
+	5,  // 37: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
+	7,  // 38: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
+	9,  // 39: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
+	12, // 40: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
+	14, // 41: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
+	16, // 42: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
+	18, // 43: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
+	28, // 44: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
+	30, // 45: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
+	32, // 46: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
+	39, // 47: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
+	41, // 48: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
+	43, // 49: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
+	45, // 50: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
+	47, // 51: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
+	49, // 52: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
+	51, // 53: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
+	53, // 54: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
+	2,  // 55: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
+	4,  // 56: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
+	6,  // 57: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
+	8,  // 58: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
+	10, // 59: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
+	13, // 60: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
+	15, // 61: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
+	17, // 62: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
+	19, // 63: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
+	29, // 64: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
+	31, // 65: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
+	33, // 66: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
+	40, // 67: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
+	42, // 68: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
+	44, // 69: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
+	46, // 70: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
+	48, // 71: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
+	50, // 72: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
+	52, // 73: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
+	54, // 74: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
+	55, // [55:75] is the sub-list for method output_type
+	35, // [35:55] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_public_proto_init() }
@@ -3344,11 +3439,15 @@ func file_homestead_v1_public_proto_init() {
 		return
 	}
 	file_homestead_v1_records_proto_init()
-	file_homestead_v1_public_proto_msgTypes[24].OneofWrappers = []any{
+	file_homestead_v1_public_proto_msgTypes[23].OneofWrappers = []any{
+		(*NodeDiskUsage_Unavailable)(nil),
+		(*NodeDiskUsage_Measured)(nil),
+	}
+	file_homestead_v1_public_proto_msgTypes[25].OneofWrappers = []any{
 		(*GpuUsage_Unavailable)(nil),
 		(*GpuUsage_Measured)(nil),
 	}
-	file_homestead_v1_public_proto_msgTypes[31].OneofWrappers = []any{
+	file_homestead_v1_public_proto_msgTypes[32].OneofWrappers = []any{
 		(*NodesServiceWatchResponse_Snapshot)(nil),
 		(*NodesServiceWatchResponse_Node)(nil),
 		(*NodesServiceWatchResponse_NodeLeftId)(nil),
@@ -3357,14 +3456,14 @@ func file_homestead_v1_public_proto_init() {
 		(*NodesServiceWatchResponse_MissingDataKey)(nil),
 		(*NodesServiceWatchResponse_Usage)(nil),
 	}
-	file_homestead_v1_public_proto_msgTypes[45].OneofWrappers = []any{}
+	file_homestead_v1_public_proto_msgTypes[46].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_public_proto_rawDesc), len(file_homestead_v1_public_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   6,
 		},

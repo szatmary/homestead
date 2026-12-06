@@ -834,9 +834,13 @@ Both ends check the other.
 - **Fixed facts,** read at daemon start and stored in the node's record:
   operating system and version, CPU model, core count, architecture, total
   memory, disks and sizes, GPU model, whether there is a battery, and
-  whether the default route is wired.
+  whether the default route is wired. A disk whose size cannot be read is
+  left out of the facts, and logged; it never stops the daemon starting.
 - **Live usage,** sampled every 5 seconds: CPU percent, memory used, space
-  used per disk, GPU percent, and GPU memory used.
+  used per disk, GPU percent, and GPU memory used. A disk or GPU that a
+  sample cannot read is reported unavailable, and the rest of the sample
+  carries on. The failure is logged when it starts, when it changes, and
+  when the part is read again; never at every sample.
 - **GPU sources in the core:**
 
   | Platform | Source |
@@ -846,7 +850,8 @@ Both ends check the other.
   | macOS, Apple silicon | the graphics driver's performance statistics, read with `ioreg` |
   | Anything else | reported as unavailable |
 
-  "Unavailable" is a distinct value in the API. It is never zero.
+  "Unavailable" is a distinct value in the API, for the GPU and for each
+  disk. It is never zero.
 - **History:** each node keeps the last hour of samples for every peer, in
   memory, taken from heartbeats. Whichever node serves the web page
   therefore already has the history. It is lost on restart.

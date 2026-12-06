@@ -267,8 +267,9 @@ type Core struct {
 	// history holds the usage samples of this node and of its peers: its
 	// own, as it takes them (setUsage), and its peers', as their heartbeats
 	// carry them (membership.NewTable).
-	history *nodeinfo.History
-	samples *failureLog[struct{}] // of the usage samples after the first
+	history    *nodeinfo.History
+	samples    *failureLog[struct{}] // of the usage samples after the first
+	unreadable *unreadableLog        // of what each sample could not read
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
 	// the member view changes, which the Table does not announce
@@ -336,6 +337,7 @@ func NewCore(cfg Config) (*Core, error) {
 		listening:       newEvent(),
 		sampled:         newEvent(),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		unreadable:      newUnreadableLog(cfg.Log),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
@@ -501,7 +503,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
-	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
+	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 }

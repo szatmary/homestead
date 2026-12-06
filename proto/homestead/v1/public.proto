@@ -359,7 +359,7 @@ message NodeFacts {
   uint32 cores = 4; // logical CPU cores; at least 1
   string arch = 5; // the CPU architecture, as Go names it: "arm64" or "amd64"
   uint64 mem_total_bytes = 6; // total memory
-  repeated NodeDisk disks = 7; // the local disks, one per filesystem it reports; empty when it reports none
+  repeated NodeDisk disks = 7; // the local disks, one per filesystem it reports, less any whose size it could not read; empty when it reports none
   string gpu_model = 8; // empty when the node has no GPU whose model it can read
   bool battery = 9; // the machine has a battery
   bool wired = 10; // the default route is on a wired interface
@@ -381,11 +381,25 @@ message NodeUsage {
   GpuUsage gpu = 5; // always set: unavailable is a value of its own
 }
 
-// NodeDiskUsage is the space in use on one of a node's disks.
+// NodeDiskUsage is the space in use on one of a node's disks, in one
+// sample. "Unavailable" is a value of its own, never a zero reading (spec
+// §14).
 message NodeDiskUsage {
+  reserved 2, 3;
+  reserved "used_bytes", "total_bytes";
   string mount = 1; // where the filesystem is mounted
-  uint64 used_bytes = 2; // space in use
-  uint64 total_bytes = 3; // the filesystem's size
+  oneof reading {
+    // The sample has no reading of the disk: reading the space on it
+    // failed.
+    google.protobuf.Empty unavailable = 4;
+    DiskMeasurement measured = 5; // what the sample read
+  }
+}
+
+// DiskMeasurement is a disk reading.
+message DiskMeasurement {
+  uint64 used_bytes = 1; // space in use
+  uint64 total_bytes = 2; // the filesystem's size
 }
 
 // GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of

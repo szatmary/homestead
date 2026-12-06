@@ -2,6 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { EmptySchema, timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import {
+  DiskMeasurementSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
   NodeDiskUsageSchema,
@@ -15,6 +16,7 @@ import {
   calendarDate,
   clockTime,
   dateTime,
+  diskUsage,
   offline,
   fullestDisk,
   gpu,
@@ -59,10 +61,15 @@ describe("percent", () => {
   });
 });
 
-describe("fullestDisk", () => {
-  const disk = (mount: string, usedBytes: bigint, totalBytes: bigint) =>
-    create(NodeDiskUsageSchema, { mount, usedBytes, totalBytes });
+const disk = (mount: string, usedBytes: bigint, totalBytes: bigint) =>
+  create(NodeDiskUsageSchema, {
+    mount,
+    reading: { case: "measured", value: create(DiskMeasurementSchema, { usedBytes, totalBytes }) },
+  });
+const unavailableDisk = (mount: string) =>
+  create(NodeDiskUsageSchema, { mount, reading: { case: "unavailable", value: create(EmptySchema) } });
 
+describe("fullestDisk", () => {
   it("shows the fullest disk's percent", () => {
     expect(fullestDisk([disk("/", 41n, 100n)])).toBe("41%");
     expect(fullestDisk([disk("/", 10n, 100n), disk("/data", 670n, 1000n)])).toBe("67%");
@@ -75,6 +82,25 @@ describe("fullestDisk", () => {
   it("passes over a filesystem of size zero, which has no fullness", () => {
     expect(fullestDisk([disk("/proc", 0n, 0n), disk("/", 5n, 10n)])).toBe("50%");
     expect(fullestDisk([disk("/proc", 0n, 0n)])).toBe("—");
+  });
+
+  it("passes over a disk the sample could not read", () => {
+    expect(fullestDisk([unavailableDisk("/data"), disk("/", 5n, 10n)])).toBe("50%");
+    expect(fullestDisk([unavailableDisk("/data")])).toBe("—");
+  });
+});
+
+describe("diskUsage", () => {
+  it("shows a measured disk as used of total", () => {
+    expect(diskUsage(disk("/", 6_100_000_000n, 64_000_000_000n))).toBe("6.1G of 64G");
+  });
+
+  it("shows a disk the sample could not read as a dash", () => {
+    expect(diskUsage(unavailableDisk("/data"))).toBe("—");
+  });
+
+  it("refuses a disk usage with no reading, which the API never sends", () => {
+    expect(() => diskUsage(create(NodeDiskUsageSchema, { mount: "/" }))).toThrow(/disk usage with no reading/);
   });
 });
 

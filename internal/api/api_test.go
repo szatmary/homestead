@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -262,5 +263,18 @@ func TestWatchEventsComeInOrder(t *testing.T) {
 	}
 	if got := changes(next, next); len(got) != 0 {
 		t.Errorf("no change brings the events %v, want none", got)
+	}
+}
+
+// A disk the sample could not read is unavailable, a value of its own,
+// never a reading of zero; the others are measured.
+func TestUsageOfReportsAnUnavailableDisk(t *testing.T) {
+	got := usageOf(nodeinfo.Usage{Disks: []nodeinfo.DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/data"}}})
+	want := []*pb.NodeDiskUsage{
+		{Mount: "/", Reading: &pb.NodeDiskUsage_Measured{Measured: &pb.DiskMeasurement{UsedBytes: 1, TotalBytes: 2}}},
+		{Mount: "/data", Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}},
+	}
+	if !slices.EqualFunc(got.GetDisks(), want, func(a, b *pb.NodeDiskUsage) bool { return proto.Equal(a, b) }) {
+		t.Fatalf("disks = %v, want %v", got.GetDisks(), want)
 	}
 }

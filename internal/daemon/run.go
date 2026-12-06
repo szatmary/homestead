@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -450,15 +451,17 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 // error, which ends the run. A later sample that fails is logged when the
 // samples start failing, or fail in a new way, and when they work again;
 // meanwhile the heartbeats carry on with the latest sample, whose time says
-// how old it is.
+// how old it is. A GPU or disk that a sample cannot read does not fail it
+// (nodeinfo.Sampler), and is logged as unreadable (unreadableLog).
 func (c *Core) sampleUsage(ctx context.Context) error {
-	usage, err := c.sampler.Sample(ctx)
+	usage, unreadable, err := c.sampler.Sample(ctx)
 	if ctx.Err() != nil {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("daemon: run: the first usage sample: %w", err)
 	}
+	c.unreadable.settle(unreadable)
 	c.setUsage(usage)
 	tick := c.cfg.Clock.NewTicker(nodeinfo.SampleInterval)
 	defer tick.Stop()
@@ -468,7 +471,7 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 			return nil
 		case <-tick.C():
 		}
-		usage, err := c.sampler.Sample(ctx)
+		usage, unreadable, err := c.sampler.Sample(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -477,8 +480,34 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 			continue
 		}
 		c.samples.recovered(struct{}{}, "usage samples work again")
+		c.unreadable.settle(unreadable)
 		c.setUsage(usage)
 	}
+}
+
+// unreadableLog logs what this node's usage samples cannot read: the GPU,
+// and each disk, by mount. Each is logged when it starts failing, or fails
+// in a new way, and when it is read again; never at every sample.
+type unreadableLog struct {
+	gpu   *failureLog[struct{}]
+	disks *failureLog[string]
+}
+
+func newUnreadableLog(log *slog.Logger) *unreadableLog {
+	return &unreadableLog{
+		gpu:   newFailureLog[struct{}](log, slog.LevelError, ""),
+		disks: newFailureLog[string](log, slog.LevelError, "mount"),
+	}
+}
+
+// settle takes u as the whole of what a sample could not read.
+func (l *unreadableLog) settle(u nodeinfo.Unreadable) {
+	if u.GPU != nil {
+		l.gpu.failed(struct{}{}, "gpu usage unavailable", u.GPU)
+	} else {
+		l.gpu.recovered(struct{}{}, "gpu usage available again")
+	}
+	l.disks.settle(u.Disks, "disk usage unavailable", "disk usage available again")
 }
 
 // setUsage keeps u, this node's latest usage sample, in its history: the

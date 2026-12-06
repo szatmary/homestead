@@ -2,7 +2,14 @@
 // times, roles and priorities.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { TokenScope, type GpuUsage, type Node, type NodeDiskUsage, type NodeFacts } from "../gen/homestead/v1/public_pb";
+import {
+  TokenScope,
+  type DiskMeasurement,
+  type GpuUsage,
+  type Node,
+  type NodeDiskUsage,
+  type NodeFacts,
+} from "../gen/homestead/v1/public_pb";
 import { Priority } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
@@ -32,15 +39,36 @@ export function percent(n: number): string {
 }
 
 // How full the node's fullest disk is: the one disk figure a row has room
-// for, and the one that explains a problem. A dash when no disk has a size.
+// for, and the one that explains a problem. A dash when no disk the sample
+// read has a size.
 export function fullestDisk(disks: readonly NodeDiskUsage[]): string {
   let fullest: number | null = null;
   for (const d of disks) {
-    if (d.totalBytes === 0n) continue;
-    const used = (Number(d.usedBytes) / Number(d.totalBytes)) * 100;
+    const m = diskReading(d);
+    if (m === null || m.totalBytes === 0n) continue;
+    const used = (Number(m.usedBytes) / Number(m.totalBytes)) * 100;
     if (fullest === null || used > fullest) fullest = used;
   }
   return fullest === null ? "—" : percent(fullest);
+}
+
+// The space in use on one disk, of its size; a dash when the sample could
+// not read it.
+export function diskUsage(u: NodeDiskUsage): string {
+  const m = diskReading(u);
+  return m === null ? "—" : `${bytes(m.usedBytes)} of ${bytes(m.totalBytes)}`;
+}
+
+// What the sample read of a disk; null when it could not read it.
+function diskReading(u: NodeDiskUsage): DiskMeasurement | null {
+  switch (u.reading.case) {
+    case "unavailable":
+      return null;
+    case "measured":
+      return u.reading.value;
+    case undefined:
+      throw new Error("disk: a disk usage with no reading; the API always sets one");
+  }
 }
 
 export function gpu(u: GpuUsage): string {

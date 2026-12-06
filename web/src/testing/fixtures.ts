@@ -13,6 +13,7 @@ import {
   ClusterService,
   ClusterServiceInfoResponseSchema,
   ClusterSnapshotSchema,
+  DiskMeasurementSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
   NodeDiskSchema,
@@ -68,11 +69,17 @@ interface Load {
 }
 
 function sample(load: Load, i: number, at: Timestamp): NodeUsage {
+  const { mount, usedBytes, totalBytes } = load.disk;
   return create(NodeUsageSchema, {
     at,
     cpuPercent: load.cpu(i),
     memUsedBytes: load.memUsedBytes,
-    disks: [create(NodeDiskUsageSchema, load.disk)],
+    disks: [
+      create(NodeDiskUsageSchema, {
+        mount,
+        reading: { case: "measured", value: create(DiskMeasurementSchema, { usedBytes, totalBytes }) },
+      }),
+    ],
     gpu: load.gpu(i),
   });
 }
