@@ -338,11 +338,12 @@ func ParseNodeID(s string) (uuid.UUID, error) {
 	return id, nil
 }
 
-// PeerID returns the node UUID carried in the certificate's subject.
+// PeerID returns the node id carried in the certificate's subject, which
+// must be one as ParseNodeID reads it.
 func PeerID(cert *x509.Certificate) (uuid.UUID, error) {
-	id, err := uuid.Parse(cert.Subject.CommonName)
+	id, err := ParseNodeID(cert.Subject.CommonName)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("ca: certificate subject %q is not a node UUID: %w", cert.Subject.CommonName, err)
+		return uuid.Nil, fmt.Errorf("ca: the certificate's subject names no node: %w", err)
 	}
 	return id, nil
 }

@@ -81,12 +81,12 @@ func (v *view) remove(id uuid.UUID) {
 	delete(v.priorities, id)
 }
 
-// sample is a usage sample with every field set.
+// sample is a usage sample with every field set, and a disk unavailable.
 var sample = nodeinfo.Usage{
 	At:         start.Add(-3 * time.Second),
 	CPUPercent: 12.5,
 	MemUsed:    3 << 30,
-	Disks:      []nodeinfo.DiskUsage{{Mount: "/", Used: 40 << 30, Total: 100 << 30}, {Mount: "/data", Used: 1, Total: 2}},
+	Disks:      []nodeinfo.DiskUsage{{Mount: "/", Available: true, Used: 40 << 30, Total: 100 << 30}, {Mount: "/data", Available: true, Used: 1, Total: 2}, {Mount: "/backup"}},
 	GPU:        nodeinfo.GPUUsage{Available: true, Percent: 7.25, MemUsed: 512 << 20},
 }
 

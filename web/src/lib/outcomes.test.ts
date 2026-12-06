@@ -20,6 +20,13 @@ describe("errorText", () => {
     expect(errorText(err)).toBe("No leader is known, so the cluster cannot do this now. (no leader)");
   });
 
+  it("explains DeadlineExceeded for every call: the page's own bound on its wait", () => {
+    const err = new ConnectError("the operation timed out", Code.DeadlineExceeded);
+    expect(errorText(err)).toBe(
+      "The cluster did not answer within 60 seconds. A change you asked for may still be made: check before you try again. (the operation timed out)",
+    );
+  });
+
   it("gives the server's message alone when the call's table has no meaning for the code", () => {
     expect(errorText(new ConnectError("node is PENDING", Code.NotFound))).toBe("node is PENDING");
   });

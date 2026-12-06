@@ -1,5 +1,6 @@
 // Package nodefiles owns everything a node keeps on disk besides the store:
-// its identity and private keys, its certificates, and a cached member list.
+// its identity and private keys, its certificates, a cached member list, and
+// the last known address of each peer.
 package nodefiles
 
 import (
@@ -16,6 +17,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -40,6 +43,10 @@ const (
 
 // in returns the path of f inside the data directory dir.
 func (f dataFile) in(dir string) string { return filepath.Join(dir, string(f)) }
+
+// tempPrefix begins the name of every temp file that a write of f makes
+// (writeTemp).
+func (f dataFile) tempPrefix() string { return string(f) + ".tmp-" }
 
 const (
 	// pemTypePrivate is the PEM block type of a PKCS#8 private key.
@@ -127,9 +134,11 @@ func (e ErrInsecure) Error() string {
 // ErrNoIdentity reports that the directory holds no node identity yet.
 var ErrNoIdentity = errors.New("nodefiles: no identity")
 
-// identityExists formats SaveIdentity's refusal from the directory and the
-// identity file found in it.
-const identityExists = "nodefiles: %s already holds a node identity (%s exists); wipe the cluster state before saving a new one"
+// identityExists is SaveIdentity's refusal of dir, which holds an identity,
+// as found reports.
+func identityExists(dir string, found error) error {
+	return fmt.Errorf("nodefiles: %s already holds a node identity (%w); %s", dir, found, StartAfresh(dir))
+}
 
 // StorePath is the location of the store database inside dir.
 func StorePath(dir string) string { return storeFile.in(dir) }
@@ -214,7 +223,7 @@ func SaveIdentity(dir string, id *Identity) error {
 	// node.key was removed, is not paired with a new node.key.
 	_, err := os.Lstat(nodeJSONFile.in(dir))
 	if err == nil {
-		return fmt.Errorf(identityExists, dir, nodeJSONFile)
+		return identityExists(dir, fmt.Errorf("%s exists", nodeJSONFile.in(dir)))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("nodefiles: check %s for an existing identity: %w", dir, err)
@@ -225,7 +234,7 @@ func SaveIdentity(dir string, id *Identity) error {
 	}
 	err = createFileAtomic(dir, nodeKeyFile, keyPEM, keyFileMode)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf(identityExists+": %w", dir, nodeKeyFile, err)
+		return identityExists(dir, err)
 	}
 	if err != nil {
 		return err
@@ -250,7 +259,7 @@ func LoadIdentity(dir string) (*Identity, error) {
 	keyPath := nodeKeyFile.in(dir)
 	keyPEM, err := readKeyFile(keyPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing; wipe the cluster state and set the node up again: %w", nodeJSONFile.in(dir), keyPath, err)
+		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing: %w; %s", nodeJSONFile.in(dir), keyPath, err, StartAfresh(dir))
 	}
 	if err != nil {
 		return nil, err
@@ -274,7 +283,7 @@ func missingLocal(dir string) error {
 	if err != nil {
 		return fmt.Errorf("nodefiles: check %s for a half-saved identity: %w", dir, err)
 	}
-	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; wipe the cluster state and set the node up again", keyPath, jsonPath)
+	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; %s", keyPath, jsonPath, StartAfresh(dir))
 }
 
 // readKeyFile reads a private key file through a single handle, so the file
@@ -443,14 +452,54 @@ var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFi
 func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
 
 // WipeCluster removes the node's cluster state: identity, certificates,
-// member list, peer addresses, and store. The directory and the control socket stay.
+// member list, peer addresses, and store; and then any temp file of one of
+// them, left by a write that a crash cut short, which may hold a private key
+// (writeTemp). The directory, the control socket, and any other file stay.
 func WipeCluster(dir string) error {
 	for _, f := range clusterFiles {
-		if err := os.Remove(f.in(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("nodefiles: wipe: %w", err)
+		if err := removeIfThere(f.in(dir)); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("nodefiles: wipe: look for temp files left in %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if isClusterTemp(e.Name()) {
+			if err := removeIfThere(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// removeIfThere removes path, for WipeCluster, if it exists.
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("nodefiles: wipe: %w", err)
+	}
+	return nil
+}
+
+// isClusterTemp reports whether name is that of a temp file of one of the
+// cluster files.
+func isClusterTemp(name string) bool {
+	return slices.ContainsFunc(clusterFiles, func(f dataFile) bool { return strings.HasPrefix(name, f.tempPrefix()) })
+}
+
+// StartAfresh says how to start the node whose data directory is dir
+// afresh, in no cluster, by hand: delete what WipeCluster deletes. It ends
+// the message of an error that stops the daemon starting, or the node
+// being set up, over files that an init, a join, or a wipe that did not
+// finish left in dir: no command can delete them then.
+func StartAfresh(dir string) string {
+	names := make([]string, len(clusterFiles))
+	for i, f := range clusterFiles {
+		names[i] = string(f)
+	}
+	return fmt.Sprintf("to start this node afresh, in no cluster, delete from %s each of %s that is there, and any file whose name is one of those followed by .tmp- and more; then set the node up again with homestead init or homestead join", dir, strings.Join(names, ", "))
 }
 
 // IdentityAlone reports whether dir holds a node identity, both its files,
@@ -621,7 +670,7 @@ func createFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) err
 // writeTemp writes data with mode to a new temp file in dir named after f,
 // syncs it, and returns its path.
 func writeTemp(dir string, f dataFile, data []byte, mode os.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(dir, string(f)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, f.tempPrefix()+"*")
 	if err != nil {
 		return "", fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err)
 	}

@@ -41,7 +41,6 @@
   {/if}
   {#if node.missingDataKey}<span class="flag">missing the data key</span>{/if}
   {#if node.skewed}<span class="flag">clock skewed</span>{/if}
-  {#if node.inProbation}<span class="note">in probation</span>{/if}
 </a>
 
 <style>
@@ -98,18 +97,10 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .flag,
-  .note {
+  .flag {
     grid-column: 2 / -1;
     font-size: 0.875rem;
-  }
-
-  .flag {
     color: var(--warn-text);
-  }
-
-  .note {
-    color: var(--muted);
   }
 
   @media (max-width: 700px) {

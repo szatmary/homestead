@@ -2,9 +2,10 @@
 // open until an admin password is set, so the page needs no login at first:
 // the overview of the cluster's first node; a second node's join, pending with
 // the code that homestead join printed, then approved; and Settings' cluster
-// CA fingerprint and API token. Then the red banner sets the first password,
-// which leads to Login; and the setup code that homestead reset-password
-// prints sets a new one, through the Setup form.
+// CA fingerprint. Then the red banner sets the first password, which leads to
+// Login; logged in, Settings makes an API token, as an open cluster makes
+// none; and the setup code that homestead reset-password prints sets a new
+// password, through the Setup form.
 
 import { randomBytes } from "node:crypto";
 import { init, resetPassword, status } from "./cli";
@@ -90,23 +91,6 @@ test("a new cluster is managed through the open page, then given a password, and
     await expect(certificates.getByText(leader.caFingerprint, { exact: true })).toBeVisible();
   });
 
-  await test.step("Settings creates an API token and shows it once", async () => {
-    const tokens = page.getByRole("region", { name: "API tokens" });
-    await tokens.getByLabel("Token name").fill("e2e");
-    await tokens.getByRole("button", { name: "Create the token" }).click();
-    const created = page.getByRole("dialog", { name: "Token e2e created" });
-    const plaintext = await created.locator("code").innerText();
-    expect(plaintext).toMatch(TOKEN);
-    await created.getByRole("button", { name: "Done" }).click();
-    // The page drops the token as its dialog closes, a moment after Done.
-    await expect.poll(() => page.content()).not.toContain(plaintext);
-    await expect(tokens.getByRole("cell", { name: "e2e", exact: true })).toBeVisible();
-    // The API never returns a token again, so a new page lists it without it.
-    await page.reload();
-    await expect(tokens.getByRole("cell", { name: "e2e", exact: true })).toBeVisible();
-    expect(await page.content()).not.toContain(plaintext);
-  });
-
   await test.step("Set password, from the banner, sets the first password and leads to Login", async () => {
     await noPasswordBanner.getByRole("button", { name: "Set password" }).click();
     const dialog = page.getByRole("dialog", { name: "Set password" });
@@ -121,6 +105,24 @@ test("a new cluster is managed through the open page, then given a password, and
     await logIn(firstPassword);
     await expect(logOut).toBeVisible();
     await expect(noPasswordBanner).toHaveCount(0);
+  });
+
+  await test.step("Settings creates an API token and shows it once", async () => {
+    await page.getByRole("link", { name: "Settings" }).click();
+    const tokens = page.getByRole("region", { name: "API tokens" });
+    await tokens.getByLabel("Token name").fill("e2e");
+    await tokens.getByRole("button", { name: "Create the token" }).click();
+    const created = page.getByRole("dialog", { name: "Token e2e created" });
+    const plaintext = await created.locator("code").innerText();
+    expect(plaintext).toMatch(TOKEN);
+    await created.getByRole("button", { name: "Done" }).click();
+    // The page drops the token as its dialog closes, a moment after Done.
+    await expect.poll(() => page.content()).not.toContain(plaintext);
+    await expect(tokens.getByRole("cell", { name: "e2e", exact: true })).toBeVisible();
+    // The API never returns a token again, so a new page lists it without it.
+    await page.reload();
+    await expect(tokens.getByRole("cell", { name: "e2e", exact: true })).toBeVisible();
+    expect(await page.content()).not.toContain(plaintext);
   });
 
   const setupCode = await test.step("homestead reset-password prints a setup code", () => resetPassword(cluster.leader));

@@ -13,6 +13,7 @@ import {
   ClusterService,
   ClusterServiceInfoResponseSchema,
   ClusterSnapshotSchema,
+  DiskMeasurementSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
   NodeDiskSchema,
@@ -68,11 +69,17 @@ interface Load {
 }
 
 function sample(load: Load, i: number, at: Timestamp): NodeUsage {
+  const { mount, usedBytes, totalBytes } = load.disk;
   return create(NodeUsageSchema, {
     at,
     cpuPercent: load.cpu(i),
     memUsedBytes: load.memUsedBytes,
-    disks: [create(NodeDiskUsageSchema, load.disk)],
+    disks: [
+      create(NodeDiskUsageSchema, {
+        mount,
+        reading: { case: "measured", value: create(DiskMeasurementSchema, { usedBytes, totalBytes }) },
+      }),
+    ],
     gpu: load.gpu(i),
   });
 }
@@ -255,6 +262,9 @@ export function fixtureTokens(): Token[] {
 }
 
 export const CREATED_TOKEN_PLAINTEXT = "hst_8Jq2vX0dLr5sNw3pYc7eTb9uKm4aHf6g";
+// The cluster's refusal of TokenService.Create while it is open.
+export const TOKEN_REFUSED_WHILE_OPEN =
+  "api: no token is made while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first";
 export const CA_FINGERPRINT = "5e0c3a9f7d21b4e86a1f0c9d3b7e5a2f4c8d6b0e1a3f5c7e9d2b4a6c8e0f1a3b";
 export const CLUSTER_CA_CERT_PEM =
   "-----BEGIN CERTIFICATE-----\nMIIBclusterCAfixtureclusterCAfixture\n-----END CERTIFICATE-----\n";
@@ -297,8 +307,9 @@ export async function* snapshotThenHold(
 // setup is needed, whether an admin password is set, and whether the browser
 // is logged in, so the preview can walk from Setup to Login to the Frame, and
 // from the open Frame to one with a password. Any password logs in. Changes
-// to nodes and tokens succeed and change nothing. overrides replace single
-// methods, for the tests.
+// to nodes and tokens succeed and change nothing, but for a token made while
+// the cluster is open, which is refused, as the cluster refuses it.
+// overrides replace single methods, for the tests.
 export function fixtureTransport(
   start: FixtureStart = { setupNeeded: false, passwordSet: true, loggedIn: true },
   overrides: FixtureOverrides = {},
@@ -352,6 +363,7 @@ export function fixtureTransport(
       },
       create: (req) => {
         session();
+        if (!passwordSet) throw new ConnectError(TOKEN_REFUSED_WHILE_OPEN, Code.FailedPrecondition);
         const token = create(TokenSchema, {
           id: "tok_1a2b3c4d",
           name: req.name,

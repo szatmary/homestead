@@ -3,9 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/szatmary/homestead/internal/nodeinfo"
 )
 
 // Each test runs in a bubble, where a task group that fails to stop its
@@ -113,4 +116,21 @@ func TestWorkRunThatReturnsStopsOnItsOwn(t *testing.T) {
 			})
 		})
 	}
+}
+
+// What a sample cannot read is logged when it starts failing, or fails in a
+// new way, and when it is read again: never at every sample.
+func TestUnreadableLogLogsEachFailureOnce(t *testing.T) {
+	lines := &logLines{}
+	l := newUnreadableLog(slog.New(lines))
+	gpuDown, eio := errors.New("gpu exploded"), errors.New("disk usage of /data: input/output error")
+
+	l.settle(nodeinfo.Unreadable{GPU: gpuDown, Disks: map[string]error{"/data": eio}})
+	wantLines(t, lines, "ERROR gpu usage unavailable err=gpu exploded", "ERROR disk usage unavailable mount=/data err=disk usage of /data: input/output error")
+	l.settle(nodeinfo.Unreadable{GPU: gpuDown, Disks: map[string]error{"/data": eio}})
+	wantLines(t, lines)
+	l.settle(nodeinfo.Unreadable{Disks: map[string]error{}})
+	wantLines(t, lines, "INFO gpu usage available again", "INFO disk usage available again mount=/data")
+	l.settle(nodeinfo.Unreadable{Disks: map[string]error{}})
+	wantLines(t, lines)
 }

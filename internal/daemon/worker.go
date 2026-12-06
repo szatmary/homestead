@@ -91,7 +91,9 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 // Two endings of a stream end followMembers with their error: a peer
 // refusing this node as removed (transport.ErrRemoved), which ends the node,
 // as renewCerts's does, and a list that ranks this node, which ends the run
-// with its promotion (*roleChange).
+// with its promotion (*roleChange). A node that has asked the cluster to
+// remove it (Core.departing) follows none, and a stream that ends meanwhile,
+// as its peers refuse it, is no failure.
 func (c *Core) followMembers(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
@@ -105,7 +107,14 @@ func (c *Core) followMembers(ctx context.Context) error {
 	resting := false // a stream ended since the last tick
 	for {
 		tableChanged := c.table.OnChange()
-		if want, addr, ok := c.membersSource(); ok {
+		want, addr, ok := c.membersSource()
+		switch {
+		case c.departing.Load():
+			if following != nil {
+				following.stop()
+				following = nil
+			}
+		case ok:
 			if following != nil && following.peer != want {
 				following.stop()
 				following = nil
@@ -128,7 +137,7 @@ func (c *Core) followMembers(ctx context.Context) error {
 			if errors.Is(err, transport.ErrRemoved) || errors.As(err, new(*roleChange)) {
 				return err
 			}
-			if !errors.Is(err, errPromotion) {
+			if !errors.Is(err, errPromotion) && !c.departing.Load() {
 				failures.failed(peer, "following the member list of peer failed", err)
 			}
 			resting = true
@@ -182,13 +191,13 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved, with the last known address of each member. A list that ranks this
-// node calls for its promotion to leader-eligible (spec §12, "Role
-// changes"): takeMembers makes ready the files of a node that holds a store
-// (promote), and returns the *roleChange that ends the run, which Run
-// completes. A promotion that fails is an error, wrapping errPromotion,
-// logged at Error: it ends the stream, which followMembers follows again at
-// the next membership.Interval, and so tries the promotion again.
+// saved. A list that ranks this node calls for its promotion to
+// leader-eligible (spec §12, "Role changes"): takeMembers makes ready the
+// files of a node that holds a store (promote), and returns the *roleChange
+// that ends the run, which Run completes. A promotion that fails is an
+// error, wrapping errPromotion, logged at Error: it ends the stream, which
+// followMembers follows again at the next membership.Interval, and so tries
+// the promotion again.
 func (c *Core) takeMembers(list join.MemberList) error {
 	for _, id := range c.view.set(list.Members) {
 		c.table.Forget(id)

@@ -143,7 +143,8 @@ func createStore(path string, stamps *hlc.Clock, recs []store.Record) error {
 // and every membership.Interval, but never while a hand-off is under way:
 // the hand-off makes the change, and confirms it, itself (handOff). A peer
 // that refused this node's merge or follow as from no replicator is asked
-// for this node's own record (learnOwnRecord), and its refusing this node as
+// for this node's own record (learnOwnRecord), unless this node has asked
+// the cluster to remove it (Core.departing), and its refusing this node as
 // removed (transport.ErrRemoved) ends the run with that error, which ends
 // the node. A look that fails is logged at Warn when the failures start or
 // change, and the next that works at Info: the node runs on as it is
@@ -165,6 +166,9 @@ func (c *Core) watchRole(ctx context.Context, h *holding) error {
 		case <-tableChanged:
 		case <-tick.C():
 		case peer := <-c.refusals:
+			if c.departing.Load() {
+				continue // the refusal is the removal this node asked for
+			}
 			if err := c.learnOwnRecord(ctx, h, peer, learning); err != nil {
 				return err
 			}
@@ -286,8 +290,7 @@ func (c *Core) demote(ctx context.Context, h *holding, peer membership.PeerAddr)
 //     peer is known to hold (unheldWrites), which it loses with its store
 //     (logDiscarded), as a node that led its own side of a split does
 //     (spec §12, "A node demoted from the other side of a split");
-//  2. saves members as members.json, with the last known address of each
-//     member;
+//  2. saves members as members.json;
 //  3. saves NEVER in node.json: from here the node is a worker, should it
 //     start again, and NewCore removes store.db (isWorker).
 //
@@ -390,10 +393,11 @@ func (c *Core) takeOwnRecordFrom(ctx context.Context, h *holding, peer uuid.UUID
 // removed node finds out"): with nothing of the node running, it closes the
 // store, deletes the node's cluster files (nodefiles.WipeCluster), and
 // returns an error that satisfies errors.Is(err, ErrNodeRemoved), wrapping
-// cause. The node is then uninitialized: the daemon starts it again as such,
-// with a new Core (NewCore). An error deleting the files is joined to it: the
-// node, still a member on disk, is refused as removed when it starts again,
-// and deletes them then.
+// cause. It logs the end at Info if this node asked to leave (departing),
+// and at Warn if another node removed it. The node is then uninitialized:
+// the daemon starts it again as such, with a new Core (NewCore). An error
+// deleting the files is joined to it: the node, still a member on disk, is
+// refused as removed when it starts again, and deletes them then.
 func (c *Core) removed(cause error) error {
 	var errs []error
 	if h := c.release(); h != nil {
@@ -407,6 +411,10 @@ func (c *Core) removed(cause error) error {
 	if len(errs) > 0 {
 		return fmt.Errorf("%w (%w), but deleting its cluster files failed: %w", ErrNodeRemoved, cause, errors.Join(errs...))
 	}
-	c.cfg.Log.Warn("this node is no longer a member of its cluster: it deleted its cluster files, and is uninitialized", "cause", cause)
+	level := slog.LevelWarn // another node removed this one
+	if c.departing.Load() {
+		level = slog.LevelInfo // as this node asked (Leave)
+	}
+	c.cfg.Log.Log(context.Background(), level, "this node is no longer a member of its cluster: it deleted its cluster files, and is uninitialized", "cause", cause)
 	return fmt.Errorf("%w: %w", ErrNodeRemoved, cause)
 }

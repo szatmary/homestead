@@ -33,8 +33,8 @@ const (
 	pingTimeout = 5 * time.Second
 )
 
-// Dialer opens the network connections that clients use. Production passes a
-// *net.Dialer.
+// Dialer opens the network connections that clients use. Production passes
+// a discovery.Dialer, which resolves .local names by mDNS.
 type Dialer interface {
 	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
 }

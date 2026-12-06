@@ -132,9 +132,9 @@ func TestExpiredCertRenews(t *testing.T) {
 }
 
 // A worker whose certificates expired while it was off renews them as it
-// starts, from members.json: its expired certificate takes no heartbeat and
-// no member list, so it asks the members whose addresses members.json keeps,
-// and checks them against the list there. Renewed, it heartbeats again.
+// starts: its expired certificate takes no heartbeat and no member list, so
+// it asks the members at the addresses peers.json keeps, and checks them
+// against its member list, members.json. Renewed, it heartbeats again.
 func TestExpiredWorkerRenewsFromItsMemberList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -157,11 +157,11 @@ func TestExpiredWorkerRenewsFromItsMemberList(t *testing.T) {
 
 		// Start tells the worker where the leader is only once its first
 		// renewal has run, and a failed renewal is tried again only once
-		// time passes: renewed now, the worker reached the leader through
-		// members.json.
+		// time passes: renewed now, the worker reached the leader at an
+		// address from peers.json.
 		c.Start(worker)
 		if !c.validNow(worker)() {
-			t.Fatal("the worker does not renew its expired certificates as it starts, from the addresses in members.json")
+			t.Fatal("the worker does not renew its expired certificates as it starts, from the addresses in peers.json")
 		}
 		c.Advance(twoRounds)
 		c.Eventually(leads(leader, both...), "the renewed worker does not heartbeat with the leader")

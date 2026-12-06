@@ -222,8 +222,3 @@ func NodeFromContext(ctx context.Context) (id uuid.UUID, ok bool) {
 	id, ok = ctx.Value(nodePeerKey{}).(uuid.UUID)
 	return id, ok
 }
-
-// NodePeer is NodeFromContext for the request's context.
-func NodePeer(r *http.Request) (id uuid.UUID, ok bool) {
-	return NodeFromContext(r.Context())
-}

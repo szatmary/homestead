@@ -3,14 +3,17 @@
 // of wording lives here once.
 
 import { Code, ConnectError } from "@connectrpc/connect";
+import { UNARY_TIMEOUT_MS } from "./api";
 
 // What a code means for one call.
 export type Meanings = Partial<Record<Code, string>>;
 
-// What a code means for every call (public.proto, the file's header).
+// What a code means for every call (public.proto, the file's header), and
+// DeadlineExceeded, the page's own bound on its wait for an answer (api.ts).
 const EVERY_CALL: Meanings = {
   [Code.ResourceExhausted]: "Too many attempts; wait a while and try again.",
   [Code.Unavailable]: "No leader is known, so the cluster cannot do this now.",
+  [Code.DeadlineExceeded]: `The cluster did not answer within ${UNARY_TIMEOUT_MS / 1000} seconds. A change you asked for may still be made: check before you try again.`,
 };
 
 // The words the page shows for a failed call: what the code means for the
@@ -33,7 +36,8 @@ export const SETUP_COMPLETE: Meanings = {
 
 // SetupService.Complete with no code, for the first password. Its
 // FailedPrecondition, a password set first elsewhere, is not an error to
-// show: either way a password is set, and the page goes to Login.
+// show: a password is set, and the page goes to Login, saying it was set
+// elsewhere (App.svelte, FirstPassword).
 export const SET_FIRST_PASSWORD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the password.",
 };

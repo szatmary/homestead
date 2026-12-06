@@ -73,9 +73,9 @@ func (s *Service) SetupNeeded() (needed bool, err error) {
 // secret, with the parameters of a password's (controller's ruling): a
 // machine removed from the cluster keeps its copy of the store and the data
 // key (spec §8), and must not recover an outstanding code from it quickly.
-// The hash runs through the hashGate. homestead init and homestead
-// reset-password call IssueSetupCode, locally and only as root, so it is never
-// refused for another hash under way, as an attempt from the network is: it
+// The hash runs through the hashGate. homestead reset-password calls
+// IssueSetupCode, locally and only as root, so it is never refused for
+// another hash under way, as an attempt from the network is: it
 // waits for that hash to finish, until ctx ends, and then returns an error
 // wrapping ctx's. The admin password, if one is set, stands until
 // CompleteSetup replaces it. It writes the code under passwordMu, so the code
@@ -109,11 +109,17 @@ func (s *Service) PasswordSet() (set bool, err error) {
 // SetFirstPassword sets password as the admin password of a cluster that has
 // none, with no setup code: until one is set, anyone who can reach the page
 // can do anything, so a code would guard nothing. A password outside the
-// bounds of one is ErrPasswordLength; a cluster that has one already,
-// ErrPasswordSet, checked again under passwordMu, so two callers cannot both
-// set the first one. The hash runs through the hashGate.
+// bounds of one is ErrPasswordLength. A cluster that has one already is
+// ErrPasswordSet, before any hash runs: anyone may make this call, and no
+// Limiter guards it, so it must not take the hashGate's slot from the
+// admin's logins once it can set nothing (controller's ruling). That is
+// checked again under passwordMu, after the hash, so two callers cannot
+// both set the first one. The hash runs through the hashGate.
 func (s *Service) SetFirstPassword(password string) error {
 	if err := checkPasswordLength(password); err != nil {
+		return err
+	}
+	if err := s.wantNoPassword(); err != nil {
 		return err
 	}
 	var encoded string
@@ -122,6 +128,14 @@ func (s *Service) SetFirstPassword(password string) error {
 	}
 	s.passwordMu.Lock()
 	defer s.passwordMu.Unlock()
+	if err := s.wantNoPassword(); err != nil {
+		return err
+	}
+	return s.putSecret(secrets.SecretAdminPassword, []byte(encoded))
+}
+
+// wantNoPassword is ErrPasswordSet if an admin password is set.
+func (s *Service) wantNoPassword() error {
 	set, err := s.PasswordSet()
 	if err != nil {
 		return err
@@ -129,7 +143,7 @@ func (s *Service) SetFirstPassword(password string) error {
 	if set {
 		return ErrPasswordSet
 	}
-	return s.putSecret(secrets.SecretAdminPassword, []byte(encoded))
+	return nil
 }
 
 // CompleteSetup sets password as the admin password, in place of any that

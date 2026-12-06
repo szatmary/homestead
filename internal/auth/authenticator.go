@@ -1,8 +1,10 @@
 // Package auth proves who calls the cluster's public API (spec §15): the
-// admin, by a password set up with a one-time setup code, who logs in for a
-// browser session; and scripts, by API tokens of a scope. The store holds the
-// password's and the setup code's Argon2id hashes as system secrets, and the
-// SHA-256 of each session ID and token, never the credential itself.
+// admin, by a password, who logs in for a browser session; and scripts, by
+// API tokens of a scope. The first password is set with no code, while the
+// cluster is open; a new one, with the one-time setup code that homestead
+// reset-password prints. The store holds the password's and the setup code's
+// Argon2id hashes as system secrets, and the SHA-256 of each session ID and
+// token, never the credential itself.
 //
 // A node has one Service for its whole run. The Service holds no store: it
 // reads the one its node holds at each call (Node.WithStore), so it follows

@@ -39,6 +39,7 @@ describe("NodeDetail", () => {
     expect(screen.getByText("linux Debian 13, amd64, 8 cores, 16G memory")).toBeTruthy();
     expect(screen.getByText("leader")).toBeTruthy();
     expect(screen.getByText("online")).toBeTruthy();
+    expect(screen.getByText("210G of 512G")).toBeTruthy();
   });
 
   it("sends only the setting the user changed", async () => {

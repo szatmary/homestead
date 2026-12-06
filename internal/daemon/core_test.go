@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -223,7 +224,7 @@ func TestBootstrapRefusesANodeThatHasAClusterAlready(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = newCore(t, leftover, fake).Bootstrap("again")
-	if want := fmt.Sprintf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", nodefiles.StorePath(leftover)); err == nil || err.Error() != want {
+	if want := fmt.Sprintf("daemon: bootstrap: %s exists, left from an earlier cluster; %s", nodefiles.StorePath(leftover), nodefiles.StartAfresh(leftover)); err == nil || err.Error() != want {
 		t.Errorf("Bootstrap over a leftover store = %v, want %q", err, want)
 	}
 	if _, err := nodefiles.LoadIdentity(leftover); !errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -311,14 +312,38 @@ func TestNewCoreRefusesAListenAddrItCannotAnnounce(t *testing.T) {
 
 // A listen address is a node's to listen on with an IPv4 address for its
 // host, an IPv4-mapped IPv6 one among them; or a loopback one, IPv6's too, at
-// which the node announces nothing; or no host, or an unspecified one.
+// which the node announces nothing; or no host, or an unspecified one. The
+// IP it names is nil for no host or an unspecified one, which listens on
+// every address, and an IPv4 address, of 4 bytes, for an IPv4-mapped one,
+// the mapped unspecified address included.
 func TestNewCoreTakesAListenAddrWithAnIPv4OrLoopbackOrNoHost(t *testing.T) {
-	for _, addr := range []string{":7443", "0.0.0.0:7443", "[::]:7443", "192.0.2.7:7443", "[::ffff:192.0.2.7]:7443", "127.0.0.1:7443", "[::1]:7443"} {
-		t.Run(addr, func(t *testing.T) {
+	for _, tc := range []struct {
+		addr string
+		ip   string // "" for every address
+	}{
+		{":7443", ""},
+		{"0.0.0.0:7443", ""},
+		{"[::]:7443", ""},
+		{"[::ffff:0.0.0.0]:7443", ""},
+		{"192.0.2.7:7443", "192.0.2.7"},
+		{"[::ffff:192.0.2.7]:7443", "192.0.2.7"},
+		{"127.0.0.1:7443", "127.0.0.1"},
+		{"[::ffff:127.0.0.1]:7443", "127.0.0.1"},
+		{"[::1]:7443", "::1"},
+	} {
+		t.Run(tc.addr, func(t *testing.T) {
+			var want net.IP
+			if tc.ip != "" {
+				want = net.IP(netip.MustParseAddr(tc.ip).AsSlice())
+			}
+			ip, port, err := listenAddrOf(tc.addr)
+			if err != nil || port != "7443" || !bytes.Equal(ip, want) {
+				t.Errorf("listenAddrOf = %v (%d bytes), %q, %v; want %v (%d bytes), \"7443\"", ip, len(ip), port, err, want, len(want))
+			}
 			cfg := testConfig(t.TempDir(), clock.NewFake(start))
-			cfg.ListenAddr = addr
+			cfg.ListenAddr = tc.addr
 			if _, err := NewCore(cfg); err != nil {
-				t.Errorf("NewCore = %v, want a node that listens on %s", err, addr)
+				t.Errorf("NewCore = %v, want a node that listens on %s", err, tc.addr)
 			}
 		})
 	}
@@ -478,10 +503,29 @@ func TestNewCoreRefusesAMemberWithNoPriority(t *testing.T) {
 			if err := nodefiles.SavePriority(dir, p); err != nil {
 				t.Fatal(err)
 			}
-			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.LocalPath(dir)) {
-				t.Fatalf("NewCore = %v, want an error naming %s", err, nodefiles.LocalPath(dir))
+			if err := refusedCore(t, dir, fake); !strings.Contains(err.Error(), nodefiles.LocalPath(dir)) || !strings.HasSuffix(err.Error(), nodefiles.StartAfresh(dir)) {
+				t.Fatalf("NewCore = %v, want an error naming %s, and saying how to start afresh", err, nodefiles.LocalPath(dir))
 			}
 		})
+	}
+}
+
+// An init that stopped after it made its store, and before it saved the
+// certificates, leaves a member with none: it is refused, saying how to
+// start afresh.
+func TestNewCoreRefusesAMemberWithNoCertificates(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"node.crt", "web.crt", "ca.crt", "web-ca.crt"} {
+		if err := os.Remove(filepath.Join(dir, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := refusedCore(t, dir, fake); !errors.Is(err, os.ErrNotExist) || !strings.HasSuffix(err.Error(), nodefiles.StartAfresh(dir)) {
+		t.Fatalf("NewCore = %v, want an error naming the missing certificate, and saying how to start afresh", err)
 	}
 }
 

@@ -27,7 +27,7 @@ import (
 const bootstrapPriority = pb.Priority_PRIORITY_NORMAL
 
 // Bootstrap makes this uninitialized node the first member of a new cluster,
-// as `homestead init` does, less the setup code (spec §8, §9). In order, it:
+// as `homestead init` does (spec §8, §9). In order, it:
 //  1. creates and saves the node's identity: its certificate, web, and
 //     wrapping keys;
 //  2. creates the cluster CA and the web CA;
@@ -49,7 +49,7 @@ func (c *Core) Bootstrap(name string) error {
 	storePath := nodefiles.StorePath(c.cfg.DataDir)
 	switch _, err := os.Stat(storePath); {
 	case err == nil:
-		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; wipe the cluster state first", storePath)
+		return fmt.Errorf("daemon: bootstrap: %s exists, left from an earlier cluster; %s", storePath, nodefiles.StartAfresh(c.cfg.DataDir))
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("daemon: bootstrap: check for a store left from an earlier cluster: %w", err)
 	}

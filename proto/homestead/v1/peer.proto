@@ -217,6 +217,9 @@ message DiskUsage {
   string mount = 1;
   uint64 used = 2;
   uint64 total = 3;
+  // False when the sample has no reading of the disk: reading the space on
+  // it failed. Used and total are meaningful only when it is true.
+  bool available = 4;
 }
 
 message GPUUsage {

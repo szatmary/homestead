@@ -102,10 +102,9 @@ func TestParseAMD(t *testing.T) {
 	}
 }
 
-type failingGPU struct{ calls int }
+type failingGPU struct{}
 
-func (g *failingGPU) Read(context.Context) (GPUUsage, error) {
-	g.calls++
+func (failingGPU) Read(context.Context) (GPUUsage, error) {
 	return GPUUsage{}, errors.New("gpu exploded")
 }
 
@@ -113,18 +112,21 @@ type fixedGPU struct{ usage GPUUsage }
 
 func (g fixedGPU) Read(context.Context) (GPUUsage, error) { return g.usage, nil }
 
+// A GPU that cannot be read never fails a sample: the sample reports it
+// unavailable, and says why.
 func TestSamplerSurvivesFailingGPU(t *testing.T) {
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	s := NewSampler(&failingGPU{}, clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)), log)
+	s := NewSampler(failingGPU{}, clock.NewFake(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)))
 
 	for i := range 3 {
-		u, err := s.Sample(context.Background())
+		u, unreadable, err := s.Sample(context.Background())
 		if err != nil {
 			t.Fatalf("sample %d: %v", i, err)
 		}
 		if u.GPU.Available || u.GPU.Percent != 0 || u.GPU.MemUsed != 0 {
 			t.Fatalf("sample %d: GPU = %+v, want unavailable", i, u.GPU)
+		}
+		if unreadable.GPU == nil || unreadable.GPU.Error() != "gpu exploded" {
+			t.Fatalf("sample %d: the GPU's failure = %v, want gpu exploded", i, unreadable.GPU)
 		}
 		if u.MemUsed == 0 {
 			t.Fatalf("sample %d: memory not populated", i)
@@ -132,12 +134,6 @@ func TestSamplerSurvivesFailingGPU(t *testing.T) {
 		if u.CPUPercent < 0 || u.CPUPercent > 100 {
 			t.Fatalf("sample %d: CPU percent %v out of range", i, u.CPUPercent)
 		}
-	}
-	if n := bytes.Count(logs.Bytes(), []byte("\n")); n != 1 {
-		t.Fatalf("logged %d records, want 1:\n%s", n, logs.String())
-	}
-	if !bytes.Contains(logs.Bytes(), []byte("gpu exploded")) {
-		t.Fatalf("log record does not carry the error:\n%s", logs.String())
 	}
 }
 
@@ -150,27 +146,20 @@ func (g *flakyGPU) Read(context.Context) (GPUUsage, error) {
 	return GPUUsage{Available: true, Percent: 7}, nil
 }
 
-func TestSamplerLogsGPURecovery(t *testing.T) {
-	var logs bytes.Buffer
+func TestSamplerReportsGPURecovery(t *testing.T) {
 	gpu := &flakyGPU{fail: true}
-	s := NewSampler(gpu, clock.NewFake(time.Now()), slog.New(slog.NewTextHandler(&logs, nil)))
+	s := NewSampler(gpu, clock.NewFake(time.Now()))
 
-	sample := func() Usage {
-		u, err := s.Sample(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
+	if _, unreadable, err := s.Sample(context.Background()); err != nil || unreadable.GPU == nil {
+		t.Fatalf("Sample = %v, %v; want the GPU's failure", unreadable, err)
 	}
-	sample()
 	gpu.fail = false
-	u := sample()
-	sample()
+	u, unreadable, err := s.Sample(context.Background())
+	if err != nil || unreadable.GPU != nil {
+		t.Fatalf("Sample = %v, %v; want no failure of the GPU", unreadable, err)
+	}
 	if !u.GPU.Available || u.GPU.Percent != 7 {
 		t.Fatalf("GPU = %+v, want available at 7%%", u.GPU)
-	}
-	if n := bytes.Count(logs.Bytes(), []byte("\n")); n != 2 {
-		t.Fatalf("logged %d records, want 2 (failure, recovery):\n%s", n, logs.String())
 	}
 }
 
@@ -178,9 +167,8 @@ func TestSamplerLogsGPURecovery(t *testing.T) {
 // disk; measureDisks is tested on fixed partitions below.
 func TestSamplerStampsClock(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	var logs bytes.Buffer
-	s := NewSampler(fixedGPU{GPUUsage{Available: true, Percent: 3}}, clock.NewFake(now), slog.New(slog.NewTextHandler(&logs, nil)))
-	u, err := s.Sample(context.Background())
+	s := NewSampler(fixedGPU{GPUUsage{Available: true, Percent: 3}}, clock.NewFake(now))
+	u, unreadable, err := s.Sample(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +176,12 @@ func TestSamplerStampsClock(t *testing.T) {
 		t.Fatalf("At = %v, want %v", u.At, now)
 	}
 	for _, d := range u.Disks {
-		if d.Total == 0 || d.Used > d.Total {
+		if _, failed := unreadable.Disks[d.Mount]; failed == d.Available {
+			t.Fatalf("disk %+v, whose failure the sample reports as %v", d, unreadable.Disks[d.Mount])
+		}
+		if d.Available && (d.Total == 0 || d.Used > d.Total) {
 			t.Fatalf("bad disk %+v", d)
 		}
-	}
-	if logs.Len() != 0 {
-		t.Fatalf("unexpected log output: %s", logs.String())
 	}
 }
 
@@ -413,29 +401,46 @@ func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
 		partition("/dev/sdc1", "/mnt/gone"),  // first mount of sdc1 vanished...
 		partition("/dev/sdc1", "/mnt/sdc"),   // ...so its next mount is measured
 	}
-	got, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []DiskUsage{{Mount: "/", Used: 1, Total: 2}, {Mount: "/mnt/sdc", Used: 1, Total: 2}}
-	if !slices.Equal(got, want) {
-		t.Fatalf("disks = %+v, want %+v", got, want)
+	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
+	want := []DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/mnt/sdc", Available: true, Used: 1, Total: 2}}
+	if !slices.Equal(got, want) || len(unreadable) != 0 {
+		t.Fatalf("disks = %+v, unreadable %v; want %+v, and none unreadable", got, unreadable, want)
 	}
 }
 
-func TestMeasureDisksFailsOnOtherErrors(t *testing.T) {
-	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sdb1", "/data")}
-	_, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO}))
-	if !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {
-		t.Fatalf("err = %v, want EIO naming /data", err)
+// A disk whose space cannot be read is unavailable, with why, and the
+// other disks are measured.
+func TestMeasureDisksReportsAnUnreadableDiskUnavailable(t *testing.T) {
+	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sdb1", "/data"), partition("/dev/sdc1", "/backup")}
+	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO, "/backup": nil}))
+	want := []DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/data"}, {Mount: "/backup", Available: true, Used: 1, Total: 2}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("disks = %+v, want %+v", got, want)
+	}
+	if err := unreadable["/data"]; len(unreadable) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {
+		t.Fatalf("unreadable = %v, want EIO naming /data", unreadable)
 	}
 }
 
 func TestMeasureDisksOncePerDevice(t *testing.T) {
 	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sda1", "/bind")}
-	got, err := measureDisks(parts, usageOf(map[string]error{"/": nil, "/bind": nil}))
-	if err != nil || len(got) != 1 || got[0].Mount != "/" {
-		t.Fatalf("disks = %+v, %v; want only /", got, err)
+	got, _ := measureDisks(parts, usageOf(map[string]error{"/": nil, "/bind": nil}))
+	if len(got) != 1 || got[0].Mount != "/" {
+		t.Fatalf("disks = %+v; want only /", got)
+	}
+}
+
+// The facts list each disk whose size was read, and leave out, logging it,
+// each whose size was not.
+func TestDiskFactsLeaveOutAnUnreadableDisk(t *testing.T) {
+	var logs bytes.Buffer
+	disks := []DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/data"}}
+	got := diskFacts(disks, map[string]error{"/data": syscall.EIO}, slog.New(slog.NewTextHandler(&logs, nil)))
+	if len(got) != 1 || got[0].GetMount() != "/" || got[0].GetTotalBytes() != 2 {
+		t.Fatalf("facts = %v, want / alone, of 2 bytes", got)
+	}
+	if n := bytes.Count(logs.Bytes(), []byte("\n")); n != 1 || !bytes.Contains(logs.Bytes(), []byte("mount=/data")) || !bytes.Contains(logs.Bytes(), []byte(syscall.EIO.Error())) {
+		t.Fatalf("want one record naming /data and its error, got:\n%s", logs.String())
 	}
 }
 

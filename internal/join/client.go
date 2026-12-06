@@ -129,11 +129,11 @@ type Progress struct {
 //   - last, the outcome, which alone is marked Outcome. APPROVED, naming the
 //     member it joined through (Via): Join has saved the node's
 //     certificates, the cluster's node records: for a leader-eligible node
-//     as its store, and for a worker as its member list (members.json), with
-//     the address of the member it joined through, and the node's priority,
-//     in node.json. REJECTED, with the leader's reason, and an error that
-//     satisfies errors.Is(err, ErrRejected). Or the error that ended the
-//     join.
+//     as its store, and for a worker as its member list (members.json); the
+//     address of the member it joined through, in peers.json; and the node's
+//     priority, in node.json. REJECTED, with the leader's reason, and an
+//     error that satisfies errors.Is(err, ErrRejected). Or the error that
+//     ended the join.
 //
 // Any other failed call ends the join. The channel closes after the
 // outcome. A join that ends other than APPROVED removes what it wrote to
@@ -159,7 +159,7 @@ func Join(ctx context.Context, cfg Config) (<-chan Progress, error) {
 	storePath := nodefiles.StorePath(cfg.Dir)
 	switch _, err := os.Stat(storePath); {
 	case err == nil:
-		return nil, fmt.Errorf("join: %s exists, left from an earlier cluster; wipe the cluster state first", storePath)
+		return nil, fmt.Errorf("join: %s exists, left from an earlier cluster; %s", storePath, nodefiles.StartAfresh(cfg.Dir))
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("join: check for a store left from an earlier cluster: %w", err)
 	}

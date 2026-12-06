@@ -33,10 +33,11 @@ func NewInterceptor(a *auth.Service) connect.ServerInterceptor {
 // cluster is open then; any other access, only the caller the call's cookie
 // or token proves, whom a authenticates now, and whose session or scope
 // allows it.
-// A call with no valid credential is Unauthenticated, and one whose caller
-// the access does not allow, PermissionDenied. A procedure with no policy,
-// or one whose access is unset, is refused, as Internal: the policy is
-// missing.
+// A call that MakesToken, while the cluster is open, is
+// FailedPrecondition. A call with no valid credential is Unauthenticated,
+// and one whose caller the access does not allow, PermissionDenied. A
+// procedure with no policy, or one whose access is unset, is refused, as
+// Internal: the policy is missing.
 func authorize(ctx context.Context, a *auth.Service, procedure string) error {
 	policy, ok := Policies[procedure]
 	switch {
@@ -49,7 +50,10 @@ func authorize(ctx context.Context, a *auth.Service, procedure string) error {
 	if err != nil {
 		return err
 	}
-	if !set {
+	switch {
+	case !set && policy.MakesToken:
+		return connect.NewError(connect.CodeFailedPrecondition, "api: no token is made while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first")
+	case !set:
 		return nil
 	}
 	h, err := credentials(ctx)

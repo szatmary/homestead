@@ -487,6 +487,18 @@ func TestPeerIDRejectsNonUUIDSubject(t *testing.T) {
 	}
 }
 
+// PeerID reads a node's id as ParseNodeID does: a subject that names a UUID
+// in any form but the canonical one, or the nil UUID, names no node.
+func TestPeerIDTakesOnlyANodeID(t *testing.T) {
+	id := uuid.New()
+	for _, bad := range []string{strings.ToUpper(id.String()), "urn:uuid:" + id.String(), uuid.Nil.String()} {
+		cert := &x509.Certificate{Subject: pkix.Name{CommonName: bad}}
+		if got, err := PeerID(cert); err == nil {
+			t.Errorf("PeerID of a certificate whose subject is %q = %v, want an error", bad, got)
+		}
+	}
+}
+
 func TestNeedsRenewalAtTwoThirds(t *testing.T) {
 	for name, s := range signers(t) {
 		certPEM, err := s.sign(uuid.New(), "kitchen", epoch)

@@ -61,6 +61,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -176,10 +177,13 @@ func listenAddrOf(addr string) (ip net.IP, port string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("%q names the host %q, which is not an IP address: %s", addr, host, takes)
 	}
+	// Unmapped first, so that an IPv4-mapped address is IPv4 for every check
+	// below, the unspecified one included.
+	parsed = parsed.Unmap()
 	if parsed.IsUnspecified() {
 		return nil, port, nil
 	}
-	ip = net.IP(parsed.Unmap().AsSlice())
+	ip = net.IP(parsed.AsSlice())
 	if ip.IsLoopback() {
 		return ip, port, nil
 	}
@@ -263,8 +267,9 @@ type Core struct {
 	// history holds the usage samples of this node and of its peers: its
 	// own, as it takes them (setUsage), and its peers', as their heartbeats
 	// carry them (membership.NewTable).
-	history *nodeinfo.History
-	samples *failureLog[struct{}] // of the usage samples after the first
+	history    *nodeinfo.History
+	samples    *failureLog[struct{}] // of the usage samples after the first
+	unreadable *unreadableLog        // of what each sample could not read
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
 	// the member view changes, which the Table does not announce
@@ -280,6 +285,13 @@ type Core struct {
 	// leaving carries the end of this node's membership, as Leave decides
 	// it: Run deletes the node's cluster files and returns ErrNodeRemoved.
 	leaving chan error
+	// departing is set once Leave asks the cluster to remove this node
+	// (depart), and cleared if Leave finds that it did not (stay). Meanwhile
+	// the node replicates nothing, follows no member list, and asks no peer
+	// for its own record: its peers refuse it as they take in its removal,
+	// which is what it asked for, and no failure. Its end is then logged at
+	// Info (removed).
+	departing atomic.Bool
 	// handoff serializes the hand-offs of a leader that demotes or removes
 	// itself (handOff), and the role watch's changes of this node's role
 	// with them.
@@ -303,10 +315,12 @@ type Core struct {
 // uninitialized. With one it loads the node's certificates, and, as the
 // priority in node.json says (isWorker), its store, or for a worker, which
 // holds none, its member list (members.json); a missing file, or a
-// certificate that does not match its key, is an error naming it, and a file
-// of the other role, left by a role change that a crash cut short, is
-// removed. A store that holds no node record of this node is not an error:
-// the node runs outside the cluster (OwnRecordMissing).
+// certificate that does not match its key, is an error naming it. Where
+// only an init or join that did not finish leaves the files so, the error
+// says how to start the node afresh (nodefiles.StartAfresh). A file of the
+// other role, left by a role change that a crash cut short, is removed. A
+// store that holds no node record of this node is not an error: the node
+// runs outside the cluster (OwnRecordMissing).
 func NewCore(cfg Config) (*Core, error) {
 	listenIP, port, err := cfg.check()
 	if err != nil {
@@ -330,6 +344,7 @@ func NewCore(cfg Config) (*Core, error) {
 		listening:       newEvent(),
 		sampled:         newEvent(),
 		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		unreadable:      newUnreadableLog(cfg.Log),
 		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
 		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
 		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
@@ -347,6 +362,12 @@ func NewCore(cfg Config) (*Core, error) {
 		return nil, err
 	}
 	certs, err := nodefiles.LoadCerts(cfg.DataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		// A member's certificates are only ever replaced, each file
+		// atomically (nodefiles.SaveCerts): a missing one is what an init
+		// or join that stopped before it saved them leaves.
+		return nil, fmt.Errorf("daemon: %w: this node's init or join did not finish; %s", err, nodefiles.StartAfresh(cfg.DataDir))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +510,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
-	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock, c.cfg.Log)
+	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 }

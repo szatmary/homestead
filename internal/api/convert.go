@@ -36,9 +36,19 @@ func usageOf(u nodeinfo.Usage) *pb.NodeUsage {
 		Gpu:          gpuOf(u.GPU),
 	}
 	for _, d := range u.Disks {
-		out.Disks = append(out.Disks, &pb.NodeDiskUsage{Mount: d.Mount, UsedBytes: d.Used, TotalBytes: d.Total})
+		out.Disks = append(out.Disks, diskOf(d))
 	}
 	return out
+}
+
+// diskOf returns d, a sample's reading of one disk, as the API reports it:
+// a disk with no reading is unavailable, a value of its own, never a reading
+// of zero.
+func diskOf(d nodeinfo.DiskUsage) *pb.NodeDiskUsage {
+	if !d.Available {
+		return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}
+	}
+	return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Measured{Measured: &pb.DiskMeasurement{UsedBytes: d.Used, TotalBytes: d.Total}}}
 }
 
 // gpuOf returns g, a sample's GPU reading, as the API reports it: a sample

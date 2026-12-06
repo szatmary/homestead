@@ -4,9 +4,10 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { SetupService } from "../gen/homestead/v1/public_pb";
+  import type { FirstPassword } from "../lib/call.svelte";
   import SetPasswordDialog from "./SetPasswordDialog.svelte";
 
-  let { setup, onset }: { setup: Client<typeof SetupService>; onset: () => void } = $props();
+  let { setup, firstPassword }: { setup: Client<typeof SetupService>; firstPassword: FirstPassword } = $props();
 
   let setting = $state(false);
 </script>
@@ -17,7 +18,7 @@
 </div>
 
 {#if setting}
-  <SetPasswordDialog {setup} onclose={() => (setting = false)} {onset} />
+  <SetPasswordDialog {setup} {firstPassword} onclose={() => (setting = false)} />
 {/if}
 
 <style>

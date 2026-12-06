@@ -1,6 +1,7 @@
 // The page's one connection to the daemon: a client per service of the
-// public API (public.proto) the page uses, the signal that a call came back
-// Unauthenticated, and the error for an answer the contract does not allow.
+// public API (public.proto) the page uses, the time a unary call may take,
+// the signal that a call came back Unauthenticated, and the error for an
+// answer the contract does not allow.
 
 import { Code, ConnectError, createClient, type Client, type Transport } from "@connectrpc/connect";
 import {
@@ -23,9 +24,18 @@ export interface Clients {
   onUnauthenticated(listener: () => void): () => void;
 }
 
+// How long the page waits for the answer of a unary call: a minute, twice
+// the longest a call waits on the cluster, for a leader's hand-off
+// (daemon.HandoffTimeout, 30 seconds), so that no call that can still answer
+// is cut short. One that has not answered by then fails DeadlineExceeded,
+// and what waits on it goes on: above all, the session's end (App.svelte),
+// which disables Log out and the password change until it ends. A stream,
+// Watch, has no bound: it lasts as long as the page keeps it.
+export const UNARY_TIMEOUT_MS = 60_000;
+
 export function createClients(transport: Transport): Clients {
   const listeners = new Set<() => void>();
-  const watched = reportingUnauthenticated(transport, () => {
+  const watched = reportingUnauthenticated(boundingUnary(transport), () => {
     for (const listener of listeners) listener();
   });
   return {
@@ -38,6 +48,17 @@ export function createClients(transport: Transport): Clients {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+  };
+}
+
+// The transport, unchanged, except that a unary call that sets no time of
+// its own may take UNARY_TIMEOUT_MS.
+function boundingUnary(inner: Transport): Transport {
+  return {
+    unary: (method, signal, timeoutMs, header, input, contextValues) =>
+      inner.unary(method, signal, timeoutMs ?? UNARY_TIMEOUT_MS, header, input, contextValues),
+    stream: (method, signal, timeoutMs, header, input, contextValues) =>
+      inner.stream(method, signal, timeoutMs, header, input, contextValues),
   };
 }
 

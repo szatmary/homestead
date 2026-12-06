@@ -4,13 +4,14 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import App from "./App.svelte";
 import { NodesServiceWatchResponseSchema } from "./gen/homestead/v1/public_pb";
-import { createClients } from "./lib/api";
+import { createClients, UNARY_TIMEOUT_MS } from "./lib/api";
 import { RECONNECT_DELAY_MS } from "./lib/state.svelte";
 import { held } from "./testing/dialog";
 import {
   fixtureSnapshot,
   fixtureTransport,
   snapshotThenHold,
+  TOKEN_REFUSED_WHILE_OPEN,
   type FixtureOverrides,
   type FixtureStart,
 } from "./testing/fixtures";
@@ -48,6 +49,8 @@ const RESET: FixtureStart = { setupNeeded: true, passwordSet: true, loggedIn: fa
 const OPEN: FixtureStart = { setupNeeded: false, passwordSet: false, loggedIn: false };
 
 const PASSWORD_SET = "The password is set. Log in with it.";
+const SET_ELSEWHERE =
+  "A password was set elsewhere first. If it wasn't yours, run homestead reset-password on a node: it prints a setup code to set a new one.";
 
 const LOGGED_OUT_NOTE = "You are logged out.";
 const PASSWORD_CHANGED = "The password was changed, which ended every session. Log in with the new password.";
@@ -346,6 +349,30 @@ describe("the session", () => {
     expect(logOutButton()).toHaveProperty("disabled", false);
   });
 
+  it("frees the next session's Log out and password change once a Logout that never answers runs out of time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    location.hash = "#/settings";
+    const sessionEnded = held<void>();
+    renderApp(LOGGED_IN, {
+      nodes: watchUntilSessionsEnd(sessionEnded.promise),
+      auth: {
+        logout: () => {
+          sessionEnded.resolve();
+          return held<object>().promise; // never answers
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await fireEvent.click(logOutButton());
+    await logIn();
+    const submit = () => within(passwordSection()).getByRole("button", { name: "Change the password" });
+    expect(logOutButton()).toHaveProperty("disabled", true);
+    expect(submit()).toHaveProperty("disabled", true);
+    await vi.advanceTimersByTimeAsync(UNARY_TIMEOUT_MS);
+    expect(logOutButton()).toHaveProperty("disabled", false);
+    expect(submit()).toHaveProperty("disabled", false);
+  });
+
   it("says nothing of the last session's logout when the next session ends on its own", async () => {
     const firstEnded = held<void>();
     const secondEnded = held<void>();
@@ -404,7 +431,34 @@ describe("a cluster with no password", () => {
     expect(openBanner()).toBeNull();
   });
 
-  it("goes to Login, saying a password is set, when Watch ends Unauthenticated, even before the call that set it answers", async () => {
+  it("goes to Login, saying a password is set, once the call that set it answers, though Watch ends Unauthenticated first", async () => {
+    const complete = held<object>();
+    const passwordSet = held<void>();
+    renderApp(OPEN, {
+      setup: {
+        complete: () => {
+          passwordSet.resolve();
+          return complete.promise;
+        },
+      },
+      nodes: {
+        async *watch() {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await passwordSet.promise;
+          throw new ConnectError("no valid session", Code.Unauthenticated);
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await setPassword("correct horse");
+    await vi.waitFor(() => expect(screen.getByText("Live updates stopped", { exact: false })).toBeTruthy());
+    expect(screen.queryByRole("heading", { name: "Log in to Homestead" })).toBeNull();
+    complete.resolve({});
+    await loginHeading();
+    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+  });
+
+  it("goes to Login, saying a password was set elsewhere first, when Watch ends Unauthenticated with no call of the page's setting one", async () => {
     renderApp(OPEN, {
       nodes: {
         async *watch() {
@@ -414,10 +468,11 @@ describe("a cluster with no password", () => {
       },
     });
     await loginHeading();
-    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
+    expect(screen.queryByText(PASSWORD_SET)).toBeNull();
   });
 
-  it("goes to Login, rather than show an error, when a password was set first elsewhere", async () => {
+  it("goes to Login, saying a password was set elsewhere first, when Complete finds one set", async () => {
     renderApp(OPEN, {
       setup: {
         complete: () => {
@@ -428,8 +483,43 @@ describe("a cluster with no password", () => {
     await screen.findByRole("banner");
     await setPassword("correct horse");
     await loginHeading();
-    expect(screen.getByText(PASSWORD_SET)).toBeTruthy();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
+    expect(screen.queryByText(PASSWORD_SET)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes to Login, saying a password was set elsewhere first, when Watch ends Unauthenticated and the page's own call then fails", async () => {
+    const passwordSet = held<void>();
+    renderApp(OPEN, {
+      setup: {
+        complete: async () => {
+          passwordSet.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          throw new ConnectError("no leader is known", Code.Unavailable);
+        },
+      },
+      nodes: {
+        async *watch() {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await passwordSet.promise;
+          throw new ConnectError("no valid session", Code.Unauthenticated);
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await setPassword("correct horse");
+    await loginHeading();
+    expect(screen.getByText(SET_ELSEWHERE)).toBeTruthy();
+  });
+
+  it("shows the cluster's refusal to make a token, which needs a password first", async () => {
+    location.hash = "#/settings";
+    renderApp(OPEN);
+    await screen.findByRole("heading", { name: "Settings" });
+    await fireEvent.input(screen.getByLabelText("Token name"), { target: { value: "laptop" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create the token" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(TOKEN_REFUSED_WHILE_OPEN);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

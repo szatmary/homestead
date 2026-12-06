@@ -355,8 +355,8 @@ func TestLoadIdentityKeyMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := LoadIdentity(dir)
-	if err == nil || errors.Is(err, ErrNoIdentity) {
-		t.Fatalf("err = %v, want a specific missing-key error", err)
+	if err == nil || errors.Is(err, ErrNoIdentity) || !errors.Is(err, os.ErrNotExist) || !strings.HasSuffix(err.Error(), StartAfresh(dir)) {
+		t.Fatalf("err = %v, want a specific missing-key error saying how to start afresh", err)
 	}
 }
 
@@ -431,8 +431,8 @@ func TestSaveIdentityRefusesToOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := SaveIdentity(dir, second); err == nil || !strings.Contains(err.Error(), dir) {
-		t.Fatalf("second SaveIdentity: %v, want an error naming %s", err, dir)
+	if err := SaveIdentity(dir, second); err == nil || !strings.HasSuffix(err.Error(), StartAfresh(dir)) {
+		t.Fatalf("second SaveIdentity: %v, want an error saying how to start afresh", err)
 	}
 	got, err := LoadIdentity(dir)
 	if err != nil || got.ID != first.ID || !got.CertKey.Equal(first.CertKey) {
@@ -565,8 +565,8 @@ func TestLoadIdentityReportsHalfSavedIdentity(t *testing.T) {
 	}
 
 	_, err := LoadIdentity(dir)
-	if err == nil || errors.Is(err, ErrNoIdentity) || !strings.Contains(err.Error(), jsonPath) || !strings.Contains(err.Error(), keyPath) {
-		t.Fatalf("LoadIdentity = %v, want a half-saved identity error naming %s and %s", err, keyPath, jsonPath)
+	if err == nil || errors.Is(err, ErrNoIdentity) || !strings.Contains(err.Error(), jsonPath) || !strings.Contains(err.Error(), keyPath) || !strings.HasSuffix(err.Error(), StartAfresh(dir)) {
+		t.Fatalf("LoadIdentity = %v, want a half-saved identity error naming %s and %s, and saying how to start afresh", err, keyPath, jsonPath)
 	}
 }
 
@@ -854,6 +854,44 @@ func removeFile(t *testing.T, path string) {
 	t.Helper()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A write that a crash cut short leaves its temp file, which may hold a
+// private key: a wipe removes those of the cluster files, and leaves any
+// other file.
+func TestWipeClusterRemovesLeftoverTempFiles(t *testing.T) {
+	dir, _ := savedIdentity(t)
+	for _, name := range []string{"node.key.tmp-123", "members.json.tmp-4", "store.db.tmp-5", "homestead.sock", "notes.txt", "node.key.old"} {
+		writeFile(t, filepath.Join(dir, name))
+	}
+	if err := WipeCluster(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if want := []string{"homestead.sock", "node.key.old", "notes.txt"}; !slices.Equal(left, want) {
+		t.Fatalf("dir entries after wipe = %v, want %v", left, want)
+	}
+}
+
+// StartAfresh names the directory, and everything a wipe deletes in it.
+func TestStartAfreshNamesWhatAWipeDeletes(t *testing.T) {
+	dir := t.TempDir()
+	got := StartAfresh(dir)
+	if !strings.Contains(got, dir) || !strings.Contains(got, ".tmp-") {
+		t.Fatalf("StartAfresh = %q, want it to name %s and the temp files", got, dir)
+	}
+	for _, f := range clusterFiles {
+		if !strings.Contains(got, string(f)) {
+			t.Errorf("StartAfresh = %q, want it to name %s", got, f)
+		}
 	}
 }
 

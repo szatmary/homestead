@@ -193,13 +193,13 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 	}
 }
 
-// Hint records that node p.ID may be reached at p.Addr, as discovery, the
-// cached member list, a join, or a peer's heartbeat says. A hint for this
-// node itself, for a node that is not a member, or for a node the table has
-// forgotten, is ignored, so gossip cannot bring back a removed node. A known
-// node's address is replaced unless this node's own calls to it were
-// answered within DownAfter: a working connection is never disturbed by
-// gossip, and a node that moved gets the fresh hint even while it keeps
+// Hint records that node p.ID may be reached at p.Addr, as discovery,
+// peers.json, a join, a heartbeat's caller, or a peer's heartbeat says. A
+// hint for this node itself, for a node that is not a member, or for a node
+// the table has forgotten, is ignored, so gossip cannot bring back a removed
+// node. A known node's address is replaced unless this node's own calls to
+// it were answered within DownAfter: a working connection is never disturbed
+// by gossip, and a node that moved gets the fresh hint even while it keeps
 // calling in from its new address.
 // The table keeps the address in canonical form. An address that is not a
 // node address, as transport.ParseNodeAddr defines it, is an error, and the

@@ -386,7 +386,8 @@ var (
 type TokenServiceClient interface {
 	// Create makes a token and returns it, the only time it is ever shown.
 	// Access: write. InvalidArgument for a malformed name or an UNSPECIFIED
-	// scope.
+	// scope. FailedPrecondition while the cluster is open, with no admin
+	// password set: set one first.
 	Create(context.Context, *v1.TokenServiceCreateRequest) (*v1.TokenServiceCreateResponse, error)
 	// List lists every token, oldest first, without the tokens themselves.
 	// Access: read.
@@ -406,7 +407,8 @@ func NewTokenServiceClient(client *connect.Client) TokenServiceClient {
 type TokenServiceHandler interface {
 	// Create makes a token and returns it, the only time it is ever shown.
 	// Access: write. InvalidArgument for a malformed name or an UNSPECIFIED
-	// scope.
+	// scope. FailedPrecondition while the cluster is open, with no admin
+	// password set: set one first.
 	Create(context.Context, *v1.TokenServiceCreateRequest) (*v1.TokenServiceCreateResponse, error)
 	// List lists every token, oldest first, without the tokens themselves.
 	// Access: read.

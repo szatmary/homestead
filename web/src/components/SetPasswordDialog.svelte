@@ -1,19 +1,20 @@
 <!-- Sets the first admin password of a cluster that has none (public.proto,
      SetupService.Complete with no code). It does not log in: once a password
-     is set, the page's calls need a session, so the page goes to Login. -->
+     is set, the page's calls need a session, so the page goes to Login
+     (FirstPassword), saying whether this password is the one set. -->
 <script lang="ts">
-  import { Code, type Client } from "@connectrpc/connect";
+  import type { Client } from "@connectrpc/connect";
   import type { SetupService } from "../gen/homestead/v1/public_pb";
-  import { Call, staleOn } from "../lib/call.svelte";
+  import { Call, type FirstPassword } from "../lib/call.svelte";
   import { SET_FIRST_PASSWORD } from "../lib/outcomes";
   import { newPasswordProblem } from "../lib/rules";
   import CallDialog from "./CallDialog.svelte";
 
   let {
     setup,
+    firstPassword,
     onclose,
-    onset,
-  }: { setup: Client<typeof SetupService>; onclose: () => void; onset: () => void } = $props();
+  }: { setup: Client<typeof SetupService>; firstPassword: FirstPassword; onclose: () => void } = $props();
 
   const uid = $props.id();
   const call = new Call(SET_FIRST_PASSWORD);
@@ -28,14 +29,11 @@
       call.error = problem;
       return;
     }
-    // FailedPrecondition: a password was set first, in another tab or on
-    // another device. Either way a password is set now.
+    // Once the call answers, the page goes to Login, which takes this dialog
+    // away; a failure that leaves the cluster open stays here, to show.
     void call.run(
-      () => staleOn(Code.FailedPrecondition, () => setup.complete({ code: "", password })),
-      () => {
-        frame.close();
-        onset();
-      },
+      () => firstPassword.set(() => setup.complete({ code: "", password })),
+      () => frame.close(),
     );
   }
 </script>

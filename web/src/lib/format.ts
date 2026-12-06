@@ -2,7 +2,14 @@
 // times, roles and priorities.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { TokenScope, type GpuUsage, type Node, type NodeDiskUsage, type NodeFacts } from "../gen/homestead/v1/public_pb";
+import {
+  TokenScope,
+  type DiskMeasurement,
+  type GpuUsage,
+  type Node,
+  type NodeDiskUsage,
+  type NodeFacts,
+} from "../gen/homestead/v1/public_pb";
 import { Priority } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
@@ -32,15 +39,36 @@ export function percent(n: number): string {
 }
 
 // How full the node's fullest disk is: the one disk figure a row has room
-// for, and the one that explains a problem. A dash when no disk has a size.
+// for, and the one that explains a problem. A dash when no disk the sample
+// read has a size.
 export function fullestDisk(disks: readonly NodeDiskUsage[]): string {
   let fullest: number | null = null;
   for (const d of disks) {
-    if (d.totalBytes === 0n) continue;
-    const used = (Number(d.usedBytes) / Number(d.totalBytes)) * 100;
+    const m = diskReading(d);
+    if (m === null || m.totalBytes === 0n) continue;
+    const used = (Number(m.usedBytes) / Number(m.totalBytes)) * 100;
     if (fullest === null || used > fullest) fullest = used;
   }
   return fullest === null ? "—" : percent(fullest);
+}
+
+// The space in use on one disk, of its size; a dash when the sample could
+// not read it.
+export function diskUsage(u: NodeDiskUsage): string {
+  const m = diskReading(u);
+  return m === null ? "—" : `${bytes(m.usedBytes)} of ${bytes(m.totalBytes)}`;
+}
+
+// What the sample read of a disk; null when it could not read it.
+function diskReading(u: NodeDiskUsage): DiskMeasurement | null {
+  switch (u.reading.case) {
+    case "unavailable":
+      return null;
+    case "measured":
+      return u.reading.value;
+    case undefined:
+      throw new Error("disk: a disk usage with no reading; the API always sets one");
+  }
 }
 
 export function gpu(u: GpuUsage): string {
@@ -92,12 +120,18 @@ export function machine(facts: NodeFacts): string {
   return `${system}, ${facts.arch}, ${cores}, ${bytes(facts.memTotalBytes)} memory`;
 }
 
-// A node's role, as its row shows it. "eligible" means leader-eligible: the
-// node is ranked, whether or not it may lead at this moment.
-export function role(node: Node): "leader" | "eligible" | "worker" {
+// An APPROVED node's role, by its standing (spec §12), in the words of
+// homestead nodes (internal/cli/nodelist.go, roleOf): the leader; eligible,
+// for a ranked node eligible to lead now; probation, for one in its
+// probation period; ranked, for any other ranked node, as one that is
+// offline or missing the data key; and worker, for a node that is not
+// ranked.
+export function role(node: Node): "leader" | "eligible" | "probation" | "ranked" | "worker" {
   if (node.leader) return "leader";
-  if (node.ranked) return "eligible";
-  return "worker";
+  if (!node.ranked) return "worker";
+  if (node.eligible) return "eligible";
+  if (node.inProbation) return "probation";
+  return "ranked";
 }
 
 // The priorities a user can choose, in rank order (spec §11, "Default
