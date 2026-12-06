@@ -406,16 +406,21 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	case last && !destroyCluster:
 		return false, fmt.Errorf("daemon: leave: %w: leaving would end the cluster, and needs destroyCluster", ErrLastEligible)
 	case last:
+		c.depart()
 		c.leave(fmt.Errorf("%w: it was the last leader-eligible node, and destroyed the cluster", errLeft))
 		return false, nil
 	case destroyCluster:
 		return false, ErrNotLastEligible
 	}
+	c.depart()
 	if c.IsLeader() {
 		// The role watch deletes the files once a peer confirms the removal.
 		err = c.removeNode(ctx, c.id.ID)
 		unreachable := errors.Is(err, ErrHandoffTimeout) || errors.Is(err, ErrHandoffUnconfirmed)
 		if !force || !unreachable {
+			if err != nil && !errors.Is(err, ErrHandoffUnconfirmed) {
+				c.stay() // nothing was written
+			}
 			return false, err
 		}
 	} else {
@@ -427,6 +432,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 		case !force && c.removalWritten():
 			return false, fmt.Errorf("%w: this node's removal is written in its store, and no peer could be reached to confirm it: %w", ErrHandoffUnconfirmed, err)
 		case !force:
+			c.stay()
 			return false, fmt.Errorf("%w: no member confirmed this node's removal, and it cannot tell whether the cluster records it: it keeps its files, and may be asked to leave again (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 		}
 	}
@@ -459,6 +465,21 @@ func (c *Core) lastEligible() (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+// depart marks this node departing (Core.departing), as Leave asks the
+// cluster to remove it, and wakes what stands down while it is: the
+// replicator, or a worker's followMembers.
+func (c *Core) depart() {
+	c.departing.Store(true)
+	wake(c.viewChanged)
+}
+
+// stay ends departing, as Leave finds that the cluster did not remove this
+// node, which is a member still, and wakes what takes up its work again.
+func (c *Core) stay() {
+	c.departing.Store(false)
+	wake(c.viewChanged)
 }
 
 // leave ends this node's membership with cause, which satisfies

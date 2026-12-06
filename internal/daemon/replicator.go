@@ -35,12 +35,14 @@ import (
 //
 // A node whose own record is missing from its store runs outside the
 // cluster: it stops every merge and its follow, and starts none, until the
-// record is back (Core.OwnRecordMissing). A peer that refuses a merge or the
-// follow as from no replicator is reported to the role watch (refusedBy):
-// its store may record this node demoted, which this node's own does not
-// yet. A peer that refuses this node as removed (transport.ErrRemoved) ends
-// replicate with that error, which ends the node, as the heartbeat runner's
-// does.
+// record is back (Core.OwnRecordMissing). So does a node that has asked the
+// cluster to remove it (Core.departing): a merge or follow that ends
+// meanwhile, as its peers refuse it, is no failure. A peer that refuses a
+// merge or the follow as from no replicator is reported to the role watch
+// (refusedBy): its store may record this node demoted, which this node's
+// own does not yet. A peer that refuses this node as removed
+// (transport.ErrRemoved) ends replicate with that error, which ends the
+// node, as the heartbeat runner's does.
 //
 // It looks again whenever the Table changes, the member view changes, a merge
 // or a follow ends, and every membership.Interval. It returns nil once ctx
@@ -126,7 +128,7 @@ type ending struct {
 // and the leader as this node sees them now.
 func (r *replicator) reconcile() {
 	c := r.core
-	if !c.view.holdsOwn() {
+	if !c.view.holdsOwn() || c.departing.Load() {
 		r.stopAll()
 		return
 	}
@@ -239,8 +241,12 @@ func (r *replicator) start(peer uuid.UUID, follow bool, fn func(context.Context)
 }
 
 // handle records how a run ended. A run that has been stopped or replaced
-// since is no longer this replicator's concern.
+// since is no longer this replicator's concern, nor is any while this node
+// departs: the next look stops them all.
 func (r *replicator) handle(e ending) {
+	if r.core.departing.Load() {
+		return
+	}
 	if e.follow {
 		r.followEnded(e)
 	} else {

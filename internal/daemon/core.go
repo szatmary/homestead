@@ -285,6 +285,13 @@ type Core struct {
 	// leaving carries the end of this node's membership, as Leave decides
 	// it: Run deletes the node's cluster files and returns ErrNodeRemoved.
 	leaving chan error
+	// departing is set once Leave asks the cluster to remove this node
+	// (depart), and cleared if Leave finds that it did not (stay). Meanwhile
+	// the node replicates nothing, follows no member list, and asks no peer
+	// for its own record: its peers refuse it as they take in its removal,
+	// which is what it asked for, and no failure. Its end is then logged at
+	// Info (removed).
+	departing atomic.Bool
 	// handoff serializes the hand-offs of a leader that demotes or removes
 	// itself (handOff), and the role watch's changes of this node's role
 	// with them.

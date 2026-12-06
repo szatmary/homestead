@@ -780,7 +780,11 @@ or leaves:
   state.
 - **`homestead leave`.** The node asks the leader to mark it `removed`,
   under the same two rules as above, then deletes its certificate, store,
-  and identity.
+  and identity. From the moment it asks, it stops replicating, following
+  the member list, and asking peers for its own record: the refusals that
+  come as its peers take in its removal are what it asked for, not
+  failures. A node that left logs its end at Info; one that another node
+  removed logs it at Warn.
   - If the cluster cannot be reached, the command fails. `--force` makes it
     delete the local files anyway and prints a reminder to remove the node
     from the web page, where it will show as offline until then.

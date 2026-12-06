@@ -992,6 +992,42 @@ func TestLeaveThenJoinIsNewNode(t *testing.T) {
 	})
 }
 
+// A node that leaves, as its user asked, logs no warning: the refusals of
+// its peers that come as the cluster removes it are what it asked for, and
+// its end is logged at Info.
+func TestLeaveLogsNoWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		priority pb.Priority
+	}{
+		{"a leader-eligible member", pb.Priority_PRIORITY_NORMAL},
+		{"a worker", pb.Priority_PRIORITY_NEVER},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(t)
+				leader := c.Init()
+				member := c.AddMember(tc.priority, 3)
+				c.Advance(oneRound)
+				c.Eventually(leads(leader, leader, member), "the first node does not lead")
+
+				if forced, err := member.Core.Leave(t.Context(), false, false); err != nil || forced {
+					t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
+				}
+				if err := c.stoppedOnItsOwn(member); !errors.Is(err, daemon.ErrNodeRemoved) {
+					t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
+				}
+				if warned := member.logged(slog.LevelWarn, ""); len(warned) != 0 {
+					t.Errorf("the node that left logged at Warn:\n%s", strings.Join(warned, "\n"))
+				}
+				if ended := member.logged(slog.LevelInfo, "no longer a member"); len(ended) != 1 {
+					t.Errorf("the node that left logged its end at Info %d times, want once", len(ended))
+				}
+			})
+		})
+	}
+}
+
 // A node that cannot reach its cluster cannot leave it, and stays a member;
 // with force, it deletes its files anyway, and says to remove it on the web
 // page.
