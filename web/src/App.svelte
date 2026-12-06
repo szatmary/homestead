@@ -33,8 +33,9 @@
     "A password was set elsewhere first. If it wasn't yours, run homestead reset-password on a node: it prints a setup code to set a new one.";
 
   let screen = $state.raw<Screen>({ name: "checking" });
-  // The one call that ends the session, while it is in flight (session.end):
-  // the Frame whose session it ends, and the note for Login.
+  // The one call that ends the session, while it is in flight (session.end),
+  // which is at most UNARY_TIMEOUT_MS (api.ts): the Frame whose session it
+  // ends, and the note for Login.
   let ending = $state.raw<{ frame: FrameScreen; note: string } | null>(null);
   // The call that sets the first password, while it is in flight
   // (firstPassword.set): the open Frame it was sent from, and whether a call

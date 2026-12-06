@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import App from "./App.svelte";
 import { NodesServiceWatchResponseSchema } from "./gen/homestead/v1/public_pb";
-import { createClients } from "./lib/api";
+import { createClients, UNARY_TIMEOUT_MS } from "./lib/api";
 import { RECONNECT_DELAY_MS } from "./lib/state.svelte";
 import { held } from "./testing/dialog";
 import {
@@ -347,6 +347,30 @@ describe("the session", () => {
     await answered(settled, "Logout");
     expect(screen.queryByRole("heading", { name: "Log in to Homestead" })).toBeNull();
     expect(logOutButton()).toHaveProperty("disabled", false);
+  });
+
+  it("frees the next session's Log out and password change once a Logout that never answers runs out of time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    location.hash = "#/settings";
+    const sessionEnded = held<void>();
+    renderApp(LOGGED_IN, {
+      nodes: watchUntilSessionsEnd(sessionEnded.promise),
+      auth: {
+        logout: () => {
+          sessionEnded.resolve();
+          return held<object>().promise; // never answers
+        },
+      },
+    });
+    await screen.findByRole("banner");
+    await fireEvent.click(logOutButton());
+    await logIn();
+    const submit = () => within(passwordSection()).getByRole("button", { name: "Change the password" });
+    expect(logOutButton()).toHaveProperty("disabled", true);
+    expect(submit()).toHaveProperty("disabled", true);
+    await vi.advanceTimersByTimeAsync(UNARY_TIMEOUT_MS);
+    expect(logOutButton()).toHaveProperty("disabled", false);
+    expect(submit()).toHaveProperty("disabled", false);
   });
 
   it("says nothing of the last session's logout when the next session ends on its own", async () => {

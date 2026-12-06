@@ -1,14 +1,15 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AuthService,
   ClusterSnapshotSchema,
   NodesService,
   NodesServiceWatchResponseSchema,
   SetupService,
   TokenService,
 } from "../gen/homestead/v1/public_pb";
-import { createClients, required } from "./api";
+import { createClients, required, UNARY_TIMEOUT_MS } from "./api";
 
 function clientsWith(fail: Code) {
   return createClients(
@@ -91,5 +92,66 @@ describe("required", () => {
     expect(() => required(undefined, "TokenServiceCreateResponse.token")).toThrow(
       "The server broke the API's contract: it left TokenServiceCreateResponse.token unset.",
     );
+  });
+});
+
+// Resolves once signal aborts: a call whose handler waits on it never
+// answers.
+function untilAborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+}
+
+// The code a call ended with, or "answered"; and whether it has ended yet.
+function outcomeOf(call: Promise<unknown>): { ended: () => boolean; code: Promise<Code | "answered"> } {
+  let ended = false;
+  const code = call.then(
+    () => "answered" as const,
+    (err: unknown) => ConnectError.from(err).code,
+  );
+  void code.finally(() => (ended = true));
+  return { ended: () => ended, code };
+}
+
+describe("the time a call may take", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fails a unary call that has not answered in UNARY_TIMEOUT_MS DeadlineExceeded", async () => {
+    vi.useFakeTimers();
+    const clients = createClients(
+      createRouterTransport(({ service }) => {
+        service(AuthService, { logout: async (_req, ctx) => (await untilAborted(ctx.signal), {}) });
+      }),
+    );
+    const logout = outcomeOf(clients.auth.logout({}));
+    await vi.advanceTimersByTimeAsync(UNARY_TIMEOUT_MS - 1);
+    expect(logout.ended()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await logout.code).toBe(Code.DeadlineExceeded);
+  });
+
+  it("lets Watch, a stream, last as long as the page keeps it", async () => {
+    vi.useFakeTimers();
+    const clients = createClients(
+      createRouterTransport(({ service }) => {
+        service(NodesService, {
+          async *watch(_req, ctx) {
+            yield create(NodesServiceWatchResponseSchema, {
+              event: { case: "snapshot", value: create(ClusterSnapshotSchema) },
+            });
+            await untilAborted(ctx.signal);
+          },
+        });
+      }),
+    );
+    const stop = new AbortController();
+    const messages = clients.nodes.watch({}, { signal: stop.signal })[Symbol.asyncIterator]();
+    await messages.next();
+    const next = outcomeOf(messages.next());
+    await vi.advanceTimersByTimeAsync(10 * UNARY_TIMEOUT_MS);
+    expect(next.ended()).toBe(false);
+    stop.abort();
+    expect(await next.code).toBe(Code.Canceled);
   });
 });
