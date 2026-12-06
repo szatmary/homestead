@@ -1,0 +1,637 @@
+// Package records decodes the typed records the cluster keeps in the store,
+// parses the public keys a node record carries, and checks the rules their
+// contents must follow: Check, the one check of every record a node takes
+// in, and CheckReplicator. It only reads; writers go through the store with
+// the same encodings.
+package records
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"golang.org/x/crypto/chacha20poly1305"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// Setting names. Read probation-seconds with Probation, which owns its default.
+const (
+	SettingProbationSeconds = "probation-seconds"
+	SettingCurrentDataKey   = "current-data-key"
+)
+
+// settings is every cluster setting, by name, with the rule its value must
+// follow. A setting record of any other name is refused (Check).
+var settings = map[string]func(value string) error{
+	SettingProbationSeconds: func(value string) error {
+		_, err := parseProbation(value)
+		return err
+	},
+	SettingCurrentDataKey: checkDataKeyID,
+}
+
+// defaultProbation is the probation period when probation-seconds is unset.
+const defaultProbation = 60 * time.Second
+
+// maxProbationSeconds is the largest number of seconds a time.Duration holds.
+const maxProbationSeconds = math.MaxInt64 / int64(time.Second)
+
+// DataKeyIDBytes is the number of random bytes a data key's ID encodes: an ID
+// is that many bytes in lowercase hex (secrets.NewDataKey).
+const DataKeyIDBytes = 16
+
+// checkDataKeyID returns an error unless id is a data key's ID.
+func checkDataKeyID(id string) error {
+	if len(id) != hex.EncodedLen(DataKeyIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
+		return fmt.Errorf("%q is not a data key ID, %d lowercase hex digits", id, hex.EncodedLen(DataKeyIDBytes))
+	}
+	return nil
+}
+
+// KeyWrapID is the store ID of the key-wrap record holding the data key
+// dataKeyID wrapped for node: "<data_key_id>/<node_id>". It is the one place
+// that builds the ID.
+func KeyWrapID(dataKeyID string, node uuid.UUID) string {
+	return dataKeyID + "/" + node.String()
+}
+
+// Nodes returns every live node record. A record that Check refuses is an
+// error naming its key.
+func Nodes(s *store.Store) ([]*pb.NodeRecord, error) {
+	return checkedList(s, store.KindNode, CheckedNode)
+}
+
+// Node returns the live node record for id; ok is false if there is none. A
+// record that Check refuses is an error naming it.
+func Node(s *store.Store, id uuid.UUID) (*pb.NodeRecord, bool, error) {
+	return checkedGet(s, store.Key{Kind: store.KindNode, ID: id.String()}, CheckedNode)
+}
+
+// checkedList returns every live record of kind in s, each decoded by
+// checked, which returns it if it passes Check. The first record checked
+// refuses is the error (corrupt).
+func checkedList[M any](s *store.Store, kind store.Kind, checked func(store.Record) (M, error)) ([]M, error) {
+	recs, err := s.List(kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]M, len(recs))
+	for i, r := range recs {
+		if out[i], err = checked(r); err != nil {
+			return nil, corrupt(err)
+		}
+	}
+	return out, nil
+}
+
+// checkedGet returns the live record at k in s, decoded by checked, which
+// returns it if it passes Check; ok is false if there is none. A record
+// checked refuses is the error (corrupt).
+func checkedGet[M any](s *store.Store, k store.Key, checked func(store.Record) (M, error)) (M, bool, error) {
+	var zero M
+	r, ok, err := s.Get(k)
+	if err != nil || !ok {
+		return zero, false, err
+	}
+	m, err := checked(r)
+	if err != nil {
+		return zero, false, corrupt(err)
+	}
+	return m, true, nil
+}
+
+// corrupt returns err, which says why a record read from the store fails
+// to decode or to pass Check, and names it, as the error of a store that
+// holds a record no node takes in: its disk is corrupt, or the record was
+// written before a rule that refuses it. It wraps none of err's errors: an
+// error of intake, as ErrInvalidName, means that the caller sent what the
+// rule refuses, and the caller sent nothing here.
+func corrupt(err error) error {
+	return fmt.Errorf("records: the store holds a record that no node takes in: its disk is corrupt, or the record was written before a rule that refuses it: %v", err)
+}
+
+// checkEncodedSize returns an error, naming r, if r's value is more than
+// limit bytes, the limit of its kind.
+func checkEncodedSize(r store.Record, limit int) error {
+	if len(r.Value) > limit {
+		return fmt.Errorf("records: %s record %q is %d bytes encoded, more than the %d a %s record may hold", r.Key.Kind, r.Key.ID, len(r.Value), limit, r.Key.Kind)
+	}
+	return nil
+}
+
+// checkTime returns an error unless ts, the field of a record called field,
+// is set and a valid time.
+func checkTime(field string, ts *timestamppb.Timestamp) error {
+	if ts == nil {
+		return errors.New("it has no " + field)
+	}
+	if err := ts.CheckValid(); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	return nil
+}
+
+// Membership is what a node record in state, with certPublicKey, says of its
+// node to the peer checks (ca.MemberLookup): APPROVED is an approved member,
+// whose certificates must carry that key; REMOVED is Removed, which tells the
+// node it was removed; any other state, as PENDING, is NotMember. A lookup
+// that finds no record passes the zero state, NODE_STATE_UNSPECIFIED, which
+// is NotMember too.
+func Membership(state pb.NodeState, certPublicKey []byte) ca.Membership {
+	switch state {
+	case pb.NodeState_NODE_STATE_APPROVED:
+		return ca.Approved(certPublicKey)
+	case pb.NodeState_NODE_STATE_REMOVED:
+		return ca.Removed()
+	}
+	return ca.NotMember()
+}
+
+// Setting returns the value of the named cluster setting; ok is false if unset.
+func Setting(s *store.Store, name string) (string, bool, error) {
+	r, ok, err := s.Get(store.Key{Kind: store.KindSetting, ID: name})
+	if err != nil || !ok {
+		return "", false, err
+	}
+	rec, err := decodeSetting(r)
+	if err != nil {
+		return "", false, err
+	}
+	return rec.GetValue(), true, nil
+}
+
+func decodeSetting(r store.Record) (*pb.SettingRecord, error) {
+	rec := &pb.SettingRecord{}
+	if err := proto.Unmarshal(r.Value, rec); err != nil {
+		return nil, fmt.Errorf("decode setting record %q: %w", r.Key.ID, err)
+	}
+	return rec, nil
+}
+
+// Probation returns how long a node must run before it may lead: the
+// probation-seconds setting, a positive whole number of seconds, or 60 seconds
+// when the setting is unset. Any other value is an error naming the setting.
+func Probation(s *store.Store) (time.Duration, error) {
+	value, ok, err := Setting(s, SettingProbationSeconds)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return defaultProbation, nil
+	}
+	p, err := parseProbation(value)
+	if err != nil {
+		return 0, fmt.Errorf("records: setting %q: %w", SettingProbationSeconds, err)
+	}
+	return p, nil
+}
+
+// parseProbation parses value, a probation-seconds setting: a positive whole
+// number of seconds that a time.Duration holds.
+func parseProbation(value string) (time.Duration, error) {
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("not a whole number of seconds: %w", err)
+	}
+	if seconds <= 0 || seconds > maxProbationSeconds {
+		return 0, fmt.Errorf("%d seconds; want 1 to %d", seconds, maxProbationSeconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+// ErrNotReplicator means a node may not send or receive store records: the
+// member list has no node record of it, or records it as other than
+// APPROVED, or as a worker (priority NEVER). Sealed secrets and key wraps are
+// among the records, so only approved, leader-eligible members hold the
+// store (spec section 13).
+var ErrNotReplicator = errors.New("records: may not replicate the store")
+
+// CheckReplicator returns nil if and only if s holds a node record of node id
+// that is APPROVED, with a priority of PREFER, NORMAL or AVOID: an approved,
+// leader-eligible member, with which this node may exchange store records.
+// For a node that may not, the error satisfies errors.Is(err,
+// ErrNotReplicator) and names the node and why. Any other error, from reading
+// s or from a node record that Check refuses, does not.
+func CheckReplicator(s *store.Store, id uuid.UUID) error {
+	n, ok, err := Node(s, id)
+	if err != nil {
+		return fmt.Errorf("records: read the node record of %s: %w", id, err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: the member list has no node record of %s", ErrNotReplicator, id)
+	}
+	return replicatorRefusal(n)
+}
+
+// Replicators returns the node records of s that CheckReplicator accepts,
+// in store order: the approved, leader-eligible members. A record that Check
+// refuses is an error naming its key.
+func Replicators(s *store.Store) ([]*pb.NodeRecord, error) {
+	nodes, err := Nodes(s)
+	if err != nil {
+		return nil, err
+	}
+	var replicators []*pb.NodeRecord
+	for _, n := range nodes {
+		if IsReplicator(n) {
+			replicators = append(replicators, n)
+		}
+	}
+	return replicators, nil
+}
+
+// IsReplicator reports whether n, a node record that Check accepts, is one
+// that CheckReplicator accepts: APPROVED, with a rank. A nil record is not.
+func IsReplicator(n *pb.NodeRecord) bool { return replicatorRefusal(n) == nil }
+
+// replicatorRefusal is the rule of CheckReplicator for n, a node record that
+// Check accepts: nil if it is APPROVED with a rank, and otherwise an error
+// that satisfies errors.Is(err, ErrNotReplicator), naming the node and why.
+func replicatorRefusal(n *pb.NodeRecord) error {
+	if n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		return fmt.Errorf("%w: the member list records %s as %v, not APPROVED", ErrNotReplicator, n.GetId(), n.GetState())
+	}
+	// Check checked the priority: NEVER is the one valid priority without a
+	// rank.
+	if n.GetPriority() == pb.Priority_PRIORITY_NEVER {
+		return fmt.Errorf("%w: the member list records %s as a worker (priority %v)", ErrNotReplicator, n.GetId(), n.GetPriority())
+	}
+	return nil
+}
+
+// Check returns an error, naming the record and what is wrong, unless r may
+// be stored. It is the one check of every record a node takes in: every
+// record it writes, and every record it receives from another node, must
+// pass it, so that no node holds a record it cannot act on.
+//
+// A record must be sticky exactly when it is a REMOVED node record that is
+// not deleted. A sticky record wins against every other version of its key
+// forever (store.Wins), which only a removal may do, since removal is
+// permanent; a sticky record of any other kind could never be corrected.
+//
+// A live record must follow the rules of its kind:
+//   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
+//     and its id is the UUID of its key, in canonical form; its name, the
+//     display name, is not empty, is at most 64 bytes (maxNameBytes), and
+//     has no control character; its state is PENDING, APPROVED or REMOVED,
+//     and its priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED
+//     record names the machine's hostname, one DNS label (ca.CheckLabel), and
+//     carries all three of the node's public keys, which signing its
+//     certificates, checking its peers, and wrapping the data key for it need,
+//     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
+//     A PENDING record carries its join code, six decimal digits, and the
+//     time it was written, pending_since; an APPROVED record carries
+//     neither.
+//   - setting: its name is one of the cluster's settings, and its value
+//     follows that setting's rule: probation-seconds as Probation reads it,
+//     current-data-key a data key's ID.
+//   - keywrap: its value decodes; its data_key_id is a data key's ID and its
+//     node_id a UUID other than the nil UUID; and it is stored under the
+//     KeyWrapID of the two.
+//   - secret: its value decodes; it is stored under its name, which follows
+//     CheckSecretName; it names a data key's ID; and the value it seals is
+//     at most MaxSecretBytes (ErrSecretSize).
+//   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
+//     and it is stored under its id; its name follows the rule of node
+//     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
+//     ScopeShell); its sha256 is 32 bytes; and its created time is set, and
+//     valid.
+//   - session: its value is at most 1 KiB (maxSessionRecordBytes) and
+//     decodes; its sha256 is 32 bytes, and it is stored under the lowercase
+//     hex of it (SessionID); and its expires time is set, and valid.
+//
+// A record of an unknown kind is refused.
+func Check(r store.Record) error {
+	if err := checkSticky(r); err != nil {
+		return err
+	}
+	if r.Deleted {
+		return nil
+	}
+	var err error
+	switch r.Key.Kind {
+	case store.KindNode:
+		_, err = CheckedNode(r)
+	case store.KindSetting:
+		err = checkSetting(r)
+	case store.KindKeyWrap:
+		_, err = checkedKeyWrap(r)
+	case store.KindSecret:
+		_, err = checkedSecret(r)
+	case store.KindToken:
+		_, err = checkedToken(r)
+	case store.KindSession:
+		_, err = checkedSession(r)
+	default:
+		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
+	}
+	return err
+}
+
+// checkSticky applies Check's rule of stickiness to r. A node record whose
+// value does not decode is an error.
+func checkSticky(r store.Record) error {
+	removed, err := isRemovedNode(r)
+	if err != nil {
+		return err
+	}
+	switch {
+	case removed && !r.Sticky:
+		return fmt.Errorf("records: node record %q is REMOVED but not sticky: a removal must win against every other version", r.Key.ID)
+	case !removed && r.Sticky:
+		return fmt.Errorf("records: %s record %q is sticky, but only a REMOVED node record that is not deleted may be", r.Key.Kind, r.Key.ID)
+	}
+	return nil
+}
+
+// isRemovedNode reports whether r is a node record, not deleted, whose state
+// is REMOVED.
+func isRemovedNode(r store.Record) (bool, error) {
+	if r.Key.Kind != store.KindNode || r.Deleted {
+		return false, nil
+	}
+	n, err := decodeNode(r)
+	if err != nil {
+		return false, err
+	}
+	return n.GetState() == pb.NodeState_NODE_STATE_REMOVED, nil
+}
+
+func decodeNode(r store.Record) (*pb.NodeRecord, error) {
+	n := &pb.NodeRecord{}
+	if err := proto.Unmarshal(r.Value, n); err != nil {
+		return nil, fmt.Errorf("decode node record %q: %w", r.Key.ID, err)
+	}
+	return n, nil
+}
+
+// The limits on a node record, which anyone on the network can make the
+// leader store, by joining (spec §11): every leader-eligible node stores it,
+// and sends it to its peers.
+const (
+	// maxNodeRecordBytes is the most bytes a node record's value may hold.
+	maxNodeRecordBytes = 16 << 10
+	// maxNameBytes is the most bytes a display name, of a node or of a
+	// token, may hold, in UTF-8.
+	maxNameBytes = 64
+)
+
+// CheckedNode decodes r, a live node record, and returns it if it passes
+// Check.
+func CheckedNode(r store.Record) (*pb.NodeRecord, error) {
+	if err := checkEncodedSize(r, maxNodeRecordBytes); err != nil {
+		return nil, err
+	}
+	n, err := decodeNode(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkNode(r.Key.ID, n); err != nil {
+		return nil, fmt.Errorf("records: node record %q: %w", r.Key.ID, err)
+	}
+	return n, nil
+}
+
+// checkNode applies Check's rules of node records to n, stored under key id.
+func checkNode(id string, n *pb.NodeRecord) error {
+	if _, err := ca.ParseNodeID(id); err != nil {
+		return fmt.Errorf("the key: %w", err)
+	}
+	if n.GetId() != id {
+		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
+	}
+	if err := CheckName(n.GetName()); err != nil {
+		return err
+	}
+	if _, _, err := rank.PriorityValue(n.GetPriority()); err != nil {
+		return err
+	}
+	switch n.GetState() {
+	case pb.NodeState_NODE_STATE_REMOVED:
+		return nil
+	case pb.NodeState_NODE_STATE_PENDING:
+		if err := checkPendingJoin(n); err != nil {
+			return err
+		}
+		return checkMachine(n)
+	case pb.NodeState_NODE_STATE_APPROVED:
+		if n.GetJoinCode() != "" || n.GetPendingSince() != nil {
+			return errors.New("an APPROVED record carries the join_code and pending_since of a pending join")
+		}
+		return checkMachine(n)
+	}
+	return fmt.Errorf("invalid state %v", n.GetState())
+}
+
+// ErrInvalidName means a name breaks its rule: a display name, of a node or
+// of a token, the rule CheckName applies, or a secret's name, the rule
+// CheckSecretName applies.
+var ErrInvalidName = errors.New("records: invalid name")
+
+// CheckName applies Check's rule of display names to name, the name of a
+// node record or of a token record, which decoding has found to be UTF-8: not
+// empty, at most maxNameBytes bytes, and no control character. An error
+// wraps ErrInvalidName, and says what is wrong.
+func CheckName(name string) error {
+	if name == "" {
+		return fmt.Errorf("%w: it has no name: a name may not be empty", ErrInvalidName)
+	}
+	if len(name) > maxNameBytes {
+		return fmt.Errorf("%w: its name is %d bytes, more than the %d a name may hold", ErrInvalidName, len(name), maxNameBytes)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%w: its name %q holds the control character %U", ErrInvalidName, name, r)
+		}
+	}
+	return nil
+}
+
+// joinCodeDigits is the length of a join code, joincode.Code.
+const joinCodeDigits = 6
+
+// checkPendingJoin applies Check's rules of a pending join to n, a PENDING
+// record: its join code is six decimal digits, and pending_since a valid
+// time.
+func checkPendingJoin(n *pb.NodeRecord) error {
+	if code := n.GetJoinCode(); len(code) != joinCodeDigits || strings.Trim(code, "0123456789") != "" {
+		return fmt.Errorf("join_code %q is not %d decimal digits", code, joinCodeDigits)
+	}
+	return checkTime("pending_since", n.GetPendingSince())
+}
+
+// checkMachine returns an error, saying what is wrong, unless n names a
+// machine as Check requires of a PENDING or APPROVED node record: its three
+// public keys parse, each as its kind (CertPublicKey, WebPublicKey,
+// WrapPublicKey), and its hostname, which its certificates name, is one DNS
+// label (ca.CheckLabel).
+func checkMachine(n *pb.NodeRecord) error {
+	if err := checkNodeKeys(n); err != nil {
+		return err
+	}
+	if err := ca.CheckLabel(n.GetHostname()); err != nil {
+		return fmt.Errorf("hostname: %w", err)
+	}
+	return nil
+}
+
+// checkSetting applies Check's rules of settings to r, a live setting record.
+func checkSetting(r store.Record) error {
+	check, ok := settings[r.Key.ID]
+	if !ok {
+		return fmt.Errorf("records: setting %q is not a setting of the cluster", r.Key.ID)
+	}
+	rec, err := decodeSetting(r)
+	if err != nil {
+		return err
+	}
+	if err := check(rec.GetValue()); err != nil {
+		return fmt.Errorf("records: setting %q: %w", r.Key.ID, err)
+	}
+	return nil
+}
+
+// KeyWraps returns every live key-wrap record. A record that Check refuses is
+// an error naming it.
+func KeyWraps(s *store.Store) ([]*pb.KeyWrapRecord, error) {
+	return checkedList(s, store.KindKeyWrap, checkedKeyWrap)
+}
+
+// checkedKeyWrap decodes r, a live key-wrap record, and returns it if it
+// passes Check.
+func checkedKeyWrap(r store.Record) (*pb.KeyWrapRecord, error) {
+	w := &pb.KeyWrapRecord{}
+	if err := proto.Unmarshal(r.Value, w); err != nil {
+		return nil, fmt.Errorf("decode key-wrap record %q: %w", r.Key.ID, err)
+	}
+	if err := checkKeyWrap(r.Key.ID, w); err != nil {
+		return nil, fmt.Errorf("records: key-wrap record %q: %w", r.Key.ID, err)
+	}
+	return w, nil
+}
+
+// checkKeyWrap applies Check's rules of key wraps to w, stored under id.
+func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
+	if err := checkDataKeyID(w.GetDataKeyId()); err != nil {
+		return fmt.Errorf("data_key_id: %w", err)
+	}
+	node, err := uuid.Parse(w.GetNodeId())
+	if err != nil {
+		return fmt.Errorf("node_id %q is not a UUID: %w", w.GetNodeId(), err)
+	}
+	if node == uuid.Nil {
+		return fmt.Errorf("node_id is the nil UUID")
+	}
+	if want := KeyWrapID(w.GetDataKeyId(), node); id != want {
+		return fmt.Errorf("it is not stored under %q, the key-wrap ID of its data key and node", want)
+	}
+	return nil
+}
+
+// Secret returns the live secret record called name; ok is false if there is none.
+func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
+	r, ok, err := s.Get(store.Key{Kind: store.KindSecret, ID: name})
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	rec, err := decodeSecret(r)
+	if err != nil {
+		return nil, false, err
+	}
+	return rec, true, nil
+}
+
+func decodeSecret(r store.Record) (*pb.SecretRecord, error) {
+	rec := &pb.SecretRecord{}
+	if err := proto.Unmarshal(r.Value, rec); err != nil {
+		return nil, fmt.Errorf("decode secret record %q: %w", r.Key.ID, err)
+	}
+	return rec, nil
+}
+
+// checkedSecret decodes r, a live secret record, and returns it if it passes
+// Check.
+func checkedSecret(r store.Record) (*pb.SecretRecord, error) {
+	rec, err := decodeSecret(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSecret(r.Key.ID, rec); err != nil {
+		return nil, fmt.Errorf("records: secret record %q: %w", r.Key.ID, err)
+	}
+	return rec, nil
+}
+
+// checkSecret applies Check's rules of secrets to rec, stored under id.
+func checkSecret(id string, rec *pb.SecretRecord) error {
+	if err := CheckSecretName(id); err != nil {
+		return err
+	}
+	if rec.GetName() != id {
+		return fmt.Errorf("its name field %q is not the name it is stored under", rec.GetName())
+	}
+	if err := checkDataKeyID(rec.GetDataKeyId()); err != nil {
+		return fmt.Errorf("data_key_id: %w", err)
+	}
+	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSecretBytes {
+		return fmt.Errorf("%w: it seals a value of %d bytes, more than the %d a secret may hold", ErrSecretSize, n, MaxSecretBytes)
+	}
+	return nil
+}
+
+// MaxSecretBytes is the most bytes a secret's value may hold: the cap of a
+// node record, which keeps merges well under Connect's message limit.
+const MaxSecretBytes = 16 << 10
+
+// sealOverhead is how many bytes sealing adds to a secret's value: the nonce
+// and the tag of XChaCha20-Poly1305 (secrets.Seal).
+const sealOverhead = chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
+
+// ErrSecretSize means a secret's value is more than MaxSecretBytes.
+var ErrSecretSize = errors.New("records: the secret's value is too large")
+
+// maxSecretNameBytes is the most bytes a secret's name may hold.
+const maxSecretNameBytes = 128
+
+// CheckSecretName returns an error unless name follows the rule of secret
+// names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".", "_", "-" and "/",
+// with no "/" first or last, and no "//". The cluster's own secrets, under
+// "system/", follow it too. An error wraps ErrInvalidName, and says what is
+// wrong.
+func CheckSecretName(name string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("%w: it has no name: a secret's name may not be empty", ErrInvalidName)
+	case len(name) > maxSecretNameBytes:
+		return fmt.Errorf("%w: its name is %d bytes, more than the %d a secret's name may hold", ErrInvalidName, len(name), maxSecretNameBytes)
+	case strings.HasPrefix(name, "/"):
+		return fmt.Errorf("%w: its name %q starts with \"/\"", ErrInvalidName, name)
+	case strings.HasSuffix(name, "/"):
+		return fmt.Errorf("%w: its name %q ends with \"/\"", ErrInvalidName, name)
+	case strings.Contains(name, "//"):
+		return fmt.Errorf("%w: its name %q holds \"//\"", ErrInvalidName, name)
+	}
+	for _, c := range name {
+		if !isSecretNameChar(c) {
+			return fmt.Errorf("%w: its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", ErrInvalidName, name, c)
+		}
+	}
+	return nil
+}
+
+// isSecretNameChar reports whether c may appear in a secret's name.
+func isSecretNameChar(c rune) bool {
+	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.ContainsRune("._-/", c)
+}

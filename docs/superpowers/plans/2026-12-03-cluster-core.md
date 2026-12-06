@@ -13,12 +13,12 @@
 ## Global Constraints
 
 - Module path: `github.com/szatmary/homestead`.
-- No cgo anywhere. `CGO_ENABLED=0 go build ./...` must pass for `linux/arm64`, `linux/amd64`, `darwin/arm64`.
+- cgo is allowed (owner, 2026-12-03). The core needs none, so `CGO_ENABLED=0 go build ./...` still passes for `linux/arm64`, `linux/amd64`, `darwin/arm64`. Adding a dependency that needs cgo changes how the binary is cross-built and tested on the Pi boards: raise it as a concern in your report, never add one silently.
 - One binary, `homestead`. The daemon is `homestead daemon`.
 - One listening TCP port, default `7443`. Node connections use TLS server name `node.homestead.internal`.
 - Data directory: `/var/lib/homestead` (Linux), `/Library/Application Support/Homestead` (macOS), `--data-dir` overrides. Mode `0700`, key files `0600`, owner root. The daemon refuses to start if a key file is readable by anyone else, naming the file.
 - Timings: heartbeat every `2s`; peer down after `10s`; probation `60s` (a cluster setting); clock-skew limit `10m`; leader hand-off timeout `30s`; pending join expires after `1h`; node certificate valid `30 days`, renewed at two thirds; CA valid `10 years`; session `30 days`; usage sampled every `5s`; history `720` samples per node.
-- Keys: ECDSA P-256 for certificates; X25519 for unwrapping; data key 32 random bytes with XChaCha20-Poly1305.
+- Keys (post-quantum required by the owner, 2026-12-03; spec §4, §9): ML-DSA-65 for the cluster CA and node certificates; ECDSA P-256 only for the web CA and the web certificates browsers see; TLS 1.3 with hybrid ML-KEM groups only, on every connection; HPKE with hybrid ML-KEM-768 + X25519 for unwrapping; data key 32 random bytes with XChaCha20-Poly1305.
 - Only the leader writes to the store. A write is acknowledged once on the leader's disk.
 - No fallbacks. A condition that should not happen is a hard error with a specific message. The clock, discovery, and dialer interfaces exist only as test seams; each has exactly one real implementation.
 - No API call returns a secret value. No call lets a node assert who a caller is.
@@ -586,7 +586,7 @@ func TestOpenCorruptFile(t *testing.T) {
   type Cluster struct{ /* ... */ }
   func New(t *testing.T) *Cluster                    // fake clock, in-memory network
   func (c *Cluster) Init() *Node                     // first node, Bootstrap
-  func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node // writes an approved node record, keywrap, and certificate directly; the join flow replaces this in Task 14. Ranked priorities only until Task 14 adds the member list that workers need.
+  func (c *Cluster) AddMember(priority pb.Priority, tier int) *Node // writes an approved node record, keywrap, and certificate directly; the join flow replaces this in Task 14a. Ranked priorities only until Task 14b adds the member list that workers need.
   func (c *Cluster) Cut(a, b *Node); func (c *Cluster) Heal(a, b *Node)
   func (c *Cluster) Partition(groups ...[]*Node); func (c *Cluster) HealAll()
   func (c *Cluster) Stop(n *Node); func (c *Cluster) Start(n *Node)
@@ -619,12 +619,11 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
 
 ---
 
-### Task 13: Key housekeeping and rotation
+### Task 13: Wrap housekeeping
 
 **Files:**
-- Modify: `proto/homestead/v1/peer.proto` (add `WrapForLeader`), `gen/…`
 - Create: `internal/secrets/housekeeping.go`, `internal/secrets/housekeeping_test.go`
-- Modify: `internal/daemon/core.go` (run housekeeping while leading; `Core.RotateDataKey()`)
+- Modify: `internal/daemon/` (run housekeeping while leading)
 - Create: `internal/clustertest/keys_test.go`
 
 **Interfaces:**
@@ -634,73 +633,105 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
       Store *store.Store; Keyring *Keyring; Cluster string
       Write func(k store.Key, value []byte, sticky bool) error
       Delete func(k store.Key) error
-      AskPeer func(ctx context.Context, keyID string) ([]byte, error) // WrapForLeader on a connected eligible peer
   }
-  type Report struct { MissingKeys []string }      // data keys the leader cannot obtain; surfaced on the web page
-  func (h *Housekeeper) Run(ctx context.Context) (Report, error) // the four steps of spec §8, idempotent
-  func (h *Housekeeper) Rotate() error             // new data key, wrap for every eligible node, set SettingCurrentDataKey
-  func (c *Core) RotateDataKey() error
-  // RPC: WrapForLeader(WrapForLeaderRequest{data_key_id}) → {wrapped}; the responder checks in its own store that
-  // the caller is APPROVED and ranked, and wraps to the caller's recorded wrap_public_key.
+  func (h *Housekeeper) Run(ctx context.Context) error // the two steps of spec §8 "Keeping wraps consistent", idempotent
   ```
-  The leader runs `Run` after every store change that touches `node`, `keywrap`, `secret`, or the current-key setting, and every 60s.
+  There is one data key per cluster, made by init and never rotated (owner, 2026-12-03). The leader runs `Run` after every store change that touches `node` or `keywrap`, and every 60s.
 
 - [ ] **tests:**
-  - unit: `TestRunWrapsForEveryEligibleNode`; `TestRunReencryptsSecretsUnderOldKey`; `TestRunDeletesWrapsOfUnusedKey`; `TestRunDeletesWrapsOfDemotedNode`; `TestRunIsIdempotent` (second run performs zero writes); `TestRunReportsMissingKeyAndLeavesSecretAlone`.
-  - cluster: `TestRotationOnBothSidesOfSplitConverges` [18] — after heal: one current key id on all nodes, every secret under it, `OpenSecret` succeeds on every eligible node; `TestLeaderWithoutKeyAsksPeer` — a node promoted on one side of a split becomes leader after heal and obtains the other side's key through `WrapForLeader`.
-- [ ] **fail → implement → pass** — `make gen && go test ./internal/secrets/ ./internal/clustertest/`
-- [ ] **commit** — `feat: add data key housekeeping and rotation`
+  - unit: `TestRunWrapsForEveryEligibleNode`; `TestRunDeletesWrapsOfDemotedNode`; `TestRunDeletesWrapsOfRemovedNode`; `TestRunIsIdempotent` (a second run performs zero writes).
+  - cluster: `TestAddedMemberGetsItsWrapFromHousekeeping`: `AddMember` writes no wrap of its own. Housekeeping writes it, and `OpenSecret(SecretCAKey)` then works on the new member.
+- [ ] **fail → implement → pass** — `go test ./internal/secrets/ ./internal/clustertest/`
+- [ ] **commit** — `feat: add wrap housekeeping`
 
 ---
 
-### Task 14: Joining, renewal, and the member list
+### Task 14a: The join exchange
+
+Task 14 of the original plan, split by the controller (2026-12-03) into 14a (joining) and 14b (renewal and workers), and corrected for the post-quantum keys (three node keys, two CAs) and for housekeeping as the only writer of wraps (spec §8).
 
 **Files:**
-- Modify: `proto/homestead/v1/peer.proto` (add `JoinStart`, `JoinReveal`, `JoinAwait`, `RenewCert`, `Members`), `gen/…`
-- Create: `internal/join/server.go`, `client.go`, `members.go`, `join_test.go`
-- Modify: `internal/daemon/core.go`, `internal/clustertest/harness.go` (`AddMember` now runs the real join and approves it)
+- Create: `proto/homestead/v1/join.proto` (`JoinService`: `JoinStart`, `JoinReveal`, `JoinAwait`), `gen/…`
+- Create: `internal/join/server.go`, `client.go`, `join_test.go`
+- Modify: `internal/daemon/` (route by TLS server name: node connections to the node mux behind `RequireNode`, any other name to the public mux, which serves `JoinService`; the leader runs `ExpirePending`; a ranked joiner starts with a store seeded from `APPROVED`'s members), `internal/clustertest/harness.go` (`AddMember` now runs the real join and approves it)
 - Create: `internal/clustertest/join_test.go`
 
 **Interfaces:**
 - Produces:
   ```go
-  // Join RPCs are served on public connections (the joining node has no certificate).
-  // JoinStart{cert_public_key, wrap_public_key, name, facts, commit} → {ca_cert_pem, leader_nonce, join_id}
-  // JoinReveal{join_id, node_nonce}                                  → {}     (leader verifies the commit, writes the PENDING record with the code)
-  // JoinAwait{join_id}  → stream: PENDING … then APPROVED{node_cert_pem, members} or REJECTED
-  //                       `members` is the current member list, so the new node can verify peers at once
-  // RenewCert{}         → {node_cert_pem}   node connection, expired certificate allowed
-  // Members{}           → stream of MemberList{members, own NodeRecord}   node connection; for workers
+  // JoinService is served on the public mux: the joining node has no certificate, and connects with
+  // transport.BootstrapClient (server name tool.homestead.internal).
+  // JoinStart{cert_public_key, wrap_public_key, web_public_key, name, hostname, facts, commit}
+  //            → {ca_cert_pem, web_ca_cert_pem, leader_nonce, join_id}
+  // JoinReveal{join_id, node_nonce} → {}   (leader verifies the commit, checks the keys with records.Check, writes the PENDING record with the code)
+  // JoinAwait{join_id} → stream: PENDING … then APPROVED{node_cert_pem, web_cert_pem, members} or REJECTED
+  //   `members` are the cluster's node records with their stamps: the new node verifies peers from them at once,
+  //   and a ranked node applies them to its new store with store.ApplyBatch before its first merge.
   type Server struct{ /* ... */ }
-  type Deps interface {                           // implemented by *daemon.Core; declared here to avoid an import cycle
-      IsLeader() bool; LeaderClient() (*http.Client, string, bool)
-      Store() *store.Store; Write(store.Key, []byte, bool) error; Delete(store.Key) error
-      Keyring() *secrets.Keyring; Clock() clock.Clock; ClusterFingerprint() string
-  }
-  func NewServer(d Deps) *Server                  // a non-leader relays all five calls to the leader
-  func (s *Server) Approve(id uuid.UUID, p pb.Priority) error  // signs the certificate; if p is ranked, writes the keywrap in the same step
-  func (s *Server) Reject(id uuid.UUID) error
+  type Deps interface { /* the subset of *daemon.Core the server uses, declared here to avoid an import cycle:
+                           IsLeader, LeaderClient, Store, Write, Delete, IssueCerts, Clock, and the two CA certificates */ }
+  func NewServer(d Deps) *Server                               // a non-leader relays the three join calls to the leader
+  func (s *Server) Approve(id uuid.UUID, p pb.Priority) error  // PENDING → APPROVED with priority p; housekeeping writes a ranked node's wrap
+  func (s *Server) Reject(id uuid.UUID) error                  // deletes the PENDING record; the waiting node is told REJECTED
   func (s *Server) ExpirePending(now time.Time) error          // deletes PENDING records older than 1h
 
   type Progress struct { Code string; State pb.JoinState; Err error }
   func Join(ctx context.Context, dir string, name string, addr string, d transport.Dialer, facts *pb.Facts) (<-chan Progress, error)
-      // new identity; BootstrapClient; exchange; trusts only the CA from JoinStart afterwards; on APPROVED saves certs
-  func Renew(ctx context.Context, leader pbconnect.PeerServiceClient, dir string) error
+      // new identity; BootstrapClient; exchange; afterwards trusts only the two CAs from JoinStart
+      // (ca.ParseClusterCA for the cluster CA); on APPROVED saves the certificates and, for a ranked node, the seeded store
   ```
+  Certificates are issued when `JoinAwait` delivers `APPROVED`, by `Core.IssueCerts`, which refuses a node that is not APPROVED. A leader change between approval and delivery then needs nothing carried over.
+
+  Limits (controller's values; an unauthenticated caller must not be able to fill memory or the store): at most 16 exchanges between `JoinStart` and `JoinReveal` at once, each forgotten after 5 minutes; at most 16 PENDING records. A call over a limit fails with `ResourceExhausted`, naming the limit.
+
+  Node-record deletion (controller's ruling, 2026-12-03): only a PENDING record may be deleted (rejection, expiry). The leader's write path refuses deleting any other node record. A node whose own node record is missing from its store keeps running as a non-member: it logs at Error once and reports it, and it is never fatal.
 
 - [ ] **tests:**
-  - `TestJoinApproveProducesMember` — codes on both sides match; node holds a certificate that `ca.VerifyPeer` accepts.
+  - `TestJoinApproveProducesMember` — codes on both sides match; the node holds a node certificate that `ca.VerifyPeer` accepts and a web certificate from the web CA.
   - `TestJoinRejected` — client receives REJECTED; no node record remains live.
-  - `TestTamperedExchangeShowsDifferentCodes` [7] — a relay that substitutes its own public key and CA: the code printed by the joiner differs from the code in the PENDING record.
+  - `TestTamperedExchangeShowsDifferentCodes` [7] — a relay substitutes, in turn, each of the joiner's three public keys, the cluster CA, and the web CA: each time the code the joiner prints differs from the code in the PENDING record.
   - `TestFalseRevealRejected` — `JoinReveal` with a nonce not matching the commit → error, no record written.
   - `TestPendingExpiresAfterOneHour`.
-  - `TestRemovedNodeRefused` [6] — record set to REMOVED (sticky): its heartbeat call fails with `ca.ErrRemoved`.
-  - `TestExpiredCertRenews` [10] — advance 31 days with the node stopped; on start it renews and heartbeats; a REMOVED node's `RenewCert` is refused.
-  - `TestForgedCertWithMemberUUIDRefused` [19] — certificate signed with the real CA key for an approved UUID but a new key pair → handshake rejected.
-  - `TestWorkerReceivesMemberList` — a `NEVER` node has no store and verifies peers from the pushed list; `members.json` is written.
+  - `TestJoinLimits` — the 17th exchange in flight and the 17th PENDING record are refused with `ResourceExhausted`; an exchange not revealed within 5 minutes is forgotten.
   - `TestJoinViaNonLeaderIsRelayed`.
+  - `TestRankedJoinerStartsWithSeededStore` — an approved NORMAL joiner's store holds every node record before its first merge; housekeeping then writes its wrap and `OpenSecret(SecretCAKey)` works on it.
+  - `TestRemovedNodeRefused` [6] — record set to REMOVED (sticky): its heartbeat call fails with `ca.ErrRemoved`.
+  - `TestForgedCertWithMemberUUIDRefused` [19] — certificate signed with the real CA key for an approved UUID but a new key pair → refused.
+  - `TestDeletingANonPendingNodeRecordIsRefused` — the leader's `Delete` of an APPROVED or REMOVED node record fails and changes nothing.
+  - `TestNodeWhoseRecordIsMissingKeepsRunning` — a deletion of B's own record reaches B: B logs once at Error, keeps running, and `NewCore` on B's directory starts.
 - [ ] **fail → implement → pass** — `make gen && go test ./internal/join/ ./internal/clustertest/ -count=3`
-- [ ] **commit** — `feat: add join exchange, certificate renewal, and worker member list`
+- [ ] **commit** — `feat: add the join exchange`
+
+---
+
+### Task 14b: Certificate renewal and workers
+
+**Files:**
+- Modify: `proto/homestead/v1/peer.proto` (add `RenewCert`, `Members`), `gen/…`
+- Create: `internal/join/renew.go`, `members.go`, and their tests
+- Modify: `internal/daemon/` (renewal; worker mode: a NEVER member runs with no store and takes its member view from the `Members` stream, cached in `members.json`)
+- Create: `internal/clustertest/worker_test.go`, `internal/clustertest/renew_test.go`
+
+**Interfaces:**
+- Produces:
+  ```go
+  // RenewCert{hostname} → {node_cert_pem, web_cert_pem}   node connection; the one call that accepts an expired
+  //   certificate (RequireNode with allowExpired). Never relayed, since the caller's identity is the request:
+  //   a non-leader refuses with the leader's id and address, and the caller retries there.
+  // Members{} → stream of MemberList{members, own NodeRecord}   node connection; served by any leader-eligible
+  //   node from its own store; for workers
+  func Renew(ctx context.Context, leader pbconnect.PeerServiceClient, dir string, hostname string) error
+  ```
+  A node checks its certificates at start and every hour, and renews both when `ca.NeedsRenewal` says so (two thirds of 30 days) or when its hostname differs from the one its certificate names. The leader renews its own certificates through `Core.IssueCerts`, with no RPC. The node swaps the new certificates in without a restart.
+
+- [ ] **tests:**
+  - `TestExpiredCertRenews` [10] — advance 31 days with the node stopped; on start it renews and heartbeats; a REMOVED node's `RenewCert` is refused.
+  - `TestRenewalAtTwoThirdsKeepsKeys` — after 21 days the node holds new certificates for the same certificate and web keys.
+  - `TestHostnameChangeRenews` — new certificates name the new hostname.
+  - `TestRenewCertOnNonLeaderNamesTheLeader`.
+  - `TestWorkerReceivesMemberList` — a `NEVER` node has no store and verifies peers from the pushed list; `members.json` is written, and after a restart the worker verifies peers from it before the stream reconnects.
+- [ ] **fail → implement → pass** — `make gen && go test ./internal/join/ ./internal/clustertest/ -count=3`
+- [ ] **commit** — `feat: add certificate renewal and the worker member list`
 
 ---
 
@@ -718,21 +749,23 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   var ErrHandoffTimeout = errors.New("no leader-eligible node confirmed the change within 30s")
   const HandoffTimeout = 30 * time.Second
 
-  func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error // ranked→NEVER applies both rules of spec §12 and rotates the data key
-  func (c *Core) RemoveNode(id uuid.UUID) error                 // REMOVED + sticky; both rules; rotates if the node was ranked
+  func (c *Core) SetPriority(id uuid.UUID, p pb.Priority) error // ranked→NEVER applies both rules of spec §12; housekeeping then deletes its wrap
+  func (c *Core) RemoveNode(id uuid.UUID) error                 // REMOVED + sticky; both rules; housekeeping then deletes its wrap
   func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) error
   func (c *Core) OnRemoved()                                    // called when a verified member answers with ca.ErrRemoved: WipeCluster, return to uninitialized
   func (c *Core) ResyncIfAhead() error                          // spec §12 "A clock that was ahead"
   ```
-  Hand-off: write the change, run `replication.MergeWith` against one connected eligible peer with a 30s deadline, and only on success stop leading and delete local files. Promotion: the node sees its own record become ranked (via `Members`), opens a store, merges, refreshes its keyring, restarts probation. Demotion: the node sees its record become `NEVER`, closes and deletes `store.db`.
+  Hand-off (spec §12, one 30s deadline): bring one connected eligible peer up to date with `replication.MergeWith` (failure → `ErrHandoffTimeout`, nothing written); write the change; `MergeWith` that peer again so it confirms the change; only then delete local files. An unconfirmed change keeps the files and keeps trying. Promotion: the node sees its own record become ranked (via `Members`), opens a store, merges, refreshes its keyring, restarts probation. Eligibility also requires holding the data key (spec §12): a promoted node is not eligible until housekeeping's wrap for it arrives and unwraps. Demotion: the node sees its record become `NEVER`, closes and deletes `store.db`.
 
 - [ ] **tests:**
+  - `TestPromotedNodeIsNotEligibleUntilItsWrapArrives` — housekeeping held back: the promoted node never reports eligible; once its wrap arrives it becomes eligible after probation.
   - `TestPromotedWorkerUnwrapsOwnKeyAndCanLead` [9][16] — no RPC carries a raw data key (assert with a recording dialer that no response body contains the key bytes); after probation and stopping the others it leads and `OpenSecret(SecretCAKey)` works.
-  - `TestRemovingEligibleNodeRotatesKey` [17] — every secret's `data_key_id` changes; no keywrap for the old key id remains live; `Open` with the old key fails on the live record.
+  - `TestRemovingEligibleNodeDeletesItsWrap` [17] — after removal no keywrap for that node remains live, and it receives no further store records.
   - `TestRemovedOnOneSideStaysRemovedAfterHeal` [5] — remove on side A; on side B change that node's name later in time; after heal the record is REMOVED everywhere.
   - `TestDemoteLeaderHandsOffFirst` [14] — write a setting, demote the leader immediately: the new leader holds that setting and the demotion; the old leader has no `store.db`.
   - `TestDemoteLastEligibleRefused` and `TestRemoveLastEligibleRefused` [14] → `ErrLastEligible`, nothing changed.
   - `TestHandoffTimeoutChangesNothing` — leader cut off from all eligible peers: `SetPriority(self, NEVER)` → `ErrHandoffTimeout`; still leader, store intact.
+  - `TestUnconfirmedHandoffKeepsFiles` — the link to the chosen peer is cut right after the write: the call reports the change as written but unconfirmed, the node keeps `store.db`, and deletes it once the peer confirms after the link returns.
   - `TestLeaveThenJoinIsNewNode` [15] — new UUID; the old record stays REMOVED.
   - `TestLeaveUnreachableNeedsForce`; `TestLeaveLastEligibleNeedsDestroyCluster`.
   - `TestRemovedNodeWipesItself` — after removal the node's data dir holds no cluster files and its state is uninitialized.
@@ -810,7 +843,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   | `ClusterService` | `Info` (fingerprint, leader, CA certificate PEM) | none |
   | `NodesService` | `List`, `Get`, `Watch` (stream), `History` | read |
   | `NodesService` | `Approve`, `Reject`, `Remove`, `Update` (name, priority) | write |
-  | `SecretsService` | `Set`, `Delete`, `RotateKey` | write |
+  | `SecretsService` | `Set`, `Delete` | write |
   | `SecretsService` | `ListNames` | read |
 
   ```go
@@ -863,13 +896,13 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   type Discoverer interface {
       Announce(ctx context.Context, a Announcement) error            // until ctx is done
       Browse(ctx context.Context) (<-chan Announcement, error)
-      AnnounceClusterName(ctx context.Context, ip net.IP) error      // shared address record, until ctx is done
+      AnnounceClusterName(ctx context.Context, ip net.IP) error      // unique address record via a carrier service, until ctx is done; re-registers when ip changes
   }
-  func NewMDNS(log *slog.Logger) (Discoverer, error)                 // the library recorded in Task 0
+  func NewMDNS(log *slog.Logger) (Discoverer, error)                 // github.com/brutella/dnssd (Task 0 result)
   ```
   `Core`: every member announces itself and browses; an announcement with a matching cluster fingerprint becomes a dial candidate, and trust is still decided by `ca.VerifyPeer`. The leader, and only the leader, runs `AnnounceClusterName`; it stops within one heartbeat interval of ceasing to lead.
 
-- [ ] **tests:** `TestMDNSAnnounceBrowseRoundTrip` (real multicast on loopback or the default interface; skipped with `t.Skip` and a stated reason only when the interface has no multicast flag); `TestOtherClusterIgnored` (fake discoverer announces another fingerprint → no dial attempted); `TestOnlyLeaderAnnouncesClusterName` and `TestBothLeadersAnnounceDuringSplit` (fake discoverer records calls); `TestNodeJoinedByAddressLearnsPeersWithoutDiscovery` — a node whose fake discoverer delivers nothing still connects to every member through heartbeat peer lists.
+- [ ] **tests:** `TestMDNSAnnounceBrowseRoundTrip` (real multicast on loopback or the default interface; skipped with `t.Skip` and a stated reason only when the interface has no multicast flag); `TestOtherClusterIgnored` (fake discoverer announces another fingerprint → no dial attempted); `TestOnlyLeaderAnnouncesClusterName` and `TestBothLeadersAnnounceDuringSplit` (fake discoverer records calls; with the real library one of the two is renamed by mDNS, which spec §10 accepts); `TestClusterNameReRegistersOnAddressChange`; `TestNodeJoinedByAddressLearnsPeersWithoutDiscovery` — a node whose fake discoverer delivers nothing still connects to every member through heartbeat peer lists.
 - [ ] **fail → implement → pass** — `go test ./internal/discovery/ ./internal/clustertest/`
 - [ ] **commit** — `feat: add LAN discovery and the homestead.local name`
 
@@ -936,7 +969,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
   type Env struct { DataDir string; ConfigDir string; Dialer transport.Dialer; IsTerminal bool }
   type ClientConfig struct { URL string; Token string; CACertPEM string }         // <ConfigDir>/homestead/client.json, 0600
   ```
-  Commands and flags exactly as spec §5, plus `homestead rotate-key`. `login <url>`: fetch `ClusterService.Info` without verification, print the CA fingerprint, require the user to type `yes` (or match `--ca-fingerprint`); only then prompt for the password, log in, create a write token named after the hostname, log out the session, and save the config. Every later remote command uses `transport.PublicClient` with the saved CA.
+  Commands and flags exactly as spec §5. `login <url>`: fetch `ClusterService.Info` without verification, print the CA fingerprint, require the user to type `yes` (or match `--ca-fingerprint`); only then prompt for the password, log in, create a write token named after the hostname, log out the session, and save the config. Every later remote command uses `transport.PublicClient` with the saved CA.
 
 - [ ] **tests** (against an in-process cluster): `TestLoginRequiresFingerprintConfirmation` (answering `no` → exit 1; the server saw no login attempt); `TestLoginWithMatchingFingerprintFlag`; `TestLoginWithWrongFingerprintFlag` (exit 1, no password prompt written to stdout); `TestRemoteCommandRejectsDifferentCA` (server restarted with another CA → TLS error, token not sent); `TestConfigFileMode0600`; `TestNodesListsUsage`; `TestSecretSetReadsStdin` (the value does not appear in stdout or stderr); `TestLeaveFlagsReachDaemon`; `TestJoinPrintsCodeAndWaits`; `TestUnknownCommandExits2`.
 - [ ] **fail → implement → pass** — `go test ./internal/cli/`
@@ -993,7 +1026,7 @@ func TestWriteWithoutLeaderFails(t *testing.T)              // all nodes inside 
 | §5 binary and commands | 19, 20 |
 | §6 files on disk | 3, 19 |
 | §7 store, stamps, merge | 1, 2 |
-| §8 secrets, wrapping, housekeeping, rotation | 4, 13, 15 |
+| §8 secrets, wrapping, housekeeping (no rotation) | 4, 13, 15 |
 | §9 identity, certificates, peer checks | 3, 5, 14 |
 | §10 one port, TLS split, discovery, cluster name | 9, 18 |
 | §11 joining, short code, default priority | 6, 7, 14 |

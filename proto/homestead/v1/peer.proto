@@ -1,0 +1,229 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// PeerService is called by cluster nodes only. It is served behind
+// transport.RequireNode, which names the calling node from its certificate:
+// no message field says who the caller is.
+service PeerService {
+  // Heartbeat sends the caller's heartbeat. The response is the responder's
+  // own heartbeat, so one call updates both nodes' tables.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // The three calls below carry store records, so they answer only a caller
+  // whose node record, in the responder's store, is approved and
+  // leader-eligible (priority other than NEVER); any other caller gets
+  // PermissionDenied and no records. A batch of records is applied whole or
+  // not at all: one malformed record refuses it with InvalidArgument, and one
+  // stamp too far ahead of the receiver's clock refuses it as from a skewed
+  // peer.
+
+  // Merge is the first half of merge on connect. The caller sends its digest;
+  // the response carries every record the responder holds that wins against
+  // it, and the responder's own digest.
+  rpc Merge(MergeRequest) returns (MergeResponse);
+  // PushRecords is the second half of merge on connect: the caller sends
+  // every record it holds that wins against the digest of the Merge
+  // response. A stamp too far ahead of the responder's clock refuses the
+  // batch with FailedPrecondition.
+  rpc PushRecords(PushRecordsRequest) returns (PushRecordsResponse);
+  // Replicate is the leader's live stream to a follower. The caller sends its
+  // digest. The first message carries every record the leader holds that
+  // wins against it, possibly none; each later message carries one record
+  // the leader stored since. A node that is not the leader refuses with
+  // FailedPrecondition. Every end of the stream carries a code:
+  // FailedPrecondition once the responder stops leading, PermissionDenied
+  // once the caller is no longer an approved, leader-eligible member, and
+  // Unavailable when the responder's store closes.
+  rpc Replicate(ReplicateRequest) returns (stream ReplicateResponse);
+
+  // RenewCert issues the caller a new node certificate and web certificate
+  // together (spec §9), for the keys its node record holds, naming hostname.
+  // If hostname differs from the record's, the leader first writes it to the
+  // record, so it must be one DNS label. It is the one call that a caller
+  // whose node certificate has expired may make: it must still be an
+  // approved member that proves its key. A REMOVED caller is refused as
+  // removed. Only the leader answers, and the call is never relayed, since
+  // the caller's identity, from its certificate, is what it asks about. Any
+  // other node refuses it with FailedPrecondition and a NotLeader detail,
+  // which names the leader it knows of, if any.
+  rpc RenewCert(RenewCertRequest) returns (RenewCertResponse);
+
+  // Members streams the member list to a worker (spec §13), which holds no
+  // store: every APPROVED and REMOVED node record, the caller's own
+  // included, so it learns its own priority. Any leader-eligible node
+  // serves it, from its own store, to any approved member. The first
+  // message carries the list as the responder holds it, and each later one
+  // the whole list again, after a node record changes. Every end of the
+  // stream carries a code: PermissionDenied once the caller is no longer an
+  // approved member, Unavailable when the responder's store closes or the
+  // responder stops, and FailedPrecondition from a worker, which holds no
+  // list to serve.
+  rpc Members(MembersRequest) returns (stream MembersResponse);
+
+  // Leave asks the leader to remove the caller from the cluster (spec §12,
+  // "Leaving and removal"): the leader records it as REMOVED, under the rule
+  // that the last leader-eligible node is never removed. Like RenewCert, only
+  // the leader answers, and the call is never relayed, since the caller's
+  // identity, from its certificate, is what it asks about: any other node
+  // refuses it with FailedPrecondition and a NotLeader detail. A caller
+  // already removed is refused as removed.
+  rpc Leave(LeaveRequest) returns (LeaveResponse);
+
+  // IssueSetupCode issues a new setup code, replacing any earlier one, with
+  // which the admin sets a new password at the web page's setup form (spec
+  // §15, "Setup and login"): `homestead reset-password` on a leader-eligible
+  // node that does not lead (LocalService.ResetPassword). The leader makes
+  // the code, stores its hash as a system secret, and returns the code. It
+  // answers only a caller whose node record, in its store, is approved and
+  // leader-eligible (priority other than NEVER): such a node already holds
+  // the data key and every system secret, so the code gives it nothing new.
+  // Any other caller, a worker among them, is refused with PermissionDenied.
+  // Like RenewCert, only the leader answers, and the call is never relayed:
+  // any other node refuses it with FailedPrecondition and a NotLeader
+  // detail.
+  rpc IssueSetupCode(IssueSetupCodeRequest) returns (IssueSetupCodeResponse);
+}
+
+message LeaveRequest {}
+
+message LeaveResponse {}
+
+message IssueSetupCodeRequest {}
+
+message IssueSetupCodeResponse {
+  string setup_code = 1; // the new eight-character setup code, which replaces any earlier one
+}
+
+message RenewCertRequest {
+  string hostname = 1; // the caller's hostname, one DNS label, which the certificates name
+}
+
+message RenewCertResponse {
+  bytes node_cert_pem = 1;
+  bytes web_cert_pem = 2;
+}
+
+// NotLeader is the detail of the refusal of RenewCert, Leave or
+// IssueSetupCode by a node that does not lead: the leader it knows of, at
+// which the caller calls again.
+message NotLeader {
+  string leader_id = 1; // canonical UUID text; empty when the node knows of no leader
+  string leader_addr = 2; // host:port; empty when the node knows of no leader, or not its address
+}
+
+message MembersRequest {}
+
+message MembersResponse {
+  repeated Record members = 1; // node records, each APPROVED or REMOVED
+}
+
+message MergeRequest {
+  repeated DigestEntry digest = 1; // the caller's digest
+}
+
+message MergeResponse {
+  repeated Record records = 1; // the responder's records that win against the request's digest
+  repeated DigestEntry digest = 2; // the responder's digest
+}
+
+message PushRecordsRequest {
+  repeated Record records = 1; // the caller's records that win against the responder's digest
+}
+
+message PushRecordsResponse {}
+
+message ReplicateRequest {
+  repeated DigestEntry digest = 1; // the caller's digest
+}
+
+message ReplicateResponse {
+  repeated Record records = 1; // one batch, applied whole or not at all
+}
+
+// Record is one versioned store record.
+message Record {
+  string kind = 1; // the store kind: node, secret, keywrap, token, session or setting
+  string id = 2; // never empty
+  bytes value = 3; // the record's protobuf encoding; empty for a deleted record
+  Stamp stamp = 4;
+  bool deleted = 5; // the record is a marker that keeps the key's stamp
+  bool sticky = 6; // set on a REMOVED node record, and on no other record
+}
+
+// Stamp is a record's version, a hybrid logical clock value: wall, then
+// counter, then node, compared in that order.
+message Stamp {
+  int64 wall = 1; // Unix milliseconds
+  uint32 counter = 2;
+  bytes node = 3; // the stamping node's UUID, 16 bytes; never the nil UUID
+}
+
+// DigestEntry names a record and its version, without its value.
+message DigestEntry {
+  string kind = 1;
+  string id = 2;
+  Stamp stamp = 3;
+  bool sticky = 4;
+}
+
+message HeartbeatRequest {
+  Heartbeat heartbeat = 1;
+}
+
+message HeartbeatResponse {
+  Heartbeat heartbeat = 1;
+}
+
+// Heartbeat is what a node says about itself every two seconds. It never
+// carries the sender's priority: each node reads a peer's priority, and so
+// whether the peer is ranked at all, from its own member list.
+message Heartbeat {
+  string from = 1; // the sender's UUID, canonical text; it must be the caller or responder
+  uint32 tier = 2; // the sender's capability tier, 1 to 4, computed at daemon start; every node sends it, workers included
+  bool eligible = 3; // the sender says it is eligible to lead; it counts only if the receiver's member list ranks the sender
+  string leader = 4; // the UUID of the node the sender believes leads; empty for no leader
+  google.protobuf.Timestamp wall = 5; // the sender's wall-clock time when it sent this
+  Usage usage = 6; // the sender's latest usage sample
+  repeated PeerAddr peers = 7; // the peers whose addresses the sender knows
+  // The sender's store is ahead of its wall clock by more than the skew
+  // limit, and it is re-syncing: its peers treat it as skewed until it no
+  // longer says so.
+  bool resyncing = 8;
+  repeated string skewed_peers = 9; // the UUIDs, canonical text, of the connected peers the sender counts as skewed now; empty when it counts none
+  // The port the sender's node port listens on. The receiver of a heartbeat
+  // that called in records the sender's address as the call's remote IP
+  // with this port: it is how a node learns where a peer that calls it can
+  // be called back.
+  uint32 port = 10;
+}
+
+message PeerAddr {
+  string id = 1; // canonical UUID text
+  string addr = 2; // host:port
+}
+
+message Usage {
+  google.protobuf.Timestamp at = 1;
+  double cpu_percent = 2;
+  uint64 mem_used = 3;
+  repeated DiskUsage disks = 4;
+  GPUUsage gpu = 5;
+}
+
+message DiskUsage {
+  string mount = 1;
+  uint64 used = 2;
+  uint64 total = 3;
+  // False when the sample has no reading of the disk: reading the space on
+  // it failed. Used and total are meaningful only when it is true.
+  bool available = 4;
+}
+
+message GPUUsage {
+  bool available = 1;
+  double percent = 2;
+  uint64 mem_used = 3;
+}

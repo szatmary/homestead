@@ -1,0 +1,57 @@
+// The test's fixtures:
+//   - cluster: the cluster of the browser the test runs in, whose two daemons
+//     the config's webServer started, once both serve their local sockets.
+//     Both daemons' logs are attached to the test's result, so a failure
+//     shows what the daemons did.
+//   - startJoin: starts homestead join; any join still running when the test
+//     ends is interrupted then.
+
+import { test as base, expect } from "@playwright/test";
+import { existsSync } from "node:fs";
+import { Join } from "./cli";
+import { BROWSERS, clusterOf, isBrowser, type Cluster, type Node } from "./cluster";
+
+// How long a daemon the webServer started may take to listen on its local
+// socket.
+const SOCKET_LIMIT_MS = 10_000;
+
+interface Fixtures {
+  cluster: Cluster;
+  startJoin: (node: Node, address: string) => Join;
+}
+
+// Playwright reads a fixture's dependencies from its first parameter, which
+// must be an object pattern, even an empty one.
+export const test = base.extend<Fixtures>({
+  cluster: async ({}, use, testInfo) => {
+    const browser = testInfo.project.name;
+    if (!isBrowser(browser)) throw new Error(`the project ${browser} is none of ${BROWSERS.join(", ")}, which have clusters`);
+    const cluster = clusterOf(browser);
+    const nodes = [cluster.leader, cluster.joiner];
+    try {
+      for (const node of nodes) {
+        await expect
+          .poll(() => existsSync(node.socket), {
+            message: `the ${node.name} listens on its local socket, ${node.socket}`,
+            timeout: SOCKET_LIMIT_MS,
+          })
+          .toBe(true);
+      }
+      await use(cluster);
+    } finally {
+      for (const node of nodes) await testInfo.attach(`${node.name} log`, { path: node.log, contentType: "text/plain" });
+    }
+  },
+
+  startJoin: async ({}, use) => {
+    const started: Join[] = [];
+    await use((node, address) => {
+      const join = new Join(node, address);
+      started.push(join);
+      return join;
+    });
+    for (const join of started) await join.stop();
+  },
+});
+
+export { expect };

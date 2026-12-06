@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "homestead/v1/peer.proto";
+import "homestead/v1/records.proto";
+
+// JoinService is the join exchange (spec section 11): a new machine asks to
+// join, both sides show a six-digit code that the user compares, and the
+// leader keeps the machine's node record PENDING until the user approves or
+// rejects it.
+//
+// It is a public service: the joining node has no certificate yet. It makes
+// JoinStart with transport.BootstrapClient, which trusts any server, and the
+// other two calls with transport.PublicClient, trusting only the cluster CA
+// that JoinStart returned. Any member answers; a member that does not lead
+// relays the call to the leader over its node connection, and the leader
+// answers a relayed call itself or fails it with Unavailable. Unavailable
+// also means that no leader can be reached: the caller calls again later.
+service JoinService {
+  // JoinStart begins the commit-then-reveal exchange. The joining node sends
+  // its three public keys and a commitment to a nonce it has not revealed;
+  // the leader answers with both CA certificates and its own nonce, and holds
+  // the exchange in memory, for 5 minutes at most, until JoinReveal. A second
+  // JoinStart for the same join_id replaces the exchange. Refused with
+  // AlreadyExists when the leader's store holds, or held, a record for
+  // join_id; with ResourceExhausted when 16 exchanges are under way, or the
+  // store holds 16 PENDING records; and with InvalidArgument for a malformed
+  // request.
+  rpc JoinStart(JoinStartRequest) returns (JoinStartResponse);
+  // JoinReveal reveals the joining node's nonce. The leader checks it against
+  // the commitment, computes the code, and writes the node's PENDING record
+  // holding the code. Refused with NotFound when the leader holds no exchange
+  // for join_id: it was forgotten, another node led when it began, or an
+  // earlier JoinReveal ended it, whose answer the caller may have lost. The
+  // caller then asks JoinAwait whether the leader holds its PENDING record,
+  // and starts again with JoinStart only if it does not. Refused with
+  // PermissionDenied when the nonce does not match the commitment, which ends
+  // the exchange.
+  rpc JoinReveal(JoinRevealRequest) returns (JoinRevealResponse);
+  // JoinAwait streams the state of the join: PENDING while the user has not
+  // decided, then APPROVED or REJECTED, which ends the stream. The stream
+  // ends with Unavailable when the answering node stops leading, and the call
+  // fails with NotFound when the leader's store holds no record for join_id
+  // yet: the caller calls again.
+  //
+  // While the store holds a live record for join_id, the leader answers only
+  // the holder of its certificate key: a signature that does not prove it
+  // (JoinAwaitRequest.signature) is refused with PermissionDenied, before
+  // anything is sent. A join that was rejected or expired, whose record is
+  // deleted, and one of which the store holds no record, hold no key: they
+  // are answered without the proof, and say no more than that.
+  rpc JoinAwait(JoinAwaitRequest) returns (stream JoinAwaitResponse);
+}
+
+// JoinState is the state of a join, as JoinAwait reports it.
+enum JoinState {
+  JOIN_STATE_UNSPECIFIED = 0;
+  JOIN_STATE_PENDING = 1; // the node's record is PENDING: the user has not decided
+  JOIN_STATE_APPROVED = 2; // the user approved the node
+  JOIN_STATE_REJECTED = 3; // the user rejected the node, or its pending join expired
+}
+
+message JoinStartRequest {
+  // The joining node's UUID, canonical text: the ID of the identity it made
+  // for this join, which names the join in every later call.
+  string join_id = 1;
+  bytes cert_public_key = 2; // as NodeRecord.cert_public_key
+  bytes wrap_public_key = 3; // as NodeRecord.wrap_public_key
+  bytes web_public_key = 4; // as NodeRecord.web_public_key
+  string name = 5; // the display name
+  string hostname = 6; // as NodeRecord.hostname
+  Facts facts = 7;
+  bytes commit = 8; // joincode.Commit of the joining node's nonce, 32 bytes
+}
+
+message JoinStartResponse {
+  bytes ca_cert_pem = 1; // the cluster CA certificate
+  bytes web_ca_cert_pem = 2; // the web CA certificate
+  bytes leader_nonce = 3; // 32 bytes
+}
+
+message JoinRevealRequest {
+  string join_id = 1;
+  bytes node_nonce = 2; // the nonce that JoinStart's commit was made from, 32 bytes
+}
+
+message JoinRevealResponse {}
+
+message JoinAwaitRequest {
+  string join_id = 1;
+  // The proof that the caller holds the certificate key of node join_id: an
+  // ML-DSA-65 signature (FIPS 204, the message signed directly, with an
+  // empty context) by that key, of the message
+  //
+  //   "homestead join-await v1" 0x00 || id || ca_fingerprint
+  //
+  // where id is the node's UUID as its 16 bytes, and ca_fingerprint the
+  // cluster CA fingerprint that the joining node took from JoinStart's
+  // ca_cert_pem: the SHA-256 of the certificate's DER, as 64 lowercase hex
+  // digits, in ASCII. The message is 104 bytes long. The leader checks it
+  // against the cert_public_key of the node's record, and its own cluster CA.
+  bytes signature = 2;
+}
+
+message JoinAwaitResponse {
+  JoinState state = 1;
+  // APPROVED only: the node's certificate and web certificate, issued when
+  // the leader sent this message.
+  bytes node_cert_pem = 2;
+  bytes web_cert_pem = 3;
+  // APPROVED only: every live node record of the leader's store, with its
+  // stamp. The new node verifies its peers from them, and a leader-eligible
+  // one seeds its new store with them before its first merge.
+  repeated Record members = 4;
+  // REJECTED only: why.
+  string reason = 5;
+}

@@ -1,0 +1,8 @@
+.superpowers/
+bin/
+web/dist/*
+!web/dist/.gitkeep
+web/node_modules/
+web/test-results/
+scripts/pi-card.toml
+spikes/

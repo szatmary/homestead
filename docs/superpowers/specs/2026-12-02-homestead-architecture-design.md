@@ -214,9 +214,9 @@ This is accepted. The consequences and their handling:
   present on every leader-eligible node. Anyone with root on such a node
   controls the cluster. The "never lead" setting is the tool for machines the
   user trusts less.
-- **The user is separate from the nodes.** The web UI requires a login. The
-  command-line tool has its own credential. A node certificate cannot be used
-  to act as the admin.
+- **The user is separate from the nodes.** The web UI requires a login once
+  the admin password is set (section 13, "Login"). The command-line tool has
+  its own credential. A node certificate cannot be used to act as the admin.
 
 ### Adding a node
 
@@ -295,7 +295,15 @@ volume available at the right path before the workload starts.
   chosen node. Non-container workloads use the same file shape with a command
   in place of an image.
 - **Backends:**
-  - *Linux containers:* the quadlet is handed to systemd and Podman.
+  - *Linux containers:* the quadlet is handed to systemd and Podman. The
+    daemon does not link Podman's Go packages (owner, 2026-12-03). The
+    designer's recommendation for the Workloads design:
+    - write the quadlet into the system quadlet directory, then reload and
+      start the unit through systemd's D-Bus interface;
+    - read container state and health from Podman's REST API on its local
+      socket;
+    - read logs from the journal;
+    - run the `podman` command only where no interface exists.
   - *macOS containers:* the daemon translates the quadlet's container
     settings into a call to Apple's container runtime, which runs each Linux
     container in its own lightweight virtual machine, and supervises it
@@ -376,14 +384,15 @@ volume available at the right path before the workload starts.
   router needs no changes. When a workload moves, the new node announces the
   name and the old one stops.
 - **Cluster name.** The cluster itself has one name, `homestead.local`,
-  announced by the leader. It is the address the user types into a browser
-  and it always leads to a live node.
+  announced by the leader. It is the address the user types into a browser.
+  One machine owns it at a time; during a network split the second leader
+  is reached at its own hostname instead.
 - **Built-in web proxy.** Every node runs a proxy for web workloads. Any node
   accepts a request, identifies the workload from the requested name, and
   forwards it to the node running that workload. The proxy can serve HTTPS
-  with certificates from the cluster CA, so workloads do not each need their
-  own. Browsers only accept those certificates without a warning on devices
-  where the user has installed the cluster CA certificate.
+  with certificates from the cluster's web CA, so workloads do not each need
+  their own. Browsers only accept those certificates without a warning on
+  devices where the user has installed the web CA certificate.
 - **Limit:** `.local` names do not cross VLANs or routed subnets.
 
 ### Workloads talking to each other
@@ -433,9 +442,8 @@ the `.local` names keep working beside it.
 - **Renewal:** automatic, by the leader. It needs internet access. If
   renewal keeps failing, the web UI says so well before expiry.
 - **What it changes for security:** browsers no longer need to trust the
-  cluster CA, which is then used only between nodes. A removed machine that
-  knows the CA key can no longer impersonate the web UI to a browser that
-  uses the domain name.
+  cluster's web CA. A removed machine that knows the web CA key can no
+  longer impersonate the web UI to a browser that uses the domain name.
 - **Limits:**
   - The DNS provider must have an API.
   - Some routers refuse public names that resolve to private addresses and
@@ -477,9 +485,16 @@ exist so that a script or an AI agent can be given less than full control.
   daemon. A JavaScript toolchain is needed to build the daemon, not to run
   it.
 - **Login:** a single admin password.
-  - Initializing the first node prints a one-time setup code. The user opens
-    the UI, enters the code, and sets the password. There is no default
-    password and no period in which the UI is open to whoever finds it.
+  - A new cluster has no password, and is open until one is set: the UI
+    needs no login, and a red banner across the top says that anyone who
+    can reach it can manage the cluster. The banner sets the first password,
+    with no code. From then on the UI needs a login. No API token can be
+    made while the cluster is open, so no credential made then outlives it.
+    (Owner's decision, 2026-12-04. It replaces the first design: a one-time
+    setup code printed when the first node was initialized, and no period in
+    which the UI was open to whoever found it.)
+  - `homestead reset-password` prints a one-time setup code, with which the
+    UI sets a new password.
   - The password is stored as a slow hash in the secrets system.
   - Failed attempts are rate-limited.
 - Shows nodes with their live CPU, memory, disk, and GPU usage, the current
@@ -642,6 +657,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Resource usage per workload, and long-term usage history (for instance
   an endpoint a Prometheus server can read).
 - Using live usage in placement decisions.
+- Keeping node clocks in step, NTP-style (owner, 2026-12-03). At minimum,
+  each node measures its clock's offset from its peers or the leader, from
+  heartbeat round trips, and corrects for it, even if only as a delta it
+  applies to its own idea of the time. That keeps a Pi with no
+  battery-backed clock from booting far off and being cut out as skewed
+  (cluster-core spec §12).
 - Windows nodes.
 
 ## 18. Decisions and who made them
@@ -649,6 +670,12 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 ### Decided by the project owner
 
 - Go daemon; Podman quadlets; plain processes as a second way to run things.
+- Podman is driven through systemd and its own interfaces; its Go packages
+  are not pulled in (2026-12-03). cgo is allowed.
+- Post-quantum cryptography is required (2026-12-03): hybrid ML-KEM key
+  exchange on every TLS connection, browsers included; ML-DSA for node
+  identity; ECDSA only for the certificate browsers see, from a separate
+  web-only CA. Details in the cluster core design, section 4.
 - Targets: Raspberry Pi, Linux, macOS. Windows is low priority.
 - A leader and a single source of truth are required, so the cluster can
   place workloads independently of any one computer, fail them over, and
@@ -674,7 +701,9 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - Workloads have health checks.
 - Optional trusted HTTPS through Let's Encrypt on a domain the user owns,
   built as a fast follow to the cluster core.
-- Automatic leader takeover and automatic data-key rotation stay.
+- Automatic leader takeover stays. Data-key rotation was dropped from the
+  cluster core (owner, 2026-12-03), replacing the earlier "automatic
+  data-key rotation stays".
 - Security by certificate signing; the CA key lives in the secrets system.
 - A minimal secrets system for now.
 - New nodes are approved in the web UI.
@@ -685,7 +714,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   cluster, a built-in web proxy, published ports with no overlay network,
   ports as a placement rule, no outside access, and joining by address.
 - The web UI is embedded in the daemon, built as a browser application on
-  the public API, with password login set up through a one-time code.
+  the public API, with password login. A new cluster is open until its
+  first password is set (owner, 2026-12-04), replacing the earlier "password
+  login set up through a one-time code"; the one-time code now sets a new
+  password, after `homestead reset-password`.
 - Each node reports CPU, memory, disk, and where possible GPU usage.
 - About an hour of usage history, held in memory, is enough for now.
 - The web UI layout in section 13.
@@ -730,6 +762,4 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 - How "newest edit" is decided when machine clocks disagree.
 - The wire protocol between daemons.
 - The exact discovery and naming protocol.
-- What happens to the `homestead.local` name when a network split leaves two
-  leaders both announcing it.
 - Heartbeat intervals, failure timeouts, and the probation length.

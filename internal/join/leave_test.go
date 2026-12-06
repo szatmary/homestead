@@ -1,0 +1,73 @@
+package join_test
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// The renewing fixture serves Leave too: its leader, and a node, the asker,
+// that leaves through it.
+
+// A member that does not lead refuses Leave, naming the leader, and Leave
+// asks the leader next, which records the calling node as REMOVED.
+func TestLeaveAsksTheLeaderThatARefusalNames(t *testing.T) {
+	r := newRenewing(t)
+	follower := r.follower(t, r.leader.ID, r.leaderAddr, true)
+	_, err := peerClient(t, r.asker, follower.Addr).Leave(transport.WithPeer(t.Context(), follower.ID), &pb.LeaveRequest{})
+	if nl, ok := join.AsNotLeader(err); !ok || nl.Leader != r.leader.ID || nl.Addr != r.leaderAddr {
+		t.Fatalf("Leave on a member that does not lead = %v; want a refusal naming the leader", err)
+	}
+
+	var called calls
+	if err := join.Leave(t.Context(), r.asker.ID, []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{follower.Addr, r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
+		t.Errorf("Leave called %v, want %v", called.called(), want)
+	}
+	if n, ok, err := records.Node(r.core.Store(), r.asker.ID); err != nil || !ok || n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		t.Fatalf("the leader records the node that left as %v (%v, %v), want REMOVED", n.GetState(), ok, err)
+	}
+}
+
+// A node whose record turns REMOVED after the leader's peer checks let its
+// Leave in, and before the leader removes it, as when the user removes it
+// on the web page as it leaves, has left all the same: the leader answers
+// its Leave as a removal it made, OK.
+func TestLeaveOfANodeRemovedMeanwhileCompletes(t *testing.T) {
+	r := newRenewing(t)
+	// The leader's store records the asker as REMOVED, while the member list
+	// of the peer checks, a step behind, still approves it.
+	if err := r.core.RemoveNode(r.asker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peerClient(t, r.asker, r.leaderAddr).Leave(transport.WithPeer(t.Context(), r.leader.ID), &pb.LeaveRequest{}); err != nil {
+		t.Fatalf("Leave of a node the leader's store records as REMOVED = %v, want OK", err)
+	}
+	if n, ok, err := records.Node(r.core.Store(), r.asker.ID); err != nil || !ok || n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		t.Fatalf("the leader records the node that left as %v (%v, %v), want REMOVED", n.GetState(), ok, err)
+	}
+}
+
+// A refusal of the node as removed ends Leave at once: the node is removed
+// already.
+func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {
+	r := newRenewing(t)
+	r.nodes.Remove(r.asker)
+	follower := r.follower(t, r.leader.ID, r.leaderAddr, true)
+	var called calls
+	err := join.Leave(t.Context(), r.asker.ID, []membership.PeerAddr{{ID: r.leader.ID, Addr: r.leaderAddr}, follower}, called.client(t, r.asker))
+	if !errors.Is(err, transport.ErrRemoved) {
+		t.Fatalf("Leave = %v, want transport.ErrRemoved", err)
+	}
+	if want := []string{r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
+		t.Errorf("Leave called %v, want %v alone", called.called(), want)
+	}
+}
