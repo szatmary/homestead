@@ -293,7 +293,8 @@ volume available at the right path before the workload starts.
   holding cluster settings: allowed nodes, secrets, volumes. The
   daemon reads and strips that section and hands the rest to Podman on the
   chosen node. Non-container workloads use the same file shape with a command
-  in place of an image.
+  in place of an image. The section is named `[Homestead]` (first-workload
+  design, 2026-12-06).
 - **Backends:**
   - *Linux containers:* the quadlet is handed to systemd and Podman. The
     daemon does not link Podman's Go packages (owner, 2026-12-03). The
@@ -304,6 +305,10 @@ volume available at the right path before the workload starts.
       socket;
     - read logs from the journal;
     - run the `podman` command only where no interface exists.
+
+    The first workload slice (2026-12-06) reads state from the systemd unit
+    over D-Bus. The Podman REST API comes with health checks, which need
+    the container detail it gives.
   - *macOS containers:* the daemon translates the quadlet's container
     settings into a call to Apple's container runtime, which runs each Linux
     container in its own lightweight virtual machine, and supervises it
@@ -329,7 +334,8 @@ volume available at the right path before the workload starts.
 - **Placement:** workloads may restrict which nodes they run on. Each node
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
-  either, both, or neither.
+  either, both, or neither. The first placement built is *every node*: one
+  copy on each node that can run the workload (owner, 2026-12-06).
 - **Health checks.** Running is not the same as working: a container can be
   up while the program inside it is hung. A workload may declare a health
   check, which is a command or a web request that must succeed, with an
@@ -600,7 +606,7 @@ UI and available through the API and MCP server.
 
 ## 16. Build order
 
-Five projects, each with its own detailed design, plan, and working result.
+Six projects, each with its own detailed design, plan, and working result.
 
 1. **Cluster core.** First-node setup, data key, CA, minimal secrets store,
    discovery, the join and approve flow, certificate issue and renewal,
@@ -611,9 +617,6 @@ Five projects, each with its own detailed design, plan, and working result.
    approve, remove), and a small command-line tool.
    *Done when:* three machines find each other, and unplugging the leader
    makes another take over with the same state.
-   **Fast follow, straight after the core:** trusted HTTPS on a domain the
-   user owns (section 12). The web UI and API use it first; the web proxy
-   uses the same certificate when it arrives with workloads.
 2. **Remote access.** The remote shell on nodes, and the MCP server with
    tools for everything the core offers.
 3. **Workloads.** Both backends, reconciliation, placement, secrets delivery,
@@ -622,6 +625,14 @@ Five projects, each with its own detailed design, plan, and working result.
 4. **Storage.** The four volume kinds, mounting and exporting, one-node-at-
    a-time export of node-hosted volumes, stop-copy-start migration.
 5. **Full web UI.** Workload editing, logs, volumes, secrets, node settings.
+6. **Trusted HTTPS** on a domain the user owns (section 12). The web UI, the
+   API and the web proxy all use the same certificate.
+
+Trusted HTTPS was planned as a fast follow, straight after the core. The
+owner moved it to the end (2026-12-06). The owner then began Workloads
+ahead of remote access, with a first slice: a hello-world quadlet run on
+every node with Podman, and a Doctor tab that shows which nodes lack the
+software workloads need (`2026-12-06-first-workload-and-doctor-design.md`).
 
 The core is first because everything else reads and writes the store and
 goes through the API. Remote access is second because it is small and makes
@@ -700,7 +711,8 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   defaults in section 11.
 - Workloads have health checks.
 - Optional trusted HTTPS through Let's Encrypt on a domain the user owns,
-  built as a fast follow to the cluster core.
+  built last, after the full web UI (owner, 2026-12-06; it was a fast
+  follow to the cluster core).
 - Automatic leader takeover stays. Data-key rotation was dropped from the
   cluster core (owner, 2026-12-03), replacing the earlier "automatic
   data-key rotation stays".
