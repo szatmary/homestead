@@ -7,6 +7,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { Client } from "@connectrpc/connect";
+import type { Tab } from "../components/DefinitionTabs.svelte";
 import {
   WorkloadFieldsSchema,
   WorkloadProblemSchema,
@@ -18,9 +19,6 @@ import {
 import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
 import { required } from "./api";
 import { errorText } from "./outcomes";
-
-// A definition's two tabs.
-export type Tab = "form" | "file";
 
 // How long the editor waits after the last keystroke before it converts.
 export const CONVERT_DELAY_MS = 500;
@@ -143,11 +141,9 @@ export class WorkloadDraft {
     return this.edited !== null && this.edited !== this.tab;
   }
 
-  // What is wrong with the definition on the tab showing: the file's
-  // problems, which leave the form no fields either, then the form's.
+  // What is wrong with the definition on the tab showing.
   get problems(): readonly WorkloadProblem[] {
-    if (this.tab === "file" || this.fileProblems.length > 0) return this.fileProblems;
-    return this.formProblems;
+    return this.#problemsOf(this.tab);
   }
 
   // Shows tab, and converts at once if it is out of date.
@@ -198,26 +194,35 @@ export class WorkloadDraft {
     void this.#convert();
   }
 
-  // The file Save sends from the tab showing: the File tab's text, or the
-  // file written from the form's latest fields, once that conversion
-  // answers. Null when the fields have problems or the conversion failed,
-  // which the editor then shows. The editor disables Save while the tab
-  // showing is out of date.
+  // The file Save sends from the tab showing as it is called: the File tab's
+  // text, or the file written from the form's latest fields, once that
+  // conversion answers. A switch of tabs meanwhile changes nothing. Null
+  // when the fields have problems or the conversion failed, which the editor
+  // then shows. The editor disables Save while the tab showing is out of
+  // date.
   async fileToSave(): Promise<string | null> {
     if (this.outOfDate) {
       throw new Error("WorkloadDraft.fileToSave: the tab showing is out of date, so the editor disables Save");
     }
-    if (this.tab === "form" && this.edited === "form") {
+    const from = this.tab;
+    if (from === "form" && this.edited === "form") {
       await this.#convert();
       if (this.edited !== null) return null;
     }
-    return this.problems.length === 0 ? this.file : null;
+    return this.#problemsOf(from).length === 0 ? this.file : null;
   }
 
   // Asks nothing more, and drops every answer: the editor is gone.
   close(): void {
     this.#closed = true;
     clearTimeout(this.#timer);
+  }
+
+  // What is wrong with the definition on tab: the file's problems, which
+  // leave the form no fields either, then the form's.
+  #problemsOf(tab: Tab): readonly WorkloadProblem[] {
+    if (tab === "file" || this.fileProblems.length > 0) return this.fileProblems;
+    return this.formProblems;
   }
 
   #edited(tab: Tab): void {
@@ -269,15 +274,16 @@ export class WorkloadDraft {
     }
   }
 
-  // Reads the form's fields out of the file.
+  // Reads the form's fields out of the file. The file replaces the form, so
+  // the form's problems go, whether the file has problems of its own or not.
   async #readFields(revision: number): Promise<void> {
     const answer = await this.#client.fieldsFromFile({ file: this.file });
     if (!this.#current(revision)) return;
     this.fileProblems = answer.problems;
+    this.formProblems = [];
     if (answer.problems.length === 0) {
       this.form = formOf(required(answer.fields, "the fields of a file with no problems"));
       this.fileOnly = answer.fileOnly;
-      this.formProblems = [];
     }
     this.edited = null;
   }

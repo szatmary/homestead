@@ -1,9 +1,13 @@
 <!-- A container's definition on Form and File tabs, over one panel: read-only
      on the container's page, and editable in the editor. The parent shows
      the selected tab's content, and decides what a switch does. -->
+<script module lang="ts">
+  // A definition's two tabs.
+  export type Tab = "form" | "file";
+</script>
+
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { Tab } from "../lib/draft.svelte";
 
   let { selected, onselect, children }: { selected: Tab; onselect: (tab: Tab) => void; children: Snippet } = $props();
 

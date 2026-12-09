@@ -5,13 +5,12 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
-  import DefinitionTabs from "../components/DefinitionTabs.svelte";
+  import DefinitionTabs, { type Tab } from "../components/DefinitionTabs.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import type { Workload, WorkloadsService, WorkloadsView } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { required } from "../lib/api";
-  import type { Tab } from "../lib/draft.svelte";
   import { placementWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import { runningOn } from "../lib/workload";

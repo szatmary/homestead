@@ -226,6 +226,32 @@ describe("WorkloadDraft", () => {
     expect(await saved).toBeNull();
   });
 
+  it("saves from the tab showing when Save was pressed, whichever shows once the form's file answers", async () => {
+    const h = harness();
+    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "";
+    h.draft.formEdited();
+    const saved = h.draft.fileToSave();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    expect(await saved).toBeNull();
+  });
+
+  it("forgets the form's problems once the file is read again, problems or not", async () => {
+    const h = harness();
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "";
+    h.draft.formEdited();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    await vi.waitFor(() => expect(h.draft.formProblems).toHaveLength(1));
+    h.draft.editFile("broken");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve({ problems: [{ line: 1, message: "not a section" }] });
+    await vi.waitFor(() => expect(h.draft.fileProblems).toHaveLength(1));
+    expect(h.draft.formProblems).toEqual([]);
+  });
+
   it("saves the File tab's text as it is", async () => {
     const h = harness();
     h.draft.show("file");

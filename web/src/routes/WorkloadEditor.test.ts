@@ -11,6 +11,7 @@ import {
   type WorkloadsServiceFieldsFromFileRequest,
   type WorkloadsServiceFieldsFromFileResponseSchema,
   type WorkloadsServiceFileFromFieldsRequest,
+  type WorkloadsServiceFileFromFieldsResponseSchema,
   type WorkloadsServiceUpdateRequest,
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
@@ -167,6 +168,44 @@ describe("WorkloadEditor", () => {
     await fireEvent.click(tab("Form"));
     expect(screen.getByText("a container needs an image")).toBeTruthy();
     expect(saveButton().disabled).toBe(true);
+  });
+
+  it("Save from the form sends nothing when its fields have problems, even once the File tab shows", async () => {
+    const answer = held<MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>>();
+    const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v2" }));
+    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+      fileFromFields: () => answer.promise,
+      update,
+    });
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+    await fireEvent.input(imageBox(), { target: { value: "" } });
+    await fireEvent.click(saveButton());
+    await fireEvent.click(tab("File"));
+    answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    expect(await screen.findByText("The form has problems, so this file does not have its latest changes.")).toBeTruthy();
+    await settled();
+    expect(update).not.toHaveBeenCalled();
+    expect(location.hash).toBe("#/workloads/whoami/edit");
+    await fireEvent.click(tab("Form"));
+    expect(screen.getByText("a container needs an image")).toBeTruthy();
+  });
+
+  it("stops saying the form has problems once a file has replaced the form", async () => {
+    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+      fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
+      fieldsFromFile: () => ({ problems: [{ line: 1, message: "not a section" }] }),
+    });
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+    await fireEvent.input(imageBox(), { target: { value: "" } });
+    await fireEvent.click(tab("File"));
+    const note = "The form has problems, so this file does not have its latest changes.";
+    expect(await screen.findByText(note)).toBeTruthy();
+    await typeFile("broken");
+    await fireEvent.click(tab("Form"));
+    expect(await screen.findByText("Fix the file first:")).toBeTruthy();
+    await fireEvent.click(tab("File"));
+    expect(screen.getByText("line 1: not a section")).toBeTruthy();
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("Hello world template fills the File tab with the example", async () => {
