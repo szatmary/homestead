@@ -117,12 +117,12 @@ describe("Workload", () => {
 
   it("confirms a removal, naming the container and its nodes, then calls Remove and goes to the list", async () => {
     const remove = vi.fn((_req: { name: string }) => ({}));
-    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED])), "#/workloads/whoami", remove);
+    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED, BLOCKED])), "#/workloads/whoami", remove);
     await screen.findByRole("table");
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Remove whoami?" })).toBeTruthy();
-    expect(within(dialog).getByText(/3 nodes/)).toBeTruthy();
+    expect(within(dialog).getByText(/running on 2 nodes now/)).toBeTruthy();
     expect(remove).not.toHaveBeenCalled();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));

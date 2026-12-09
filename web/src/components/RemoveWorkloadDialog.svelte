@@ -1,10 +1,11 @@
 <!-- Removes a container: every node then stops it and removes it. It names
-     the container and the number of nodes it runs on. -->
+     the container and the number of nodes running it. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { Workload, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import { REMOVE_WORKLOAD } from "../lib/outcomes";
+  import { runningOn } from "../lib/workload";
   import CallDialog from "./CallDialog.svelte";
 
   let {
@@ -20,6 +21,7 @@
   } = $props();
 
   const call = new Call(REMOVE_WORKLOAD);
+  const running = $derived(runningOn(workload));
   let frame: ReturnType<typeof CallDialog>;
 
   function remove(): void {
@@ -37,8 +39,8 @@
   {#snippet title()}Remove <bdi>{workload.name}</bdi>?{/snippet}
 
   <p>
-    Every node stops and removes it: {workload.nodes.length}
-    {workload.nodes.length === 1 ? "node" : "nodes"}.
+    Every node stops and removes it. It is running on {running}
+    {running === 1 ? "node" : "nodes"} now.
   </p>
 
   {#snippet actions()}
