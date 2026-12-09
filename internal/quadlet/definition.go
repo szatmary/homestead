@@ -93,16 +93,27 @@ func Check(name string, file []byte) (Placement, error) {
 	if err := CheckName(name); err != nil {
 		return 0, err
 	}
+	_, placement, problems := checkFile(file)
+	if len(problems) > 0 {
+		return 0, problems
+	}
+	return placement, nil
+}
+
+// checkFile applies the rules of spec §6.1 that do not depend on the
+// container's name. It returns the parsed lines even when it also returns
+// problems.
+func checkFile(file []byte) ([]line, Placement, Problems) {
 	if len(file) > MaxFileBytes {
-		return 0, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
+		return nil, 0, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
 	if !utf8.Valid(file) {
-		return 0, Problems{{0, "the file is not valid UTF-8"}}
+		return nil, 0, Problems{{0, "the file is not valid UTF-8"}}
 	}
 	lines, problems := parse(file)
 
 	var placement Placement
-	var sawHomestead, sawImage, sawPlacement bool
+	var sawHomestead, sawImage, sawPlacement, sawExec bool
 	for _, l := range lines {
 		switch {
 		case l.kind == kindHeader && l.section == homesteadSection:
@@ -125,7 +136,15 @@ func Check(name string, file []byte) (Placement, error) {
 			if l.value == "" {
 				problems = append(problems, Problem{l.number, "Image= is empty"})
 			}
+			if sawImage {
+				problems = append(problems, Problem{l.number, "Image= is set twice"})
+			}
 			sawImage = true
+		case l.section == containerSection && l.key == "Exec":
+			if sawExec {
+				problems = append(problems, Problem{l.number, "Exec= is set twice"})
+			}
+			sawExec = true
 		}
 	}
 	if !sawHomestead {
@@ -138,9 +157,9 @@ func Check(name string, file []byte) (Placement, error) {
 	}
 	if len(problems) > 0 {
 		sortProblems(problems)
-		return 0, problems
+		return lines, 0, problems
 	}
-	return placement, nil
+	return lines, placement, nil
 }
 
 // sortProblems orders problems by line, the whole-file ones last.

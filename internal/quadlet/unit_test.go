@@ -77,3 +77,13 @@ func TestCommentInsideContinuationIsSkipped(t *testing.T) {
 		t.Errorf("B line = %+v", lines[2])
 	}
 }
+
+func TestEscapedBackslashDoesNotContinue(t *testing.T) {
+	lines, problems := parse([]byte("[S]\nA=x\\\\\nB=1\nC=y\\\nz\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if len(lines) != 4 || lines[1].value != `x\\` || lines[2].key != "B" || lines[3].value != "yz" {
+		t.Errorf("lines = %+v", lines)
+	}
+}

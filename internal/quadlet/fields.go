@@ -59,44 +59,28 @@ type modelVar struct {
 	env EnvVar
 }
 
-// readModel reads file as fields. Its error is Problems.
+// readModel reads file as fields. It applies the file rules of Check, then
+// the rules only the form needs. Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, problems := parse(file)
+	lines, placement, problems := checkFile(file)
 	m := &model{lines: lines, image: -1, exec: -1}
-	placement := -1
+	m.fields.Placement = placement
 	for i, l := range lines {
 		if l.kind != kindAssignment {
 			continue
-		}
-		problem := func(format string, args ...any) {
-			problems = append(problems, Problem{l.number, fmt.Sprintf(format, args...)})
 		}
 		setting := func() {
 			m.settings = append(m.settings, Setting{l.number, l.section, l.key, l.value})
 		}
 		switch {
-		case l.section == homesteadSection && l.key == "Placement":
-			switch {
-			case placement >= 0:
-				problem("Placement= is set twice")
-			case l.value != "every-node":
-				problem("Placement=%s is not a placement; the only one is Placement=every-node", l.value)
-			default:
-				placement = i
-				m.fields.Placement = PlacementEveryNode
-			}
+		case l.section == homesteadSection:
+			// Placement= is modelled; checkFile refuses any other key.
 		case l.section != containerSection:
 			setting()
 		case l.key == "Image":
-			if m.image >= 0 {
-				problem("Image= is set twice")
-			}
 			m.image = i
 			m.fields.Image = l.value
 		case l.key == "Exec":
-			if m.exec >= 0 {
-				problem("Exec= is set twice")
-			}
 			m.exec = i
 			m.fields.Command = l.value
 		case l.key == "PublishPort":
@@ -111,7 +95,7 @@ func readModel(file []byte) (*model, error) {
 			m.envAt = append(m.envAt, i)
 			vars, err := parseEnvironment(l.value)
 			if err != nil {
-				problem("Environment=: %v", err)
+				problems = append(problems, Problem{l.number, fmt.Sprintf("Environment=: %v", err)})
 			}
 			for _, v := range vars {
 				m.env = append(m.env, modelVar{i, v})
@@ -207,11 +191,23 @@ func checkFields(f Fields) error {
 		}
 		return true
 	}
+	if f.Placement != PlacementEveryNode {
+		add("the placement must be every-node, the only one")
+	}
 	if f.Image == "" {
 		add("a container needs an image")
 	}
-	noNewline("the image", f.Image)
-	noNewline("the command", f.Command)
+	oneLine := func(what, s string) {
+		switch {
+		case !noNewline(what, s):
+		case s != strings.TrimSpace(s):
+			add("%s has white space at its start or end", what)
+		case endsInContinuation(s):
+			add("%s ends in a \\, which would join the next line to it; write \\\\ for a backslash", what)
+		}
+	}
+	oneLine("the image", f.Image)
+	oneLine("the command", f.Command)
 	for _, p := range f.Ports {
 		if p.Host == 0 || p.Container == 0 {
 			add("port %d:%d is not valid: ports run from 1 to 65535", p.Host, p.Container)
@@ -289,11 +285,9 @@ func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert
 func (m *model) edit(f Fields) []byte {
 	e := &editor{lines: m.lines, replace: map[int]string{}, remove: map[int]bool{}, insert: map[int][]string{}}
 
+	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image
-	if imageAt < 0 {
-		imageAt = m.containerEnd(e)
-		e.add(imageAt, "Image="+f.Image)
-	} else if m.fields.Image != f.Image {
+	if m.fields.Image != f.Image {
 		e.replace[imageAt] = "Image=" + f.Image
 	}
 
@@ -367,34 +361,6 @@ func (m *model) rewriteEnvironment(e *editor, changed map[int]*EnvVar) {
 			e.replace[at] = "Environment=" + strings.Join(words[at], " ")
 		}
 	}
-}
-
-// containerEnd returns the line after which a new [Container] key goes:
-// the section's last assignment, or its header. Without the section it
-// adds one at the end of the file and returns its header's line.
-func (m *model) containerEnd(e *editor) int {
-	header := -1
-	last := -1
-	for i, l := range m.lines {
-		if l.section != containerSection {
-			continue
-		}
-		if l.kind == kindHeader && header < 0 {
-			header = i
-		}
-		if l.kind == kindAssignment {
-			last = i
-		}
-	}
-	switch {
-	case last >= 0:
-		return last
-	case header >= 0:
-		return header
-	}
-	end := len(m.lines) - 1
-	e.add(end, "[Container]")
-	return end
 }
 
 // assemble joins the edited lines. Lines it writes take the file's own

@@ -75,7 +75,7 @@ func parse(file []byte) ([]line, Problems) {
 				}
 				break
 			}
-			if !isComment(content) && strings.HasSuffix(content, `\`) && len(rest) > 0 {
+			if !isComment(content) && endsInContinuation(content) && len(rest) > 0 {
 				text.WriteString(strings.TrimSuffix(content, `\`))
 				continue
 			}
@@ -126,4 +126,11 @@ func parse(file []byte) ([]line, Problems) {
 // isComment reports whether a trimmed line starts a comment.
 func isComment(content string) bool {
 	return strings.HasPrefix(content, "#") || strings.HasPrefix(content, ";")
+}
+
+// endsInContinuation reports whether a trimmed line ends in a backslash
+// that continues it onto the next line: an odd number of them, since \\
+// is an escaped backslash.
+func endsInContinuation(content string) bool {
+	return (len(content)-len(strings.TrimRight(content, `\`)))%2 == 1
 }
