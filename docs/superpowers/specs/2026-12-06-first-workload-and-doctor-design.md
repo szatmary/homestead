@@ -195,8 +195,9 @@ Placement=every-node
   - 1 to 63 characters;
   - starting and ending with a letter or digit.
 
-  A name never changes. Renaming means removing the container and creating
-  it again.
+  The name `new` is refused, because the page's `#/workloads/new` is the
+  editor. A name never changes: renaming means removing the container and
+  creating it again.
 - **`[Container]`** is required, with an `Image=` key. Everything else in
   the file is Podman's business and passes through unchanged.
 - **Size:** the whole file is at most 64 KiB.
@@ -325,10 +326,23 @@ and every 10 seconds. A pass:
    - For each container, the file is `homestead-<name>.container`. Its
      content is one comment line saying Homestead wrote the file and will
      overwrite changes, then the stored file with `[Homestead]` removed.
+   - **A longer start timeout** (my call): if the file sets no
+     `TimeoutStartSec=` in `[Service]`, the written file gets
+     `TimeoutStartSec=900` there, adding the section if needed. systemd's
+     default of 90 seconds includes the image pull, which a large image
+     over a Pi's Wi-Fi can exceed forever. A value the file sets wins.
    - A missing or different file is written atomically, by writing a
-     temporary file in the same directory and renaming it, with mode 0644.
+     temporary file in the same directory and renaming it, with mode 0600.
+     It is readable by root alone, since environment values may be
+     private (6.8).
    - A `homestead-*.container` file that is not in the list is removed
      after its unit is stopped.
+   - **Homestead knows its own files by their first line,** the comment
+     it writes, not by their name alone (my call). A file named
+     `homestead-<name>.container` that lacks it was written by someone
+     else: it is never removed or overwritten. A container whose file
+     would overwrite it is *failed*: "a file Homestead did not write is
+     called homestead-<name>.container".
    - If any file changed, systemd is reloaded (D-Bus `Reload`), which runs
      Podman's quadlet generator.
    - The files get no `[Install]` section added. The daemon starts them, at
@@ -432,6 +446,12 @@ A new `WorkloadsService` has these calls:
   it". That is my call.
 - **Create and Update with fields** produce the file through
   `FileFromFields`. What is stored is always a file.
+- **Conditional writes.** Create's refusal of a name in use and Update's
+  version check happen on the leader under its write lock, in one step with
+  the write. A new `Core.WriteIf` reads the key and checks a condition
+  before writing, as `UpdateNode` already does for node records.
+- **Request size.** The API's request limit (`maxRequestBytes`, 64 KiB
+  today) rises to 256 KiB, so that a 64 KiB file fits in a JSON request.
 - **The open cluster.** While the cluster is open (no admin password set),
   Create, Update and Remove are allowed with no credential, like every
   other call but token creation (owner, 2026-12-06). The cost is accepted:
@@ -542,6 +562,16 @@ whoami   traefik/whoami       ●●●●●●●  running on 5 of 7   1 faile
 pass`, or `Doctor: 1 problem on 1 node`. Offline nodes are not counted,
 since the Overview already shows them.
 
+**The header's health line** (`clusterHealth`) also counts Doctor problems
+and failed containers, as the spec's "an unhealthy workload counts as
+something wrong" asks. A blocked container is not counted again: its Doctor
+problem already is. The non-Linux note is never counted. That is my call.
+
+**Environment values are not secret.** The store, every node's quadlet
+file and the API all hold them in plain text, and any read-scoped token can
+see them. Until secrets come to workloads, the editor says so under the
+Environment field. That is my call.
+
 ### 6.9 Keeping Docker possible
 
 The owner wants Docker later. This slice does five things so that Docker
@@ -589,6 +619,13 @@ Exec=sh -c "echo hello from %H > /tmp/index.html && exec httpd -f -p 8088 -h /tm
   changed by other software (Docker sets forwarding to drop) still serves
   it. Port 8088 is free on all seven test nodes.
 - **The page shows no Open link for it,** because it publishes no port.
+
+**A known gap.** A node whose firewall drops forwarded traffic, as
+Docker's rules may, can run a container that publishes a port through
+Podman's bridge network while the port does not answer from other
+machines. systemd still reports the container as running. This slice does
+not detect that. Verification step 5 records what the one such test node
+(it has Docker installed) does. A Doctor check for it comes later.
 - **`%H`** is systemd's hostname specifier. It is expanded when the unit
   starts, so the file names no machine.
 
