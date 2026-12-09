@@ -34,8 +34,9 @@ func spec(name string, version int) Spec {
 
 // fakeEngine is an Engine in memory: the files Homestead wrote, the units
 // systemd has of them, and a record of every call. A start leaves a unit
-// active, from the clock's time, with systemd's count of its restarts begun
-// again from zero, as systemd's own start does.
+// active, from the clock's time, as though its job ran at once, with
+// systemd's count of its restarts begun again from zero, as systemd's own
+// start does.
 type fakeEngine struct {
 	clock clock.Clock
 
@@ -47,6 +48,7 @@ type fakeEngine struct {
 	noUnit   map[string]bool      // the containers whose files Podman's generator makes no unit of
 	startsTo map[string]string    // the ActiveState a start leaves a container's unit in, if not "active"
 	errs     map[string]error     // the error of a call, by its record in calls
+	during   map[string]func()    // what happens while a call runs, by its record in calls
 }
 
 func newFakeEngine(c clock.Clock) *fakeEngine {
@@ -58,12 +60,17 @@ func newFakeEngine(c clock.Clock) *fakeEngine {
 		noUnit:   map[string]bool{},
 		startsTo: map[string]string{},
 		errs:     map[string]error{},
+		during:   map[string]func(){},
 	}
 }
 
-// record records call, and returns the error the test set for it.
+// record records call, runs what the test set to happen during it, and
+// returns the error the test set for it.
 func (e *fakeEngine) record(call string) error {
 	e.calls = append(e.calls, call)
+	if during := e.during[call]; during != nil {
+		during()
+	}
 	return e.errs[call]
 }
 
@@ -185,6 +192,13 @@ func (e *fakeEngine) failCall(call string, err error) {
 	} else {
 		e.errs[call] = err
 	}
+}
+
+// whileCalling makes during happen while call runs, from now on.
+func (e *fakeEngine) whileCalling(call string, during func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.during[call] = during
 }
 
 // setForeign gives the node a file for the container name that Homestead
@@ -335,7 +349,7 @@ func TestNoChecksYetTouchesNothing(t *testing.T) {
 
 		x.r.SetChecks(canRun)
 		x.settle()
-		x.wantActions("Write a", "Start a")
+		x.wantActions("Write a", "Reload", "Start a")
 		x.wantStatuses(running("a", t0.Add(PassInterval), 0))
 	})
 }
@@ -434,7 +448,7 @@ func TestForeignFileFails(t *testing.T) {
 		x.r.SetChecks(canRun)
 		x.r.SetList([]Spec{spec("a", 1)})
 		x.start()
-		x.wantCalls("Installed", "Write a")
+		x.wantCalls("Installed", "Write a", "Reload")
 		x.wantStatuses(Status{Name: "a", State: StateFailed, Detail: ErrForeignFile.Error()})
 
 		x.after(PassInterval)
@@ -455,7 +469,7 @@ func TestStartLimit(t *testing.T) {
 			x.r.SetChecks(canRun)
 			x.r.SetList([]Spec{spec("a", 1)})
 			x.start()
-			x.wantActions("Write a", "Start a")
+			x.wantActions("Write a", "Reload", "Start a")
 			x.wantStatuses(failed(t0.Add(StartLimit)))
 
 			for range StartLimit/PassInterval - 1 {
@@ -476,16 +490,16 @@ func TestStartLimit(t *testing.T) {
 	t.Run("the start fails", func(t *testing.T) {
 		reconcile(t, func(x *harness) {
 			failed := func(next time.Time) Status {
-				return Status{Name: "a", State: StateFailed, Detail: "the job failed", NextStart: next}
+				return Status{Name: "a", State: StateFailed, Detail: "the system bus refused the call", NextStart: next}
 			}
 			x.engine.install(spec("a", 1), UnitState{Found: true, Active: "inactive"})
-			x.engine.failCall("Start a", errors.New("the job failed"))
+			x.engine.failCall("Start a", errors.New("the system bus refused the call"))
 			x.r.SetChecks(canRun)
 			x.r.SetList([]Spec{spec("a", 1)})
 			x.start()
-			x.wantActions("Write a", "Start a")
+			x.wantActions("Write a", "Reload", "Start a")
 			x.wantStatuses(failed(t0.Add(StartLimit)))
-			x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=start its unit: the job failed")
+			x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=start its unit: the system bus refused the call")
 
 			for range StartLimit/PassInterval - 1 {
 				x.after(PassInterval)
@@ -526,6 +540,9 @@ func TestStateMapping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reconcile(t, func(x *harness) {
 				x.engine.install(spec("a", 1), tc.unit)
+				if !tc.unit.Found {
+					x.engine.setNoUnit("a")
+				}
 				if tc.startsTo != "" {
 					x.engine.setStartsTo("a", tc.startsTo)
 				}
@@ -559,7 +576,7 @@ func TestRestarts(t *testing.T) {
 			x.r.SetChecks(canRun)
 			x.r.SetList([]Spec{spec("a", 1)})
 			x.start()
-			x.wantActions("Write a")
+			x.wantActions("Write a", "Reload")
 			x.wantStatuses(running("a", before, 0))
 
 			x.engine.update("a", func(u *UnitState) { u.Active, u.Result = "failed", "exit-code" })
@@ -585,7 +602,7 @@ func TestRestarts(t *testing.T) {
 			x.engine.update("a", func(u *UnitState) { u.SystemdRestarts = 6 })
 			x.after(PassInterval)
 			x.wantStatuses(running("a", before, 2))
-			x.wantActions("Write a", "Write a")
+			x.wantActions("Write a", "Reload", "Write a")
 
 			// systemd gives up on the unit after one more restart; the
 			// reconciler's start is one more, and systemd counts from zero
@@ -625,7 +642,7 @@ func TestRestarts(t *testing.T) {
 			for range StartLimit / PassInterval {
 				x.after(PassInterval)
 			}
-			x.wantActions("Write a", "Start a", "Write a", "Write a", "Write a", "Write a", "Write a", "Write a", "Start a")
+			x.wantActions("Write a", "Reload", "Start a", "Write a", "Write a", "Write a", "Write a", "Write a", "Write a", "Start a")
 			x.wantStatuses(Status{Name: "a", State: StateFailed, Detail: "exit-code", NextStart: t0.Add(2 * StartLimit)})
 		})
 	})
@@ -653,6 +670,50 @@ func TestFailedReloadIsRetriedBeforeTheRestart(t *testing.T) {
 		x.wantActions("Write a", "Reload", "Restart a")
 		x.wantStatuses(running("a", t0.Add(2*PassInterval), 0))
 		x.lines.Want(x.t, "INFO reloading the engine works again")
+	})
+}
+
+// A daemon that stopped between a write and its reload left a file that is
+// no change to the next one: its first pass with a list reloads once all
+// the same, so the file gets its unit.
+func TestFirstListPassReloads(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.install(spec("a", 1), UnitState{}) // written, but not yet made a unit
+		x.r.SetChecks(canRun)
+		x.r.SetList([]Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantStatuses(running("a", t0, 0))
+
+		x.after(PassInterval)
+		x.wantActions("Write a")
+	})
+}
+
+// A start cut short because the node stops is no failure, and holds back
+// no start: the next Run reads the unit and starts it at once.
+func TestStartCutShortIsNoFailure(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.install(spec("a", 1), UnitState{Found: true, Active: "inactive"})
+		x.r.SetList([]Spec{spec("a", 1)})
+		x.start() // no checks yet: the pass touches nothing
+		x.engine.failCall("Start a", context.Canceled)
+		x.engine.whileCalling("Start a", x.cancel)
+		x.r.SetChecks(canRun)
+		x.settle()
+		if err := <-x.done; err != nil {
+			x.t.Errorf("Run returned %v once its context ended, want nil", err)
+		}
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantStatuses()
+		x.lines.Want(x.t)
+
+		x.engine.failCall("Start a", nil)
+		x.engine.whileCalling("Start a", nil)
+		x.start()
+		x.wantActions("Write a", "Start a")
+		x.wantStatuses(running("a", t0, 0))
+		x.lines.Want(x.t)
 	})
 }
 

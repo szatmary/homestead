@@ -65,7 +65,11 @@ type Reconciler struct {
 
 	// Only Run's goroutine uses the rest.
 	containers map[string]*container // what the passes remember of each container
-	reloadDue  bool                  // a file changed or was removed, and the engine has not reloaded since
+	// reloadDue is whether a file changed or was removed, and the engine
+	// has not reloaded since. It is true at first: a daemon that stopped
+	// between a write and its reload left one due, and the file it wrote
+	// is no change to the next.
+	reloadDue bool
 }
 
 // container is what the reconciler remembers of a container between
@@ -91,6 +95,7 @@ func NewReconciler(e Engine, c clock.Clock, log *slog.Logger) *Reconciler {
 		containerFailures: failurelog.New[string](log, slog.LevelError, "container"),
 		due:               make(chan struct{}, 1),
 		containers:        map[string]*container{},
+		reloadDue:         true,
 	}
 }
 
@@ -291,8 +296,13 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (St
 		return c.status(name, u, nil)
 	}
 	restart := c.restartDue
-	c.lastStart = now
-	c.startErr = r.engine.Start(ctx, name, restart)
+	err = r.engine.Start(ctx, name, restart)
+	if err != nil && ctx.Err() != nil {
+		// Cut short because the node stops: no failure, and no start that
+		// holds the next back. The next pass reads the unit and decides.
+		return c.status(name, u, nil)
+	}
+	c.lastStart, c.startErr = now, err
 	if c.startErr != nil {
 		return c.status(name, u, nil)
 	}

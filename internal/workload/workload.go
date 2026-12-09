@@ -97,7 +97,9 @@ type Engine interface {
 	// unit of each.
 	Reload(ctx context.Context) error
 	// Start starts the container's unit, or restarts it if restart is true,
-	// which starts it if it is stopped. It waits for the result.
+	// which starts it if it is stopped. It returns once the start is queued,
+	// and does not wait for its result, which may take minutes while an
+	// image downloads: State says how the start goes.
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
