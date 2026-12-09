@@ -14,6 +14,7 @@ import {
   ClusterServiceInfoResponseSchema,
   ClusterSnapshotSchema,
   DiskMeasurementSchema,
+  DoctorCheckSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
   NodeDiskSchema,
@@ -27,12 +28,18 @@ import {
   TokenSchema,
   TokenScope,
   TokenService,
+  WorkloadsService,
+  WorkloadsServiceWatchResponseSchema,
+  WorkloadsViewSchema,
   type ClusterSnapshot,
+  type DoctorCheck,
   type GpuUsage,
   type Node,
   type NodesServiceWatchResponse,
   type NodeUsage,
   type Token,
+  type WorkloadsView,
+  type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
 import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
 
@@ -136,6 +143,14 @@ function latest(id: string): NodeUsage {
   return last;
 }
 
+function passingChecks(): DoctorCheck[] {
+  return [
+    create(DoctorCheckSchema, { name: "Linux", ok: true, found: "Debian 13" }),
+    create(DoctorCheckSchema, { name: "Podman", ok: true, found: "5.4.2" }),
+    create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
+  ];
+}
+
 export function leaderNode(): Node {
   return create(NodeSchema, {
     id: LEADER_ID,
@@ -162,6 +177,7 @@ export function leaderNode(): Node {
     leader: true,
     ranked: true,
     eligible: true,
+    checks: passingChecks(),
   });
 }
 
@@ -187,6 +203,16 @@ export function eligibleNode(): Node {
     connected: true,
     ranked: true,
     missingDataKey: true,
+    checks: [
+      create(DoctorCheckSchema, { name: "Linux", ok: true, found: "Debian 13" }),
+      create(DoctorCheckSchema, {
+        name: "Podman",
+        ok: false,
+        found: "not installed",
+        fix: "sudo apt install podman",
+      }),
+      create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
+    ],
   });
 }
 
@@ -210,6 +236,8 @@ export function offlineWorkerNode(): Node {
     reportedTime: timestampFromDate(WORKER_LAST_HEARD),
     connected: false,
     lastHeard: timestampFromDate(WORKER_LAST_HEARD),
+    // What it found before it went offline: the page does not show it.
+    checks: [create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "sudo apt install podman" })],
   });
 }
 
@@ -287,6 +315,7 @@ export interface FixtureOverrides {
   tokens?: Partial<ServiceImpl<typeof TokenService>>;
   cluster?: Partial<ServiceImpl<typeof ClusterService>>;
   nodes?: Partial<ServiceImpl<typeof NodesService>>;
+  workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -300,6 +329,20 @@ export async function* snapshotThenHold(
   signal: AbortSignal,
 ): AsyncGenerator<NodesServiceWatchResponse> {
   yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: snapshot } });
+  await untilAborted(signal);
+}
+
+// The containers of the fixture cluster: none yet.
+export function fixtureWorkloads(): WorkloadsView {
+  return create(WorkloadsViewSchema, { workloads: [] });
+}
+
+// A workloads Watch stream: the view, then nothing until the caller ends it.
+export async function* viewThenHold(
+  view: WorkloadsView,
+  signal: AbortSignal,
+): AsyncGenerator<WorkloadsServiceWatchResponse> {
+  yield create(WorkloadsServiceWatchResponseSchema, { view });
   await untilAborted(signal);
 }
 
@@ -415,6 +458,13 @@ export function fixtureTransport(
         return { confirmed: true };
       },
       ...overrides.nodes,
+    });
+    service(WorkloadsService, {
+      async *watch(_req, ctx) {
+        session();
+        yield* viewThenHold(fixtureWorkloads(), ctx.signal);
+      },
+      ...overrides.workloads,
     });
   });
 }

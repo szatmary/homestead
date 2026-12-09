@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nodeHref, parseRoute } from "./route";
+import { nodeHref, parseRoute, workloadEditHref, workloadHref } from "./route";
 
 const ID = "6f1c2b9e-3d4a-4e5f-8a7b-0c1d2e3f4a5b";
 
@@ -10,19 +10,38 @@ describe("parseRoute", () => {
     expect(parseRoute("#/")).toEqual({ page: "overview" });
   });
 
-  it("opens the node list, a node, and the settings", () => {
+  it("opens the node list, a node, the Doctor, and the settings", () => {
     expect(parseRoute("#/nodes")).toEqual({ page: "nodes" });
     expect(parseRoute(`#/nodes/${ID}`)).toEqual({ page: "node", id: ID });
+    expect(parseRoute("#/doctor")).toEqual({ page: "doctor" });
     expect(parseRoute("#/settings")).toEqual({ page: "settings" });
   });
 
+  it("opens the container list, the editor for a new one, a container, and its editor", () => {
+    expect(parseRoute("#/workloads")).toEqual({ page: "workloads" });
+    expect(parseRoute("#/workloads/new")).toEqual({ page: "workload-new" });
+    expect(parseRoute("#/workloads/hello")).toEqual({ page: "workload", name: "hello" });
+    expect(parseRoute("#/workloads/hello/edit")).toEqual({ page: "workload-edit", name: "hello" });
+  });
+
   it("says when no page has the hash", () => {
-    expect(parseRoute("#/workloads")).toEqual({ page: "missing", hash: "#/workloads" });
+    expect(parseRoute("#/workloads/hello/more")).toEqual({ page: "missing", hash: "#/workloads/hello/more" });
     expect(parseRoute(`#/nodes/${ID}/more`)).toEqual({ page: "missing", hash: `#/nodes/${ID}/more` });
   });
 
   it("says no page has a node hash whose escapes are malformed", () => {
     expect(parseRoute("#/nodes/%E0%A4%A")).toEqual({ page: "missing", hash: "#/nodes/%E0%A4%A" });
+  });
+
+  it("says no page has a container hash whose escapes are malformed", () => {
+    expect(parseRoute("#/workloads/%E0%A4%A")).toEqual({ page: "missing", hash: "#/workloads/%E0%A4%A" });
+  });
+
+  it("reads back the hashes that workloadHref and workloadEditHref write", () => {
+    expect(workloadHref("hello")).toBe("#/workloads/hello");
+    expect(workloadEditHref("hello")).toBe("#/workloads/hello/edit");
+    expect(parseRoute(workloadHref("a/b c"))).toEqual({ page: "workload", name: "a/b c" });
+    expect(parseRoute(workloadEditHref("a/b c"))).toEqual({ page: "workload-edit", name: "a/b c" });
   });
 
   it("reads back the hash that nodeHref writes", () => {

@@ -1,8 +1,9 @@
 // The one cluster status the header shows, computed from the Watch store's
 // top-level values (public.proto, NodesService.Watch).
 
-import type { Node, SkewedPair } from "../gen/homestead/v1/public_pb";
-import { NodeState } from "../gen/homestead/v1/records_pb";
+import type { Node, SkewedPair, WorkloadsView } from "../gen/homestead/v1/public_pb";
+import { NodeState, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { doctorTally } from "./doctor";
 
 export interface ClusterView {
   readonly nodes: ReadonlyMap<string, Node>;
@@ -21,9 +22,12 @@ function count(n: number, one: string, many: string): string {
 }
 
 // The cluster is healthy unless it has no leader, an APPROVED node that is
-// not connected, a node missing the data key, or a skewed pair. Each cause
-// has its own words; several are joined, the most serious first.
-export function clusterHealth(view: ClusterView): Health {
+// not connected, a node missing the data key, a skewed pair, a Doctor
+// problem on a connected node, or a container FAILED on a node. A BLOCKED
+// container is not counted: its Doctor problem is. workloads is undefined
+// until the first view arrives, which counts no container. Each cause has
+// its own words; several are joined, the most serious first.
+export function clusterHealth(view: ClusterView, workloads: WorkloadsView | undefined): Health {
   const problems: string[] = [];
   if (view.leaderId === "") problems.push("no leader");
   let offline = 0;
@@ -37,6 +41,13 @@ export function clusterHealth(view: ClusterView): Health {
   if (view.skewedPairs.length > 0) {
     problems.push(`clocks skewed on ${count(view.skewedPairs.length, "pair", "pairs")} of nodes`);
   }
+  const doctor = doctorTally(view.nodes.values()).problems;
+  if (doctor > 0) problems.push(count(doctor, "Doctor problem", "Doctor problems"));
+  const failed = workloads?.workloads.reduce(
+    (n, w) => n + w.nodes.filter((on) => on.state === WorkloadState.FAILED).length,
+    0,
+  );
+  if (failed !== undefined && failed > 0) problems.push(count(failed, "container failure", "container failures"));
   if (problems.length === 0) return { healthy: true, text: "all healthy" };
   return { healthy: false, text: problems.join(" · ") };
 }

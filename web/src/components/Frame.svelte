@@ -1,6 +1,8 @@
 <!-- The page's frame: while the cluster has no password, the red banner
      that says so; a header with the one cluster status and a log-out button;
-     a sidebar of the areas that exist; and the page the hash names. -->
+     a sidebar of the areas that exist; and the page the hash names. The
+     container routes parse, but no page for them exists yet, so they show
+     "No such page". -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Clients } from "../lib/api";
@@ -9,6 +11,8 @@
   import { parseRoute } from "../lib/route";
   import OpenBanner from "./OpenBanner.svelte";
   import type { ClusterStore } from "../lib/state.svelte";
+  import type { WorkloadsStore } from "../lib/workloads.svelte";
+  import Doctor from "../routes/Doctor.svelte";
   import NodeDetail from "../routes/NodeDetail.svelte";
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
@@ -17,12 +21,14 @@
   let {
     clients,
     store,
+    workloads,
     open,
     firstPassword,
     session,
   }: {
     clients: Clients;
     store: ClusterStore;
+    workloads: WorkloadsStore;
     // No admin password is set: every call is allowed with no session.
     open: boolean;
     firstPassword: FirstPassword;
@@ -39,7 +45,7 @@
   });
 
   const route = $derived(parseRoute(hash));
-  const health = $derived(clusterHealth(store));
+  const health = $derived(clusterHealth(store, workloads.view));
 
   const logoutCall = new Call();
 
@@ -71,12 +77,14 @@
   <nav class="side" aria-label="Areas">
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
+    <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
   </nav>
 
   <main class="page">
     {#if !store.live}<p class="notice">Live updates paused; reconnecting…</p>{/if}
     {#if store.error}<p class="error" role="alert"><bdi>{store.error}</bdi></p>{/if}
+    {#if workloads.error}<p class="error" role="alert"><bdi>{workloads.error}</bdi></p>{/if}
     {#if logoutCall.error}<p class="error" role="alert"><bdi>{logoutCall.error}</bdi></p>{/if}
 
     {#if route.page === "overview"}
@@ -87,11 +95,13 @@
       {#key route.id}
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
       {/key}
+    {:else if route.page === "doctor"}
+      <Doctor {store} />
     {:else if route.page === "settings"}
       <Settings {clients} {open} {session} />
     {:else}
       <h1>No such page</h1>
-      <p>Nothing is at <bdi>{route.hash}</bdi>. <a href="#/">Go to the overview.</a></p>
+      <p>Nothing is at <bdi>{hash}</bdi>. <a href="#/">Go to the overview.</a></p>
     {/if}
   </main>
 </div>
