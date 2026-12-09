@@ -51,7 +51,12 @@ choice below prefers the simple, predictable behaviour.
   the scheduler.
 - Secrets, volumes, health checks, failover settings, the web proxy,
   workload names, shells inside containers, logs on the page.
-- The Podman REST API. This slice reads state from systemd (see 4.4).
+- The Podman REST API. This slice reads state from systemd (see 5.4).
+- Docker. The owner wants it later, because Homestead is for other people
+  and some prefer Docker. Podman comes first (owner, 2026-12-09). The
+  Doctor's checks are therefore written for Podman alone.
+- Each container's CPU and memory use. Monitoring in this slice is each
+  node's state for each workload.
 - The macOS backend and the *application* kind.
 - Quadlet types other than `.container` (`.pod`, `.volume`, `.network`,
   `.kube`, `.image`, `.build`).

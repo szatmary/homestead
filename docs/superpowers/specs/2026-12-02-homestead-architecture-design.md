@@ -642,6 +642,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
 
 ## 17. Future list
 
+- Docker as a container engine beside Podman. Homestead is for other
+  people's clusters too, and some prefer Docker (owner, 2026-12-09). Podman
+  comes first. How a Docker user describes a container (the quadlet,
+  translated, or compose files) is settled when Docker is designed.
 - MQTT: an embedded broker and a cluster event feed, possibly serving as the
   household broker for home-automation devices.
 - TinyGo microcontroller clients (dependent on MQTT).
