@@ -330,7 +330,9 @@ volume available at the right path before the workload starts.
 - **Kinds:** two, both long-running. A *quadlet* is a container run through
   Podman. An *application* is a program run directly on the node. The cluster
   keeps each one running and restarts it if it stops. There are no timed
-  jobs.
+  jobs. The container kind is written as a quadlet file and run by an
+  engine, Podman for now; its record kind is `container`, so that a second
+  engine, Docker, can be added later (2026-12-09).
 - **Placement:** workloads may restrict which nodes they run on. Each node
   has a setting meaning "run nothing here unless a workload asks for this
   node by name". This is separate from leader eligibility; a node can have
@@ -633,6 +635,8 @@ owner moved it to the end (2026-12-06). The owner then began Workloads
 ahead of remote access, with a first slice: a hello-world quadlet run on
 every node with Podman, and a Doctor tab that shows which nodes lack the
 software workloads need (`2026-12-06-first-workload-and-doctor-design.md`).
+That slice also brings creating, editing and removing containers on the
+page forward from project 5 (owner, 2026-12-09).
 
 The core is first because everything else reads and writes the store and
 goes through the API. Remote access is second because it is small and makes
