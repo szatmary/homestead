@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -519,14 +518,8 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
-	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
-	if err != nil {
-		t.Fatal(err)
-	}
+	writeWorkload(t, first, "hello", examples.Hello())
 	key := store.Key{Kind: store.KindWorkload, ID: "hello"}
-	if err := first.Write(key, value, false); err != nil {
-		t.Fatal(err)
-	}
 	want, ok, err := first.Store().Get(key)
 	if err != nil || !ok {
 		t.Fatalf("the first node's workload record: %v, %v", ok, err)

@@ -392,15 +392,20 @@ func (c *Core) takeOwnRecordFrom(ctx context.Context, h *holding, peer uuid.UUID
 }
 
 // removed ends this node as a member, which cause ended (spec §12, "How a
-// removed node finds out"): with nothing of the node running, it closes the
+// removed node finds out"): with nothing of the node running, the reconciler
+// included, it removes the node's containers (removeWorkloads), closes the
 // store, deletes the node's cluster files (nodefiles.WipeCluster), and
 // returns an error that satisfies errors.Is(err, ErrNodeRemoved), wrapping
 // cause. It logs the end at Info if this node asked to leave (departing),
 // and at Warn if another node removed it. The node is then uninitialized:
 // the daemon starts it again as such, with a new Core (NewCore). An error
 // deleting the files is joined to it: the node, still a member on disk, is
-// refused as removed when it starts again, and deletes them then.
+// refused as removed when it starts again, and removes its containers and
+// deletes its files then.
 func (c *Core) removed(cause error) error {
+	// The containers first: a node stopped before its files are deleted is
+	// still a member on disk, and removes them again as it is refused.
+	c.removeWorkloads()
 	var errs []error
 	if h := c.release(); h != nil {
 		if err := h.store.Close(); err != nil {

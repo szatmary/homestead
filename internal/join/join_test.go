@@ -31,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // These tests call the leader's side of the exchange directly, on a new
@@ -66,6 +67,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
+		Engine:     workloadtest.New(fake),
 		Log:        slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

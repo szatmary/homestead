@@ -1,0 +1,83 @@
+package workloadtest
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+var t0 = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+// A container goes as it does on a node: its file is written, a reload
+// makes its unit, inactive, and a start makes it active from the clock's
+// time. Writing the same file again changes nothing; removing it takes the
+// file and the unit away.
+func TestEngineRunsAContainer(t *testing.T) {
+	ctx := t.Context()
+	e := New(clock.NewFake(t0))
+	hello := workload.Spec{Name: "hello", Quadlet: []byte("[Container]\nImage=hello\n")}
+	if changed, err := e.Write(ctx, hello); err != nil || !changed {
+		t.Fatalf("the first Write = %v, %v; want changed", changed, err)
+	}
+	if changed, err := e.Write(ctx, hello); err != nil || changed {
+		t.Fatalf("Write of the same file = %v, %v; want unchanged", changed, err)
+	}
+	if err := e.Start(ctx, "hello", false); err == nil {
+		t.Fatal("Start before a Reload made the unit worked")
+	}
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := e.State(ctx, "hello"); err != nil || u != (workload.UnitState{Found: true, Active: "inactive"}) {
+		t.Fatalf("after the Reload, the unit is %+v, %v; want found and inactive", u, err)
+	}
+	if err := e.Start(ctx, "hello", true); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.Unit("hello"); u.Active != "active" || !u.ActiveSince.Equal(t0) {
+		t.Fatalf("after the Restart, the unit is %+v, want active since %v", u, t0)
+	}
+	if names, err := e.Installed(ctx); err != nil || !slices.Equal(names, []string{"hello"}) {
+		t.Fatalf("Installed = %v, %v; want [hello]", names, err)
+	}
+	if err := e.Remove(ctx, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Files()) != 0 || e.Unit("hello").Found {
+		t.Errorf("after Remove, the files are %v and the unit %+v; want none", slices.Collect(maps.Keys(e.Files())), e.Unit("hello"))
+	}
+	want := []string{"Write hello", "Write hello", "Start hello", "Reload", "State hello", "Restart hello", "Installed", "Remove hello"}
+	if got := e.Take(); !slices.Equal(got, want) {
+		t.Errorf("the calls were %q, want %q", got, want)
+	}
+}
+
+// What During sets runs as its call does, with the call's context, and its
+// error is the call's, which then does nothing more.
+func TestDuringFailsTheCall(t *testing.T) {
+	e := New(clock.NewFake(t0))
+	e.Install("hello", []byte("[Container]\nImage=hello\n"))
+	errNo := errors.New("no")
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "the call's")
+	var got any
+	e.During("Remove hello", func(ctx context.Context) error {
+		got = ctx.Value(key{})
+		return errNo
+	})
+	if err := e.Remove(ctx, "hello"); !errors.Is(err, errNo) {
+		t.Fatalf("Remove = %v, want what During returned", err)
+	}
+	if got != "the call's" {
+		t.Errorf("During ran with the context value %v, want the call's", got)
+	}
+	if _, ok := e.Files()["hello"]; !ok {
+		t.Error("the Remove that During failed removed the file")
+	}
+}

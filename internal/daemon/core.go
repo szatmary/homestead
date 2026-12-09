@@ -48,6 +48,8 @@
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
 //     and sweeping expired sessions;
+//   - workloads.go: this node's containers: the Doctor, the reconciler and
+//     its list, and the removal of every container as the node leaves;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -73,6 +75,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
@@ -83,6 +86,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // Config is what a node is run with. Every field is required.
@@ -114,7 +118,11 @@ type Config struct {
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
-	Log *slog.Logger
+	// Engine runs the node's containers, and the Doctor's checks of what it
+	// needs to (workloads.go). The daemon passes podman.New's; tests pass
+	// one in memory (workloadtest).
+	Engine workload.Engine
+	Log    *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
@@ -135,6 +143,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Listen", cfg.Listen == nil},
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
+		{"Engine", cfg.Engine == nil},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
@@ -310,6 +319,24 @@ type Core struct {
 	// usage sample (setUsage), which its heartbeats wait for.
 	listening *event
 	sampled   *event
+
+	// reconciler runs this node's containers, one for the Core's life, which
+	// each run of the node's tasks runs (runWorkloads): what it reports, and
+	// remembers of each container, outlasts a role change. reconciling is
+	// held while it runs, and while every container is removed
+	// (removeWorkloads), which so never comes while a pass could write a file
+	// back.
+	reconciler  *workload.Reconciler
+	reconciling sync.Mutex
+	// listMu serializes the reloads of the reconciler's list from the store
+	// (reloadWorkloads), so that the last is of the store's latest records.
+	listMu sync.Mutex
+	// checks are the results of the Doctor's latest run, which the
+	// heartbeats carry, and the last the reconciler was given: none, and
+	// checked false, before its first (takeChecks).
+	checksMu sync.Mutex
+	checks   []doctor.Check
+	checked  bool
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -350,6 +377,7 @@ func NewCore(cfg Config) (*Core, error) {
 		ownRecord:       failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
 		promotions:      failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
 		renewals:        failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		reconciler:      workload.NewReconciler(cfg.Engine, cfg.Clock, cfg.Log),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

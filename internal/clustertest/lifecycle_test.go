@@ -15,12 +15,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -1026,6 +1028,49 @@ func TestLeaveLogsNoWarning(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A worker removed while it was off finds out as it starts: refused as
+// removed, it removes its containers before it deletes its cluster files, as
+// a node that leaves does (spec §6.4, "Leaving"), and once its reconciler has
+// stopped, so that none is written back.
+func TestRemovedWhileOffRemovesItsContainersFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 4)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
+		writeWorkload(t, leader, "hello", examples.Hello())
+		c.Eventually(func() bool { return worker.engine.Unit("hello").Active == "active" }, "the worker does not run hello")
+
+		c.Stop(worker)
+		if err := leader.Core.RemoveNode(worker.Core.ID()); err != nil {
+			t.Fatal(err)
+		}
+		worker.engine.Take()
+		var filesThere atomic.Bool
+		worker.engine.During("Remove hello", func(context.Context) error {
+			_, err := nodefiles.LoadIdentity(worker.dir)
+			filesThere.Store(err == nil)
+			return nil
+		})
+		if err := c.StartRemoved(worker); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the removed worker stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
+		if !filesThere.Load() {
+			t.Error("the removed worker removed its containers once its files were deleted")
+		}
+		if files := worker.engine.Files(); len(files) != 0 {
+			t.Errorf("the removed worker's machine holds the files %q, want none", files)
+		}
+		calls := worker.engine.Take()
+		removal := []string{"Installed", "Remove hello", "Reload"}
+		if len(calls) < len(removal) || !slices.Equal(calls[len(calls)-len(removal):], removal) {
+			t.Errorf("as the removed worker started, its engine was called %q, want them to end with the removal %q, after which nothing", calls, removal)
+		}
+		c.wiped(worker)
+	})
 }
 
 // A node that cannot reach its cluster cannot leave it, and stays a member;

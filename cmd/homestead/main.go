@@ -31,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload/podman"
 )
 
 func main() {
@@ -154,6 +155,7 @@ func runDaemon(args []string) (err error) {
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
+		Engine:     podman.New(log),
 		Log:        log,
 	})
 	if err != nil {

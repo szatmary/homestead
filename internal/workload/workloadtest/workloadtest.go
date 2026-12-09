@@ -1,0 +1,198 @@
+// Package workloadtest gives tests a workload.Engine in memory, which runs
+// nothing on the machine: for the tests of the daemon, and of what runs
+// daemons. Only tests import it.
+package workloadtest
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+// CanRun are the Doctor's checks of a node that can run containers.
+var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "systemd", OK: true, Found: "257"}}
+
+// Engine is a workload.Engine in memory: the files Homestead wrote, by
+// container, and the unit of each that a Reload makes, inactive. A start
+// leaves a unit active from the clock's time, as though its job ran at once.
+// Its Checks are CanRun until SetChecks. It records each call, which During
+// may make do something more, and is safe to use from several goroutines at
+// once.
+type Engine struct {
+	clock clock.Clock
+
+	mu     sync.Mutex
+	checks []doctor.Check
+	files  map[string][]byte             // by container
+	units  map[string]workload.UnitState // by container
+	calls  []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Reload", "Start a", "Restart a", "State a"
+	during map[string]func(ctx context.Context) error
+}
+
+var _ workload.Engine = (*Engine)(nil)
+
+// New returns an Engine with no file, whose units start at c's time.
+func New(c clock.Clock) *Engine {
+	return &Engine{
+		clock:  c,
+		checks: CanRun,
+		files:  map[string][]byte{},
+		units:  map[string]workload.UnitState{},
+		during: map[string]func(context.Context) error{},
+	}
+}
+
+// call records call, then runs what During set for it, if anything, whose
+// error is the call's.
+func (e *Engine) call(ctx context.Context, call string) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, call)
+	during := e.during[call]
+	e.mu.Unlock()
+	if during == nil {
+		return nil
+	}
+	return during(ctx)
+}
+
+// Checks returns the checks SetChecks last set, CanRun until then. During
+// sets nothing for it.
+func (e *Engine) Checks(context.Context) []doctor.Check {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls = append(e.calls, "Checks")
+	return slices.Clone(e.checks)
+}
+
+func (e *Engine) Installed(ctx context.Context) ([]string, error) {
+	if err := e.call(ctx, "Installed"); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Sorted(maps.Keys(e.files)), nil
+}
+
+func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
+	if err := e.call(ctx, "Write "+s.Name); err != nil {
+		return false, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) {
+		return false, nil
+	}
+	e.files[s.Name] = slices.Clone(s.Quadlet)
+	return true, nil
+}
+
+func (e *Engine) Remove(ctx context.Context, name string) error {
+	if err := e.call(ctx, "Remove "+name); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.files, name)
+	delete(e.units, name)
+	return nil
+}
+
+func (e *Engine) Reload(ctx context.Context) error {
+	if err := e.call(ctx, "Reload"); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for name := range e.files {
+		if _, ok := e.units[name]; !ok {
+			e.units[name] = workload.UnitState{Found: true, Active: "inactive"}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
+	call := "Start " + name
+	if restart {
+		call = "Restart " + name
+	}
+	if err := e.call(ctx, call); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	u, ok := e.units[name]
+	if !ok {
+		return fmt.Errorf("workloadtest: unit homestead-%s.service not found", name)
+	}
+	u.Active, u.ActiveSince = "active", e.clock.Now()
+	e.units[name] = u
+	return nil
+}
+
+func (e *Engine) State(ctx context.Context, name string) (workload.UnitState, error) {
+	if err := e.call(ctx, "State "+name); err != nil {
+		return workload.UnitState{}, err
+	}
+	return e.Unit(name), nil
+}
+
+// SetChecks makes Checks return checks from now on.
+func (e *Engine) SetChecks(checks []doctor.Check) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.checks = slices.Clone(checks)
+}
+
+// Install gives the machine the file of the container name, as Homestead
+// wrote it, and its unit, inactive: what a machine that booted has of a
+// container that ran before.
+func (e *Engine) Install(name string, quadlet []byte) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.files[name] = slices.Clone(quadlet)
+	e.units[name] = workload.UnitState{Found: true, Active: "inactive"}
+}
+
+// During makes f run as call runs, from now on, with the call's context:
+// f's error is the call's, and a call that f fails does nothing more. call
+// is named as Take names it; Checks runs nothing.
+func (e *Engine) During(call string, f func(ctx context.Context) error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.during[call] = f
+}
+
+// Files returns the files Homestead wrote, by container.
+func (e *Engine) Files() map[string][]byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	files := make(map[string][]byte, len(e.files))
+	for name, file := range e.files {
+		files[name] = slices.Clone(file)
+	}
+	return files
+}
+
+// Unit returns the unit of the container name; Found is false if there is
+// none.
+func (e *Engine) Unit(name string) workload.UnitState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.units[name]
+}
+
+// Take returns the calls made since the last Take, in order.
+func (e *Engine) Take() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	calls := e.calls
+	e.calls = nil
+	return calls
+}

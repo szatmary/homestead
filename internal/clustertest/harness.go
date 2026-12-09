@@ -39,6 +39,7 @@ import (
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // start is the fake clock's time when a Cluster is made.
@@ -77,10 +78,13 @@ type Node struct {
 	addr  string
 	facts *pb.Facts
 	gpu   nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
-	clock *nodeClock
-	log   *nodeLog
-	stop  context.CancelFunc // nil while the node is stopped
-	done  chan error         // Run's result
+	// engine is the machine's containers, in memory, which outlast the
+	// node's restarts, as a machine's files do.
+	engine *workloadtest.Engine
+	clock  *nodeClock
+	log    *nodeLog
+	stop   context.CancelFunc // nil while the node is stopped
+	done   chan error         // Run's result
 
 	// listenHost is the host of the node's listen address: none, as a
 	// daemon's by default, which listens on every address of the machine
@@ -286,6 +290,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		clock:    &nodeClock{fake: c.clock},
 		log:      &nodeLog{t: c.t},
 	}
+	n.engine = workloadtest.New(n.clock)
 	c.lan.assign(n)
 	c.place(n)
 	c.nodes = append(c.nodes, n)
@@ -321,6 +326,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Listen:     c.listener(n),
 		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
+		Engine:     n.engine,
 		Log:        n.logger(),
 	}
 }

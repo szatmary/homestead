@@ -34,6 +34,7 @@ import (
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
@@ -55,6 +56,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
+		Engine:     workloadtest.New(c),
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // These tests run daemons for real: each on a Unix socket in a data
@@ -94,6 +95,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
+		Engine:     workloadtest.New(c),
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

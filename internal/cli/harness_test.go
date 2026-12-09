@@ -35,6 +35,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // The tests run the command-line tool against daemons that run for real in
@@ -81,16 +82,18 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 // whose GPU is gpu, on a local network where no other node is.
 func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
 	t.Helper()
+	c := clock.NewFake(time.Now())
 	return daemon.Config{
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
-		Clock:      clock.NewFake(time.Now()),
+		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        gpu,
+		Engine:     workloadtest.New(c),
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

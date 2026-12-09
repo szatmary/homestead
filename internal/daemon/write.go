@@ -30,26 +30,48 @@ var (
 // one that does not is an error, and nothing is written. A node record is
 // refused (errNodeRecord): UpdateNode writes those.
 func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
-	return c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky})
+	return c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky}, nil)
+}
+
+// WriteIf writes value at k, as Write does, only if cond returns nil for the
+// live record at k (ok false: none). cond runs under writeMu, so no write
+// comes between its read and the write: it must neither write nor call
+// anything that does. An error from cond is returned as it is, and nothing
+// is written.
+func (c *Core) WriteIf(k store.Key, value []byte, cond func(current store.Record, ok bool) error) error {
+	return c.requireMember("WriteIf").writeRecord(store.Record{Key: k, Value: value}, cond)
 }
 
 // Delete stores a deletion marker at k with a fresh stamp, under the rules of
 // Write.
 func (c *Core) Delete(k store.Key) error {
-	return c.requireMember("Delete").writeRecord(store.Record{Key: k, Deleted: true})
+	return c.requireMember("Delete").writeRecord(store.Record{Key: k, Deleted: true}, nil)
 }
 
-// errNodeRecord means Write or Delete was asked to write a node record, which
-// only UpdateNode writes.
+// errNodeRecord means Write, WriteIf or Delete was asked to write a node
+// record, which only UpdateNode writes.
 var errNodeRecord = errors.New("daemon: a node record is written only by UpdateNode, which changes the record the store holds")
 
-// writeRecord stores r, a record of any kind but a node record, as Write and
-// Delete describe.
-func (c *Core) writeRecord(r store.Record) error {
+// writeRecord stores r, a record of any kind but a node record, as Write,
+// WriteIf and Delete describe: if cond is not nil, only if it returns nil for
+// the live record at r's key.
+func (c *Core) writeRecord(r store.Record, cond func(current store.Record, ok bool) error) error {
 	if r.Key.Kind == store.KindNode {
 		return fmt.Errorf("%w: refused the write of %s/%s", errNodeRecord, r.Key.Kind, r.Key.ID)
 	}
-	return c.write(func(*store.Store) (store.Record, bool, error) { return r, true, nil })
+	return c.write(func(s *store.Store) (store.Record, bool, error) {
+		if cond == nil {
+			return r, true, nil
+		}
+		current, ok, err := s.Get(r.Key)
+		if err != nil {
+			return store.Record{}, false, fmt.Errorf("daemon: read %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+		}
+		if err := cond(current, ok); err != nil {
+			return store.Record{}, false, err
+		}
+		return r, true, nil
+	})
 }
 
 // UpdateNode changes the record of node id, if this node leads. It is the
@@ -228,15 +250,17 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
 // view for a node record, the keyring for a key wrap or the setting that
-// names the current data key, and the probation period for its setting.
-// Records of any other kind change nothing here. It is safe to call more
-// than once for the same record.
+// names the current data key, the probation period for its setting, and the
+// reconciler's list for a workload record. Records of any other kind change
+// nothing here. It is safe to call more than once for the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
 		return c.reloadMembers()
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
+	case store.KindWorkload:
+		return c.reloadWorkloads()
 	case store.KindSetting:
 		switch r.Key.ID {
 		case records.SettingProbationSeconds:
@@ -256,7 +280,10 @@ func (c *Core) reload() error {
 	if err := c.refreshKeyring(); err != nil {
 		return err
 	}
-	return c.reloadProbation()
+	if err := c.reloadProbation(); err != nil {
+		return err
+	}
+	return c.reloadWorkloads()
 }
 
 // refreshKeyring refreshes the keyring from the store, reports the wraps for
