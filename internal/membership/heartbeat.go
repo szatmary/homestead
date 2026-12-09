@@ -73,6 +73,10 @@ type Report struct {
 	// Workloads are the states of the containers in the node's current
 	// list, one each. Like Checks, they are no table change.
 	Workloads []workload.Status
+	// Version is the node's build: Main.Version from
+	// runtime/debug.ReadBuildInfo. Empty from a daemon built before the
+	// field. Like Checks, it is no table change.
+	Version string
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -144,6 +148,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		Usage:     encodeUsage(hb.Usage),
 		Resyncing: hb.Resyncing,
 		Port:      uint32(hb.Port),
+		Version:   hb.Version,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -240,7 +245,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 	if err != nil {
 		return Heartbeat{}, fieldError("from", err)
 	}
-	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
+	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
 			return Heartbeat{}, fieldError("leader", err)

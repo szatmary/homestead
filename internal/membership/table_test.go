@@ -903,6 +903,29 @@ func TestPeerCopiesNewSlices(t *testing.T) {
 	}
 }
 
+// A peer's Version is its last heartbeat's, and a new one is no table
+// change.
+func TestPeerHasVersion(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	r := idle
+	r.Version = "v0.3.0"
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	if p, _ := tb.Peer(a); p.Version != "v0.3.0" {
+		t.Fatalf("Peer.Version = %q, want v0.3.0", p.Version)
+	}
+	changed := tb.OnChange()
+	clk.Advance(Interval)
+	r.Version = "v0.4.0"
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	if closed(changed) {
+		t.Fatal("a heartbeat that changed only Version fired OnChange")
+	}
+	if p, _ := tb.Peer(a); p.Version != "v0.4.0" {
+		t.Fatalf("Peer.Version = %q after the next heartbeat, want v0.4.0", p.Version)
+	}
+}
+
 func TestChecksChangeIsNoTableChange(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())

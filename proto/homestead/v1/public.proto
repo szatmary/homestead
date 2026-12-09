@@ -355,6 +355,15 @@ message Node {
   // heartbeat. Empty for a PENDING node, for one the answering node has not
   // heard from since it started, and until the node's Doctor has run.
   repeated DoctorCheck checks = 20;
+
+  // The Homestead build the node runs, as Go records it in the binary
+  // (Main.Version from runtime/debug.ReadBuildInfo), such as
+  // v0.0.0-20261205205953-1e615bf69afa, with +dirty when the tree had
+  // uncommitted changes. For the answering node, its own; for another, the
+  // version in its latest heartbeat. Empty for a PENDING node, for one the
+  // answering node has not heard from since it started, and for one whose
+  // daemon was built before this field.
+  string version = 21;
 }
 
 // DoctorCheck is one thing a node's Doctor checked.

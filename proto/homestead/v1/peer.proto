@@ -200,9 +200,9 @@ message Heartbeat {
   // with this port: it is how a node learns where a peer that calls it can
   // be called back.
   uint32 port = 10;
-  // Field 13 is for the sender's version.
   repeated HeartbeatCheck checks = 11; // the sender's latest Doctor checks; empty until it has run
   repeated HeartbeatWorkload workloads = 12; // one per container in the sender's current list
+  string version = 13; // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
 }
 
 // HeartbeatCheck is one Doctor check on the sender.

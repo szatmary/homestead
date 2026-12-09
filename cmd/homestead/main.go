@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -129,6 +130,11 @@ func runDaemon(args []string) (err error) {
 			err = fmt.Errorf("%w: %w", cli.ErrReported, err)
 		}()
 	}
+	version, err := versionFrom(debug.ReadBuildInfo())
+	if err != nil {
+		return err
+	}
+	log.Info("starting", "version", version)
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read the machine's hostname: %w", err)
@@ -150,6 +156,7 @@ func runDaemon(args []string) (err error) {
 		ListenAddr: listen,
 		Hostname:   hostname,
 		Facts:      facts,
+		Version:    version,
 		Clock:      clock.Real(),
 		Dialer:     discovery.NewDialer(),
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

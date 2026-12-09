@@ -105,6 +105,10 @@ type Config struct {
 	// Facts are the machine's fixed facts, as nodeinfo.ReadFacts reads them.
 	// The capability tier is computed from them once, when the Core is made.
 	Facts *pb.Facts
+	// Version is this build of Homestead, as its heartbeats report it to the
+	// peers and the page shows it: Main.Version from
+	// runtime/debug.ReadBuildInfo.
+	Version string
 
 	// Clock, Dialer, and Listen are the time and the network. The daemon
 	// passes the real ones; tests pass a fake clock and an in-memory network.
@@ -138,6 +142,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"ListenAddr", cfg.ListenAddr == ""},
 		{"Hostname", cfg.Hostname == ""},
 		{"Facts", cfg.Facts == nil},
+		{"Version", cfg.Version == ""},
 		{"Clock", cfg.Clock == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Listen", cfg.Listen == nil},

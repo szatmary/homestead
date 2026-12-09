@@ -171,6 +171,23 @@ export function offline(lastHeard: Timestamp | undefined): { text: string; title
   return { text: `offline since ${clockTime(lastHeard)}`, title: `last heard ${dateTime(lastHeard)}` };
 }
 
+// A pseudo-version that Go records for an untagged build: the commit's first
+// 12 characters follow its 14-digit time, and +dirty marks uncommitted
+// changes.
+const PSEUDO_VERSION = /[-.]\d{14}-([0-9a-f]{12})(\+dirty)?$/;
+
+// How the page shows a node's Homestead version (public.proto, Node.version):
+// a pseudo-version as the commit's first 7 characters, keeping +dirty;
+// any other as it is; with the whole version as a tooltip. An empty version
+// is a node not heard from, or a daemon built before the field.
+export function version(v: string): { text: string; title: string | undefined } {
+  if (v === "") return { text: "version unknown", title: undefined };
+  const pseudo = PSEUDO_VERSION.exec(v);
+  if (pseudo === null) return { text: v, title: v };
+  const [, commit = "", dirty = ""] = pseudo;
+  return { text: `${commit.slice(0, 7)}${dirty}`, title: v };
+}
+
 // A node's machine in one line: system, architecture, cores and memory.
 export function machine(facts: NodeFacts): string {
   const system = facts.osVersion === "" ? facts.os : `${facts.os} ${facts.osVersion}`;

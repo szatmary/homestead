@@ -38,6 +38,9 @@ import (
 // cluster's first node, which leads at once and runs nothing. The whole
 // join, over the network, is clustertest's.
 
+// testVersion is the Homestead version of the node these tests make.
+const testVersion = "v0.0.0-test"
+
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
 var errNoNetwork = errors.New("these tests have no network")
@@ -62,6 +65,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		ListenAddr: ":7443",
 		Hostname:   "leader",
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Version:    testVersion,
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },

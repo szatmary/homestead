@@ -45,6 +45,9 @@ import (
 // start is the fake clock's time when a Cluster is made.
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
+// testVersion is the Homestead version of every node of a Cluster.
+const testVersion = "v0.0.0-test"
+
 const (
 	// eventuallyTimeout is how long Eventually polls, in the bubble's time,
 	// which passes only once every node has finished what it can do.
@@ -321,6 +324,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		ListenAddr: net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
 		Hostname:   n.hostname,
 		Facts:      n.facts,
+		Version:    testVersion,
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.listener(n),

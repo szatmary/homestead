@@ -2,7 +2,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import { checkedNode } from "../lib/state.svelte";
-import { eligibleNode, leaderNode, offlineWorkerNode, WORKER_LAST_HEARD } from "../testing/fixtures";
+import { eligibleNode, LEADER_VERSION, leaderNode, offlineWorkerNode, WORKER_LAST_HEARD } from "../testing/fixtures";
 import NodeRow from "./NodeRow.svelte";
 
 describe("NodeRow", () => {
@@ -32,6 +32,14 @@ describe("NodeRow", () => {
     unmount();
     render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [] } });
     expect(screen.getByText("ranked")).toBeTruthy();
+  });
+
+  it("shows the node's short version, with the whole as its title, or that it is unknown", () => {
+    const { unmount } = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [] } });
+    expect(screen.getByText("1e615bf").getAttribute("title")).toBe(LEADER_VERSION);
+    unmount();
+    render(NodeRow, { props: { node: checkedNode(offlineWorkerNode()), history: [] } });
+    expect(screen.getByText("version unknown")).toBeTruthy();
   });
 
   it("shows an offline node's time last heard in place of its usage", () => {

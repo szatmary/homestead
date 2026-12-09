@@ -1002,10 +1002,10 @@ type Heartbeat struct {
 	// that called in records the sender's address as the call's remote IP
 	// with this port: it is how a node learns where a peer that calls it can
 	// be called back.
-	Port uint32 `protobuf:"varint,10,opt,name=port,proto3" json:"port,omitempty"`
-	// Field 13 is for the sender's version.
+	Port          uint32               `protobuf:"varint,10,opt,name=port,proto3" json:"port,omitempty"`
 	Checks        []*HeartbeatCheck    `protobuf:"bytes,11,rep,name=checks,proto3" json:"checks,omitempty"`       // the sender's latest Doctor checks; empty until it has run
 	Workloads     []*HeartbeatWorkload `protobuf:"bytes,12,rep,name=workloads,proto3" json:"workloads,omitempty"` // one per container in the sender's current list
+	Version       string               `protobuf:"bytes,13,opt,name=version,proto3" json:"version,omitempty"`     // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1122,6 +1122,13 @@ func (x *Heartbeat) GetWorkloads() []*HeartbeatWorkload {
 		return x.Workloads
 	}
 	return nil
+}
+
+func (x *Heartbeat) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // HeartbeatCheck is one Doctor check on the sender.
@@ -1600,7 +1607,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xba\x03\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xd4\x03\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -1614,7 +1621,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x04port\x18\n" +
 	" \x01(\rR\x04port\x124\n" +
 	"\x06checks\x18\v \x03(\v2\x1c.homestead.v1.HeartbeatCheckR\x06checks\x12=\n" +
-	"\tworkloads\x18\f \x03(\v2\x1f.homestead.v1.HeartbeatWorkloadR\tworkloads\"p\n" +
+	"\tworkloads\x18\f \x03(\v2\x1f.homestead.v1.HeartbeatWorkloadR\tworkloads\x12\x18\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"p\n" +
 	"\x0eHeartbeatCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +

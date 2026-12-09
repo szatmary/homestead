@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -668,6 +669,31 @@ func TestNodeChecks(t *testing.T) {
 		if !slices.EqualFunc(got[name], checks, func(a, b *pb.DoctorCheck) bool { return proto.Equal(a, b) }) {
 			t.Errorf("the checks of %s = %v, want %v", name, got[name], checks)
 		}
+	}
+}
+
+// Node.version is this node's own, and a peer's from its heartbeat; none for
+// a node not heard from, and for a PENDING node.
+func TestNodeVersion(t *testing.T) {
+	n := newFakeNode(t)
+	heard, silent, pending := uuid.New(), uuid.New(), uuid.New()
+	n.addNode(t, heard, "heard", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, silent, "silent", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, pending, "pending", pb.NodeState_NODE_STATE_PENDING)
+	n.setReport(membership.Report{Version: "v0.0.0-20261205205953-1e615bf69afa"})
+	n.hear(heard, membership.Report{Version: "v0.3.0"})
+
+	v, err := nodesService{node: n, history: nodeinfo.NewHistory()}.view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, node := range v.nodes {
+		got[node.GetName()] = node.GetVersion()
+	}
+	want := map[string]string{"self": "v0.0.0-20261205205953-1e615bf69afa", "heard": "v0.3.0", "silent": "", "pending": ""}
+	if !maps.Equal(got, want) {
+		t.Errorf("the versions of the nodes = %q, want %q", got, want)
 	}
 }
 

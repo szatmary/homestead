@@ -39,6 +39,9 @@ import (
 
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
+// testVersion is the Homestead version of the nodes these tests make.
+const testVersion = "v0.0.0-test"
+
 // tier2 are the facts of a machine of capability tier 2.
 var tier2 = &pb.Facts{Cores: 4, MemBytes: 4 << 30}
 
@@ -51,6 +54,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		ListenAddr: ":7443",
 		Hostname:   "node",
 		Facts:      tier2,
+		Version:    testVersion,
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
@@ -80,6 +84,28 @@ func TestConfigRequiresADiscoverer(t *testing.T) {
 	}
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("New with no Discoverer = %v, want an error saying %q", err, says)
+	}
+}
+
+// A Config with no Version is refused, naming it: every node's heartbeats
+// say which build it runs.
+func TestConfigNeedsVersion(t *testing.T) {
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.Version = ""
+	const says = "Config.Version is required"
+	if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("NewCore with no Version = %v, want an error saying %q", err, says)
+	}
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("New with no Version = %v, want an error saying %q", err, says)
+	}
+}
+
+// A node's own report, and so its heartbeats, carry its version.
+func TestSelfReportCarriesVersion(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	if got := core.SelfReport().Version; got != testVersion {
+		t.Errorf("SelfReport().Version = %q, want %q", got, testVersion)
 	}
 }
 

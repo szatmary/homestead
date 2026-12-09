@@ -46,6 +46,9 @@ import (
 
 // patience bounds the wait for something a daemon does on its own, on a
 // machine that may be loaded.
+// testVersion is the Homestead version of the nodes these tests make.
+const testVersion = "v0.0.0-test"
+
 const patience = time.Minute
 
 // password is the admin password the tests set.
@@ -88,6 +91,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Version:    testVersion,
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

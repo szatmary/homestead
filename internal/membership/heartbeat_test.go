@@ -52,6 +52,23 @@ func TestHeartbeatCarriesChecksAndWorkloads(t *testing.T) {
 	}
 }
 
+// A heartbeat carries the sender's version; one from a daemon built before
+// the field, which has none, decodes as it was sent.
+func TestHeartbeatCarriesVersion(t *testing.T) {
+	for _, version := range []string{"v0.0.0-20261205205953-1e615bf69afa+dirty", ""} {
+		r := idle
+		r.Version = version
+		hb := heartbeat(a, r, start)
+		got, err := decodeHeartbeat(wire(hb))
+		if err != nil {
+			t.Fatalf("version %q: %v", version, err)
+		}
+		if got.Version != version || !reflect.DeepEqual(got, hb) {
+			t.Errorf("version %q: decoded\n%+v\nwant\n%+v", version, got, hb)
+		}
+	}
+}
+
 func TestEncodeRefusesBadWorkload(t *testing.T) {
 	for name, st := range map[string]workload.Status{
 		"state 0":        {Name: "web"},

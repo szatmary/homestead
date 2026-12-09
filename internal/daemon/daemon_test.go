@@ -90,6 +90,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
 		Facts:      tier2,
+		Version:    testVersion,
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

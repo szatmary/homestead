@@ -1008,7 +1008,15 @@ type Node struct {
 	// answering node, its own latest; for another, those in its latest
 	// heartbeat. Empty for a PENDING node, for one the answering node has not
 	// heard from since it started, and until the node's Doctor has run.
-	Checks        []*DoctorCheck `protobuf:"bytes,20,rep,name=checks,proto3" json:"checks,omitempty"`
+	Checks []*DoctorCheck `protobuf:"bytes,20,rep,name=checks,proto3" json:"checks,omitempty"`
+	// The Homestead build the node runs, as Go records it in the binary
+	// (Main.Version from runtime/debug.ReadBuildInfo), such as
+	// v0.0.0-20261205205953-1e615bf69afa, with +dirty when the tree had
+	// uncommitted changes. For the answering node, its own; for another, the
+	// version in its latest heartbeat. Empty for a PENDING node, for one the
+	// answering node has not heard from since it started, and for one whose
+	// daemon was built before this field.
+	Version       string `protobuf:"bytes,21,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1181,6 +1189,13 @@ func (x *Node) GetChecks() []*DoctorCheck {
 		return x.Checks
 	}
 	return nil
+}
+
+func (x *Node) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // DoctorCheck is one thing a node's Doctor checked.
@@ -4494,7 +4509,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\vleader_name\x18\x03 \x01(\tR\n" +
 	"leaderName\x12\x1e\n" +
 	"\vca_cert_pem\x18\x04 \x01(\tR\tcaCertPem\x12%\n" +
-	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPem\"\xff\x05\n" +
+	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPem\"\x99\x06\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -4517,7 +4532,8 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x10missing_data_key\x18\x10 \x01(\bR\x0emissingDataKey\x12\x1b\n" +
 	"\tjoin_code\x18\x11 \x01(\tR\bjoinCode\x12A\n" +
 	"\x10default_priority\x18\x12 \x01(\x0e2\x16.homestead.v1.PriorityR\x0fdefaultPriority\x121\n" +
-	"\x06checks\x18\x14 \x03(\v2\x19.homestead.v1.DoctorCheckR\x06checks\"m\n" +
+	"\x06checks\x18\x14 \x03(\v2\x19.homestead.v1.DoctorCheckR\x06checks\x12\x18\n" +
+	"\aversion\x18\x15 \x01(\tR\aversion\"m\n" +
 	"\vDoctorCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +

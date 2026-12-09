@@ -31,6 +31,7 @@ import {
   scopeName,
   secondsUntil,
   upFor,
+  version,
   workloadStateName,
 } from "./format";
 
@@ -157,6 +158,25 @@ describe("offline", () => {
       text: "offline, not heard from since the node serving this page started",
       title: undefined,
     });
+  });
+});
+
+describe("version", () => {
+  it("shortens a pseudo-version to the commit's first 7 characters, keeping +dirty, with the whole as the title", () => {
+    const full = "v0.0.0-20261205205953-1e615bf69afa";
+    expect(version(full)).toEqual({ text: "1e615bf", title: full });
+    expect(version(`${full}+dirty`)).toEqual({ text: "1e615bf+dirty", title: `${full}+dirty` });
+    const after = "v0.3.1-0.20261205205953-1e615bf69afa";
+    expect(version(after)).toEqual({ text: "1e615bf", title: after });
+  });
+
+  it("shows any other version as it is", () => {
+    expect(version("v0.3.0")).toEqual({ text: "v0.3.0", title: "v0.3.0" });
+    expect(version("(devel)")).toEqual({ text: "(devel)", title: "(devel)" });
+  });
+
+  it("says a node with no version has an unknown one", () => {
+    expect(version("")).toEqual({ text: "version unknown", title: undefined });
   });
 });
 

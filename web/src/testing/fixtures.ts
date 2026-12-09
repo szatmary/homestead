@@ -151,6 +151,8 @@ function passingChecks(): DoctorCheck[] {
   ];
 }
 
+export const LEADER_VERSION = "v0.0.0-20261205205953-1e615bf69afa";
+
 export function leaderNode(): Node {
   return create(NodeSchema, {
     id: LEADER_ID,
@@ -178,6 +180,7 @@ export function leaderNode(): Node {
     ranked: true,
     eligible: true,
     checks: passingChecks(),
+    version: LEADER_VERSION,
   });
 }
 
