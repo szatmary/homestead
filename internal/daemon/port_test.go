@@ -15,6 +15,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 )
 
 // browserThrough returns a client that opens core's port as a browser does
@@ -40,7 +41,7 @@ func browserThrough(t *testing.T, core *Core, ln *pipeListener, c clock.Clock) *
 func TestPortCutsACallThatOutlastsTheShutdownLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
-		lines := &logLines{}
+		lines := &logtest.Lines{}
 		cfg := testConfig(t.TempDir(), fake)
 		cfg.Log = slog.New(lines)
 		core, err := NewCore(cfg)

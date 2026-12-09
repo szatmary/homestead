@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -623,13 +624,13 @@ func TestApprovedJoinThatCannotNoteItsMemberSaysWhy(t *testing.T) {
 		{"outcome lost", join.Progress{State: pb.JoinState_JOIN_STATE_PENDING}, "member.example:7443", "caller went away"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lines := &logLines{}
+			lines := &logtest.Lines{}
 			d := &Daemon{cfg: Config{Log: slog.New(lines)}}
 			outcome := d.approved(core, tc.last, tc.addr)
 			if outcome.GetState() != pb.JoinState_JOIN_STATE_APPROVED || !strings.Contains(outcome.GetReason(), tc.want) || !strings.Contains(outcome.GetReason(), "waits for a member to reach it") {
 				t.Errorf("the outcome is %v, want APPROVED, with a reason that says %q, and that the node waits for a member to reach it", outcome, tc.want)
 			}
-			if got := lines.take(); len(got) != 1 || !strings.HasPrefix(got[0], "WARN ") || !strings.Contains(got[0], outcome.GetReason()) {
+			if got := lines.Take(); len(got) != 1 || !strings.HasPrefix(got[0], "WARN ") || !strings.Contains(got[0], outcome.GetReason()) {
 				t.Errorf("the daemon logged %q, want the reason once, at Warn", got)
 			}
 		})
@@ -945,7 +946,7 @@ func withIdentity(t *testing.T) Config {
 // uninitialized (LocalService.Join, spec §6).
 func TestInterruptedJoinIsAbandoned(t *testing.T) {
 	cfg := withIdentity(t)
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	cfg.Log = slog.New(lines)
 	r := startDaemon(t, cfg)
 	if s := r.status(t).GetState(); s != pb.DaemonState_DAEMON_STATE_UNINITIALIZED {
@@ -957,7 +958,7 @@ func TestInterruptedJoinIsAbandoned(t *testing.T) {
 		}
 	}
 	var warned []string
-	for _, line := range lines.take() {
+	for _, line := range lines.Take() {
 		if strings.HasPrefix(line, "WARN ") && strings.Contains(line, "interrupted join") {
 			warned = append(warned, line)
 		}

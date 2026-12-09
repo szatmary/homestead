@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
@@ -19,17 +20,17 @@ const inNoCluster = "INFO this node is in no cluster: it serves only its local s
 // is one, and nothing of the kind.
 func TestStartSaysWhetherTheNodeIsInACluster(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	cfg.Log = slog.New(lines)
 	startDaemon(t, cfg).initialized(t)
-	if got := lines.take(); len(got) == 0 || got[0] != inNoCluster+nodefiles.SocketPath(cfg.DataDir) || strings.Count(strings.Join(got, "\n"), "in no cluster") != 1 {
+	if got := lines.Take(); len(got) == 0 || got[0] != inNoCluster+nodefiles.SocketPath(cfg.DataDir) || strings.Count(strings.Join(got, "\n"), "in no cluster") != 1 {
 		t.Errorf("a daemon that started in no cluster logged %q, want first, once, %q", got, inNoCluster+nodefiles.SocketPath(cfg.DataDir))
 	}
 
 	cfg = stopped(t)
 	cfg.Log = slog.New(lines)
 	startDaemon(t, cfg)
-	logged := strings.Join(lines.take(), "\n")
+	logged := strings.Join(lines.Take(), "\n")
 	if strings.Contains(logged, "in no cluster") || !strings.Contains(logged, "INFO this node is a member of its cluster") {
 		t.Errorf("a member that started logged %q, want that it is a member, and nothing of being in no cluster", logged)
 	}

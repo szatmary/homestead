@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -35,14 +36,14 @@ import (
 // the list last saved.
 type memberCache struct {
 	dir      string
-	failures *failureLog[struct{}]
+	failures *failurelog.Log[struct{}]
 
 	mu      sync.Mutex
 	members []nodefiles.Member // as last saved, in order of UUID
 }
 
 func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *memberCache {
-	return &memberCache{dir: dir, failures: newFailureLog[struct{}](log, slog.LevelError, ""), members: members}
+	return &memberCache{dir: dir, failures: failurelog.New[struct{}](log, slog.LevelError, ""), members: members}
 }
 
 // checkCached returns an error unless members, a worker's member list as
@@ -97,7 +98,7 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 func (c *Core) followMembers(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
-	failures := newFailureLog[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer")
+	failures := failurelog.New[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer")
 	var following *membersRun
 	defer func() {
 		if following != nil {
@@ -138,7 +139,7 @@ func (c *Core) followMembers(ctx context.Context) error {
 				return err
 			}
 			if !errors.Is(err, errPromotion) && !c.departing.Load() {
-				failures.failed(peer, "following the member list of peer failed", err)
+				failures.Failed(peer, "following the member list of peer failed", err)
 			}
 			resting = true
 		case <-tableChanged:
@@ -180,10 +181,10 @@ type membersRun struct {
 // goroutine of its own, until ctx ends, the run is stopped, or the stream
 // ends. It logs to failures that following peer works again, with the first
 // list after a failure, which followMembers logs.
-func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string, failures *failureLog[uuid.UUID]) *membersRun {
+func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string, failures *failurelog.Log[uuid.UUID]) *membersRun {
 	return &membersRun{peer: peer, workRun: startWorkRun(ctx, "following the member list of node "+peer.String(), func(ctx context.Context) error {
 		return join.FollowMembers(ctx, c.id.ID, peer, c.peerClient(addr), func(list join.MemberList) error {
-			failures.recovered(peer, "following the member list of peer works again")
+			failures.Recovered(peer, "following the member list of peer works again")
 			return c.takeMembers(list)
 		})
 	})}
@@ -210,10 +211,10 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	}
 	change, err := c.promote(list, priority)
 	if err != nil {
-		c.promotions.failed(struct{}{}, "promoting this worker to leader-eligible failed: it runs on as a worker, and tries again", err)
+		c.promotions.Failed(struct{}{}, "promoting this worker to leader-eligible failed: it runs on as a worker, and tries again", err)
 		return fmt.Errorf("%w: %w", errPromotion, err)
 	}
-	c.promotions.recovered(struct{}{}, "promoting this worker to leader-eligible works again")
+	c.promotions.Recovered(struct{}{}, "promoting this worker to leader-eligible works again")
 	return change
 }
 
@@ -226,10 +227,10 @@ func (m *memberCache) take(members []nodefiles.Member) {
 		return
 	}
 	if err := nodefiles.SaveMembers(m.dir, members); err != nil {
-		m.failures.failed(struct{}{}, "saving this worker's member list failed: it runs on, and would start again from the list last saved", err)
+		m.failures.Failed(struct{}{}, "saving this worker's member list failed: it runs on, and would start again from the list last saved", err)
 		return
 	}
-	m.failures.recovered(struct{}{}, "saving this worker's member list works again")
+	m.failures.Recovered(struct{}{}, "saving this worker's member list works again")
 	m.members = members
 }
 

@@ -290,7 +290,7 @@ func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
 	for _, u := range unusable {
 		failing[u.KeyID] = u.Err
 	}
-	c.keyFailures.settle(failing,
+	c.keyFailures.Settle(failing,
 		"a key wrap for this node does not unwrap: the secrets under its data key cannot be opened",
 		"the key wrap for this node no longer fails to unwrap")
 }
@@ -314,9 +314,9 @@ func (c *Core) reloadMembers() error {
 		c.table.Forget(id)
 	}
 	if c.view.holdsOwn() {
-		c.ownRecord.recovered(struct{}{}, "this node's own node record is back in its store: it is a member again")
+		c.ownRecord.Recovered(struct{}{}, "this node's own node record is back in its store: it is a member again")
 	} else {
-		c.ownRecord.failed(struct{}{},
+		c.ownRecord.Failed(struct{}{},
 			"this node's own node record is missing from its store: it runs outside the cluster, and neither replicates nor leads",
 			fmt.Errorf("the store holds no node record of node %s", c.id.ID))
 	}

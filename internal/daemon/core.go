@@ -73,6 +73,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -248,7 +249,7 @@ type Core struct {
 
 	// certs is this node's certificates, which renewal replaces (tls.go).
 	certs    atomic.Pointer[heldCerts]
-	renewals *failureLog[struct{}] // of the renewals of this node's certificates
+	renewals *failurelog.Log[struct{}] // of the renewals of this node's certificates
 
 	// writeMu serializes this node's writes, each with its reads of the store
 	// and its update of the state in memory (write), and the changes of held
@@ -258,18 +259,18 @@ type Core struct {
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
-	keyringMu   sync.Mutex          // serializes refreshKeyring, so its log follows the refreshes in order
-	keyFailures *failureLog[string] // of the key wraps for this node, by data key
+	keyringMu   sync.Mutex              // serializes refreshKeyring, so its log follows the refreshes in order
+	keyFailures *failurelog.Log[string] // of the key wraps for this node, by data key
 
-	ownRecord  *failureLog[struct{}] // of this node's own node record, missing from its store
-	promotions *failureLog[struct{}] // of this worker's promotions to leader-eligible
+	ownRecord  *failurelog.Log[struct{}] // of this node's own node record, missing from its store
+	promotions *failurelog.Log[struct{}] // of this worker's promotions to leader-eligible
 
 	// history holds the usage samples of this node and of its peers: its
 	// own, as it takes them (setUsage), and its peers', as their heartbeats
 	// carry them (membership.NewTable).
 	history    *nodeinfo.History
-	samples    *failureLog[struct{}] // of the usage samples after the first
-	unreadable *unreadableLog        // of what each sample could not read
+	samples    *failurelog.Log[struct{}] // of the usage samples after the first
+	unreadable *unreadableLog            // of what each sample could not read
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
 	// the member view changes, which the Table does not announce
@@ -343,12 +344,12 @@ func NewCore(cfg Config) (*Core, error) {
 		housekeepingDue: make(chan struct{}, 1),
 		listening:       newEvent(),
 		sampled:         newEvent(),
-		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		samples:         failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		unreadable:      newUnreadableLog(cfg.Log),
-		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
-		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
-		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
-		renewals:        newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		keyFailures:     failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
+		ownRecord:       failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		promotions:      failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		renewals:        failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

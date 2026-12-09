@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -476,10 +477,10 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			c.samples.failed(struct{}{}, "usage sample failed", err)
+			c.samples.Failed(struct{}{}, "usage sample failed", err)
 			continue
 		}
-		c.samples.recovered(struct{}{}, "usage samples work again")
+		c.samples.Recovered(struct{}{}, "usage samples work again")
 		c.unreadable.settle(unreadable)
 		c.setUsage(usage)
 	}
@@ -489,25 +490,25 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 // and each disk, by mount. Each is logged when it starts failing, or fails
 // in a new way, and when it is read again; never at every sample.
 type unreadableLog struct {
-	gpu   *failureLog[struct{}]
-	disks *failureLog[string]
+	gpu   *failurelog.Log[struct{}]
+	disks *failurelog.Log[string]
 }
 
 func newUnreadableLog(log *slog.Logger) *unreadableLog {
 	return &unreadableLog{
-		gpu:   newFailureLog[struct{}](log, slog.LevelError, ""),
-		disks: newFailureLog[string](log, slog.LevelError, "mount"),
+		gpu:   failurelog.New[struct{}](log, slog.LevelError, ""),
+		disks: failurelog.New[string](log, slog.LevelError, "mount"),
 	}
 }
 
 // settle takes u as the whole of what a sample could not read.
 func (l *unreadableLog) settle(u nodeinfo.Unreadable) {
 	if u.GPU != nil {
-		l.gpu.failed(struct{}{}, "gpu usage unavailable", u.GPU)
+		l.gpu.Failed(struct{}{}, "gpu usage unavailable", u.GPU)
 	} else {
-		l.gpu.recovered(struct{}{}, "gpu usage available again")
+		l.gpu.Recovered(struct{}{}, "gpu usage available again")
 	}
-	l.disks.settle(u.Disks, "disk usage unavailable", "disk usage available again")
+	l.disks.Settle(u.Disks, "disk usage unavailable", "disk usage available again")
 }
 
 // setUsage keeps u, this node's latest usage sample, in its history: the

@@ -12,6 +12,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/failurelog"
 )
 
 // A node whose port listens on one IP address of the machine is reached on
@@ -62,7 +63,7 @@ func TestNodeListeningOnAnIPIsAnnouncedThere(t *testing.T) {
 
 // A lanWork whose context ends gives its task no failure to take (failure),
 // so the task never logs one, which with a nil error would panic
-// (failureLog.failed). The run beneath it is a workRun, whose own test says
+// (failurelog.Log.Failed). The run beneath it is a workRun, whose own test says
 // the same of it (TestWorkRunEndedByItsContextIsNoStopOfItsOwn).
 func TestLANWorkEndedByItsContextIsNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -73,7 +74,7 @@ func TestLANWorkEndedByItsContextIsNoFailure(t *testing.T) {
 				<-ctx.Done()
 				return nil
 			},
-			failures: newFailureLog[struct{}](slog.New(slog.DiscardHandler), slog.LevelWarn, ""),
+			failures: failurelog.New[struct{}](slog.New(slog.DiscardHandler), slog.LevelWarn, ""),
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		w.look(ctx)

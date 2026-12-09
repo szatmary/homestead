@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -152,8 +153,8 @@ func createStore(path string, stamps *hlc.Clock, recs []store.Record) error {
 func (c *Core) watchRole(ctx context.Context, h *holding) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
-	failures := newFailureLog[string](c.cfg.Log, slog.LevelWarn, "change")
-	learning := newFailureLog[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer")
+	failures := failurelog.New[string](c.cfg.Log, slog.LevelWarn, "change")
+	learning := failurelog.New[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer")
 	for {
 		tableChanged := c.table.OnChange()
 		if err := c.lookAtRole(ctx, h, failures); err != nil {
@@ -179,7 +180,7 @@ func (c *Core) watchRole(ctx context.Context, h *holding) error {
 // lookAtRole is one look of watchRole. It returns the *roleChange that ends
 // the run, or errLeft, if either is due, and nil otherwise; any failure on
 // the way it logs to failures, by the change it was for.
-func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failureLog[string]) error {
+func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failurelog.Log[string]) error {
 	if !c.handoff.TryLock() {
 		return nil // the hand-off wakes the watch as it ends
 	}
@@ -191,19 +192,19 @@ func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failureLog[
 	case state == pb.NodeState_NODE_STATE_REMOVED:
 		peer, err := c.confirmOwnRecord(ctx, h)
 		if err != nil {
-			failures.failed("removal", "this node's own record is REMOVED, but no leader-eligible peer confirms it yet: it keeps its files, and tries again", err)
+			failures.Failed("removal", "this node's own record is REMOVED, but no leader-eligible peer confirms it yet: it keeps its files, and tries again", err)
 			return nil
 		}
 		return fmt.Errorf("%w: node %s holds its record as REMOVED", errLeft, peer.ID)
 	case state == pb.NodeState_NODE_STATE_APPROVED && priority == pb.Priority_PRIORITY_NEVER:
 		peer, err := c.confirmOwnRecord(ctx, h)
 		if err != nil {
-			failures.failed("demotion", "this node's own record makes it a worker, but no leader-eligible peer confirms it yet: it keeps its store, and tries again", err)
+			failures.Failed("demotion", "this node's own record makes it a worker, but no leader-eligible peer confirms it yet: it keeps its store, and tries again", err)
 			return nil
 		}
 		change, err := c.demote(ctx, h, peer)
 		if err != nil {
-			failures.failed("demotion", "demoting this node to worker failed: it keeps its store, and tries again", err)
+			failures.Failed("demotion", "demoting this node to worker failed: it keeps its store, and tries again", err)
 			return nil
 		}
 		return change
@@ -211,11 +212,11 @@ func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failureLog[
 		change, err := c.resyncIfAhead(ctx, h)
 		switch {
 		case err != nil:
-			failures.failed("resync", "this node's clock was ahead, and replacing its store with a peer's failed: it keeps its store, and tries again", err)
+			failures.Failed("resync", "this node's clock was ahead, and replacing its store with a peer's failed: it keeps its store, and tries again", err)
 		case change != nil:
 			return change
 		default:
-			failures.recovered("resync", "this node's store needs no resync")
+			failures.Recovered("resync", "this node's store needs no resync")
 		}
 	}
 	return nil
@@ -356,15 +357,15 @@ func (c *Core) refusedBy(peer uuid.UUID, err error) {
 // by peer: the next refusal asks again. peer refusing this node as removed
 // is no failure, but the end of its membership: learnOwnRecord returns that
 // refusal (transport.ErrRemoved), and nil otherwise.
-func (c *Core) learnOwnRecord(ctx context.Context, h *holding, peer uuid.UUID, failures *failureLog[uuid.UUID]) error {
+func (c *Core) learnOwnRecord(ctx context.Context, h *holding, peer uuid.UUID, failures *failurelog.Log[uuid.UUID]) error {
 	err := c.takeOwnRecordFrom(ctx, h, peer)
 	switch {
 	case errors.Is(err, transport.ErrRemoved):
 		return err
 	case err != nil:
-		failures.failed(peer, "asking a peer that refused this node's records for this node's own record failed", err)
+		failures.Failed(peer, "asking a peer that refused this node's records for this node's own record failed", err)
 	default:
-		failures.recovered(peer, "asking a peer that refused this node's records for this node's own record works again")
+		failures.Recovered(peer, "asking a peer that refused this node's records for this node's own record works again")
 	}
 	return nil
 }

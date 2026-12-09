@@ -26,6 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -798,7 +799,7 @@ func TestNodeThatLeavesTheMemberListIsForgotten(t *testing.T) {
 func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	fake := clock.NewFake(start)
 	dir := t.TempDir()
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	cfg := testConfig(dir, fake)
 	cfg.Log = slog.New(lines)
 	core, err := NewCore(cfg)
@@ -870,10 +871,10 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 
 // wantOneLogLine fails the test unless lines logged exactly one line since
 // the last look, at level, containing word.
-func wantOneLogLine(t *testing.T, lines *logLines, level, word string) {
+func wantOneLogLine(t *testing.T, lines *logtest.Lines, level, word string) {
 	t.Helper()
 	var matching []string
-	for _, line := range lines.take() {
+	for _, line := range lines.Take() {
 		if strings.HasPrefix(line, level+" ") && strings.Contains(line, word) {
 			matching = append(matching, line)
 		}

@@ -18,6 +18,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
@@ -139,9 +140,9 @@ func TestHousekeepingStartsWhenTheNodeBeginsLeading(t *testing.T) {
 
 // newLoggingCore returns the Core for dir, closed when the test ends, and
 // what it logs.
-func newLoggingCore(t *testing.T, dir string, c clock.Clock) (*Core, *logLines) {
+func newLoggingCore(t *testing.T, dir string, c clock.Clock) (*Core, *logtest.Lines) {
 	t.Helper()
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	cfg := testConfig(dir, c)
 	cfg.Log = slog.New(lines)
 	core, err := NewCore(cfg)
@@ -186,16 +187,16 @@ func TestHousekeepingFailureIsLoggedOnceAndItsRecovery(t *testing.T) {
 		broken := errors.New("broken")
 		failing.Store(&broken)
 		startFailingJob(t, core, &failing)
-		wantLines(t, lines, "ERROR the job failed err=broken")
+		lines.Want(t, "ERROR the job failed err=broken")
 
 		core.wakeHousekeeping()
 		synctest.Wait()
-		wantLines(t, lines) // the same failure, not logged again
+		lines.Want(t) // the same failure, not logged again
 
 		failing.Store(nil)
 		core.wakeHousekeeping()
 		synctest.Wait()
-		wantLines(t, lines, "INFO the job works again")
+		lines.Want(t, "INFO the job works again")
 	})
 }
 
@@ -213,12 +214,12 @@ func TestHousekeepingFailureIsClosedWhenTheLeadIsLost(t *testing.T) {
 		broken := errors.New("broken")
 		failing.Store(&broken)
 		startFailingJob(t, core, &failing)
-		wantLines(t, lines, "ERROR the job failed err=broken")
+		lines.Want(t, "ERROR the job failed err=broken")
 
 		promote(t, core, peer)
 		core.wakeHousekeeping()
 		synctest.Wait()
-		wantLines(t, lines, "INFO the job stopped: this node does not lead")
+		lines.Want(t, "INFO the job stopped: this node does not lead")
 	})
 }
 
@@ -238,7 +239,7 @@ func TestHousekeepingCutShortByLosingTheLeadIsNoFailure(t *testing.T) {
 	if leading := newHousekeeping(restarted, restarted.held.Load()).round(t.Context(), true); leading {
 		t.Error("a run that the write path refused for want of a leader reports that the node still leads")
 	}
-	wantLines(t, lines)
+	lines.Want(t)
 }
 
 // putSession writes, through core, the record of a new session that expires

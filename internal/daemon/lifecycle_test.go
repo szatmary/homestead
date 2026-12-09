@@ -231,7 +231,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 			if _, err := os.Stat(tc.leftover(dir)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("%s: %v, want it removed", tc.leftover(dir), err)
 			}
-			if got := lines.take(); !slices.ContainsFunc(got, func(l string) bool {
+			if got := lines.Take(); !slices.ContainsFunc(got, func(l string) bool {
 				return strings.HasPrefix(l, "WARN removed a file left by a change of this node's role that did not finish") && strings.Contains(l, "file="+tc.leftover(dir))
 			}) {
 				t.Fatalf("logged %q, want a warning that names %s", got, tc.leftover(dir))
