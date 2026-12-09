@@ -122,16 +122,20 @@ func TestWriteIfRefuses(t *testing.T) {
 		}
 		return nil
 	}
-	if err := core.WriteIf(k, workloadValue(t, examples.Hello()), absent); err != nil {
+	wrote, err := core.WriteIf(k, workloadValue(t, examples.Hello()), absent)
+	if err != nil {
 		t.Fatalf("WriteIf with no record at the key = %v", err)
 	}
 	stored, ok, err := core.Store().Get(k)
 	if err != nil || !ok {
 		t.Fatalf("after WriteIf, the store holds no record at the key: %v, %v", ok, err)
 	}
+	if wrote != stored.Stamp {
+		t.Errorf("WriteIf returned the stamp %v, but the record it wrote has %v", wrote, stored.Stamp)
+	}
 
 	changed := workloadValue(t, append(examples.Hello(), "# changed\n"...))
-	if err := core.WriteIf(k, changed, absent); !errors.Is(err, errTaken) {
+	if _, err := core.WriteIf(k, changed, absent); !errors.Is(err, errTaken) {
 		t.Fatalf("WriteIf whose condition fails = %v, want the condition's error", err)
 	}
 	if got, _, err := core.Store().Get(k); err != nil || !reflect.DeepEqual(got, stored) {
@@ -139,7 +143,7 @@ func TestWriteIfRefuses(t *testing.T) {
 	}
 
 	var seen store.Record
-	if err := core.WriteIf(k, changed, func(current store.Record, ok bool) error {
+	if _, err := core.WriteIf(k, changed, func(current store.Record, ok bool) error {
 		if !ok {
 			return errors.New("no record")
 		}
@@ -155,8 +159,23 @@ func TestWriteIfRefuses(t *testing.T) {
 		t.Errorf("after WriteIf, the store holds %q (%v), want the value written", got.Value, err)
 	}
 
-	if err := core.WriteIf(nodeKey(core.ID()), changed, absent); !errors.Is(err, errNodeRecord) {
+	if _, err := core.WriteIf(nodeKey(core.ID()), changed, absent); !errors.Is(err, errNodeRecord) {
 		t.Errorf("WriteIf of a node record = %v, want errNodeRecord", err)
+	}
+
+	// DeleteIf deletes under the same rule: a condition that fails deletes
+	// nothing.
+	if err := core.DeleteIf(k, absent); !errors.Is(err, errTaken) {
+		t.Fatalf("DeleteIf whose condition fails = %v, want the condition's error", err)
+	}
+	if _, ok, err := core.Store().Get(k); err != nil || !ok {
+		t.Fatalf("after a DeleteIf whose condition failed, the record is gone: %v, %v", ok, err)
+	}
+	if err := core.DeleteIf(k, func(store.Record, bool) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := core.Store().Get(k); err != nil || ok {
+		t.Errorf("after DeleteIf, the record is live: %v, %v", ok, err)
 	}
 }
 

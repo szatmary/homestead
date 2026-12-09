@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -104,31 +105,42 @@ func (n *fakeNode) IsLeader() bool            { return true }
 func (n *fakeNode) Leader() (uuid.UUID, bool) { return n.id, true }
 func (n *fakeNode) Eligible() bool            { return true }
 func (n *fakeNode) Write(k store.Key, v []byte, sticky bool) error {
-	return n.WriteIf(k, v, nil)
+	_, err := n.WriteIf(k, v, nil)
+	return err
 }
 
-func (n *fakeNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) error {
+// writeIf stores r under the write lock, if cond, when there is one, agrees,
+// and returns the stamp of the write.
+func (n *fakeNode) writeIf(r store.Record, cond func(store.Record, bool) error) (hlc.Stamp, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if cond != nil {
-		current, ok, err := n.st.Get(k)
+		current, ok, err := n.st.Get(r.Key)
 		if err != nil {
-			return err
+			return hlc.Stamp{}, err
 		}
 		if err := cond(current, ok); err != nil {
-			return err
+			return hlc.Stamp{}, err
 		}
 	}
-	_, err := n.st.Put(n.stamp, k, v, false)
+	if r.Deleted {
+		stored, err := n.st.Delete(n.stamp, r.Key)
+		return stored.Stamp, err
+	}
+	stored, err := n.st.Put(n.stamp, r.Key, r.Value, false)
+	return stored.Stamp, err
+}
+
+func (n *fakeNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) (hlc.Stamp, error) {
+	return n.writeIf(store.Record{Key: k, Value: v}, cond)
+}
+
+func (n *fakeNode) DeleteIf(k store.Key, cond func(store.Record, bool) error) error {
+	_, err := n.writeIf(store.Record{Key: k, Deleted: true}, cond)
 	return err
 }
 
-func (n *fakeNode) Delete(k store.Key) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	_, err := n.st.Delete(n.stamp, k)
-	return err
-}
+func (n *fakeNode) Delete(k store.Key) error { return n.DeleteIf(k, nil) }
 
 // addNode stores a node record of id, called name, in state.
 func (n *fakeNode) addNode(t *testing.T, id uuid.UUID, name string, state pb.NodeState) {
@@ -323,16 +335,134 @@ func TestUpdateChecksTheVersionUnderTheWriteLock(t *testing.T) {
 	wantCode(t, "Update of a container that changed meanwhile", err, connect.CodeAborted, "this container changed since you opened it")
 }
 
-// interleavingNode runs between just before each WriteIf, as a write by
-// another caller that came after the caller's read.
+// interleavingNode runs between before each WriteIf and DeleteIf, as a write
+// by another caller that came after the caller's read, and after just after
+// each, as one that comes once the lock is released.
 type interleavingNode struct {
 	*fakeNode
-	between func()
+	between, after func()
 }
 
-func (n *interleavingNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) error {
-	n.between()
-	return n.fakeNode.WriteIf(k, v, cond)
+func (n *interleavingNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) (hlc.Stamp, error) {
+	if n.between != nil {
+		n.between()
+	}
+	stamp, err := n.fakeNode.WriteIf(k, v, cond)
+	if n.after != nil {
+		n.after()
+	}
+	return stamp, err
+}
+
+func (n *interleavingNode) DeleteIf(k store.Key, cond func(store.Record, bool) error) error {
+	if n.between != nil {
+		n.between()
+	}
+	return n.fakeNode.DeleteIf(k, cond)
+}
+
+// The version a call returns is the stamp of its own write, not what the
+// store holds once the call has the lock no more.
+func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
+	n := newFakeNode(t)
+	k := store.Key{Kind: store.KindWorkload, ID: "hello"}
+	other, err := records.WorkloadValue("hello", []byte(whoami))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another caller's write, or Remove, right after the call's own.
+	overwrite := func() {
+		if _, err := n.st.Put(n.stamp, k, other, false); err != nil {
+			t.Error(err)
+		}
+	}
+	remove := func() {
+		if _, err := n.st.Delete(n.stamp, k); err != nil {
+			t.Error(err)
+		}
+	}
+	for what, after := range map[string]func(){"an overwrite": overwrite, "a Remove": remove} {
+		if _, err := n.st.Delete(n.stamp, k); err != nil {
+			t.Fatal(err)
+		}
+		racing := &interleavingNode{fakeNode: n}
+		s := workloadsService{node: racing}
+		var ours hlc.Stamp
+		racing.after = func() {
+			rec, ok, err := n.st.Get(k)
+			if err != nil || !ok {
+				t.Fatalf("the call's own write is not stored: %v, %v", ok, err)
+			}
+			ours = rec.Stamp
+			after()
+		}
+		created, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(string(examples.Hello()))})
+		if err != nil {
+			t.Fatalf("Create, then %s: %v", what, err)
+		}
+		if created.GetVersion() != versionOf(ours) {
+			t.Errorf("Create, then %s, returned version %q, want its own write's %q", what, created.GetVersion(), versionOf(ours))
+		}
+		if what == "a Remove" {
+			continue
+		}
+		racing.after = func() {
+			rec, _, _ := n.st.Get(k)
+			ours = rec.Stamp
+			remove()
+		}
+		updated, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: versionAt(t, n, k), Source: fileSource(string(examples.Hello()) + "# edited\n")})
+		if err != nil {
+			t.Fatalf("Update, then a Remove: %v", err)
+		}
+		if updated.GetVersion() != versionOf(ours) {
+			t.Errorf("Update, then a Remove, returned version %q, want its own write's %q", updated.GetVersion(), versionOf(ours))
+		}
+	}
+}
+
+// versionAt returns the version of the live record at k.
+func versionAt(t *testing.T, n *fakeNode, k store.Key) string {
+	t.Helper()
+	rec, ok, err := n.st.Get(k)
+	if err != nil || !ok {
+		t.Fatalf("no record at %v: %v", k, err)
+	}
+	return versionOf(rec.Stamp)
+}
+
+// Remove's check that the container exists is part of the delete: a Remove
+// whose container is gone by the time it has the write lock deletes nothing.
+func TestRemoveChecksUnderTheWriteLock(t *testing.T) {
+	n := newFakeNode(t)
+	k := store.Key{Kind: store.KindWorkload, ID: "hello"}
+	create(t, n.service(t), "hello", string(examples.Hello()))
+	var marker hlc.Stamp
+	racing := &interleavingNode{fakeNode: n, between: func() {
+		stored, err := n.st.Delete(n.stamp, k)
+		if err != nil {
+			t.Error(err)
+		}
+		marker = stored.Stamp
+	}}
+	_, err := workloadsService{node: racing}.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"})
+	wantCode(t, "Remove of a container removed meanwhile", err, connect.CodeNotFound, "hello")
+	if rec, ok, err := n.st.Lookup(k); err != nil || !ok || rec.Stamp != marker {
+		t.Errorf("the record at hello = %+v, %v, %v; want the other caller's deletion, untouched", rec, ok, err)
+	}
+}
+
+// Only a definition's own problems are InvalidArgument; any other error of
+// the stack below is a bug, and stays an error that is not the caller's.
+func TestBadDefinition(t *testing.T) {
+	_, problems := quadlet.Check("hello", []byte("[Container]\n"))
+	err := badDefinition(problems)
+	wantCode(t, "badDefinition of Problems", err, connect.CodeInvalidArgument, "Image=")
+	bug := errors.New("the file's placement 9 has no record placement")
+	if got := badDefinition(bug); got != bug {
+		t.Errorf("badDefinition of a bug = %v, want it as it is, which is Internal", got)
+	}
+	wantCode(t, "a name quadlet refuses", badName(quadlet.CheckName("Hello")), connect.CodeInvalidArgument, "Hello")
 }
 
 func TestRemoveMissing(t *testing.T) {
@@ -407,6 +537,13 @@ func TestFileFromFields(t *testing.T) {
 		Fields: &pb.WorkloadFields{Image: "x", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}, CurrentFile: whoami})
 	if err != nil || !strings.Contains(edited.GetFile(), "Memory=128m") || !strings.Contains(edited.GetFile(), "Image=x") {
 		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Memory", edited, err)
+	}
+
+	// One answer lists every problem: the port's, and the missing image.
+	both, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: &pb.WorkloadFields{
+		Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, Ports: []*pb.WorkloadPort{{Host: 70000, Container: 80, Protocol: "tcp"}}}})
+	if err != nil || len(both.GetProblems()) != 2 || !strings.Contains(both.GetProblems()[0].GetMessage(), "image") || !strings.Contains(both.GetProblems()[1].GetMessage(), "port 70000:80") {
+		t.Errorf("FileFromFields with a bad port and no image = %v, %v; want both problems", both, err)
 	}
 
 	for what, fields := range map[string]*pb.WorkloadFields{

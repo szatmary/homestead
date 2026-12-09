@@ -168,7 +168,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 }
 
 func encodeWorkload(w workload.Status) (*pb.HeartbeatWorkload, error) {
-	state, err := encodeWorkloadState(w.State)
+	state, err := EncodeWorkloadState(w.State)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,10 @@ func encodeWorkload(w workload.Status) (*pb.HeartbeatWorkload, error) {
 	}, nil
 }
 
-func encodeWorkloadState(s workload.State) (pb.WorkloadState, error) {
+// EncodeWorkloadState returns s, a state a node reports, as the state of the
+// wire and of the public API. A state that is not one a node reports is an
+// error.
+func EncodeWorkloadState(s workload.State) (pb.WorkloadState, error) {
 	switch s {
 	case workload.StateRunning:
 		return pb.WorkloadState_WORKLOAD_STATE_RUNNING, nil

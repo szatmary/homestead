@@ -83,11 +83,18 @@ func workloadPlacement(name string, file []byte) (pb.WorkloadPlacement, error) {
 	if err != nil {
 		return 0, err
 	}
-	switch placement {
+	return WorkloadPlacement(placement)
+}
+
+// WorkloadPlacement returns p, the placement a file's [Homestead] section
+// names, as the record's. A placement with no record placement is an
+// error.
+func WorkloadPlacement(p quadlet.Placement) (pb.WorkloadPlacement, error) {
+	switch p {
 	case quadlet.PlacementEveryNode:
 		return pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, nil
 	}
-	return 0, fmt.Errorf("the file's placement %d has no record placement", placement)
+	return 0, fmt.Errorf("the file's placement %d has no record placement", p)
 }
 
 // WorkloadValue returns the value of the workload record of the container

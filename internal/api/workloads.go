@@ -17,6 +17,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
@@ -35,6 +36,9 @@ type workloadsService struct {
 // name: the check and the write are one step under the node's write lock.
 func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	name := req.GetName()
+	if err := quadlet.CheckName(name); err != nil {
+		return nil, badName(err)
+	}
 	file, err := fileOf(req.GetSource(), nil)
 	if err != nil {
 		return nil, err
@@ -43,8 +47,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, badDefinition(err)
 	}
-	k := store.Key{Kind: store.KindWorkload, ID: name}
-	err = s.node.WriteIf(k, value, func(_ store.Record, ok bool) error {
+	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(_ store.Record, ok bool) error {
 		if ok {
 			return connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
 		}
@@ -53,11 +56,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.versionAt(k)
-	if err != nil {
-		return nil, err
-	}
-	return &pb.WorkloadsServiceCreateResponse{Version: version}, nil
+	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp)}, nil
 }
 
 // Update replaces the container's definition, only if the container is
@@ -84,8 +83,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, badDefinition(err)
 	}
-	k := store.Key{Kind: store.KindWorkload, ID: name}
-	err = s.node.WriteIf(k, value, func(current store.Record, ok bool) error {
+	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(current store.Record, ok bool) error {
 		switch {
 		case !ok:
 			return noContainer(name)
@@ -97,11 +95,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.versionAt(k)
-	if err != nil {
-		return nil, err
-	}
-	return &pb.WorkloadsServiceUpdateResponse{Version: version}, nil
+	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp)}, nil
 }
 
 // errChanged is an Update at a version the container has left.
@@ -113,29 +107,17 @@ func noContainer(name string) error {
 	return connect.Errorf(connect.CodeNotFound, "no container is called %s", name)
 }
 
-// versionAt returns the version of the container at k, as it was just
-// written.
-func (s workloadsService) versionAt(k store.Key) (string, error) {
-	rec, ok, err := s.node.Store().Get(k)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", fmt.Errorf("api: the container %s, just written, is not in the store", k.ID)
-	}
-	return versionOf(rec.Stamp), nil
-}
-
-// Remove deletes the container's record.
+// Remove deletes the container's record, only if the container exists: the
+// check and the delete are one step under the node's write lock.
 func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
-	_, ok, err := records.WorkloadNamed(s.node.Store(), req.GetName())
+	name := req.GetName()
+	err := s.node.DeleteIf(store.Key{Kind: store.KindWorkload, ID: name}, func(_ store.Record, ok bool) error {
+		if !ok {
+			return noContainer(name)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, noContainer(req.GetName())
-	}
-	if err := s.node.Delete(store.Key{Kind: store.KindWorkload, ID: req.GetName()}); err != nil {
 		return nil, err
 	}
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
@@ -249,7 +231,11 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 		}
 		for _, rec := range nodes {
 			// records.Nodes checked that the id is a UUID in canonical form.
-			out.Nodes = append(out.Nodes, reports.onNode(rec, w.Name))
+			on, err := reports.onNode(rec, w.Name)
+			if err != nil {
+				return nil, err
+			}
+			out.Nodes = append(out.Nodes, on)
 		}
 		view.Workloads = append(view.Workloads, out)
 	}
@@ -301,21 +287,25 @@ type nodeReports struct {
 
 // onNode returns how the node whose record is rec runs the container called
 // name: its status, or NO_REPORT if the node reports none, or OFFLINE if it
-// is not connected.
-func (r nodeReports) onNode(rec *pb.NodeRecord, name string) *pb.WorkloadOnNode {
+// is not connected. A state that no node reports is an error: membership
+// checks every heartbeat's.
+func (r nodeReports) onNode(rec *pb.NodeRecord, name string) (*pb.WorkloadOnNode, error) {
 	out := &pb.WorkloadOnNode{NodeId: rec.GetId(), NodeName: rec.GetName(), Hostname: rec.GetHostname()}
 	statuses, connected := r.reported[uuid.MustParse(rec.GetId())]
 	if !connected {
 		out.State = pb.WorkloadState_WORKLOAD_STATE_OFFLINE
-		return out
+		return out, nil
 	}
 	i := slices.IndexFunc(statuses, func(s workload.Status) bool { return s.Name == name })
 	if i < 0 {
 		out.State = pb.WorkloadState_WORKLOAD_STATE_NO_REPORT
-		return out
+		return out, nil
 	}
 	st := statuses[i]
-	out.State = stateOf(st.State)
+	var err error
+	if out.State, err = membership.EncodeWorkloadState(st.State); err != nil {
+		return nil, fmt.Errorf("api: container %s on node %s: %w", name, rec.GetName(), err)
+	}
 	out.Detail = st.Detail
 	out.Restarts = uint32(st.Restarts)
 	if !st.RunningSince.IsZero() {
@@ -324,24 +314,7 @@ func (r nodeReports) onNode(rec *pb.NodeRecord, name string) *pb.WorkloadOnNode 
 	if !st.NextStart.IsZero() {
 		out.NextStart = timestamppb.New(st.NextStart)
 	}
-	return out
-}
-
-// stateOf returns s, a state a node reports, as the API reports it.
-func stateOf(s workload.State) pb.WorkloadState {
-	switch s {
-	case workload.StateRunning:
-		return pb.WorkloadState_WORKLOAD_STATE_RUNNING
-	case workload.StateStarting:
-		return pb.WorkloadState_WORKLOAD_STATE_STARTING
-	case workload.StateStopped:
-		return pb.WorkloadState_WORKLOAD_STATE_STOPPED
-	case workload.StateFailed:
-		return pb.WorkloadState_WORKLOAD_STATE_FAILED
-	case workload.StateBlocked:
-		return pb.WorkloadState_WORKLOAD_STATE_BLOCKED
-	}
-	panic(fmt.Sprintf("api: a node reported the container state %v, which is no state (membership checks it)", s))
+	return out, nil
 }
 
 // versionOf returns the version of the container whose record has the stamp
@@ -377,8 +350,19 @@ func currentOf(file string) []byte {
 }
 
 // badDefinition returns err, an error of quadlet or records.WorkloadValue
-// for a definition, as InvalidArgument, with the problems it lists.
+// for a definition, as InvalidArgument if it is the user's: Problems, which
+// it lists, or a name quadlet.CheckName refuses (the caller checks names
+// first, and passes that error here). Any other error is a bug, and is
+// returned as it is: Internal.
 func badDefinition(err error) error {
+	if _, ok := errors.AsType[quadlet.Problems](err); ok {
+		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	return err
+}
+
+// badName returns err, which quadlet.CheckName returned, as InvalidArgument.
+func badName(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 }
 
@@ -414,11 +398,11 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 	if f.GetPlacement() == pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE {
 		fields.Placement = quadlet.PlacementEveryNode
 	}
-	var problems quadlet.Problems
+	var portProblems quadlet.Problems
 	for _, p := range f.GetPorts() {
 		if p.GetHost() > math.MaxUint16 || p.GetContainer() > math.MaxUint16 {
 			// Not a uint16, which a Port holds: it would wrap into a valid port.
-			problems = append(problems, quadlet.Problem{Message: fmt.Sprintf("port %d:%d is not valid: ports run from 1 to 65535", p.GetHost(), p.GetContainer())})
+			portProblems = append(portProblems, quadlet.Problem{Message: fmt.Sprintf("port %d:%d is not valid: ports run from 1 to 65535", p.GetHost(), p.GetContainer())})
 			continue
 		}
 		fields.Ports = append(fields.Ports, quadlet.Port{Host: uint16(p.GetHost()), Container: uint16(p.GetContainer()), Protocol: p.GetProtocol()})
@@ -426,21 +410,25 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 	for _, e := range f.GetEnvironment() {
 		fields.Environment = append(fields.Environment, quadlet.EnvVar{Key: e.GetKey(), Value: e.GetValue()})
 	}
-	if len(problems) > 0 {
-		return nil, problems
+	file, err := quadlet.FileFromFields(fields, current)
+	if len(portProblems) == 0 {
+		return file, err
 	}
-	return quadlet.FileFromFields(fields, current)
+	// One answer lists every problem: quadlet's of the rest, and the ports'.
+	problems, ok := errors.AsType[quadlet.Problems](err)
+	if err != nil && !ok {
+		return nil, err
+	}
+	return nil, append(problems, portProblems...)
 }
 
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) (*pb.WorkloadFields, error) {
 	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command}
-	switch f.Placement {
-	case quadlet.PlacementEveryNode:
-		out.Placement = pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE
-	default:
-		return nil, fmt.Errorf("api: quadlet read the placement %d, which has no placement of the API's", f.Placement)
+	var err error
+	if out.Placement, err = records.WorkloadPlacement(f.Placement); err != nil {
+		return nil, fmt.Errorf("api: quadlet read the fields of a file: %w", err)
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})

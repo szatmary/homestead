@@ -33,6 +33,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -70,8 +71,12 @@ type Node interface {
 	// WriteIf writes as Write does, only if cond returns nil for the live
 	// record at k (ok false: none): cond runs under the node's write lock, so
 	// no write comes between its read and the write. Its error is returned as
-	// it is, and nothing is written.
-	WriteIf(k store.Key, value []byte, cond func(current store.Record, ok bool) error) error
+	// it is, and nothing is written. It returns the stamp the record was
+	// written with, which is the record's version.
+	WriteIf(k store.Key, value []byte, cond func(current store.Record, ok bool) error) (hlc.Stamp, error)
+	// DeleteIf deletes as Delete does, only if cond returns nil, as WriteIf
+	// does.
+	DeleteIf(k store.Key, cond func(current store.Record, ok bool) error) error
 	// SelfReport is this node's own report, as its heartbeats carry it: its
 	// Doctor's checks, and the state of each of its containers.
 	SelfReport() membership.Report
