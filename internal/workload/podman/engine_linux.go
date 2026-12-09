@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ const (
 type systemd interface {
 	GetManagerPropertyContext(ctx context.Context, prop string) (string, error)
 	GetUnitPropertyContext(ctx context.Context, unit, prop string) (*dbus.Property, error)
+	GetUnitTypePropertyContext(ctx context.Context, unit, unitType, prop string) (*dbus.Property, error)
 	StartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
@@ -42,8 +44,9 @@ type systemd interface {
 
 // engine is Podman with systemd on this node.
 type engine struct {
-	dir        string // where the quadlet files are
-	podmanPath string // the podman command
+	dir           string // where the quadlet files are
+	podmanPath    string // the podman command
+	osReleasePath string // the file that says which OS this is
 	// connect opens a connection to systemd's manager. A connection is made
 	// for each call that needs one, so a systemd that restarts is no problem.
 	connect func(ctx context.Context) (systemd, error)
@@ -53,8 +56,9 @@ type engine struct {
 // the system bus on each call that needs it.
 func New(_ *slog.Logger) workload.Engine {
 	return &engine{
-		dir:        Dir,
-		podmanPath: "podman",
+		dir:           Dir,
+		podmanPath:    "podman",
+		osReleasePath: "/etc/os-release",
 		connect: func(ctx context.Context) (systemd, error) {
 			return dbus.NewSystemConnectionContext(ctx)
 		},
@@ -81,9 +85,16 @@ func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	out, runErr := exec.CommandContext(ctx, e.podmanPath, "--version").Output()
-	// An os-release that cannot be read only makes the fix for a missing
-	// Podman the general one.
-	osRelease, _ := os.ReadFile("/etc/os-release")
+	// A node without an os-release is "elsewhere", which gets the general
+	// fix; one whose os-release cannot be read says why.
+	osRelease, err := os.ReadFile(e.osReleasePath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		c := podmanCheck(string(out), runErr, nil)
+		if !c.OK && c.Found == "not installed" {
+			c.Fix += "; the node's OS is unknown, as " + err.Error()
+		}
+		return c
+	}
 	return podmanCheck(string(out), runErr, osRelease)
 }
 
@@ -174,47 +185,62 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 
 func (e *engine) State(ctx context.Context, name string) (workload.UnitState, error) {
 	var st workload.UnitState
-	err := e.withSystemd(ctx, func(s systemd) error {
-		unit := unitName(name)
-		load, err := property[string](ctx, s, unit, "LoadState")
-		var dbusErr godbus.Error
-		if errors.As(err, &dbusErr) && dbusErr.Name == noSuchUnit {
-			return nil // systemd never loaded a unit of this name
-		}
-		if err != nil {
-			return err
-		}
-		if load == "not-found" {
-			return nil
-		}
-		st.Found = true
-		if st.Active, err = property[string](ctx, s, unit, "ActiveState"); err != nil {
-			return err
-		}
-		if st.Result, err = property[string](ctx, s, unit, "Result"); err != nil {
-			return err
-		}
-		since, err := property[uint64](ctx, s, unit, "ActiveEnterTimestamp")
-		if err != nil {
-			return err
-		}
-		if since != 0 {
-			st.ActiveSince = time.UnixMicro(int64(since))
-		}
-		restarts, err := property[uint32](ctx, s, unit, "NRestarts")
-		if err != nil {
-			return err
-		}
-		st.SystemdRestarts = int(restarts)
-		return nil
+	err := e.withSystemd(ctx, func(s systemd) (err error) {
+		st, err = unitState(ctx, s, unitName(name))
+		return err
 	})
 	return st, err
 }
 
-// property reads a property of a unit, which must be a T.
-func property[T any](ctx context.Context, s systemd, unit, prop string) (T, error) {
+// unitState reads a unit. LoadState, ActiveState and ActiveEnterTimestamp
+// are of systemd's Unit interface; Result and NRestarts are of its Service
+// interface.
+func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState, error) {
+	var st workload.UnitState
+	load, err := property[string](ctx, s, unit, "Unit", "LoadState")
+	var dbusErr godbus.Error
+	if errors.As(err, &dbusErr) && dbusErr.Name == noSuchUnit {
+		return st, nil // systemd never loaded a unit of this name
+	}
+	if err != nil {
+		return st, err
+	}
+	if load == "not-found" {
+		return st, nil
+	}
+	st.Found = true
+	if st.Active, err = property[string](ctx, s, unit, "Unit", "ActiveState"); err != nil {
+		return st, err
+	}
+	since, err := property[uint64](ctx, s, unit, "Unit", "ActiveEnterTimestamp")
+	if err != nil {
+		return st, err
+	}
+	if since != 0 {
+		st.ActiveSince = time.UnixMicro(int64(since))
+	}
+	if st.Result, err = property[string](ctx, s, unit, "Service", "Result"); err != nil {
+		return st, err
+	}
+	restarts, err := property[uint32](ctx, s, unit, "Service", "NRestarts")
+	if err != nil {
+		return st, err
+	}
+	st.SystemdRestarts = int(restarts)
+	return st, nil
+}
+
+// property reads a property of a unit's interface, "Unit" or "Service",
+// which must be a T.
+func property[T any](ctx context.Context, s systemd, unit, iface, prop string) (T, error) {
 	var zero T
-	p, err := s.GetUnitPropertyContext(ctx, unit, prop)
+	var p *dbus.Property
+	var err error
+	if iface == "Unit" {
+		p, err = s.GetUnitPropertyContext(ctx, unit, prop)
+	} else {
+		p, err = s.GetUnitTypePropertyContext(ctx, unit, iface, prop)
+	}
 	if err != nil {
 		return zero, fmt.Errorf("read %s of %s: %w", prop, unit, err)
 	}

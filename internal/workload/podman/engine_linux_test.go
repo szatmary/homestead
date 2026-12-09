@@ -3,6 +3,9 @@ package podman
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +18,7 @@ import (
 // name, and a record of the jobs it was asked to queue.
 type fakeSystemd struct {
 	version string
-	props   map[string]map[string]any // unit -> property -> value; a unit not here is not loaded
+	props   map[string]map[string]any // unit -> "Interface.Property" -> value; a unit not here is not loaded
 	jobs    []string                  // "start homestead-a.service replace"
 	closed  bool
 	reloads int
@@ -26,11 +29,25 @@ func (f *fakeSystemd) GetManagerPropertyContext(ctx context.Context, prop string
 }
 
 func (f *fakeSystemd) GetUnitPropertyContext(ctx context.Context, unit, prop string) (*dbus.Property, error) {
+	return f.read(unit, "Unit", prop)
+}
+
+func (f *fakeSystemd) GetUnitTypePropertyContext(ctx context.Context, unit, unitType, prop string) (*dbus.Property, error) {
+	return f.read(unit, unitType, prop)
+}
+
+// read answers as systemd does: a property is of one interface, and asking
+// for it through another is an error.
+func (f *fakeSystemd) read(unit, iface, prop string) (*dbus.Property, error) {
 	u, ok := f.props[unit]
 	if !ok {
 		return nil, godbus.Error{Name: "org.freedesktop.systemd1.NoSuchUnit"}
 	}
-	return &dbus.Property{Name: prop, Value: godbus.MakeVariant(u[prop])}, nil
+	v, ok := u[iface+"."+prop]
+	if !ok {
+		return nil, godbus.Error{Name: "org.freedesktop.DBus.Error.UnknownProperty"}
+	}
+	return &dbus.Property{Name: prop, Value: godbus.MakeVariant(v)}, nil
 }
 
 func (f *fakeSystemd) job(verb string, unit, mode string, ch chan<- string) (int, error) {
@@ -70,18 +87,18 @@ func TestStateReadsProperties(t *testing.T) {
 	since := time.UnixMicro(1_700_000_000_123_456)
 	sd := &fakeSystemd{props: map[string]map[string]any{
 		"homestead-a.service": {
-			"LoadState":            "loaded",
-			"ActiveState":          "active",
-			"Result":               "success",
-			"ActiveEnterTimestamp": uint64(since.UnixMicro()),
-			"NRestarts":            uint32(3),
+			"Unit.LoadState":            "loaded",
+			"Unit.ActiveState":          "active",
+			"Service.Result":            "success",
+			"Unit.ActiveEnterTimestamp": uint64(since.UnixMicro()),
+			"Service.NRestarts":         uint32(3),
 		},
 		"homestead-b.service": {
-			"LoadState":            "not-found",
-			"ActiveState":          "inactive",
-			"Result":               "success",
-			"ActiveEnterTimestamp": uint64(0),
-			"NRestarts":            uint32(0),
+			"Unit.LoadState":            "not-found",
+			"Unit.ActiveState":          "inactive",
+			"Service.Result":            "success",
+			"Unit.ActiveEnterTimestamp": uint64(0),
+			"Service.NRestarts":         uint32(0),
 		},
 	}}
 	e := testEngine(t.TempDir(), sd)
@@ -150,7 +167,7 @@ func TestRemoveStopsThenDeletes(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-a.container", Header+"\n")
 	sd := &fakeSystemd{props: map[string]map[string]any{
-		"homestead-a.service": {"LoadState": "loaded", "ActiveState": "active", "Result": "success", "ActiveEnterTimestamp": uint64(0), "NRestarts": uint32(0)},
+		"homestead-a.service": {"Unit.LoadState": "loaded", "Unit.ActiveState": "active", "Service.Result": "success", "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)},
 	}}
 	e := testEngine(dir, sd)
 	if err := e.Remove(context.Background(), "a"); err != nil {
@@ -198,7 +215,7 @@ func TestWriteRendersAndReload(t *testing.T) {
 func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
-	e.podmanPath = "/nonexistent/podman"
+	e.podmanPath = "homestead-no-such-podman"
 	checks := e.Checks(context.Background())
 	if len(checks) != 2 {
 		t.Fatalf("checks = %+v, want 2", checks)
@@ -210,5 +227,59 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	}
 	if checks[1].Name != "systemd" || checks[1].Fix != "containers need systemd as the init system, reachable on the system D-Bus" {
 		t.Errorf("systemd check = %+v", checks[1])
+	}
+}
+
+func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
+	e := testEngine(t.TempDir(), nil)
+	e.podmanPath = "homestead-no-such-podman"
+	e.osReleasePath = filepath.Join(t.TempDir(), "os-release")
+	c := e.podmanCheck(context.Background())
+	if c.OK || c.Found != "not installed" || c.Fix != "install Podman 4.4 or later" {
+		t.Errorf("check = %+v, want not installed with the general fix", c)
+	}
+}
+
+func TestPodmanCheckOSReleaseUnreadableIsSaid(t *testing.T) {
+	e := testEngine(t.TempDir(), nil)
+	e.podmanPath = "homestead-no-such-podman"
+	e.osReleasePath = t.TempDir() // a directory: reading it fails, not with "does not exist"
+	c := e.podmanCheck(context.Background())
+	if c.OK || c.Found != "not installed" {
+		t.Fatalf("check = %+v, want not installed", c)
+	}
+	if !strings.HasPrefix(c.Fix, "install Podman 4.4 or later; ") || !strings.Contains(c.Fix, "is a directory") {
+		t.Errorf("Fix = %q, want the general fix and the read error", c.Fix)
+	}
+}
+
+// TestRealSystemd reads a unit that every systemd host has, over the real
+// system bus: the one test that shows the properties are read from the
+// interfaces that hold them. Reading needs no root.
+func TestRealSystemd(t *testing.T) {
+	const socket = "/run/dbus/system_bus_socket"
+	if _, err := os.Stat(socket); err != nil {
+		t.Skipf("no system bus socket at %s: %v", socket, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := dbus.NewSystemConnectionContext(ctx)
+	if err != nil {
+		t.Fatalf("connect to the system bus: %v", err)
+	}
+	defer conn.Close()
+
+	st, err := unitState(ctx, conn, "systemd-journald.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Found || st.Active != "active" || st.Result != "success" || st.ActiveSince.IsZero() {
+		t.Errorf("systemd-journald.service = %+v, want found, active, success, running since a time", st)
+	}
+	if st.SystemdRestarts < 0 {
+		t.Errorf("restarts = %d", st.SystemdRestarts)
+	}
+	if v, err := conn.GetManagerPropertyContext(ctx, "Version"); err != nil || v == "" {
+		t.Errorf("manager Version = %q, %v", v, err)
 	}
 }
