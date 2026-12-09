@@ -682,6 +682,10 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   applies to its own idea of the time. That keeps a Pi with no
   battery-backed clock from booting far off and being cut out as skewed
   (cluster-core spec §12).
+- Updating the daemon automatically (owner, 2026-12-09). Today each node's
+  binary is copied in and restarted by hand. The page already shows which
+  build each node runs (first-workload spec §6.11), which is what an
+  updater would compare against.
 - Windows nodes.
 
 ## 18. Decisions and who made them

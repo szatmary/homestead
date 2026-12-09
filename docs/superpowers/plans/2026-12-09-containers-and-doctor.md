@@ -612,7 +612,12 @@ func installFix(osRelease []byte) string
   `ActiveState`, `Result`, `ActiveEnterTimestamp` (microseconds) and
   `NRestarts`.
 - `Start` uses `StartUnitContext`, or `RestartUnitContext` when restarting,
-  with mode `"replace"`, and waits for the job's result.
+  with mode `"replace"`. It returns once systemd has queued the job, and
+  does not wait for the job's result. The job may take up to
+  `TimeoutStartSec=900` while an image downloads, and the pass must not
+  stall for that long. The next pass reads `activating` as *starting* and
+  a failed job as *failed*, per the spec §6.4 table. This was corrected on
+  2026-12-09; the plan first said to wait.
 - `Remove` stops the unit, waits, then calls `removeFile`.
 
 - [ ] **Step 1: Write the failing tests**
