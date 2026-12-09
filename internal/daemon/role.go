@@ -86,8 +86,9 @@ func (c *Core) promote(list join.MemberList, priority pb.Priority) (*roleChange,
 	if _, err := removeIfThere(path); err != nil {
 		return nil, fmt.Errorf("daemon: remove the store that a promotion that failed left: %w", err)
 	}
-	if err := createStore(path, hlc.New(c.id.ID, c.cfg.Clock, hlc.Stamp{}), list.Records); err != nil {
-		return nil, fmt.Errorf("daemon: create the store, with the cluster's node records: %w", err)
+	seed := slices.Concat(list.Records, list.Workloads)
+	if err := createStore(path, hlc.New(c.id.ID, c.cfg.Clock, hlc.Stamp{}), seed); err != nil {
+		return nil, fmt.Errorf("daemon: create the store, with the cluster's node and workload records: %w", err)
 	}
 	if err := c.priority.save(priority); err != nil {
 		err = fmt.Errorf("daemon: save this node's priority, %v: %w", priority, err)
