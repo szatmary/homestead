@@ -61,6 +61,8 @@ choice below prefers the simple, predictable behaviour.
    and `list`.
 7. **`examples/hello.container`:** a tiny web server that answers
    `hello from <the node's hostname>` on amd64 and arm64 alike.
+8. **Each node's Homestead version on the page** (owner, 2026-12-09):
+   which build of Homestead each node is running (section 6.11).
 
 ## 3. Non-goals (later slices)
 
@@ -629,6 +631,53 @@ not detect that. Verification step 5 records what the one such test node
 - **`%H`** is systemd's hostname specifier. It is expanded when the unit
   starts, so the file names no machine.
 
+### 6.11 Each node's Homestead version
+
+The owner asked to see which version of Homestead each node is running
+(2026-12-09).
+
+- **The version** is the main module's version as `go build` records it in
+  the binary: `Main.Version` from `runtime/debug.ReadBuildInfo`.
+  - Today that is a pseudo-version naming the commit, such as
+    `v0.0.0-20261205205953-1e615bf69afa`, with `+dirty` when the tree had
+    uncommitted changes.
+  - A tagged build would give its tag.
+  - A build Go recorded no version for gives `(devel)`, and is reported
+    as it is.
+
+  No build flags are involved, so nothing has to be kept in step with the
+  build. That is my call. A binary with no build information at all is an
+  error at start.
+- **The daemon logs its version** when it starts.
+- **It travels in the heartbeat,** as `Heartbeat.version`, not in the
+  node's facts. Facts are written to the node record once, when the node
+  joins, so a version kept there would be wrong after the first upgrade. A
+  heartbeat comes from the running daemon every 2 s, so it always names the
+  build that is running. That is my call.
+  - An empty version comes from a daemon built before this slice. It is
+    accepted and shown as unknown, so a cluster can be upgraded one node at
+    a time.
+  - It is not a table change (`OnChange`). The node watch compares whole
+    nodes at every membership interval, so a new version reaches the page
+    within one interval.
+- **`public.proto`.** `Node` gains `string version`:
+  - this node's own version;
+  - for a peer, the version in the last heartbeat this node has from it,
+    as `reported_time` is;
+  - empty for a node not heard from since the answering node started, and
+    for a PENDING node.
+- **The page.**
+  - Each row of the node list shows the node's short version:
+    - for a pseudo-version, the commit's first 7 characters, keeping
+      `+dirty`;
+    - otherwise the version as it is.
+
+    The full version is the tooltip. A node with no version shows
+    `version unknown`.
+  - A node's page shows `Homestead <full version>` with its machine facts.
+- **Left out,** my calls, to keep it small: the command-line tool, the
+  Overview, and any warning that nodes run different versions.
+
 ## 7. Spec amendments
 
 These go in the same commit as this design, beside those already made on
@@ -663,6 +712,8 @@ These go in the same commit as this design, beside those already made on
   - running since and restarts;
 - parsing Podman's version, and choosing the fix from `/etc/os-release`;
 - heartbeat encode and decode;
+- reading the build's version, and each node's version in the views and on
+  the page;
 - the views, and Update's version check;
 - the CLI commands;
 - the page's routes.
@@ -670,7 +721,8 @@ These go in the same commit as this design, beside those already made on
 **On the test cluster.** I run all of this myself, with screenshots from a
 headless browser:
 
-1. Deploy one build to all seven nodes.
+1. Deploy one build to all seven nodes. The node list shows the same
+   version on every node, the commit that was built.
 2. The Doctor tab shows the six nodes with Podman passing, and the board
    without Podman failing its Podman check with the `apt` fix. The Overview
    shows 1 problem.

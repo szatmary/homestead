@@ -1298,6 +1298,106 @@ Expected: PASS, and the binary builds.
 
 Commit message: `web: add the form-and-file container editor`.
 
+### Task 14: Each node's Homestead version
+
+Spec §6.11. This was added on 2026-12-09, after the plan was written. It
+comes last because it extends Task 6's heartbeat, Task 8's
+`SelfReport` and Task 9's `Node`.
+
+**Files:**
+- Create: `cmd/homestead/version.go`, `cmd/homestead/version_test.go`
+- Modify:
+  - `cmd/homestead/main.go`: read the version, log it at start, pass it in
+    `daemon.Config`;
+  - `proto/homestead/v1/peer.proto`: `Heartbeat.version`;
+  - `proto/homestead/v1/public.proto`: `Node.version`;
+  - `internal/membership/heartbeat.go`: `Report`, encode and decode;
+  - `internal/membership/table.go`: `Peer.Version`;
+  - `internal/daemon/core.go`: `Config.Version`, required like `Facts`,
+    and carried in this node's `Report`;
+  - `internal/api/view.go`: `nodeOf`;
+  - wherever tests build a `daemon.Config`, such as
+    `internal/clustertest/harness.go`;
+  - `web/src/lib/format.ts` and `format.test.ts`;
+  - `web/src/components/NodeRow.svelte` and `NodeRow.test.ts`;
+  - `web/src/routes/NodeDetail.svelte` and `NodeDetail.test.ts`;
+  - `web/src/testing/fixtures.ts`.
+
+**Interfaces:**
+- Consumes: `membership.Report` and its encoding (Task 6),
+  `Core.SelfReport` (Task 8), and `api.Node`, whose `SelfReport` Task 9
+  added.
+- Produces:
+
+```proto
+// peer.proto, in Heartbeat. Empty from a daemon built before this field.
+string version = 13; // the sender's build: Main.Version from runtime/debug.ReadBuildInfo
+// public.proto, in Node.
+string version = 21; // this node's own; a peer's, from its last heartbeat here; empty when not heard from, and for a PENDING node
+```
+
+```go
+// cmd/homestead/version.go
+// versionFrom returns info's main module version. It is an error when ok
+// is false (the binary has no build information) or the version is empty.
+func versionFrom(info *debug.BuildInfo, ok bool) (string, error)
+
+// membership.Report and membership.Peer gain: Version string
+// daemon.Config gains: Version string
+```
+
+```ts
+// format.ts: how the page shows a node's version (spec §6.11).
+export function version(v: string): { text: string; title: string | undefined }
+// A pseudo-version matches /[-.]\d{14}-([0-9a-f]{12})(\+dirty)?$/:
+// text is the hash's first 7 characters plus "+dirty" when present.
+// Any other non-empty version is shown as it is. The title is the full
+// version. "" gives { text: "version unknown", title: undefined }.
+```
+
+Decoding accepts an empty version. A version change is not a table
+change (`OnChange`).
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestVersionFrom(t *testing.T)
+// "v0.0.0-20261205205953-1e615bf69afa" and "(devel)" are returned as
+// they are; ok false is an error; an empty Main.Version is an error
+func TestHeartbeatCarriesVersion(t *testing.T) // encode -> decode equal; an empty version decodes as empty
+func TestPeerHasVersion(t *testing.T)          // a peer's Version is its last heartbeat's
+func TestConfigNeedsVersion(t *testing.T)      // daemon.New refuses a Config with no Version, as it does one with no Facts
+func TestNodeVersion(t *testing.T)             // self: its own; a heard peer: its heartbeat's; an unheard peer and a PENDING node: ""
+```
+
+  - `format.test.ts`, `version`:
+    - `v0.0.0-20261205205953-1e615bf69afa` gives `1e615bf`;
+    - `v0.0.0-20261205205953-1e615bf69afa+dirty` gives `1e615bf+dirty`;
+    - `v0.3.1-0.20261205205953-1e615bf69afa` gives `1e615bf`;
+    - `v0.3.0` and `(devel)` are shown as they are;
+    - `""` gives `version unknown`.
+  - `NodeRow.test.ts`: the row shows the short version, with the full
+    version as its title. A node with `""` shows `version unknown`.
+  - `NodeDetail.test.ts`: the page shows `Homestead
+    v0.0.0-20261205205953-1e615bf69afa`.
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `go test ./cmd/... ./internal/membership/ ./internal/daemon/ ./internal/api/ && (cd web && npm test)`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement it, then run `make gen`**
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `go test ./... && (cd web && npm test && npm run check) && make build && go version -m bin/homestead | grep 'mod.*szatmary/homestead'`
+Expected: PASS, with no warnings. The last line shows the version the
+daemon will report.
+
+- [ ] **Step 5: Commit**
+
+Commit message: `show each node's Homestead version on the page`.
+
 ---
 
 ## After the last task: the test cluster
