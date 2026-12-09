@@ -129,6 +129,53 @@ func (Priority) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{1}
 }
 
+// WorkloadPlacement says where a workload runs.
+type WorkloadPlacement int32
+
+const (
+	WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED WorkloadPlacement = 0
+	WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE  WorkloadPlacement = 1
+)
+
+// Enum value maps for WorkloadPlacement.
+var (
+	WorkloadPlacement_name = map[int32]string{
+		0: "WORKLOAD_PLACEMENT_UNSPECIFIED",
+		1: "WORKLOAD_PLACEMENT_EVERY_NODE",
+	}
+	WorkloadPlacement_value = map[string]int32{
+		"WORKLOAD_PLACEMENT_UNSPECIFIED": 0,
+		"WORKLOAD_PLACEMENT_EVERY_NODE":  1,
+	}
+)
+
+func (x WorkloadPlacement) Enum() *WorkloadPlacement {
+	p := new(WorkloadPlacement)
+	*p = x
+	return p
+}
+
+func (x WorkloadPlacement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WorkloadPlacement) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[2].Descriptor()
+}
+
+func (WorkloadPlacement) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[2]
+}
+
+func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WorkloadPlacement.Descriptor instead.
+func (WorkloadPlacement) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
+}
+
 type Disk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
@@ -740,6 +787,67 @@ func (x *SettingRecord) GetValue() string {
 	return ""
 }
 
+// WorkloadRecord is a workload's definition, stored under its name.
+type WorkloadRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                                                // "container"
+	File          []byte                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`                                                // the whole definition, [Homestead] included
+	Placement     WorkloadPlacement      `protobuf:"varint,3,opt,name=placement,proto3,enum=homestead.v1.WorkloadPlacement" json:"placement,omitempty"` // the placement the file's [Homestead] section names
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadRecord) Reset() {
+	*x = WorkloadRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadRecord) ProtoMessage() {}
+
+func (x *WorkloadRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadRecord.ProtoReflect.Descriptor instead.
+func (*WorkloadRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WorkloadRecord) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *WorkloadRecord) GetFile() []byte {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *WorkloadRecord) GetPlacement() WorkloadPlacement {
+	if x != nil {
+		return x.Placement
+	}
+	return WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED
+}
+
 var File_homestead_v1_records_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_records_proto_rawDesc = "" +
@@ -796,7 +904,11 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"9\n" +
 	"\rSettingRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value*p\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"w\n" +
+	"\x0eWorkloadRecord\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04file\x18\x02 \x01(\fR\x04file\x12=\n" +
+	"\tplacement\x18\x03 \x01(\x0e2\x1f.homestead.v1.WorkloadPlacementR\tplacement*p\n" +
 	"\tNodeState\x12\x1a\n" +
 	"\x16NODE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NODE_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -807,7 +919,10 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x0ePRIORITY_NEVER\x10\x01\x12\x13\n" +
 	"\x0fPRIORITY_PREFER\x10\x02\x12\x13\n" +
 	"\x0fPRIORITY_NORMAL\x10\x03\x12\x12\n" +
-	"\x0ePRIORITY_AVOID\x10\x04B\xad\x01\n" +
+	"\x0ePRIORITY_AVOID\x10\x04*Z\n" +
+	"\x11WorkloadPlacement\x12\"\n" +
+	"\x1eWORKLOAD_PLACEMENT_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dWORKLOAD_PLACEMENT_EVERY_NODE\x10\x01B\xad\x01\n" +
 	"\x10com.homestead.v1B\fRecordsProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -822,34 +937,37 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
-	(*Disk)(nil),                  // 2: homestead.v1.Disk
-	(*Facts)(nil),                 // 3: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 4: homestead.v1.NodeRecord
-	(*SecretRecord)(nil),          // 5: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 6: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 7: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 8: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 9: homestead.v1.SettingRecord
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
+	(WorkloadPlacement)(0),        // 2: homestead.v1.WorkloadPlacement
+	(*Disk)(nil),                  // 3: homestead.v1.Disk
+	(*Facts)(nil),                 // 4: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 5: homestead.v1.NodeRecord
+	(*SecretRecord)(nil),          // 6: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 7: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 8: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 9: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 10: homestead.v1.SettingRecord
+	(*WorkloadRecord)(nil),        // 11: homestead.v1.WorkloadRecord
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	2,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	3,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	0,  // 1: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	3,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	10, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	10, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	10, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	7,  // [7:7] is the sub-list for method output_type
-	7,  // [7:7] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	4,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	12, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	12, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	12, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	2,  // 7: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -862,8 +980,8 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   8,
+			NumEnums:      3,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

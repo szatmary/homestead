@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/records.proto.
  */
 export const file_homestead_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQiwAEKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgivgIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEARCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQiwAEKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgivgIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiYAoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEjIKCXBsYWNlbWVudBgDIAEoDjIfLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFBsYWNlbWVudCpwCglOb2RlU3RhdGUSGgoWTk9ERV9TVEFURV9VTlNQRUNJRklFRBAAEhYKEk5PREVfU1RBVEVfUEVORElORxABEhcKE05PREVfU1RBVEVfQVBQUk9WRUQQAhIWChJOT0RFX1NUQVRFX1JFTU9WRUQQAyp2CghQcmlvcml0eRIYChRQUklPUklUWV9VTlNQRUNJRklFRBAAEhIKDlBSSU9SSVRZX05FVkVSEAESEwoPUFJJT1JJVFlfUFJFRkVSEAISEwoPUFJJT1JJVFlfTk9STUFMEAMSEgoOUFJJT1JJVFlfQVZPSUQQBCpaChFXb3JrbG9hZFBsYWNlbWVudBIiCh5XT1JLTE9BRF9QTEFDRU1FTlRfVU5TUEVDSUZJRUQQABIhCh1XT1JLTE9BRF9QTEFDRU1FTlRfRVZFUllfTk9ERRABQq0BChBjb20uaG9tZXN0ZWFkLnYxQgxSZWNvcmRzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message homestead.v1.Disk
@@ -328,6 +328,41 @@ export const SettingRecordSchema: GenMessage<SettingRecord> = /*@__PURE__*/
   messageDesc(file_homestead_v1_records, 7);
 
 /**
+ * WorkloadRecord is a workload's definition, stored under its name.
+ *
+ * @generated from message homestead.v1.WorkloadRecord
+ */
+export type WorkloadRecord = Message<"homestead.v1.WorkloadRecord"> & {
+  /**
+   * "container"
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * the whole definition, [Homestead] included
+   *
+   * @generated from field: bytes file = 2;
+   */
+  file: Uint8Array;
+
+  /**
+   * the placement the file's [Homestead] section names
+   *
+   * @generated from field: homestead.v1.WorkloadPlacement placement = 3;
+   */
+  placement: WorkloadPlacement;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadRecord.
+ * Use `create(WorkloadRecordSchema)` to create a new message.
+ */
+export const WorkloadRecordSchema: GenMessage<WorkloadRecord> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 8);
+
+/**
  * @generated from enum homestead.v1.NodeState
  */
 export enum NodeState {
@@ -393,4 +428,27 @@ export enum Priority {
  */
 export const PrioritySchema: GenEnum<Priority> = /*@__PURE__*/
   enumDesc(file_homestead_v1_records, 1);
+
+/**
+ * WorkloadPlacement says where a workload runs.
+ *
+ * @generated from enum homestead.v1.WorkloadPlacement
+ */
+export enum WorkloadPlacement {
+  /**
+   * @generated from enum value: WORKLOAD_PLACEMENT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: WORKLOAD_PLACEMENT_EVERY_NODE = 1;
+   */
+  EVERY_NODE = 1,
+}
+
+/**
+ * Describes the enum homestead.v1.WorkloadPlacement.
+ */
+export const WorkloadPlacementSchema: GenEnum<WorkloadPlacement> = /*@__PURE__*/
+  enumDesc(file_homestead_v1_records, 2);
 

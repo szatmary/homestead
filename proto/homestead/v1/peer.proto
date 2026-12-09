@@ -145,7 +145,7 @@ message ReplicateResponse {
 
 // Record is one versioned store record.
 message Record {
-  string kind = 1; // the store kind: node, secret, keywrap, token, session or setting
+  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting or workload
   string id = 2; // never empty
   bytes value = 3; // the record's protobuf encoding; empty for a deleted record
   Stamp stamp = 4;

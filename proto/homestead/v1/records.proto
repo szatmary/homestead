@@ -92,3 +92,16 @@ message SettingRecord {
   string name = 1;
   string value = 2;
 }
+
+// WorkloadPlacement says where a workload runs.
+enum WorkloadPlacement {
+  WORKLOAD_PLACEMENT_UNSPECIFIED = 0;
+  WORKLOAD_PLACEMENT_EVERY_NODE = 1;
+}
+
+// WorkloadRecord is a workload's definition, stored under its name.
+message WorkloadRecord {
+  string kind = 1; // "container"
+  bytes file = 2; // the whole definition, [Homestead] included
+  WorkloadPlacement placement = 3; // the placement the file's [Homestead] section names
+}
