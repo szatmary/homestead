@@ -5,11 +5,14 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
+  import DefinitionTabs from "../components/DefinitionTabs.svelte";
+  import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import type { Workload, WorkloadsService, WorkloadsView } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { required } from "../lib/api";
-  import { secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import type { Tab } from "../lib/draft.svelte";
+  import { placementWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import { runningOn } from "../lib/workload";
 
@@ -30,7 +33,7 @@
     return () => clearInterval(tick);
   });
 
-  let tab = $state<"form" | "file">("form");
+  let tab = $state<Tab>("form");
 
   // The container as it was when the user opened the dialog; the dialog keeps
   // it until it closes, even once Watch shows the container gone.
@@ -39,18 +42,14 @@
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
 
-{#if view === undefined}
-  <p class="hint">Loading…</p>
-{:else if workload === undefined || fields === undefined}
-  <h1>No such container</h1>
-  <p>No container called {name}</p>
-  <p class="hint">It may have been removed.</p>
+{#if workload === undefined || fields === undefined}
+  <NoContainer loading={view === undefined} {name} />
 {:else}
   <div class="head">
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
       <p class="image"><bdi>{fields.image}</bdi></p>
-      <p class="hint">One copy on every node with Podman</p>
+      <p class="hint">{placementWords(fields.placement)}</p>
       <p>running on {runningOn(workload)} of {workload.nodes.length} nodes</p>
     </div>
     <div class="buttons">
@@ -94,11 +93,7 @@
 
   <section class="page-section">
     <h2>Definition</h2>
-    <div role="tablist" aria-label="Definition">
-      <button type="button" role="tab" id="tab-form" aria-selected={tab === "form"} aria-controls="panel" onclick={() => (tab = "form")}>Form</button>
-      <button type="button" role="tab" id="tab-file" aria-selected={tab === "file"} aria-controls="panel" onclick={() => (tab = "file")}>File</button>
-    </div>
-    <div role="tabpanel" id="panel" aria-labelledby={`tab-${tab}`}>
+    <DefinitionTabs selected={tab} onselect={(t) => (tab = t)}>
       {#if tab === "form"}
         <dl>
           <dt>Image</dt>
@@ -133,7 +128,7 @@
       {:else}
         <pre><bdi>{workload.file}</bdi></pre>
       {/if}
-    </div>
+    </DefinitionTabs>
   </section>
 {/if}
 
@@ -207,17 +202,6 @@
     display: block;
     color: var(--warn-text);
     font-size: 0.875rem;
-  }
-
-  [role="tablist"] {
-    display: flex;
-    gap: 0.25rem;
-    margin-bottom: 0.5rem;
-  }
-
-  [role="tab"][aria-selected="true"] {
-    background: var(--hover);
-    font-weight: 600;
   }
 
   dl {

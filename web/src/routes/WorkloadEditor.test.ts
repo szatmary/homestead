@@ -1,0 +1,385 @@
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import HELLO_WORLD from "../../../examples/hello.container?raw";
+import App from "../App.svelte";
+import {
+  WorkloadSettingSchema,
+  WorkloadsServiceWatchResponseSchema,
+  type WorkloadsServiceCreateRequest,
+  type WorkloadsServiceFieldsFromFileRequest,
+  type WorkloadsServiceFieldsFromFileResponseSchema,
+  type WorkloadsServiceFileFromFieldsRequest,
+  type WorkloadsServiceUpdateRequest,
+  type WorkloadsServiceWatchResponse,
+  type WorkloadsView,
+} from "../gen/homestead/v1/public_pb";
+import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { createClients } from "../lib/api";
+import { held, type Held } from "../testing/dialog";
+import { Feed } from "../testing/feed";
+import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
+import { container, viewOf } from "../testing/workloads";
+
+const { RUNNING } = WorkloadState;
+
+type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
+
+// Shows the editor at hash, with view as the first Watch message (none when
+// undefined) and workloads answering its calls. Returns the Watch feed, for
+// later views.
+function renderEditor(
+  hash: string,
+  view: WorkloadsView | undefined,
+  workloads: FixtureOverrides["workloads"] = {},
+): Feed<WorkloadsServiceWatchResponse> {
+  location.hash = hash;
+  const feed = new Feed<WorkloadsServiceWatchResponse>();
+  if (view !== undefined) feed.push(watchMessage(view));
+  const transport = fixtureTransport(undefined, {
+    workloads: { watch: (_req, ctx) => feed.serve(ctx.signal), ...workloads },
+  });
+  render(App, { props: { clients: createClients(transport) } });
+  return feed;
+}
+
+function watchMessage(view: WorkloadsView): WorkloadsServiceWatchResponse {
+  return create(WorkloadsServiceWatchResponseSchema, { view });
+}
+
+function fieldsWith(image: string): FieldsAnswer {
+  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+}
+
+function tab(name: "Form" | "File"): HTMLElement {
+  return screen.getByRole("tab", { name });
+}
+
+function fileBox(): HTMLTextAreaElement {
+  return screen.getByRole("textbox", { name: "File" }) as HTMLTextAreaElement;
+}
+
+function imageBox(): HTMLInputElement {
+  return screen.getByLabelText("Image") as HTMLInputElement;
+}
+
+function saveButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+}
+
+async function typeFile(text: string): Promise<void> {
+  await fireEvent.input(fileBox(), { target: { value: text } });
+}
+
+// Waits for every answer already given to reach the page: the fixture
+// transport answers in promises alone, so one task is enough.
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const WHOAMI_FILE = "[Container]\nImage=traefik/whoami\n";
+
+afterEach(() => {
+  location.hash = "";
+});
+
+describe("WorkloadEditor", () => {
+  it("editing a field then opening File calls FileFromFields with the current file", async () => {
+    const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({
+      file: "[Container]\nImage=traefik/whoami:v2\n",
+    }));
+    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+      fileFromFields,
+    });
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+    await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
+    await fireEvent.click(tab("File"));
+    await vi.waitFor(() => expect(fileBox().value).toBe("[Container]\nImage=traefik/whoami:v2\n"));
+    expect(fileFromFields).toHaveBeenCalledTimes(1);
+    const req = fileFromFields.mock.calls[0]?.[0];
+    expect(req?.fields?.image).toBe("traefik/whoami:v2");
+    expect(req?.currentFile).toBe(WHOAMI_FILE);
+  });
+
+  it("typing in File then opening Form calls FieldsFromFile", async () => {
+    const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) => fieldsWith("nginx:1.27"));
+    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile("[Container]\nImage=nginx:1.27\n");
+    await fireEvent.click(tab("Form"));
+    await vi.waitFor(() => expect(imageBox().value).toBe("nginx:1.27"));
+    expect(fieldsFromFile.mock.calls.map(([req]) => req.file)).toEqual(["[Container]\nImage=nginx:1.27\n"]);
+  });
+
+  it("a file with problems: Form says fix the file first; switching back keeps the text", async () => {
+    const text = "[Container]\nImage=\n";
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }, { line: 0, message: "no [Homestead]" }] }),
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile(text);
+    await fireEvent.click(tab("Form"));
+    expect(await screen.findByText("Fix the file first:")).toBeTruthy();
+    expect(screen.getByText("line 2: Image= is empty")).toBeTruthy();
+    expect(screen.getByText("no [Homestead]")).toBeTruthy();
+    expect(screen.queryByLabelText("Image")).toBeNull();
+    expect(saveButton().disabled).toBe(true);
+    await fireEvent.click(tab("File"));
+    expect(fileBox().value).toBe(text);
+    expect(screen.getByText("line 2: Image= is empty")).toBeTruthy();
+  });
+
+  it("an answer to an older conversion never overwrites newer input", async () => {
+    const answers: Held<FieldsAnswer>[] = [];
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => {
+        const answer = held<FieldsAnswer>();
+        answers.push(answer);
+        return answer.promise;
+      },
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile("[Container]\nImage=one\n");
+    await fireEvent.click(tab("Form"));
+    await fireEvent.click(tab("File"));
+    await typeFile("[Container]\nImage=two\n");
+    await fireEvent.click(tab("Form"));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]?.resolve(fieldsWith("two"));
+    await vi.waitFor(() => expect(imageBox().value).toBe("two"));
+    answers[0]?.resolve(fieldsWith("one"));
+    await settled();
+    expect(imageBox().value).toBe("two");
+    await fireEvent.click(tab("File"));
+    expect(fileBox().value).toBe("[Container]\nImage=two\n");
+  });
+
+  it("lists the form's problems above it, and Save waits for them to be fixed", async () => {
+    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+      fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
+    });
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+    await fireEvent.input(imageBox(), { target: { value: "" } });
+    await fireEvent.click(tab("File"));
+    expect(await screen.findByText("The form has problems, so this file does not have its latest changes.")).toBeTruthy();
+    expect(fileBox().value).toBe(WHOAMI_FILE);
+    await fireEvent.click(tab("Form"));
+    expect(screen.getByText("a container needs an image")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("Hello world template fills the File tab with the example", async () => {
+    const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) =>
+      fieldsWith("docker.io/library/busybox:1.37"),
+    );
+    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    await fireEvent.click(await screen.findByRole("button", { name: "Hello world" }));
+    await vi.waitFor(() => expect(imageBox().value).toBe("docker.io/library/busybox:1.37"));
+    expect(fieldsFromFile.mock.calls.map(([req]) => req.file)).toEqual([HELLO_WORLD]);
+    await fireEvent.click(tab("File"));
+    expect(fileBox().value).toBe(HELLO_WORLD);
+    expect(HELLO_WORLD).toContain("Image=docker.io/library/busybox:1.37");
+  });
+
+  it("Blank starts again from empty fields", async () => {
+    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
+    await fireEvent.click(await screen.findByRole("button", { name: "Hello world" }));
+    await vi.waitFor(() => expect(imageBox().value).toBe("docker.io/library/busybox:1.37"));
+    await fireEvent.click(screen.getByRole("button", { name: "Blank" }));
+    expect(imageBox().value).toBe("");
+    await fireEvent.click(tab("File"));
+    expect(fileBox().value).toBe("");
+  });
+
+  it("dropping a .container file loads its text, and on New names the container after it", async () => {
+    const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) => fieldsWith("nginx"));
+    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    const dropped = new File(["[Container]\nImage=nginx\n"], "web.container");
+    await fireEvent.drop(fileBox(), { dataTransfer: { files: [dropped] } });
+    await vi.waitFor(() => expect(fileBox().value).toBe("[Container]\nImage=nginx\n"));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("web");
+    await vi.waitFor(() => expect(fieldsFromFile).toHaveBeenCalledTimes(1));
+  });
+
+  it("refuses a dropped file that is not a .container file", async () => {
+    renderEditor("#/workloads/new", viewOf());
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await fireEvent.drop(fileBox(), { dataTransfer: { files: [new File(["x"], "notes.txt")] } });
+    expect((await screen.findByRole("alert")).textContent).toBe("notes.txt is not a .container file.");
+    expect(fileBox().value).toBe("");
+  });
+
+  it("Save on new calls Create with name and source, then shows the container page", async () => {
+    const text = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\n";
+    let feed: Feed<WorkloadsServiceWatchResponse> | undefined;
+    const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => {
+      feed?.push(watchMessage(viewOf(container("web", "nginx", [RUNNING]))));
+      return { version: "v1" };
+    });
+    feed = renderEditor("#/workloads/new", viewOf(), { create: createCall });
+    await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "web" } });
+    await fireEvent.click(tab("File"));
+    await typeFile(text);
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+    const req = createCall.mock.calls[0]?.[0];
+    expect(req?.name).toBe("web");
+    expect(req?.source?.source).toEqual({ case: "file", value: text });
+    await vi.waitFor(() => expect(location.hash).toBe("#/workloads/web"));
+    expect(await screen.findByRole("heading", { level: 1, name: "web" })).toBeTruthy();
+  });
+
+  it("Save from the form stores the file the form made, with every setting only in the file", async () => {
+    const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+    const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "the hello world, edited" }));
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37"),
+      fileFromFields,
+      create: createCall,
+    });
+    await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "hello" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Hello world" }));
+    await vi.waitFor(() => expect(imageBox().value).toBe("docker.io/library/busybox:1.37"));
+    await fireEvent.input(imageBox(), { target: { value: "docker.io/library/busybox:1.36" } });
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+    expect(fileFromFields.mock.calls[0]?.[0].currentFile).toBe(HELLO_WORLD);
+    expect(createCall.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: "the hello world, edited" });
+  });
+
+  it("shows a refused Create's message", async () => {
+    renderEditor("#/workloads/new", viewOf(), {
+      create: () => {
+        throw new ConnectError('the name "Web" must be lowercase', Code.InvalidArgument);
+      },
+    });
+    await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "Web" } });
+    await fireEvent.click(tab("File"));
+    await typeFile("[Container]\nImage=nginx\n");
+    await fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      'The cluster refused the name or the definition. (the name "Web" must be lowercase)',
+    );
+    expect(location.hash).toBe("#/workloads/new");
+  });
+
+  it("Save on edit calls Update with the version; Aborted offers Reload", async () => {
+    const update = vi.fn((req: WorkloadsServiceUpdateRequest) => {
+      if (req.version === "v1") throw new ConnectError("this container changed since you opened it", Code.Aborted);
+      return { version: "v3" };
+    });
+    const feed = renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+      fileFromFields: () => ({ file: "[Container]\nImage=traefik/whoami:v2\n" }),
+      update,
+    });
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+    await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
+
+    // Someone else saves it meanwhile: the view changes, and the editor
+    // keeps what the user is editing.
+    const changed = container("whoami", "traefik/whoami:v9", [RUNNING], {
+      version: "v2",
+      file: "[Container]\nImage=traefik/whoami:v9\n",
+    });
+    feed.push(watchMessage(viewOf(changed)));
+    await settled();
+    expect(imageBox().value).toBe("traefik/whoami:v2");
+
+    await fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/This container changed since you opened it/);
+    const req = update.mock.calls[0]?.[0];
+    expect(req?.name).toBe("whoami");
+    expect(req?.version).toBe("v1");
+    expect(req?.source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v2\n" });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Reload, losing your changes" }));
+    expect(imageBox().value).toBe("traefik/whoami:v9");
+    expect(screen.queryByText(/This container changed/)).toBeNull();
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update.mock.calls[1]?.[0]).toMatchObject({ name: "whoami", version: "v2" });
+    expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v9\n" });
+    await vi.waitFor(() => expect(location.hash).toBe("#/workloads/whoami"));
+  });
+
+  it("shows a failed conversion's error, and tries again", async () => {
+    let failing = true;
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => {
+        if (failing) throw new ConnectError("no leader is known", Code.Unavailable);
+        return fieldsWith("nginx");
+      },
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile("[Container]\nImage=nginx\n");
+    await fireEvent.click(tab("Form"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/no leader is known/);
+    failing = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(imageBox().value).toBe("nginx"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the environment note is shown", async () => {
+    renderEditor("#/workloads/new", viewOf());
+    expect(
+      await screen.findByText("Values here are not secret: anyone who can see this cluster can read them."),
+    ).toBeTruthy();
+  });
+
+  it("adds and removes ports and variables", async () => {
+    const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+    renderEditor("#/workloads/new", viewOf(), { fileFromFields });
+    await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add a port" }));
+    await fireEvent.input(screen.getByLabelText("Port 1 on the node"), { target: { value: "8080" } });
+    await fireEvent.input(screen.getByLabelText("Port 1 in the container"), { target: { value: "80" } });
+    await fireEvent.change(screen.getByLabelText("Port 1 protocol"), { target: { value: "udp" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
+    await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "GONE" } });
+    await fireEvent.input(screen.getByLabelText("Variable 2 name"), { target: { value: "MODE" } });
+    await fireEvent.input(screen.getByLabelText("Variable 2 value"), { target: { value: "a b" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove variable 1" }));
+    await fireEvent.click(tab("File"));
+    await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+    expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
+      image: "nginx",
+      ports: [{ host: 8080, container: 80, protocol: "udp" }],
+      environment: [{ key: "MODE", value: "a b" }],
+    });
+  });
+
+  it("lists the settings only in the file, to edit on the File tab", async () => {
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => ({
+        ...fieldsWith("busybox"),
+        fileOnly: [create(WorkloadSettingSchema, { line: 9, section: "Container", key: "Network", value: "host" })],
+      }),
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Hello world" }));
+    const list = await screen.findByRole("list", { name: "Settings only in the file" });
+    expect(within(list).getByText("[Container] Network=host")).toBeTruthy();
+    expect(screen.getByText("Edit them on the File tab.")).toBeTruthy();
+  });
+
+  it("names the container being edited, and does not let it be renamed", async () => {
+    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+    expect(await screen.findByRole("heading", { level: 1, name: "Edit whoami" })).toBeTruthy();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hello world" })).toBeNull();
+  });
+
+  it("says there is no such container to edit once the view has arrived", async () => {
+    renderEditor("#/workloads/ghost/edit", viewOf(container("hello", "busybox", [RUNNING])));
+    expect(await screen.findByText("No container called ghost")).toBeTruthy();
+  });
+
+  it("shows loading before the view arrives", async () => {
+    renderEditor("#/workloads/ghost/edit", undefined);
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect(screen.queryByText(/No container called/)).toBeNull();
+  });
+});

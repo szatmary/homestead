@@ -81,6 +81,19 @@ export const REMOVE_WORKLOAD: Meanings = {
   [Code.NotFound]: "No container has this name; it may already be removed.",
 };
 
+// WorkloadsService.Create. Its AlreadyExists message names the container
+// itself.
+export const CREATE_WORKLOAD: Meanings = {
+  [Code.InvalidArgument]: "The cluster refused the name or the definition.",
+};
+
+// WorkloadsService.Update. Its Aborted, a container changed since the editor
+// opened it, is not an error to show: the editor offers to reload it.
+export const UPDATE_WORKLOAD: Meanings = {
+  [Code.InvalidArgument]: "The cluster refused the definition.",
+  [Code.NotFound]: "No container has this name any more; it may have been removed.",
+};
+
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",

@@ -1,0 +1,185 @@
+<!-- The editor's Form tab (spec §6.2, §6.8): a container's image, command,
+     ports and environment variables, with add and remove buttons for each
+     port and variable; where it runs; and, read-only, the settings only in
+     its file. It edits fields in place, and calls onedit after every change. -->
+<script lang="ts">
+  import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
+  import type { FormFields } from "../lib/draft.svelte";
+  import { placementWords } from "../lib/format";
+
+  let {
+    fields = $bindable(),
+    fileOnly,
+    disabled,
+    onedit,
+  }: {
+    fields: FormFields;
+    fileOnly: readonly WorkloadSetting[];
+    disabled: boolean;
+    onedit: () => void;
+  } = $props();
+
+  const uid = $props.id();
+
+  function addPort(): void {
+    fields.ports.push({ host: "", container: "", protocol: "tcp" });
+    onedit();
+  }
+
+  function removePort(i: number): void {
+    fields.ports.splice(i, 1);
+    onedit();
+  }
+
+  function addVariable(): void {
+    fields.environment.push({ key: "", value: "" });
+    onedit();
+  }
+
+  function removeVariable(i: number): void {
+    fields.environment.splice(i, 1);
+    onedit();
+  }
+</script>
+
+<!-- Every input's input event reaches onedit here. A select's binding takes
+     its value on change, so each select calls onedit then too. -->
+<fieldset class="fields" {disabled} oninput={onedit}>
+  <label for="{uid}-image">Image</label>
+  <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
+
+  <label for="{uid}-command">Command</label>
+  <input id="{uid}-command" class="wide" bind:value={fields.command} autocomplete="off" spellcheck="false" />
+  <p class="hint">Empty runs the image's own command. Quote as a systemd unit does.</p>
+
+  <fieldset>
+    <legend>Ports</legend>
+    {#if fields.ports.length > 0}
+      <div class="port heads" aria-hidden="true">
+        <span>On the node</span><span>In the container</span><span>Protocol</span>
+      </div>
+    {/if}
+    {#each fields.ports as port, i}
+      <div class="port">
+        <input aria-label="Port {i + 1} on the node" inputmode="numeric" autocomplete="off" bind:value={port.host} />
+        <input
+          aria-label="Port {i + 1} in the container"
+          inputmode="numeric"
+          autocomplete="off"
+          bind:value={port.container}
+        />
+        <select aria-label="Port {i + 1} protocol" bind:value={port.protocol} onchange={onedit}>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+        </select>
+        <button type="button" aria-label="Remove port {i + 1}" onclick={() => removePort(i)}>Remove</button>
+      </div>
+    {/each}
+    <button type="button" onclick={addPort}>Add a port</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Environment</legend>
+    {#each fields.environment as variable, i}
+      <div class="variable">
+        <input aria-label="Variable {i + 1} name" autocomplete="off" spellcheck="false" bind:value={variable.key} />
+        <span aria-hidden="true">=</span>
+        <input aria-label="Variable {i + 1} value" autocomplete="off" spellcheck="false" bind:value={variable.value} />
+        <button type="button" aria-label="Remove variable {i + 1}" onclick={() => removeVariable(i)}>Remove</button>
+      </div>
+    {/each}
+    <button type="button" onclick={addVariable}>Add a variable</button>
+    <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
+  </fieldset>
+
+  <p class="caption">Runs on</p>
+  <p class="placement">{placementWords(fields.placement)}</p>
+</fieldset>
+
+{#if fileOnly.length > 0}
+  <h3 id="{uid}-file-only">Settings only in the file</h3>
+  <ul class="file-only" aria-labelledby="{uid}-file-only">
+    {#each fileOnly as s (s.line)}
+      <li><code><bdi>[{s.section}] {s.key}={s.value}</bdi></code></li>
+    {/each}
+  </ul>
+  <p class="hint">Edit them on the File tab.</p>
+{/if}
+
+<style>
+  fieldset {
+    margin: 0;
+    padding: 0;
+    border: none;
+    min-width: 0;
+  }
+
+  /* A legend sits in its fieldset's border, which ignores the legend's
+     margins: the space above it is the fieldset's. */
+  fieldset fieldset {
+    margin-top: 0.75rem;
+  }
+
+  legend {
+    margin-bottom: 0.25rem;
+    padding: 0;
+    font-weight: 600;
+  }
+
+  .caption {
+    margin: 0.75rem 0 0.25rem;
+    font-weight: 600;
+  }
+
+  /* An image or a command is often longer than a name. */
+  .wide {
+    max-width: 40rem;
+  }
+
+  .placement {
+    margin: 0;
+  }
+
+  .port,
+  .variable {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .port input,
+  .port span {
+    width: 8rem;
+  }
+
+  .port select {
+    width: 6rem;
+  }
+
+  .heads {
+    margin-bottom: 0.25rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .heads span:last-child {
+    width: auto;
+  }
+
+  .variable input:first-child {
+    width: 12rem;
+  }
+
+  h3 {
+    margin: 1rem 0 0.25rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  .file-only {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+</style>

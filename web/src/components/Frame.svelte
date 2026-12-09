@@ -1,8 +1,6 @@
 <!-- The page's frame: while the cluster has no password, the red banner
      that says so; a header with the one cluster status and a log-out button;
-     a sidebar of the areas that exist; and the page the hash names. The
-     container routes parse, but no page for them exists yet, so they show
-     "No such page". -->
+     a sidebar of the areas that exist; and the page the hash names. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Clients } from "../lib/api";
@@ -18,6 +16,7 @@
   import Overview from "../routes/Overview.svelte";
   import Settings from "../routes/Settings.svelte";
   import Workload from "../routes/Workload.svelte";
+  import WorkloadEditor from "../routes/WorkloadEditor.svelte";
   import Workloads from "../routes/Workloads.svelte";
 
   let {
@@ -47,6 +46,13 @@
   });
 
   const route = $derived(parseRoute(hash));
+  // The Workloads area: the list, a container's page, and its editor.
+  const inWorkloads = $derived(
+    route.page === "workloads" ||
+      route.page === "workload" ||
+      route.page === "workload-new" ||
+      route.page === "workload-edit",
+  );
   const health = $derived(clusterHealth(store, workloads.view));
 
   const logoutCall = new Call();
@@ -79,10 +85,7 @@
   <nav class="side" aria-label="Areas">
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
-    <a
-      href="#/workloads"
-      aria-current={route.page === "workloads" || route.page === "workload" ? "page" : undefined}>Workloads</a
-    >
+    <a href="#/workloads" aria-current={inWorkloads ? "page" : undefined}>Workloads</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
   </nav>
@@ -107,13 +110,19 @@
       {#key route.name}
         <Workload view={workloads.view} workloads={clients.workloads} name={route.name} />
       {/key}
+    {:else if route.page === "workload-new"}
+      <WorkloadEditor view={workloads.view} workloads={clients.workloads} name={null} />
+    {:else if route.page === "workload-edit"}
+      {#key route.name}
+        <WorkloadEditor view={workloads.view} workloads={clients.workloads} name={route.name} />
+      {/key}
     {:else if route.page === "doctor"}
       <Doctor {store} />
     {:else if route.page === "settings"}
       <Settings {clients} {open} {session} />
     {:else}
       <h1>No such page</h1>
-      <p>Nothing is at <bdi>{hash}</bdi>. <a href="#/">Go to the overview.</a></p>
+      <p>Nothing is at <bdi>{route.hash}</bdi>. <a href="#/">Go to the overview.</a></p>
     {/if}
   </main>
 </div>

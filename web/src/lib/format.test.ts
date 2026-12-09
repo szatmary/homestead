@@ -9,8 +9,9 @@ import {
   NodeFactsSchema,
   NodeSchema,
   TokenScope,
+  WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 import {
   bytes,
   calendarDate,
@@ -22,8 +23,10 @@ import {
   gpu,
   machine,
   percent,
+  placementWords,
   priorityChoices,
   priorityName,
+  problemText,
   role,
   scopeName,
   secondsUntil,
@@ -261,5 +264,29 @@ describe("workloadStateName", () => {
 
   it("refuses UNSPECIFIED, which the API never sends", () => {
     expect(() => workloadStateName(WorkloadState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("placementWords", () => {
+  it("says where a container runs", () => {
+    expect(placementWords(WorkloadPlacement.EVERY_NODE)).toBe("One copy on every node with Podman");
+  });
+
+  it("refuses UNSPECIFIED, which the API never sends", () => {
+    expect(() => placementWords(WorkloadPlacement.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("problemText", () => {
+  it("names the line of a problem with one, as the API's messages do", () => {
+    expect(problemText(create(WorkloadProblemSchema, { line: 7, message: "Image= is empty" }))).toBe(
+      "line 7: Image= is empty",
+    );
+  });
+
+  it("gives a problem of the whole definition as it is", () => {
+    expect(problemText(create(WorkloadProblemSchema, { line: 0, message: "a container needs an image" }))).toBe(
+      "a container needs an image",
+    );
   });
 });

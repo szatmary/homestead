@@ -1,5 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles and priorities.
+// times, roles, priorities, and containers' states, placements and
+// problems.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -9,8 +10,9 @@ import {
   type Node,
   type NodeDiskUsage,
   type NodeFacts,
+  type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -141,6 +143,22 @@ export function workloadStateName(state: WorkloadState): string {
     case WorkloadState.UNSPECIFIED:
       throw new Error("workloadStateName: UNSPECIFIED; the API always sets a state");
   }
+}
+
+// Where a container runs, in words.
+export function placementWords(placement: WorkloadPlacement): string {
+  switch (placement) {
+    case WorkloadPlacement.EVERY_NODE:
+      return "One copy on every node with Podman";
+    case WorkloadPlacement.UNSPECIFIED:
+      throw new Error("placementWords: UNSPECIFIED; the API always sets a placement");
+  }
+}
+
+// One thing wrong with a definition, as the API's error messages write it:
+// "line 7: ...", or the message alone for the file or fields as a whole.
+export function problemText(problem: WorkloadProblem): string {
+  return problem.line === 0 ? problem.message : `line ${problem.line}: ${problem.message}`;
 }
 
 // How the page says a node is offline: since when the node serving the page
