@@ -18,8 +18,8 @@
 //   - remote.go: how the remote commands call the cluster's API, with the
 //     saved token, over a client that trusts only the saved CA, and the
 //     errors that every call of it shares;
-//   - nodes.go, secrets.go, tokens.go: the remote commands: nodes and node,
-//     secret, token;
+//   - nodes.go, secrets.go, workloads.go, tokens.go: the remote commands:
+//     nodes and node, secret, workload, token;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
 //   - enum.go: how the tool names the values of the protos' enums.
@@ -76,6 +76,11 @@ Remote commands call the cluster's API with the token that login saves.
   homestead secret set NAME            store the value read from standard input
   homestead secret list                list the secrets' names
   homestead secret rm NAME             delete a secret
+  homestead workload add FILE          run the container a quadlet .container file
+                                       defines on every node; replaces one of the
+                                       same name
+  homestead workload list              list the containers, with their state on each node
+  homestead workload remove NAME       stop and remove a container on every node
   homestead token create NAME --scope read|write|shell
                                        make an API token, and print it, once
   homestead token list                 list the API tokens
@@ -173,18 +178,21 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"status":         c.status,
 		"reset-password": c.resetPassword,
 
-		"login":        c.login,
-		"nodes":        c.nodes,
-		"node approve": c.approveNode,
-		"node reject":  c.rejectNode,
-		"node remove":  c.removeNode,
-		"node set":     c.setNode,
-		"secret set":   c.setSecret,
-		"secret list":  c.listSecrets,
-		"secret rm":    c.removeSecret,
-		"token create": c.createToken,
-		"token list":   c.listTokens,
-		"token revoke": c.revokeToken,
+		"login":           c.login,
+		"nodes":           c.nodes,
+		"node approve":    c.approveNode,
+		"node reject":     c.rejectNode,
+		"node remove":     c.removeNode,
+		"node set":        c.setNode,
+		"secret set":      c.setSecret,
+		"secret list":     c.listSecrets,
+		"secret rm":       c.removeSecret,
+		"workload add":    c.addWorkload,
+		"workload list":   c.listWorkloads,
+		"workload remove": c.removeWorkload,
+		"token create":    c.createToken,
+		"token list":      c.listTokens,
+		"token revoke":    c.revokeToken,
 	}
 }
 
