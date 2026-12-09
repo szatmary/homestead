@@ -2,9 +2,10 @@ package quadlet
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/szatmary/homestead/examples"
 )
 
 func TestNameFromFileName(t *testing.T) {
@@ -32,11 +33,7 @@ func TestNameFromFileName(t *testing.T) {
 }
 
 func TestCheckHelloExample(t *testing.T) {
-	file, err := os.ReadFile("../../examples/hello.container")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := Check("hello", file)
+	p, err := Check("hello", examples.Hello())
 	if err != nil || p != PlacementEveryNode {
 		t.Fatalf("Check = %v, %v; want PlacementEveryNode, nil", p, err)
 	}

@@ -1,24 +1,14 @@
 package records
 
 import (
-	"os"
 	"strings"
 	"testing"
 
+	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
-
-// helloFile is examples/hello.container, a valid every-node definition.
-func helloFile(t *testing.T) []byte {
-	t.Helper()
-	file, err := os.ReadFile("../../examples/hello.container")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file
-}
 
 func workloadRecord(t *testing.T, id string, w *pb.WorkloadRecord) store.Record {
 	t.Helper()
@@ -26,7 +16,7 @@ func workloadRecord(t *testing.T, id string, w *pb.WorkloadRecord) store.Record 
 }
 
 func TestCheckWorkload(t *testing.T) {
-	hello := helloFile(t)
+	hello := examples.Hello()
 	good := func() *pb.WorkloadRecord {
 		return &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: hello, Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
 	}
@@ -54,7 +44,7 @@ func TestCheckWorkload(t *testing.T) {
 
 func TestWorkloadsSortedAndLive(t *testing.T) {
 	f := storetest.New(t)
-	rec := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: helloFile(t), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
+	rec := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
 	for _, name := range []string{"zeta", "alpha", "gone"} {
 		f.Put(t, store.Key{Kind: store.KindWorkload, ID: name}, rec)
 	}
