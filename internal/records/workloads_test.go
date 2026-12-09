@@ -1,11 +1,15 @@
 package records
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -40,6 +44,29 @@ func TestCheckWorkload(t *testing.T) {
 		"a file over the limit":    {r: workloadRecord(t, "hello", huge), wantErr: "bytes encoded"},
 		"a value that won't parse": {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode workload record"},
 	})
+}
+
+// WorkloadValue is the value of a record that passes Check, with the file's
+// placement; a file that breaks a rule is the error of quadlet.Check, as it
+// is.
+func TestWorkloadValue(t *testing.T) {
+	value, err := WorkloadValue("hello", examples.Hello())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
+	got := &pb.WorkloadRecord{}
+	if err := proto.Unmarshal(value, got); err != nil || !proto.Equal(got, want) {
+		t.Fatalf("WorkloadValue = %v, %v; want %v", got, err, want)
+	}
+	if err := Check(store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Value: value}); err != nil {
+		t.Errorf("Check refuses WorkloadValue's value: %v", err)
+	}
+
+	_, err = WorkloadValue("hello", []byte("[Container]\nExec=true\n"))
+	if _, ok := errors.AsType[quadlet.Problems](err); !ok || strings.HasPrefix(err.Error(), "its file") {
+		t.Errorf("WorkloadValue of a file with no Image= = %v, want the Problems of quadlet.Check, as they are", err)
+	}
 }
 
 func TestWorkloadsSortedAndLive(t *testing.T) {

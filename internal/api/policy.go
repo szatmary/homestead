@@ -95,4 +95,12 @@ var Policies = map[string]Policy{
 	pbconnect.SecretsServiceSetProcedure:       {Access: AccessWrite, Mutates: true},
 	pbconnect.SecretsServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},
 	pbconnect.SecretsServiceListNamesProcedure: {Access: AccessRead},
+
+	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
+	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},
+	pbconnect.WorkloadsServiceRemoveProcedure:         {Access: AccessWrite, Mutates: true},
+	pbconnect.WorkloadsServiceFieldsFromFileProcedure: {Access: AccessRead},
+	pbconnect.WorkloadsServiceFileFromFieldsProcedure: {Access: AccessRead},
+	pbconnect.WorkloadsServiceListProcedure:           {Access: AccessRead},
+	pbconnect.WorkloadsServiceWatchProcedure:          {Access: AccessRead},
 }

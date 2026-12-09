@@ -65,19 +65,39 @@ func checkWorkload(name string, w *pb.WorkloadRecord) error {
 	if w.GetKind() != WorkloadKindContainer {
 		return fmt.Errorf("its kind %q is not %q", w.GetKind(), WorkloadKindContainer)
 	}
-	placement, err := quadlet.Check(name, w.GetFile())
+	want, err := workloadPlacement(name, w.GetFile())
 	if err != nil {
 		return fmt.Errorf("its file: %w", err)
-	}
-	var want pb.WorkloadPlacement
-	switch placement {
-	case quadlet.PlacementEveryNode:
-		want = pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE
-	default:
-		return fmt.Errorf("its file's placement %d has no record placement", placement)
 	}
 	if w.GetPlacement() != want {
 		return fmt.Errorf("its placement is %s, but its file's is %s", w.GetPlacement(), want)
 	}
 	return nil
+}
+
+// workloadPlacement checks file as the definition of container name and
+// returns the record placement of its [Homestead] section. Its error is
+// quadlet.Check's, as it is.
+func workloadPlacement(name string, file []byte) (pb.WorkloadPlacement, error) {
+	placement, err := quadlet.Check(name, file)
+	if err != nil {
+		return 0, err
+	}
+	switch placement {
+	case quadlet.PlacementEveryNode:
+		return pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, nil
+	}
+	return 0, fmt.Errorf("the file's placement %d has no record placement", placement)
+}
+
+// WorkloadValue returns the value of the workload record of the container
+// called name whose definition is file, once the file passes
+// quadlet.Check: the error is that of quadlet.Check, Problems or
+// CheckName's, found with errors.As.
+func WorkloadValue(name string, file []byte) ([]byte, error) {
+	placement, err := workloadPlacement(name, file)
+	if err != nil {
+		return nil, err
+	}
+	return proto.Marshal(&pb.WorkloadRecord{Kind: WorkloadKindContainer, File: file, Placement: placement})
 }

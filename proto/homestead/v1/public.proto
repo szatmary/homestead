@@ -8,9 +8,9 @@ import "homestead/v1/records.proto";
 
 // The public API (spec §15): what browsers, the command-line tool and
 // scripts call. Every node serves it on its one port, as Connect and as JSON
-// over HTTPS. Its messages are its own: it takes only the NodeState and
-// Priority enums from records.proto, so that replication can change without
-// changing this API.
+// over HTTPS. Its messages are its own: it takes only the NodeState,
+// Priority, WorkloadState and WorkloadPlacement enums from records.proto, so
+// that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
@@ -348,6 +348,22 @@ message Node {
   // priority"): NEVER for a machine with a battery, otherwise NORMAL.
   // UNSPECIFIED unless PENDING.
   Priority default_priority = 18;
+
+  // The node's latest Doctor checks (spec §6.6): what it found of what it
+  // needs to run containers, in the order it reports them. For the
+  // answering node, its own latest; for another, those in its latest
+  // heartbeat. Empty for a PENDING node, for one the answering node has not
+  // heard from since it started, and until the node's Doctor has run.
+  repeated DoctorCheck checks = 20;
+}
+
+// DoctorCheck is one thing a node's Doctor checked.
+message DoctorCheck {
+  string name = 1; // what was checked: "Podman", "systemd", "Linux"
+  bool ok = 2; // it passed
+  string found = 3; // what was found: "5.4.2", "not installed"
+  string fix = 4; // a one-line fix for a failure; empty when ok
+  bool note = 5; // information the user cannot act on, such as a node that is not Linux; never a problem
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec
@@ -576,4 +592,194 @@ message SecretsServiceListNamesRequest {}
 
 message SecretsServiceListNamesResponse {
   repeated string names = 1; // every secret's name, sorted, the system secrets left out; empty when there are none
+}
+
+// WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
+// container is a Podman container, stored as a Quadlet file, and runs on
+// every node that has Podman. Its name is a DNS label: lowercase letters,
+// digits and "-", 1 to 63 characters, starting and ending with a letter or
+// digit, and not "new". A definition is a file of at most 64 KiB, or the
+// fields of the form, from which the file is made; what is stored is always
+// a file. A definition that breaks a rule, or a name that does, is
+// InvalidArgument, and its message lists each problem as "line N: ..." (a
+// problem of the file as a whole has no line). Create, Update and Remove
+// write to the cluster, and need write access, whatever the credential:
+// while the cluster is open (see above), they are allowed with no
+// credential, and so is anyone on the network who can reach a node to run
+// any container as root on every node with Podman.
+service WorkloadsService {
+  // Create stores a new container, which every node with Podman then runs.
+  // Access: write. AlreadyExists, "a container called X exists", when the
+  // name is in use. Returns the version of what it stored.
+  rpc Create(WorkloadsServiceCreateRequest) returns (WorkloadsServiceCreateResponse);
+  // Update replaces a container's definition, the fields it shows or the
+  // whole file. A container given as fields keeps every line of its file
+  // that no field names. Access: write. NotFound when no container has the
+  // name; Aborted, "this container changed since you opened it", when
+  // version is not the stored one, so that two people editing one container
+  // cannot silently undo each other. Returns the new version.
+  rpc Update(WorkloadsServiceUpdateRequest) returns (WorkloadsServiceUpdateResponse);
+  // Remove removes a container, which every node then stops and removes.
+  // Access: write. NotFound when no container has the name.
+  rpc Remove(WorkloadsServiceRemoveRequest) returns (WorkloadsServiceRemoveResponse);
+  // FieldsFromFile reads the form's fields out of a file. A file with
+  // problems is not an error: the problems come back, and the fields are
+  // empty. Access: read.
+  rpc FieldsFromFile(WorkloadsServiceFieldsFromFileRequest) returns (WorkloadsServiceFieldsFromFileResponse);
+  // FileFromFields makes the file for the form's fields, by editing
+  // current_file when it is given, so that every line the fields do not
+  // name stays as it was. Fields with problems are not an error: the
+  // problems come back, and the file is empty. Access: read.
+  rpc FileFromFields(WorkloadsServiceFileFromFieldsRequest) returns (WorkloadsServiceFileFromFieldsResponse);
+  // List returns every container, ordered by name. Access: read.
+  rpc List(WorkloadsServiceListRequest) returns (WorkloadsServiceListResponse);
+  // Watch streams the containers: the first message is the whole view, and
+  // each later one the whole view again, sent only when it differs from the
+  // last one sent. It is checked every few seconds and as a container, a
+  // node, a token or a session is stored. Access: read. Like NodesService's,
+  // the stream may end at any time, and the caller calls Watch again.
+  rpc Watch(WorkloadsServiceWatchRequest) returns (stream WorkloadsServiceWatchResponse);
+}
+
+// WorkloadPort publishes a container port on a host port.
+message WorkloadPort {
+  uint32 host = 1; // the port on the node, 1 to 65535
+  uint32 container = 2; // the port in the container, 1 to 65535
+  string protocol = 3; // "tcp" or "udp"
+}
+
+// WorkloadEnv is one environment variable.
+message WorkloadEnv {
+  string key = 1; // letters, digits and "_", not starting with a digit
+  string value = 2; // as typed: the file's quoting is not part of it
+}
+
+// WorkloadFields are what the form shows of a container; every other
+// setting of its file is a WorkloadSetting.
+message WorkloadFields {
+  string image = 1; // the image to run, such as "traefik/whoami:v1.10"; required
+  string command = 2; // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
+  repeated WorkloadPort ports = 3;
+  repeated WorkloadEnv environment = 4;
+  WorkloadPlacement placement = 5; // EVERY_NODE, the only one; UNSPECIFIED is a problem
+}
+
+// WorkloadSetting is a line of a file that no field shows, so that the form
+// leaves it as it is.
+message WorkloadSetting {
+  uint32 line = 1; // its line in the file, counted from 1
+  string section = 2; // such as "Container" or "Service"
+  string key = 3;
+  string value = 4;
+}
+
+// WorkloadProblem is one thing wrong with a definition.
+message WorkloadProblem {
+  uint32 line = 1; // counted from 1; 0 is the file or fields as a whole
+  string message = 2;
+}
+
+// WorkloadSource is a container's definition, as the form's fields or as a
+// whole file.
+message WorkloadSource {
+  oneof source {
+    WorkloadFields fields = 1;
+    string file = 2; // the whole definition, [Homestead] section included
+  }
+}
+
+// WorkloadOnNode is how one APPROVED node runs one container.
+message WorkloadOnNode {
+  string node_id = 1; // the node's UUID, canonical text
+  string node_name = 2;
+  string hostname = 3; // for the Open links: http://<hostname>.local:<port>/
+  // RUNNING, STARTING, STOPPED, FAILED or BLOCKED as the node reports;
+  // OFFLINE when the node is not connected; NO_REPORT when the node is
+  // connected, and its latest heartbeat says nothing of this container.
+  WorkloadState state = 4;
+  string detail = 5; // why it failed, or is blocked; empty otherwise
+  google.protobuf.Timestamp running_since = 6; // by the node's clock; set when RUNNING
+  uint32 restarts = 7; // how often the node has started it again, since the node's daemon started
+  google.protobuf.Timestamp next_start = 8; // by the node's clock; set when FAILED and the node will start it again
+}
+
+// Workload is one container, as the answering node sees it.
+message Workload {
+  string name = 1;
+  // Opaque; Update sends back the one it was read at. Equal versions mean
+  // an unchanged definition.
+  string version = 2;
+  string file = 3; // the whole definition, [Homestead] section included
+  WorkloadFields fields = 4; // what the file shows as the form's fields
+  repeated WorkloadSetting file_only = 5; // the settings of the file that no field shows, in file order
+  // The host ports of the container's TCP ports, sorted and without
+  // duplicates: where a user may open it. A port that the fields cannot
+  // show, as one bound to an address, is a file-only setting, and is not
+  // here.
+  repeated uint32 open_ports = 6;
+  repeated WorkloadOnNode nodes = 7; // one for every APPROVED node, ordered by node name, then id
+}
+
+// WorkloadsView is every container, ordered by name.
+message WorkloadsView {
+  repeated Workload workloads = 1;
+}
+
+message WorkloadsServiceCreateRequest {
+  string name = 1; // the container's name: see WorkloadsService for the rules
+  WorkloadSource source = 2; // required
+}
+
+message WorkloadsServiceCreateResponse {
+  string version = 1; // of the container as stored
+}
+
+message WorkloadsServiceUpdateRequest {
+  string name = 1;
+  string version = 2; // the version the caller read, from Workload.version or the last Create or Update
+  WorkloadSource source = 3; // required
+}
+
+message WorkloadsServiceUpdateResponse {
+  string version = 1; // of the container as stored
+}
+
+message WorkloadsServiceRemoveRequest {
+  string name = 1;
+}
+
+message WorkloadsServiceRemoveResponse {}
+
+message WorkloadsServiceFieldsFromFileRequest {
+  string file = 1;
+}
+
+message WorkloadsServiceFieldsFromFileResponse {
+  WorkloadFields fields = 1; // unset when there are problems
+  repeated WorkloadSetting file_only = 2;
+  repeated WorkloadProblem problems = 3; // in line order, the whole file's last; empty when the file is read
+}
+
+message WorkloadsServiceFileFromFieldsRequest {
+  WorkloadFields fields = 1;
+  // The file to edit. A proto3 string cannot tell absent from empty, so an
+  // empty current_file means a new file.
+  string current_file = 2;
+}
+
+message WorkloadsServiceFileFromFieldsResponse {
+  string file = 1; // empty when there are problems
+  repeated WorkloadProblem problems = 2; // empty when the file is made
+}
+
+message WorkloadsServiceListRequest {}
+
+message WorkloadsServiceListResponse {
+  WorkloadsView view = 1;
+}
+
+message WorkloadsServiceWatchRequest {}
+
+message WorkloadsServiceWatchResponse {
+  WorkloadsView view = 1;
 }

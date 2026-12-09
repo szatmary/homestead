@@ -1,0 +1,651 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/szatmary/homestead/examples"
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+// whoami is a container that publishes a TCP port, and has settings no
+// field shows.
+const whoami = `[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/traefik/whoami:latest
+PublishPort=8089:80
+Environment=TZ=America/Los_Angeles
+Memory=128m
+
+[Service]
+Restart=always
+`
+
+var start = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+// fakeNode is the node the API runs on, with a real store and membership
+// table: the leader, which holds the store. Its write lock orders its
+// writes as the daemon's does.
+type fakeNode struct {
+	Node  // the rest of Node: no test of these calls it
+	id    uuid.UUID
+	st    *store.Store
+	stamp *hlc.Clock
+	clk   *clock.Fake
+	table *membership.Table
+
+	mu       sync.Mutex // the write lock
+	reportMu sync.Mutex
+	report   membership.Report
+}
+
+func newFakeNode(t *testing.T) *fakeNode {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	id, clk := uuid.New(), clock.NewFake(start)
+	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk}
+	n.table = membership.NewTable(id, clk, func(uuid.UUID) (pb.Priority, bool) { return pb.Priority_PRIORITY_NORMAL, true }, nodeinfo.NewHistory())
+	n.addNode(t, id, "self", pb.NodeState_NODE_STATE_APPROVED)
+	return n
+}
+
+func (n *fakeNode) ID() uuid.UUID            { return n.id }
+func (n *fakeNode) Store() *store.Store      { return n.st }
+func (n *fakeNode) Table() *membership.Table { return n.table }
+func (n *fakeNode) Clock() clock.Clock       { return n.clk }
+func (n *fakeNode) SelfReport() membership.Report {
+	n.reportMu.Lock()
+	defer n.reportMu.Unlock()
+	return n.report
+}
+
+func (n *fakeNode) setReport(r membership.Report) {
+	n.reportMu.Lock()
+	defer n.reportMu.Unlock()
+	n.report = r
+}
+
+func (n *fakeNode) HoldsStore() bool          { return true }
+func (n *fakeNode) IsLeader() bool            { return true }
+func (n *fakeNode) Leader() (uuid.UUID, bool) { return n.id, true }
+func (n *fakeNode) Eligible() bool            { return true }
+func (n *fakeNode) Write(k store.Key, v []byte, sticky bool) error {
+	return n.WriteIf(k, v, nil)
+}
+
+func (n *fakeNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if cond != nil {
+		current, ok, err := n.st.Get(k)
+		if err != nil {
+			return err
+		}
+		if err := cond(current, ok); err != nil {
+			return err
+		}
+	}
+	_, err := n.st.Put(n.stamp, k, v, false)
+	return err
+}
+
+func (n *fakeNode) Delete(k store.Key) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, err := n.st.Delete(n.stamp, k)
+	return err
+}
+
+// addNode stores a node record of id, called name, in state.
+func (n *fakeNode) addNode(t *testing.T, id uuid.UUID, name string, state pb.NodeState) {
+	t.Helper()
+	rec := recordstest.Node(t, id, state, pb.Priority_PRIORITY_NORMAL)
+	rec.Name = name
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindNode, ID: id.String()}, value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hear has the table hear a heartbeat from peer with report, now.
+func (n *fakeNode) hear(peer uuid.UUID, report membership.Report) {
+	report.Tier = 1
+	n.table.Observe(membership.Heartbeat{From: peer, Report: report, Wall: n.clk.Now()})
+}
+
+func (n *fakeNode) service(t *testing.T) workloadsService {
+	t.Helper()
+	return workloadsService{node: n, auth: auth.NewService(openNode{n}, n.clk)}
+}
+
+// openNode is the node an auth.Service runs on: a cluster with no password.
+type openNode struct{ *fakeNode }
+
+func (n openNode) WithStore(use func(*store.Store, *secrets.Keyring) error) error {
+	return use(n.st, nil)
+}
+
+func (n openNode) Delete(store.Key) error { panic("openNode.Delete") }
+
+func wantCode(t *testing.T, what string, err error, code connect.Code, message string) {
+	t.Helper()
+	cerr, ok := err.(*connect.Error)
+	if !ok || cerr.Code() != code || !strings.Contains(cerr.Message(), message) {
+		t.Fatalf("%s = %v, want %v with %q", what, err, code, message)
+	}
+}
+
+func fileSource(file string) *pb.WorkloadSource {
+	return &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: file}}
+}
+
+func fieldsSource(f *pb.WorkloadFields) *pb.WorkloadSource {
+	return &pb.WorkloadSource{Source: &pb.WorkloadSource_Fields{Fields: f}}
+}
+
+func list(t *testing.T, s workloadsService) *pb.WorkloadsView {
+	t.Helper()
+	resp, err := s.List(t.Context(), &pb.WorkloadsServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.GetView()
+}
+
+func create(t *testing.T, s workloadsService, name, file string) string {
+	t.Helper()
+	resp, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: fileSource(file)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.GetVersion()
+}
+
+var helloFields = &pb.WorkloadFields{
+	Image:       "docker.io/library/busybox:1.37",
+	Command:     "sleep 1000",
+	Ports:       []*pb.WorkloadPort{{Host: 8088, Container: 80, Protocol: "tcp"}},
+	Environment: []*pb.WorkloadEnv{{Key: "GREETING", Value: "hello world"}},
+	Placement:   pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE,
+}
+
+func TestCreateFromFile(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+
+	view := list(t, s)
+	if len(view.GetWorkloads()) != 1 {
+		t.Fatalf("List = %v, want one container", view)
+	}
+	w := view.GetWorkloads()[0]
+	if w.GetName() != "hello" || w.GetVersion() != version || w.GetFile() != string(examples.Hello()) {
+		t.Errorf("List = %v, want hello at version %q with the file as given", w, version)
+	}
+	if w.GetFields().GetImage() != "docker.io/library/busybox:1.37" || w.GetFields().GetPlacement() != pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE {
+		t.Errorf("the fields = %v, want the file's", w.GetFields())
+	}
+	stored, ok, err := records.WorkloadNamed(n.st, "hello")
+	if err != nil || !ok || !bytes.Equal(stored.Rec.GetFile(), examples.Hello()) {
+		t.Fatalf("the stored record = %+v, %v, %v; want the file as given", stored, ok, err)
+	}
+	if versionOf(stored.Stamp) != version {
+		t.Errorf("Create returned version %q, but the record's stamp gives %q", version, versionOf(stored.Stamp))
+	}
+}
+
+// What is stored is the file the fields make, and Update with fields edits
+// the stored file, so that its settings no field shows stay.
+func TestCreateFromFieldsStoresGeneratedFile(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	if _, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fieldsSource(helloFields)}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := quadlet.FileFromFields(quadlet.Fields{
+		Image: helloFields.Image, Command: "sleep 1000", Placement: quadlet.PlacementEveryNode,
+		Ports:       []quadlet.Port{{Host: 8088, Container: 80, Protocol: "tcp"}},
+		Environment: []quadlet.EnvVar{{Key: "GREETING", Value: "hello world"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _, _ := records.WorkloadNamed(n.st, "hello")
+	if !bytes.Equal(stored.Rec.GetFile(), want) {
+		t.Fatalf("the stored file =\n%s\nwant\n%s", stored.Rec.GetFile(), want)
+	}
+
+	// Update with fields keeps the settings of the file that no field names.
+	version := create(t, s, "whoami", whoami)
+	edited := &pb.WorkloadFields{Image: "docker.io/traefik/whoami:v1.10", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE,
+		Ports:       []*pb.WorkloadPort{{Host: 8089, Container: 80, Protocol: "tcp"}},
+		Environment: []*pb.WorkloadEnv{{Key: "TZ", Value: "America/Los_Angeles"}}}
+	if _, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "whoami", Version: version, Source: fieldsSource(edited)}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, _ = records.WorkloadNamed(n.st, "whoami")
+	wantFile := strings.Replace(whoami, "traefik/whoami:latest", "traefik/whoami:v1.10", 1)
+	if string(stored.Rec.GetFile()) != wantFile {
+		t.Fatalf("the edited file =\n%s\nwant\n%s", stored.Rec.GetFile(), wantFile)
+	}
+}
+
+func TestCreateRefusesNameInUse(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	create(t, s, "hello", string(examples.Hello()))
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(whoami)})
+	wantCode(t, "Create of a name in use", err, connect.CodeAlreadyExists, "a container called hello exists")
+	if stored, _, _ := records.WorkloadNamed(n.st, "hello"); !bytes.Equal(stored.Rec.GetFile(), examples.Hello()) {
+		t.Errorf("the refused Create changed the stored file to\n%s", stored.Rec.GetFile())
+	}
+}
+
+func TestUpdateStaleVersion(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	first := create(t, s, "hello", string(examples.Hello()))
+	resp, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: first, Source: fileSource(whoami)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetVersion() == first {
+		t.Errorf("Update returned the old version %q", first)
+	}
+	if got := list(t, s).GetWorkloads()[0].GetVersion(); got != resp.GetVersion() {
+		t.Errorf("List has version %q, Update returned %q", got, resp.GetVersion())
+	}
+
+	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: first, Source: fileSource(string(examples.Hello()))})
+	wantCode(t, "Update at a stale version", err, connect.CodeAborted, "this container changed since you opened it")
+	if stored, _, _ := records.WorkloadNamed(n.st, "hello"); string(stored.Rec.GetFile()) != whoami {
+		t.Errorf("the refused Update changed the stored file to\n%s", stored.Rec.GetFile())
+	}
+	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "missing", Version: first, Source: fileSource(whoami)})
+	wantCode(t, "Update of a missing container", err, connect.CodeNotFound, "missing")
+}
+
+// The version is checked under the write lock, in the same step as the
+// write: an Update whose container changes after Update read it is refused.
+func TestUpdateChecksTheVersionUnderTheWriteLock(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	k := store.Key{Kind: store.KindWorkload, ID: "hello"}
+	value, err := records.WorkloadValue("hello", []byte(whoami))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A write that comes between Update's read and its write.
+	racing := &interleavingNode{fakeNode: n, between: func() {
+		if _, err := n.st.Put(n.stamp, k, value, false); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err = workloadsService{node: racing}.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(string(examples.Hello()) + "# edited\n")})
+	wantCode(t, "Update of a container that changed meanwhile", err, connect.CodeAborted, "this container changed since you opened it")
+}
+
+// interleavingNode runs between just before each WriteIf, as a write by
+// another caller that came after the caller's read.
+type interleavingNode struct {
+	*fakeNode
+	between func()
+}
+
+func (n *interleavingNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) error {
+	n.between()
+	return n.fakeNode.WriteIf(k, v, cond)
+}
+
+func TestRemoveMissing(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	_, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"})
+	wantCode(t, "Remove of a missing container", err, connect.CodeNotFound, "hello")
+
+	create(t, s, "hello", string(examples.Hello()))
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(t, s).GetWorkloads(); len(got) != 0 {
+		t.Errorf("List after Remove = %v, want none", got)
+	}
+	_, err = s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"})
+	wantCode(t, "Remove of a removed container", err, connect.CodeNotFound, "hello")
+}
+
+func TestCreateWithProblems(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	badFile := "[Homestead]\nPlacement=every-node\nColour=red\n\n[Container]\nImage=busybox\n"
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(badFile)})
+	wantCode(t, "Create of a file with a problem", err, connect.CodeInvalidArgument, "line 3: ")
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fieldsSource(&pb.WorkloadFields{Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})})
+	wantCode(t, "Create of fields with no image", err, connect.CodeInvalidArgument, "needs an image")
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "Hello", Source: fileSource(whoami)})
+	wantCode(t, "Create of an invalid name", err, connect.CodeInvalidArgument, "Hello")
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello"})
+	wantCode(t, "Create with no source", err, connect.CodeInvalidArgument, "fields or by its file")
+	if got := list(t, s).GetWorkloads(); len(got) != 0 {
+		t.Errorf("the refused calls stored %v", got)
+	}
+}
+
+func TestFieldsFromFileProblems(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: whoami})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetProblems()) != 0 || resp.GetFields().GetImage() != "docker.io/traefik/whoami:latest" ||
+		len(resp.GetFields().GetPorts()) != 1 || len(resp.GetFileOnly()) != 2 {
+		t.Errorf("FieldsFromFile(whoami) = %v, want the fields, and the two settings only in the file", resp)
+	}
+	if got := resp.GetFileOnly()[0]; got.GetSection() != "Container" || got.GetKey() != "Memory" || got.GetValue() != "128m" || got.GetLine() != 8 {
+		t.Errorf("the first setting only in the file = %v, want Container Memory=128m at line 8", got)
+	}
+
+	resp, err = s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=x\nnot a line\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetFields() != nil || len(resp.GetProblems()) == 0 {
+		t.Fatalf("FieldsFromFile of a bad file = %v, want problems and no fields", resp)
+	}
+	for _, p := range resp.GetProblems() {
+		if p.GetMessage() == "" {
+			t.Errorf("a problem %v has no message", p)
+		}
+	}
+}
+
+func TestFileFromFields(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	fresh, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: helloFields})
+	if err != nil || len(fresh.GetProblems()) != 0 || !strings.Contains(fresh.GetFile(), "Image=docker.io/library/busybox:1.37") {
+		t.Fatalf("FileFromFields with no current file = %v, %v; want a new file", fresh, err)
+	}
+	edited, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{
+		Fields: &pb.WorkloadFields{Image: "x", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}, CurrentFile: whoami})
+	if err != nil || !strings.Contains(edited.GetFile(), "Memory=128m") || !strings.Contains(edited.GetFile(), "Image=x") {
+		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Memory", edited, err)
+	}
+
+	for what, fields := range map[string]*pb.WorkloadFields{
+		"no image":        {Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE},
+		"no placement":    {Image: "x"},
+		"a port too high": {Image: "x", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, Ports: []*pb.WorkloadPort{{Host: 65537, Container: 80, Protocol: "tcp"}}},
+	} {
+		resp, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: fields})
+		if err != nil || resp.GetFile() != "" || len(resp.GetProblems()) == 0 {
+			t.Errorf("FileFromFields with %s = %v, %v; want problems and no file", what, resp, err)
+		}
+	}
+}
+
+// A node's state is its own report for this node; OFFLINE for a node not
+// connected; NO_REPORT for a connected one that says nothing of the
+// container; and what its heartbeat says otherwise.
+func TestViewNodeStates(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	offline, silent, failing, pending := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	n.addNode(t, offline, "b-offline", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, silent, "c-silent", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, failing, "d-failing", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, pending, "e-pending", pb.NodeState_NODE_STATE_PENDING)
+	create(t, s, "hello", string(examples.Hello()))
+
+	since, next := start.Add(-time.Hour), start.Add(time.Minute)
+	n.setReport(membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: since, Restarts: 2}}})
+	n.hear(silent, membership.Report{Workloads: []workload.Status{{Name: "other", State: workload.StateRunning}}})
+	n.hear(failing, membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateFailed, Detail: "exit 1", NextStart: next}}})
+	n.hear(offline, membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning}}})
+	n.clk.Advance(membership.DownAfter / 2)
+	n.hear(silent, membership.Report{Workloads: []workload.Status{{Name: "other", State: workload.StateRunning}}})
+	n.hear(failing, membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateFailed, Detail: "exit 1", NextStart: next}}})
+	n.clk.Advance(membership.DownAfter/2 + time.Second) // offline last spoke more than DownAfter ago
+
+	got := list(t, s).GetWorkloads()[0].GetNodes()
+	type state struct {
+		name     string
+		state    pb.WorkloadState
+		detail   string
+		restarts uint32
+		running  bool
+		next     bool
+	}
+	var states []state
+	for _, o := range got {
+		states = append(states, state{o.GetNodeName(), o.GetState(), o.GetDetail(), o.GetRestarts(), o.GetRunningSince() != nil, o.GetNextStart() != nil})
+		if o.GetHostname() != "node" || o.GetNodeId() == "" {
+			t.Errorf("node %s = %v, want its hostname and id", o.GetNodeName(), o)
+		}
+	}
+	want := []state{
+		{"b-offline", pb.WorkloadState_WORKLOAD_STATE_OFFLINE, "", 0, false, false},
+		{"c-silent", pb.WorkloadState_WORKLOAD_STATE_NO_REPORT, "", 0, false, false},
+		{"d-failing", pb.WorkloadState_WORKLOAD_STATE_FAILED, "exit 1", 0, false, true},
+		{"self", pb.WorkloadState_WORKLOAD_STATE_RUNNING, "", 2, true, false},
+	}
+	if !slices.Equal(states, want) {
+		t.Fatalf("the nodes' states = %+v\nwant %+v", states, want)
+	}
+	if !got[3].GetRunningSince().AsTime().Equal(since) || !got[2].GetNextStart().AsTime().Equal(next) {
+		t.Errorf("running_since = %v, next_start = %v; want %v and %v", got[3].GetRunningSince().AsTime(), got[2].GetNextStart().AsTime(), since, next)
+	}
+
+	// This node, with no status for the container, has no report either.
+	n.setReport(membership.Report{})
+	if got := list(t, s).GetWorkloads()[0].GetNodes()[3]; got.GetState() != pb.WorkloadState_WORKLOAD_STATE_NO_REPORT {
+		t.Errorf("this node with no status for the container is %v, want NO_REPORT", got.GetState())
+	}
+}
+
+func TestViewOpenPorts(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	create(t, s, "hello", string(examples.Hello()))
+	create(t, s, "whoami", whoami)
+	// Ports the form models: TCP only, sorted, without duplicates. One bound
+	// to an address is a file-only setting, and has no Open link.
+	create(t, s, "ports", "[Homestead]\nPlacement=every-node\n\n[Container]\nImage=x\nPublishPort=9000:1/udp\nPublishPort=8090:1\nPublishPort=8090:2\nPublishPort=80:3\nPublishPort=127.0.0.1:7000:4\n")
+
+	got := map[string][]uint32{}
+	for _, w := range list(t, s).GetWorkloads() {
+		got[w.GetName()] = w.GetOpenPorts()
+	}
+	want := map[string][]uint32{"hello": nil, "whoami": {8089}, "ports": {80, 8090}}
+	for name, ports := range want {
+		if !slices.Equal(got[name], ports) {
+			t.Errorf("the open ports of %s = %v, want %v", name, got[name], ports)
+		}
+	}
+}
+
+// Node.checks is this node's own latest checks, and a peer's from its
+// heartbeat, whether or not it is connected still; none for a node not
+// heard from.
+func TestNodeChecks(t *testing.T) {
+	n := newFakeNode(t)
+	heard, silent := uuid.New(), uuid.New()
+	n.addNode(t, heard, "heard", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, silent, "silent", pb.NodeState_NODE_STATE_APPROVED)
+	own := []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}}
+	peers := []doctor.Check{{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, {Name: "Linux", OK: true, Found: "macOS", Note: true}}
+	n.setReport(membership.Report{Checks: own})
+	n.hear(heard, membership.Report{Checks: peers})
+	n.clk.Advance(membership.DownAfter + time.Second)
+
+	v, err := nodesService{node: n, history: nodeinfo.NewHistory()}.view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]*pb.DoctorCheck{}
+	for _, node := range v.nodes {
+		got[node.GetName()] = node.GetChecks()
+	}
+	want := map[string][]*pb.DoctorCheck{
+		"self":   {{Name: "Podman", Ok: true, Found: "5.4.2"}},
+		"heard":  {{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, {Name: "Linux", Ok: true, Found: "macOS", Note: true}},
+		"silent": nil,
+	}
+	for name, checks := range want {
+		if !slices.EqualFunc(got[name], checks, func(a, b *pb.DoctorCheck) bool { return proto.Equal(a, b) }) {
+			t.Errorf("the checks of %s = %v, want %v", name, got[name], checks)
+		}
+	}
+}
+
+// serve serves n's API over HTTP, and returns a client of its
+// WorkloadsService, and the server.
+func serve(t *testing.T, n *fakeNode) (pbconnect.WorkloadsServiceClient, *httptest.Server) {
+	t.Helper()
+	mux := http.NewServeMux()
+	errs := Errors{}
+	for _, field := range []*error{&errs.NoLeader, &errs.NotLeader, &errs.InvalidChange, &errs.NotApproved, &errs.LastEligible, &errs.HandoffTimeout, &errs.HandoffUnconfirmed} {
+		*field = io.ErrUnexpectedEOF
+	}
+	Mount(mux, Config{Node: n, Auth: auth.NewService(openNode{n}, n.clk), Errors: errs, Log: slog.New(slog.DiscardHandler)})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	conn := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
+	return pbconnect.NewWorkloadsServiceClient(conn), srv
+}
+
+// A request of 200 KiB is read: the limit is 256 KiB, and a file of 64 KiB
+// fits in a JSON request. A request over it is ResourceExhausted.
+func TestRequestLimit(t *testing.T) {
+	n := newFakeNode(t)
+	_, srv := serve(t, n)
+	call := func(name string, file string) *http.Response {
+		t.Helper()
+		body := `{"name":"` + name + `","source":{"file":` + string(jsonString(file)) + `}}`
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+pbconnect.WorkloadsServiceCreateProcedure, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+	header := "[Homestead]\nPlacement=every-node\n\n[Container]\nImage=x\n"
+
+	// 64 KiB of file, as a JSON request that is 64 KiB and a bit.
+	max := header + "#" + strings.Repeat("x", quadlet.MaxFileBytes-len(header)-2) + "\n"
+	if resp := call("big", max); resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Errorf("a file of %d bytes got %d %s, want it created", len(max), resp.StatusCode, body)
+	}
+	// A request of 200 KiB: read whole, so the file's own limit refuses it.
+	over := header + "#" + strings.Repeat("x", 200<<10) + "\n"
+	resp := call("over", over)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "invalid_argument") {
+		t.Errorf("a request of 200 KiB got %d %s, want InvalidArgument from the file's size", resp.StatusCode, body)
+	}
+	huge := call("huge", header+"#"+strings.Repeat("x", 300<<10)+"\n")
+	if huge.StatusCode != http.StatusTooManyRequests && huge.StatusCode != http.StatusBadRequest && huge.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("a request of 300 KiB got %d", huge.StatusCode)
+	}
+	hugeBody, _ := io.ReadAll(huge.Body)
+	if !strings.Contains(string(hugeBody), "resource_exhausted") {
+		t.Errorf("a request of 300 KiB got %s, want ResourceExhausted", hugeBody)
+	}
+}
+
+func jsonString(s string) []byte {
+	var b bytes.Buffer
+	b.WriteByte('"')
+	for _, r := range s {
+		if r == '\n' {
+			b.WriteString(`\n`)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.Bytes()
+}
+
+// Watch sends the view, then the whole view again when a container is
+// written, and when a node reports; and sends nothing for a tick that
+// changes nothing.
+func TestWatchSendsOnWorkloadWrite(t *testing.T) {
+	n := newFakeNode(t)
+	client, _ := serve(t, n)
+	s := n.service(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := client.Watch(ctx, &pb.WorkloadsServiceWatchRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	receive := func() *pb.WorkloadsView {
+		t.Helper()
+		m, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.GetView()
+	}
+	if first := receive(); len(first.GetWorkloads()) != 0 {
+		t.Fatalf("the first view = %v, want no containers", first)
+	}
+
+	// A tick that changes nothing sends nothing: the next view is the write's.
+	n.clk.Advance(membership.Interval)
+	create(t, s, "hello", string(examples.Hello()))
+	if v := receive(); len(v.GetWorkloads()) != 1 || v.GetWorkloads()[0].GetName() != "hello" {
+		t.Fatalf("the view after the write = %v, want hello, and no repeat of the first view", v)
+	}
+
+	// A change of a node's state is seen at the next tick.
+	n.setReport(membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: start}}})
+	n.clk.Advance(membership.Interval)
+	if v := receive(); v.GetWorkloads()[0].GetNodes()[0].GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
+		t.Fatalf("the view after the node reported = %v, want hello running on this node", v)
+	}
+}
