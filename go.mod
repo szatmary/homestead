@@ -5,6 +5,8 @@ go 1.27
 require (
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/brutella/dnssd v1.2.14
+	github.com/coreos/go-systemd/v22 v22.8.0
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/google/uuid v1.6.0
 	github.com/miekg/dns v1.1.61
 	github.com/shirou/gopsutil/v4 v4.26.11

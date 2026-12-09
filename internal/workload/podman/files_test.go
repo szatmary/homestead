@@ -1,0 +1,225 @@
+package podman
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+func TestRenderAddsHeaderAndTimeout(t *testing.T) {
+	got := string(render([]byte("[Container]\nImage=x\n")))
+	want := Header + "\n[Container]\nImage=x\n\n[Service]\nTimeoutStartSec=900\n"
+	if got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+func TestRenderAddsTimeoutToExistingService(t *testing.T) {
+	got := string(render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n[Install]\nWantedBy=x\n")))
+	want := Header + "\n[Container]\nImage=x\n[Service]\nTimeoutStartSec=900\nRestart=always\n[Install]\nWantedBy=x\n"
+	if got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+func TestRenderKeepsFilesTimeout(t *testing.T) {
+	in := "[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"
+	got := string(render([]byte(in)))
+	if want := Header + "\n" + in; got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
+	got := string(render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n")))
+	if !strings.HasSuffix(got, "[Service]\nTimeoutStartSec=900\n") {
+		t.Errorf("render = %q, want a [Service] section with the timeout", got)
+	}
+}
+
+func TestRenderKeepsCRLF(t *testing.T) {
+	got := string(render([]byte("[Container]\r\nImage=x")))
+	want := Header + "\r\n[Container]\r\nImage=x\r\n\r\n[Service]\r\nTimeoutStartSec=900\r\n"
+	if got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+func put(t *testing.T, dir, file, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstalledIgnoresForeign(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-a.container", Header+"\n[Container]\n")
+	put(t, dir, "homestead-b.container", "[Container]\nImage=x\n")
+	put(t, dir, "other.container", Header+"\n")
+	got, err := installed(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "a" {
+		t.Errorf("installed = %v, want [a]", got)
+	}
+}
+
+func TestInstalledMissingDir(t *testing.T) {
+	got, err := installed(filepath.Join(t.TempDir(), "nope"))
+	if err != nil || len(got) != 0 {
+		t.Errorf("installed = %v, %v; want none and no error", got, err)
+	}
+}
+
+func TestWriteFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "containers", "systemd")
+	content := []byte(Header + "\n[Container]\nImage=x\n")
+
+	changed, err := writeFile(dir, "a", content)
+	if err != nil || !changed {
+		t.Fatalf("first write = %v, %v; want changed", changed, err)
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o755 {
+		t.Errorf("dir mode = %v, want 0755", di.Mode().Perm())
+	}
+	path := filepath.Join(dir, "homestead-a.container")
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("file mode = %v, want 0600", fi.Mode().Perm())
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, content) {
+		t.Errorf("file = %q, want %q", got, content)
+	}
+
+	changed, err = writeFile(dir, "a", content)
+	if err != nil || changed {
+		t.Errorf("same content = %v, %v; want unchanged", changed, err)
+	}
+	changed, err = writeFile(dir, "a", append(content, "Exec=y\n"...))
+	if err != nil || !changed {
+		t.Errorf("new content = %v, %v; want changed", changed, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("dir holds %d entries, want 1: no temporary file left", len(entries))
+	}
+
+	put(t, dir, "homestead-x.container", "[Container]\nImage=mine\n")
+	_, err = writeFile(dir, "x", content)
+	if !errors.Is(err, workload.ErrForeignFile) {
+		t.Fatalf("foreign write error = %v, want ErrForeignFile", err)
+	}
+	if want := "a file Homestead did not write is called homestead-x.container"; err.Error() != want {
+		t.Errorf("error text = %q, want %q", err, want)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "homestead-x.container")); string(got) != "[Container]\nImage=mine\n" {
+		t.Errorf("foreign file was changed: %q", got)
+	}
+}
+
+func TestRemoveFile(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-a.container", Header+"\n")
+	if err := removeFile(dir, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-a.container")); !os.IsNotExist(err) {
+		t.Errorf("file still there: %v", err)
+	}
+	if err := removeFile(dir, "a"); err != nil {
+		t.Errorf("removing a file already gone: %v", err)
+	}
+}
+
+func TestRemoveFileRefusesForeign(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-b.container", "[Container]\n")
+	if err := removeFile(dir, "b"); !errors.Is(err, workload.ErrForeignFile) {
+		t.Errorf("error = %v, want ErrForeignFile", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-b.container")); err != nil {
+		t.Errorf("foreign file was removed: %v", err)
+	}
+}
+
+func TestParsePodmanVersion(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		a, b, c int
+	}{
+		{"podman version 4.9.3", 4, 9, 3},
+		{"podman version 5.7.0\n", 5, 7, 0},
+		{"podman version 5.0.0-dev", 5, 0, 0},
+	} {
+		a, b, c, err := parsePodmanVersion(tc.in)
+		if err != nil || a != tc.a || b != tc.b || c != tc.c {
+			t.Errorf("parsePodmanVersion(%q) = %d.%d.%d, %v", tc.in, a, b, c, err)
+		}
+	}
+	for _, in := range []string{"podman 5", "", "docker version 24.0.1", "podman version x.y.z"} {
+		if _, _, _, err := parsePodmanVersion(in); err == nil {
+			t.Errorf("parsePodmanVersion(%q) = no error, want one", in)
+		}
+	}
+}
+
+const debianRelease = "PRETTY_NAME=\"Raspberry Pi OS\"\nID=debian\n"
+
+func TestPodmanCheck(t *testing.T) {
+	missing := &exec.Error{Name: "podman", Err: exec.ErrNotFound}
+	for _, tc := range []struct {
+		name   string
+		out    string
+		err    error
+		want   doctor.Check
+		wantOK bool
+	}{
+		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, false},
+		{"too old", "podman version 4.3.1\n", nil, doctor.Check{Name: "Podman", Found: "4.3.1", Fix: "quadlets need Podman 4.4 or later; this node has 4.3.1"}, false},
+		{"minimum", "podman version 4.4.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.4.0"}, true},
+		{"newer", "podman version 5.4.2\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "5.4.2"}, true},
+	} {
+		if got := podmanCheck(tc.out, tc.err, []byte(debianRelease)); got != tc.want {
+			t.Errorf("%s: podmanCheck = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+
+	if got := podmanCheck("", errors.New("exit status 125"), nil); got.OK || got.Found == "" || got.Fix == "" {
+		t.Errorf("a failing podman = %+v, want a failed check saying what happened", got)
+	}
+	if got := podmanCheck("hello", nil, nil); got.OK || got.Found == "" || got.Fix == "" {
+		t.Errorf("unreadable version = %+v, want a failed check", got)
+	}
+}
+
+func TestInstallFix(t *testing.T) {
+	for _, tc := range []struct{ name, release, want string }{
+		{"Raspberry Pi OS", "ID=debian\nVERSION_ID=12\n", "sudo apt install podman"},
+		{"Ubuntu", "ID=ubuntu\nID_LIKE=debian\n", "sudo apt install podman"},
+		{"Raspbian", "ID=raspbian\nID_LIKE=\"debian\"\n", "sudo apt install podman"},
+		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", "sudo apt install podman"},
+		{"Fedora", "ID=fedora\n", "sudo dnf install podman"},
+		{"Arch", "ID=arch\n", "install Podman 4.4 or later"},
+		{"no os-release", "", "install Podman 4.4 or later"},
+	} {
+		if got := installFix([]byte(tc.release)); got != tc.want {
+			t.Errorf("%s: installFix = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
