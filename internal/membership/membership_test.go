@@ -127,6 +127,15 @@ func heartbeat(id uuid.UUID, r Report, wall time.Time) Heartbeat {
 	return Heartbeat{From: id, Report: r, Wall: wall, Port: 7443}
 }
 
+// wire is the wire form of hb, which must encode.
+func wire(hb Heartbeat) *pb.Heartbeat {
+	m, err := encodeHeartbeat(hb)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
 // mustHint gives tb the address hint p, which must be a node address.
 func mustHint(t testing.TB, tb *Table, p PeerAddr) {
 	t.Helper()
@@ -260,14 +269,14 @@ func handlerOf(r *Runner) handler {
 		if err != nil {
 			return nil, err
 		}
-		return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
+		return &pb.HeartbeatResponse{Heartbeat: wire(reply)}, nil
 	}
 }
 
 // reply answers every heartbeat with one from id with report r, sent at
 // clk's time.
 func reply(clk clock.Clock, id uuid.UUID, r Report) *pb.HeartbeatResponse {
-	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(heartbeat(id, r, clk.Now()))}
+	return &pb.HeartbeatResponse{Heartbeat: wire(heartbeat(id, r, clk.Now()))}
 }
 
 // testNode is a node's table and Runner, its log kept for the test.

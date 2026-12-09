@@ -3,6 +3,7 @@ syntax = "proto3";
 package homestead.v1;
 
 import "google/protobuf/timestamp.proto";
+import "homestead/v1/records.proto";
 
 // PeerService is called by cluster nodes only. It is served behind
 // transport.RequireNode, which names the calling node from its certificate:
@@ -198,6 +199,28 @@ message Heartbeat {
   // with this port: it is how a node learns where a peer that calls it can
   // be called back.
   uint32 port = 10;
+  // Field 13 is for the sender's version.
+  repeated HeartbeatCheck checks = 11; // the sender's latest Doctor checks; empty until it has run
+  repeated HeartbeatWorkload workloads = 12; // one per container in the sender's current list
+}
+
+// HeartbeatCheck is one Doctor check on the sender.
+message HeartbeatCheck {
+  string name = 1; // never empty
+  bool ok = 2;
+  string found = 3;
+  string fix = 4;
+  bool note = 5; // information the user cannot act on, never a problem
+}
+
+// HeartbeatWorkload is the sender's report of one of its containers.
+message HeartbeatWorkload {
+  string name = 1; // never empty
+  WorkloadState state = 2; // never UNSPECIFIED, NO_REPORT or OFFLINE
+  string detail = 3; // why it failed, or is blocked
+  google.protobuf.Timestamp running_since = 4; // by the sender's clock; unset unless running
+  uint32 restarts = 5;
+  google.protobuf.Timestamp next_start = 6; // by the sender's clock; unset unless failed
 }
 
 message PeerAddr {

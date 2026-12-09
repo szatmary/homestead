@@ -91,7 +91,7 @@ func TestAnswerRefusesOwnHeartbeat(t *testing.T) {
 
 func TestServeHeartbeatNeedsCaller(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
-	req := &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(heartbeat(a, idle, start))}
+	req := &pb.HeartbeatRequest{Heartbeat: wire(heartbeat(a, idle, start))}
 	_, err := n.runner.ServeHeartbeat(t.Context(), req)
 	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "RequireNode") {
 		t.Fatalf("err = %v, want Internal, naming RequireNode", err)

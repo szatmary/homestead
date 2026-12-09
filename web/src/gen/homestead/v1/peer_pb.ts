@@ -6,13 +6,15 @@ import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegen
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
+import type { WorkloadState } from "./records_pb";
+import { file_homestead_v1_records } from "./records_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file homestead/v1/peer.proto.
  */
 export const file_homestead_v1_peer: GenFile = /*@__PURE__*/
-  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIg4KDExlYXZlUmVxdWVzdCIPCg1MZWF2ZVJlc3BvbnNlIhcKFUlzc3VlU2V0dXBDb2RlUmVxdWVzdCIsChZJc3N1ZVNldHVwQ29kZVJlc3BvbnNlEhIKCnNldHVwX2NvZGUYASABKAkiJAoQUmVuZXdDZXJ0UmVxdWVzdBIQCghob3N0bmFtZRgBIAEoCSJAChFSZW5ld0NlcnRSZXNwb25zZRIVCg1ub2RlX2NlcnRfcGVtGAEgASgMEhQKDHdlYl9jZXJ0X3BlbRgCIAEoDCIzCglOb3RMZWFkZXISEQoJbGVhZGVyX2lkGAEgASgJEhMKC2xlYWRlcl9hZGRyGAIgASgJIhAKDk1lbWJlcnNSZXF1ZXN0IjgKD01lbWJlcnNSZXNwb25zZRIlCgdtZW1iZXJzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCI5CgxNZXJnZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5ImEKDU1lcmdlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSKQoGZGlnZXN0GAIgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjsKElB1c2hSZWNvcmRzUmVxdWVzdBIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCIVChNQdXNoUmVjb3Jkc1Jlc3BvbnNlIj0KEFJlcGxpY2F0ZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjoKEVJlcGxpY2F0ZVJlc3BvbnNlEiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkInYKBlJlY29yZBIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEg0KBXZhbHVlGAMgASgMEiIKBXN0YW1wGAQgASgLMhMuaG9tZXN0ZWFkLnYxLlN0YW1wEg8KB2RlbGV0ZWQYBSABKAgSDgoGc3RpY2t5GAYgASgIIjQKBVN0YW1wEgwKBHdhbGwYASABKAMSDwoHY291bnRlchgCIAEoDRIMCgRub2RlGAMgASgMIlsKC0RpZ2VzdEVudHJ5EgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSIgoFc3RhbXAYAyABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDgoGc3RpY2t5GAQgASgIIj4KEEhlYXJ0YmVhdFJlcXVlc3QSKgoJaGVhcnRiZWF0GAEgASgLMhcuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdCI/ChFIZWFydGJlYXRSZXNwb25zZRIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0IvUBCglIZWFydGJlYXQSDAoEZnJvbRgBIAEoCRIMCgR0aWVyGAIgASgNEhAKCGVsaWdpYmxlGAMgASgIEg4KBmxlYWRlchgEIAEoCRIoCgR3YWxsGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIiCgV1c2FnZRgGIAEoCzITLmhvbWVzdGVhZC52MS5Vc2FnZRIlCgVwZWVycxgHIAMoCzIWLmhvbWVzdGVhZC52MS5QZWVyQWRkchIRCglyZXN5bmNpbmcYCCABKAgSFAoMc2tld2VkX3BlZXJzGAkgAygJEgwKBHBvcnQYCiABKA0iJAoIUGVlckFkZHISCgoCaWQYASABKAkSDAoEYWRkchgCIAEoCSKjAQoFVXNhZ2USJgoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2NwdV9wZXJjZW50GAIgASgBEhAKCG1lbV91c2VkGAMgASgEEiYKBWRpc2tzGAQgAygLMhcuaG9tZXN0ZWFkLnYxLkRpc2tVc2FnZRIjCgNncHUYBSABKAsyFi5ob21lc3RlYWQudjEuR1BVVXNhZ2UiSgoJRGlza1VzYWdlEg0KBW1vdW50GAEgASgJEgwKBHVzZWQYAiABKAQSDQoFdG90YWwYAyABKAQSEQoJYXZhaWxhYmxlGAQgASgIIkAKCEdQVVVzYWdlEhEKCWF2YWlsYWJsZRgBIAEoCBIPCgdwZXJjZW50GAIgASgBEhAKCG1lbV91c2VkGAMgASgEMvgECgtQZWVyU2VydmljZRJMCglIZWFydGJlYXQSHi5ob21lc3RlYWQudjEuSGVhcnRiZWF0UmVxdWVzdBofLmhvbWVzdGVhZC52MS5IZWFydGJlYXRSZXNwb25zZRJACgVNZXJnZRIaLmhvbWVzdGVhZC52MS5NZXJnZVJlcXVlc3QaGy5ob21lc3RlYWQudjEuTWVyZ2VSZXNwb25zZRJSCgtQdXNoUmVjb3JkcxIgLmhvbWVzdGVhZC52MS5QdXNoUmVjb3Jkc1JlcXVlc3QaIS5ob21lc3RlYWQudjEuUHVzaFJlY29yZHNSZXNwb25zZRJOCglSZXBsaWNhdGUSHi5ob21lc3RlYWQudjEuUmVwbGljYXRlUmVxdWVzdBofLmhvbWVzdGVhZC52MS5SZXBsaWNhdGVSZXNwb25zZTABEkwKCVJlbmV3Q2VydBIeLmhvbWVzdGVhZC52MS5SZW5ld0NlcnRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlJlbmV3Q2VydFJlc3BvbnNlEkgKB01lbWJlcnMSHC5ob21lc3RlYWQudjEuTWVtYmVyc1JlcXVlc3QaHS5ob21lc3RlYWQudjEuTWVtYmVyc1Jlc3BvbnNlMAESQAoFTGVhdmUSGi5ob21lc3RlYWQudjEuTGVhdmVSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLkxlYXZlUmVzcG9uc2USWwoOSXNzdWVTZXR1cENvZGUSIy5ob21lc3RlYWQudjEuSXNzdWVTZXR1cENvZGVSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLklzc3VlU2V0dXBDb2RlUmVzcG9uc2VCqgEKEGNvbS5ob21lc3RlYWQudjFCCVBlZXJQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIg4KDExlYXZlUmVxdWVzdCIPCg1MZWF2ZVJlc3BvbnNlIhcKFUlzc3VlU2V0dXBDb2RlUmVxdWVzdCIsChZJc3N1ZVNldHVwQ29kZVJlc3BvbnNlEhIKCnNldHVwX2NvZGUYASABKAkiJAoQUmVuZXdDZXJ0UmVxdWVzdBIQCghob3N0bmFtZRgBIAEoCSJAChFSZW5ld0NlcnRSZXNwb25zZRIVCg1ub2RlX2NlcnRfcGVtGAEgASgMEhQKDHdlYl9jZXJ0X3BlbRgCIAEoDCIzCglOb3RMZWFkZXISEQoJbGVhZGVyX2lkGAEgASgJEhMKC2xlYWRlcl9hZGRyGAIgASgJIhAKDk1lbWJlcnNSZXF1ZXN0IjgKD01lbWJlcnNSZXNwb25zZRIlCgdtZW1iZXJzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCI5CgxNZXJnZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5ImEKDU1lcmdlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSKQoGZGlnZXN0GAIgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjsKElB1c2hSZWNvcmRzUmVxdWVzdBIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCIVChNQdXNoUmVjb3Jkc1Jlc3BvbnNlIj0KEFJlcGxpY2F0ZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjoKEVJlcGxpY2F0ZVJlc3BvbnNlEiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkInYKBlJlY29yZBIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEg0KBXZhbHVlGAMgASgMEiIKBXN0YW1wGAQgASgLMhMuaG9tZXN0ZWFkLnYxLlN0YW1wEg8KB2RlbGV0ZWQYBSABKAgSDgoGc3RpY2t5GAYgASgIIjQKBVN0YW1wEgwKBHdhbGwYASABKAMSDwoHY291bnRlchgCIAEoDRIMCgRub2RlGAMgASgMIlsKC0RpZ2VzdEVudHJ5EgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSIgoFc3RhbXAYAyABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDgoGc3RpY2t5GAQgASgIIj4KEEhlYXJ0YmVhdFJlcXVlc3QSKgoJaGVhcnRiZWF0GAEgASgLMhcuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdCI/ChFIZWFydGJlYXRSZXNwb25zZRIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0ItcCCglIZWFydGJlYXQSDAoEZnJvbRgBIAEoCRIMCgR0aWVyGAIgASgNEhAKCGVsaWdpYmxlGAMgASgIEg4KBmxlYWRlchgEIAEoCRIoCgR3YWxsGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIiCgV1c2FnZRgGIAEoCzITLmhvbWVzdGVhZC52MS5Vc2FnZRIlCgVwZWVycxgHIAMoCzIWLmhvbWVzdGVhZC52MS5QZWVyQWRkchIRCglyZXN5bmNpbmcYCCABKAgSFAoMc2tld2VkX3BlZXJzGAkgAygJEgwKBHBvcnQYCiABKA0SLAoGY2hlY2tzGAsgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdENoZWNrEjIKCXdvcmtsb2FkcxgMIAMoCzIfLmhvbWVzdGVhZC52MS5IZWFydGJlYXRXb3JrbG9hZCJUCg5IZWFydGJlYXRDaGVjaxIMCgRuYW1lGAEgASgJEgoKAm9rGAIgASgIEg0KBWZvdW5kGAMgASgJEgsKA2ZpeBgEIAEoCRIMCgRub3RlGAUgASgIItIBChFIZWFydGJlYXRXb3JrbG9hZBIMCgRuYW1lGAEgASgJEioKBXN0YXRlGAIgASgOMhsuaG9tZXN0ZWFkLnYxLldvcmtsb2FkU3RhdGUSDgoGZGV0YWlsGAMgASgJEjEKDXJ1bm5pbmdfc2luY2UYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJlc3RhcnRzGAUgASgNEi4KCm5leHRfc3RhcnQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiQKCFBlZXJBZGRyEgoKAmlkGAEgASgJEgwKBGFkZHIYAiABKAkiowEKBVVzYWdlEiYKAmF0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtjcHVfcGVyY2VudBgCIAEoARIQCghtZW1fdXNlZBgDIAEoBBImCgVkaXNrcxgEIAMoCzIXLmhvbWVzdGVhZC52MS5EaXNrVXNhZ2USIwoDZ3B1GAUgASgLMhYuaG9tZXN0ZWFkLnYxLkdQVVVzYWdlIkoKCURpc2tVc2FnZRINCgVtb3VudBgBIAEoCRIMCgR1c2VkGAIgASgEEg0KBXRvdGFsGAMgASgEEhEKCWF2YWlsYWJsZRgEIAEoCCJACghHUFVVc2FnZRIRCglhdmFpbGFibGUYASABKAgSDwoHcGVyY2VudBgCIAEoARIQCghtZW1fdXNlZBgDIAEoBDL4BAoLUGVlclNlcnZpY2USTAoJSGVhcnRiZWF0Eh4uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlcXVlc3QaHy5ob21lc3RlYWQudjEuSGVhcnRiZWF0UmVzcG9uc2USQAoFTWVyZ2USGi5ob21lc3RlYWQudjEuTWVyZ2VSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLk1lcmdlUmVzcG9uc2USUgoLUHVzaFJlY29yZHMSIC5ob21lc3RlYWQudjEuUHVzaFJlY29yZHNSZXF1ZXN0GiEuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVzcG9uc2USTgoJUmVwbGljYXRlEh4uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVwbGljYXRlUmVzcG9uc2UwARJMCglSZW5ld0NlcnQSHi5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVxdWVzdBofLmhvbWVzdGVhZC52MS5SZW5ld0NlcnRSZXNwb25zZRJICgdNZW1iZXJzEhwuaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXNwb25zZTABEkAKBUxlYXZlEhouaG9tZXN0ZWFkLnYxLkxlYXZlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5MZWF2ZVJlc3BvbnNlElsKDklzc3VlU2V0dXBDb2RlEiMuaG9tZXN0ZWFkLnYxLklzc3VlU2V0dXBDb2RlUmVxdWVzdBokLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlc3BvbnNlQqoBChBjb20uaG9tZXN0ZWFkLnYxQglQZWVyUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.LeaveRequest
@@ -528,6 +530,22 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
    * @generated from field: uint32 port = 10;
    */
   port: number;
+
+  /**
+   * Field 13 is for the sender's version.
+   *
+   * the sender's latest Doctor checks; empty until it has run
+   *
+   * @generated from field: repeated homestead.v1.HeartbeatCheck checks = 11;
+   */
+  checks: HeartbeatCheck[];
+
+  /**
+   * one per container in the sender's current list
+   *
+   * @generated from field: repeated homestead.v1.HeartbeatWorkload workloads = 12;
+   */
+  workloads: HeartbeatWorkload[];
 };
 
 /**
@@ -536,6 +554,103 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
  */
 export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
   messageDesc(file_homestead_v1_peer, 20);
+
+/**
+ * HeartbeatCheck is one Doctor check on the sender.
+ *
+ * @generated from message homestead.v1.HeartbeatCheck
+ */
+export type HeartbeatCheck = Message<"homestead.v1.HeartbeatCheck"> & {
+  /**
+   * never empty
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: bool ok = 2;
+   */
+  ok: boolean;
+
+  /**
+   * @generated from field: string found = 3;
+   */
+  found: string;
+
+  /**
+   * @generated from field: string fix = 4;
+   */
+  fix: string;
+
+  /**
+   * information the user cannot act on, never a problem
+   *
+   * @generated from field: bool note = 5;
+   */
+  note: boolean;
+};
+
+/**
+ * Describes the message homestead.v1.HeartbeatCheck.
+ * Use `create(HeartbeatCheckSchema)` to create a new message.
+ */
+export const HeartbeatCheckSchema: GenMessage<HeartbeatCheck> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 21);
+
+/**
+ * HeartbeatWorkload is the sender's report of one of its containers.
+ *
+ * @generated from message homestead.v1.HeartbeatWorkload
+ */
+export type HeartbeatWorkload = Message<"homestead.v1.HeartbeatWorkload"> & {
+  /**
+   * never empty
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * never UNSPECIFIED, NO_REPORT or OFFLINE
+   *
+   * @generated from field: homestead.v1.WorkloadState state = 2;
+   */
+  state: WorkloadState;
+
+  /**
+   * why it failed, or is blocked
+   *
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+
+  /**
+   * by the sender's clock; unset unless running
+   *
+   * @generated from field: google.protobuf.Timestamp running_since = 4;
+   */
+  runningSince?: Timestamp | undefined;
+
+  /**
+   * @generated from field: uint32 restarts = 5;
+   */
+  restarts: number;
+
+  /**
+   * by the sender's clock; unset unless failed
+   *
+   * @generated from field: google.protobuf.Timestamp next_start = 6;
+   */
+  nextStart?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.HeartbeatWorkload.
+ * Use `create(HeartbeatWorkloadSchema)` to create a new message.
+ */
+export const HeartbeatWorkloadSchema: GenMessage<HeartbeatWorkload> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 22);
 
 /**
  * @generated from message homestead.v1.PeerAddr
@@ -561,7 +676,7 @@ export type PeerAddr = Message<"homestead.v1.PeerAddr"> & {
  * Use `create(PeerAddrSchema)` to create a new message.
  */
 export const PeerAddrSchema: GenMessage<PeerAddr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 21);
+  messageDesc(file_homestead_v1_peer, 23);
 
 /**
  * @generated from message homestead.v1.Usage
@@ -598,7 +713,7 @@ export type Usage = Message<"homestead.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 22);
+  messageDesc(file_homestead_v1_peer, 24);
 
 /**
  * @generated from message homestead.v1.DiskUsage
@@ -633,7 +748,7 @@ export type DiskUsage = Message<"homestead.v1.DiskUsage"> & {
  * Use `create(DiskUsageSchema)` to create a new message.
  */
 export const DiskUsageSchema: GenMessage<DiskUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 23);
+  messageDesc(file_homestead_v1_peer, 25);
 
 /**
  * @generated from message homestead.v1.GPUUsage
@@ -660,7 +775,7 @@ export type GPUUsage = Message<"homestead.v1.GPUUsage"> & {
  * Use `create(GPUUsageSchema)` to create a new message.
  */
 export const GPUUsageSchema: GenMessage<GPUUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 24);
+  messageDesc(file_homestead_v1_peer, 26);
 
 /**
  * PeerService is called by cluster nodes only. It is served behind

@@ -162,7 +162,11 @@ var (
 func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServiceClient) error {
 	ctx, release := r.withCallDeadline(ctx, p)
 	defer release()
-	resp, err := client.Heartbeat(transport.WithPeer(ctx, p.ID), &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(r.heartbeat())})
+	m, err := encodeHeartbeat(r.heartbeat())
+	if err != nil {
+		return fmt.Errorf("membership: this node's heartbeat: %w", err)
+	}
+	resp, err := client.Heartbeat(transport.WithPeer(ctx, p.ID), &pb.HeartbeatRequest{Heartbeat: m})
 	if err != nil {
 		if cause := context.Cause(ctx); errors.Is(cause, errCallTimeout) {
 			return cause
@@ -244,7 +248,11 @@ func (r *Runner) ServeHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
+	m, err := encodeHeartbeat(reply)
+	if err != nil {
+		return nil, connect.Errorf(connect.CodeInternal, "membership: this node's heartbeat: %v", err)
+	}
+	return &pb.HeartbeatResponse{Heartbeat: m}, nil
 }
 
 // answer observes hb, which node caller sent, and returns this node's

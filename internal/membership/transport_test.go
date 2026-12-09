@@ -95,7 +95,7 @@ func TestHeartbeatOverNodeTransport(t *testing.T) {
 	t.Run("a heartbeat claiming another sender is refused", func(t *testing.T) {
 		o := newOverTransport(t)
 		third := uuid.New()
-		err := o.heartbeatTo(t, &pb.HeartbeatRequest{Heartbeat: encodeHeartbeat(heartbeat(third, idle, o.clock.Now()))})
+		err := o.heartbeatTo(t, &pb.HeartbeatRequest{Heartbeat: wire(heartbeat(third, idle, o.clock.Now()))})
 		if connect.CodeOf(err) != connect.CodePermissionDenied {
 			t.Fatalf("err = %v, want PermissionDenied", err)
 		}

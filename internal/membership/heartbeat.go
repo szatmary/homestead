@@ -15,6 +15,7 @@ package membership
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,9 +23,11 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 const (
@@ -63,6 +66,13 @@ type Report struct {
 	// 12, "A clock that was ahead"). Its peers treat it as skewed until a
 	// heartbeat no longer says so.
 	Resyncing bool
+	// Checks are the node's latest Doctor checks; none until the Doctor has
+	// run. Like Usage, they are no table change (Table.OnChange): the
+	// page's watches wake on every heartbeat interval anyway.
+	Checks []doctor.Check
+	// Workloads are the states of the containers in the node's current
+	// list, one each. Like Checks, they are no table change.
+	Workloads []workload.Status
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -122,8 +132,10 @@ func (hb Heartbeat) check() error {
 }
 
 // encodeHeartbeat returns the wire form of hb, which must pass check. No
-// leader is the empty string.
-func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
+// leader is the empty string. The error names a workload that cannot be
+// sent: a state that is no state, or a negative restart count. Both are
+// bugs in whatever built the report.
+func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	m := &pb.Heartbeat{
 		From:      hb.From.String(),
 		Tier:      uint32(hb.Tier),
@@ -142,7 +154,63 @@ func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 	for _, id := range hb.SkewedPeers {
 		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
-	return m
+	for _, c := range hb.Checks {
+		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note})
+	}
+	for i, w := range hb.Workloads {
+		wm, err := encodeWorkload(w)
+		if err != nil {
+			return nil, fieldError(fmt.Sprintf("workloads[%d]", i), err)
+		}
+		m.Workloads = append(m.Workloads, wm)
+	}
+	return m, nil
+}
+
+func encodeWorkload(w workload.Status) (*pb.HeartbeatWorkload, error) {
+	state, err := encodeWorkloadState(w.State)
+	if err != nil {
+		return nil, err
+	}
+	if w.Restarts < 0 {
+		return nil, fmt.Errorf("restarts %d is negative", w.Restarts)
+	}
+	if int64(w.Restarts) > math.MaxUint32 {
+		return nil, fmt.Errorf("restarts %d does not fit the wire", w.Restarts)
+	}
+	return &pb.HeartbeatWorkload{
+		Name:         w.Name,
+		State:        state,
+		Detail:       w.Detail,
+		RunningSince: encodeOptionalTime(w.RunningSince),
+		Restarts:     uint32(w.Restarts),
+		NextStart:    encodeOptionalTime(w.NextStart),
+	}, nil
+}
+
+func encodeWorkloadState(s workload.State) (pb.WorkloadState, error) {
+	switch s {
+	case workload.StateRunning:
+		return pb.WorkloadState_WORKLOAD_STATE_RUNNING, nil
+	case workload.StateStarting:
+		return pb.WorkloadState_WORKLOAD_STATE_STARTING, nil
+	case workload.StateStopped:
+		return pb.WorkloadState_WORKLOAD_STATE_STOPPED, nil
+	case workload.StateFailed:
+		return pb.WorkloadState_WORKLOAD_STATE_FAILED, nil
+	case workload.StateBlocked:
+		return pb.WorkloadState_WORKLOAD_STATE_BLOCKED, nil
+	}
+	return pb.WorkloadState_WORKLOAD_STATE_UNSPECIFIED, fmt.Errorf("state %v is not one a node reports", s)
+}
+
+// encodeOptionalTime is the timestamp of t, or nil, which is unset, for the
+// zero time.
+func encodeOptionalTime(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
 }
 
 func encodeUsage(u nodeinfo.Usage) *pb.Usage {
@@ -207,10 +275,61 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 		}
 		hb.SkewedPeers = append(hb.SkewedPeers, id)
 	}
+	for i, c := range m.GetChecks() {
+		if c.GetName() == "" {
+			return Heartbeat{}, fieldError(fmt.Sprintf("checks[%d].name", i), errors.New("empty"))
+		}
+		hb.Checks = append(hb.Checks, doctor.Check{Name: c.GetName(), OK: c.GetOk(), Found: c.GetFound(), Fix: c.GetFix(), Note: c.GetNote()})
+	}
+	for i, w := range m.GetWorkloads() {
+		ws, err := decodeWorkload(w, fmt.Sprintf("workloads[%d]", i))
+		if err != nil {
+			return Heartbeat{}, err
+		}
+		hb.Workloads = append(hb.Workloads, ws)
+	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, err
 	}
 	return hb, nil
+}
+
+// decodeWorkload returns the status that m carries, which the heartbeat
+// field named field holds.
+func decodeWorkload(m *pb.HeartbeatWorkload, field string) (workload.Status, error) {
+	if m.GetName() == "" {
+		return workload.Status{}, fieldError(field+".name", errors.New("empty"))
+	}
+	state, err := decodeWorkloadState(m.GetState())
+	if err != nil {
+		return workload.Status{}, fieldError(field+".state", err)
+	}
+	ws := workload.Status{Name: m.GetName(), State: state, Detail: m.GetDetail(), Restarts: int(m.GetRestarts())}
+	if ws.RunningSince, err = decodeOptionalTime(m.GetRunningSince()); err != nil {
+		return workload.Status{}, fieldError(field+".running_since", err)
+	}
+	if ws.NextStart, err = decodeOptionalTime(m.GetNextStart()); err != nil {
+		return workload.Status{}, fieldError(field+".next_start", err)
+	}
+	return ws, nil
+}
+
+// decodeWorkloadState refuses the states that are for public views only, as
+// well as UNSPECIFIED and any value this build does not know.
+func decodeWorkloadState(s pb.WorkloadState) (workload.State, error) {
+	switch s {
+	case pb.WorkloadState_WORKLOAD_STATE_RUNNING:
+		return workload.StateRunning, nil
+	case pb.WorkloadState_WORKLOAD_STATE_STARTING:
+		return workload.StateStarting, nil
+	case pb.WorkloadState_WORKLOAD_STATE_STOPPED:
+		return workload.StateStopped, nil
+	case pb.WorkloadState_WORKLOAD_STATE_FAILED:
+		return workload.StateFailed, nil
+	case pb.WorkloadState_WORKLOAD_STATE_BLOCKED:
+		return workload.StateBlocked, nil
+	}
+	return 0, fmt.Errorf("%v is not a state a node reports", s)
 }
 
 func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
@@ -245,6 +364,14 @@ func decodeTime(ts *timestamppb.Timestamp) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return ts.AsTime(), nil
+}
+
+// decodeOptionalTime is the time ts holds, or the zero time for an unset ts.
+func decodeOptionalTime(ts *timestamppb.Timestamp) (time.Time, error) {
+	if ts == nil {
+		return time.Time{}, nil
+	}
+	return decodeTime(ts)
 }
 
 // fieldError is a decoding error for the named field.

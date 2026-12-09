@@ -129,6 +129,72 @@ func (Priority) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{1}
 }
 
+// WorkloadState is the state of a container on a node. NO_REPORT and OFFLINE
+// are for public views only: a node never reports them.
+type WorkloadState int32
+
+const (
+	WorkloadState_WORKLOAD_STATE_UNSPECIFIED WorkloadState = 0
+	WorkloadState_WORKLOAD_STATE_RUNNING     WorkloadState = 1
+	WorkloadState_WORKLOAD_STATE_STARTING    WorkloadState = 2
+	WorkloadState_WORKLOAD_STATE_STOPPED     WorkloadState = 3
+	WorkloadState_WORKLOAD_STATE_FAILED      WorkloadState = 4
+	WorkloadState_WORKLOAD_STATE_BLOCKED     WorkloadState = 5
+	WorkloadState_WORKLOAD_STATE_NO_REPORT   WorkloadState = 6 // public views only: the node has not reported this container
+	WorkloadState_WORKLOAD_STATE_OFFLINE     WorkloadState = 7 // public views only: the node is not connected
+)
+
+// Enum value maps for WorkloadState.
+var (
+	WorkloadState_name = map[int32]string{
+		0: "WORKLOAD_STATE_UNSPECIFIED",
+		1: "WORKLOAD_STATE_RUNNING",
+		2: "WORKLOAD_STATE_STARTING",
+		3: "WORKLOAD_STATE_STOPPED",
+		4: "WORKLOAD_STATE_FAILED",
+		5: "WORKLOAD_STATE_BLOCKED",
+		6: "WORKLOAD_STATE_NO_REPORT",
+		7: "WORKLOAD_STATE_OFFLINE",
+	}
+	WorkloadState_value = map[string]int32{
+		"WORKLOAD_STATE_UNSPECIFIED": 0,
+		"WORKLOAD_STATE_RUNNING":     1,
+		"WORKLOAD_STATE_STARTING":    2,
+		"WORKLOAD_STATE_STOPPED":     3,
+		"WORKLOAD_STATE_FAILED":      4,
+		"WORKLOAD_STATE_BLOCKED":     5,
+		"WORKLOAD_STATE_NO_REPORT":   6,
+		"WORKLOAD_STATE_OFFLINE":     7,
+	}
+)
+
+func (x WorkloadState) Enum() *WorkloadState {
+	p := new(WorkloadState)
+	*p = x
+	return p
+}
+
+func (x WorkloadState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WorkloadState) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[2].Descriptor()
+}
+
+func (WorkloadState) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[2]
+}
+
+func (x WorkloadState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WorkloadState.Descriptor instead.
+func (WorkloadState) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
+}
+
 // WorkloadPlacement says where a workload runs.
 type WorkloadPlacement int32
 
@@ -160,11 +226,11 @@ func (x WorkloadPlacement) String() string {
 }
 
 func (WorkloadPlacement) Descriptor() protoreflect.EnumDescriptor {
-	return file_homestead_v1_records_proto_enumTypes[2].Descriptor()
+	return file_homestead_v1_records_proto_enumTypes[3].Descriptor()
 }
 
 func (WorkloadPlacement) Type() protoreflect.EnumType {
-	return &file_homestead_v1_records_proto_enumTypes[2]
+	return &file_homestead_v1_records_proto_enumTypes[3]
 }
 
 func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
@@ -173,7 +239,7 @@ func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WorkloadPlacement.Descriptor instead.
 func (WorkloadPlacement) EnumDescriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
 }
 
 type Disk struct {
@@ -919,7 +985,16 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x0ePRIORITY_NEVER\x10\x01\x12\x13\n" +
 	"\x0fPRIORITY_PREFER\x10\x02\x12\x13\n" +
 	"\x0fPRIORITY_NORMAL\x10\x03\x12\x12\n" +
-	"\x0ePRIORITY_AVOID\x10\x04*Z\n" +
+	"\x0ePRIORITY_AVOID\x10\x04*\xf5\x01\n" +
+	"\rWorkloadState\x12\x1e\n" +
+	"\x1aWORKLOAD_STATE_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16WORKLOAD_STATE_RUNNING\x10\x01\x12\x1b\n" +
+	"\x17WORKLOAD_STATE_STARTING\x10\x02\x12\x1a\n" +
+	"\x16WORKLOAD_STATE_STOPPED\x10\x03\x12\x19\n" +
+	"\x15WORKLOAD_STATE_FAILED\x10\x04\x12\x1a\n" +
+	"\x16WORKLOAD_STATE_BLOCKED\x10\x05\x12\x1c\n" +
+	"\x18WORKLOAD_STATE_NO_REPORT\x10\x06\x12\x1a\n" +
+	"\x16WORKLOAD_STATE_OFFLINE\x10\a*Z\n" +
 	"\x11WorkloadPlacement\x12\"\n" +
 	"\x1eWORKLOAD_PLACEMENT_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKLOAD_PLACEMENT_EVERY_NODE\x10\x01B\xad\x01\n" +
@@ -937,32 +1012,33 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
-	(WorkloadPlacement)(0),        // 2: homestead.v1.WorkloadPlacement
-	(*Disk)(nil),                  // 3: homestead.v1.Disk
-	(*Facts)(nil),                 // 4: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 5: homestead.v1.NodeRecord
-	(*SecretRecord)(nil),          // 6: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 7: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 8: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 9: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 10: homestead.v1.SettingRecord
-	(*WorkloadRecord)(nil),        // 11: homestead.v1.WorkloadRecord
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(WorkloadState)(0),            // 2: homestead.v1.WorkloadState
+	(WorkloadPlacement)(0),        // 3: homestead.v1.WorkloadPlacement
+	(*Disk)(nil),                  // 4: homestead.v1.Disk
+	(*Facts)(nil),                 // 5: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 6: homestead.v1.NodeRecord
+	(*SecretRecord)(nil),          // 7: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 8: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 9: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 10: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 11: homestead.v1.SettingRecord
+	(*WorkloadRecord)(nil),        // 12: homestead.v1.WorkloadRecord
+	(*timestamppb.Timestamp)(nil), // 13: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	3,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	4,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	0,  // 1: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	4,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	12, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	12, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	12, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	2,  // 7: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
+	5,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	13, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	13, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	13, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	3,  // 7: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
 	8,  // [8:8] is the sub-list for method output_type
 	8,  // [8:8] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name
@@ -980,7 +1056,7 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,

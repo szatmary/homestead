@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -12,7 +13,89 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/workload"
 )
+
+// doctored is a report that carries Doctor checks and container states of
+// every kind, with the times the states set and the zero time where they do
+// not.
+func doctored() Report {
+	r := report(3, false)
+	r.Checks = []doctor.Check{
+		{Name: "Podman", OK: true, Found: "5.4.2"},
+		{Name: "systemd", Found: "not running", Fix: "start systemd"},
+		{Name: "Linux", Found: "darwin", Note: true},
+	}
+	r.Workloads = []workload.Status{
+		{Name: "web", State: workload.StateRunning, RunningSince: start.Add(-time.Hour), Restarts: 2},
+		{Name: "db", State: workload.StateStarting, Detail: "pulling the image"},
+		{Name: "cron", State: workload.StateStopped},
+		{Name: "api", State: workload.StateFailed, Detail: "exit-code", NextStart: start.Add(time.Minute), Restarts: 7},
+		{Name: "gpu", State: workload.StateBlocked, Detail: "Podman is not installed"},
+	}
+	return r
+}
+
+func TestHeartbeatCarriesChecksAndWorkloads(t *testing.T) {
+	hb := heartbeat(a, doctored(), start)
+	got, err := decodeHeartbeat(wire(hb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, hb) {
+		t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+	}
+	m := wire(hb)
+	if m.GetWorkloads()[2].GetRunningSince() != nil || m.GetWorkloads()[2].GetNextStart() != nil {
+		t.Fatalf("a zero time was encoded as a timestamp: %v", m.GetWorkloads()[2])
+	}
+}
+
+func TestEncodeRefusesBadWorkload(t *testing.T) {
+	for name, st := range map[string]workload.Status{
+		"state 0":        {Name: "web"},
+		"unknown state":  {Name: "web", State: workload.State(99)},
+		"negative count": {Name: "web", State: workload.StateRunning, Restarts: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := report(3, false)
+			r.Workloads = []workload.Status{{Name: "ok", State: workload.StateStopped}, st}
+			_, err := encodeHeartbeat(heartbeat(a, r, start))
+			if err == nil || !strings.Contains(err.Error(), "workloads[1]") {
+				t.Fatalf("err = %v, want one naming workloads[1]", err)
+			}
+		})
+	}
+}
+
+func TestDecodeRefusesBadWorkload(t *testing.T) {
+	ok := func(m *pb.Heartbeat) *pb.HeartbeatWorkload { return m.GetWorkloads()[0] }
+	tests := []struct {
+		name   string
+		change func(m *pb.Heartbeat)
+		field  string
+	}{
+		{"unspecified state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_UNSPECIFIED }, "workloads[0].state"},
+		{"no-report state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_NO_REPORT }, "workloads[0].state"},
+		{"offline state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_OFFLINE }, "workloads[0].state"},
+		{"unknown state", func(m *pb.Heartbeat) { ok(m).State = 99 }, "workloads[0].state"},
+		{"empty name", func(m *pb.Heartbeat) { ok(m).Name = "" }, "workloads[0].name"},
+		{"invalid running_since", func(m *pb.Heartbeat) { ok(m).RunningSince = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].running_since"},
+		{"invalid next_start", func(m *pb.Heartbeat) { ok(m).NextStart = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].next_start"},
+		{"check with an empty name", func(m *pb.Heartbeat) { m.Checks[1].Name = "" }, "checks[1].name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := wire(heartbeat(a, doctored(), start))
+			tt.change(m)
+			hb, err := decodeHeartbeat(m)
+			if err == nil || !strings.Contains(err.Error(), tt.field) {
+				t.Fatalf("decoded %+v, err = %v, want an error naming %q", hb, err, tt.field)
+			}
+		})
+	}
+}
 
 func TestHeartbeatSurvivesTheWire(t *testing.T) {
 	leading := report(3, true)
@@ -34,7 +117,7 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := decodeHeartbeat(encodeHeartbeat(tt.hb))
+			got, err := decodeHeartbeat(wire(tt.hb))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -46,7 +129,7 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 }
 
 func TestEncodeNoLeaderIsEmpty(t *testing.T) {
-	if m := encodeHeartbeat(heartbeat(a, idle, start)); m.GetLeader() != "" {
+	if m := wire(heartbeat(a, idle, start)); m.GetLeader() != "" {
 		t.Fatalf("a heartbeat with no leader carries leader %q", m.GetLeader())
 	}
 }
@@ -78,7 +161,7 @@ func TestHeartbeatCannotCarryAPriority(t *testing.T) {
 func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 	for _, addr := range []string{"a/b:7443", "user@evil:7443", "host:abc", "10.0.0.1:99999", "ünï.local:7443"} {
 		t.Run(addr, func(t *testing.T) {
-			m := encodeHeartbeat(heartbeat(a, idle, start))
+			m := wire(heartbeat(a, idle, start))
 			m.Peers = []*pb.PeerAddr{{Id: c.String(), Addr: "10.0.0.3:7443"}, {Id: b.String(), Addr: addr}}
 			_, err := decodeHeartbeat(m)
 			if err == nil || !strings.Contains(err.Error(), "field peers[1].addr") || !strings.Contains(err.Error(), strconv.Quote(addr)) {
@@ -89,7 +172,7 @@ func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 }
 
 func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
-	m := encodeHeartbeat(heartbeat(a, idle, start))
+	m := wire(heartbeat(a, idle, start))
 	m.Peers = []*pb.PeerAddr{{Id: b.String(), Addr: "Kitchen.Local:07443"}}
 	hb, err := decodeHeartbeat(m)
 	if err != nil {
@@ -102,7 +185,7 @@ func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
 
 func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 	valid := func() *pb.Heartbeat {
-		return encodeHeartbeat(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}, SkewedPeers: []uuid.UUID{c}, Port: 7443})
+		return wire(Heartbeat{From: a, Report: report(2, true), Wall: start, Peers: []PeerAddr{{ID: b, Addr: "10.0.0.2:7443"}}, SkewedPeers: []uuid.UUID{c}, Port: 7443})
 	}
 	tests := []struct {
 		name   string

@@ -111,6 +111,8 @@ func (e *entry) peer() Peer {
 	hb.Peers = slices.Clone(hb.Peers)
 	hb.SkewedPeers = slices.Clone(hb.SkewedPeers)
 	hb.Usage.Disks = slices.Clone(hb.Usage.Disks)
+	hb.Checks = slices.Clone(hb.Checks)
+	hb.Workloads = slices.Clone(hb.Workloads)
 	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed}
 }
 
@@ -382,7 +384,8 @@ func (t *Table) KnownAddrs() []PeerAddr {
 // change is anything that alters which peers are connected, a connected
 // peer's Tier, Eligible, Leader, or Skewed, or the set of SkewedPairs; and
 // Forget of a node the table holds, and MarkSkewed.
-// A heartbeat that changes only Wall, Usage, LastSeen, or Peers is no change,
+// A heartbeat that changes only Wall, Usage, Checks, Workloads, LastSeen, or
+// Peers is no change,
 // nor is one whose SkewedPeers leave the set of SkewedPairs as it was.
 // Nor is a change of the member view, which the table only consults: the
 // view's owner knows of it, and asks Leader and StorePeers again.

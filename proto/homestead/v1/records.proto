@@ -19,6 +19,19 @@ enum Priority {
   PRIORITY_AVOID = 4;
 }
 
+// WorkloadState is the state of a container on a node. NO_REPORT and OFFLINE
+// are for public views only: a node never reports them.
+enum WorkloadState {
+  WORKLOAD_STATE_UNSPECIFIED = 0;
+  WORKLOAD_STATE_RUNNING = 1;
+  WORKLOAD_STATE_STARTING = 2;
+  WORKLOAD_STATE_STOPPED = 3;
+  WORKLOAD_STATE_FAILED = 4;
+  WORKLOAD_STATE_BLOCKED = 5;
+  WORKLOAD_STATE_NO_REPORT = 6; // public views only: the node has not reported this container
+  WORKLOAD_STATE_OFFLINE = 7; // public views only: the node is not connected
+}
+
 message Disk {
   string mount = 1;
   uint64 total_bytes = 2;
