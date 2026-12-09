@@ -239,9 +239,11 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 }
 
 // checkWorkloads decodes the workload records of a member list, each of which
-// must be a live workload record that records.Check accepts.
+// must be a live workload record that records.Check accepts, and each named
+// once: the reconciler's SetList expects that.
 func checkWorkloads(workloads []*pb.Record) ([]store.Record, error) {
 	recs := make([]store.Record, len(workloads))
+	named := make(map[string]bool, len(workloads))
 	for i, w := range workloads {
 		r, err := replication.FromProto(w)
 		if err != nil {
@@ -250,6 +252,10 @@ func checkWorkloads(workloads []*pb.Record) ([]store.Record, error) {
 		if r.Key.Kind != store.KindWorkload || r.Deleted {
 			return nil, fmt.Errorf("join: the member list carries %s/%s, which is not a live workload record", r.Key.Kind, r.Key.ID)
 		}
+		if named[r.Key.ID] {
+			return nil, fmt.Errorf("join: the member list carries workload record %s twice", r.Key.ID)
+		}
+		named[r.Key.ID] = true
 		recs[i] = r
 	}
 	return recs, nil

@@ -24,10 +24,15 @@ func (engine) Checks(context.Context) []doctor.Check {
 	return []doctor.Check{{Name: "Linux", Found: runtime.GOOS, Fix: errNotLinux.Error(), Note: true}}
 }
 
-func (engine) Installed(context.Context) ([]string, error)        { return nil, errNotLinux }
+// Installed returns no names and no error: a node that is not Linux writes no
+// files, so it has none of Homestead's to list, and leaving has nothing to remove.
+func (engine) Installed(context.Context) ([]string, error) { return nil, nil }
+
+// Reload returns nil: with no files written, there is no unit to make of them.
+func (engine) Reload(context.Context) error { return nil }
+
 func (engine) Write(context.Context, workload.Spec) (bool, error) { return false, errNotLinux }
 func (engine) Remove(context.Context, string) error               { return errNotLinux }
-func (engine) Reload(context.Context) error                       { return errNotLinux }
 func (engine) Start(context.Context, string, bool) error          { return errNotLinux }
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux

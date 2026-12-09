@@ -322,6 +322,26 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	return stream.Send(msg)
 }
 
+// FollowMembers ends with an error at a list that names a workload twice,
+// and the error names it.
+func TestCheckListRefusesWorkloadNamedTwice(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "hello")
+	good, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	if err != nil || !ok {
+		t.Fatalf("the leader's workload: %v, %v", ok, err)
+	}
+	rec := replication.ToProto(good)
+	addr := servePeer(t, l.server, withWorkloads{core: l.core, workloads: []*pb.Record{rec, rec}})
+	err = join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+		t.Error("FollowMembers applied a list that names a workload twice")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "hello") {
+		t.Fatalf("FollowMembers = %v, want an error naming the workload hello", err)
+	}
+}
+
 // FollowMembers ends with an error at a list that carries a workload record
 // that records.Check refuses, a deletion marker, or a record of another kind.
 func TestCheckListRefusesBadWorkload(t *testing.T) {
