@@ -76,6 +76,11 @@ export const REMOVE: Meanings = {
   [Code.NotFound]: NOT_APPROVED,
 };
 
+// WorkloadsService.Remove.
+export const REMOVE_WORKLOAD: Meanings = {
+  [Code.NotFound]: "No container has this name; it may already be removed.",
+};
+
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",

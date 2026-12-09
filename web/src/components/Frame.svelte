@@ -17,6 +17,8 @@
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
   import Settings from "../routes/Settings.svelte";
+  import Workload from "../routes/Workload.svelte";
+  import Workloads from "../routes/Workloads.svelte";
 
   let {
     clients,
@@ -77,6 +79,10 @@
   <nav class="side" aria-label="Areas">
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
+    <a
+      href="#/workloads"
+      aria-current={route.page === "workloads" || route.page === "workload" ? "page" : undefined}>Workloads</a
+    >
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
   </nav>
@@ -94,6 +100,12 @@
     {:else if route.page === "node"}
       {#key route.id}
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
+      {/key}
+    {:else if route.page === "workloads"}
+      <Workloads view={workloads.view} />
+    {:else if route.page === "workload"}
+      {#key route.name}
+        <Workload view={workloads.view} workloads={clients.workloads} name={route.name} />
       {/key}
     {:else if route.page === "doctor"}
       <Doctor {store} />

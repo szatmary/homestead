@@ -10,7 +10,7 @@ import {
   type NodeDiskUsage,
   type NodeFacts,
 } from "../gen/homestead/v1/public_pb";
-import { Priority } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -101,6 +101,46 @@ export function calendarDate(t: Timestamp): string {
 // The local date and time, as YYYY-MM-DD HH:MM.
 export function dateTime(t: Timestamp): string {
   return `${calendarDate(t)} ${clockTime(t)}`;
+}
+
+// How long a container has been up, from when it started by the node's
+// clock: "40 s", "12 min", "3 h 12 min". A start ahead of now, by clocks
+// that differ, reads as 0 s.
+export function upFor(since: Timestamp, now: Date): string {
+  const seconds = Math.max(0, Math.floor((now.getTime() - timestampDate(since).getTime()) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+// The whole seconds from now until t, rounded up, and 0 once t has passed.
+export function secondsUntil(t: Timestamp, now: Date): number {
+  return Math.max(0, Math.ceil((timestampDate(t).getTime() - now.getTime()) / 1000));
+}
+
+// A container's state on a node, in plain words.
+export function workloadStateName(state: WorkloadState): string {
+  switch (state) {
+    case WorkloadState.RUNNING:
+      return "running";
+    case WorkloadState.STARTING:
+      return "starting";
+    case WorkloadState.STOPPED:
+      return "stopped";
+    case WorkloadState.FAILED:
+      return "failed";
+    case WorkloadState.BLOCKED:
+      return "blocked";
+    case WorkloadState.NO_REPORT:
+      return "no report";
+    case WorkloadState.OFFLINE:
+      return "offline";
+    case WorkloadState.UNSPECIFIED:
+      throw new Error("workloadStateName: UNSPECIFIED; the API always sets a state");
+  }
 }
 
 // How the page says a node is offline: since when the node serving the page

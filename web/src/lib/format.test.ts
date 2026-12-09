@@ -10,7 +10,7 @@ import {
   NodeSchema,
   TokenScope,
 } from "../gen/homestead/v1/public_pb";
-import { Priority } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 import {
   bytes,
   calendarDate,
@@ -26,6 +26,9 @@ import {
   priorityName,
   role,
   scopeName,
+  secondsUntil,
+  upFor,
+  workloadStateName,
 } from "./format";
 
 describe("bytes", () => {
@@ -203,5 +206,60 @@ describe("priorities", () => {
 
   it("refuses UNSPECIFIED, which no node holds once approved", () => {
     expect(() => priorityName(Priority.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("upFor", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+  const since = (ms: number) => timestampFromDate(new Date(now.getTime() - ms));
+
+  it("counts seconds below a minute, minutes below an hour, and hours with minutes after", () => {
+    expect(upFor(since(40_000), now)).toBe("40 s");
+    expect(upFor(since(12 * 60_000 + 59_000), now)).toBe("12 min");
+    expect(upFor(since((3 * 60 + 12) * 60_000), now)).toBe("3 h 12 min");
+  });
+
+  it("drops the minutes of a whole number of hours", () => {
+    expect(upFor(since(2 * 3_600_000), now)).toBe("2 h");
+  });
+
+  it("says 0 s for a start that the node's clock puts ahead of this one", () => {
+    expect(upFor(since(-5_000), now)).toBe("0 s");
+  });
+});
+
+describe("secondsUntil", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+
+  it("rounds up to whole seconds and never goes below 0", () => {
+    expect(secondsUntil(timestampFromDate(new Date(now.getTime() + 11_200)), now)).toBe(12);
+    expect(secondsUntil(timestampFromDate(new Date(now.getTime() - 3_000)), now)).toBe(0);
+  });
+});
+
+describe("workloadStateName", () => {
+  it("names each state in plain words", () => {
+    const states = [
+      WorkloadState.RUNNING,
+      WorkloadState.STARTING,
+      WorkloadState.STOPPED,
+      WorkloadState.FAILED,
+      WorkloadState.BLOCKED,
+      WorkloadState.NO_REPORT,
+      WorkloadState.OFFLINE,
+    ];
+    expect(states.map(workloadStateName)).toEqual([
+      "running",
+      "starting",
+      "stopped",
+      "failed",
+      "blocked",
+      "no report",
+      "offline",
+    ]);
+  });
+
+  it("refuses UNSPECIFIED, which the API never sends", () => {
+    expect(() => workloadStateName(WorkloadState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
   });
 });

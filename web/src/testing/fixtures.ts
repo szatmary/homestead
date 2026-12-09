@@ -333,7 +333,7 @@ export async function* snapshotThenHold(
 }
 
 // The containers of the fixture cluster: none yet.
-export function fixtureWorkloads(): WorkloadsView {
+function fixtureWorkloads(): WorkloadsView {
   return create(WorkloadsViewSchema, { workloads: [] });
 }
 

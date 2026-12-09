@@ -84,7 +84,7 @@ describe("routing", () => {
     expect(screen.getByRole("status", { name: "Cluster status" }).textContent).toBe(
       "1 node offline · 1 node missing the data key · 1 Doctor problem",
     );
-    expect(screen.getByRole("navigation").textContent?.replace(/\s+/g, " ").trim()).toBe("Overview Nodes Doctor Settings");
+    expect(screen.getByRole("navigation").textContent?.replace(/\s+/g, " ").trim()).toBe("Overview Nodes Workloads Doctor Settings");
   });
 
   it("shows Login when any later call is Unauthenticated", async () => {

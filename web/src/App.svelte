@@ -272,8 +272,11 @@
     outline-offset: 2px;
   }
 
-  :global(button) {
+  :global(button),
+  :global(a.button) {
+    display: inline-block;
     font: inherit;
+    text-decoration: none;
     padding: 0.4rem 0.9rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -282,7 +285,8 @@
     cursor: pointer;
   }
 
-  :global(button:hover:not(:disabled)) {
+  :global(button:hover:not(:disabled)),
+  :global(a.button:hover) {
     background: var(--hover);
   }
 
@@ -291,13 +295,15 @@
     cursor: default;
   }
 
-  :global(button.primary) {
+  :global(button.primary),
+  :global(a.button.primary) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-text);
   }
 
-  :global(button.primary:hover:not(:disabled)) {
+  :global(button.primary:hover:not(:disabled)),
+  :global(a.button.primary:hover) {
     background: var(--accent);
     filter: brightness(1.1);
   }
