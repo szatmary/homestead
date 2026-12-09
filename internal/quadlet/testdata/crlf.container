@@ -1,0 +1,8 @@
+[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/traefik/whoami:latest
+Exec=--port 80
+PublishPort=8089:80
+Environment=TZ=UTC

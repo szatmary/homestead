@@ -24,6 +24,7 @@ const (
 // file, joined, are the file's bytes.
 type line struct {
 	raw     []byte // every byte of the line, line endings and any BOM included
+	eol     []byte // the ending of its last physical line: "\n", "\r\n" or empty
 	number  int    // 1-based number of its first physical line
 	span    int    // how many physical lines it covers
 	kind    lineKind
@@ -54,20 +55,38 @@ func parse(file []byte) ([]line, Problems) {
 			if end == 0 {
 				end = len(rest)
 			}
+			atStart := len(rest) == len(file)
 			physical := rest[:end]
 			rest = rest[end:]
 			l.raw = append(l.raw, physical...)
 			l.span++
 			number++
-			content := strings.TrimSpace(strings.TrimPrefix(string(physical), string(bom)))
-			if l.span > 1 || !isComment(content) {
-				if strings.HasSuffix(content, `\`) && len(rest) > 0 {
-					text.WriteString(strings.TrimSuffix(content, `\`))
+			if atStart {
+				physical = bytes.TrimPrefix(physical, bom)
+			}
+			if bytes.Contains(physical, bom) {
+				problems = append(problems, Problem{number, "a UTF-8 byte order mark is only allowed at the start of the file"})
+			}
+			content := strings.TrimSpace(string(physical))
+			if l.span > 1 && isComment(content) {
+				// systemd skips a comment line inside a continuation.
+				if len(rest) > 0 {
 					continue
 				}
+				break
+			}
+			if !isComment(content) && strings.HasSuffix(content, `\`) && len(rest) > 0 {
+				text.WriteString(strings.TrimSuffix(content, `\`))
+				continue
 			}
 			text.WriteString(content)
 			break
+		}
+		switch {
+		case bytes.HasSuffix(l.raw, []byte("\r\n")):
+			l.eol = []byte("\r\n")
+		case bytes.HasSuffix(l.raw, []byte("\n")):
+			l.eol = []byte("\n")
 		}
 		content := text.String()
 		switch {

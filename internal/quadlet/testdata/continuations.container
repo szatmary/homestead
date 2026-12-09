@@ -1,0 +1,12 @@
+[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/traefik/whoami:latest
+Exec=--port 80 \
+  --name "a b"
+# a comment between continued lines
+Environment=A=1 \
+# skipped
+  B=2
+PublishPort=8089:80

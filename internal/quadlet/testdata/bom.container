@@ -1,0 +1,6 @@
+﻿[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/traefik/whoami:latest
+PublishPort=53:53/udp

@@ -1,0 +1,9 @@
+[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/library/nginx:latest
+PublishPort=127.0.0.1:8080:80
+PublishPort=9000-9010:9000-9010
+PublishPort=8081
+PublishPort=8082:80

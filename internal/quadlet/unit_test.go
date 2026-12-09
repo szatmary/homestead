@@ -40,3 +40,40 @@ func TestParseKeepsRepeatedKeysAndComments(t *testing.T) {
 		t.Errorf("comments = %+v", lines[:2])
 	}
 }
+
+func TestParseRecordsLineEndings(t *testing.T) {
+	lines, problems := parse([]byte("[S]\r\nA=1\nB=2"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	want := []string{"\r\n", "\n", ""}
+	for i, l := range lines {
+		if string(l.eol) != want[i] {
+			t.Errorf("line %d eol = %q; want %q", i+1, l.eol, want[i])
+		}
+	}
+}
+
+func TestByteOrderMarkOnlyAtStart(t *testing.T) {
+	if _, problems := parse([]byte("\xEF\xBB\xBF[S]\nA=1\n")); len(problems) != 0 {
+		t.Errorf("BOM at the start: %v", problems)
+	}
+	_, problems := parse([]byte("[S]\n\xEF\xBB\xBFA=1\n"))
+	if len(problems) != 1 || problems[0].Line != 2 {
+		t.Errorf("BOM on line 2: problems = %v", problems)
+	}
+}
+
+func TestCommentInsideContinuationIsSkipped(t *testing.T) {
+	lines, problems := parse([]byte("[S]\nA=x \\\n# note\ny\nB=1\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	a := lines[1]
+	if a.value != "x y" || a.span != 3 || string(a.raw) != "A=x \\\n# note\ny\n" {
+		t.Errorf("A line = %+v (value %q)", a, a.value)
+	}
+	if lines[2].key != "B" || lines[2].number != 5 {
+		t.Errorf("B line = %+v", lines[2])
+	}
+}

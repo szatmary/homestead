@@ -1,0 +1,472 @@
+package quadlet
+
+import (
+	"bytes"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Port publishes a container port on a host port.
+type Port struct {
+	Host, Container uint16
+	Protocol        string // "tcp" or "udp"
+}
+
+// EnvVar is one environment variable, with its value unquoted.
+type EnvVar struct{ Key, Value string }
+
+// Fields are what the form shows. Everything else in a file is a Setting.
+type Fields struct {
+	Image       string
+	Command     string // Exec= as written, quoting and all
+	Ports       []Port
+	Environment []EnvVar
+	Placement   Placement
+}
+
+// Setting is one line only in the file.
+type Setting struct {
+	Line                int
+	Section, Key, Value string
+}
+
+const (
+	protocolTCP = "tcp"
+	protocolUDP = "udp"
+)
+
+// model is a file read as fields, with where each field's lines are.
+type model struct {
+	lines    []line
+	image    int // index in lines of the Image= line; -1 if none
+	exec     int // likewise for Exec=
+	ports    []modelPort
+	portAt   []int // every PublishPort= line in [Container], modelled or not
+	env      []modelVar
+	envAt    []int // every Environment= line in [Container]
+	settings []Setting
+	fields   Fields
+}
+
+type modelPort struct {
+	at   int // index in lines
+	port Port
+}
+
+type modelVar struct {
+	at  int // index in lines
+	env EnvVar
+}
+
+// readModel reads file as fields. Its error is Problems.
+func readModel(file []byte) (*model, error) {
+	lines, problems := parse(file)
+	m := &model{lines: lines, image: -1, exec: -1}
+	placement := -1
+	for i, l := range lines {
+		if l.kind != kindAssignment {
+			continue
+		}
+		problem := func(format string, args ...any) {
+			problems = append(problems, Problem{l.number, fmt.Sprintf(format, args...)})
+		}
+		setting := func() {
+			m.settings = append(m.settings, Setting{l.number, l.section, l.key, l.value})
+		}
+		switch {
+		case l.section == homesteadSection && l.key == "Placement":
+			switch {
+			case placement >= 0:
+				problem("Placement= is set twice")
+			case l.value != "every-node":
+				problem("Placement=%s is not a placement; the only one is Placement=every-node", l.value)
+			default:
+				placement = i
+				m.fields.Placement = PlacementEveryNode
+			}
+		case l.section != containerSection:
+			setting()
+		case l.key == "Image":
+			if m.image >= 0 {
+				problem("Image= is set twice")
+			}
+			m.image = i
+			m.fields.Image = l.value
+		case l.key == "Exec":
+			if m.exec >= 0 {
+				problem("Exec= is set twice")
+			}
+			m.exec = i
+			m.fields.Command = l.value
+		case l.key == "PublishPort":
+			m.portAt = append(m.portAt, i)
+			if port, ok := parsePort(l.value); ok {
+				m.ports = append(m.ports, modelPort{i, port})
+				m.fields.Ports = append(m.fields.Ports, port)
+			} else {
+				setting()
+			}
+		case l.key == "Environment":
+			m.envAt = append(m.envAt, i)
+			vars, err := parseEnvironment(l.value)
+			if err != nil {
+				problem("Environment=: %v", err)
+			}
+			for _, v := range vars {
+				m.env = append(m.env, modelVar{i, v})
+				m.fields.Environment = append(m.fields.Environment, v)
+			}
+		default:
+			setting()
+		}
+	}
+	if len(problems) > 0 {
+		sortProblems(problems)
+		return nil, problems
+	}
+	return m, nil
+}
+
+// FieldsFromFile reads the form's fields out of file, with the settings
+// that exist only in the file. Its error is Problems; on error the fields
+// are zero.
+func FieldsFromFile(file []byte) (Fields, []Setting, error) {
+	m, err := readModel(file)
+	if err != nil {
+		return Fields{}, nil, err
+	}
+	return m.fields, m.settings, nil
+}
+
+// parsePort reads "H:C" or "H:C/udp|tcp" with both ports from 1 to 65535.
+// Anything else, such as an IP address or a range, is not a Port.
+func parsePort(value string) (Port, bool) {
+	ports, protocol, hasProtocol := strings.Cut(value, "/")
+	if !hasProtocol {
+		protocol = protocolTCP
+	}
+	if protocol != protocolTCP && protocol != protocolUDP {
+		return Port{}, false
+	}
+	host, container, ok := strings.Cut(ports, ":")
+	if !ok {
+		return Port{}, false
+	}
+	h, err1 := strconv.ParseUint(host, 10, 16)
+	c, err2 := strconv.ParseUint(container, 10, 16)
+	if err1 != nil || err2 != nil || h == 0 || c == 0 {
+		return Port{}, false
+	}
+	return Port{uint16(h), uint16(c), protocol}, true
+}
+
+// parseEnvironment reads the assignments of one Environment= value.
+func parseEnvironment(value string) ([]EnvVar, error) {
+	words, err := splitWords(value)
+	if err != nil {
+		return nil, err
+	}
+	vars := make([]EnvVar, 0, len(words))
+	for _, w := range words {
+		key, val, ok := strings.Cut(w, "=")
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("%q is not KEY=VALUE", w)
+		case !validEnvKey(key):
+			return nil, fmt.Errorf("the key %q must be letters, digits and _, not starting with a digit", key)
+		case strings.ContainsAny(val, "\r\n"):
+			return nil, fmt.Errorf("the value of %s contains a line break", key)
+		}
+		vars = append(vars, EnvVar{key, val})
+	}
+	return vars, nil
+}
+
+// validEnvKey reports whether key matches [A-Za-z_][A-Za-z0-9_]*.
+func validEnvKey(key string) bool {
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return key != ""
+}
+
+// checkFields returns what is wrong with f, as Problems.
+func checkFields(f Fields) error {
+	var problems Problems
+	add := func(format string, args ...any) {
+		problems = append(problems, Problem{0, fmt.Sprintf(format, args...)})
+	}
+	noNewline := func(what, s string) bool {
+		if strings.ContainsAny(s, "\r\n") {
+			add("%s contains a newline", what)
+			return false
+		}
+		return true
+	}
+	if f.Image == "" {
+		add("a container needs an image")
+	}
+	noNewline("the image", f.Image)
+	noNewline("the command", f.Command)
+	for _, p := range f.Ports {
+		if p.Host == 0 || p.Container == 0 {
+			add("port %d:%d is not valid: ports run from 1 to 65535", p.Host, p.Container)
+		}
+		if p.Protocol != protocolTCP && p.Protocol != protocolUDP {
+			add("port %d:%d has protocol %q; the protocol must be tcp or udp", p.Host, p.Container, p.Protocol)
+		}
+	}
+	for _, v := range f.Environment {
+		if noNewline(fmt.Sprintf("the environment key %q", v.Key), v.Key) && !validEnvKey(v.Key) {
+			add("the environment key %q must be letters, digits and _, not starting with a digit", v.Key)
+		}
+		noNewline(fmt.Sprintf("the value of %s", v.Key), v.Value)
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+	return nil
+}
+
+func formatPort(p Port) string {
+	s := fmt.Sprintf("PublishPort=%d:%d", p.Host, p.Container)
+	if p.Protocol == protocolUDP {
+		s += "/udp"
+	}
+	return s
+}
+
+func formatVar(v EnvVar) string { return v.Key + "=" + quoteWord(v.Value) }
+
+// FileFromFields returns the file for f. With current nil it writes a new
+// file; otherwise it edits current, changing only the lines of the fields
+// and leaving every other byte as it was. Its error is Problems.
+func FileFromFields(f Fields, current []byte) ([]byte, error) {
+	if err := checkFields(f); err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return newFile(f), nil
+	}
+	m, err := readModel(current)
+	if err != nil {
+		return nil, err
+	}
+	return m.edit(f), nil
+}
+
+// newFile writes the file for f from scratch.
+func newFile(f Fields) []byte {
+	var b strings.Builder
+	b.WriteString("[Homestead]\nPlacement=every-node\n\n[Container]\nImage=" + f.Image + "\n")
+	if f.Command != "" {
+		b.WriteString("Exec=" + f.Command + "\n")
+	}
+	for _, p := range f.Ports {
+		b.WriteString(formatPort(p) + "\n")
+	}
+	for _, v := range f.Environment {
+		b.WriteString("Environment=" + formatVar(v) + "\n")
+	}
+	return []byte(b.String())
+}
+
+// editor collects the changes to a file's lines.
+type editor struct {
+	lines   []line
+	replace map[int]string   // new text of a line, without its ending
+	remove  map[int]bool     // lines to delete
+	insert  map[int][]string // lines to add after a line; -1 is before the first
+}
+
+func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert[after], text) }
+
+// edit returns m's file changed to hold f.
+func (m *model) edit(f Fields) []byte {
+	e := &editor{lines: m.lines, replace: map[int]string{}, remove: map[int]bool{}, insert: map[int][]string{}}
+
+	imageAt := m.image
+	if imageAt < 0 {
+		imageAt = m.containerEnd(e)
+		e.add(imageAt, "Image="+f.Image)
+	} else if m.fields.Image != f.Image {
+		e.replace[imageAt] = "Image=" + f.Image
+	}
+
+	switch {
+	case m.exec >= 0 && m.fields.Command != f.Command && f.Command == "":
+		e.remove[m.exec] = true
+	case m.exec >= 0 && m.fields.Command != f.Command:
+		e.replace[m.exec] = "Exec=" + f.Command
+	case m.exec < 0 && f.Command != "":
+		e.add(imageAt, "Exec="+f.Command)
+	}
+
+	oldPorts := make([]Port, len(m.ports))
+	for i, p := range m.ports {
+		oldPorts[i] = p.port
+	}
+	gone, added := diff(oldPorts, f.Ports)
+	for k, i := range gone {
+		if k < len(added) {
+			e.replace[m.ports[i].at] = formatPort(f.Ports[added[k]])
+		} else {
+			e.remove[m.ports[i].at] = true
+		}
+	}
+	for k := len(gone); k < len(added); k++ {
+		e.add(lastOr(m.portAt, imageAt), formatPort(f.Ports[added[k]]))
+	}
+
+	oldVars := make([]EnvVar, len(m.env))
+	for i, v := range m.env {
+		oldVars[i] = v.env
+	}
+	gone, added = diff(oldVars, f.Environment)
+	changed := map[int]*EnvVar{} // old variable -> its replacement; nil drops it
+	for k, i := range gone {
+		if k < len(added) {
+			changed[i] = &f.Environment[added[k]]
+		} else {
+			changed[i] = nil
+		}
+	}
+	m.rewriteEnvironment(e, changed)
+	for k := len(gone); k < len(added); k++ {
+		e.add(lastOr(m.envAt, imageAt), "Environment="+formatVar(f.Environment[added[k]]))
+	}
+
+	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
+}
+
+// rewriteEnvironment rewrites every Environment= line that holds a changed
+// variable, from its remaining variables, and deletes it if none remain.
+func (m *model) rewriteEnvironment(e *editor, changed map[int]*EnvVar) {
+	words := map[int][]string{} // line -> its variables after the changes
+	touched := map[int]bool{}
+	for i, v := range m.env {
+		c, isChanged := changed[i]
+		switch {
+		case !isChanged:
+			words[v.at] = append(words[v.at], formatVar(v.env))
+		case c != nil:
+			words[v.at] = append(words[v.at], formatVar(*c))
+		}
+		if isChanged {
+			touched[v.at] = true
+		}
+	}
+	for at := range touched {
+		if len(words[at]) == 0 {
+			e.remove[at] = true
+		} else {
+			e.replace[at] = "Environment=" + strings.Join(words[at], " ")
+		}
+	}
+}
+
+// containerEnd returns the line after which a new [Container] key goes:
+// the section's last assignment, or its header. Without the section it
+// adds one at the end of the file and returns its header's line.
+func (m *model) containerEnd(e *editor) int {
+	header := -1
+	last := -1
+	for i, l := range m.lines {
+		if l.section != containerSection {
+			continue
+		}
+		if l.kind == kindHeader && header < 0 {
+			header = i
+		}
+		if l.kind == kindAssignment {
+			last = i
+		}
+	}
+	switch {
+	case last >= 0:
+		return last
+	case header >= 0:
+		return header
+	}
+	end := len(m.lines) - 1
+	e.add(end, "[Container]")
+	return end
+}
+
+// assemble joins the edited lines. Lines it writes take the file's own
+// line ending; a last line the file left without one stays so.
+func (e *editor) assemble(endsWithNewline bool) []byte {
+	eol := []byte("\n")
+	for _, l := range e.lines {
+		if l.eol != nil {
+			eol = l.eol
+			break
+		}
+	}
+	type chunk struct {
+		b      []byte
+		hasEOL bool
+	}
+	var chunks []chunk
+	addInserts := func(after int) {
+		for _, text := range e.insert[after] {
+			chunks = append(chunks, chunk{[]byte(text), false})
+		}
+	}
+	addInserts(-1)
+	for i, l := range e.lines {
+		switch text, replaced := e.replace[i]; {
+		case e.remove[i]:
+		case replaced:
+			chunks = append(chunks, chunk{append([]byte(text), l.eol...), l.eol != nil})
+		default:
+			chunks = append(chunks, chunk{l.raw, l.eol != nil})
+		}
+		addInserts(i)
+	}
+	var out bytes.Buffer
+	for i, c := range chunks {
+		out.Write(c.b)
+		if !c.hasEOL && (i < len(chunks)-1 || endsWithNewline) {
+			out.Write(eol)
+		}
+	}
+	return out.Bytes()
+}
+
+// lastOr returns the last of at, or fallback if there is none.
+func lastOr(at []int, fallback int) int {
+	if len(at) == 0 {
+		return fallback
+	}
+	return at[len(at)-1]
+}
+
+// diff compares the old and new lists. It returns the indexes of old items
+// the new list lacks, and of new items the old list lacks, each in order.
+// An item present in both is matched once per occurrence.
+func diff[T comparable](old, updated []T) (gone, added []int) {
+	used := make([]bool, len(old))
+	for j, u := range updated {
+		matched := false
+		for i, o := range old {
+			if !used[i] && o == u {
+				used[i], matched = true, true
+				break
+			}
+		}
+		if !matched {
+			added = append(added, j)
+		}
+	}
+	for i, u := range used {
+		if !u {
+			gone = append(gone, i)
+		}
+	}
+	return gone, added
+}
