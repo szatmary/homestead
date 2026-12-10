@@ -54,7 +54,7 @@ func (c *Client) Platforms(ctx context.Context, image string) ([]Platform, error
 	}
 	platforms, err := c.read(ctx, ref)
 	if err != nil {
-		return nil, fmt.Errorf("reading the platforms of %s from %s: %w", image, Host(image), err)
+		return nil, fmt.Errorf("reading the platforms of %s: %w", image, err)
 	}
 	return platforms, nil
 }

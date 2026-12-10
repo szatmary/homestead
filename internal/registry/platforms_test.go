@@ -215,8 +215,8 @@ func TestPlatformsDigest(t *testing.T) {
 func TestPlatforms404(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	_, err := c.Platforms(context.Background(), "example.test/app:9")
-	if err == nil || !strings.Contains(err.Error(), "example.test/app:9") {
-		t.Errorf("err = %v, want one naming the image", err)
+	if err == nil || !strings.HasPrefix(err.Error(), "reading the platforms of example.test/app:9: ") {
+		t.Errorf("err = %v, want one that starts by naming the image: its caller names the registry", err)
 	}
 }
 
