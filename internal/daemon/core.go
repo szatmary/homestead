@@ -28,6 +28,8 @@
 //     its tasks: promotion to leader-eligible, demotion to worker, and the
 //     end of a removed node;
 //   - resync.go: the resync of a node whose clock ran ahead;
+//   - seal.go: sealing the store's values in place once the node holds the
+//     data key, and the compaction of its file that follows;
 //   - discard.go: the merges that tell what store peers hold of this node's
 //     writes, and the log of the records it discards;
 //   - renew.go: renewing this node's certificates;
@@ -252,7 +254,8 @@ type Core struct {
 
 	// held is the store this node holds, and what is kept of it: nil on a
 	// worker. Run changes it, and cached, only between runs of the node's
-	// tasks, as the node's role changes (role.go, resync.go).
+	// tasks, as the node's role changes, or its store is replaced or
+	// compacted (role.go, resync.go, seal.go).
 	held atomic.Pointer[holding]
 	// roleMu holds the node's role for a caller outside the node's tasks and
 	// the calls served on its port, which Run does not drain before a role
@@ -284,8 +287,14 @@ type Core struct {
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
-	keyringMu   sync.Mutex              // serializes refreshKeyring, so its log follows the refreshes in order
+	// keyringMu serializes refreshKeyring, so that its log follows the
+	// refreshes in order, and so that the store's sealer, which it sets,
+	// stays as it is while the store is sealed in place (sealInPlace).
+	keyringMu   sync.Mutex
 	keyFailures *failurelog.Log[string] // of the key wraps for this node, by data key
+	// sealDue wakes the sealing task (sealStore) after each refresh of the
+	// keyring, which sets the store's sealer or removes it (refreshKeyring).
+	sealDue chan struct{}
 
 	ownRecord  *failurelog.Log[struct{}] // of this node's own node record, missing from its store
 	promotions *failurelog.Log[struct{}] // of this worker's promotions to leader-eligible
@@ -393,6 +402,7 @@ func NewCore(cfg Config) (*Core, error) {
 		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
 		doctorDue:       make(chan struct{}, 1),
+		sealDue:         make(chan struct{}, 1),
 		listening:       newEvent(),
 		sampled:         newEvent(),
 		samples:         failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
@@ -478,10 +488,6 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err != nil {
 		return err
 	}
-	probation, err := probationOf(s)
-	if err != nil {
-		return err
-	}
 	c.become(id, priority, m, view)
 	if err := c.hintCachedPeers(); err != nil {
 		return err
@@ -489,7 +495,11 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err := c.hold(id, s, stamps); err != nil {
 		return err
 	}
-	c.probation.Store(int64(probation))
+	// After hold, which sets the store's sealer if this node holds the data
+	// key: the probation period is a setting, which the store keeps sealed.
+	if err := c.reloadProbation(); err != nil {
+		return err
+	}
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }

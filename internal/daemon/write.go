@@ -3,7 +3,6 @@ package daemon
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -261,10 +260,11 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
-// view for a node record, the keyring for a key wrap or the setting that
-// names the current data key, the probation period for its setting, and the
-// reconciler's list for a workload record. Records of any other kind change
-// nothing here. It is safe to call more than once for the same record.
+// view for a node record, the keyring, and the store's sealer, for a key wrap
+// or the setting that names the current data key, the probation period for
+// its setting, and the reconciler's list for a workload record. Records of
+// any other kind change nothing here. It is safe to call more than once for
+// the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
@@ -299,8 +299,11 @@ func (c *Core) reload() error {
 }
 
 // refreshKeyring refreshes the keyring from the store, reports the wraps for
-// this node that do not unwrap (reportUnusable), and tells eligibility
-// whether this node holds the current data key (spec §12). Unusable wraps
+// this node that do not unwrap (reportUnusable), tells eligibility whether
+// this node holds the current data key (spec §12), and has the store seal
+// what it keeps under that key while this node holds it, and keep it plain
+// while it does not (spec §7.6). It then wakes the sealing task (sealStore),
+// which seals in place what the store kept plain meanwhile. Unusable wraps
 // are not an error: only the addressee can tell a wrap is bad, so one bad
 // wrap from a faulty leader would otherwise stop the node, and stop it again
 // at every start.
@@ -318,6 +321,16 @@ func (c *Core) refreshKeyring() error {
 		return err
 	}
 	c.eligibility.SetHoldsKey(holds)
+	if holds {
+		dk, err := h.keyring.Current(h.store)
+		if err != nil {
+			return fmt.Errorf("daemon: the current data key, which this node holds: %w", err)
+		}
+		h.store.SetSealer(secrets.NewValueSealer(h.keyring, dk))
+	} else {
+		h.store.SetSealer(nil)
+	}
+	wake(c.sealDue)
 	return nil
 }
 
@@ -384,19 +397,10 @@ func wake(ch chan struct{}) {
 func (c *Core) reloadProbation() error {
 	c.probationMu.Lock()
 	defer c.probationMu.Unlock()
-	p, err := probationOf(c.heldStore("reloadProbation").store)
+	p, err := records.Probation(c.heldStore("reloadProbation").store)
 	if err != nil {
-		return err
+		return fmt.Errorf("daemon: load the probation period: %w", err)
 	}
 	c.probation.Store(int64(p))
 	return nil
-}
-
-// probationOf returns the probation period that s records.
-func probationOf(s *store.Store) (time.Duration, error) {
-	p, err := records.Probation(s)
-	if err != nil {
-		return 0, fmt.Errorf("daemon: load the probation period: %w", err)
-	}
-	return p, nil
 }
