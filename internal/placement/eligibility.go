@@ -24,9 +24,15 @@ func whyNotEligible(n Node, c Container, claims portClaims) string {
 		return fmt.Sprintf("can't run here: the image has no %s/%s build", n.OS, n.Arch)
 	}
 	if port, owner, ok := claims.clash(n.ID, c.Ports); ok {
-		return fmt.Sprintf("port %s is used here by %s", port, owner)
+		return portReason(port, owner)
 	}
 	return ""
+}
+
+// portReason is the sentence for a node where another container holds a
+// host port this one wants.
+func portReason(port, owner string) string {
+	return fmt.Sprintf("port %s is used here by %s", port, owner)
 }
 
 // whyNotChosen says why an eligible node was passed over for a copy that

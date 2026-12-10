@@ -1,7 +1,7 @@
 package placement
 
 import (
-	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -18,7 +18,7 @@ var epoch = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 func id(n byte) uuid.UUID { return uuid.UUID{15: n} }
 
 func node(n byte) Node {
-	return Node{ID: id(n), Name: fmt.Sprintf("node%d", n), OS: "linux", Arch: "amd64", Connected: true}
+	return Node{ID: id(n), OS: "linux", Arch: "amd64", Connected: true}
 }
 
 func ctr(name string, age int, copies int) Container {
@@ -54,17 +54,21 @@ func wantReason(t *testing.T, d Decision, n byte, want string) {
 }
 
 func TestPlaceStable(t *testing.T) {
-	nodes := []Node{node(1), node(2), node(3)}
-	cs := []Container{ctr("a", 0, 2), ctr("b", 1, 1)}
+	nodes := []Node{node(1), node(2), node(3), node(4)}
+	all := ctr("all", 3, 0)
+	all.Placement.All = true
+	web := ctr("web", 1, 2)
+	web.Ports = []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	proxy := ctr("proxy", 2, 1)
+	proxy.Ports = []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	cs := []Container{ctr("db", 0, 1), web, proxy, all, ctr("big", 4, 9)}
 	first := Place(nodes, cs)
 	for i := range cs {
 		cs[i].Assigned = first[cs[i].Name].Nodes
 	}
 	second := Place(nodes, cs)
-	for _, c := range cs {
-		if !slices.Equal(first[c.Name].Nodes, second[c.Name].Nodes) {
-			t.Fatalf("%s moved: %v then %v", c.Name, first[c.Name].Nodes, second[c.Name].Nodes)
-		}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("placing its own output changed it:\n%v\n%v", first, second)
 	}
 }
 
@@ -140,6 +144,12 @@ func TestPlacePorts(t *testing.T) {
 	wantNodes(t, d["web"], 2)
 	wantReason(t, d["web"], 1, "port 8080/tcp is used here by whoami")
 
+	first.Assigned, later.Assigned = ids(1), ids(2)
+	d = Place([]Node{node(1), node(2)}, []Container{later, first})
+	wantNodes(t, d["whoami"], 1)
+	wantNodes(t, d["web"], 2)
+
+	later.Assigned = nil
 	later.Ports = []quadlet.HostPort{{Port: 8080, Proto: "udp"}}
 	d = Place([]Node{node(1)}, []Container{first, later})
 	wantNodes(t, d["web"], 1)
@@ -153,7 +163,6 @@ func TestPlacePorts(t *testing.T) {
 func TestPlaceRemovedInList(t *testing.T) {
 	c := ctr("a", 0, 1)
 	c.Placement.Nodes = ids(9, 2)
-	c.RemovedNodes = ids(9)
 	d := Place([]Node{node(1), node(2)}, []Container{c})["a"]
 	wantNodes(t, d, 2)
 	wantReason(t, d, 1, "not in this container's node list")
@@ -222,4 +231,114 @@ func TestPlaceDoesNotMutate(t *testing.T) {
 	if nodes[0].ID != id(3) || cs[0].Name != "a" || !slices.Equal(cs[0].Assigned, ids(3, 1)) {
 		t.Fatal("Place changed its inputs")
 	}
+}
+
+func TestPlaceCreatedTie(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	a, b := ctr("alpha", 0, 1), ctr("beta", 0, 1)
+	a.Ports, b.Ports = port, port
+	d := Place([]Node{node(1), node(2)}, []Container{b, a})
+	wantNodes(t, d["alpha"], 1)
+	wantNodes(t, d["beta"], 2)
+	wantReason(t, d["beta"], 1, "port 80/tcp is used here by alpha")
+}
+
+func TestAssignedDroppedWhenIneligible(t *testing.T) {
+	nodes := []Node{node(1), node(2)}
+
+	c := ctr("a", 0, 1)
+	c.Assigned = ids(1)
+	c.Placement.Nodes = ids(2)
+	wantNodes(t, Place(nodes, []Container{c})["a"], 2)
+
+	c = ctr("a", 0, 1)
+	c.Assigned = ids(1)
+	c.Platforms = []registry.Platform{{OS: "linux", Arch: "arm64"}}
+	nodes2 := []Node{node(1), node(2)}
+	nodes2[1].Arch = "arm64"
+	wantNodes(t, Place(nodes2, []Container{c})["a"], 2)
+
+	c = ctr("a", 5, 1)
+	c.Assigned = ids(1)
+	c.Ports = []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	older := ctr("older", 0, 1)
+	older.Assigned = ids(1)
+	older.Ports = c.Ports
+	d := Place(nodes, []Container{c, older})
+	wantNodes(t, d["a"], 2)
+	wantNodes(t, d["older"], 1)
+}
+
+func TestPlaceAllPortClash(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	first := ctr("first", 0, 1)
+	first.Ports = port
+	first.Assigned = ids(1)
+	all := ctr("all", 1, 0)
+	all.Placement.All = true
+	all.Ports = port
+	d := Place([]Node{node(1), node(2)}, []Container{first, all})["all"]
+	wantNodes(t, d, 2)
+	wantReason(t, d, 1, "port 80/tcp is used here by first")
+}
+
+func TestFailoverMoveCountsLaterContainers(t *testing.T) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, MoveAfter
+	c := ctr("a", 0, 1)
+	c.Assigned = ids(1)
+	busy := ctr("b", 1, 1) // created later, already running on node 2
+	busy.Assigned = ids(2)
+	busy.Placement.Nodes = ids(2, 3)
+	wantNodes(t, Place([]Node{away, node(2), node(3)}, []Container{c, busy})["a"], 3)
+}
+
+func TestAddedCopyKeepsOffLaterRunningPort(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 8080, Proto: "tcp"}}
+	web := ctr("web", 0, 1)
+	web.Ports = port
+	whoami := ctr("whoami", 1, 1)
+	whoami.Ports = port
+	whoami.Assigned = ids(2)
+	whoami.Placement.Nodes = ids(2)
+
+	// Full: the copy takes the free node and node 2 gets no row.
+	d := Place([]Node{node(2), node(3)}, []Container{web, whoami})
+	wantNodes(t, d["web"], 3)
+	wantNodes(t, d["whoami"], 2)
+
+	// Short of copies: the reason names the container running there.
+	web.Placement.Copies = 2
+	d = Place([]Node{node(2), node(3)}, []Container{web, whoami})
+	wantNodes(t, d["web"], 3)
+	wantNodes(t, d["whoami"], 2)
+	wantReason(t, d["web"], 2, "port 8080/tcp is used here by whoami")
+
+	// A copy web already runs on node 2 is kept.
+	web.Assigned = ids(2)
+	web.Placement.Copies = 1
+	whoami.Assigned, whoami.Placement.Nodes = nil, nil
+	d = Place([]Node{node(2), node(3)}, []Container{web, whoami})
+	wantNodes(t, d["web"], 2)
+	wantNodes(t, d["whoami"], 3)
+}
+
+func TestFailoverMoveStaysWithoutCandidate(t *testing.T) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, time.Hour
+	blocked := node(2)
+	blocked.Blocked = "Podman: not installed"
+	c := ctr("a", 0, 2)
+	c.Assigned = ids(1, 3)
+	d := Place([]Node{away, blocked, node(3)}, []Container{c})["a"]
+	wantNodes(t, d, 1, 3)
+	wantReason(t, d, 2, "") // full
+}
+
+func TestFailoverMoveInPlace(t *testing.T) {
+	away := node(2)
+	away.Connected, away.DisconnectedFor = false, time.Hour
+	c := ctr("a", 0, 2)
+	c.Assigned = ids(1, 2)
+	wantNodes(t, Place([]Node{node(1), away, node(3)}, []Container{c})["a"], 1, 3)
 }
