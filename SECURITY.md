@@ -94,17 +94,19 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
 
 In the store:
 
-- **Every value is encrypted** with the data key (XChaCha20-Poly1305), as a
-  machine writes it to its own copy.
-- **Some of the store stays plain.**
-  - Each record's kind, name, timestamp and flags, which the machines need
-    to compare and copy their stores. The names include node IDs,
-    container names and setting names.
-  - The machines' own records: names, host names, public keys, priority,
+- **Each record's kind, name, timestamp and flags stay plain**, because the
+  machines need them to compare and copy their stores. The names include
+  node IDs, container names and setting names.
+- **A few records keep their values plain:**
+  - the machines' own records: names, host names, public keys, priority,
     state and facts, but no secrets. A machine reads them before it holds
-    the data key.
-  - Each machine's wrapped copy of the data key, and the setting that names
-    the current key, which holds the key's ID, not the key.
+    the data key;
+  - each machine's copy of the data key, which is already encrypted to that
+    machine's own key;
+  - the setting that names the current data key, which holds the key's ID,
+    not the key.
+- **Every other value is encrypted** with the data key
+  (XChaCha20-Poly1305), as a machine writes it to its own copy.
 - **A machine sends its values to the others as plain values**, inside the
   cluster's TLS. Secrets are the exception: they stay encrypted with the
   data key from end to end.
