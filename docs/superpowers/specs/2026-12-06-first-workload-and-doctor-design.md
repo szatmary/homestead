@@ -719,6 +719,7 @@ the node's journal, since the daemon can find out itself.
     name or by its path, joined with `; `. From each line, remove:
     - the `quadlet-generator[PID]: ` prefix;
     - the `converting "…": ` prefix;
+    - the `error loading "…", ` prefix;
     - a trailing ` in <the file's path>`.
   - Lines that name the file without quotes are not reasons. One is the
     warning that an image name is not fully qualified.
