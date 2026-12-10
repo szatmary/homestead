@@ -146,7 +146,7 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	facts, err := nodeinfo.ReadFacts(log)
+	facts, err := nodeinfo.ReadFacts(log, dataDir)
 	if err != nil {
 		return err
 	}

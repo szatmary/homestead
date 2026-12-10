@@ -198,6 +198,59 @@ func (WorkloadState) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
 }
 
+// DiskEncryption is whether a node's data-directory disk is encrypted at rest.
+type DiskEncryption int32
+
+const (
+	DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED   DiskEncryption = 0 // sent by a node built before the field
+	DiskEncryption_DISK_ENCRYPTION_ENCRYPTED     DiskEncryption = 1
+	DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED DiskEncryption = 2
+	DiskEncryption_DISK_ENCRYPTION_UNKNOWN       DiskEncryption = 3 // the node can't tell; the reason says why
+)
+
+// Enum value maps for DiskEncryption.
+var (
+	DiskEncryption_name = map[int32]string{
+		0: "DISK_ENCRYPTION_UNSPECIFIED",
+		1: "DISK_ENCRYPTION_ENCRYPTED",
+		2: "DISK_ENCRYPTION_NOT_ENCRYPTED",
+		3: "DISK_ENCRYPTION_UNKNOWN",
+	}
+	DiskEncryption_value = map[string]int32{
+		"DISK_ENCRYPTION_UNSPECIFIED":   0,
+		"DISK_ENCRYPTION_ENCRYPTED":     1,
+		"DISK_ENCRYPTION_NOT_ENCRYPTED": 2,
+		"DISK_ENCRYPTION_UNKNOWN":       3,
+	}
+)
+
+func (x DiskEncryption) Enum() *DiskEncryption {
+	p := new(DiskEncryption)
+	*p = x
+	return p
+}
+
+func (x DiskEncryption) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DiskEncryption) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[3].Descriptor()
+}
+
+func (DiskEncryption) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[3]
+}
+
+func (x DiskEncryption) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DiskEncryption.Descriptor instead.
+func (DiskEncryption) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
+}
+
 // WorkloadPlacement says where a workload runs.
 type WorkloadPlacement int32
 
@@ -229,11 +282,11 @@ func (x WorkloadPlacement) String() string {
 }
 
 func (WorkloadPlacement) Descriptor() protoreflect.EnumDescriptor {
-	return file_homestead_v1_records_proto_enumTypes[3].Descriptor()
+	return file_homestead_v1_records_proto_enumTypes[4].Descriptor()
 }
 
 func (WorkloadPlacement) Type() protoreflect.EnumType {
-	return &file_homestead_v1_records_proto_enumTypes[3]
+	return &file_homestead_v1_records_proto_enumTypes[4]
 }
 
 func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
@@ -242,7 +295,7 @@ func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WorkloadPlacement.Descriptor instead.
 func (WorkloadPlacement) EnumDescriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{4}
 }
 
 type Disk struct {
@@ -298,19 +351,21 @@ func (x *Disk) GetTotalBytes() uint64 {
 }
 
 type Facts struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
-	OsVersion     string                 `protobuf:"bytes,2,opt,name=os_version,json=osVersion,proto3" json:"os_version,omitempty"`
-	CpuModel      string                 `protobuf:"bytes,3,opt,name=cpu_model,json=cpuModel,proto3" json:"cpu_model,omitempty"`
-	Cores         uint32                 `protobuf:"varint,4,opt,name=cores,proto3" json:"cores,omitempty"`
-	Arch          string                 `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
-	MemBytes      uint64                 `protobuf:"varint,6,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
-	Disks         []*Disk                `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`
-	GpuModel      string                 `protobuf:"bytes,8,opt,name=gpu_model,json=gpuModel,proto3" json:"gpu_model,omitempty"`
-	Battery       bool                   `protobuf:"varint,9,opt,name=battery,proto3" json:"battery,omitempty"`
-	Wired         bool                   `protobuf:"varint,10,opt,name=wired,proto3" json:"wired,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Os                   string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
+	OsVersion            string                 `protobuf:"bytes,2,opt,name=os_version,json=osVersion,proto3" json:"os_version,omitempty"`
+	CpuModel             string                 `protobuf:"bytes,3,opt,name=cpu_model,json=cpuModel,proto3" json:"cpu_model,omitempty"`
+	Cores                uint32                 `protobuf:"varint,4,opt,name=cores,proto3" json:"cores,omitempty"`
+	Arch                 string                 `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
+	MemBytes             uint64                 `protobuf:"varint,6,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
+	Disks                []*Disk                `protobuf:"bytes,7,rep,name=disks,proto3" json:"disks,omitempty"`
+	GpuModel             string                 `protobuf:"bytes,8,opt,name=gpu_model,json=gpuModel,proto3" json:"gpu_model,omitempty"`
+	Battery              bool                   `protobuf:"varint,9,opt,name=battery,proto3" json:"battery,omitempty"`
+	Wired                bool                   `protobuf:"varint,10,opt,name=wired,proto3" json:"wired,omitempty"`
+	DiskEncryption       DiskEncryption         `protobuf:"varint,11,opt,name=disk_encryption,json=diskEncryption,proto3,enum=homestead.v1.DiskEncryption" json:"disk_encryption,omitempty"` // whether the data directory's disk is encrypted, probed at daemon start
+	DiskEncryptionReason string                 `protobuf:"bytes,12,opt,name=disk_encryption_reason,json=diskEncryptionReason,proto3" json:"disk_encryption_reason,omitempty"`               // why the node can't tell; empty unless UNKNOWN
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Facts) Reset() {
@@ -411,6 +466,20 @@ func (x *Facts) GetWired() bool {
 		return x.Wired
 	}
 	return false
+}
+
+func (x *Facts) GetDiskEncryption() DiskEncryption {
+	if x != nil {
+		return x.DiskEncryption
+	}
+	return DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED
+}
+
+func (x *Facts) GetDiskEncryptionReason() string {
+	if x != nil {
+		return x.DiskEncryptionReason
+	}
+	return ""
 }
 
 type NodeRecord struct {
@@ -925,7 +994,7 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04Disk\x12\x14\n" +
 	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x1f\n" +
 	"\vtotal_bytes\x18\x02 \x01(\x04R\n" +
-	"totalBytes\"\x91\x02\n" +
+	"totalBytes\"\x8e\x03\n" +
 	"\x05Facts\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x1d\n" +
 	"\n" +
@@ -938,7 +1007,9 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\tgpu_model\x18\b \x01(\tR\bgpuModel\x12\x18\n" +
 	"\abattery\x18\t \x01(\bR\abattery\x12\x14\n" +
 	"\x05wired\x18\n" +
-	" \x01(\bR\x05wired\"\xae\x03\n" +
+	" \x01(\bR\x05wired\x12E\n" +
+	"\x0fdisk_encryption\x18\v \x01(\x0e2\x1c.homestead.v1.DiskEncryptionR\x0ediskEncryption\x124\n" +
+	"\x16disk_encryption_reason\x18\f \x01(\tR\x14diskEncryptionReason\"\xae\x03\n" +
 	"\n" +
 	"NodeRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -997,7 +1068,12 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x15WORKLOAD_STATE_FAILED\x10\x04\x12\x1a\n" +
 	"\x16WORKLOAD_STATE_BLOCKED\x10\x05\x12\x1c\n" +
 	"\x18WORKLOAD_STATE_NO_REPORT\x10\x06\x12\x1a\n" +
-	"\x16WORKLOAD_STATE_OFFLINE\x10\a*Z\n" +
+	"\x16WORKLOAD_STATE_OFFLINE\x10\a*\x90\x01\n" +
+	"\x0eDiskEncryption\x12\x1f\n" +
+	"\x1bDISK_ENCRYPTION_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19DISK_ENCRYPTION_ENCRYPTED\x10\x01\x12!\n" +
+	"\x1dDISK_ENCRYPTION_NOT_ENCRYPTED\x10\x02\x12\x1b\n" +
+	"\x17DISK_ENCRYPTION_UNKNOWN\x10\x03*Z\n" +
 	"\x11WorkloadPlacement\x12\"\n" +
 	"\x1eWORKLOAD_PLACEMENT_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKLOAD_PLACEMENT_EVERY_NODE\x10\x01B\xad\x01\n" +
@@ -1015,38 +1091,40 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
 	(WorkloadState)(0),            // 2: homestead.v1.WorkloadState
-	(WorkloadPlacement)(0),        // 3: homestead.v1.WorkloadPlacement
-	(*Disk)(nil),                  // 4: homestead.v1.Disk
-	(*Facts)(nil),                 // 5: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 6: homestead.v1.NodeRecord
-	(*SecretRecord)(nil),          // 7: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 8: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 9: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 10: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 11: homestead.v1.SettingRecord
-	(*WorkloadRecord)(nil),        // 12: homestead.v1.WorkloadRecord
-	(*timestamppb.Timestamp)(nil), // 13: google.protobuf.Timestamp
+	(DiskEncryption)(0),           // 3: homestead.v1.DiskEncryption
+	(WorkloadPlacement)(0),        // 4: homestead.v1.WorkloadPlacement
+	(*Disk)(nil),                  // 5: homestead.v1.Disk
+	(*Facts)(nil),                 // 6: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 7: homestead.v1.NodeRecord
+	(*SecretRecord)(nil),          // 8: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 9: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 10: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 11: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 12: homestead.v1.SettingRecord
+	(*WorkloadRecord)(nil),        // 13: homestead.v1.WorkloadRecord
+	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	4,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
-	0,  // 1: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
-	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	5,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	13, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	13, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	13, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	3,  // 7: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	5,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	3,  // 1: homestead.v1.Facts.disk_encryption:type_name -> homestead.v1.DiskEncryption
+	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
+	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
+	6,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	14, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	14, // 6: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	14, // 7: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	4,  // 8: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
+	9,  // [9:9] is the sub-list for method output_type
+	9,  // [9:9] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -1059,7 +1137,7 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,

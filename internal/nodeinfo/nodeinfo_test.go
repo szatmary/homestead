@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shirou/gopsutil/v4/disk"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 )
 
@@ -319,7 +320,7 @@ func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 // the GPU query succeeds, and whether there is a reportable disk, varies.
 func TestReadFactsOnThisMachine(t *testing.T) {
 	var logs bytes.Buffer // a failing GPU query logs a warning here
-	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)))
+	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,8 +606,10 @@ func TestParseCPUInfoModel(t *testing.T) {
 func TestReadFactsSurvivesFailingGPUModelQuery(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	f, err := readFacts(context.Background(), log, func(context.Context) (string, error) {
+	f, err := readFacts(context.Background(), log, t.TempDir(), func(context.Context) (string, error) {
 		return "", errors.New("driver mismatch")
+	}, func(string) DiskState {
+		return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED}
 	})
 	if err != nil {
 		t.Fatal(err)
