@@ -8,16 +8,24 @@
   import type { HeldNode } from "../lib/state.svelte";
   import StoreCaDialog from "./StoreCaDialog.svelte";
 
-  // describedby: the id of the element that names the node, for a box that
-  // has other nodes' boxes beside it. disabled: the box's screen has a call
-  // in flight. The box and its dialog must not sit inside a <label>: a click
-  // in the dialog would activate the box.
+  // id: the box's id, for a <label for> beside it. describedby: the id of the
+  // element that names the node, for a box that has other nodes' boxes
+  // beside it. disabled: the box's screen has a call in flight. The box and
+  // its dialog must not sit inside a <label>: a click in the dialog would
+  // activate the box.
   let {
     node,
     nodes,
+    id,
     describedby,
     disabled = false,
-  }: { node: HeldNode; nodes: Client<typeof NodesService>; describedby?: string; disabled?: boolean } = $props();
+  }: {
+    node: HeldNode;
+    nodes: Client<typeof NodesService>;
+    id?: string;
+    describedby?: string;
+    disabled?: boolean;
+  } = $props();
 
   // The node as it was when the user clicked. The dialog keeps it until it
   // closes, even once Watch shows the node changed, so that the outcome of
@@ -32,6 +40,7 @@
 
 <input
   type="checkbox"
+  {id}
   aria-label="Store CA"
   aria-describedby={describedby}
   checked={node.priority !== Priority.NEVER}

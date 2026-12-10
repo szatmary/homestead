@@ -46,7 +46,7 @@ describe("errorText", () => {
 });
 
 const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
-const WIRE = `daemon: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER`;
+const WIRE = `daemon: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}`;
 
 describe("the last node that stores the CA", () => {
   const refusal = new ConnectError("the last leader-eligible node", Code.FailedPrecondition);

@@ -2,12 +2,14 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import type { NodesServiceApproveRequest } from "../gen/homestead/v1/public_pb";
-import { Priority } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
 import { forceClose, held, pressEscape } from "../testing/dialog";
 import { fixtureTransport, PENDING_ID, pendingNode } from "../testing/fixtures";
 import ApproveDialog from "./ApproveDialog.svelte";
+
+const PLAIN = "Its disk isn't encrypted: anyone who takes the disk can read them.";
 
 function selectedText(select: HTMLElement): string | undefined {
   return (select as HTMLSelectElement).selectedOptions[0]?.textContent ?? undefined;
@@ -25,6 +27,27 @@ describe("ApproveDialog", () => {
     const { nodes } = createClients(fixtureTransport());
     render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
     expect(screen.getByText("Disk: encrypted")).toBeTruthy();
+  });
+
+  it("warns while Store CA is on for a disk that isn't encrypted, or that it can't tell", async () => {
+    const { nodes } = createClients(fixtureTransport());
+    for (const diskEncryption of [DiskEncryption.NOT_ENCRYPTED, DiskEncryption.UNKNOWN]) {
+      const node = checkedNode({ ...pendingNode(), diskEncryption, defaultPriority: Priority.NEVER });
+      const { unmount } = render(ApproveDialog, { props: { node, nodes, onclose: vi.fn() } });
+      expect(screen.queryByText(PLAIN)).toBeNull();
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+      expect(screen.getByText(PLAIN)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+      expect(screen.queryByText(PLAIN)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("does not warn with Store CA on for a disk that is encrypted", () => {
+    const { nodes } = createClients(fixtureTransport());
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByText(PLAIN)).toBeNull();
   });
 
   it("checks Store CA for the server's ranked default, and leaves it off for never", () => {

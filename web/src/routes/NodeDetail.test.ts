@@ -20,7 +20,7 @@ import {
 } from "../testing/fixtures";
 
 const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
-const WIRE = `daemon: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER`;
+const WIRE = `daemon: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}`;
 
 async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise<void> {
   location.hash = nodeHref(id);
@@ -103,6 +103,14 @@ describe("NodeDetail", () => {
     answer.resolve({ confirmed: true });
     await screen.findByText("Saved.");
     expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("asks, as a click on the box does, when the box's Store CA text is clicked", async () => {
+    await renderNode(LEADER_ID);
+    const box = screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement;
+    await fireEvent.click(screen.getByText("Store CA"));
+    expect(screen.getByRole("dialog", { name: "Stop storing the CA on nuc-office?" })).toBeTruthy();
+    expect(box.checked).toBe(true);
   });
 
   it("does not ask again when the open dialog's text is clicked", async () => {

@@ -193,10 +193,6 @@
     color: var(--muted);
   }
 
-  .standing .flag {
-    color: var(--warn-text);
-  }
-
   .flag {
     color: var(--warn-text);
   }

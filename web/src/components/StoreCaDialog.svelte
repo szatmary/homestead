@@ -5,11 +5,12 @@
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { DiskEncryption, Priority } from "../gen/homestead/v1/records_pb";
+  import { Priority } from "../gen/homestead/v1/records_pb";
   import { Call } from "../lib/call.svelte";
   import { UPDATE, unconfirmed } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
+  import PlainDiskWarning from "./PlainDiskWarning.svelte";
 
   let {
     node,
@@ -47,9 +48,7 @@
     <p>
       <bdi>{node.name}</bdi> will keep a copy of the store and the key to the cluster's secrets on its disk.
     </p>
-    {#if node.diskEncryption !== DiskEncryption.ENCRYPTED}
-      <p class="warning">Its disk isn't encrypted: anyone who takes the disk can read them.</p>
-    {/if}
+    <PlainDiskWarning encryption={node.diskEncryption} />
   {:else}
     <p><bdi>{node.name}</bdi> will delete its copy of the store, and stop being able to lead.</p>
   {/if}
@@ -65,9 +64,3 @@
     {/if}
   {/snippet}
 </CallDialog>
-
-<style>
-  .warning {
-    color: var(--warn-text);
-  }
-</style>

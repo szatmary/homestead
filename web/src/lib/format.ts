@@ -204,7 +204,8 @@ export function role(node: Node): "leader" | "stores the CA" | "worker" {
 }
 
 // Whether a disk is encrypted, in words (spec §7.5). UNSPECIFIED is a node
-// built before the field, which cannot tell.
+// built before the field, which cannot tell. A value the page does not know
+// is an error, never a guess.
 export function diskWords(enc: DiskEncryption): "encrypted" | "not encrypted" | "can't tell" {
   switch (enc) {
     case DiskEncryption.ENCRYPTED:
@@ -214,6 +215,8 @@ export function diskWords(enc: DiskEncryption): "encrypted" | "not encrypted" | 
     case DiskEncryption.UNKNOWN:
     case DiskEncryption.UNSPECIFIED:
       return "can't tell";
+    default:
+      throw new Error(`diskWords: ${String(enc)} is not a disk encryption the page knows`);
   }
 }
 

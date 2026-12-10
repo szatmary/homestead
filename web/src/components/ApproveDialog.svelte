@@ -11,6 +11,7 @@
   import { APPROVE_OR_REJECT } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
+  import PlainDiskWarning from "./PlainDiskWarning.svelte";
 
   let {
     node,
@@ -55,6 +56,7 @@
     Store CA
   </label>
   {#if stores}
+    <PlainDiskWarning encryption={node.diskEncryption} />
     <label for="{uid}-priority">Priority</label>
     <select id="{uid}-priority" bind:value={priority} disabled={call.running}>
       {#each priorityChoices as choice (choice)}

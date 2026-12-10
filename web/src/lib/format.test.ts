@@ -217,6 +217,10 @@ describe("diskWords", () => {
     expect(diskWords(DiskEncryption.UNKNOWN)).toBe("can't tell");
     expect(diskWords(DiskEncryption.UNSPECIFIED)).toBe("can't tell");
   });
+
+  it("throws for a value the page does not know, never giving undefined", () => {
+    expect(() => diskWords(99 as DiskEncryption)).toThrow(/diskWords: 99/);
+  });
 });
 
 describe("caOnPlainDisk", () => {

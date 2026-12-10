@@ -48,10 +48,12 @@
     bind:value={() => draftName ?? node.name, (v) => (draftName = v)}
     disabled={call.running}
   />
-  <span class="store-ca">
-    <StoreCaBox {node} {nodes} disabled={call.running} />
-    Store CA
-  </span>
+  <!-- The label is beside the box, not around it: the box's dialog must sit
+       outside any label (StoreCaBox). A click on it clicks the box. -->
+  <div class="store-ca">
+    <StoreCaBox id="{uid}-store-ca" {node} {nodes} disabled={call.running} />
+    <label for="{uid}-store-ca">Store CA</label>
+  </div>
   {#if stores}
     <label for="{uid}-priority">Priority</label>
     <select
@@ -75,3 +77,13 @@
     {call.running ? "Saving…" : "Save"}
   </button>
 </form>
+
+<style>
+  .store-ca {
+    margin: 0.75rem 0 0.25rem;
+  }
+
+  .store-ca label {
+    display: inline;
+  }
+</style>
