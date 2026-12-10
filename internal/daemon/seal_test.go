@@ -220,13 +220,15 @@ func TestNoStoreWhileCompactingSaysSo(t *testing.T) {
 	}
 }
 
-// A node whose store is sealed, and whose own wrap of the data key no longer
-// unwraps, does not start: it cannot read its settings, and the error names
-// the record it could not open.
+// A node whose store keeps a value sealed, and whose own wrap of the data key
+// no longer unwraps, does not start, whichever record it would read first:
+// here a workload, in a cluster that never set its probation period, which
+// the node reads no record for. The error names a record it cannot open,
+// and the current data key.
 func TestSealedStoreNoKeyFailsToLoad(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, dir := bootstrapped(t, fake)
-	writeProbation(t, first, "90")
+	writeWorkload(t, first, "sealed", examples.Hello())
 	dk, err := first.Keyring().Current(first.Store())
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +256,7 @@ func TestSealedStoreNoKeyFailsToLoad(t *testing.T) {
 		}
 		t.Fatal("NewCore on a sealed store with no usable wrap of the data key succeeded, want an error")
 	}
-	if name := "setting/" + records.SettingProbationSeconds; !errors.Is(err, store.ErrNoSealer) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), dk.ID) {
+	if name := "workload/sealed"; !errors.Is(err, store.ErrNoSealer) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), dk.ID) {
 		t.Fatalf("NewCore = %v, want ErrNoSealer naming %s and the current data key, %s", err, name, dk.ID)
 	}
 }

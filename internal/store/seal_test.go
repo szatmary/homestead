@@ -535,6 +535,43 @@ func TestSealInPlaceUsesTheSealerSetAsItBegins(t *testing.T) {
 	}
 }
 
+// FirstSealed finds the first value the store keeps sealed, kind by kind,
+// from the headers alone: it opens no value, so it needs no sealer. A value
+// kept plain, and a deletion marker, which holds no value, are not sealed.
+func TestFirstSealed(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	first := func() (Key, bool) {
+		t.Helper()
+		k, ok, err := s.FirstSealed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k, ok
+	}
+	if k, ok := first(); ok {
+		t.Fatalf("FirstSealed on an empty store = %v; want none", k)
+	}
+	mustPut(t, s, c, Key{KindSetting, "plain"}, "v", false)
+	sl := &fakeSealer{}
+	s.SetSealer(sl)
+	if _, err := s.Delete(c, Key{KindToken, "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if k, ok := first(); ok {
+		t.Fatalf("FirstSealed on a store that keeps a value plain and a deletion marker = %v; want none", k)
+	}
+	mustPut(t, s, c, Key{KindWorkload, "w"}, "v", false)
+	mustPut(t, s, c, Key{KindSession, "s"}, "v", false)
+	s.SetSealer(nil)
+	if k, ok := first(); !ok || k != (Key{KindSession, "s"}) {
+		t.Fatalf("FirstSealed with no sealer set = %v, %v; want %v, the first kind by kind", k, ok, Key{KindSession, "s"})
+	}
+	if n := sl.opens.Load(); n != 0 {
+		t.Errorf("FirstSealed opened %d values; want none", n)
+	}
+}
+
 // SealInPlace waits for a write already in its transaction, which loaded no
 // sealer before SetSealer set one, and seals the value the write keeps
 // plain. A look that did not wait for the write would find nothing plain,

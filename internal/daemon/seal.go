@@ -108,21 +108,31 @@ func (c *Core) compaction() *roleChange {
 	}}
 }
 
-// noUsableKey returns err, from a read of s as this node loads, with the ID
-// of the data key s names as current, when err is store.ErrNoSealer: s keeps
-// the value sealed, and this node, which holds no usable wrap of the current
-// key, has no sealer to open it with, so it does not start (spec §7.7). Any
-// other err it returns as it is.
-func noUsableKey(s *store.Store, err error) error {
-	if !errors.Is(err, store.ErrNoSealer) {
-		return err
+// openable returns an error if s keeps a value sealed and holds no sealer
+// to open it with, as a node's store does once the node's own wrap of the
+// current data key no longer unwraps (refreshKeyring): such a node does not
+// start (spec §7.7). It looks at the headers alone (store.FirstSealed), so
+// it decides from the store as a whole, not from whichever sealed record the
+// node happens to read first. The error names the first sealed record, the
+// current data key, and the remedy.
+func openable(s *store.Store) error {
+	if s.Sealing() {
+		return nil
 	}
-	keyID, ok, readErr := records.Setting(s, records.SettingCurrentDataKey)
-	if readErr != nil {
-		return errors.Join(err, fmt.Errorf("daemon: read which data key is current, of which this node holds no usable wrap: %w", readErr))
+	k, ok, err := s.FirstSealed()
+	if err != nil {
+		return fmt.Errorf("daemon: look for a value the store keeps sealed: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("daemon: the store keeps values sealed, but setting %q, which names the data key they are sealed with, is unset: %w", records.SettingCurrentDataKey, err)
+		return nil
 	}
-	return fmt.Errorf("daemon: this node holds no usable wrap of data key %s, the cluster's current key, so it cannot open the values its store keeps sealed; remove the node on the web page and join it again: %w", keyID, err)
+	sealed := fmt.Errorf("%w: %s/%s", store.ErrNoSealer, k.Kind, k.ID)
+	keyID, set, err := records.Setting(s, records.SettingCurrentDataKey)
+	switch {
+	case err != nil:
+		return errors.Join(sealed, fmt.Errorf("daemon: read which data key is current, of which this node holds no usable wrap: %w", err))
+	case !set:
+		return fmt.Errorf("daemon: the store keeps values sealed, but setting %q, which names the data key a node seals with, is unset: %w", records.SettingCurrentDataKey, sealed)
+	}
+	return fmt.Errorf("daemon: this node holds no usable wrap of data key %s, the cluster's current key, so it cannot open the values its store keeps sealed; remove the node on the web page and join it again: %w", keyID, sealed)
 }

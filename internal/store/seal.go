@@ -51,6 +51,29 @@ func (s *Store) loadSealer() Sealer {
 	return nil
 }
 
+// FirstSealed returns the key of the first record, kind by kind, whose
+// value the store keeps sealed, and ok false if it keeps none so. It reads
+// the headers alone, so it opens no value, and needs no sealer: it is how a
+// node that holds no key to open its store with learns that it needs one.
+func (s *Store) FirstSealed() (k Key, ok bool, err error) {
+	err = s.view(func(tx *bbolt.Tx) error {
+		return forEachRecord(tx, func(key Key, raw []byte) error {
+			if ok {
+				return nil
+			}
+			_, sealed, err := readHeader(key, raw)
+			if sealed {
+				k, ok = key, true
+			}
+			return err
+		})
+	})
+	if err != nil {
+		return Key{}, false, err
+	}
+	return k, ok, nil
+}
+
 // errNothingToSeal is what SealInPlace's transaction returns when it finds
 // no value kept plain, so that bbolt rolls the transaction back: a rolled
 // back transaction writes nothing, where a committed one, even of no change,
