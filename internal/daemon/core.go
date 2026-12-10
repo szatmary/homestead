@@ -584,7 +584,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
-	c.joins = join.NewServer(c)
+	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 }
 
