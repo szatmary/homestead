@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // MaxFileBytes is the largest definition file, in bytes.
@@ -148,8 +149,8 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		case l.section == containerSection && l.key == "Image":
 			if l.value == "" {
 				problems = append(problems, Problem{l.number, "Image= is empty"})
-			} else if !fullyQualified(l.value) {
-				problems = append(problems, Problem{l.number, fmt.Sprintf("the image %s must name its registry, as in docker.io/library/busybox:1.37", l.value)})
+			} else if err := registry.CheckReference(l.value); err != nil {
+				problems = append(problems, Problem{l.number, fmt.Sprintf("%v; write it as in docker.io/library/busybox:1.37", err)})
 			}
 			if sawImage {
 				problems = append(problems, Problem{l.number, "Image= is set twice"})
@@ -183,15 +184,6 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		return lines, Definition{}, problems
 	}
 	return lines, Definition{Placement: p.placement, Ports: ports}, nil
-}
-
-// fullyQualified reports whether image names its registry: the part before
-// the first slash holds a dot or a colon, or is localhost, as Podman reads
-// it. A bare name such as busybox:1.37 would be looked up in whichever
-// registries each node is set up with.
-func fullyQualified(image string) bool {
-	registry, _, ok := strings.Cut(image, "/")
-	return ok && (strings.ContainsAny(registry, ".:") || registry == "localhost")
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.

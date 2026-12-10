@@ -45,6 +45,9 @@ type Client struct {
 // anonymously when the registry asks for a bearer token. Attestation entries
 // (platform unknown/unknown) are left out.
 func (c *Client) Platforms(ctx context.Context, image string) ([]Platform, error) {
+	if c.Scheme == "" {
+		return nil, fmt.Errorf("reading the platforms of %s: the client has no Scheme", image)
+	}
 	ref, err := parseReference(image)
 	if err != nil {
 		return nil, err
@@ -74,8 +77,9 @@ func (c *Client) read(ctx context.Context, ref reference) ([]Platform, error) {
 	}
 }
 
-// indexPlatforms lists the platforms of an index or manifest list, skipping
-// the unknown/unknown entries that carry attestations.
+// indexPlatforms lists the platforms of an index or manifest list. It skips
+// the unknown/unknown entries that carry attestations, and entries with no
+// os or architecture, which the engine cannot select for any platform.
 func indexPlatforms(body []byte) ([]Platform, error) {
 	var index struct {
 		Manifests []struct {
@@ -92,7 +96,7 @@ func indexPlatforms(body []byte) ([]Platform, error) {
 	var platforms []Platform
 	for _, m := range index.Manifests {
 		p := m.Platform
-		if p.OS == "unknown" || p.Arch == "unknown" {
+		if p.OS == "" || p.Arch == "" || p.OS == "unknown" || p.Arch == "unknown" {
 			continue
 		}
 		platforms = append(platforms, Platform{p.OS, p.Arch, p.Variant})
@@ -116,6 +120,9 @@ func (c *Client) manifestPlatform(ctx context.Context, s *session, base string, 
 	}
 	if m.Config.Digest == "" {
 		return nil, fmt.Errorf("the manifest names no configuration blob")
+	}
+	if err := checkDigest(m.Config.Digest); err != nil {
+		return nil, fmt.Errorf("the manifest's configuration blob: %w", err)
 	}
 	body, _, err := s.get(ctx, base+"/blobs/"+m.Config.Digest, "*/*")
 	if err != nil {

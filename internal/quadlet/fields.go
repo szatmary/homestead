@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // Port publishes a container port on a host port.
@@ -240,8 +241,10 @@ func checkFields(f Fields) error {
 	switch {
 	case f.Image == "":
 		add("a container needs an image")
-	case !fullyQualified(f.Image):
-		add("the image %s must name its registry, as in docker.io/library/busybox:1.37", f.Image)
+	default:
+		if err := registry.CheckReference(f.Image); err != nil {
+			add("%v; write it as in docker.io/library/busybox:1.37", err)
+		}
 	}
 	oneLine := func(what, s string) {
 		switch {

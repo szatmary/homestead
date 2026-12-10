@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,8 +70,8 @@ func TestPlatformsSingleManifest(t *testing.T) {
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v2/app/manifests/1":
-				writeJSON(w, mediaType, map[string]any{"config": map[string]any{"digest": "sha256:cfg"}})
-			case "/v2/app/blobs/sha256:cfg":
+				writeJSON(w, mediaType, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+			case "/v2/app/blobs/sha256:abc123":
 				writeJSON(w, "application/octet-stream", map[string]any{"os": "linux", "architecture": "arm", "variant": "v7"})
 			default:
 				http.NotFound(w, r)
@@ -256,5 +257,127 @@ func TestPlatformsRefusesIndexWithOnlyAttestations(t *testing.T) {
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err == nil {
 		t.Error("want an error for an index with no platforms")
+	}
+}
+
+func TestCheckReference(t *testing.T) {
+	if err := CheckReference("docker.io/library/busybox:1.37"); err != nil {
+		t.Error(err)
+	}
+	for _, image := range []string{"busybox:1.37", "docker.io/", "ghcr.io/o/r:", "ghcr.io/o/r@", "ghcr.io/o/r@sha256:XYZ", "ghcr.io/o/r@../x", "ghcr.io/:1"} {
+		err := CheckReference(image)
+		if err == nil || !strings.Contains(err.Error(), image) {
+			t.Errorf("CheckReference(%q) = %v, want an error naming the image", image, err)
+		}
+	}
+}
+
+func TestPlatformsRefusesBadConfigDigest(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "../../etc"}})
+	})
+	_, err := c.Platforms(context.Background(), "example.test/app:1")
+	if err == nil || !strings.Contains(err.Error(), "example.test/app:1") || !strings.Contains(err.Error(), "../../etc") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPlatformsSkipsEntriesWithoutPlatform(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, ociIndex, indexOf([3]string{"", "", ""}, [3]string{"linux", "", ""}, [3]string{"linux", "amd64", ""}))
+	})
+	got, err := c.Platforms(context.Background(), "example.test/app:1")
+	if err != nil || !reflect.DeepEqual(got, []Platform{{"linux", "amd64", ""}}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	c = serve(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, ociIndex, indexOf([3]string{"", "", ""}))
+	})
+	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err == nil {
+		t.Error("want an error for an index of only empty platforms")
+	}
+}
+
+func TestPlatformsRefusesEmptyScheme(t *testing.T) {
+	_, err := (&Client{HTTP: http.DefaultClient}).Platforms(context.Background(), "example.test/app:1")
+	if err == nil || !strings.Contains(err.Error(), "Scheme") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPlatformsUnauthorizedAfterToken(t *testing.T) {
+	var tokens int
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokens++
+			writeJSON(w, "application/json", map[string]string{"token": "t"})
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="http://auth.test/token"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	_, err := c.Platforms(context.Background(), "example.test/app:1")
+	if err == nil || !strings.Contains(err.Error(), "401") || tokens != 1 {
+		t.Errorf("err = %v, token requests = %d", err, tokens)
+	}
+}
+
+func TestPlatformsCancelledContext(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.Platforms(ctx, "example.test/app:1"); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestPlatformsRefusesOversizedBlobAndToken(t *testing.T) {
+	big := `{"pad":"` + strings.Repeat("x", maxBody) + `"}`
+	blob := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/blobs/") {
+			w.Write([]byte(big))
+			return
+		}
+		writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+	})
+	if _, err := blob.Platforms(context.Background(), "example.test/app:1"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("blob: err = %v", err)
+	}
+	token := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			w.Write([]byte(big))
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="http://auth.test/token"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	if _, err := token.Platforms(context.Background(), "example.test/app:1"); err == nil || !strings.Contains(err.Error(), "http://auth.test/token") || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("token: err = %v", err)
+	}
+}
+
+func TestPlatformsBlobCarriesToken(t *testing.T) {
+	var blobAuth string
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/token":
+			writeJSON(w, "application/json", map[string]string{"token": "tk"})
+		case r.Header.Get("Authorization") != "Bearer tk":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="http://auth.test/token"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case strings.Contains(r.URL.Path, "/blobs/"):
+			blobAuth = r.Header.Get("Authorization")
+			writeJSON(w, "application/octet-stream", map[string]string{"os": "linux", "architecture": "amd64"})
+		default:
+			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+		}
+	})
+	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err != nil {
+		t.Fatal(err)
+	}
+	if blobAuth != "Bearer tk" {
+		t.Errorf("blob Authorization = %q", blobAuth)
 	}
 }
