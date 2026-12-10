@@ -28,8 +28,8 @@ import (
 // list is the workload records the store's assignment records name this node
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
-// to no node runs nowhere. Stopping the daemon stops no container; leaving the cluster
-// removes them all (removeWorkloads).
+// to no node runs nowhere. Stopping the daemon stops no container; leaving
+// the cluster removes them all (removeWorkloads).
 
 // DoctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.

@@ -304,12 +304,13 @@ func TestMembersResendsOnWorkloadChange(t *testing.T) {
 	}
 }
 
-// withWorkloads serves the leader's member list with workloads added to it,
-// as sent.
+// withWorkloads serves the leader's member list with workloads and
+// assignments added to it, as sent.
 type withWorkloads struct {
 	pbconnect.UnimplementedPeerServiceHandler
-	core      *daemon.Core
-	workloads []*pb.Record
+	core        *daemon.Core
+	workloads   []*pb.Record
+	assignments []*pb.Record
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -317,7 +318,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -433,5 +434,46 @@ func TestMemberListCarriesAssignments(t *testing.T) {
 	}
 	if got := msg.GetAssignments(); len(got) != 2 {
 		t.Fatalf("the list after a write carries %d assignments, want 2", len(got))
+	}
+}
+
+// FollowMembers ends with an error naming the record at a list whose
+// assignments hold one that is not live, one of another kind, or one listed
+// twice.
+func TestCheckListRefusesBadAssignment(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "hello")
+	writeAssignment(t, l.core, "hello", l.worker.ID)
+	good, ok, err := l.core.Store().Lookup(store.Key{Kind: store.KindAssignment, ID: "hello"})
+	if err != nil || !ok {
+		t.Fatalf("the leader's assignment: %v, %v", ok, err)
+	}
+	workload, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	if err != nil || !ok {
+		t.Fatalf("the leader's workload: %v, %v", ok, err)
+	}
+	deleted := store.Record{Key: good.Key, Stamp: good.Stamp, Deleted: true}
+	for name, tc := range map[string]struct {
+		recs []store.Record
+		want string
+	}{
+		"a deletion marker":   {[]store.Record{deleted}, "not a live assignment record"},
+		"a workload record":   {[]store.Record{workload}, "not a live assignment record"},
+		"a name listed twice": {[]store.Record{good, good}, "assignment record hello twice"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent []*pb.Record
+			for _, r := range tc.recs {
+				sent = append(sent, replication.ToProto(r))
+			}
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, assignments: sent})
+			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+				t.Error("FollowMembers applied a list with a bad assignment record")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "hello") {
+				t.Fatalf("FollowMembers = %v, want an error naming hello and containing %q", err, tc.want)
+			}
+		})
 	}
 }

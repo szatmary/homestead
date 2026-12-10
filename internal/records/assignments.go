@@ -13,8 +13,8 @@ import (
 )
 
 // maxAssignmentRecordBytes is the most bytes an assignment record's value may
-// hold: it lists nodes, each with a reason at most, so 64 KiB is room for
-// any cluster.
+// hold. A record lists node IDs and, for each node not used, a reason, so
+// 64 KiB leaves room for any cluster's nodes.
 const maxAssignmentRecordBytes = 64 << 10
 
 // Assignment is a live assignment record, with the name of the container it

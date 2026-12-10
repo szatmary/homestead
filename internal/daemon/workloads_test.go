@@ -501,6 +501,41 @@ func TestAssignedTo(t *testing.T) {
 	}
 }
 
+// A worker given a member list whose assignment names a container that has no
+// workload record runs nothing for it, as one whose workload was deleted.
+func TestWorkerRunsNothingForAnAssignmentWithoutAWorkload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		worker, _ := newWorker(t, first, fake)
+		e := engineOf(worker)
+		runWorkloadTasks(t, worker)
+		writeWorkload(t, first, "hello", examples.Hello())
+		writeAssignment(t, first, "hello", worker.ID())
+		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if u := e.Unit("hello"); u.Active != "active" {
+			t.Fatalf("with its workload and assignment, hello is %+v, want running", u)
+		}
+
+		if err := first.Delete(store.Key{Kind: store.KindWorkload, ID: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, ok := e.Files()["hello"]; ok {
+			t.Error("once its workload was deleted, the assignment left hello's file on the worker")
+		}
+		if got := worker.reconciler.Statuses(); len(got) != 0 {
+			t.Errorf("the worker reports %+v, want nothing", got)
+		}
+	})
+}
+
 // A store node gives its reconciler only the containers assigned to it.
 func TestReloadWorkloadsFiltersByAssignment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
