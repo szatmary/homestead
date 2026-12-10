@@ -9,10 +9,10 @@ import (
 	"go.etcd.io/bbolt"
 )
 
-// compactSuffix ends the name of the temp file Compact copies a store into,
-// beside it. Only Homestead makes a file of that name, so Compact may remove
-// one that a crash left.
-const compactSuffix = ".compact"
+// CompactTempPath is the path of the temp file Compact copies the store at
+// path into, beside it. Only Homestead makes a file of that name, so Compact
+// may remove one that a crash left, and so may a wipe of the node's files.
+func CompactTempPath(path string) string { return path + ".compact" }
 
 // rename is os.Rename. A test replaces it to make Compact fail before the
 // store's file is replaced.
@@ -43,7 +43,7 @@ func (s *Store) CompactionDue() (bool, error) {
 // too, and removes the temp file. A temp file that a crash left is removed
 // first, never reused.
 func Compact(path string) error {
-	tmp := path + compactSuffix
+	tmp := CompactTempPath(path)
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("compact store %s: remove the temp file an earlier compaction left: %w", path, err)
 	}

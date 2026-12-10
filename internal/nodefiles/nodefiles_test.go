@@ -858,11 +858,15 @@ func removeFile(t *testing.T, path string) {
 }
 
 // A write that a crash cut short leaves its temp file, which may hold a
-// private key: a wipe removes those of the cluster files, and leaves any
-// other file.
+// private key, and a compaction of the store leaves its copy: a wipe removes
+// those of the cluster files, and leaves any other file.
 func TestWipeClusterRemovesLeftoverTempFiles(t *testing.T) {
 	dir, _ := savedIdentity(t)
-	for _, name := range []string{"node.key.tmp-123", "members.json.tmp-4", "store.db.tmp-5", "homestead.sock", "notes.txt", "node.key.old"} {
+	for _, name := range []string{
+		"node.key.tmp-123", "members.json.tmp-4", "store.db.tmp-5",
+		"store.db.compact", // the copy a compaction of the store that a crash cut short leaves (store.Compact)
+		"homestead.sock", "notes.txt", "node.key.old", "store.db.compact.old", "web.crt.compact",
+	} {
 		writeFile(t, filepath.Join(dir, name))
 	}
 	if err := WipeCluster(dir); err != nil {
@@ -876,7 +880,7 @@ func TestWipeClusterRemovesLeftoverTempFiles(t *testing.T) {
 	for _, e := range entries {
 		left = append(left, e.Name())
 	}
-	if want := []string{"homestead.sock", "node.key.old", "notes.txt"}; !slices.Equal(left, want) {
+	if want := []string{"homestead.sock", "node.key.old", "notes.txt", "store.db.compact.old", "web.crt.compact"}; !slices.Equal(left, want) {
 		t.Fatalf("dir entries after wipe = %v, want %v", left, want)
 	}
 }
@@ -885,8 +889,8 @@ func TestWipeClusterRemovesLeftoverTempFiles(t *testing.T) {
 func TestStartAfreshNamesWhatAWipeDeletes(t *testing.T) {
 	dir := t.TempDir()
 	got := StartAfresh(dir)
-	if !strings.Contains(got, dir) || !strings.Contains(got, ".tmp-") {
-		t.Fatalf("StartAfresh = %q, want it to name %s and the temp files", got, dir)
+	if !strings.Contains(got, dir) || !strings.Contains(got, ".tmp-") || !strings.Contains(got, "store.db.compact") {
+		t.Fatalf("StartAfresh = %q, want it to name %s, the temp files, and the store's compaction copy", got, dir)
 	}
 	for _, f := range clusterFiles {
 		if !strings.Contains(got, string(f)) {

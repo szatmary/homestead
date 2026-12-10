@@ -66,9 +66,8 @@ func observeBatch(c *hlc.Clock, recs []Record) error {
 // subscribers in order. It returns the records it stored. Those, and what
 // it announces, are recs as given: plain, whatever the store keeps.
 func (s *Store) write(recs []Record) ([]Record, error) {
-	sl := s.loadSealer()
 	var stored []Record
-	err := s.update(func(tx *bbolt.Tx) error {
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		var err error
 		stored, err = putWinners(tx, sl, recs)
 		return err
@@ -147,9 +146,8 @@ func (s *Store) NewerThan(remote []DigestEntry) ([]Record, error) {
 	for _, e := range remote {
 		theirs[e.Key] = Record{Key: e.Key, Stamp: e.Stamp, Sticky: e.Sticky}
 	}
-	sl := s.loadSealer()
 	var out []Record
-	err := s.view(func(tx *bbolt.Tx) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		return forEachRecord(tx, func(k Key, raw []byte) error {
 			r, _, err := readHeader(k, raw)
 			if err != nil {

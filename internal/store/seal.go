@@ -24,10 +24,14 @@ type Sealer interface {
 // SealInPlace with none to seal with.
 var ErrNoSealer = errors.New("store: the value is sealed, and this node holds no key to open it")
 
+// errNoSealerToSealWith is SealInPlace's ErrNoSealer.
+var errNoSealerToSealWith = fmt.Errorf("store: no sealer is set to seal the store in place with: %w", ErrNoSealer)
+
 // SetSealer sets sl as the sealer the store seals the values it writes with,
-// and opens the sealed values it reads with, from its next transaction on;
-// nil removes it. A value already kept stays as it is: SealInPlace seals
-// those still plain. It is safe to call while the store is read and written.
+// and opens the sealed values it reads with, in each transaction that begins
+// after it, a call already waiting to begin its transaction included; nil
+// removes it. A value already kept stays as it is: SealInPlace seals those
+// still plain. It is safe to call while the store is read and written.
 func (s *Store) SetSealer(sl Sealer) {
 	if sl == nil {
 		s.sealer.Store(nil)
@@ -57,15 +61,15 @@ func (s *Store) loadSealer() Sealer {
 // mark in that transaction too: the plain value stays in a free page of the
 // file, which Compact drops. It looks for a value to seal in a read
 // transaction first, so that a store with none, as most are each time a node
-// looks, opens no write transaction, which would sync the disk. It returns
-// ErrNoSealer if no sealer is set.
+// looks, opens no write transaction, which would sync the disk. Each of the
+// two transactions uses the sealer set as it begins (viewSealing,
+// updateSealing), and returns ErrNoSealer if none is set.
 func (s *Store) SealInPlace() (int, error) {
-	sl := s.loadSealer()
-	if sl == nil {
-		return 0, fmt.Errorf("store: no sealer is set to seal the store in place with: %w", ErrNoSealer)
-	}
 	var found bool
-	err := s.view(func(tx *bbolt.Tx) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		if sl == nil {
+			return errNoSealerToSealWith
+		}
 		plain, err := keptPlain(tx, sl)
 		found = len(plain) > 0
 		return err
@@ -74,7 +78,10 @@ func (s *Store) SealInPlace() (int, error) {
 		return 0, err
 	}
 	var sealed int
-	err = s.update(func(tx *bbolt.Tx) error {
+	err = s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		if sl == nil {
+			return errNoSealerToSealWith
+		}
 		// Again, in this transaction: a write may have come since the look.
 		plain, err := keptPlain(tx, sl)
 		if err != nil {

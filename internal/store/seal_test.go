@@ -14,6 +14,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
 )
 
 // fakeSealer seals a value by putting its key in front of it and flipping
@@ -415,6 +416,122 @@ func TestSealInPlaceWithNothingToSealWritesNothing(t *testing.T) {
 	}
 	if got := committedWrites(t, s) - before; got != 0 {
 		t.Fatalf("SealInPlace with nothing to seal committed %d write transactions, want none", got)
+	}
+}
+
+// holdNextTx holds the next transaction of any store to begin, before bbolt
+// opens it, until release is called or the test ends. held is closed once the
+// transaction is held. Every other transaction goes on meanwhile.
+func holdNextTx(t *testing.T) (held <-chan struct{}, release func()) {
+	t.Helper()
+	reached, released := make(chan struct{}), make(chan struct{})
+	var taken atomic.Bool
+	beforeTx = func() {
+		if taken.CompareAndSwap(false, true) {
+			close(reached)
+			<-released
+		}
+	}
+	var free sync.Once
+	release = func() { free.Do(func() { close(released) }) }
+	t.Cleanup(func() {
+		release()
+		beforeTx = func() {}
+	})
+	return reached, release
+}
+
+// Each transaction that reads or writes values loads the sealer as it
+// begins, once bbolt has opened it, not as its call starts: a call that
+// waits to begin while a sealer is set, and SealInPlace runs, uses that
+// sealer. A write that loaded no sealer before it waited would keep its value
+// plain after the SealInPlace that the new sealer set off, and nothing would
+// seal it then; a read would find the value SealInPlace sealed, with no
+// sealer to open it.
+func TestTransactionUsesTheSealerSetAsItBegins(t *testing.T) {
+	k, other := Key{KindWorkload, "waits"}, Key{KindWorkload, "other"}
+	keepOtherPlain := func(t *testing.T, s *Store, c *hlc.Clock) { mustPut(t, s, c, other, "plain", false) }
+	for name, tc := range map[string]struct {
+		// before writes, with no sealer set, the one value SealInPlace seals
+		// while call waits.
+		before func(t *testing.T, s *Store, c *hlc.Clock)
+		// call waits to begin its transaction while the sealer is set, and
+		// fails if it cannot do what it was asked.
+		call func(s *Store, c *hlc.Clock) error
+	}{
+		"Put": {keepOtherPlain, func(s *Store, c *hlc.Clock) error {
+			_, err := s.Put(c, k, []byte("v"), false)
+			return err
+		}},
+		"ApplyBatch": {keepOtherPlain, func(s *Store, c *hlc.Clock) error {
+			return s.ApplyBatch(c, []Record{{Key: k, Value: []byte("v"), Stamp: c.Now()}})
+		}},
+		"Replace": {keepOtherPlain, func(s *Store, c *hlc.Clock) error {
+			return s.Replace(c, []Record{{Key: k, Value: []byte("v"), Stamp: c.Now()}})
+		}},
+		"Get": {func(t *testing.T, s *Store, c *hlc.Clock) { mustPut(t, s, c, k, "v", false) }, func(s *Store, _ *hlc.Clock) error {
+			r, ok, err := s.Get(k)
+			if err == nil && (!ok || string(r.Value) != "v") {
+				err = fmt.Errorf("Get(%v) = %+v, %v; want v", k, r, ok)
+			}
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			c := newClock(clock.NewFake(epoch))
+			tc.before(t, s, c)
+			held, release := holdNextTx(t)
+			done := make(chan error, 1)
+			var call sync.WaitGroup
+			call.Go(func() { done <- tc.call(s, c) })
+			t.Cleanup(func() { release(); call.Wait() })
+			<-held
+
+			s.SetSealer(&fakeSealer{})
+			if n, err := s.SealInPlace(); err != nil || n != 1 {
+				t.Fatalf("SealInPlace while %s waits = %d, %v; want 1", name, n, err)
+			}
+			release()
+			if err := <-done; err != nil {
+				t.Fatalf("%s, which waited to begin while the sealer was set and SealInPlace ran: %v", name, err)
+			}
+			if !isSealed(t, s, k) {
+				t.Errorf("%v is kept plain after %s, which waited to begin while the sealer was set and SealInPlace ran", k, name)
+			}
+		})
+	}
+}
+
+// SealInPlace seals with the sealer set as its transactions begin, not the
+// one set as it was called.
+func TestSealInPlaceUsesTheSealerSetAsItBegins(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	mustPut(t, s, c, Key{KindWorkload, "plain"}, "v", false)
+	asCalled, asBegun := &fakeSealer{}, &fakeSealer{}
+	s.SetSealer(asCalled)
+	held, release := holdNextTx(t)
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	var call sync.WaitGroup
+	call.Go(func() {
+		n, err := s.SealInPlace()
+		done <- result{n, err}
+	})
+	t.Cleanup(func() { release(); call.Wait() })
+	<-held
+
+	s.SetSealer(asBegun)
+	release()
+	if r := <-done; r.err != nil || r.n != 1 {
+		t.Fatalf("SealInPlace = %d, %v; want 1", r.n, r.err)
+	}
+	if got, want := [2]int64{asCalled.seals.Load(), asBegun.seals.Load()}, [2]int64{0, 1}; got != want {
+		t.Errorf("SealInPlace sealed %d values with the sealer set as it was called, and %d with the one set as it began; want %d and %d", got[0], got[1], want[0], want[1])
 	}
 }
 

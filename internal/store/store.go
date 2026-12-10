@@ -74,7 +74,9 @@ type Store struct {
 	db   *bbolt.DB
 	subs subscribers
 	// sealer is the Sealer SetSealer set, nil if none is. Each transaction
-	// loads it once, so that no transaction mixes two sealers.
+	// that reads or writes values loads it once, as the transaction begins
+	// (viewSealing, updateSealing), so that no transaction mixes two sealers,
+	// and none uses a sealer older than the transaction.
 	sealer atomic.Pointer[Sealer]
 }
 
@@ -109,12 +111,41 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// beforeTx runs as each transaction of a store is about to begin, before
+// bbolt opens it, and so before a write waits for bbolt's writer lock. It
+// does nothing; a test replaces it to hold a call there.
+var beforeTx = func() {}
+
 // view runs fn in a read transaction. On a closed store it returns ErrClosed.
-func (s *Store) view(fn func(*bbolt.Tx) error) error { return closedAs(s.db.View(fn)) }
+func (s *Store) view(fn func(*bbolt.Tx) error) error {
+	beforeTx()
+	return closedAs(s.db.View(fn))
+}
 
 // update runs fn in a write transaction. On a closed store it returns
 // ErrClosed.
-func (s *Store) update(fn func(*bbolt.Tx) error) error { return closedAs(s.db.Update(fn)) }
+func (s *Store) update(fn func(*bbolt.Tx) error) error {
+	beforeTx()
+	return closedAs(s.db.Update(fn))
+}
+
+// viewSealing runs fn in a read transaction, as view does, with the sealer
+// set as the transaction begins, or nil if none is. A sealed value the
+// transaction reads was written before it began, by a write that had a
+// sealer set (updateSealing), so fn has one to open it with, unless the
+// sealer was removed since.
+func (s *Store) viewSealing(fn func(tx *bbolt.Tx, sl Sealer) error) error {
+	return s.view(func(tx *bbolt.Tx) error { return fn(tx, s.loadSealer()) })
+}
+
+// updateSealing runs fn in a write transaction, as update does, with the
+// sealer set once bbolt has given the transaction its writer lock, or nil if
+// none is. A write that waited for the lock while a sealer was set seals with
+// it: it never keeps a value plain after the SealInPlace that the setting set
+// off, which nothing would seal.
+func (s *Store) updateSealing(fn func(tx *bbolt.Tx, sl Sealer) error) error {
+	return s.update(func(tx *bbolt.Tx) error { return fn(tx, s.loadSealer()) })
+}
 
 // closedAs returns ErrClosed for bbolt's error for a closed database, and err
 // otherwise.
@@ -155,10 +186,9 @@ func (s *Store) Get(k Key) (Record, bool, error) {
 // k is absent. Unlike Get, it tells a key that was deleted from one that
 // never held a record.
 func (s *Store) Lookup(k Key) (Record, bool, error) {
-	sl := s.loadSealer()
 	var rec Record
 	var found bool
-	err := s.view(func(tx *bbolt.Tx) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		b, err := bucket(tx, k.Kind)
 		if err != nil {
 			return err
@@ -181,9 +211,8 @@ func (s *Store) Lookup(k Key) (Record, bool, error) {
 
 // List returns the live records of kind.
 func (s *Store) List(kind Kind) ([]Record, error) {
-	sl := s.loadSealer()
 	var out []Record
-	err := s.view(func(tx *bbolt.Tx) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		return forEachRecordOf(tx, kind, func(k Key, raw []byte) error {
 			r, err := decode(sl, k, raw)
 			if err != nil {
@@ -262,9 +291,8 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 	if err := observeBatch(c, recs); err != nil {
 		return err
 	}
-	sl := s.loadSealer()
 	var stored []Record
-	err := s.update(func(tx *bbolt.Tx) error {
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
