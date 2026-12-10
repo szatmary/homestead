@@ -1,0 +1,58 @@
+package clustertest
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/placement"
+	"github.com/szatmary/homestead/internal/records"
+)
+
+// assignedTo returns the nodes that n's store assigns the container name to,
+// none if it holds no assignment record of it.
+func assignedTo(t *testing.T, n *Node, name string) []uuid.UUID {
+	t.Helper()
+	a, _, err := records.AssignmentNamed(n.Core.Store(), name)
+	if err != nil {
+		t.Fatalf("%s's assignment record of %s: %v", n.Name, name, err)
+	}
+	return a.Nodes
+}
+
+// A copy with Failover=move on a member that stops is placed on another node
+// once the member has been disconnected from the leader for 5 minutes, and
+// not before (spec §5.4); the other node then runs it.
+func TestFailoverAfterFiveMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		x := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		y := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, x, y), "the first node does not lead")
+		file := fmt.Sprintf("[Homestead]\nCopies=1\nFailover=move\nNodes=%s %s\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", x.Core.ID(), y.Core.ID())
+		writeWorkload(t, leader, "web", []byte(file))
+		c.Eventually(func() bool { return len(assignedTo(t, leader, "web")) == 1 }, "the leader does not place the container")
+		from, to := x, y
+		if assignedTo(t, leader, "web")[0] == y.Core.ID() {
+			from, to = y, x
+		}
+		c.Eventually(runs(from, "web"), from.Name+" does not run the container placed on it")
+
+		c.Stop(from)
+		c.Advance(placement.MoveAfter - 30*time.Second)
+		if got, want := assignedTo(t, leader, "web"), []uuid.UUID{from.Core.ID()}; !slices.Equal(got, want) {
+			t.Fatalf("30s short of %v after its node stopped, the container is assigned to %v, want %v", placement.MoveAfter, got, want)
+		}
+		c.Advance(30*time.Second + twoRounds)
+		c.Eventually(func() bool { return slices.Equal(assignedTo(t, leader, "web"), []uuid.UUID{to.Core.ID()}) },
+			fmt.Sprintf("%v after its node stopped, the container is not assigned to %s", placement.MoveAfter, to.Name))
+		c.Eventually(runs(to, "web"), to.Name+" does not run the container moved to it")
+	})
+}

@@ -86,6 +86,8 @@ const (
 	WorkloadsServiceUpdateProcedure = "/homestead.v1.WorkloadsService/Update"
 	// WorkloadsServiceRemoveProcedure is the procedure name of the WorkloadsService's Remove RPC.
 	WorkloadsServiceRemoveProcedure = "/homestead.v1.WorkloadsService/Remove"
+	// WorkloadsServiceMoveProcedure is the procedure name of the WorkloadsService's Move RPC.
+	WorkloadsServiceMoveProcedure = "/homestead.v1.WorkloadsService/Move"
 	// WorkloadsServiceFieldsFromFileProcedure is the procedure name of the WorkloadsService's
 	// FieldsFromFile RPC.
 	WorkloadsServiceFieldsFromFileProcedure = "/homestead.v1.WorkloadsService/FieldsFromFile"
@@ -1375,6 +1377,13 @@ var (
 			Procedure:  WorkloadsServiceRemoveProcedure,
 		}
 	})
+	workloadsServiceMoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Move"),
+			Procedure:  WorkloadsServiceMoveProcedure,
+		}
+	})
 	workloadsServiceFieldsFromFileSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -1421,6 +1430,15 @@ type WorkloadsServiceClient interface {
 	// Remove removes a container, which every node then stops and removes.
 	// Access: write. NotFound when no container has the name.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// Move takes the copy of a container with Failover=stay off a node that
+	// is disconnected, and places it on another node, as the placement rule
+	// picks it; the old node removes its copy when it is back. Access: write.
+	// NotFound when no container has the name; InvalidArgument when node_id
+	// is not a node ID; FailedPrecondition, saying why, when the container's
+	// copies do not wait for their node (Copies=all, or Failover=move), when
+	// the node runs no copy of it, when the node is connected, or when no
+	// other node can take the copy, with each node's reason.
+	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
 	// FieldsFromFile reads the form's fields out of a file. A file with
 	// problems is not an error: the problems come back, and the fields are
 	// empty. Access: read.
@@ -1482,6 +1500,15 @@ type WorkloadsServiceHandler interface {
 	// Remove removes a container, which every node then stops and removes.
 	// Access: write. NotFound when no container has the name.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// Move takes the copy of a container with Failover=stay off a node that
+	// is disconnected, and places it on another node, as the placement rule
+	// picks it; the old node removes its copy when it is back. Access: write.
+	// NotFound when no container has the name; InvalidArgument when node_id
+	// is not a node ID; FailedPrecondition, saying why, when the container's
+	// copies do not wait for their node (Copies=all, or Failover=move), when
+	// the node runs no copy of it, when the node is connected, or when no
+	// other node can take the copy, with each node's reason.
+	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
 	// FieldsFromFile reads the form's fields out of a file. A file with
 	// problems is not an error: the problems come back, and the fields are
 	// empty. Access: read.
@@ -1509,6 +1536,7 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceCreateSpec(), Handler: adapter.create},
 		connect.Method{Spec: workloadsServiceUpdateSpec(), Handler: adapter.update},
 		connect.Method{Spec: workloadsServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: workloadsServiceMoveSpec(), Handler: adapter.move},
 		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
 		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
 		connect.Method{Spec: workloadsServiceListSpec(), Handler: adapter.list},
@@ -1544,6 +1572,10 @@ func (UnimplementedWorkloadsServiceHandler) Update(context.Context, *v1.Workload
 
 func (UnimplementedWorkloadsServiceHandler) Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Remove is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Move is not implemented")
 }
 
 func (UnimplementedWorkloadsServiceHandler) FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error) {
@@ -1585,6 +1617,14 @@ func (c *workloadsServiceClient) Update(ctx context.Context, req *v1.WorkloadsSe
 func (c *workloadsServiceClient) Remove(ctx context.Context, req *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
 	var res v1.WorkloadsServiceRemoveResponse
 	if err := c.client.CallUnary(ctx, workloadsServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Move(ctx context.Context, req *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error) {
+	var res v1.WorkloadsServiceMoveResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceMoveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1654,6 +1694,18 @@ func (h workloadsServiceHandler) remove(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) move(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceMoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Move(ctx, &req)
 	if err != nil {
 		return err
 	}

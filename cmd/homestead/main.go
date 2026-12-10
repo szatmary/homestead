@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -33,6 +34,7 @@ import (
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/podman"
@@ -170,6 +172,7 @@ func runDaemon(args []string) (err error) {
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
 		Engine:     podman.New(),
+		Registry:   &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		FixAccount: account,
 		Log:        log,
 	})

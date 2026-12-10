@@ -30,10 +30,11 @@ import (
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
 // runWorkloads), and the Doctor's fixes it is asked for (fix.go). A member
 // that holds a store also keeps it in step with its peers' (replicator),
-// runs the leader's housekeeping, and claims the cluster's name, while it
-// leads (housekeep, holdClusterName), keeps what it holds in memory in step
-// with its store, and watches its own role (watchRole); a worker follows the
-// member list instead (followMembers). Run returns nil once ctx has ended
+// runs the leader's housekeeping, places the cluster's containers, and
+// claims the cluster's name, while it leads (housekeep, runPlacer,
+// holdClusterName), keeps what it holds in memory in step with its store,
+// and watches its own role (watchRole); a worker follows the member list
+// instead (followMembers). Run returns nil once ctx has ended
 // and everything it started has stopped, the calls it was serving included,
 // but for a fix's run, which it ends and does not wait for (newFixRunner);
 // its containers run on (spec §6.4, "Leaving").
@@ -158,6 +159,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the store watch", func() error { return c.watchStore(ctx, stored) })
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
+		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
 		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
 			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
 		}
@@ -463,9 +465,10 @@ func (c *Core) selfStatus() membership.Status {
 }
 
 // watchStore takes in every record stored while the node runs (applied),
-// until ctx ends, and wakes housekeeping after each change to a node record
-// or a key wrap. A record it cannot take in is an error: the node's member
-// view, keyring, or probation period would no longer match its store.
+// until ctx ends. It wakes housekeeping after each change to a node record or
+// a key wrap, and the placer after each change to a workload, node or
+// assignment record. A record it cannot take in is an error: the node's
+// member view, keyring, or probation period would no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
 		select {
@@ -478,8 +481,14 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			if err := c.applied(r); err != nil {
 				return err
 			}
-			if r.Key.Kind == store.KindNode || r.Key.Kind == store.KindKeyWrap {
+			switch r.Key.Kind {
+			case store.KindNode:
 				c.wakeHousekeeping()
+				c.wakePlacer()
+			case store.KindKeyWrap:
+				c.wakeHousekeeping()
+			case store.KindWorkload, store.KindAssignment:
+				c.wakePlacer()
 			}
 		}
 	}

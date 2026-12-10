@@ -113,8 +113,8 @@ func TestWorkloadsSortedAndLive(t *testing.T) {
 	}
 }
 
-// CheckedWorkload returns the placement of the record's file and the time
-// the record says it was created.
+// CheckedWorkload returns the image and placement of the record's file and
+// the time the record says it was created.
 func TestWorkloadRecordCreated(t *testing.T) {
 	file := []byte("[Homestead]\nCopies=2\nFailover=stay\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 	value, err := WorkloadValue("web", file, created)
@@ -131,5 +131,8 @@ func TestWorkloadRecordCreated(t *testing.T) {
 	}
 	if want := (quadlet.Placement{Copies: 2, Failover: quadlet.FailoverStay}); !reflect.DeepEqual(w.Placement, want) || !w.Created.Equal(created) {
 		t.Errorf("CheckedWorkload = placement %+v, created %v; want %+v, %v", w.Placement, w.Created, want, created)
+	}
+	if want := "docker.io/library/busybox:1.37"; w.Image != want {
+		t.Errorf("CheckedWorkload = image %q, want %q", w.Image, want)
 	}
 }

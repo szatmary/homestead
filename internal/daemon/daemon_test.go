@@ -97,6 +97,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(c),
+		Registry:   newFakeRegistry(),
 		FixAccount: testFixAccount,
 		Log:        slog.New(slog.DiscardHandler),
 	}

@@ -105,8 +105,10 @@ func CheckName(name string) error {
 	return nil
 }
 
-// Definition is what a checked file says of where and how a container runs.
+// Definition is what a checked file says of what a container runs, and where
+// and how.
 type Definition struct {
+	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
 }
@@ -137,6 +139,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	lines, problems := parse(file)
 
 	p := placementReader{placement: Placement{Copies: 1}}
+	var image string
 	var sawImage, sawExec bool
 	var ports []HostPort
 	for _, l := range lines {
@@ -155,7 +158,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 			if sawImage {
 				problems = append(problems, Problem{l.number, "Image= is set twice"})
 			}
-			sawImage = true
+			image, sawImage = l.value, true
 		case l.section == containerSection && l.key == "PublishPort":
 			taken, err := readPublishPort(l.value)
 			if err != nil {
@@ -183,7 +186,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Placement: p.placement, Ports: ports}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.

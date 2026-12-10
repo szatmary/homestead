@@ -31,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -56,6 +57,14 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
+// noRegistry is an image registry these tests never reach: they run no
+// container.
+type noRegistry struct{}
+
+func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error) {
+	return nil, errNoNetwork
+}
+
 // newLeader returns a new cluster's first node, closed when the test ends,
 // and its clock.
 func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
@@ -73,6 +82,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(fake),
+		Registry:   noRegistry{},
 		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	})

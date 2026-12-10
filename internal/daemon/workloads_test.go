@@ -103,14 +103,13 @@ func awaitRunning(t *testing.T, r *running, e *workloadtest.Engine, name string)
 
 // runningHello runs, until the test ends, a daemon that is the first node of
 // a new cluster, which runs Homestead's hello world (examples.Hello) as the
-// container hello. It returns once that runs, with its engine.
+// container hello, where its placer puts it. It returns once that runs, with
+// its engine.
 func runningHello(t *testing.T) (*running, *workloadtest.Engine) {
 	t.Helper()
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
-	core := r.member(t)
-	writeWorkload(t, core, "hello", examples.Hello())
-	writeAssignment(t, core, "hello", core.ID())
+	writeWorkload(t, r.member(t), "hello", examples.Hello())
 	e := r.cfg.Engine.(*workloadtest.Engine)
 	awaitRunning(t, r, e, "hello")
 	return r, e

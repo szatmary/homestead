@@ -35,6 +35,7 @@ import (
 	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -72,6 +73,14 @@ func (g gpuReading) Read(context.Context) (nodeinfo.GPUUsage, error) {
 // noGPU is a machine with no GPU.
 var noGPU = gpuReading{}
 
+// noRegistry is an image registry that the daemons never reach: none of them
+// runs a container.
+type noRegistry struct{}
+
+func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error) {
+	return nil, errors.New("these tests reach no image registry")
+}
+
 // startNode runs a daemon named hostname, on a machine whose GPU is gpu,
 // until the test ends, and returns once it answers on its local socket. Run
 // must then return nil.
@@ -91,7 +100,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
-		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30},
 		Version:    testVersion,
 		Clock:      c,
 		Dialer:     &net.Dialer{},
@@ -99,6 +108,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Discoverer: &discoverytest.LAN{},
 		GPU:        gpu,
 		Engine:     workloadtest.New(c),
+		Registry:   noRegistry{},
 		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	}

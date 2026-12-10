@@ -177,7 +177,6 @@ func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 		writeWorkload(t, leader, "hello", examples.Hello())
-		writeAssignment(t, leader, "hello", worker)
 		c.Eventually(runs(worker, "hello"), "the worker does not run hello")
 		since := worker.engine.Unit("hello").ActiveSince
 		worker.engine.Take()
@@ -464,7 +463,6 @@ func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 		c.Advance(probation + oneRound)
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
 		writeWorkload(t, leader, "hello", examples.Hello())
-		writeAssignment(t, leader, "hello", member)
 		c.Eventually(runs(member, "hello"), "the ranked follower does not run the container the leader wrote")
 		since := member.engine.Unit("hello").ActiveSince
 		member.engine.Take()
@@ -502,7 +500,6 @@ func TestDeletedWorkloadIsRemovedEverywhere(t *testing.T) {
 		c.Eventually(leads(leader, leader, follower, worker), "the first node does not lead")
 		nodes := []*Node{leader, follower, worker}
 		writeWorkload(t, leader, "hello", examples.Hello())
-		writeAssignment(t, leader, "hello", nodes...)
 		for _, n := range nodes {
 			c.Eventually(runs(n, "hello"), n.Name+" does not run hello")
 		}
@@ -1108,7 +1105,6 @@ func TestRemovedWhileOffRemovesItsContainersFirst(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
 		writeWorkload(t, leader, "hello", examples.Hello())
-		writeAssignment(t, leader, "hello", worker)
 		c.Eventually(func() bool { return worker.engine.Unit("hello").Active == "active" }, "the worker does not run hello")
 
 		c.Stop(worker)

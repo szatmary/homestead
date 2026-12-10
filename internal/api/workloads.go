@@ -159,6 +159,20 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
 }
 
+// Move takes the copy of a container with Failover=stay off its node, which
+// is disconnected, to another node (Node.MoveCopy). A node_id that is not a
+// node ID, in canonical form, is InvalidArgument.
+func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMoveRequest) (*pb.WorkloadsServiceMoveResponse, error) {
+	from, err := uuid.Parse(req.GetNodeId())
+	if err != nil || from.String() != req.GetNodeId() {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "node_id %q is not a node ID", req.GetNodeId())
+	}
+	if err := s.node.MoveCopy(ctx, req.GetName(), from); err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadsServiceMoveResponse{}, nil
+}
+
 // FieldsFromFile reads the fields out of the file; problems with it are
 // part of the answer.
 func (workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {

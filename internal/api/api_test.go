@@ -53,6 +53,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.WorkloadsService/Create":         write,
 		"/homestead.v1.WorkloadsService/Update":         write,
 		"/homestead.v1.WorkloadsService/Remove":         write,
+		"/homestead.v1.WorkloadsService/Move":           write,
 		"/homestead.v1.WorkloadsService/FieldsFromFile": read,
 		"/homestead.v1.WorkloadsService/FileFromFields": read,
 		"/homestead.v1.WorkloadsService/List":           read,

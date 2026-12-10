@@ -24,11 +24,12 @@ const maxWorkloadRecordBytes = quadlet.MaxFileBytes + 1024
 
 // Workload is a live workload record, with the name it is stored under, the
 // stamp of its version, and what it says that the proto does not hold
-// parsed: its placement, from the file, and when it was created.
+// parsed: its image and placement, from the file, and when it was created.
 type Workload struct {
 	Name      string
 	Rec       *pb.WorkloadRecord
 	Stamp     hlc.Stamp
+	Image     string // Image= of its file
 	Placement quadlet.Placement
 	Ports     []quadlet.HostPort // the host ports its file takes
 	Created   time.Time
@@ -61,7 +62,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Placement: def.Placement, Ports: def.Ports, Created: w.GetCreated().AsTime()}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Created: w.GetCreated().AsTime()}, nil
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under

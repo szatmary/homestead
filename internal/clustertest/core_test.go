@@ -131,24 +131,6 @@ func writeWorkload(t *testing.T, n *Node, name string, file []byte) {
 	}
 }
 
-// writeAssignment writes the assignment record of the container name to
-// nodes through n, which must lead: the leader's placement, which no task
-// here does yet.
-func writeAssignment(t *testing.T, n *Node, name string, nodes ...*Node) {
-	t.Helper()
-	a := &pb.AssignmentRecord{}
-	for _, on := range nodes {
-		a.Nodes = append(a.Nodes, on.Core.ID().String())
-	}
-	r, err := records.AssignmentRecord(name, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := n.Core.Write(r.Key, r.Value, false); err != nil {
-		t.Fatalf("write %s/%s on %s: %v", r.Key.Kind, r.Key.ID, n.Name, err)
-	}
-}
-
 // updateNode has leader, which must lead, change its record of n, as change
 // says, with daemon.Core.UpdateNode.
 func updateNode(t *testing.T, leader, n *Node, change func(rec *pb.NodeRecord)) {

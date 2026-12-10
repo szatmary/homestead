@@ -898,3 +898,43 @@ func TestUpdateKeepsCreated(t *testing.T) {
 		t.Errorf("created after Update = %v, %v; want the first, %v", second.Created, err, start)
 	}
 }
+
+// movingNode is a fakeNode that records the Move it is asked for, and
+// answers it with err.
+type movingNode struct {
+	*fakeNode
+	name string
+	from uuid.UUID
+	err  error
+}
+
+func (n *movingNode) MoveCopy(_ context.Context, name string, from uuid.UUID) error {
+	n.name, n.from = name, from
+	return n.err
+}
+
+// Move asks the node to move the copy of the container it names off the node
+// it names, and answers with the node's error. A node_id that is not a node
+// ID, in canonical form, is InvalidArgument, and moves nothing.
+func TestMoveAsksTheNode(t *testing.T) {
+	n := &movingNode{fakeNode: newFakeNode(t)}
+	s := workloadsService{node: n}
+	from := uuid.New()
+	if _, err := s.Move(t.Context(), &pb.WorkloadsServiceMoveRequest{Name: "web", NodeId: from.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if n.name != "web" || n.from != from {
+		t.Errorf("Move asked the node to move %q off %v, want %q off %v", n.name, n.from, "web", from)
+	}
+
+	n.err = connect.NewError(connect.CodeFailedPrecondition, "the node is connected")
+	_, err := s.Move(t.Context(), &pb.WorkloadsServiceMoveRequest{Name: "web", NodeId: from.String()})
+	wantCode(t, "Move that the node refuses", err, connect.CodeFailedPrecondition, "the node is connected")
+
+	n.name = ""
+	_, err = s.Move(t.Context(), &pb.WorkloadsServiceMoveRequest{Name: "web", NodeId: strings.ToUpper(from.String())})
+	wantCode(t, "Move with a node_id not in canonical form", err, connect.CodeInvalidArgument, "is not a node ID")
+	if n.name != "" {
+		t.Error("Move with a node_id that is not a node ID asked the node to move a copy")
+	}
+}

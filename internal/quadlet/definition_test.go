@@ -40,6 +40,9 @@ func TestCheckHelloExample(t *testing.T) {
 	if p := def.Placement; err != nil || !p.All || p.Failover != FailoverMove {
 		t.Fatalf("Check = %+v, %v; want a placement on all nodes, nil", def.Placement, err)
 	}
+	if want := "docker.io/library/busybox:1.37"; def.Image != want {
+		t.Errorf("Check gives the image %q, want %q", def.Image, want)
+	}
 }
 
 func TestCheckRefusesName(t *testing.T) {
