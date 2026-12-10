@@ -4,13 +4,16 @@
      An offline node shows only that it is offline: its last results are
      stale. -->
 <script lang="ts">
+  import type { Client } from "@connectrpc/connect";
+  import FixRun from "../components/FixRun.svelte";
+  import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
   import { problemsOf } from "../lib/doctor";
-  import { offline } from "../lib/format";
+  import { offline, version } from "../lib/format";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
 
-  let { store }: { store: ClusterStore } = $props();
+  let { store, nodes: nodesClient }: { store: ClusterStore; nodes: Client<typeof NodesService> } = $props();
 
   // The problems of a node that reports: none for an offline node.
   const failing = (node: HeldNode): boolean => node.connected && problemsOf(node).length > 0;
@@ -24,8 +27,12 @@
 <p class="hint">What each node needs to run containers, and what it found.</p>
 
 {#each nodes as node (node.id)}
+  {@const built = version(node.version)}
   <section class="node" aria-labelledby={`doctor-${node.id}`}>
-    <h2 id={`doctor-${node.id}`}><a href={nodeHref(node.id)}><bdi>{node.name}</bdi></a></h2>
+    <header>
+      <h2 id={`doctor-${node.id}`}><a href={nodeHref(node.id)}><bdi>{node.name}</bdi></a></h2>
+      <span class="version" title={built.title}>{built.text}</span>
+    </header>
     {#if !node.connected}
       {@const since = offline(node.lastHeard)}
       <p class="hint" title={since.title}>{since.text}</p>
@@ -51,6 +58,7 @@
             {:else if !check.ok}
               <code class="fix">{check.fix}</code>
             {/if}
+            <FixRun nodes={nodesClient} {node} {check} />
           </li>
         {/each}
       </ul>
@@ -67,9 +75,20 @@
     border-radius: var(--radius);
   }
 
+  header {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+  }
+
   h2 {
     margin: 0.25rem 0;
     font-size: 1.125rem;
+  }
+
+  .version {
+    color: var(--muted);
+    font-size: 0.875rem;
   }
 
   ul {

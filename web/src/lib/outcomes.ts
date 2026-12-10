@@ -94,6 +94,15 @@ export const UPDATE_WORKLOAD: Meanings = {
   [Code.NotFound]: "No container has this name any more; it may have been removed.",
 };
 
+// NodesService.RunFix and NodesService.FixRun. Unavailable names the node in
+// the server's message. A run that sudo refused for any reason but a wrong
+// password is Internal, which has no meaning here: sudo's own words show.
+export const FIX: Meanings = {
+  [Code.NotFound]: NOT_APPROVED,
+  [Code.Unavailable]: "The node cannot be reached now.",
+  [Code.FailedPrecondition]: "The node will not run this fix now.",
+};
+
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",

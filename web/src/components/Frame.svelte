@@ -140,7 +140,7 @@
         <WorkloadEditor view={workloads.view} workloads={clients.workloads} name={route.name} />
       {/key}
     {:else if route.page === "doctor"}
-      <Doctor {store} />
+      <Doctor {store} nodes={clients.nodes} />
     {:else if route.page === "settings"}
       <Settings {clients} {open} {session} />
     {:else}
