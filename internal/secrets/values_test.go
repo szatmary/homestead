@@ -62,8 +62,14 @@ func TestValueSealerRoundTrip(t *testing.T) {
 func TestValueSealerFreshNonce(t *testing.T) {
 	v, _ := valueSealer(t)
 	k := store.Key{Kind: store.KindWorkload, ID: "a"}
-	a, _ := v.Seal(k, []byte("x"))
-	b, _ := v.Seal(k, []byte("x"))
+	a, err := v.Seal(k, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := v.Seal(k, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if bytes.Equal(a, b) {
 		t.Error("two seals of one value are equal, so the nonce is not fresh")
 	}
@@ -96,6 +102,9 @@ func TestValueSealerTamper(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Open with byte %d flipped succeeded", i)
 		}
+		if errors.Is(err, ErrNoKey) {
+			t.Fatalf("Open with byte %d flipped = %v, want an error that is not ErrNoKey", i, err)
+		}
 		for _, want := range []string{"workload/a", dk.ID} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("Open with byte %d flipped = %q, want it to name %s", i, err, want)
@@ -126,9 +135,25 @@ func TestValueSealerShort(t *testing.T) {
 	k := store.Key{Kind: store.KindWorkload, ID: "a"}
 	for _, n := range []int{0, 1, 55} {
 		_, err := v.Open(k, make([]byte, n))
-		if err == nil || !strings.Contains(err.Error(), "workload/a") {
-			t.Errorf("Open of %d bytes = %v, want an error naming workload/a", n, err)
+		if err == nil || errors.Is(err, ErrNoKey) || !strings.Contains(err.Error(), "workload/a") {
+			t.Errorf("Open of %d bytes = %v, want an error naming workload/a that is not ErrNoKey", n, err)
 		}
+	}
+}
+
+func TestValueSealerMalformedKeyID(t *testing.T) {
+	v, _ := valueSealer(t)
+	k := store.Key{Kind: store.KindWorkload, ID: "a"}
+	blob := append([]byte("not hex\n\x01"+strings.Repeat("z", 24)), make([]byte, 24+16)...)
+	_, err := v.Open(k, blob)
+	if err == nil || errors.Is(err, ErrNoKey) {
+		t.Fatalf("Open with a malformed key ID = %v, want an error that is not ErrNoKey", err)
+	}
+	if want := fmt.Sprintf("%q", blob[:32]); !strings.Contains(err.Error(), "workload/a") || !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not name workload/a and the quoted prefix %s", err, want)
+	}
+	if strings.ContainsAny(err.Error(), "\n\x01") {
+		t.Errorf("error %q holds raw control characters", err)
 	}
 }
 

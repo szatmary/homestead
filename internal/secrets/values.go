@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -64,9 +65,9 @@ func (v *ValueSealer) Sealable(k store.Key) bool {
 // Seal encrypts plain under the current key, bound to k. It returns a new
 // slice and leaves plain alone.
 func (v *ValueSealer) Seal(k store.Key, plain []byte) ([]byte, error) {
-	aead, err := chacha20poly1305.NewX(v.current.Key[:])
+	aead, err := newCipher(*v.current)
 	if err != nil {
-		return nil, fmt.Errorf("secrets: create cipher: %w", err)
+		return nil, err
 	}
 	head := keyIDLen + aead.NonceSize()
 	out := make([]byte, head, head+len(plain)+aead.Overhead())
@@ -77,20 +78,24 @@ func (v *ValueSealer) Seal(k store.Key, plain []byte) ([]byte, error) {
 
 // Open reverses Seal with the held key the value names. It fails, naming the
 // record and the key, if the value is too short to hold a key ID and nonce,
-// names a key this node does not hold (ErrNoKey), or was altered or sealed
+// begins with something that is no key ID, names a key this node does not hold
+// (ErrNoKey), or was altered or sealed
 // for another record.
 func (v *ValueSealer) Open(k store.Key, sealed []byte) ([]byte, error) {
 	if len(sealed) < keyIDLen+chacha20poly1305.NonceSizeX {
 		return nil, fmt.Errorf("secrets: open %s/%s: sealed value is %d bytes, shorter than its %d-byte key ID and %d-byte nonce", k.Kind, k.ID, len(sealed), keyIDLen, chacha20poly1305.NonceSizeX)
 	}
 	keyID := string(sealed[:keyIDLen])
+	if err := records.CheckDataKeyID(keyID); err != nil {
+		return nil, fmt.Errorf("secrets: open %s/%s: the sealed value does not begin with a data key ID: %w", k.Kind, k.ID, err)
+	}
 	dk, err := v.keys.Get(keyID)
 	if err != nil {
 		return nil, fmt.Errorf("secrets: open %s/%s: %w", k.Kind, k.ID, err)
 	}
-	aead, err := chacha20poly1305.NewX(dk.Key[:])
+	aead, err := newCipher(dk)
 	if err != nil {
-		return nil, fmt.Errorf("secrets: create cipher: %w", err)
+		return nil, err
 	}
 	rest := sealed[keyIDLen:]
 	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], valueAAD(k, keyID))
@@ -98,6 +103,15 @@ func (v *ValueSealer) Open(k store.Key, sealed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: open %s/%s with data key %s: %w", k.Kind, k.ID, keyID, err)
 	}
 	return plain, nil
+}
+
+// newCipher returns the AEAD that seals and opens under dk.
+func newCipher(dk DataKey) (cipher.AEAD, error) {
+	aead, err := chacha20poly1305.NewX(dk.Key[:])
+	if err != nil {
+		return nil, fmt.Errorf("secrets: create cipher for data key %s: %w", dk.ID, err)
+	}
+	return aead, nil
 }
 
 // valueAAD is the kind, the ID and the key ID, NUL-separated.
