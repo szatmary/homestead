@@ -200,8 +200,11 @@ Placement=every-node
   The name `new` is refused, because the page's `#/workloads/new` is the
   editor. A name never changes: renaming means removing the container and
   creating it again.
-- **`[Container]`** is required, with an `Image=` key. Everything else in
-  the file is Podman's business and passes through unchanged.
+- **`[Container]`** is required, with one non-empty `Image=` key. `Image=`
+  and `Exec=` may each appear once: the form models one image and one
+  command, so a second one is refused, naming its line ("Image= is set
+  twice"), rather than left to Podman, which would use the last. Everything
+  else in the file is Podman's business and passes through unchanged.
 - **Size:** the whole file is at most 64 KiB.
 - **What is stored** is the file exactly as written, `[Homestead]` included:
   comments, order and line continuations untouched. The node strips
@@ -210,7 +213,8 @@ Placement=every-node
   - `#` and `;` start comments;
   - a line ending in `\` continues on the next, and a line inside a
     continuation is never a section header;
-  - a key may repeat.
+  - a key may repeat, except `Image=` and `Exec=` in `[Container]` and
+    `Placement=` in `[Homestead]`, which may appear once.
 
 The leader checks all of this on every create and update. `records.Check`
 checks the record again, since it is the intake gate for replicated
@@ -287,6 +291,13 @@ file.
   - A worker keeps the latest list in memory only. Until the stream
     delivers one after a restart or a reboot, the worker runs what its
     files say (6.4, step 1).
+  - A worker follows the leader's list or, when it knows no leader's
+    address, any connected ranked peer's. A peer that has just joined holds
+    only node records until its first merge, and one that was offline holds
+    an old list: until that peer merges, for seconds, the worker may remove
+    or bring back containers by its list. Like running on with no list yet,
+    this is a price accepted for being easy to manage rather than highly
+    available.
 - **A worker made ranked** creates its store seeded with its latest
   workload records along with the node records. Seeded with node records
   alone, its reconciler would read an empty list and remove every container
@@ -730,7 +741,8 @@ headless browser:
    quadlet directory on every node.
 4. Run `homestead workload add examples/hello.container`.
    - Within about 30 seconds the list shows *running on 6 of 7*.
-   - The container's page shows *can't run here* on the seventh node.
+   - The container's page shows *blocked* on the seventh node, linked to
+     the Doctor, and the list notes *1 can't run*.
    - On each of the six, `curl http://<node>.local:8088/` answers `hello
      from <hostname>`.
 5. On the page, create `whoami` from the Form tab (image
