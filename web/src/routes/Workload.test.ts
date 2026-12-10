@@ -4,14 +4,25 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
+  NodesServiceWatchResponseSchema,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
+  type NodesServiceWatchResponse,
   type WorkloadsServiceMoveRequest,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
-import { ELIGIBLE_ID, fixtureTransport, REMOVED_ID, viewThenHold, type FixtureOverrides } from "../testing/fixtures";
+import { Feed } from "../testing/feed";
+import {
+  ELIGIBLE_ID,
+  fixtureSnapshot,
+  fixtureTransport,
+  REMOVED_ID,
+  UNKNOWN_ID,
+  viewThenHold,
+  type FixtureOverrides,
+} from "../testing/fixtures";
 import { container, copiesOf, NOT_READ, onNode, secondsAgo, secondsAhead, viewOf } from "../testing/workloads";
 
 const { RUNNING, FAILED, BLOCKED, STARTING, STOPPED, NO_REPORT, OFFLINE } = WorkloadState;
@@ -152,6 +163,42 @@ describe("Workload", () => {
     expect(defined("Copies")).toBe("2");
     expect(defined("Only on these nodes")).toEqual(["pi-garage", "removed node 5e0c93d1…"]);
     expect(defined("If its node goes away")).toBe("wait for it");
+  });
+
+  it("calls a node of its list removed only where the leader found it removed, and gives an ID it cannot name by its start", async () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: IMAGE,
+      copies: 1,
+      failover: Failover.MOVE,
+      nodes: [UNKNOWN_ID, REMOVED_ID],
+    });
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes: [REMOVED_ID] })));
+    await screen.findByRole("table");
+    expect(defined("Only on these nodes")).toEqual(["node 0a1b2c3d…", "removed node 5e0c93d1…"]);
+  });
+
+  it("is not shown until the node snapshot is in, so no node of its list is called removed for want of the nodes", async () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: IMAGE,
+      copies: 1,
+      failover: Failover.MOVE,
+      nodes: [ELIGIBLE_ID, REMOVED_ID],
+    });
+    const view = viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes: [REMOVED_ID] }));
+    const nodes = new Feed<NodesServiceWatchResponse>();
+    const watched = vi.fn((_req: unknown, ctx: { signal: AbortSignal }) => viewThenHold(view, ctx.signal));
+    location.hash = "#/workloads/whoami";
+    const transport = fixtureTransport(undefined, {
+      nodes: { watch: (_req, ctx) => nodes.serve(ctx.signal) },
+      workloads: { watch: watched },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    expect(await screen.findByText("Connecting to the cluster…")).toBeTruthy();
+    await vi.waitFor(() => expect(watched).toHaveBeenCalled());
+    expect(screen.queryByText(/removed|pi-garage/)).toBeNull();
+    nodes.push(create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } }));
+    await screen.findByRole("table");
+    expect(defined("Only on these nodes")).toEqual(["pi-garage", "removed node 5e0c93d1…"]);
   });
 
   it("shows a container on every node, on any node, on the read-only Form tab", async () => {

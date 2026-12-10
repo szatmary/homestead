@@ -7,13 +7,14 @@
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import type { FormFields } from "../lib/draft.svelte";
-  import { failoverChoices, failoverName, removedNode } from "../lib/format";
+  import { failoverChoices, failoverName } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { listedRemoved } from "../lib/workload";
+  import { listedUnnamed, unnamedNode } from "../lib/workload";
 
   let {
     fields = $bindable(),
     approved,
+    removedNodes,
     fileOnly,
     disabled,
     onedit,
@@ -22,6 +23,8 @@
     // The nodes a container may be limited to, by name: a pending node is
     // no member yet.
     approved: readonly HeldNode[];
+    // The IDs of the node list that the leader found naming removed nodes.
+    removedNodes: readonly string[];
     fileOnly: readonly WorkloadSetting[];
     disabled: boolean;
     onedit: () => void;
@@ -29,9 +32,9 @@
 
   const uid = $props.id();
 
-  // The IDs in the node list that name removed nodes, which the user can
-  // only take out.
-  const removed = $derived(listedRemoved(fields.nodes, approved));
+  // The IDs of the node list that name none of the approved nodes, which the
+  // user can only take out.
+  const unnamed = $derived(listedUnnamed(fields.nodes, approved));
 
   // Puts the node in the list, at its end, or takes it out.
   function setListed(id: string, listed: boolean): void {
@@ -144,9 +147,12 @@
         </label>
       </div>
     {/each}
-    {#each removed as id (id)}
+    {#each unnamed as id (id)}
       <div class="option">
-        <label><input type="checkbox" checked onchange={() => setListed(id, false)} /> {removedNode(id)}</label>
+        <label>
+          <input type="checkbox" checked onchange={() => setListed(id, false)} />
+          {unnamedNode(id, removedNodes)}
+        </label>
       </div>
     {/each}
     <p class="hint">With none checked, it may run on any node.</p>

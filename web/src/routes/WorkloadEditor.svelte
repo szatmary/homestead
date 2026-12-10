@@ -64,6 +64,10 @@
   // The container to edit, as the view shows it now; undefined for a new
   // container, and while the view does not have it.
   const current = $derived(name === null ? undefined : view?.workloads.find((w) => w.name === name));
+  // The IDs of its node list that the leader found naming removed nodes, as
+  // the view shows it now: none for a new container, and none known for one
+  // the view no longer has.
+  const removedNodes = $derived(current === undefined ? [] : current.removedNodes);
   // The version of the container the editor holds, which Update sends back;
   // null for a new container, and until the editor opens the container.
   let version = $state<string | null>(null);
@@ -234,6 +238,7 @@
           <WorkloadForm
             bind:fields={draft.form}
             approved={store.approved}
+            {removedNodes}
             fileOnly={draft.fileOnly}
             disabled={draft.outOfDate || call.running}
             onedit={() => draft.formEdited()}

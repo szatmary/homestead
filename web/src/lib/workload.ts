@@ -3,7 +3,7 @@
 
 import type { Node, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { removedNode } from "./format";
+import { removedNode, unknownNode } from "./format";
 import type { HeldWorkload } from "./workloads.svelte";
 
 // How many nodes run the container.
@@ -32,17 +32,30 @@ export function waitsForItsNode(fields: WorkloadFields, on: WorkloadOnNode): boo
   return !fields.allNodes && fields.failover === Failover.STAY && on.state === WorkloadState.OFFLINE;
 }
 
-// A container's node list names only APPROVED nodes when it is saved, so an
-// ID in it that names none of them now is a removed node's (spec §5.5).
-
-// The names of the nodes in a container's node list, in its order.
-export function listedNames(ids: readonly string[], approved: readonly Pick<Node, "id" | "name">[]): string[] {
-  return ids.map((id) => approved.find((n) => n.id === id)?.name ?? removedNode(id));
+// A container's node list, in its order, as the page can name it: an
+// APPROVED node by its name, and any other ID as unnamedNode calls it.
+export function listedNames(
+  ids: readonly string[],
+  approved: readonly Pick<Node, "id" | "name">[],
+  removedNodes: readonly string[],
+): string[] {
+  return ids.map((id) => approved.find((n) => n.id === id)?.name ?? unnamedNode(id, removedNodes));
 }
 
-// The IDs in a container's node list that name removed nodes, in its order.
-export function listedRemoved(ids: readonly string[], approved: readonly Pick<Node, "id">[]): string[] {
+// The IDs of a container's node list that name none of the APPROVED nodes,
+// in its order: the editor shows each checked, to be taken out.
+export function listedUnnamed(ids: readonly string[], approved: readonly Pick<Node, "id">[]): string[] {
   return ids.filter((id) => !approved.some((n) => n.id === id));
+}
+
+// What the page calls an ID of a container's node list that names none of
+// the APPROVED nodes it has. Where the leader found it removed (the
+// container's removedNodes, spec §5.5), a removed node. Otherwise the page
+// cannot tell what it names: a node approved since the node stream last
+// spoke, a pending node or a mistyped ID typed on the File tab. So it gives
+// the ID alone.
+export function unnamedNode(id: string, removedNodes: readonly string[]): string {
+  return removedNodes.includes(id) ? removedNode(id) : unknownNode(id);
 }
 
 // The short note after a container's row: how many nodes it failed on and

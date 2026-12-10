@@ -8,9 +8,9 @@ import {
   type WorkloadFields,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { LEADER_ID, REMOVED_ID, WORKER_ID } from "../testing/fixtures";
+import { LEADER_ID, REMOVED_ID, UNKNOWN_ID, WORKER_ID } from "../testing/fixtures";
 import { container, copiesOf, onNode } from "../testing/workloads";
-import { listedNames, listedRemoved, runningOn, runningWords, trouble, waitsForItsNode } from "./workload";
+import { listedNames, listedUnnamed, runningOn, runningWords, trouble, waitsForItsNode } from "./workload";
 import type { HeldWorkload } from "./workloads.svelte";
 
 function on(...states: WorkloadState[]): Workload {
@@ -78,19 +78,28 @@ describe("the node list", () => {
     { id: LEADER_ID, name: "nuc-office" },
     { id: WORKER_ID, name: "pi-attic" },
   ];
-  // Another removed node's ID, made up as REMOVED_ID is.
-  const ALSO_REMOVED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
   it("names each APPROVED node of the list, in the list's order", () => {
-    expect(listedNames([WORKER_ID, LEADER_ID], approved)).toEqual(["pi-attic", "nuc-office"]);
+    expect(listedNames([WORKER_ID, LEADER_ID], approved, [])).toEqual(["pi-attic", "nuc-office"]);
   });
 
-  it("calls an ID that names no APPROVED node a removed node", () => {
-    expect(listedNames([LEADER_ID, REMOVED_ID], approved)).toEqual(["nuc-office", "removed node 5e0c93d1…"]);
+  it("calls an ID a removed node only where the leader found it removed", () => {
+    expect(listedNames([LEADER_ID, REMOVED_ID], approved, [REMOVED_ID])).toEqual([
+      "nuc-office",
+      "removed node 5e0c93d1…",
+    ]);
   });
 
-  it("gives the IDs of the removed nodes, in its order", () => {
-    expect(listedRemoved([REMOVED_ID, LEADER_ID, ALSO_REMOVED], approved)).toEqual([REMOVED_ID, ALSO_REMOVED]);
+  it("gives any other ID it cannot name by its start, and does not call it removed", () => {
+    expect(listedNames([UNKNOWN_ID, REMOVED_ID], approved, [REMOVED_ID])).toEqual([
+      "node 0a1b2c3d…",
+      "removed node 5e0c93d1…",
+    ]);
+    expect(listedNames([REMOVED_ID], [], [])).toEqual(["node 5e0c93d1…"]);
+  });
+
+  it("gives the IDs it cannot name, in its order", () => {
+    expect(listedUnnamed([REMOVED_ID, LEADER_ID, UNKNOWN_ID], approved)).toEqual([REMOVED_ID, UNKNOWN_ID]);
   });
 });
 

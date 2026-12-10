@@ -27,6 +27,7 @@ import {
   fixtureTransport,
   LEADER_ID,
   REMOVED_ID,
+  UNKNOWN_ID,
   WORKER_ID,
   type FixtureOverrides,
 } from "../testing/fixtures";
@@ -479,11 +480,12 @@ describe("WorkloadEditor", () => {
   describe("where it runs", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
 
-    // The editor of whoami, a container with fields, whose FileFromFields
-    // the returned mock answers.
-    async function editing(fields: WorkloadFields) {
+    // The editor of whoami, a container with fields, and with the IDs of its
+    // node list that the leader found removed, whose FileFromFields the
+    // returned mock answers.
+    async function editing(fields: WorkloadFields, removedNodes: string[] = []) {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), {
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
         fileFromFields,
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -566,15 +568,28 @@ describe("WorkloadEditor", () => {
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
     });
 
-    it("shows a removed node of the list by the start of its ID, and unchecking it takes it out", async () => {
+    it("shows a node of the list the leader found removed by the start of its ID, and unchecking it takes it out", async () => {
       const fileFromFields = await editing(
         create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: [WORKER_ID, REMOVED_ID] }),
+        [REMOVED_ID],
       );
       const removed = nodeBox("removed node 5e0c93d1…");
       expect(removed.checked).toBe(true);
       expect(nodeBox("pi-attic").checked).toBe(true);
       await fireEvent.click(removed);
       expect(within(nodeList()).queryByRole("checkbox", { name: "removed node 5e0c93d1…" })).toBeNull();
+      expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
+    });
+
+    it("shows an ID of the list it cannot name by its start, without calling it removed, and unchecking it takes it out", async () => {
+      const fileFromFields = await editing(
+        create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: [WORKER_ID, UNKNOWN_ID] }),
+      );
+      const unknown = nodeBox("node 0a1b2c3d…");
+      expect(unknown.checked).toBe(true);
+      expect(within(nodeList()).queryByText(/removed/)).toBeNull();
+      await fireEvent.click(unknown);
+      expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
     });
   });

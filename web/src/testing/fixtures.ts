@@ -52,6 +52,9 @@ export const PENDING_ID = "e1a3c5e7-9b2d-4f6a-b8c0-3e5a7c9e1b37";
 // The removed node, which a container's node list may still name (spec
 // §5.5).
 export const REMOVED_ID = "5e0c93d1-7a2b-4c8d-9e1f-3a5b7c9d1e2f";
+// An ID that names no node of the fixture cluster, and that no container's
+// leader found removed: one the page cannot name.
+export const UNKNOWN_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
 // The moment the fixtures describe, in local time, so that times print the
 // same in every time zone.

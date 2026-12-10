@@ -1,6 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
 // times, roles, priorities, containers' states, failover, images' platforms
-// and problems, and removed nodes.
+// and problems, and nodes the page has no name for.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -168,10 +168,21 @@ export function platformsText(platforms: readonly WorkloadPlatform[]): string {
   return platforms.map((p) => [p.os, p.arch, p.variant].filter((part) => part !== "").join("/")).join(", ");
 }
 
-// How the page names a removed node, which has no name left: by the first 8
-// hex digits of its ID (spec §5.5).
+// The start of a node's ID, for a node the page has no name for: its first 8
+// hex digits.
+function idStart(id: string): string {
+  return `${id.slice(0, 8)}…`;
+}
+
+// How the page names a removed node, which has no name left (spec §5.5).
 export function removedNode(id: string): string {
-  return `removed node ${id.slice(0, 8)}…`;
+  return `removed node ${idStart(id)}`;
+}
+
+// How the page names a node it has no name for and does not know to be
+// removed: by its ID alone, claiming nothing more.
+export function unknownNode(id: string): string {
+  return `node ${idStart(id)}`;
 }
 
 // One thing wrong with a definition, as the API's error messages write it:

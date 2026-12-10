@@ -29,6 +29,8 @@
     session,
   }: {
     clients: Clients;
+    // Has had its first snapshot: App shows the Frame only once it has, so
+    // no page reads the nodes before they arrive.
     store: ClusterStore;
     workloads: WorkloadsStore;
     // No admin password is set: every call is allowed with no session.

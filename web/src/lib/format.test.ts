@@ -13,7 +13,7 @@ import {
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { REMOVED_ID } from "../testing/fixtures";
+import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import {
   bytes,
   calendarDate,
@@ -34,6 +34,7 @@ import {
   role,
   scopeName,
   secondsUntil,
+  unknownNode,
   upFor,
   version,
   workloadStateName,
@@ -315,6 +316,12 @@ describe("platformsText", () => {
 describe("removedNode", () => {
   it("names a removed node by the first 8 hex digits of its ID, as it has no name", () => {
     expect(removedNode(REMOVED_ID)).toBe("removed node 5e0c93d1…");
+  });
+});
+
+describe("unknownNode", () => {
+  it("names a node the page has no name for by the first 8 hex digits of its ID, and no more", () => {
+    expect(unknownNode(UNKNOWN_ID)).toBe("node 0a1b2c3d…");
   });
 });
 

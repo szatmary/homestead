@@ -166,7 +166,7 @@
           <dt>Only on these nodes</dt>
           <dd>
             <!-- Unkeyed: two nodes may share a name. -->
-            {#each listedNames(fields.nodes, store.approved) as listed}
+            {#each listedNames(fields.nodes, store.approved, workload.removedNodes) as listed}
               <div><bdi>{listed}</bdi></div>
             {:else}
               any node
