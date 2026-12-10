@@ -13,14 +13,14 @@ import (
 // store's file is replaced.
 var rename = os.Rename
 
-// CompactionDue reports whether the compaction mark is set: SealInPlace has
-// sealed values whose plain values the file may still hold in free pages,
-// and Compact has not dropped them yet.
+// CompactionDue reports whether the compaction mark is set: the file may
+// still hold plain values in free pages, as those SealInPlace sealed, and
+// Compact has not dropped them yet.
 func (s *Store) CompactionDue() (bool, error) {
 	var due bool
 	err := s.view(func(tx *bbolt.Tx) error {
 		var err error
-		due, err = compactionMarkIn(tx)
+		due, err = markSet(tx, compactionMarkKey)
 		return err
 	})
 	return due, err
@@ -32,7 +32,8 @@ func (s *Store) CompactionDue() (bool, error) {
 // it; the rewritten file holds only what the store holds. Compact copies
 // the store into tmp, a temp file beside path that no one but Compact
 // makes, clears the compaction mark in the copy, and renames the copy over
-// path.
+// path. The copy keeps the store's other metadata, the sealed mark among
+// it (mark.go).
 //
 // A crash before the rename leaves path as it was, compaction mark and all,
 // so the node compacts again as it starts. An error before the rename does
@@ -79,7 +80,7 @@ func compactInto(tmp, path string) (err error) {
 	if err := bbolt.Compact(dst, src, 0); err != nil {
 		return fmt.Errorf("copy into %s: %w", tmp, err)
 	}
-	return dst.Update(deleteCompactionMark)
+	return dst.Update(func(tx *bbolt.Tx) error { return clearMark(tx, compactionMarkKey) })
 }
 
 // removeTemp removes Compact's temp file after err stopped it before the

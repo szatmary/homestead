@@ -128,7 +128,7 @@ func putIfWins(tx *bbolt.Tx, sl Sealer, r Record) (bool, error) {
 		return false, err
 	}
 	if freesPlain {
-		if err := putCompactionMark(tx); err != nil {
+		if err := setMark(tx, compactionMarkKey); err != nil {
 			return false, err
 		}
 	}

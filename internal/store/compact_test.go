@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
 )
 
 // sealedStoreFile writes, with no sealer, a store at path holding a workload
@@ -170,5 +172,123 @@ func TestCompactionDueSurvivesReopen(t *testing.T) {
 	s := openStore(t, path)
 	if due, err := s.CompactionDue(); err != nil || !due {
 		t.Fatalf("CompactionDue after a reopen = %v, %v; want true", due, err)
+	}
+}
+
+// growFile grows the file of s, and bbolt's map of it, by a megabyte, which
+// it then frees, so that the writes that follow take free pages and never
+// map the file again: a new map waits for every open reader, so it would
+// wait for ever for a reader the test itself holds.
+func growFile(t *testing.T, s *Store, c *hlc.Clock) {
+	t.Helper()
+	k := Key{KindNode, "filler"}
+	mustPut(t, s, c, k, strings.Repeat("x", 1<<20), false)
+	if _, err := s.Delete(c, k); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// removedCanary is the value of the i-th workload that
+// TestFirstSealInPlaceCompacts removes before the store is sealed.
+func removedCanary(i int) string { return fmt.Sprintf("canary-removed-%02d", i) }
+
+// canariesIn returns how many of the n workloads' canaries the file at path
+// holds.
+func canariesIn(t *testing.T, path string, n int) int {
+	t.Helper()
+	held := 0
+	for i := range n {
+		if fileHolds(t, path, removedCanary(i)) {
+			held++
+		}
+	}
+	return held
+}
+
+// A running node always holds a read transaction open, for replication or a
+// watch, so the pages a write frees stay unused while it is open: the plain
+// values of records removed before the store was first sealed stay in the
+// file (spec §2). The first SealInPlace on a store marks compaction even
+// with nothing live to seal, and records that the store was sealed in
+// place; Compact keeps that record. A later SealInPlace that seals nothing
+// marks no compaction.
+func TestFirstSealInPlaceCompacts(t *testing.T) {
+	const removed = 20
+	path := filepath.Join(t.TempDir(), "store.db")
+	s := openStore(t, path)
+	c := newClock(clock.NewFake(epoch))
+	growFile(t, s, c)
+	keys := make([]Key, removed)
+	for i := range keys {
+		keys[i] = Key{KindWorkload, fmt.Sprintf("w%02d", i)}
+		mustPut(t, s, c, keys[i], removedCanary(i), false)
+	}
+	reader, err := s.db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if _, err := s.Delete(c, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(reader.Rollback(), s.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	sl := &fakeSealer{}
+	s = openStore(t, path)
+	s.SetSealer(sl)
+	if n, err := s.SealInPlace(); err != nil || n != 0 {
+		t.Fatalf("SealInPlace of a store with nothing live to seal = %d, %v; want 0", n, err)
+	}
+	if due, err := s.CompactionDue(); err != nil || !due {
+		t.Fatalf("CompactionDue after the store's first SealInPlace = %v, %v; want true", due, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if canariesIn(t, path, removed) == 0 {
+		t.Fatal("the file holds none of the removed workloads' plain values, so this test shows nothing")
+	}
+
+	if err := Compact(path, path+".compact"); err != nil {
+		t.Fatal(err)
+	}
+	if n := canariesIn(t, path, removed); n != 0 {
+		t.Errorf("the compacted file holds the plain values of %d of the %d removed workloads; want none", n, removed)
+	}
+	s = openStore(t, path)
+	s.SetSealer(sl)
+	if n, err := s.SealInPlace(); err != nil || n != 0 {
+		t.Fatalf("SealInPlace of the compacted store = %d, %v; want 0", n, err)
+	}
+	if due, err := s.CompactionDue(); err != nil || due {
+		t.Errorf("CompactionDue after a later SealInPlace that sealed nothing = %v, %v; want false", due, err)
+	}
+}
+
+// Compact keeps, in its copy, the record that the store was sealed in place,
+// and clears the compaction mark.
+func TestCompactKeepsTheSealedMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	sealedStoreFile(t, path, "plain", &fakeSealer{})
+
+	if err := Compact(path, path+".compact"); err != nil {
+		t.Fatal(err)
+	}
+	s := openStore(t, path)
+	err := s.view(func(tx *bbolt.Tx) error {
+		sealed, err := markSet(tx, sealedMarkKey)
+		if err == nil && !sealed {
+			err = errors.New("the compacted store does not record that it was sealed in place")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.CompactionDue(); err != nil || due {
+		t.Errorf("CompactionDue of the compacted store = %v, %v; want false", due, err)
 	}
 }

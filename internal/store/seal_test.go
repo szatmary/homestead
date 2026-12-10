@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -368,12 +369,30 @@ func TestSealInPlace(t *testing.T) {
 	}
 }
 
-// Sealing at least one value in place leaves its plain value in the file's
-// free pages, so compaction is due; sealing none changes nothing.
+// The first SealInPlace on a store marks compaction even when it seals
+// nothing. After that, sealing at least one value in place leaves its plain
+// value in the file's free pages, so compaction is due; sealing none changes
+// nothing.
 func TestSealInPlaceMarksCompaction(t *testing.T) {
-	s, _ := newSealingStore(t)
+	path := filepath.Join(t.TempDir(), "store.db")
+	s := openStore(t, path)
+	s.SetSealer(&fakeSealer{})
 	c := newClock(clock.NewFake(epoch))
 	mustPut(t, s, c, Key{KindWorkload, "sealed"}, "v", false)
+	if n, err := s.SealInPlace(); err != nil || n != 0 {
+		t.Fatalf("the first SealInPlace of a sealed store = %d, %v; want 0", n, err)
+	}
+	if due, err := s.CompactionDue(); err != nil || !due {
+		t.Fatalf("CompactionDue after the first SealInPlace, which sealed nothing = %v, %v; want true", due, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Compact(path, path+".compact"); err != nil {
+		t.Fatal(err)
+	}
+	s = openStore(t, path)
+	s.SetSealer(&fakeSealer{})
 	if n, err := s.SealInPlace(); err != nil || n != 0 {
 		t.Fatalf("SealInPlace of a sealed store = %d, %v; want 0", n, err)
 	}
@@ -398,9 +417,10 @@ func TestSealInPlaceMarksCompaction(t *testing.T) {
 	}
 }
 
-// SealInPlace with nothing to seal commits no write transaction, which would
-// sync the disk: a node calls it as each run of its tasks starts, and after
-// each refresh of its keyring, and most calls find nothing to seal.
+// A SealInPlace after the store's first, with nothing to seal, commits no
+// write transaction, which would sync the disk: a node calls it as each run
+// of its tasks starts, and after each refresh of its keyring, and most calls
+// find nothing to seal.
 func TestSealInPlaceWithNothingToSealWritesNothing(t *testing.T) {
 	s, _ := newSealingStore(t)
 	c := newClock(clock.NewFake(epoch))
@@ -408,6 +428,9 @@ func TestSealInPlaceWithNothingToSealWritesNothing(t *testing.T) {
 	mustPut(t, s, c, Key{KindNode, "n"}, "node", false) // a kind the sealer does not seal
 	mustPut(t, s, c, Key{KindWorkload, "gone"}, "v", false)
 	if _, err := s.Delete(c, Key{KindWorkload, "gone"}); err != nil { // a marker, which has no value
+		t.Fatal(err)
+	}
+	if _, err := s.SealInPlace(); err != nil { // the store's first, which marks it sealed
 		t.Fatal(err)
 	}
 	before := committedWrites(t, s)

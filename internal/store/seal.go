@@ -74,9 +74,9 @@ func (s *Store) FirstSealed() (k Key, ok bool, err error) {
 	return k, ok, nil
 }
 
-// errNothingToSeal is what SealInPlace's transaction returns when it finds
-// no value kept plain, so that bbolt rolls the transaction back: a rolled
-// back transaction writes nothing, where a committed one, even of no change,
+// errNothingToSeal is what SealInPlace's transaction returns when it has
+// nothing to write, so that bbolt rolls the transaction back: a rolled back
+// transaction writes nothing, where a committed one, even of no change,
 // writes the file's meta page and syncs the disk.
 var errNothingToSeal = errors.New("store: no value is kept plain to seal")
 
@@ -92,19 +92,28 @@ var errNothingToSeal = errors.New("store: no value is kept plain to seal")
 // sees the value a write that began before the sealer was set keeps plain.
 // When it seals a value, it sets the compaction mark in that transaction
 // too: the plain value stays in a free page of the file, which Compact
-// drops. When it finds none, as it does in most stores each time a node
-// looks, it rolls back, and writes nothing.
+// drops.
+//
+// The first SealInPlace on a store sets the compaction mark whatever it
+// seals, and the sealed mark with it (mark.go): the plain values of records
+// removed before then may still be in free pages, though no live record
+// keeps one. A later one that finds nothing to seal, as it does in most
+// stores each time a node looks, rolls back, and writes nothing.
 func (s *Store) SealInPlace() (int, error) {
 	var sealed int
 	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		if sl == nil {
 			return errNoSealerToSealWith
 		}
+		sealedBefore, err := markSet(tx, sealedMarkKey)
+		if err != nil {
+			return err
+		}
 		plain, err := keptPlain(tx, sl)
 		if err != nil {
 			return err
 		}
-		if len(plain) == 0 {
+		if len(plain) == 0 && sealedBefore {
 			return errNothingToSeal
 		}
 		// bbolt does not allow a bucket to change while it is iterated over,
@@ -119,7 +128,12 @@ func (s *Store) SealInPlace() (int, error) {
 			}
 		}
 		sealed = len(plain)
-		return putCompactionMark(tx)
+		if !sealedBefore {
+			if err := setMark(tx, sealedMarkKey); err != nil {
+				return err
+			}
+		}
+		return setMark(tx, compactionMarkKey)
 	})
 	if errors.Is(err, errNothingToSeal) {
 		return 0, nil

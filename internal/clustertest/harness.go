@@ -120,17 +120,7 @@ func newCluster(t *testing.T, multicast bool) *Cluster {
 	t.Helper()
 	synctest.Wait() // panics outside a bubble, here rather than at the first Advance
 	fake := clock.NewFake(start)
-	c := &Cluster{t: t, clock: fake, net: newNetwork(), lan: newLAN(fake, multicast)}
-	t.Cleanup(func() {
-		for _, n := range c.nodes {
-			if n.stop != nil {
-				if err := c.stop(n); err != nil {
-					t.Error(err)
-				}
-			}
-		}
-	})
-	return c
+	return &Cluster{t: t, clock: fake, net: newNetwork(), lan: newLAN(fake, multicast)}
 }
 
 // Init starts the first node, made a cluster's first member by Bootstrap: its
@@ -298,6 +288,16 @@ func (c *Cluster) newNode(tier int) *Node {
 	c.lan.assign(n)
 	c.place(n)
 	c.nodes = append(c.nodes, n)
+	// Registered after n's directory, so that it runs before the directory
+	// is removed (testing.T.Cleanup): a node may still write its files as it
+	// stops, as when a compaction of its store ends its last run.
+	c.t.Cleanup(func() {
+		if n.stop != nil {
+			if err := c.stop(n); err != nil {
+				c.t.Error(err)
+			}
+		}
+	})
 	return n
 }
 

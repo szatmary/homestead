@@ -87,6 +87,19 @@ func TestRefreshKeyringSetsSealer(t *testing.T) {
 	}
 }
 
+// Bootstrap makes the store's first sealing, and the compaction it makes
+// due, before the node runs: the first run's pass finds no compaction due,
+// so it does not end the run and close the port that Init waited for.
+func TestBootstrapCompactsTheFoundingStore(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	if due, err := core.Store().CompactionDue(); err != nil || due {
+		t.Fatalf("CompactionDue once Bootstrap returned = %v, %v; want false", due, err)
+	}
+	if err := core.sealPass(core.held.Load()); err != nil {
+		t.Fatalf("the first run's seal pass = %v, want nil: nothing to seal, and no compaction due", err)
+	}
+}
+
 // A node that sealed its store opens it as it starts again: it loads its
 // settings, sealed, the probation period among them, once it holds the data
 // key from its wrap.
