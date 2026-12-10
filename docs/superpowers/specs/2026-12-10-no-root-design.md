@@ -6,7 +6,9 @@ Parent: `2026-12-02-homestead-architecture-design.md` (section 3,
 design (`2026-12-06-first-workload-and-doctor-design.md`, §6.4, §6.5 and
 §6.13), and puts a constraint on the storage design
 (`2026-12-10-placement-and-storage-design.md`, branch
-`placement-and-storage`).
+`placement-and-storage`). It also changes how the assistant design
+(`2026-12-09-assistant-design.md`, branch `assistant`) reads container
+logs, in its §6.2 and its plan's Task 1 (6.3 here).
 
 ## 1. Intent
 
@@ -184,6 +186,10 @@ The Podman engine of the first-workload design changes in these places:
     through a `containers.conf` in the account's home that install writes.
   - The account reads its containers' logs with `podman logs`, and gets no
     journal access. The spike checks this on Podman 4.9.3.
+  - The assistant design reads logs with `journalctl --unit=...` (its §6.2,
+    and its plan's Task 1). Under this design it reads them with `podman
+    logs --tail N --timestamps homestead-<name>` instead, as the account.
+    `Engine.Logs` keeps its signature.
 
 ### 6.3.1 What a container may reach
 
@@ -379,6 +385,21 @@ remove them. A node that comes back keeps its place in the cluster.
 ### 6.8 macOS
 
 - `_homestead` and the launchd `UserName` (6.1).
+- **The owner's example of a Mac workload is a GitHub Actions runner**
+  (2026-12-10). That discussion led to this design. What it found:
+  - A runner in a Linux container on a Mac is just a Linux runner. Jobs
+    that need macOS (Xcode, signing, Apple-only tests) need an application
+    (a native process) or a macOS VM.
+  - Without root, the daemon starts an application as `_homestead`. It
+    can't start one as another account. The runner refuses to run as root,
+    so that suits it.
+  - It also needs:
+    - placement on Macs only, and on one Mac without copies, because the
+      runner keeps state;
+    - its registration token, from secrets for workloads.
+  - GitHub advises against self-hosted runners for public repositories,
+    because a pull request from a fork can run code on the machine.
+  - The owner has not said yet what the runner would build.
 - Apple's container runtime and applications come with the Mac backend.
   That design has to find how each runs under a non-root account. The
   architecture's macOS VMs already run without root, under Apple's
