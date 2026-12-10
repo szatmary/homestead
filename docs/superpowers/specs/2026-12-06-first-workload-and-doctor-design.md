@@ -727,17 +727,32 @@ the node's journal, since the daemon can find out itself.
     lines, except those beginning `Loading source unit file` or
     `Warning:`. Podman 5.4.2 stops at the first file it cannot read, so
     someone else's broken file can be why ours made no unit.
-- **The detail reads** `Podman refused the file: <reason>`. If no line
-  gives a reason, it reads `Podman's quadlet generator made no unit from
-  the file, and its dry run gives no reason`.
+    - These lines are kept whole, but for the `quadlet-generator[PID]: `
+      prefix. The other file's name is what the user needs to find it.
+- **The detail** for each case:
+  - When a line names the file: `Podman refused the file: <reason>`.
+  - When the reason is from other lines: `Podman made no unit from the
+    file, because of a problem elsewhere: <lines>` (my call, 2026-12-10).
+    It must not read as a fault in the container's own file.
+  - If no line gives a reason: `Podman's quadlet generator made no unit
+    from the file, and its dry run gives no reason`.
 - **One dry run per reload.**
   - The dry run reads every quadlet file on the node. So the reconciler
-    runs it once for a container after each reload, and keeps the reason
-    until the next reload.
+    runs it once after a reload, and its answer serves every container
+    whose unit is not found (2026-12-10).
+  - A container keeps its reason until the next reload, or until its unit
+    is found. A reload by someone else can make the unit found; the reason
+    is then dropped, so a later refusal is read afresh.
+  - The dry run exits 0, or 1 when it found problems.
   - A dry run that fails is the container's failure, logged like the
-    engine's other failures. It fails when the generator is not at that
-    path, or takes longer than 30 seconds. The detail then says the reason
-    could not be read, and why.
+    engine's other failures. It fails when:
+    - the generator is not at that path;
+    - it takes longer than 30 seconds;
+    - it exits with any other code, which the detail names.
+
+    The detail then says the reason could not be read, and why, in plain
+    words: "took longer than 30 seconds", not Go's "context deadline
+    exceeded".
 - **A refused file leaves nothing running** (my call).
   - **Seen on the test cluster:** systemd kept the previous file's
     container running after the generator refused its changed file
@@ -749,8 +764,20 @@ the node's journal, since the daemon can find out itself.
   - **Remove stops a container's unit whenever it is not inactive,**
     whether a file made it or not. Before this, a removed container could
     go on running, with nothing managing it.
-  - **The cost:** a bad edit stops the container on each node that refuses
-    it, until the file is fixed. The page says why for each node.
+  - **Coming back from a problem elsewhere** (my call, 2026-12-10).
+    - While any container's unit is not found because of a problem
+      elsewhere, the reconciler reloads systemd once a minute.
+    - So once that file is fixed, the units come back and the containers
+      start within a minute, with no reload by hand.
+    - A refused Homestead file needs no such reload: fixing it on the page
+      writes the file, and the write reloads.
+  - **The cost:**
+    - A bad edit stops the container on each node that refuses it, until
+      the file is fixed. The page says why for each node.
+    - On Podman 5.4.2, a broken file anywhere in the directory, Homestead's
+      or not, stops every Homestead container on that node until it is
+      fixed. A reboot would do the same, since the generator then makes no
+      unit from any file.
 
 ### 6.13 Running a Doctor fix from the page
 
@@ -868,6 +895,16 @@ that fix on its node, and asks for a password when sudo needs one.
   - **The output.** While the run goes on, and after it ends, its output
     shows under the check, updated every second. Its end follows: "finished",
     or "failed with exit code N".
+  - **Following a run ends** (2026-12-10, from the final review):
+    - when it ends;
+    - when the node answers that it has no run: "<node> has no run now;
+      its Homestead may have restarted";
+    - when asking fails: "can't tell how the run is going: <error>". The
+      page never goes on saying "running" over output it can no longer
+      read.
+
+    A run already going on the node (the busy answer) shows only while it
+    goes on. Once it ends, its end shows as any run's does.
   - **The check's own result** updates from the node's next Doctor run.
 - **Left out** (my calls): cancelling a run, runs from the command-line
   tool, and showing runs started from another page.
