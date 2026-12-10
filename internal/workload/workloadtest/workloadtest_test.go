@@ -59,8 +59,9 @@ func TestEngineRunsAContainer(t *testing.T) {
 }
 
 // A test may give the machine a file Homestead did not write, a file that
-// Podman's generator makes no unit of, and a unit that a start leaves other
-// than active. A start begins systemd's count of the unit's restarts again.
+// Podman's generator makes no unit of until it is fixed, and a unit that a
+// start leaves other than active. A start begins systemd's count of the
+// unit's restarts again.
 func TestEngineControls(t *testing.T) {
 	ctx := t.Context()
 	e := New(clock.NewFake(t0))
@@ -69,13 +70,20 @@ func TestEngineControls(t *testing.T) {
 		t.Errorf("Write over a file Homestead did not write = %v, want ErrForeignFile", err)
 	}
 
-	e.SetNoUnit("broken")
+	e.SetNoUnit("broken", workload.Refusal{Detail: "Podman refused the file: x"})
 	e.Install(workload.Spec{Name: "broken", Quadlet: []byte("[Container]\n")}, workload.UnitState{})
 	if err := e.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if u := e.Unit("broken"); u.Found {
 		t.Errorf("after the Reload, the unit of a file the generator makes none of is %+v, want none", u)
+	}
+	e.ClearNoUnit("broken")
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.Unit("broken"); u != (workload.UnitState{Found: true, Active: "inactive"}) {
+		t.Errorf("after the Reload of the fixed file, its unit is %+v, want found and inactive", u)
 	}
 
 	before := t0.Add(-time.Hour)
@@ -119,14 +127,15 @@ func TestDuringFailsTheCall(t *testing.T) {
 
 // A file that Podman's generator refuses leaves the unit that an earlier
 // file made, if one runs, loaded no more but still active: Stop ends it, and
-// Refusal says why the file made none.
+// Refusals says why the file made none. Once the file is fixed, a Reload
+// makes the unit found again, as the Stop left it.
 func TestRefusedFileLeavesItsUnitRunning(t *testing.T) {
 	ctx := t.Context()
 	e := New(clock.NewFake(t0))
 	a := workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=a\n")}
+	why := workload.Refusal{Detail: "Podman refused the file: x"}
 	e.Install(a, workload.UnitState{Found: true, Active: "active", ActiveSince: t0})
-	e.SetNoUnit("a")
-	e.SetRefusal("a", "Podman refused the file: x")
+	e.SetNoUnit("a", why)
 	if err := e.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +148,42 @@ func TestRefusedFileLeavesItsUnitRunning(t *testing.T) {
 	if u, err := e.State(ctx, "a"); err != nil || u.Found || u.Active != "inactive" {
 		t.Errorf("after the Stop, the unit is %+v, %v; want not found and inactive", u, err)
 	}
-	if reason, err := e.Refusal(ctx, "a"); err != nil || reason != "Podman refused the file: x" {
-		t.Errorf("Refusal = %q, %v", reason, err)
+	refusals, err := e.Refusals(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := e.Take(), []string{"Reload", "State a", "Stop a", "State a", "Refusal a"}; !slices.Equal(got, want) {
+	if got := refusals("a"); got != why {
+		t.Errorf("the refusal of a = %+v, want %+v", got, why)
+	}
+	e.ClearNoUnit("a")
+	if got := refusals("a"); got != why {
+		t.Errorf("once the file is fixed, the refusal read before is %+v, want it as it was read, %+v", got, why)
+	}
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.Unit("a"); !u.Found || u.Active != "inactive" || !u.ActiveSince.Equal(t0) {
+		t.Errorf("after the Reload of the fixed file, the unit is %+v, want found, inactive, active last since %v", u, t0)
+	}
+	if got, want := e.Take(), []string{"Reload", "State a", "Stop a", "State a", "Refusals", "Reload"}; !slices.Equal(got, want) {
 		t.Errorf("the calls were %q, want %q", got, want)
 	}
+}
+
+// Asking Refusals for a container that SetNoUnit did not set panics: the
+// test met a unit not found that it did not expect.
+func TestRefusalsOfAContainerNotSetPanics(t *testing.T) {
+	e := New(clock.NewFake(t0))
+	refusals, err := e.Refusals(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if msg, _ := recover().(string); msg != "workloadtest: Refusals was asked for container a, which SetNoUnit did not set" {
+			t.Errorf("the refusal of a container not set panicked with %q, want the fake's refusal", msg)
+		}
+	}()
+	refusals("a")
 }
 
 // A container the machine has no unit of is inactive, as systemd answers for

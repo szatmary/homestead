@@ -30,11 +30,11 @@ func (engine) Installed(context.Context) ([]string, error) { return nil, nil }
 // Reload returns nil: with no files written, there is no unit to make of them.
 func (engine) Reload(context.Context) error { return nil }
 
-func (engine) Write(context.Context, workload.Spec) (bool, error) { return false, errNotLinux }
-func (engine) Remove(context.Context, string) error               { return errNotLinux }
-func (engine) Stop(context.Context, string) error                 { return errNotLinux }
-func (engine) Refusal(context.Context, string) (string, error)    { return "", errNotLinux }
-func (engine) Start(context.Context, string, bool) error          { return errNotLinux }
+func (engine) Write(context.Context, workload.Spec) (bool, error)  { return false, errNotLinux }
+func (engine) Remove(context.Context, string) error                { return errNotLinux }
+func (engine) Stop(context.Context, string) error                  { return errNotLinux }
+func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }
+func (engine) Start(context.Context, string, bool) error           { return errNotLinux }
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }

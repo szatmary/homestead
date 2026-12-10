@@ -25,8 +25,17 @@ var (
 	before = t0.Add(-time.Hour)                            // a time before the daemon started
 )
 
-// refused is the detail of a container whose file Podman refused.
-const refused = "Podman refused the file: unsupported key 'Memory' in group 'Container'"
+// Why Podman made no unit of a container's file: refused and refusedCpus, a
+// fault in the file itself; elsewhere, someone else's file that it cannot
+// read.
+var (
+	refused     = workload.Refusal{Detail: "Podman refused the file: unsupported key 'Memory' in group 'Container'"}
+	refusedCpus = workload.Refusal{Detail: "Podman refused the file: unsupported key 'Cpus' in group 'Container'"}
+	elsewhere   = workload.Refusal{
+		Detail:    `Podman made no unit from the file, because of a problem elsewhere: error loading "/etc/containers/systemd/other.container", file contains line 3: "[[Container": invalid line`,
+		Elsewhere: true,
+	}
+)
 
 // spec returns the container name, at version: each version is another
 // file.
@@ -339,15 +348,14 @@ func TestStateMapping(t *testing.T) {
 		{"inactive", workload.UnitState{Found: true, Active: "inactive"}, "inactive", workload.Status{State: workload.StateStopped}},
 		{"deactivating", workload.UnitState{Found: true, Active: "deactivating"}, "", workload.Status{State: workload.StateStopped}},
 		{"failed", workload.UnitState{Found: true, Active: "failed", Result: "exit-code"}, "failed", workload.Status{State: workload.StateFailed, Detail: "exit-code", NextStart: t0.Add(workload.StartLimit)}},
-		{"not found", workload.UnitState{Active: "inactive"}, "", workload.Status{State: workload.StateFailed, Detail: refused}},
+		{"not found", workload.UnitState{Active: "inactive"}, "", workload.Status{State: workload.StateFailed, Detail: refused.Detail}},
 		{"unknown", workload.UnitState{Found: true, Active: "maintenance"}, "", workload.Status{State: workload.StateFailed, Detail: `systemd reports the unit's state as "maintenance"`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reconcile(t, func(x *harness) {
 				x.engine.Install(spec("a", 1), tc.unit)
 				if !tc.unit.Found {
-					x.engine.SetNoUnit("a")
-					x.engine.SetRefusal("a", refused)
+					x.engine.SetNoUnit("a", refused)
 				}
 				if tc.startsTo != "" {
 					x.engine.SetStartsTo("a", tc.startsTo)
@@ -363,13 +371,12 @@ func TestStateMapping(t *testing.T) {
 	}
 	t.Run("not found after a reload", func(t *testing.T) {
 		reconcile(t, func(x *harness) {
-			x.engine.SetNoUnit("a")
-			x.engine.SetRefusal("a", refused)
+			x.engine.SetNoUnit("a", refused)
 			x.r.SetChecks(workloadtest.CanRun)
 			x.r.SetList([]workload.Spec{spec("a", 1)})
 			x.start()
-			x.wantActions("Write a", "Reload", "Refusal a")
-			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+			x.wantActions("Write a", "Reload", "Refusals")
+			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
 		})
 	})
 }
@@ -717,23 +724,22 @@ func TestRemoveAll(t *testing.T) {
 // engine reloads (spec §6.12). No start is due for it.
 func TestNotFoundShowsTheRefusal(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
+		x.engine.SetNoUnit("a", refused)
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
 		x.start()
-		x.wantActions("Write a", "Reload", "Refusal a")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
 
 		x.after(workload.PassInterval)
 		x.after(workload.PassInterval)
 		x.wantActions("Write a", "Write a") // the same reason, kept: no new dry run
 
-		x.engine.SetRefusal("a", "Podman refused the file: unsupported key 'Cpus' in group 'Container'")
+		x.engine.SetNoUnit("a", refusedCpus)
 		x.r.SetList([]workload.Spec{spec("a", 2)})
 		x.settle()
-		x.wantActions("Write a", "Reload", "Refusal a")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "Podman refused the file: unsupported key 'Cpus' in group 'Container'"})
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refusedCpus.Detail})
 	})
 }
 
@@ -741,16 +747,15 @@ func TestNotFoundShowsTheRefusal(t *testing.T) {
 // reason: a reload for another container's file asks again.
 func TestAnotherContainersReloadAsksForTheRefusalAgain(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
+		x.engine.SetNoUnit("a", refused)
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
 		x.start()
-		x.wantActions("Write a", "Reload", "Refusal a")
+		x.wantActions("Write a", "Reload", "Refusals")
 
 		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
 		x.settle()
-		x.wantActions("Write a", "Write b", "Reload", "Refusal a", "Restart b")
+		x.wantActions("Write a", "Write b", "Reload", "Refusals", "Restart b")
 	})
 }
 
@@ -758,9 +763,8 @@ func TestAnotherContainersReloadAsksForTheRefusalAgain(t *testing.T) {
 // so, and it is logged once.
 func TestRefusalErrorIsTheContainersFailure(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
-		x.engine.During("Refusal a", failWith(errors.New("no generator at /usr/lib/generator")))
+		x.engine.SetNoUnit("a", refused)
+		x.engine.During("Refusals", failWith(errors.New("no generator at /usr/lib/generator")))
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
 		x.start()
@@ -770,9 +774,9 @@ func TestRefusalErrorIsTheContainersFailure(t *testing.T) {
 		x.after(workload.PassInterval)
 		x.lines.Want(x.t) // the same error: not logged again
 
-		x.engine.During("Refusal a", nil)
+		x.engine.During("Refusals", nil)
 		x.after(workload.PassInterval)
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
 		x.lines.Want(x.t, "INFO the engine's calls for the container work again container=a")
 	})
 }
@@ -789,28 +793,26 @@ func TestRefusedFileStopsTheOldContainer(t *testing.T) {
 		x.wantActions("Write a", "Reload")
 		x.wantStatuses(running("a", before, 0))
 
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
+		x.engine.SetNoUnit("a", refused)
 		x.r.SetList([]workload.Spec{spec("a", 2)})
 		x.settle()
-		x.wantActions("Write a", "Reload", "Stop a", "Refusal a")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+		x.wantActions("Write a", "Reload", "Stop a", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
 
 		x.after(workload.PassInterval)
 		x.wantActions("Write a") // stopped, and nothing starts it until its file changes
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
 	})
 }
 
 // A container whose unit is not found and not running needs no stop.
 func TestNotFoundAndInactiveIsNotStopped(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
+		x.engine.SetNoUnit("a", refused)
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
 		x.start()
-		x.wantActions("Write a", "Reload", "Refusal a")
+		x.wantActions("Write a", "Reload", "Refusals")
 		x.after(workload.PassInterval)
 		x.wantActions("Write a")
 	})
@@ -820,12 +822,200 @@ func TestNotFoundAndInactiveIsNotStopped(t *testing.T) {
 // way, and a unit that still runs from it is stopped.
 func TestNoListYetShowsTheRefusal(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.SetNoUnit("a")
-		x.engine.SetRefusal("a", refused)
+		x.engine.SetNoUnit("a", refused)
 		x.engine.Install(spec("a", 1), workload.UnitState{Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantActions("Stop a", "Refusal a")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused})
+		x.wantActions("Stop a", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+	})
+}
+
+// notFound is the status of the container name, whose unit is not found, for
+// why.
+func notFound(name string, why workload.Refusal) workload.Status {
+	return workload.Status{Name: name, State: workload.StateFailed, Detail: why.Detail}
+}
+
+// writes is n passes' calls that only write the file of a, which is as the
+// list has it: no reload, and no start.
+func writes(n int) []string {
+	return slices.Repeat([]string{"Write a"}, n)
+}
+
+// passesPerReload is how many passes come in a ReloadLimit.
+const passesPerReload = int(workload.ReloadLimit / workload.PassInterval)
+
+// The engine reads why it made no unit of every file at once: one reading,
+// after a reload, serves every container whose unit is not found (spec
+// §6.12, "One dry run per reload").
+func TestOneReadingOfRefusalsServesEveryContainer(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.SetNoUnit("b", refusedCpus)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", refused), notFound("b", refusedCpus))
+	})
+}
+
+// A reading that fails is the failure of each container that needed it,
+// each logged. It is read again once a pass, not once for each container,
+// until it works; then each container keeps its reason.
+func TestAFailedReadingOfRefusalsIsReadOnceAPass(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.SetNoUnit("b", refusedCpus)
+		x.engine.During("Refusals", failWith(errors.New("no generator at /usr/lib/generator")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Refusals")
+		const detail = "no unit was made from the file, and reading why failed: no generator at /usr/lib/generator"
+		x.wantStatuses(
+			workload.Status{Name: "a", State: workload.StateFailed, Detail: detail},
+			workload.Status{Name: "b", State: workload.StateFailed, Detail: detail},
+		)
+		logged := slices.Sorted(slices.Values(x.lines.Take())) // the containers' failures, in no order
+		if want := []string{
+			"ERROR an engine call for the container failed container=a err=read why no unit was made: no generator at /usr/lib/generator",
+			"ERROR an engine call for the container failed container=b err=read why no unit was made: no generator at /usr/lib/generator",
+		}; !slices.Equal(logged, want) {
+			x.t.Errorf("logged %q, want %q", logged, want)
+		}
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Refusals")
+
+		x.engine.During("Refusals", nil)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Refusals")
+		x.wantStatuses(notFound("a", refused), notFound("b", refusedCpus))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b")
+	})
+}
+
+// A unit found ends its container's reason. A reload by someone else can
+// make it found; a later refusal is then read afresh, and not shown as the
+// old one (spec §6.12).
+func TestAFoundUnitEndsItsReason(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+
+		// Someone else makes the generator make the unit, and reloads.
+		x.engine.ClearNoUnit("a")
+		if err := x.engine.Reload(x.t.Context()); err != nil {
+			x.t.Fatal(err)
+		}
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Write a", "Restart a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0))
+
+		// Then makes it refuse the file for another reason, and reloads.
+		x.engine.SetNoUnit("a", refusedCpus)
+		if err := x.engine.Reload(x.t.Context()); err != nil {
+			x.t.Fatal(err)
+		}
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Write a", "Stop a", "Refusals")
+		x.wantStatuses(notFound("a", refusedCpus))
+	})
+}
+
+// A refused file, once fixed on the page, is written, and the write reloads:
+// its unit is found, the container starts, and its reason is gone. While it
+// is refused, a file of its own brings no reload for a problem elsewhere
+// (spec §6.12).
+func TestRecoversOnceTheRefusedFileIsFixed(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+
+		for range 2 * passesPerReload {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(2 * passesPerReload)...)
+		x.wantStatuses(notFound("a", refused))
+
+		x.engine.ClearNoUnit("a")
+		x.r.SetList([]workload.Spec{spec("a", 2)})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.ReloadLimit), 0))
+	})
+}
+
+// While a problem elsewhere keeps a container's unit away, the reconciler
+// reloads the engine once a ReloadLimit, and reads why again after each
+// reload. Once that problem is fixed, the next such reload makes the unit:
+// the container starts, its reason is gone, and the reloads stop (spec
+// §6.12, "Coming back from a problem elsewhere").
+func TestRecoversOnceAProblemElsewhereIsFixed(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", elsewhere)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(passesPerReload - 1)...)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		x.engine.ClearNoUnit("a") // someone fixes their file
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(passesPerReload - 1)...)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.ReloadLimit), 0))
+
+		for range 2 * passesPerReload {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(2 * passesPerReload)...)
+	})
+}
+
+// With no list yet, a problem elsewhere reloads the engine too: at the next
+// pass, as the reconciler has made no reload yet, then once a ReloadLimit.
+// Once the problem is fixed, the container starts.
+func TestNoListYetReloadsForAProblemElsewhere(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Active: "inactive"}) // the generator made no unit of it as the node started
+		x.engine.SetNoUnit("a", elsewhere)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantActions("Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Refusals")
+
+		x.engine.ClearNoUnit("a")
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions()
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Start a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval+workload.ReloadLimit), 0))
 	})
 }

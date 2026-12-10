@@ -23,12 +23,12 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // container, and the unit of each that a Reload makes, inactive. A file that
 // Podman's generator makes no unit of (SetNoUnit) leaves the unit of an
 // earlier file as it was, loaded no more: it may run on, as systemd keeps it.
-// A start
-// leaves a unit active from the clock's time, as though its job ran at once,
-// with systemd's count of its restarts begun again from zero, as systemd's
-// own start does. Its Checks are CanRun until SetChecks. It records each
-// call, which During may make do something more, and is safe to use from
-// several goroutines at once.
+// Once the generator makes the unit again (ClearNoUnit), a Reload makes it
+// found again, as it was left. A start leaves a unit active from the clock's
+// time, as though its job ran at once, with systemd's count of its restarts
+// begun again from zero, as systemd's own start does. Its Checks are CanRun
+// until SetChecks. It records each call, which During may make do something
+// more, and is safe to use from several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
@@ -37,10 +37,9 @@ type Engine struct {
 	files    map[string][]byte             // by container
 	units    map[string]workload.UnitState // by container
 	foreign  map[string]bool               // the containers whose files Homestead did not write
-	noUnit   map[string]bool               // the containers whose files Podman's generator makes no unit of
+	noUnit   map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
 	startsTo map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
-	refusals map[string]string             // what Refusal returns, by container
-	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "Refusal a"
+	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "Refusals"
 	during   map[string]func(ctx context.Context) error
 }
 
@@ -54,9 +53,8 @@ func New(c clock.Clock) *Engine {
 		files:    map[string][]byte{},
 		units:    map[string]workload.UnitState{},
 		foreign:  map[string]bool{},
-		noUnit:   map[string]bool{},
+		noUnit:   map[string]workload.Refusal{},
 		startsTo: map[string]string{},
-		refusals: map[string]string{},
 		during:   map[string]func(context.Context) error{},
 	}
 }
@@ -138,7 +136,8 @@ func (e *Engine) Stop(ctx context.Context, name string) error {
 
 // Reload makes the unit of each file that has none, inactive, but for the
 // files Podman's generator makes no unit of (SetNoUnit): the unit an earlier
-// file made, if there is one, stays, no more found.
+// file made, if there is one, stays, no more found. A unit no more found is
+// found again once the generator makes it (ClearNoUnit), as it was left.
 func (e *Engine) Reload(ctx context.Context) error {
 	if err := e.call(ctx, "Reload"); err != nil {
 		return err
@@ -147,14 +146,18 @@ func (e *Engine) Reload(ctx context.Context) error {
 	defer e.mu.Unlock()
 	for name := range e.files {
 		u, ok := e.units[name]
+		_, noUnit := e.noUnit[name]
 		switch {
-		case e.noUnit[name]:
+		case noUnit:
 			u.Found = false
 			if ok {
 				e.units[name] = u
 			}
 		case !ok:
 			e.units[name] = workload.UnitState{Found: true, Active: "inactive"}
+		case !u.Found:
+			u.Found = true
+			e.units[name] = u
 		}
 	}
 	return nil
@@ -198,18 +201,23 @@ func (e *Engine) State(ctx context.Context, name string) (workload.UnitState, er
 	return u, nil
 }
 
-// Refusal returns what SetRefusal set for the container name.
-func (e *Engine) Refusal(ctx context.Context, name string) (string, error) {
-	if err := e.call(ctx, "Refusal "+name); err != nil {
-		return "", err
+// Refusals returns why the generator makes no unit of each file, as SetNoUnit
+// set it when Refusals ran. Asking its answer for a container that SetNoUnit
+// did not set panics: the test met a unit not found that it did not expect.
+func (e *Engine) Refusals(ctx context.Context) (workload.Refusals, error) {
+	if err := e.call(ctx, "Refusals"); err != nil {
+		return nil, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	reason, ok := e.refusals[name]
-	if !ok {
-		return "", fmt.Errorf("workloadtest: no refusal set for container %s", name)
-	}
-	return reason, nil
+	whys := maps.Clone(e.noUnit)
+	return func(name string) workload.Refusal {
+		why, ok := whys[name]
+		if !ok {
+			panic("workloadtest: Refusals was asked for container " + name + ", which SetNoUnit did not set")
+		}
+		return why
+	}, nil
 }
 
 // SetChecks makes Checks return checks from now on.
@@ -251,20 +259,22 @@ func (e *Engine) SetForeign(name string) {
 }
 
 // SetNoUnit makes Podman's generator make no unit of the file of the
-// container name.
-func (e *Engine) SetNoUnit(name string) {
+// container name, from the next Reload on, and Refusals give why for it.
+// why says whether the problem is the file's own or elsewhere; the fake
+// makes no unit of this file alone either way.
+func (e *Engine) SetNoUnit(name string, why workload.Refusal) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.noUnit[name] = true
+	e.noUnit[name] = why
 }
 
-// SetRefusal makes Refusal return reason for the container name, from now
-// on. A Refusal for a container with none set is an error: a test that
-// expects no dry run notices one.
-func (e *Engine) SetRefusal(name, reason string) {
+// ClearNoUnit undoes SetNoUnit, as when the file, or the problem elsewhere,
+// is fixed: from the next Reload on, Podman's generator makes the unit of
+// the container's file again.
+func (e *Engine) ClearNoUnit(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.refusals[name] = reason
+	delete(e.noUnit, name)
 }
 
 // SetStartsTo makes a start leave the unit of the container name in the

@@ -1,7 +1,6 @@
 package podman
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -256,31 +255,17 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 	return st, nil
 }
 
-// Refusal runs the generator's dry run, which reads every quadlet file on the
-// node as systemd's run did, and picks the reason for the container's file
-// out of what it says (spec §6.12). The dry run exits 1 when any file has a
-// problem, which is expected; only a failure to run it is an error.
-func (e *engine) Refusal(ctx context.Context, name string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, dryRunTimeout)
-	defer cancel()
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, e.generatorPath, "--dryrun")
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err() // the bound or the caller ended it, and killed it
-		} else if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.Exited() {
-			err = nil // the generator's exit code says there were problems
-		}
-		if err != nil {
-			return "", fmt.Errorf("run %s --dryrun: %w", e.generatorPath, err)
-		}
+// Refusals runs the generator's dry run once, and picks the reason for each
+// container's file out of what it says (spec §6.12).
+func (e *engine) Refusals(ctx context.Context) (workload.Refusals, error) {
+	stderr, err := dryRun(ctx, e.generatorPath, dryRunTimeout)
+	if err != nil {
+		return nil, err
 	}
-	file := fileName(name)
-	if reason := refusal(stderr.String(), file, filepath.Join(e.dir, file)); reason != "" {
-		return "Podman refused the file: " + reason, nil
-	}
-	return "Podman's quadlet generator made no unit from the file, and its dry run gives no reason", nil
+	return func(name string) workload.Refusal {
+		file := fileName(name)
+		return refusal(stderr, file, filepath.Join(e.dir, file))
+	}, nil
 }
 
 // isNoSuchUnit says whether err is systemd's answer that it has no unit of

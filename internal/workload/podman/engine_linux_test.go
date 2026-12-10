@@ -3,7 +3,6 @@ package podman
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -328,67 +327,38 @@ func TestRemoveForeignStopsNothing(t *testing.T) {
 	}
 }
 
-// generatorAt writes a generator script that prints stderr to its standard
-// error, and exits with code, in a new directory, and returns its path.
-func generatorAt(t *testing.T, stderr string, code int) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "generator")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\ncat >&2 <<'END'\n%s\nEND\nexit %d\n", path+".args", stderr, code)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// The reason is read from the generator's dry run, which the generator ends
-// with an exit code of 1 when any file has a problem: that is no failure.
-func TestRefusalRunsTheGeneratorsDryRun(t *testing.T) {
+// Refusals runs the generator's dry run once, and its answer serves every
+// container, each by its file in the engine's directory: a line that names
+// one container's file is that container's reason, and a problem elsewhere
+// for any other.
+func TestRefusalsRunsOneDryRunForEveryContainer(t *testing.T) {
 	dir := t.TempDir()
 	e := testEngine(dir, nil)
-	e.generatorPath = generatorAt(t, `converting "homestead-a.container": unsupported key 'Memory' in group 'Container' in `+dir+`/homestead-a.container`, 1)
-	got, err := e.Refusal(context.Background(), "a")
+	line := `converting "homestead-a.container": unsupported key 'Memory' in group 'Container' in ` + dir + `/homestead-a.container`
+	e.generatorPath = generatorAt(t, line, 1)
+	refusals, err := e.Refusals(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Podman refused the file: unsupported key 'Memory' in group 'Container'"; got != want {
-		t.Errorf("Refusal = %q, want %q", got, want)
-	}
-	args, err := os.ReadFile(e.generatorPath + ".args")
-	if err != nil {
+	if err := os.Remove(e.generatorPath); err != nil { // the answer runs nothing again
 		t.Fatal(err)
 	}
-	if string(args) != "--dryrun\n" {
-		t.Errorf("the generator ran with arguments %q, want only --dryrun", args)
+	for name, want := range map[string]workload.Refusal{
+		"a": {Detail: "Podman refused the file: unsupported key 'Memory' in group 'Container'"},
+		"b": {Detail: "Podman made no unit from the file, because of a problem elsewhere: " + line, Elsewhere: true},
+	} {
+		if got := refusals(name); got != want {
+			t.Errorf("the refusal of %s = %+v, want %+v", name, got, want)
+		}
 	}
 }
 
-func TestRefusalWithNoReasonSaysSo(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
-	e.generatorPath = generatorAt(t, "Loading source unit file x", 0)
-	got, err := e.Refusal(context.Background(), "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "Podman's quadlet generator made no unit from the file, and its dry run gives no reason"; got != want {
-		t.Errorf("Refusal = %q, want %q", got, want)
-	}
-}
-
-func TestRefusalWithNoGenerator(t *testing.T) {
+// A dry run that fails is Refusals' error.
+func TestRefusalsWithNoGenerator(t *testing.T) {
 	e := testEngine(t.TempDir(), nil)
 	e.generatorPath = filepath.Join(t.TempDir(), "no-such-generator")
-	if _, err := e.Refusal(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), e.generatorPath) {
-		t.Errorf("Refusal = %v, want an error that names %s", err, e.generatorPath)
-	}
-}
-
-func TestRefusalEndedByItsContextIsAnError(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
-	e.generatorPath = generatorAt(t, "", 1)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := e.Refusal(ctx, "a"); !errors.Is(err, context.Canceled) {
-		t.Errorf("Refusal = %v, want it to wrap context.Canceled", err)
+	if _, err := e.Refusals(context.Background()); err == nil || !strings.Contains(err.Error(), e.generatorPath) {
+		t.Errorf("Refusals = %v, want an error that names %s", err, e.generatorPath)
 	}
 }
 

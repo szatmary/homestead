@@ -25,6 +25,13 @@ const PassInterval = 10 * time.Second
 // restarted at once.
 const StartLimit = time.Minute
 
+// ReloadLimit is the least time between two reloads the reconciler makes
+// while a problem elsewhere keeps a container's unit away
+// (Refusal.Elsewhere): once that problem is fixed, the next reload makes the
+// unit, and the container starts, with no reload by hand (spec §6.12). A
+// changed file reloads at once.
+const ReloadLimit = time.Minute
+
 // The calls for the node as a whole that a pass makes, as their failures
 // name them.
 const (
@@ -61,11 +68,16 @@ type Reconciler struct {
 
 	// Only Run's goroutine uses the rest.
 	containers map[string]*container // what the passes remember of each container
-	// reloadDue is whether a file changed or was removed, and the engine
-	// has not reloaded since. It is true at first: a daemon that stopped
-	// between a write and its reload left one due, and the file it wrote
-	// is no change to the next.
+	// reloadDue is whether a file changed or was removed, or a reload
+	// failed, and the engine has not reloaded since. It is true at first: a
+	// daemon that stopped between a write and its reload left one due, and
+	// the file it wrote is no change to the next.
 	reloadDue bool
+	reloaded  time.Time // when the reconciler last reloaded the engine; zero until it has
+	// refusals reads the engine's Refusals for the pass that runs, once at
+	// most: the first container that needs them reads them, and the answer,
+	// or the error, serves every other.
+	refusals func() (Refusals, error)
 }
 
 // container is what the reconciler remembers of a container between
@@ -78,11 +90,13 @@ type container struct {
 	restarts    int       // Status.Restarts
 	systemdSeen bool      // whether its unit's SystemdRestarts has been read
 	systemd     int       // its unit's SystemdRestarts, as last read
-	// refusal is the engine's reason for making no unit of its file, once it
-	// gave one since the engine last reloaded or the file last changed; ""
-	// until then. Any reload can change any unit, and someone else's broken
-	// file can be the reason, so each reload ends every container's.
-	refusal string
+	// refusal is the engine's reason for making no unit of its file, read
+	// since the engine last reloaded; nil while none is known. Any reload can
+	// change any unit, and someone else's broken file can be the reason, so
+	// each reload ends every container's. A reload by someone else can make
+	// the unit too, so finding it ends the container's, and a later refusal
+	// is read afresh (spec §6.12).
+	refusal *Refusal
 }
 
 // NewReconciler returns the Reconciler of e. It logs the failures of e's
@@ -176,6 +190,7 @@ func (r *Reconciler) pass(ctx context.Context) {
 		r.report(r.blocked(list, check))
 		return
 	}
+	r.refusals = sync.OnceValues(func() (Refusals, error) { return r.engine.Refusals(ctx) })
 	var o *outcome
 	if listed {
 		o = r.runList(ctx, list)
@@ -206,11 +221,15 @@ func (r *Reconciler) blocked(list []Spec, check doctor.Check) []Status {
 
 // runInstalled is a pass with no list yet (step 1): the node runs what its
 // files say, starting each container installed by step 4's rules, and
-// reports those. It writes and removes nothing.
+// reports those. It writes and removes nothing, and reloads the engine only
+// for a problem elsewhere (reloadForElsewhere).
 func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	o := newOutcome()
 	names, err := r.engine.Installed(ctx)
 	o.called(callList, err)
+	if r.reloadForElsewhere() {
+		r.reload(ctx, o) // a failure is the node's, in o
+	}
 	for _, name := range names {
 		o.add(r.runUnit(ctx, name, r.container(name)))
 	}
@@ -218,8 +237,9 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 }
 
 // runList is a pass with a list (steps 3 to 5): it makes the files match
-// list, reloads the engine if any changed, then starts what should run, and
-// reports each container in list.
+// list, reloads the engine if any changed, or for a problem elsewhere
+// (reloadForElsewhere), then starts what should run, and reports each
+// container in list.
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -261,15 +281,8 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	}
 
 	var reloadErr error
-	if r.reloadDue {
-		reloadErr = r.engine.Reload(ctx)
-		o.called(callReload, reloadErr)
-		r.reloadDue = reloadErr != nil
-		if reloadErr == nil {
-			for _, c := range r.containers {
-				c.refusal = ""
-			}
-		}
+	if r.reloadDue || r.reloadForElsewhere() {
+		reloadErr = r.reload(ctx, o)
 	}
 
 	for _, name := range written {
@@ -283,6 +296,39 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		o.add(r.runUnit(ctx, name, c))
 	}
 	return o
+}
+
+// reload reloads the engine, adding the call to o, and returns its error.
+// Once it reloads, no container's reason for having no unit holds: any
+// reload can change any unit.
+func (r *Reconciler) reload(ctx context.Context, o *outcome) error {
+	err := r.engine.Reload(ctx)
+	o.called(callReload, err)
+	r.reloadDue = err != nil
+	if err == nil {
+		r.reloaded = r.clock.Now()
+		for _, c := range r.containers {
+			c.refusal = nil
+		}
+	}
+	return err
+}
+
+// reloadForElsewhere says whether a reload is due for a problem elsewhere
+// (spec §6.12): a container's unit is not found because of one, as the
+// reason it keeps says, and the reconciler has made no reload for
+// ReloadLimit, or none yet. Its own refused file is no such problem: fixing
+// it writes the file, and the write reloads.
+func (r *Reconciler) reloadForElsewhere() bool {
+	if !r.reloaded.IsZero() && r.clock.Now().Sub(r.reloaded) < ReloadLimit {
+		return false
+	}
+	for _, c := range r.containers {
+		if c.refusal != nil && c.refusal.Elsewhere {
+			return true
+		}
+	}
+	return false
 }
 
 // runUnit starts the container's unit if it should run (step 4), and
@@ -327,32 +373,36 @@ func (r *Reconciler) unitStatus(ctx context.Context, name string, c *container, 
 	return c.status(name, u, err)
 }
 
-// refused returns the status of a container whose unit is not found, u: failed,
-// with the engine's reason. Nothing starts it until its file changes. A unit
-// that still runs, from a file since refused, is stopped first: the node runs
-// what the file says, or nothing (spec §6.12). That stop is no restart.
+// refused returns the status of a container whose unit is not found, u:
+// failed, with the engine's reason, read once a pass for every container that
+// needs one (refusals). Nothing starts it until a reload makes its unit. A
+// unit that still runs, from a file since refused, is stopped first: the node
+// runs what the file says, or nothing (spec §6.12). That stop is no restart.
 func (r *Reconciler) refused(ctx context.Context, name string, c *container, u UnitState) (Status, error) {
 	if u.Active != "inactive" {
 		if err := r.engine.Stop(ctx, name); err != nil {
 			return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit: %w", err)
 		}
 	}
-	if c.refusal == "" {
-		reason, err := r.engine.Refusal(ctx, name)
+	if c.refusal == nil {
+		refusals, err := r.refusals()
 		if err != nil {
 			detail := "no unit was made from the file, and reading why failed: " + err.Error()
 			return c.failed(name, detail, time.Time{}), fmt.Errorf("read why no unit was made: %w", err)
 		}
-		c.refusal = reason
+		refusal := refusals(name)
+		c.refusal = &refusal
 	}
-	return c.failed(name, c.refusal, time.Time{}), nil
+	return c.failed(name, c.refusal.Detail, time.Time{}), nil
 }
 
-// read reads the container's unit, and takes in what it says.
+// read reads the container's unit, and takes in what it says. A unit found
+// ends the container's reason for having none.
 func (r *Reconciler) read(ctx context.Context, name string, c *container) (UnitState, error) {
 	u, err := r.engine.State(ctx, name)
 	if err == nil && u.Found {
 		c.observe(u)
+		c.refusal = nil
 	}
 	return u, err
 }
@@ -422,11 +472,11 @@ func (o *outcome) add(s Status, err error) {
 }
 
 // fileChanged takes in that the container's file changed: its unit is to
-// be restarted, at once, and the reason the old file got no unit is no more.
+// be restarted, at once. The reason the old file got no unit ends with the
+// reload the change calls for.
 func (c *container) fileChanged() {
 	c.restartDue = true
 	c.lastStart = time.Time{}
-	c.refusal = ""
 }
 
 // needsStart says whether the container's unit, in state u, is to be
@@ -479,9 +529,8 @@ func (c *container) observe(u UnitState) {
 
 // status returns the container's status, by spec §6.4's table, from what
 // reading its unit returned, u, which is found, or err, and from its last
-// start. It returns
-// the error of the container's call that failed, too: the read, or the
-// start.
+// start. It returns the error of the container's call that failed, too: the
+// read, or the start.
 func (c *container) status(name string, u UnitState, err error) (Status, error) {
 	switch {
 	case err != nil:

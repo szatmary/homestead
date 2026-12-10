@@ -76,6 +76,19 @@ type UnitState struct {
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
 }
 
+// Refusal is why the engine made no unit of a container's file.
+type Refusal struct {
+	Detail string // why, as the page shows it; never ""
+	// Elsewhere says the reason is a problem outside the container's file,
+	// such as someone else's file that Podman cannot read: once that is
+	// fixed, a reload makes the unit, with no change to the file.
+	Elsewhere bool
+}
+
+// Refusals gives the Refusal of the container name, from one reading of
+// every file (Engine.Refusals).
+type Refusals func(name string) Refusal
+
 // ErrForeignFile refuses to overwrite a file that Homestead did not write.
 var ErrForeignFile = errors.New("workload: a file Homestead did not write has this container's name")
 
@@ -108,11 +121,14 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
-	// Refusal returns, as the detail the page shows, why the engine made no
-	// unit of the container's file: in Podman's case, its generator's words
-	// from a dry run (spec §6.12). The reconciler calls it once per reload
-	// for a container whose unit is not found.
-	Refusal(ctx context.Context, name string) (string, error)
+	// Refusals reads why the engine made no unit of each file as the files
+	// are now: in Podman's case, from one dry run of its generator, which
+	// reads them all (spec §6.12). Its answer gives a reason for any
+	// container, never "". The reconciler calls it at most once a pass, when
+	// a container whose unit is not found has no reason kept: so once after
+	// each reload, its answer serving every such container, and again only
+	// once it failed, or a reload by someone else took a unit away.
+	Refusals(ctx context.Context) (Refusals, error)
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote
