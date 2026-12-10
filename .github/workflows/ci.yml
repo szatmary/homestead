@@ -1,10 +1,16 @@
 # Checks every push and pull request:
-#   - go: vet and the race-detecting tests, on each platform Homestead runs
-#     on. Linux code, such as the Podman engine, is built and tested only on
-#     Linux, and macOS code only on macOS.
-#   - checks: formatting, go.mod, the generated code against proto/, the web
-#     page's type check and unit tests, and the release's three binaries.
-#   - e2e: the page against two real daemons, in Chromium and WebKit.
+#   - go: vet and the race-detecting tests, on Linux amd64 and arm64. Linux
+#     code, such as the Podman engine, is built and tested only on Linux.
+#   - checks: formatting, go.mod, the generated code against proto/, vet of
+#     the macOS build, the web page's type check and unit tests, and the
+#     release's three binaries.
+#   - e2e: the page against two real daemons on macOS, in Chromium and
+#     WebKit.
+#
+# The Go tests don't run on GitHub's macOS runners. Those are virtual
+# machines with no route for multicast, which the local-network tests send,
+# and a virtual GPU that reports none of the statistics the GPU test reads.
+# Run them on a real Mac: make test.
 name: ci
 
 on:
@@ -25,9 +31,8 @@ jobs:
       fail-fast: false
       matrix:
         # Linux on amd64 and on arm64, the Raspberry Pi's architecture, on
-        # the two Ubuntu releases Homestead supports; and macOS on Apple
-        # silicon.
-        runner: [ubuntu-26.04, ubuntu-24.04-arm, macos-26]
+        # the two Ubuntu releases Homestead supports.
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -70,6 +75,9 @@ jobs:
 
       - name: go.mod and go.sum are tidy
         run: go mod tidy -diff
+
+      - name: Vet the macOS build
+        run: GOOS=darwin GOARCH=arm64 go vet ./...
 
       - name: The generated code matches proto/
         run: |
