@@ -181,7 +181,7 @@ func diskStateOf(d nodeinfo.DiskState) (pb.DiskEncryption, string) {
 
 // missesDataKey reports whether this node's store holds no live wrap of the
 // current data key, dataKey, for node id (spec §8): while the store names no
-// current data key, as secrets.Keyring.HoldsCurrent finds, no node holds
+// current data key, as secrets.Keyring.HeldCurrent finds, no node holds
 // one.
 func (s nodesService) missesDataKey(id uuid.UUID, dataKey string) (bool, error) {
 	if dataKey == "" {

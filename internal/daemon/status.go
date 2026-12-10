@@ -122,7 +122,7 @@ func (c *Core) missingDataKey() (bool, error) {
 	var holds bool
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) error {
 		var err error
-		holds, err = k.HoldsCurrent(s)
+		_, holds, err = k.HeldCurrent(s)
 		return err
 	})
 	switch {

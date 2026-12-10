@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"crypto/cipher"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -103,15 +102,6 @@ func (v *ValueSealer) Open(k store.Key, sealed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: open %s/%s with data key %s: %w", k.Kind, k.ID, keyID, err)
 	}
 	return plain, nil
-}
-
-// newCipher returns the AEAD that seals and opens under dk.
-func newCipher(dk DataKey) (cipher.AEAD, error) {
-	aead, err := chacha20poly1305.NewX(dk.Key[:])
-	if err != nil {
-		return nil, fmt.Errorf("secrets: create cipher for data key %s: %w", dk.ID, err)
-	}
-	return aead, nil
 }
 
 // valueAAD is the kind, the ID and the key ID, NUL-separated.

@@ -32,7 +32,7 @@ func sealedAtRest(t *testing.T, nodes ...*Node) func() bool {
 	return func() bool {
 		for _, n := range nodes {
 			s := n.Core.Store()
-			holdsKey, err := n.Core.Keyring().HoldsCurrent(s)
+			_, holdsKey, err := n.Core.Keyring().HeldCurrent(s)
 			if err != nil {
 				t.Fatalf("%s: %v", n.Name, err)
 			}

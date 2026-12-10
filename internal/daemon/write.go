@@ -327,16 +327,12 @@ func (c *Core) refreshKeyring() error {
 		return err
 	}
 	c.reportUnusable(unusable)
-	holds, err := h.keyring.HoldsCurrent(h.store)
+	dk, holds, err := h.keyring.HeldCurrent(h.store)
 	if err != nil {
 		return err
 	}
 	c.eligibility.SetHoldsKey(holds)
 	if holds {
-		dk, err := h.keyring.Current(h.store)
-		if err != nil {
-			return fmt.Errorf("daemon: the current data key, which this node holds: %w", err)
-		}
 		h.store.SetSealer(secrets.NewValueSealer(h.keyring, dk))
 	} else {
 		h.store.SetSealer(nil)

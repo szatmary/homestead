@@ -177,15 +177,39 @@ func TestPromotedNodeServesItsProbationFromThePromotion(t *testing.T) {
 // A role change makes its steps in an order such that a crash at any point
 // leaves files that NewCore accepts, as the priority in node.json says: it
 // removes the file of the other role, which the change left, and logs that
-// at Warn.
+// at Warn. A worker removes too the copy of the store that a compaction a
+// crash cut short left, which holds the node's wrap of the data key.
 func TestRoleChangeCutShortByACrash(t *testing.T) {
+	// demotedThenCompacting leaves the files of a node that saved NEVER in a
+	// demotion, and crashed in a compaction of its store, which ran first.
+	demotedThenCompacting := func(t *testing.T, fake *clock.Fake) string {
+		first, dir := bootstrapped(t, fake)
+		members := memberListOf(t, first).Members
+		for i := range members {
+			members[i].Priority = pb.Priority_PRIORITY_NEVER
+		}
+		if _, err := first.demoteWith(first.held.Load(), members, uuid.New()); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+		copied, err := os.ReadFile(nodefiles.StorePath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(nodefiles.StoreCompactPath(dir), copied, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
 	// Each crash leaves the files of a node in dir, which it returns, as the
 	// change left them, with nothing open.
 	for _, tc := range []struct {
 		name     string
 		crash    func(t *testing.T, fake *clock.Fake) string
 		worker   bool                    // what the node starts again as
-		leftover func(dir string) string // the file removed: store.db or members.json
+		leftover func(dir string) string // the file removed: store.db, its compaction copy, or members.json
 	}{
 		{"promotion, after creating the store", func(t *testing.T, fake *clock.Fake) string {
 			first, _ := bootstrapped(t, fake)
@@ -226,6 +250,8 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 			}
 			return dir
 		}, true, nodefiles.StorePath},
+		{"demotion, after saving NEVER, in a compaction: the store", demotedThenCompacting, true, nodefiles.StorePath},
+		{"demotion, after saving NEVER, in a compaction: its copy", demotedThenCompacting, true, nodefiles.StoreCompactPath},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := clock.NewFake(start)
@@ -439,12 +465,31 @@ func TestHandOffSkipsAPeerWithoutTheDataKey(t *testing.T) {
 	}
 }
 
-// ErrLastEligible says why the last node that stores the CA stays, and what
-// to do: the page and the API show this sentence (spec §7.3).
-func TestErrLastEligibleWording(t *testing.T) {
-	const want = "At least one node must store the CA: turn it on for another node first."
-	if !strings.Contains(ErrLastEligible.Error(), want) {
-		t.Errorf("ErrLastEligible = %q, want it to contain %q", ErrLastEligible, want)
+// Each refusal to end the last leader-eligible node says why it stays, and
+// what to do, in sentences: it ends with the sentence the page and the API
+// show (spec §7.3), once, and no sentence is cut by a colon.
+func TestLastEligibleRefusalsReadAsSentences(t *testing.T) {
+	const sentence = "At least one node must store the CA: turn it on for another node first."
+	first, _ := bootstrapped(t, clock.NewFake(start))
+	for name, refuse := range map[string]func() error{
+		"UpdateNode": func() error {
+			return first.UpdateNode(first.ID(), func(own *pb.NodeRecord) (*pb.NodeRecord, error) {
+				own.Priority = pb.Priority_PRIORITY_NEVER
+				return own, nil
+			})
+		},
+		"Leave": func() error {
+			_, err := first.Leave(t.Context(), false, false)
+			return err
+		},
+	} {
+		err := refuse()
+		if !errors.Is(err, ErrLastEligible) {
+			t.Fatalf("%s of the last leader-eligible node = %v, want ErrLastEligible", name, err)
+		}
+		if msg := err.Error(); !strings.HasSuffix(msg, sentence) || strings.Count(msg, sentence) != 1 || strings.Contains(msg, ".:") {
+			t.Errorf("%s's refusal = %q, want it to end with %q, once, and no %q", name, msg, sentence, ".:")
+		}
 	}
 }
 

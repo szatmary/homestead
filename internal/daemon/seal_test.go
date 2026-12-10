@@ -125,7 +125,7 @@ func TestRestartOpensSealedStore(t *testing.T) {
 	if got := restarted.probationPeriod(); got != 90*time.Second {
 		t.Errorf("the restarted node's probation period = %v, want the 90s its store holds", got)
 	}
-	if holds, err := restarted.Keyring().HoldsCurrent(restarted.Store()); err != nil || !holds {
+	if _, holds, err := restarted.Keyring().HeldCurrent(restarted.Store()); err != nil || !holds {
 		t.Errorf("the restarted node holds the current data key: %v, %v; want true", holds, err)
 	}
 }
