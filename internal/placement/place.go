@@ -48,8 +48,10 @@ type Decision struct {
 	Nodes []uuid.UUID
 	// Unplaced gives the reason for each node that does not run the
 	// container and has one: ineligible nodes always, and eligible nodes only
-	// while the container is short of copies. Eligible nodes it does not need
-	// are absent. It is nil when no node has a reason.
+	// while the container is short of copies, or while the copy that Exclude
+	// leaves off its node stays there, as no other node could take it.
+	// Eligible nodes it does not need are absent. It is nil when no node has
+	// a reason.
 	Unplaced map[uuid.UUID]string
 }
 
@@ -159,7 +161,10 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 		}
 	}
 
-	needsReason := true // an eligible node that is not used gets a reason only while copies are missing
+	// An eligible node that is not used gets a reason only while copies are
+	// missing, or while the copy Move leaves off its node stays there, as no
+	// other node could take it: that copy counts as missing.
+	needsReason := true
 	if c.Placement.All {
 		for _, n := range nodes {
 			if _, ok := eligible[n.ID]; ok && held[n.ID] == "" {
@@ -168,7 +173,7 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 		}
 	} else {
 		d.Nodes = place(nodes, c, eligible, held, copies)
-		needsReason = len(d.Nodes) < c.Placement.Copies
+		needsReason = len(d.Nodes) < c.Placement.Copies || slices.Contains(d.Nodes, c.Exclude)
 	}
 
 	if needsReason {

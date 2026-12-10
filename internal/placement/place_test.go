@@ -389,6 +389,30 @@ func TestMoveExcludeStaysWithoutCandidate(t *testing.T) {
 	wantNodes(t, Place([]Node{node(1)}, []Container{c})["a"], 1)
 }
 
+// A copy that Move leaves off its node, and that no other node can take,
+// stays there; each other node then gives its reason, as for a missing copy.
+func TestMoveExcludeStaysGivesReasons(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	off := node(2)
+	off.Connected, off.DisconnectedFor = false, time.Hour
+	blocked := node(3)
+	blocked.Blocked = "Podman: not installed"
+	c := ctr("a", 0, 1)
+	c.Placement.Failover = quadlet.FailoverStay
+	c.Placement.Nodes = ids(1, 2, 3, 5)
+	c.Ports = port
+	c.Assigned, c.Exclude = ids(1), id(1)
+	l := ctr("l", 1, 1)
+	l.Ports, l.Assigned, l.Placement.Nodes = port, ids(5), ids(5)
+	d := Place([]Node{node(1), off, blocked, node(4), node(5)}, []Container{c, l})["a"]
+	wantNodes(t, d, 1)
+	wantReason(t, d, 1, "") // it keeps the copy
+	wantReason(t, d, 2, "offline")
+	wantReason(t, d, 3, "blocked: Podman: not installed")
+	wantReason(t, d, 4, "not in this container's node list")
+	wantReason(t, d, 5, "port 80/tcp is used here by l")
+}
+
 func TestMoveSpareMustBeHealthy(t *testing.T) {
 	away := node(1)
 	away.Connected, away.DisconnectedFor = false, time.Hour
