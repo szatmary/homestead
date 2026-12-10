@@ -48,10 +48,11 @@ type Decision struct {
 	Nodes []uuid.UUID
 	// Unplaced gives the reason for each node that does not run the
 	// container and has one: ineligible nodes always, and eligible nodes only
-	// while the container is short of copies, or while the copy that Exclude
-	// leaves off its node stays there, as no other node could take it.
-	// Eligible nodes it does not need are absent. It is nil when no node has
-	// a reason.
+	// while the container is short of copies, or while a copy that is to
+	// move stays on its node, as no other node could take it: one whose node
+	// has been disconnected for MoveAfter, with Failover=move, or one that
+	// Exclude leaves off its node. Eligible nodes it does not need are
+	// absent. It is nil when no node has a reason.
 	Unplaced map[uuid.UUID]string
 }
 
@@ -162,8 +163,8 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 	}
 
 	// An eligible node that is not used gets a reason only while copies are
-	// missing, or while the copy Move leaves off its node stays there, as no
-	// other node could take it: that copy counts as missing.
+	// missing, or while a copy that is to move stays on its node, as no other
+	// node could take it: that copy counts as missing.
 	needsReason := true
 	if c.Placement.All {
 		for _, n := range nodes {
@@ -173,7 +174,8 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 		}
 	} else {
 		d.Nodes = place(nodes, c, eligible, held, copies)
-		needsReason = len(d.Nodes) < c.Placement.Copies || slices.Contains(d.Nodes, c.Exclude)
+		needsReason = len(d.Nodes) < c.Placement.Copies ||
+			slices.ContainsFunc(d.Nodes, func(id uuid.UUID) bool { return toMove(c, eligible[id]) })
 	}
 
 	if needsReason {
@@ -210,12 +212,9 @@ type slot struct {
 func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid.UUID]string, copies map[uuid.UUID]int) []uuid.UUID {
 	var assigned []slot
 	for _, id := range distinct(c.Assigned) {
-		n, ok := eligible[id]
-		if !ok {
-			continue
+		if n, ok := eligible[id]; ok {
+			assigned = append(assigned, slot{id, toMove(c, n)})
 		}
-		away := c.Placement.Failover == quadlet.FailoverMove && !n.Connected && n.DisconnectedFor >= MoveAfter
-		assigned = append(assigned, slot{id, away || id == c.Exclude})
 	}
 	kept, surplus := assigned, []slot(nil)
 	if len(assigned) > c.Placement.Copies {
@@ -265,6 +264,14 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 		candidates = candidates[1:]
 	}
 	return placed
+}
+
+// toMove reports whether c's copy on node n is to move: failover wants it
+// moved, as n has been disconnected for MoveAfter and c has Failover=move, or
+// Move leaves n out.
+func toMove(c Container, n Node) bool {
+	away := c.Placement.Failover == quadlet.FailoverMove && !n.Connected && n.DisconnectedFor >= MoveAfter
+	return away || n.ID == c.Exclude
 }
 
 // portClaims records which container holds each host port on each node: for

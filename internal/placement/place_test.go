@@ -332,7 +332,31 @@ func TestFailoverMoveStaysWithoutCandidate(t *testing.T) {
 	c.Assigned = ids(1, 3)
 	d := Place([]Node{away, blocked, node(3)}, []Container{c})["a"]
 	wantNodes(t, d, 1, 3)
-	wantReason(t, d, 2, "") // full
+	wantReason(t, d, 2, "blocked: Podman: not installed") // why the copy on node 1 has not moved
+}
+
+// A copy with Failover=move whose node has been disconnected for MoveAfter,
+// and that no other node can take, stays there; each other node then gives
+// its reason, as for a missing copy, so the page can say why it has not
+// moved.
+func TestFailoverMoveStuckGivesReasons(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, MoveAfter
+	off := node(2)
+	off.Connected, off.DisconnectedFor = false, time.Minute
+	blocked := node(3)
+	blocked.Blocked = "Podman: not installed"
+	c := ctr("a", 0, 1)
+	c.Ports, c.Assigned = port, ids(1)
+	l := ctr("l", 1, 1)
+	l.Ports, l.Assigned, l.Placement.Nodes = port, ids(4), ids(4)
+	d := Place([]Node{away, off, blocked, node(4)}, []Container{c, l})["a"]
+	wantNodes(t, d, 1)
+	wantReason(t, d, 1, "") // it keeps the copy
+	wantReason(t, d, 2, "offline")
+	wantReason(t, d, 3, "blocked: Podman: not installed")
+	wantReason(t, d, 4, "port 80/tcp is used here by l")
 }
 
 func TestFailoverMoveInPlace(t *testing.T) {
