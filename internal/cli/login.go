@@ -37,10 +37,10 @@ const passwordPrompt = "Admin password: "
 //     later call, over a client that trusts that CA alone.
 //
 // With the password it opens a session, makes a write token named after this
-// machine, saves it with the URL and the CA (config.go), and ends the
-// session (session.go). No token is left live that nobody holds: one that
-// cannot be saved is revoked, and the token of the login that this one
-// replaces, on the same cluster, is revoked with the new one.
+// machine (tokenName), saves it with the URL and the CA (config.go), and
+// ends the session (session.go). No token is left live that nobody holds:
+// one that cannot be saved is revoked, and the token of the login that this
+// one replaces, on the same cluster, is revoked with the new one.
 func (c *invocation) login(args []string) error {
 	var expected string
 	arg, err := c.parse("login", args, Operand{Name: "URL"}, func(flags *flag.FlagSet) {
@@ -84,7 +84,7 @@ func (c *invocation) login(args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := s.createToken(host)
+	token, err := s.createToken(tokenName(host))
 	if err != nil {
 		return err
 	}
@@ -132,6 +132,16 @@ func (c *invocation) retire(client *http.Client, saved ClientConfig, fingerprint
 	}
 	fmt.Fprintf(c.out, "Revoked the token of the login this one replaces, id %s.\n", replaced.TokenID)
 	return nil
+}
+
+// tokenName is the name of the token that a login makes on the machine
+// called hostname: the hostname's first label, as people call the machine,
+// and as a node is named (ca.HostnameLabel). The other labels, such as the
+// ".local" that macOS may report, or a domain, could make the name longer
+// than the 64 bytes a token's name may hold (records.CheckName).
+func tokenName(hostname string) string {
+	label, _, _ := strings.Cut(hostname, ".")
+	return label
 }
 
 // clusterURL returns the base URL of the node that arg, login's URL, names:

@@ -91,6 +91,25 @@ func TestUnknownCommandExits2(t *testing.T) {
 	}
 }
 
+// A login names its token after the machine's hostname: its first label, as
+// a node is named, so a hostname's other labels, such as macOS's ".local" or
+// a domain, cannot make the name longer than the 64 bytes a token's name may
+// hold. A login on a machine whose 60-byte name macOS reports with ".local"
+// was refused for it.
+func TestTokenNameIsTheHostnamesFirstLabel(t *testing.T) {
+	long := strings.Repeat("m", 60)
+	for hostname, want := range map[string]string{
+		"forge":                      "forge",
+		"Matthews-MacBook-Pro.local": "Matthews-MacBook-Pro",
+		"laptop.example.com.":        "laptop",
+		long + ".local":              long,
+	} {
+		if got := tokenName(hostname); got != want {
+			t.Errorf("tokenName(%q) = %q, want %q", hostname, got, want)
+		}
+	}
+}
+
 // login shows the CA fingerprint and asks for yes; anything else ends it
 // there, with exit 1: no password is asked for, and the server sees no login
 // attempt, as the tool opens no connection past the one that fetched the CA.
@@ -155,8 +174,8 @@ func TestLoginWithMatchingFingerprintFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tokens.GetTokens(); len(got) != 1 || got[0].GetName() != host || got[0].GetScope() != pb.TokenScope_TOKEN_SCOPE_WRITE {
-		t.Errorf("after login the cluster's tokens are %v, want one write token named %q", got, host)
+	if got, want := tokens.GetTokens(), tokenName(host); len(got) != 1 || got[0].GetName() != want || got[0].GetScope() != pb.TokenScope_TOKEN_SCOPE_WRITE {
+		t.Errorf("after login the cluster's tokens are %v, want one write token named %q", got, want)
 	}
 }
 
