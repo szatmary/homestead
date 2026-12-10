@@ -83,17 +83,16 @@ func readFacts(ctx context.Context, log *slog.Logger, dataDir string, queryGPUMo
 		log.Info("cannot tell whether the data directory's disk is encrypted", "dir", dataDir, "reason", disk.Reason)
 	}
 	return &pb.Facts{
-		Os:        runtime.GOOS,
-		OsVersion: h.PlatformVersion,
-		CpuModel:  cpuModel,
-		Cores:     uint32(cores),
-		Arch:      runtime.GOARCH,
-		MemBytes:  vm.Total,
-		Disks:     diskFacts(disks, unreadable, log),
-		GpuModel:  gpu,
-		Battery:   battery,
-		Wired:     wired,
-
+		Os:                   runtime.GOOS,
+		OsVersion:            h.PlatformVersion,
+		CpuModel:             cpuModel,
+		Cores:                uint32(cores),
+		Arch:                 runtime.GOARCH,
+		MemBytes:             vm.Total,
+		Disks:                diskFacts(disks, unreadable, log),
+		GpuModel:             gpu,
+		Battery:              battery,
+		Wired:                wired,
 		DiskEncryption:       disk.Encryption,
 		DiskEncryptionReason: disk.Reason,
 	}, nil

@@ -622,6 +622,27 @@ func TestReadFactsSurvivesFailingGPUModelQuery(t *testing.T) {
 	}
 }
 
+func TestReadFactsReportsTheDiskProbe(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	dir := t.TempDir()
+	var probed string
+	f, err := readFacts(context.Background(), log, dir, func(context.Context) (string, error) { return "", nil },
+		func(d string) DiskState {
+			probed = d
+			return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "no way to tell"}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != dir || f.DiskEncryption != pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN || f.DiskEncryptionReason != "no way to tell" {
+		t.Fatalf("probed %q, facts %v %q", probed, f.DiskEncryption, f.DiskEncryptionReason)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("level=INFO")) || !bytes.Contains(logs.Bytes(), []byte("no way to tell")) {
+		t.Fatalf("want an info record with the reason, got:\n%s", logs.String())
+	}
+}
+
 func TestRunCommandErrors(t *testing.T) {
 	ctx := context.Background()
 	_, err := runCommand(ctx, "sh", "-c", "exit 3")

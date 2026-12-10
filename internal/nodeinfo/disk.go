@@ -1,8 +1,11 @@
 package nodeinfo
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,8 +28,9 @@ func unknownDisk(format string, args ...any) DiskState {
 }
 
 // nearestExisting returns dir, or its nearest ancestor that is an existing
-// directory. The daemon reads its facts before it creates its data directory, and the
-// directory will be on its nearest existing ancestor's filesystem.
+// directory. The daemon reads its facts before it creates its data
+// directory, and the directory will be on its nearest existing ancestor's
+// filesystem.
 func nearestExisting(dir string) (string, error) {
 	for {
 		info, err := os.Stat(dir)
@@ -34,8 +38,13 @@ func nearestExisting(dir string) (string, error) {
 			return dir, nil
 		}
 		parent := filepath.Dir(dir)
-		if (err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)) || parent == dir {
-			return "", fmt.Errorf("no existing directory at or above %s: %v", dir, err)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+			return "", fmt.Errorf("stat %s: %w", dir, err)
+		case parent == dir && err != nil:
+			return "", fmt.Errorf("no existing directory at or above %s: %w", dir, err)
+		case parent == dir:
+			return "", fmt.Errorf("%s is not a directory, and has no parent to try", dir)
 		}
 		dir = parent
 	}
@@ -96,4 +105,40 @@ func walkLayer(dir string, visited map[string]bool) DiskState {
 		}
 	}
 	return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED}
+}
+
+// parseDiskutil reads the FileVault key of the plist `diskutil info -plist`
+// prints. A plist without the key is UNKNOWN; malformed XML is an error.
+func parseDiskutil(plist []byte) (DiskState, error) {
+	dec := xml.NewDecoder(bytes.NewReader(plist))
+	afterKey := false // the last element seen was <key>FileVault</key>
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return unknownDisk("diskutil does not say whether FileVault is on"), nil
+		}
+		if err != nil {
+			return DiskState{}, fmt.Errorf("parsing diskutil plist: %w", err)
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if afterKey {
+			switch start.Name.Local {
+			case "true":
+				return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED}, nil
+			case "false":
+				return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED}, nil
+			}
+			return DiskState{}, fmt.Errorf("parsing diskutil plist: FileVault is a <%s>, not a boolean", start.Name.Local)
+		}
+		if start.Name.Local == "key" {
+			var name string
+			if err := dec.DecodeElement(&name, &start); err != nil {
+				return DiskState{}, fmt.Errorf("parsing diskutil plist: %w", err)
+			}
+			afterKey = name == "FileVault"
+		}
+	}
 }
