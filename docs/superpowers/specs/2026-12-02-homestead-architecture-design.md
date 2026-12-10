@@ -687,6 +687,17 @@ Projects 3 to 5 each add their own API calls and MCP tools.
   build each node runs (first-workload spec §6.11), which is what an
   updater would compare against.
 - Windows nodes.
+- The node list shows each node's operating system (owner, 2026-12-09).
+  Nodes report it among their fixed facts, and a node's own page shows it,
+  but the list does not.
+- Watching battery power (owner, 2026-12-09). Today a node reports only
+  whether it has a battery, a fixed fact that keeps laptops from leading
+  by default.
+  - Each node with a battery would also report, with its live usage,
+    whether it runs on battery or mains power, and its charge. The page
+    would show both.
+  - Later, maybe: a placement rule, so that some workloads do not run on a
+    node while it is on battery.
 
 ## 18. Decisions and who made them
 
