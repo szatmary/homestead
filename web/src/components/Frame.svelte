@@ -131,13 +131,13 @@
       <Workloads view={workloads.view} />
     {:else if route.page === "workload"}
       {#key route.name}
-        <Workload view={workloads.view} workloads={clients.workloads} name={route.name} />
+        <Workload view={workloads.view} workloads={clients.workloads} {store} name={route.name} />
       {/key}
     {:else if route.page === "workload-new"}
-      <WorkloadEditor view={workloads.view} workloads={clients.workloads} name={null} />
+      <WorkloadEditor view={workloads.view} workloads={clients.workloads} {store} name={null} />
     {:else if route.page === "workload-edit"}
       {#key route.name}
-        <WorkloadEditor view={workloads.view} workloads={clients.workloads} name={route.name} />
+        <WorkloadEditor view={workloads.view} workloads={clients.workloads} {store} name={route.name} />
       {/key}
     {:else if route.page === "doctor"}
       <Doctor {store} nodes={clients.nodes} />

@@ -7,7 +7,6 @@
   import type { Client } from "@connectrpc/connect";
   import FixRun from "../components/FixRun.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { NodeState } from "../gen/homestead/v1/records_pb";
   import { problemsOf } from "../lib/doctor";
   import { offline, version } from "../lib/format";
   import { nodeHref } from "../lib/route";
@@ -18,9 +17,8 @@
   // The problems of a node that reports: none for an offline node.
   const failing = (node: HeldNode): boolean => node.connected && problemsOf(node).length > 0;
 
-  const approved = $derived(store.ordered.filter((n) => n.state === NodeState.APPROVED));
   // Array.prototype.sort is stable, so each group keeps the order by name.
-  const nodes = $derived([...approved].sort((a, b) => Number(failing(b)) - Number(failing(a))));
+  const nodes = $derived([...store.approved].sort((a, b) => Number(failing(b)) - Number(failing(a))));
 </script>
 
 <h1>Doctor</h1>

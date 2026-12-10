@@ -11,22 +11,24 @@ import {
   TokenScope,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { REMOVED_ID } from "../testing/fixtures";
 import {
   bytes,
   calendarDate,
   clockTime,
   dateTime,
   diskUsage,
+  failoverName,
   offline,
   fullestDisk,
   gpu,
   machine,
   percent,
-  runsOnWords,
   priorityChoices,
   priorityName,
   problemText,
+  removedNode,
   role,
   scopeName,
   secondsUntil,
@@ -287,11 +289,20 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("runsOnWords", () => {
-  it("says how many copies run", () => {
-    expect(runsOnWords({ copies: 1, allNodes: false })).toBe("1 copy");
-    expect(runsOnWords({ copies: 3, allNodes: false })).toBe("3 copies");
-    expect(runsOnWords({ copies: 0, allNodes: true })).toBe("one copy on every node");
+describe("failoverName", () => {
+  it("says what a copy does when its node goes away", () => {
+    expect(failoverName(Failover.STAY)).toBe("wait for it");
+    expect(failoverName(Failover.MOVE)).toBe("move to another node");
+  });
+
+  it("refuses UNSPECIFIED, which the page never holds", () => {
+    expect(() => failoverName(Failover.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("removedNode", () => {
+  it("names a removed node by the first 8 hex digits of its ID, as it has no name", () => {
+    expect(removedNode(REMOVED_ID)).toBe("removed node 5e0c93d1…");
   });
 });
 

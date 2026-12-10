@@ -1,6 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles, priorities, and containers' states, placements and
-// problems.
+// times, roles, priorities, containers' states, failover and problems, and
+// removed nodes.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -12,7 +12,7 @@ import {
   type NodeFacts,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -145,10 +145,26 @@ export function workloadStateName(state: WorkloadState): string {
   }
 }
 
-// How many copies of a container run, in words.
-export function runsOnWords(fields: { copies: number; allNodes: boolean }): string {
-  if (fields.allNodes) return "one copy on every node";
-  return fields.copies === 1 ? "1 copy" : `${fields.copies} copies`;
+// What a container's copy may do when its node goes away, as the form
+// offers it (spec §5.4).
+export const failoverChoices: readonly Failover[] = [Failover.STAY, Failover.MOVE];
+
+// What a container's copy does when its node goes away (spec §5.4).
+export function failoverName(failover: Failover): string {
+  switch (failover) {
+    case Failover.STAY:
+      return "wait for it";
+    case Failover.MOVE:
+      return "move to another node";
+    case Failover.UNSPECIFIED:
+      throw new Error("failoverName: UNSPECIFIED; the page holds STAY or MOVE");
+  }
+}
+
+// How the page names a removed node, which has no name left: by the first 8
+// hex digits of its ID (spec §5.5).
+export function removedNode(id: string): string {
+  return `removed node ${id.slice(0, 8)}…`;
 }
 
 // One thing wrong with a definition, as the API's error messages write it:

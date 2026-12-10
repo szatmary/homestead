@@ -36,21 +36,40 @@ export interface FormVariable {
   value: string;
 }
 
-// The form's fields, as its inputs hold them.
+// The form's fields, as its inputs hold them. A container runs on every
+// node (allNodes), or in a number of copies, which waits or moves when its
+// node goes away (failover): the form keeps copies and failover while every
+// node is chosen, for when the user chooses a number again, and sends
+// neither.
 export interface FormFields {
   image: string;
   command: string;
   ports: FormPort[];
   environment: FormVariable[];
-  copies: number;
+  // The number input's value: null while it is empty, or holds no number.
+  copies: number | null;
   allNodes: boolean;
+  // The IDs of the nodes it may run on; none for any node.
   nodes: string[];
   failover: Failover;
 }
 
+// The number of copies the form offers first: a new container's, and one
+// on every node's, should the user choose a number.
+const FIRST_COPIES = 1;
+
 // The fields of a new container: none filled in, and one copy on any node.
 export function blankForm(): FormFields {
-  return { image: "", command: "", ports: [], environment: [], copies: 1, allNodes: false, nodes: [], failover: Failover.MOVE };
+  return {
+    image: "",
+    command: "",
+    ports: [],
+    environment: [],
+    copies: FIRST_COPIES,
+    allNodes: false,
+    nodes: [],
+    failover: Failover.MOVE,
+  };
 }
 
 export function formOf(fields: WorkloadFields): FormFields {
@@ -59,19 +78,19 @@ export function formOf(fields: WorkloadFields): FormFields {
     command: fields.command,
     ports: fields.ports.map((p) => ({ host: String(p.host), container: String(p.container), protocol: p.protocol })),
     environment: fields.environment.map((e) => ({ key: e.key, value: e.value })),
-    copies: fields.copies,
+    copies: fields.allNodes ? FIRST_COPIES : fields.copies,
     allNodes: fields.allNodes,
     nodes: [...fields.nodes],
     failover: fields.failover,
   };
 }
 
-// The largest number a port's field (uint32) can carry.
+// The largest number a port's or the copies' field (uint32) can carry.
 const MAX_UINT32 = 0xffff_ffff;
 
-// The fields form holds, for the API; or, when a port number is one the API
-// cannot carry, what is wrong with it. Every other rule is the server's, and
-// it judges the port numbers it is sent.
+// The fields form holds, for the API; or, when a port number or the number
+// of copies is one the API cannot carry, what is wrong with it. Every other
+// rule is the server's, and it judges the numbers it is sent.
 export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
   const problems: WorkloadProblem[] = [];
   const portNumber = (text: string, port: number, which: string): number => {
@@ -86,16 +105,28 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     container: portNumber(p.container, i + 1, "port in the container"),
     protocol: p.protocol,
   }));
+  // Every node has no number of copies.
+  let copies = 0;
+  if (!form.allNodes) {
+    if (form.copies === null) {
+      problems.push(problem("the number of copies is empty"));
+    } else if (!Number.isInteger(form.copies) || form.copies < 0 || form.copies > MAX_UINT32) {
+      problems.push(problem(`${form.copies} is not a number of copies: use a whole number from 1`));
+    } else {
+      copies = form.copies;
+    }
+  }
   if (problems.length > 0) return problems;
   return create(WorkloadFieldsSchema, {
     image: form.image,
     command: form.command,
     ports,
     environment: form.environment.map((e) => ({ key: e.key, value: e.value })),
-    copies: form.copies,
+    copies,
     allNodes: form.allNodes,
-    nodes: form.nodes,
-    failover: form.failover,
+    nodes: [...form.nodes],
+    // STAY has no meaning on every node, where nothing moves.
+    failover: form.allNodes ? Failover.MOVE : form.failover,
   });
 }
 

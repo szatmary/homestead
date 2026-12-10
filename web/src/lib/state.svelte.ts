@@ -55,6 +55,8 @@ export class ClusterStore {
 
   // Every node, by name, then id: the order of List and of the snapshot.
   ordered = $derived([...this.nodes.values()].sort(byNameThenId));
+  // The APPROVED nodes, in that order: the cluster's members.
+  approved = $derived(this.ordered.filter((n) => n.state === NodeState.APPROVED));
 
   readonly #client: Client<typeof NodesService>;
   readonly #loop: WatchLoop<NodesServiceWatchResponse>;

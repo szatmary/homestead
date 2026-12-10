@@ -1,25 +1,43 @@
-<!-- The editor's Form tab (spec §6.2, §6.8): a container's image, command,
-     ports and environment variables, with add and remove buttons for each
-     port and variable; where it runs; and, read-only, the settings only in
-     its file. It edits fields in place, and calls onedit after every change. -->
+<!-- The editor's Form tab (spec §6.2, §6.8, §5.10): a container's image,
+     command, ports and environment variables, with add and remove buttons for
+     each port and variable; where it runs: its copies, the nodes it may run
+     on, and, for a number of copies, what a copy does when its node goes
+     away; and, read-only, the settings only in its file. It edits fields in
+     place, and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import type { FormFields } from "../lib/draft.svelte";
-  import { runsOnWords } from "../lib/format";
+  import { failoverChoices, failoverName, removedNode } from "../lib/format";
+  import type { HeldNode } from "../lib/state.svelte";
+  import { listedRemoved } from "../lib/workload";
 
   let {
     fields = $bindable(),
+    approved,
     fileOnly,
     disabled,
     onedit,
   }: {
     fields: FormFields;
+    // The nodes a container may be limited to, by name: a pending node is
+    // no member yet.
+    approved: readonly HeldNode[];
     fileOnly: readonly WorkloadSetting[];
     disabled: boolean;
     onedit: () => void;
   } = $props();
 
   const uid = $props.id();
+
+  // The IDs in the node list that name removed nodes, which the user can
+  // only take out.
+  const removed = $derived(listedRemoved(fields.nodes, approved));
+
+  // Puts the node in the list, at its end, or takes it out.
+  function setListed(id: string, listed: boolean): void {
+    if (listed) fields.nodes.push(id);
+    else fields.nodes = fields.nodes.filter((n) => n !== id);
+  }
 
   function addPort(): void {
     fields.ports.push({ host: "", container: "", protocol: "tcp" });
@@ -42,8 +60,9 @@
   }
 </script>
 
-<!-- Every input's input event reaches onedit here. A select's binding takes
-     its value on change, so each select calls onedit then too. -->
+<!-- Every input's input event reaches onedit here, a checkbox's and a radio
+     button's too, which a click fires before its change. A select's binding
+     takes its value on change, so each select calls onedit then too. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
   <label for="{uid}-image">Image</label>
   <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
@@ -92,8 +111,55 @@
     <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
   </fieldset>
 
-  <p class="caption">Runs on</p>
-  <p class="runs-on">{runsOnWords(fields)}</p>
+  <fieldset>
+    <legend>Copies</legend>
+    <div class="option">
+      <label><input type="radio" name="{uid}-copies" value={false} bind:group={fields.allNodes} /> A number</label>
+      <input
+        class="copies"
+        type="number"
+        min="1"
+        step="1"
+        aria-label="Number of copies"
+        disabled={fields.allNodes}
+        bind:value={fields.copies}
+      />
+    </div>
+    <div class="option">
+      <label><input type="radio" name="{uid}-copies" value={true} bind:group={fields.allNodes} /> Every node</label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Only on these nodes</legend>
+    {#each approved as node (node.id)}
+      <div class="option">
+        <label>
+          <input
+            type="checkbox"
+            checked={fields.nodes.includes(node.id)}
+            onchange={(event) => setListed(node.id, event.currentTarget.checked)}
+          />
+          <bdi>{node.name}</bdi>
+        </label>
+      </div>
+    {/each}
+    {#each removed as id (id)}
+      <div class="option">
+        <label><input type="checkbox" checked onchange={() => setListed(id, false)} /> {removedNode(id)}</label>
+      </div>
+    {/each}
+    <p class="hint">With none checked, it may run on any node.</p>
+  </fieldset>
+
+  {#if !fields.allNodes}
+    <label for="{uid}-failover">If its node goes away</label>
+    <select id="{uid}-failover" bind:value={fields.failover} onchange={onedit}>
+      {#each failoverChoices as choice (choice)}
+        <option value={choice}>{failoverName(choice)}</option>
+      {/each}
+    </select>
+  {/if}
 </fieldset>
 
 {#if fileOnly.length > 0}
@@ -126,18 +192,34 @@
     font-weight: 600;
   }
 
-  .caption {
-    margin: 0.75rem 0 0.25rem;
-    font-weight: 600;
-  }
-
   /* An image or a command is often longer than a name. */
   .wide {
     max-width: 40rem;
   }
 
-  .runs-on {
+  /* A radio button or a checkbox, with its label beside it. */
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .option label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
     margin: 0;
+    font-weight: normal;
+  }
+
+  .option label input {
+    width: auto;
+    margin: 0;
+  }
+
+  .copies {
+    width: 6rem;
   }
 
   .port,

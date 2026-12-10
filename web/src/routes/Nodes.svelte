@@ -2,18 +2,15 @@
      The Nodes page shows it alone; the Overview shows it under its banners. -->
 <script lang="ts">
   import NodeRow from "../components/NodeRow.svelte";
-  import { NodeState } from "../gen/homestead/v1/records_pb";
   import type { ClusterStore } from "../lib/state.svelte";
 
   let { store, heading }: { store: ClusterStore; heading: "h1" | "h2" } = $props();
-
-  const approved = $derived(store.ordered.filter((n) => n.state === NodeState.APPROVED));
 </script>
 
 <section>
   <svelte:element this={heading} class="title">Nodes</svelte:element>
   <ul>
-    {#each approved as node (node.id)}
+    {#each store.approved as node (node.id)}
       <li><NodeRow {node} history={store.samplesOf(node.id)} /></li>
     {/each}
   </ul>

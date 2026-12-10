@@ -18,16 +18,23 @@
   import { getGuardLeaving } from "../lib/leaving";
   import { CREATE_WORKLOAD, UPDATE_WORKLOAD } from "../lib/outcomes";
   import { workloadHref } from "../lib/route";
+  import type { ClusterStore } from "../lib/state.svelte";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // name is the container to edit, and null for a new container; Frame
   // makes a new editor for each. view is undefined until the first view
-  // arrives.
+  // arrives. store gives the nodes a container may be limited to.
   let {
     view,
     workloads,
+    store,
     name,
-  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; name: string | null } = $props();
+  }: {
+    view: HeldView | undefined;
+    workloads: Client<typeof WorkloadsService>;
+    store: ClusterStore;
+    name: string | null;
+  } = $props();
 
   const uid = $props.id();
   // Frame makes a new editor for each container, so the editor reads its
@@ -226,6 +233,7 @@
           {@render problemList(draft.formProblems)}
           <WorkloadForm
             bind:fields={draft.form}
+            approved={store.approved}
             fileOnly={draft.fileOnly}
             disabled={draft.outOfDate || call.running}
             onedit={() => draft.formEdited()}

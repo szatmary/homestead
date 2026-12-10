@@ -1,10 +1,11 @@
-<!-- The Workloads list (spec §6.8): every container by name, with its image,
-     a dot for each node, how many nodes run it, and a note when any node
-     failed or cannot run it. A row opens the container's page. -->
+<!-- The Workloads list (spec §6.8, §5.10): every container by name, with its
+     image, a dot for each node it is assigned, how many of its copies run,
+     and a note when any node failed or cannot run it. A row opens the
+     container's page. -->
 <script lang="ts">
   import WorkloadDots from "../components/WorkloadDots.svelte";
   import { workloadHref } from "../lib/route";
-  import { runningOn, trouble } from "../lib/workload";
+  import { runningWords, trouble } from "../lib/workload";
   import type { HeldView } from "../lib/workloads.svelte";
 
   // undefined until the first view arrives.
@@ -29,7 +30,7 @@
           <span class="name"><bdi>{w.name}</bdi></span>
           <span class="image"><bdi>{w.fields.image}</bdi></span>
           <WorkloadDots nodes={w.nodes} />
-          <span class="count">running on {runningOn(w)} of {w.nodes.length}</span>
+          <span class="count">{runningWords(w)}</span>
           {#if note}<span class="note">{note}</span>{/if}
         </a>
       </li>
@@ -60,7 +61,7 @@
 
   .row {
     display: grid;
-    grid-template-columns: minmax(6rem, 10rem) minmax(8rem, 1fr) auto 9rem 7rem;
+    grid-template-columns: minmax(6rem, 10rem) minmax(8rem, 1fr) auto 12rem 7rem;
     align-items: center;
     gap: 0.25rem 0.75rem;
     padding: 0.6rem 0.75rem;

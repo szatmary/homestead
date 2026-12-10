@@ -87,11 +87,22 @@ export const CREATE_WORKLOAD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the name or the definition.",
 };
 
+const CONTAINER_GONE = "No container has this name any more; it may have been removed.";
+
 // WorkloadsService.Update. Its Aborted, a container changed since the editor
 // opened it, is not an error to show: the editor offers to reload it.
 export const UPDATE_WORKLOAD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the definition.",
-  [Code.NotFound]: "No container has this name any more; it may have been removed.",
+  [Code.NotFound]: CONTAINER_GONE,
+};
+
+// WorkloadsService.Move. Its FailedPrecondition message says why: the
+// container's copies no longer wait for their node, or the node runs no copy
+// of it now or is connected again, or no other node can take the copy, with
+// each node's reason.
+export const MOVE: Meanings = {
+  [Code.FailedPrecondition]: "This copy can't move now.",
+  [Code.NotFound]: CONTAINER_GONE,
 };
 
 // NodesService.RunFix and NodesService.FixRun. Unavailable is a node that is

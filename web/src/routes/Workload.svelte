@@ -1,28 +1,41 @@
-<!-- One container's page (spec §6.8): its image, placement and how many nodes
-     run it; a row for each node with its state, how long it has been up, its
-     restarts and links to open it; and its definition on read-only Form and
-     File tabs. -->
+<!-- One container's page (spec §6.8, §5.10): its image and how many of its
+     copies run; a row for each node it is assigned, with its state, how long
+     it has been up, its restarts, links to open it, and Move for a copy that
+     waits for its node; below the rows, each node it does not run on, with
+     the leader's reason, or that the image's platforms are being read; why
+     the platforms could not be read, if so; and its definition on read-only
+     Form and File tabs. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import DefinitionTabs from "../components/DefinitionTabs.svelte";
+  import MoveCopyDialog from "../components/MoveCopyDialog.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
-  import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { WorkloadOnNode, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import type { Tab } from "../lib/definition";
-  import { runsOnWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import { dateTime, failoverName, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
-  import { runningOn } from "../lib/workload";
+  import type { ClusterStore } from "../lib/state.svelte";
+  import { listedNames, runningWords, waitsForItsNode } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
-  // view is undefined until the first view arrives.
+  // view is undefined until the first view arrives. store names the nodes of
+  // the container's node list.
   let {
     view,
     workloads,
+    store,
     name,
-  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; name: string } = $props();
+  }: {
+    view: HeldView | undefined;
+    workloads: Client<typeof WorkloadsService>;
+    store: ClusterStore;
+    name: string;
+  } = $props();
 
+  const uid = $props.id();
   const workload = $derived(view?.workloads.find((w) => w.name === name));
 
   // The clock that "Up for" and "trying again" count against.
@@ -37,6 +50,8 @@
   // The container as it was when the user opened the dialog; the dialog keeps
   // it until it closes, even once Watch shows the container gone.
   let removing = $state.raw<HeldWorkload | null>(null);
+  // The row of the copy to move, as it was when the user opened the dialog.
+  let moving = $state.raw<WorkloadOnNode | null>(null);
 </script>
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
@@ -49,8 +64,7 @@
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
       <p class="image"><bdi>{fields.image}</bdi></p>
-      <p class="hint">{runsOnWords(fields)}</p>
-      <p>running on {runningOn(workload)} of {workload.nodes.length} nodes</p>
+      <p>{runningWords(workload)}</p>
     </div>
     <div class="buttons">
       <a class="button" href={workloadEditHref(workload.name)}>Edit</a>
@@ -76,6 +90,9 @@
             {#if on.state === WorkloadState.FAILED && on.nextStart}
               <span class="detail">trying again in {secondsUntil(on.nextStart, now)} s</span>
             {/if}
+            {#if waitsForItsNode(fields, on)}
+              <button type="button" class="move" onclick={() => (moving = on)}>Move to another node…</button>
+            {/if}
           </td>
           <td>{#if on.state === WorkloadState.RUNNING && on.runningSince}{upFor(on.runningSince, now)}{/if}</td>
           <td>{#if on.state !== WorkloadState.OFFLINE && on.state !== WorkloadState.NO_REPORT}{on.restarts}{/if}</td>
@@ -90,6 +107,30 @@
       {/each}
     </tbody>
   </table>
+
+  {#if workload.platformsError}
+    <p class="error"><bdi>{workload.platformsError}</bdi></p>
+    <p class="hint">
+      {#if workload.platformsRead}
+        Placed by the list read {dateTime(workload.platformsRead)}.
+      {:else}
+        No list has been read yet, so it runs on no node until a read works.
+      {/if}
+    </p>
+  {:else if workload.platformsRead === undefined}
+    <p class="hint">reading the image's platforms</p>
+  {/if}
+  {#if workload.unplaced.length > 0 || workload.removedNodes.length > 0}
+    <h2 id="{uid}-unplaced" class="minor">Not running on</h2>
+    <ul class="unplaced" aria-labelledby="{uid}-unplaced">
+      {#each workload.unplaced as u (u.nodeId)}
+        <li><bdi>{u.nodeName}</bdi>: <bdi>{u.reason}</bdi></li>
+      {/each}
+      {#if workload.removedNodes.length > 0}
+        <li>a node in this container's list was removed</li>
+      {/if}
+    </ul>
+  {/if}
 
   <section class="page-section">
     <h2>Definition</h2>
@@ -119,6 +160,21 @@
               none
             {/each}
           </dd>
+          <dt>Copies</dt>
+          <dd>{fields.allNodes ? "every node" : fields.copies}</dd>
+          <dt>Only on these nodes</dt>
+          <dd>
+            <!-- Unkeyed: two nodes may share a name. -->
+            {#each listedNames(fields.nodes, store.approved) as listed}
+              <div><bdi>{listed}</bdi></div>
+            {:else}
+              any node
+            {/each}
+          </dd>
+          {#if !fields.allNodes}
+            <dt>If its node goes away</dt>
+            <dd>{failoverName(fields.failover)}</dd>
+          {/if}
         </dl>
         {#if workload.fileOnly.length > 0}
           <h3>Settings only in the file</h3>
@@ -133,6 +189,10 @@
       {/if}
     </DefinitionTabs>
   </section>
+{/if}
+
+{#if moving}
+  <MoveCopyDialog {name} on={moving} {workloads} onclose={() => (moving = null)} />
 {/if}
 
 {#if removing}
@@ -205,6 +265,23 @@
     display: block;
     color: var(--warn-text);
     font-size: 0.875rem;
+  }
+
+  .move {
+    margin-top: 0.25rem;
+    font-size: 0.875rem;
+  }
+
+  /* A heading under the rows, as small as the rows' own. */
+  .minor {
+    margin: 1rem 0 0.25rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  .unplaced {
+    margin: 0;
+    padding-left: 1.25rem;
   }
 
   dl {

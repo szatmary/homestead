@@ -177,6 +177,21 @@ describe("the contract", () => {
       [hello({ nodes: [onNode(1, WorkloadState.RUNNING), onNode(1, WorkloadState.FAILED)] })],
       "hello has two rows for node id-1",
     ],
+    [
+      "rows before its image's platforms are read",
+      [hello({ platformsRead: undefined })],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+    ],
+    [
+      "reasons before its image's platforms are read",
+      [
+        container("hello", "busybox", [], {
+          platformsRead: undefined,
+          unplaced: [{ nodeId: "id-1", nodeName: "node-1", reason: "offline" }],
+        }),
+      ],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+    ],
   ];
   for (const [what, workloads, why] of breaks) {
     it(`is broken by ${what}, which ends the stream and keeps the last good view`, async () => {
@@ -211,6 +226,20 @@ describe("the contract", () => {
     feed(h, 0).push(messageOf(hello({ fields })));
     await vi.waitFor(() => expect(h.store.live).toBe(true));
     expect(h.store.view?.workloads[0]?.fields.environment).toHaveLength(2);
+    expect(h.store.error).toBeUndefined();
+  });
+
+  it("is kept by a container whose image's platforms are not read yet, or could not be read, with no rows", async () => {
+    const h = started();
+    await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
+    const pending = container("hello", "busybox", [], { platformsRead: undefined });
+    const failed = container("whoami", "busybox", [], {
+      platformsRead: undefined,
+      platformsError: "can't read the image's platforms from docker.io: no such image",
+    });
+    feed(h, 0).push(messageOf(pending, failed));
+    await vi.waitFor(() => expect(h.store.live).toBe(true));
+    expect(h.store.view?.workloads.map((w) => w.name)).toEqual(["hello", "whoami"]);
     expect(h.store.error).toBeUndefined();
   });
 

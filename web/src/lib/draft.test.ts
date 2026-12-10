@@ -317,6 +317,38 @@ describe("the form's fields", () => {
     expect(fieldsOf(formOf(fields))).toEqual(fields);
   });
 
+  it("send every node as all nodes with no number of copies, and no failover, which has no meaning there", () => {
+    const form = blankForm();
+    form.copies = 3;
+    form.failover = Failover.STAY;
+    form.allNodes = true;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: true, copies: 0, failover: Failover.MOVE });
+    form.allNodes = false;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 3, failover: Failover.STAY });
+  });
+
+  it("of a container on every node start a number of copies at 1, should the user choose one", () => {
+    const fields = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
+    expect(formOf(fields)).toMatchObject({ allNodes: true, copies: 1, failover: Failover.MOVE });
+    expect(fieldsOf(formOf(fields))).toEqual(fields);
+  });
+
+  it("send a number of copies the server can judge, and name one the wire cannot carry", () => {
+    const form = blankForm();
+    form.image = "nginx";
+    const problems = (copies: number | null) => {
+      form.copies = copies;
+      const result = fieldsOf(form);
+      return Array.isArray(result) ? result.map((p) => [p.line, p.message]) : [];
+    };
+    expect(problems(null)).toEqual([[0, "the number of copies is empty"]]);
+    expect(problems(2.5)).toEqual([[0, "2.5 is not a number of copies: use a whole number from 1"]]);
+    expect(problems(-1)).toEqual([[0, "-1 is not a number of copies: use a whole number from 1"]]);
+    expect(problems(2 ** 32)).toEqual([[0, "4294967296 is not a number of copies: use a whole number from 1"]]);
+    form.copies = 0;
+    expect(fieldsOf(form)).toMatchObject({ copies: 0 });
+  });
+
   it("start blank, with one copy on any node", () => {
     expect(blankForm()).toEqual({
       image: "",
@@ -346,5 +378,14 @@ describe("the form's fields", () => {
     ]);
     form.ports = [{ host: "0", container: "70000", protocol: "udp" }];
     expect(fieldsOf(form)).toMatchObject({ ports: [{ host: 0, container: 70000, protocol: "udp" }] });
+  });
+
+  it("name the ports' problems and the copies' together", () => {
+    const form = blankForm();
+    form.ports = [{ host: "", container: "80", protocol: "tcp" }];
+    form.copies = null;
+    const result = fieldsOf(form);
+    if (!Array.isArray(result)) throw new Error("expected problems");
+    expect(result.map((p) => p.message)).toEqual(["port 1 has no port on the node", "the number of copies is empty"]);
   });
 });

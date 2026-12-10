@@ -80,6 +80,11 @@ function checkedWorkload(w: Workload): HeldWorkload {
   if (!fields.allNodes && fields.copies < 1) {
     throw contractError(`${w.name} runs no copies and is not on all nodes`);
   }
+  // A container whose image's platforms are not read yet, or were never read
+  // as its first read failed, runs nowhere, and no node has a reason.
+  if (w.platformsRead === undefined && (w.nodes.length > 0 || w.unplaced.length > 0 || w.platforms.length > 0)) {
+    throw contractError(`${w.name} has rows, reasons or platforms, but no list of its image's platforms has been read`);
+  }
   const nodes = new Set<string>();
   for (const on of w.nodes) {
     if (nodes.has(on.nodeId)) throw contractError(`${w.name} has two rows for node ${on.nodeId}`);
