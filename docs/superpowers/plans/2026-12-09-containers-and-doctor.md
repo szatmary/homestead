@@ -36,8 +36,14 @@ below (§6.4 and so on) are the spec's.
 - The daemon never links Podman's Go packages.
 - The one new Go dependency is `github.com/coreos/go-systemd/v22`, which is
   pure Go.
-- The `podman` command is run only for its version (the Doctor). systemd
-  is driven over D-Bus, never with `systemctl`.
+- The daemon runs only three outside commands:
+  - `podman --version`, for the Doctor;
+  - Podman's generator with `--dryrun`, for the reason it made no unit
+    (§6.12, Task 15);
+  - a Doctor fix's own commands, with sudo when the daemon is not root
+    (§6.13, Task 16).
+
+  systemd is driven over D-Bus, never with `systemctl`.
 
 **Files on the node**
 - Homestead reads, writes and deletes only
@@ -1402,6 +1408,418 @@ daemon will report.
 - [ ] **Step 5: Commit**
 
 Commit message: `show each node's Homestead version on the page`.
+
+---
+
+### Task 15: Podman's reason for making no unit, and a refused file's leftover container
+
+Spec §6.12, added on 2026-12-09 after the on-cluster run found both
+problems.
+
+**Files:**
+- Create:
+  - `internal/workload/podman/refusal.go` and `refusal_test.go`: the pure
+    parse, built on every OS;
+  - `internal/workload/podman/testdata/dryrun-*.txt`: the generator's
+    standard error, as §6.12 quotes it.
+- Modify:
+  - `internal/workload/workload.go`: `Engine` and `UnitState`;
+  - `internal/workload/reconciler.go` and `reconciler_test.go`;
+  - `internal/workload/workloadtest/workloadtest.go` and its test;
+  - `internal/workload/podman/engine_linux.go`, `engine_linux_test.go`
+    and `engine_other.go`.
+
+**Interfaces:**
+- Consumes: the Engine, Reconciler and fake engine of Tasks 4, 5 and the
+  final fix wave.
+- Produces:
+
+```go
+// workload.Engine gains:
+
+// Stop stops the container's unit if it is not inactive, and waits for
+// the stop to end, as Remove does before it deletes the file.
+Stop(ctx context.Context, name string) error
+
+// Refusal returns, as the detail the page shows, why the engine made no
+// unit of the container's file: in Podman's case, its generator's words
+// from a dry run (§6.12). The reconciler calls it once per reload for a
+// container whose unit is not found.
+Refusal(ctx context.Context, name string) (string, error)
+
+// workload.UnitState: Active is read also when Found is false, for a
+// unit that systemd still runs from a file since refused or removed.
+// It is "inactive" when systemd has no such unit.
+
+// podman, refusal.go:
+
+// refusal picks the reason for the file named name, at path, out of the
+// standard error of the generator's dry run, by the rules of §6.12. It
+// returns "" when the output gives no reason.
+func refusal(stderr, name, path string) string
+```
+
+- **The engine's detail text** is in `podman`, not in the reconciler:
+  - `Podman refused the file: <reason>`;
+  - or `Podman's quadlet generator made no unit from the file, and its
+    dry run gives no reason`.
+- **The reconciler drops `noUnitDetail`.** When Refusal fails, the detail
+  is `no unit was made from the file, and reading why failed: <error>`.
+  The failure is logged like the engine's other per-container failures.
+- **The generator's path** is a field of `engine`, so that tests can point
+  it at a script. It defaults to
+  `/usr/lib/systemd/system-generators/podman-system-generator`. The dry
+  run has a 30 s bound.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// refusal_test.go, table-driven over testdata files:
+// - "converting" with and without the quadlet-generator[PID] prefix
+//   gives "unsupported key 'Memory' in group 'Container'", its trailing
+//   " in <path>" removed;
+// - "error loading \"<path>\", file contains line 1: …" gives
+//   "file contains line 1: …";
+// - two lines naming the file are joined with "; ";
+// - the "not a fully qualified image name" warning, which names the file
+//   without quotes, is no reason;
+// - no line naming the file: the other lines that are neither "Loading
+//   source unit file" nor "Warning:", joined with "; ";
+// - nothing at all: "".
+func TestRefusal(t *testing.T)
+
+// reconciler_test.go:
+func TestNotFoundShowsTheRefusal(t *testing.T)        // the detail is Refusal's; Refusal is called once over several passes, and again after the file changes and the engine reloads
+func TestRefusalErrorIsTheContainersFailure(t *testing.T) // detail "no unit was made from the file, and reading why failed: …", logged once
+func TestRefusedFileStopsTheOldContainer(t *testing.T)    // not found, Active "active": Stop is called, the status is failed with the refusal
+func TestNotFoundAndInactiveIsNotStopped(t *testing.T)    // no Stop call
+
+// engine_linux_test.go:
+func TestStateOfARunningUnitWithNoFile(t *testing.T)   // LoadState not-found, ActiveState active: Found false, Active "active"
+func TestRemoveStopsARunningUnitWithNoFile(t *testing.T) // StopUnit is called, then the file is deleted
+func TestRefusalRunsTheGeneratorsDryRun(t *testing.T)  // a script at the generator's path prints a converting line to stderr and exits 1: the detail is "Podman refused the file: …"
+func TestRefusalWithNoGenerator(t *testing.T)          // no file at the path: an error that names the path
+```
+
+- The fake engine models a unit with no file that still runs. Its own
+  test covers Stop and Refusal.
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `go test ./internal/workload/...`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement it**
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `go test -race ./internal/workload/... && GOOS=linux go vet ./... && make remote-test HOST=<a test board>`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Commit message: `workload: show Podman's reason for making no unit, and stop a refused file's container`.
+
+---
+
+### Task 16: Doctor fixes a node can run, and the runner
+
+Spec §6.13: which fixes have commands, the account and sudo, the run, and
+the wire. The calls that start and read a run come in Task 17.
+
+**Files:**
+- Create: `internal/fixrun/fixrun.go` and `fixrun_test.go`.
+- Modify:
+  - `internal/doctor/doctor.go` and `doctor_test.go`: `Check.Run` and
+    `CommandLine`;
+  - `internal/workload/podman/files.go` and `files_test.go`: the
+    commands for the install fixes;
+  - `proto/homestead/v1/peer.proto`: `HeartbeatCheck.run`;
+  - `proto/homestead/v1/public.proto`: `DoctorCheck.run`;
+  - `internal/membership/heartbeat.go` and its test: encode and decode;
+  - `internal/api/view.go` (or wherever `DoctorCheck` is converted), and
+    its test.
+
+**Interfaces:**
+- Consumes: `doctor.Check` (Task 4), the heartbeat's checks (Task 6), and
+  the API's `DoctorCheck` (Task 9).
+- Produces:
+
+```go
+// doctor:
+type Check struct {
+	// … as now, plus:
+	// Run is the commands that run the fix on the node, in order, each an
+	// argument list run with no shell; empty when the node cannot run the
+	// fix itself (spec §6.13).
+	Run [][]string
+}
+// CommandLine returns args as one line a POSIX shell reads back as args:
+// a word with anything but letters, digits and -_./=:@+, is single-quoted.
+func CommandLine(args []string) string
+
+// fixrun:
+type Account struct {
+	Root bool   // the daemon runs as root: os.Geteuid() == 0
+	Name string // the account's name, for messages
+	Sudo string // the sudo command's path; "" when the node has none
+}
+type Config struct {
+	Account     Account
+	Timeout     time.Duration // 30 * time.Minute
+	OutputLimit int           // 64 << 10
+	Done        func()        // called as each run ends: the daemon runs the Doctor at once
+	Log         *slog.Logger
+	Clock       clock.Clock
+}
+type Outcome int // Started, PasswordNeeded, PasswordRefused, Busy
+// New returns a Runner. Its runs live until they end or base ends, not
+// until any caller's ctx does.
+func New(base context.Context, cfg Config) *Runner
+// Start starts check's fix, which it refuses (an error) if check passes
+// or has no Run. ctx bounds only the sudo checks made before the start.
+// caller is the address the call came from, for the log.
+func (r *Runner) Start(ctx context.Context, check doctor.Check, password, caller string) (Outcome, error)
+// Latest returns the latest run, and false if there has been none.
+func (r *Runner) Latest() (Run, bool)
+type Run struct {
+	Check     string
+	Commands  []string  // CommandLine of each
+	Started   time.Time
+	Ended     time.Time // zero while it runs
+	ExitCode  int       // the failed command's; 0 when every one succeeded
+	Err       string    // a command that could not be started, or the time limit
+	Output    string    // the last OutputLimit bytes, valid UTF-8
+	Truncated bool      // earlier output was dropped
+}
+```
+
+- **Wire.**
+  - `peer.proto`: `message HeartbeatCommand { repeated string args = 1; }`
+    and `repeated HeartbeatCommand run = 6` in `HeartbeatCheck`. Decoding
+    refuses a command with no args.
+  - `public.proto`: `repeated string run = 6` in `DoctorCheck`, each
+    command as `doctor.CommandLine`.
+- **Killing a run.** A run's commands run in their own process group.
+  The time limit, or `base` ending, kills the group, so apt's children die
+  too.
+- **The password.**
+  - It goes only to sudo's standard input. A command's standard input is
+    otherwise empty.
+  - It never appears in a log, an error, or the output.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// doctor_test.go
+func TestCommandLine(t *testing.T) // ["apt-get","install","-y","podman"] -> "apt-get install -y podman"; ["sh","-c","a b"] -> "sh -c 'a b'"; a word with ' -> quoted with '\''; "" -> "''"
+
+// files_test.go: the install fixes' Run
+// Debian family -> [["apt-get","update"],["env","DEBIAN_FRONTEND=noninteractive","apt-get","install","-y","podman"]]
+// Fedora -> [["dnf","install","-y","podman"]]; elsewhere, too old, broken -> no Run
+
+// heartbeat_test.go: a check's Run survives encode -> decode; a command with no args is refused
+
+// fixrun_test.go. Commands are sh scripts in t.TempDir(). sudo is a fake
+// script that checks its arguments and its stdin, so no test needs root
+// or a real sudo:
+func TestRunAsRoot(t *testing.T)               // the commands run in order, with "$ <command>" lines; Latest shows the end and exit 0; Done is called
+func TestRunStopsAtTheFirstFailure(t *testing.T) // exit code 3; the next command never runs
+func TestRefusesAPassingCheckOrNoRun(t *testing.T)
+func TestOneRunAtATime(t *testing.T)           // a second Start while one runs: Busy
+func TestTimeLimitKillsTheGroup(t *testing.T)  // a command whose child sleeps: both die; Err says the time limit
+func TestOutputLimit(t *testing.T)             // only the last OutputLimit bytes, Truncated; invalid UTF-8 made valid
+func TestSudoWithoutPassword(t *testing.T)     // not root, fake sudo -n true succeeds: each command runs as "sudo -n -- …"
+func TestSudoNeedsAPassword(t *testing.T)      // no password: PasswordNeeded, nothing runs
+func TestSudoRefusesThePassword(t *testing.T)  // PasswordRefused, nothing runs
+func TestSudoWithPassword(t *testing.T)        // the password reaches the fake sudo's stdin for the check and for each command, and appears nowhere in Latest or the log
+func TestNotRootAndNoSudo(t *testing.T)        // an error naming the account
+func TestCallerCancelDoesNotStopTheRun(t *testing.T) // Start's ctx ends: the run goes on to its end
+```
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `go test ./internal/doctor/ ./internal/fixrun/ ./internal/workload/... ./internal/membership/ ./internal/api/`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement it, then run `make gen`**
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `go test -race ./... && GOOS=linux go vet ./... && make remote-test HOST=<a test board>`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Commit message: `doctor: fixes a node can run, and the runner that runs them`.
+
+---
+
+### Task 17: RunFix and FixRun, from the API to the node
+
+Spec §6.13, "How the call reaches the node".
+
+**Files:**
+- Modify:
+  - `proto/homestead/v1/public.proto`: `NodesService.RunFix` and
+    `NodesService.FixRun`;
+  - `proto/homestead/v1/peer.proto`: `PeerService.RunFix` and
+    `PeerService.FixRun`;
+  - `internal/api/policy.go`, `nodes.go`, and `api.go`'s `Node`
+    interface, with their tests;
+  - `internal/daemon`: the runner on `Core`, the peer handlers, calling a
+    peer by node id, the Doctor running again when a run ends
+    (`workloads.go`'s `runDoctor`), `Config.FixAccount`;
+  - `cmd/homestead/main.go`: fill `Config.FixAccount` from the OS
+    (`os.Geteuid`, `os/user`, `exec.LookPath("sudo")`);
+  - `internal/clustertest/harness.go` and a new integration test.
+
+**Interfaces:**
+- Consumes: `fixrun` (Task 16), the Forwarder and policies (`api`), and
+  `Core.peerClient`.
+- Produces:
+
+```proto
+// public.proto
+rpc RunFix(NodesServiceRunFixRequest) returns (NodesServiceRunFixResponse);
+rpc FixRun(NodesServiceFixRunRequest) returns (NodesServiceFixRunResponse);
+message NodesServiceRunFixRequest { string node_id = 1; string check = 2; string password = 3; }
+message NodesServiceRunFixResponse {
+  FixOutcome outcome = 1;
+  string account = 2; // set with PASSWORD_NEEDED and PASSWORD_REFUSED
+}
+enum FixOutcome { FIX_OUTCOME_UNSPECIFIED = 0; FIX_OUTCOME_STARTED = 1; FIX_OUTCOME_PASSWORD_NEEDED = 2; FIX_OUTCOME_PASSWORD_REFUSED = 3; FIX_OUTCOME_BUSY = 4; }
+message NodesServiceFixRunRequest { string node_id = 1; }
+message NodesServiceFixRunResponse { FixRun run = 1; } // unset: no run since the node's daemon started
+message FixRun {
+  string check = 1;
+  repeated string commands = 2;
+  google.protobuf.Timestamp started = 3;
+  google.protobuf.Timestamp ended = 4; // unset while it runs
+  int32 exit_code = 5;
+  string error = 6;
+  string output = 7;
+  bool truncated = 8;
+}
+// peer.proto: PeerService.RunFix and PeerService.FixRun carry the same
+// fields, but for node_id.
+```
+
+```go
+// api/policy.go
+pbconnect.NodesServiceRunFixProcedure: {Access: AccessSession},
+pbconnect.NodesServiceFixRunProcedure: {Access: AccessSession},
+
+// daemon.Config gains FixAccount fixrun.Account. It is required (New
+// refuses a Config without it): a zero Account (Root false, no Sudo)
+// would only refuse every fix, which is a configuration error.
+```
+
+- **Errors.**
+  - An unknown node: NotFound.
+  - A node that is not connected: Unavailable, "<name> is offline".
+  - A check that passes now, or has no commands: FailedPrecondition, with
+    the runner's message.
+  - A peer's error comes back with its code and message.
+- **The password** goes into no log, including the API's and the
+  Forwarder's.
+- **The Doctor runs again** when a run ends: `Done` wakes `runDoctor`,
+  which then runs at once, as at start.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// api: the policies; RunFix and FixRun with a fake Node: the node id is
+// parsed, unknown -> NotFound, the outcome and account come back.
+func TestRunFixPolicy(t *testing.T) // a read or write token is refused; the session cookie is allowed; an open cluster is allowed
+
+// daemon:
+func TestRunFixOnThisNode(t *testing.T)    // a fake engine's failed check with Run ["sh","-c","echo fixed"]: STARTED; FixRun shows "$ sh -c 'echo fixed'" and "fixed", and ends with exit 0; the Doctor ran again
+func TestRunFixRefusesAPassingCheck(t *testing.T)
+func TestRunFixUnknownCheck(t *testing.T)
+
+// clustertest: three nodes, FixAccount Root true:
+func TestRunFixOnAnotherNode(t *testing.T) // RunFix through node A's API for node C: C runs it, A's FixRun shows C's output
+func TestRunFixThroughAWorker(t *testing.T) // through a worker's API: forwarded to the leader, which calls the target
+func TestRunFixOnAnOfflineNode(t *testing.T) // Unavailable
+```
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `go test ./internal/api/ ./internal/daemon/ ./internal/clustertest/`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement it, then run `make gen`**
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `go test -race ./... && GOOS=linux go vet ./... && make build`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+Commit message: `api: run a Doctor fix on a node, and read its run`.
+
+---
+
+### Task 18: The page: the version and the Run button on the Doctor tab
+
+Spec §6.13, "The page", and §6.8's Doctor tab.
+
+**Files:**
+- Create: `web/src/components/FixRun.svelte`, for the button, the
+  confirmation, the password field and the output.
+- Modify:
+  - `web/src/routes/Doctor.svelte` and `Doctor.test.ts`;
+  - `web/src/testing/fixtures.ts`;
+  - `web/src/lib/doctor.ts`, if the run's state belongs there.
+
+**Interfaces:**
+- Consumes: `DoctorCheck.run`, `Node.version` and `format.version` (Task
+  14), and `NodesService.RunFix` and `FixRun` (Task 17).
+- **Copy:**
+  - The button: `Run on <node name>`.
+  - The confirmation: `Run these commands on <node name>?`, followed by
+    each command on its own line.
+  - Password needed: `<node name>'s Homestead runs as <account>, and sudo
+    needs its password.`
+  - Password refused: `sudo refused that password.`
+  - Busy: the run already going is shown.
+  - The end: `finished`, or `failed with exit code N`. With an error, the
+    error instead.
+- **Polling.** `FixRun` is called every second while the run goes on,
+  and stops once it has ended or the page leaves the Doctor.
+
+- [ ] **Step 1: Write the failing tests**
+  - `Doctor.test.ts`:
+    - each node's heading shows its short version, with the full version
+      as its title; `""` shows `version unknown`;
+    - a failed check with `run` has the button, and one without has none;
+    - confirming calls `RunFix` with the node id and the check's name, and
+      declining calls nothing;
+    - `PASSWORD_NEEDED` shows the password field naming the account, and
+      submitting calls `RunFix` again with the password;
+    - `PASSWORD_REFUSED` says so, and keeps the field;
+    - a started run polls `FixRun`, shows the output, then `finished`, and
+      stops polling;
+    - exit code 100 shows `failed with exit code 100`;
+    - `BUSY` shows the run already going.
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `cd web && npm test`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement it**
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `cd web && npm test && npm run check && cd .. && make build`
+Expected: PASS, with no warnings.
+
+- [ ] **Step 5: Commit**
+
+Commit message: `web: the version and a Run button on the Doctor tab`.
 
 ---
 

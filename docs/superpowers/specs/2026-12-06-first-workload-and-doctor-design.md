@@ -379,7 +379,7 @@ and every 10 seconds. A pass:
    | activating (including the first image pull) | starting |
    | inactive | stopped (started by the next pass) |
    | failed | failed, with systemd's `Result`, e.g. `exit-code`, and when the next start is due |
-   | not found after a reload | failed: Podman's quadlet generator made no unit from the file; the node's journal says why |
+   | not found after a reload | failed, with Podman's own reason, such as `Podman refused the file: unsupported key 'Memory' in group 'Container'` (6.12) |
    | (step 2) | blocked, naming the reason |
 
    Each container also reports its **restarts**: how many times it has
@@ -569,6 +569,8 @@ whoami   traefik/whoami       ●●●●●●●  running on 5 of 7   1 faile
 - Nodes with a failed check come first.
 - Each node lists its checks with a pass or fail mark and what was found.
   Each failure shows its fix as copyable text.
+- Each node's heading shows its Homestead version, and a fix the node can
+  run has a *Run on <node>* button (6.13).
 - A disconnected node shows "offline", and its last results are not shown.
 
 **The Overview** gains one line linking to the Doctor: `Doctor: all checks
@@ -688,6 +690,175 @@ The owner asked to see which version of Homestead each node is running
   - A node's page shows `Homestead <full version>` with its machine facts.
 - **Left out,** my calls, to keep it small: the command-line tool, the
   Overview, and any warning that nodes run different versions.
+- **The Doctor tab** shows it too (owner, 2026-12-09), in each node's
+  heading, as the node list shows it. See 6.13.
+
+### 6.12 Why Podman made no unit
+
+The owner asked (2026-12-09) that the page say why, rather than point at
+the node's journal, since the daemon can find out itself.
+
+- **The reason comes from a dry run of Podman's generator.**
+  - When a container's unit is not found after a reload, the daemon runs
+    `/usr/lib/systemd/system-generators/podman-system-generator --dryrun`.
+    It passes no other argument and keeps its own environment, so the dry
+    run reads the same directories as systemd's run did.
+  - The dry run's standard output, the units it would make, is discarded.
+  - Its standard error has a line for each file it could not use.
+- **What the dry run prints** was checked on 2026-12-09, on Podman 4.9.3,
+  5.4.2 and 5.7.0. The generator is at that path on all three.
+  - A refused file: `converting "homestead-whoami.container": unsupported
+    key 'Memory' in group 'Container' in
+    /etc/containers/systemd/homestead-whoami.container`.
+  - A file that cannot be read: `error loading
+    "/etc/containers/systemd/homestead-x.container", file contains line 1:
+    …`.
+  - Either line may begin with `quadlet-generator[PID]: `.
+- **Picking the reason out.**
+  - The reason is each line that names the file in double quotes, by its
+    name or by its path, joined with `; `. From each line, remove:
+    - the `quadlet-generator[PID]: ` prefix;
+    - the `converting "…": ` prefix;
+    - a trailing ` in <the file's path>`.
+  - Lines that name the file without quotes are not reasons. One is the
+    warning that an image name is not fully qualified.
+  - **If no line names the file,** the reason is the generator's other
+    lines, except those beginning `Loading source unit file` or
+    `Warning:`. Podman 5.4.2 stops at the first file it cannot read, so
+    someone else's broken file can be why ours made no unit.
+- **The detail reads** `Podman refused the file: <reason>`. If no line
+  gives a reason, it reads `Podman's quadlet generator made no unit from
+  the file, and its dry run gives no reason`.
+- **One dry run per reload.**
+  - The dry run reads every quadlet file on the node. So the reconciler
+    runs it once for a container after each reload, and keeps the reason
+    until the next reload.
+  - A dry run that fails is the container's failure, logged like the
+    engine's other failures. It fails when the generator is not at that
+    path, or takes longer than 30 seconds. The detail then says the reason
+    could not be read, and why.
+- **A refused file leaves nothing running** (my call).
+  - **Seen on the test cluster:** systemd kept the previous file's
+    container running after the generator refused its changed file
+    (`LoadState=not-found`, `ActiveState=active`), while the page said
+    *failed*.
+  - **The engine's State** now reads `ActiveState` for such a unit too.
+  - **The reconciler stops it,** so the node runs what its file says or
+    nothing, and the page tells the truth.
+  - **Remove stops a container's unit whenever it is not inactive,**
+    whether a file made it or not. Before this, a removed container could
+    go on running, with nothing managing it.
+  - **The cost:** a bad edit stops the container on each node that refuses
+    it, until the file is fixed. The page says why for each node.
+
+### 6.13 Running a Doctor fix from the page
+
+The owner asked for this on 2026-12-09. A button beside a Doctor fix runs
+that fix on its node, and asks for a password when sudo needs one.
+
+- **Which fixes have commands.** A fix can be run only when its node knows
+  the exact commands. In this slice that is one case: Podman is missing on
+  a Debian-family or Fedora node.
+  - `doctor.Check` gains `Run [][]string`: the commands, in order. Each is
+    an argument list, run with no shell.
+  - **Debian family:** first `apt-get update`, then `env
+    DEBIAN_FRONTEND=noninteractive apt-get install -y podman`.
+    - It is non-interactive because no one is there to answer a question.
+    - It uses `env` because sudo does not pass that variable on.
+  - **Fedora:** `dnf install -y podman`.
+  - **No other fix has commands,** so none gets a button: Podman too old or
+    broken, systemd, an unknown OS.
+  - `Check.Fix` is still the one-line text a person would type.
+- **The node runs only its own fix.**
+  - A request names the node and the check, never a command.
+  - The node looks the check up in its own latest Doctor run. It refuses
+    if the check passes now, or has no commands.
+  - So no caller can make a node run anything else.
+- **As which account.**
+  - Under `homestead install`, the daemon runs as root, and it runs the
+    commands directly.
+  - A daemon running as another account runs each command with sudo:
+    - `sudo -n true` tells whether sudo needs a password.
+    - If it needs none, each command runs as `sudo -n -- <command>`.
+    - If it needs one, the call answers that a password is needed, and
+      names the account. The page asks for that account's password.
+    - The node checks the password with `sudo -S -k -p '' true` before
+      starting, and answers that sudo refused it if it did.
+    - It then runs each command as `sudo -S -k -p '' -- <command>`, with
+      the password written to its standard input.
+  - **The password** is never stored, logged, or put in the run's output.
+    It travels only over the TLS connections that the API and the nodes
+    already use.
+  - **A daemon that is not root, on a node without sudo,** is refused:
+    "this node's Homestead runs as <account>, which is not root, and the
+    node has no sudo".
+- **The run.**
+  - A node runs one fix at a time.
+  - A run goes on to its end whatever the caller does: closing the page
+    must not stop apt half-way.
+  - It ends after its first command that fails, or after 30 minutes,
+    when it is killed.
+  - A daemon restart also ends a run, since the run is the daemon's child.
+  - **What the node keeps of its latest run,** in memory, until its next
+    run or a daemon restart:
+    - the check and the commands;
+    - when it started and ended;
+    - the exit code, or the error;
+    - its output.
+  - **The output** is standard output and standard error together:
+    - each command's output follows a `$ <command>` line;
+    - the node keeps the last 64 KiB;
+    - it is made valid UTF-8.
+  - **When it ends, the node runs the Doctor at once.** The check then
+    passes, and the reconciler starts the containers without waiting up to
+    60 seconds.
+  - **Logging.** The node logs each run at Info: the check, the commands
+    and the caller's address, and then its end, with the exit code.
+  - **Not recorded in the store** (my call). The user chooses which fix
+    runs, not what it runs. Saving a container is not recorded either.
+- **How the call reaches the node.**
+  - Two calls: `NodesService.RunFix(node_id, check, password)` and
+    `NodesService.FixRun(node_id)`.
+  - **Who may call.** Both are `AccessSession`: they need the web login,
+    as the architecture's section 14 asks of running things on a node.
+    No token allows them until shell-scoped tokens exist. On an open
+    cluster, they are allowed with no credential, as every call is (6.6).
+  - **Neither writes the store.**
+    - A node that holds a store authenticates the call. If it is the
+      target, it serves the call itself. Otherwise it calls the target over
+      the node connections: `PeerService.RunFix` and `PeerService.FixRun`.
+    - A worker forwards both calls to the leader, as it forwards every
+      call.
+  - **Errors.** A node that is not connected: Unavailable, "<node> is
+    offline". An unknown node: NotFound.
+  - **`RunFix` answers one of:**
+    - started;
+    - a password is needed, naming the account;
+    - sudo refused the password;
+    - a run is going already. The page then shows that run.
+
+    It is an error when the check passes now, or has no commands.
+  - **`FixRun`** answers with the node's latest run, or with none.
+- **Wire.**
+  - The heartbeat's check gains `run`: the commands, as argument lists.
+  - `DoctorCheck` gains `run`: each command as one line, shell-quoted,
+    for the page to show.
+- **The page.**
+  - **Version.** Each node's heading on the Doctor tab shows its Homestead
+    version, short, with the full version as its tooltip, as in the node
+    list (6.11).
+  - **The button.** A failed check that has commands gets a *Run on <node>*
+    button beside its fix. It asks for confirmation, listing the commands
+    that will run.
+  - **A password.** When one is needed, the page shows a password field:
+    "<node>'s Homestead runs as <account>, and sudo needs its password". If
+    sudo refuses it, the page says so and asks again.
+  - **The output.** While the run goes on, and after it ends, its output
+    shows under the check, updated every second. Its end follows: "finished",
+    or "failed with exit code N".
+  - **The check's own result** updates from the node's next Doctor run.
+- **Left out** (my calls): cancelling a run, runs from the command-line
+  tool, and showing runs started from another page.
 
 ## 7. Spec amendments
 
@@ -721,7 +892,15 @@ These go in the same commit as this design, beside those already made on
   - the once-a-minute start limit;
   - the state mapping;
   - running since and restarts;
-- parsing Podman's version, and choosing the fix from `/etc/os-release`;
+- parsing Podman's version, and choosing the fix and its commands from
+  `/etc/os-release`;
+- picking the reason out of the generator's dry run, and stopping a unit
+  whose file was refused;
+- running a fix: as root, with sudo with and without a password, a refused
+  password, one run at a time, the time limit, the output limit, and the
+  Doctor running again afterwards;
+- `RunFix` and `FixRun` through the API: the policy, forwarding to the
+  target node, and refusing a check that passes or has no commands;
 - heartbeat encode and decode;
 - reading the build's version, and each node's version in the views and on
   the page;
@@ -751,10 +930,17 @@ headless browser:
    - It runs, and its Open links answer.
    - Add `Memory=128m` on the File tab: the Form tab lists it as only in
      the file. Save, and the change reaches every node.
+   - A node whose Podman is older than 5.7 refuses `Memory=`. On each such
+     node, the container's page gives Podman's reason, and the previous
+     container is stopped there (6.12). Remove `Memory=` again, and
+     the container runs everywhere.
 6. Run `systemctl stop homestead-hello` on one board. It runs again within
    about 10 seconds, and its page shows one restart there.
-7. Install Podman on the seventh board. Within about a minute its Doctor
-   check passes and both containers run there.
+7. Install Podman on the seventh board with the Doctor's *Run on* button.
+   - The Doctor tab shows each node's version.
+   - The page shows apt's output as it runs, then "finished".
+   - Within about a minute, the board's Podman check passes and both
+     containers run there.
 8. Have a board leave the cluster. Its `homestead-*` files are gone and its
    units stopped. Rejoin it, and both containers run there again.
 9. Remove `whoami` on the page and `hello` with the command-line tool.
