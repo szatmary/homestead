@@ -116,3 +116,42 @@ func TestDuringFailsTheCall(t *testing.T) {
 		t.Error("the Remove that During failed removed the file")
 	}
 }
+
+// A file that Podman's generator refuses leaves the unit that an earlier
+// file made, if one runs, loaded no more but still active: Stop ends it, and
+// Refusal says why the file made none.
+func TestRefusedFileLeavesItsUnitRunning(t *testing.T) {
+	ctx := t.Context()
+	e := New(clock.NewFake(t0))
+	a := workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=a\n")}
+	e.Install(a, workload.UnitState{Found: true, Active: "active", ActiveSince: t0})
+	e.SetNoUnit("a")
+	e.SetRefusal("a", "Podman refused the file: x")
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := e.State(ctx, "a"); err != nil || u.Found || u.Active != "active" {
+		t.Fatalf("after the Reload, the unit is %+v, %v; want not found and active", u, err)
+	}
+	if err := e.Stop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := e.State(ctx, "a"); err != nil || u.Found || u.Active != "inactive" {
+		t.Errorf("after the Stop, the unit is %+v, %v; want not found and inactive", u, err)
+	}
+	if reason, err := e.Refusal(ctx, "a"); err != nil || reason != "Podman refused the file: x" {
+		t.Errorf("Refusal = %q, %v", reason, err)
+	}
+	if got, want := e.Take(), []string{"Reload", "State a", "Stop a", "State a", "Refusal a"}; !slices.Equal(got, want) {
+		t.Errorf("the calls were %q, want %q", got, want)
+	}
+}
+
+// A container the machine has no unit of is inactive, as systemd answers for
+// a unit it has none of.
+func TestStateOfNoUnitIsInactive(t *testing.T) {
+	e := New(clock.NewFake(t0))
+	if u, err := e.State(t.Context(), "none"); err != nil || u != (workload.UnitState{Active: "inactive"}) {
+		t.Errorf("State = %+v, %v; want not found and inactive", u, err)
+	}
+}

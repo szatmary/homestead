@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,11 @@ const (
 
 	versionTimeout = 10 * time.Second
 
+	// generatorPath is Podman's quadlet generator, on every Podman checked.
+	generatorPath = "/usr/lib/systemd/system-generators/podman-system-generator"
+	// dryRunTimeout bounds the generator's dry run.
+	dryRunTimeout = 30 * time.Second
+
 	systemdFix = "containers need systemd as the init system, reachable on the system D-Bus"
 )
 
@@ -47,6 +53,7 @@ type engine struct {
 	dir           string // where the quadlet files are
 	podmanPath    string // the podman command
 	osReleasePath string // the file that says which OS this is
+	generatorPath string // Podman's quadlet generator
 	// connect opens a connection to systemd's manager. A connection is made
 	// for each call that needs one, so a systemd that restarts is no problem.
 	connect func(ctx context.Context) (systemd, error)
@@ -59,6 +66,7 @@ func New() workload.Engine {
 		dir:           Dir,
 		podmanPath:    "podman",
 		osReleasePath: "/etc/os-release",
+		generatorPath: generatorPath,
 		connect: func(ctx context.Context) (systemd, error) {
 			return dbus.NewSystemConnectionContext(ctx)
 		},
@@ -127,16 +135,24 @@ func (e *engine) Remove(ctx context.Context, name string) error {
 	if _, err := ownFile(filepath.Join(e.dir, fileName(name))); err != nil {
 		return err // not Homestead's: its unit is not either
 	}
+	if err := e.Stop(ctx, name); err != nil {
+		return err
+	}
+	return removeFile(e.dir, name)
+}
+
+// Stop stops the container's unit if it is not inactive, whether or not a
+// file made it: systemd keeps running a unit after the generator refuses a
+// changed file, or after the file is gone.
+func (e *engine) Stop(ctx context.Context, name string) error {
 	st, err := e.State(ctx, name)
 	if err != nil {
 		return err
 	}
-	if st.Found {
-		if err := e.stop(ctx, name); err != nil {
-			return err
-		}
+	if st.Active == "inactive" {
+		return nil
 	}
-	return removeFile(e.dir, name)
+	return e.stop(ctx, name)
 }
 
 // stop stops the container's unit, waits for the job to end, and then
@@ -202,23 +218,26 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 
 // unitState reads a unit. LoadState, ActiveState and ActiveEnterTimestamp
 // are of systemd's Unit interface; Result and NRestarts are of its Service
-// interface.
+// interface. A unit that systemd has none of is inactive. A unit with no
+// file, as after the generator refused a changed one, may still run: only
+// its ActiveState is read, since it has no Service interface.
 func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState, error) {
 	var st workload.UnitState
 	load, err := property[string](ctx, s, unit, "Unit", "LoadState")
 	if isNoSuchUnit(err) {
+		st.Active = "inactive"
 		return st, nil
 	}
 	if err != nil {
+		return st, err
+	}
+	if st.Active, err = property[string](ctx, s, unit, "Unit", "ActiveState"); err != nil {
 		return st, err
 	}
 	if load == "not-found" {
 		return st, nil
 	}
 	st.Found = true
-	if st.Active, err = property[string](ctx, s, unit, "Unit", "ActiveState"); err != nil {
-		return st, err
-	}
 	since, err := property[uint64](ctx, s, unit, "Unit", "ActiveEnterTimestamp")
 	if err != nil {
 		return st, err
@@ -235,6 +254,33 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 	}
 	st.SystemdRestarts = int(restarts)
 	return st, nil
+}
+
+// Refusal runs the generator's dry run, which reads every quadlet file on the
+// node as systemd's run did, and picks the reason for the container's file
+// out of what it says (spec §6.12). The dry run exits 1 when any file has a
+// problem, which is expected; only a failure to run it is an error.
+func (e *engine) Refusal(ctx context.Context, name string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, dryRunTimeout)
+	defer cancel()
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, e.generatorPath, "--dryrun")
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err() // the bound or the caller ended it, and killed it
+		} else if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.Exited() {
+			err = nil // the generator's exit code says there were problems
+		}
+		if err != nil {
+			return "", fmt.Errorf("run %s --dryrun: %w", e.generatorPath, err)
+		}
+	}
+	file := fileName(name)
+	if reason := refusal(stderr.String(), file, filepath.Join(e.dir, file)); reason != "" {
+		return "Podman refused the file: " + reason, nil
+	}
+	return "Podman's quadlet generator made no unit from the file, and its dry run gives no reason", nil
 }
 
 // isNoSuchUnit says whether err is systemd's answer that it has no unit of

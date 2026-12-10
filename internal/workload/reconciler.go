@@ -25,10 +25,6 @@ const PassInterval = 10 * time.Second
 // restarted at once.
 const StartLimit = time.Minute
 
-// noUnitDetail is the detail of a container whose file systemd made no
-// unit of.
-const noUnitDetail = "Podman's quadlet generator made no unit from the file; the node's journal says why"
-
 // The calls for the node as a whole that a pass makes, as their failures
 // name them.
 const (
@@ -82,6 +78,11 @@ type container struct {
 	restarts    int       // Status.Restarts
 	systemdSeen bool      // whether its unit's SystemdRestarts has been read
 	systemd     int       // its unit's SystemdRestarts, as last read
+	// refusal is the engine's reason for making no unit of its file, once it
+	// gave one since the engine last reloaded or the file last changed; ""
+	// until then. Any reload can change any unit, and someone else's broken
+	// file can be the reason, so each reload ends every container's.
+	refusal string
 }
 
 // NewReconciler returns the Reconciler of e. It logs the failures of e's
@@ -264,6 +265,11 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		reloadErr = r.engine.Reload(ctx)
 		o.called(callReload, reloadErr)
 		r.reloadDue = reloadErr != nil
+		if reloadErr == nil {
+			for _, c := range r.containers {
+				c.refusal = ""
+			}
+		}
 	}
 
 	for _, name := range written {
@@ -285,7 +291,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (Status, error) {
 	u, err := r.read(ctx, name, c)
 	if err != nil || !u.Found {
-		return c.status(name, u, err)
+		return r.unitStatus(ctx, name, c, u, err)
 	}
 	if !c.needsStart(u) {
 		c.startErr = nil // the unit needs no start now: a failed one is over
@@ -308,7 +314,38 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (St
 	}
 	c.started(restart)
 	u, err = r.read(ctx, name, c)
+	return r.unitStatus(ctx, name, c, u, err)
+}
+
+// unitStatus returns the container's status from what reading its unit
+// returned, u or err, with the error of its call that failed, if one did. A
+// unit that is not found is refused (step 5).
+func (r *Reconciler) unitStatus(ctx context.Context, name string, c *container, u UnitState, err error) (Status, error) {
+	if err == nil && !u.Found {
+		return r.refused(ctx, name, c, u)
+	}
 	return c.status(name, u, err)
+}
+
+// refused returns the status of a container whose unit is not found, u: failed,
+// with the engine's reason. Nothing starts it until its file changes. A unit
+// that still runs, from a file since refused, is stopped first: the node runs
+// what the file says, or nothing (spec §6.12). That stop is no restart.
+func (r *Reconciler) refused(ctx context.Context, name string, c *container, u UnitState) (Status, error) {
+	if u.Active != "inactive" {
+		if err := r.engine.Stop(ctx, name); err != nil {
+			return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit: %w", err)
+		}
+	}
+	if c.refusal == "" {
+		reason, err := r.engine.Refusal(ctx, name)
+		if err != nil {
+			detail := "no unit was made from the file, and reading why failed: " + err.Error()
+			return c.failed(name, detail, time.Time{}), fmt.Errorf("read why no unit was made: %w", err)
+		}
+		c.refusal = reason
+	}
+	return c.failed(name, c.refusal, time.Time{}), nil
 }
 
 // read reads the container's unit, and takes in what it says.
@@ -385,10 +422,11 @@ func (o *outcome) add(s Status, err error) {
 }
 
 // fileChanged takes in that the container's file changed: its unit is to
-// be restarted, at once.
+// be restarted, at once, and the reason the old file got no unit is no more.
 func (c *container) fileChanged() {
 	c.restartDue = true
 	c.lastStart = time.Time{}
+	c.refusal = ""
 }
 
 // needsStart says whether the container's unit, in state u, is to be
@@ -440,15 +478,14 @@ func (c *container) observe(u UnitState) {
 }
 
 // status returns the container's status, by spec §6.4's table, from what
-// reading its unit returned, u or err, and from its last start. It returns
+// reading its unit returned, u, which is found, or err, and from its last
+// start. It returns
 // the error of the container's call that failed, too: the read, or the
 // start.
 func (c *container) status(name string, u UnitState, err error) (Status, error) {
 	switch {
 	case err != nil:
 		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its unit's state: %w", err)
-	case !u.Found:
-		return c.failed(name, noUnitDetail, time.Time{}), nil
 	case c.startErr != nil:
 		return c.failed(name, c.startErr.Error(), c.nextStart()), fmt.Errorf("start its unit: %w", c.startErr)
 	}

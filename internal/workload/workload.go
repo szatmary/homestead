@@ -69,8 +69,8 @@ type Spec struct {
 
 // UnitState is what systemd says of a container's unit.
 type UnitState struct {
-	Found           bool      // false if systemd has no such unit: Podman's quadlet generator made none of its file
-	Active          string    // systemd's ActiveState: "active", "activating", "inactive", "failed", …
+	Found           bool      // false if the unit has no file: Podman's quadlet generator made none of the container's, or it is gone
+	Active          string    // systemd's ActiveState: "active", "activating", "inactive", "failed", …; read when Found is false too, since systemd keeps running a unit from a file since refused or removed; "inactive" if systemd has no such unit
 	Result          string    // systemd's Result: "exit-code", for one
 	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
@@ -92,9 +92,12 @@ type Engine interface {
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.
 	Write(ctx context.Context, s Spec) (changed bool, err error)
-	// Remove stops the container's unit, then deletes its file. It may run
-	// for several containers at once (RemoveAll).
+	// Remove stops the container's unit if it is not inactive, then deletes
+	// its file. It may run for several containers at once (RemoveAll).
 	Remove(ctx context.Context, name string) error
+	// Stop stops the container's unit if it is not inactive, and waits for
+	// the stop to end, as Remove does before it deletes the file.
+	Stop(ctx context.Context, name string) error
 	// Reload makes the engine take in the files as they are now, making a
 	// unit of each.
 	Reload(ctx context.Context) error
@@ -105,6 +108,11 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
+	// Refusal returns, as the detail the page shows, why the engine made no
+	// unit of the container's file: in Podman's case, its generator's words
+	// from a dry run (spec §6.12). The reconciler calls it once per reload
+	// for a container whose unit is not found.
+	Refusal(ctx context.Context, name string) (string, error)
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote

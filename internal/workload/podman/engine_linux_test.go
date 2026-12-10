@@ -3,6 +3,7 @@ package podman
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,6 +149,33 @@ func TestStateReadsProperties(t *testing.T) {
 	}
 }
 
+// A unit that systemd runs from a file since refused has LoadState
+// not-found and ActiveState active. Only the Unit interface answers for it:
+// the Service interface's properties are no part of a unit with no file.
+func TestStateOfARunningUnitWithNoFile(t *testing.T) {
+	sd := &fakeSystemd{props: map[string]map[string]any{
+		"homestead-a.service": {"Unit.LoadState": "not-found", "Unit.ActiveState": "active"},
+	}}
+	got, err := testEngine(t.TempDir(), sd).State(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (workload.UnitState{Active: "active"}); got != want {
+		t.Errorf("State = %+v, want %+v", got, want)
+	}
+}
+
+// A unit that systemd has none of is inactive.
+func TestStateOfNoUnitIsInactive(t *testing.T) {
+	got, err := testEngine(t.TempDir(), &fakeSystemd{}).State(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (workload.UnitState{Active: "inactive"}); got != want {
+		t.Errorf("State = %+v, want %+v", got, want)
+	}
+}
+
 func TestStartAndRestartUseReplace(t *testing.T) {
 	sd := &fakeSystemd{}
 	e := testEngine(t.TempDir(), sd)
@@ -231,6 +259,39 @@ func TestRemoveStopsResetsThenDeletes(t *testing.T) {
 	}
 }
 
+// Remove stops a unit that runs from a file since refused, which systemd
+// lists as not found, so that nothing runs on unmanaged.
+func TestRemoveStopsARunningUnitWithNoFile(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-a.container", Header+"\n")
+	sd := &fakeSystemd{props: map[string]map[string]any{
+		"homestead-a.service": {"Unit.LoadState": "not-found", "Unit.ActiveState": "active"},
+	}}
+	if err := testEngine(dir, sd).Remove(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"stop homestead-a.service replace", "reset-failed homestead-a.service"}; !slices.Equal(sd.calls, want) {
+		t.Errorf("calls = %v, want %v", sd.calls, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-a.container")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file after Remove: %v, want it gone", err)
+	}
+}
+
+// Stop leaves an inactive unit, and one systemd has none of, alone.
+func TestStopLeavesAnInactiveUnitAlone(t *testing.T) {
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("inactive", "success")}}
+	e := testEngine(t.TempDir(), sd)
+	for _, name := range []string{"a", "never-loaded"} {
+		if err := e.Stop(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sd.calls) != 0 {
+		t.Errorf("calls = %v, want none", sd.calls)
+	}
+}
+
 // refusingResetSystemd refuses to reset a unit's failed state.
 type refusingResetSystemd struct{ fakeSystemd }
 
@@ -264,6 +325,70 @@ func TestRemoveForeignStopsNothing(t *testing.T) {
 	}
 	if len(sd.calls) != 0 {
 		t.Errorf("calls = %v, want none: the unit belongs to someone else's file", sd.calls)
+	}
+}
+
+// generatorAt writes a generator script that prints stderr to its standard
+// error, and exits with code, in a new directory, and returns its path.
+func generatorAt(t *testing.T, stderr string, code int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "generator")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\ncat >&2 <<'END'\n%s\nEND\nexit %d\n", path+".args", stderr, code)
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The reason is read from the generator's dry run, which the generator ends
+// with an exit code of 1 when any file has a problem: that is no failure.
+func TestRefusalRunsTheGeneratorsDryRun(t *testing.T) {
+	dir := t.TempDir()
+	e := testEngine(dir, nil)
+	e.generatorPath = generatorAt(t, `converting "homestead-a.container": unsupported key 'Memory' in group 'Container' in `+dir+`/homestead-a.container`, 1)
+	got, err := e.Refusal(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Podman refused the file: unsupported key 'Memory' in group 'Container'"; got != want {
+		t.Errorf("Refusal = %q, want %q", got, want)
+	}
+	args, err := os.ReadFile(e.generatorPath + ".args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(args) != "--dryrun\n" {
+		t.Errorf("the generator ran with arguments %q, want only --dryrun", args)
+	}
+}
+
+func TestRefusalWithNoReasonSaysSo(t *testing.T) {
+	e := testEngine(t.TempDir(), nil)
+	e.generatorPath = generatorAt(t, "Loading source unit file x", 0)
+	got, err := e.Refusal(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Podman's quadlet generator made no unit from the file, and its dry run gives no reason"; got != want {
+		t.Errorf("Refusal = %q, want %q", got, want)
+	}
+}
+
+func TestRefusalWithNoGenerator(t *testing.T) {
+	e := testEngine(t.TempDir(), nil)
+	e.generatorPath = filepath.Join(t.TempDir(), "no-such-generator")
+	if _, err := e.Refusal(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), e.generatorPath) {
+		t.Errorf("Refusal = %v, want an error that names %s", err, e.generatorPath)
+	}
+}
+
+func TestRefusalEndedByItsContextIsAnError(t *testing.T) {
+	e := testEngine(t.TempDir(), nil)
+	e.generatorPath = generatorAt(t, "", 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.Refusal(ctx, "a"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Refusal = %v, want it to wrap context.Canceled", err)
 	}
 }
 
