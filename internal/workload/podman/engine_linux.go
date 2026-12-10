@@ -142,7 +142,9 @@ func (e *engine) Remove(ctx context.Context, name string) error {
 // stop stops the container's unit, waits for the job to end, and then
 // resets the unit's failed state, if it has one: stopping a failed unit
 // leaves it failed, and systemd would go on listing it as failed, and itself
-// as degraded, once its file is gone.
+// as degraded, once its file is gone. A unit that the stop left inactive,
+// and that nothing refers to, as a quadlet's without [Install], systemd
+// unloads at once: it has no failed state to reset.
 func (e *engine) stop(ctx context.Context, name string) error {
 	unit := unitName(name)
 	return e.withSystemd(ctx, func(s systemd) error {
@@ -158,7 +160,7 @@ func (e *engine) stop(ctx context.Context, name string) error {
 		case <-ctx.Done():
 			return fmt.Errorf("stop %s: %w", unit, ctx.Err())
 		}
-		if err := s.ResetFailedUnitContext(ctx, unit); err != nil {
+		if err := s.ResetFailedUnitContext(ctx, unit); err != nil && !isNoSuchUnit(err) {
 			return fmt.Errorf("reset the failed state of %s: %w", unit, err)
 		}
 		return nil
@@ -204,9 +206,8 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState, error) {
 	var st workload.UnitState
 	load, err := property[string](ctx, s, unit, "Unit", "LoadState")
-	var dbusErr godbus.Error
-	if errors.As(err, &dbusErr) && dbusErr.Name == noSuchUnit {
-		return st, nil // systemd never loaded a unit of this name
+	if isNoSuchUnit(err) {
+		return st, nil
 	}
 	if err != nil {
 		return st, err
@@ -234,6 +235,14 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 	}
 	st.SystemdRestarts = int(restarts)
 	return st, nil
+}
+
+// isNoSuchUnit says whether err is systemd's answer that it has no unit of
+// that name loaded: it never loaded one, or it unloaded the unit, as it does
+// one that is inactive and that nothing refers to.
+func isNoSuchUnit(err error) bool {
+	dbusErr, ok := errors.AsType[godbus.Error](err)
+	return ok && dbusErr.Name == noSuchUnit
 }
 
 // property reads a property of a unit's interface, "Unit" or "Service",

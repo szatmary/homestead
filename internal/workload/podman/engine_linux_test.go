@@ -17,7 +17,8 @@ import (
 
 // fakeSystemd answers for systemd: unit properties by unit and property
 // name, and a record of the jobs it was asked to queue and the units whose
-// failed state it was asked to reset.
+// failed state it was asked to reset. Nothing refers to its units, as to a
+// quadlet's without [Install], so it unloads one that a stop leaves inactive.
 type fakeSystemd struct {
 	version string
 	props   map[string]map[string]any // unit -> "Interface.Property" -> value; a unit not here is not loaded
@@ -68,12 +69,19 @@ func (f *fakeSystemd) RestartUnitContext(ctx context.Context, name, mode string,
 	return f.job("restart", name, mode, ch)
 }
 
+// StopUnitContext stops a unit as systemd does: a failed unit stays failed,
+// and loaded, so that its failed state can be reset; any other is left
+// inactive, and unloaded at once, as nothing refers to it.
 func (f *fakeSystemd) StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
+	if u, ok := f.props[name]; ok && u["Unit.ActiveState"] != "failed" {
+		delete(f.props, name)
+	}
 	return f.job("stop", name, mode, ch)
 }
 
 // ResetFailedUnitContext resets a failed unit to inactive, as systemd does,
-// and leaves any other unit as it is; a unit that is not loaded is an error.
+// and leaves any other loaded unit as it is; a unit that is not loaded is
+// NoSuchUnit.
 func (f *fakeSystemd) ResetFailedUnitContext(ctx context.Context, name string) error {
 	f.calls = append(f.calls, "reset-failed "+name)
 	u, ok := f.props[name]
@@ -179,19 +187,29 @@ func (h *hangingSystemd) StartUnitContext(ctx context.Context, name, mode string
 	return 1, nil // queued; ch is never written to
 }
 
-// Remove stops the unit, resets its failed state, which a stop leaves as it
-// is, and deletes the file: a failed unit is left inactive, not listed as
-// failed by systemd once its file is gone.
+// loadedUnit is the properties of a loaded unit that is active, or failed,
+// as active says, for fakeSystemd.
+func loadedUnit(active, result string) map[string]any {
+	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)}
+}
+
+// Remove stops the unit, resets its failed state, and deletes the file. A
+// unit that the stop left inactive systemd unloads at once, as nothing
+// refers to it: it has no failed state to reset, which is no error. A
+// failed unit stays failed, and loaded, after the stop: the reset leaves it
+// inactive, not listed as failed by systemd once its file is gone.
 func TestRemoveStopsResetsThenDeletes(t *testing.T) {
-	for _, tc := range []struct{ active, result string }{
-		{"active", "success"},
-		{"failed", "exit-code"},
+	for _, tc := range []struct {
+		name, active, result string
+		left                 string // the unit once removed: its ActiveState, or "unloaded"
+	}{
+		{"a cleanly stopped unit", "active", "success", "unloaded"},
+		{"a failed unit", "failed", "exit-code", "inactive"},
 	} {
-		t.Run(tc.active, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			put(t, dir, "homestead-a.container", Header+"\n")
-			unit := map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": tc.active, "Service.Result": tc.result, "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)}
-			sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": unit}}
+			sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit(tc.active, tc.result)}}
 			e := testEngine(dir, sd)
 			if err := e.Remove(context.Background(), "a"); err != nil {
 				t.Fatal(err)
@@ -199,14 +217,40 @@ func TestRemoveStopsResetsThenDeletes(t *testing.T) {
 			if want := []string{"stop homestead-a.service replace", "reset-failed homestead-a.service"}; !slices.Equal(sd.calls, want) {
 				t.Errorf("calls = %v, want %v", sd.calls, want)
 			}
-			if tc.active == "failed" && unit["Unit.ActiveState"] != "inactive" {
-				t.Errorf("the failed unit is left %v, want inactive", unit["Unit.ActiveState"])
+			left := "unloaded"
+			if u, ok := sd.props["homestead-a.service"]; ok {
+				left = u["Unit.ActiveState"].(string)
 			}
-			names, _ := e.Installed(context.Background())
-			if len(names) != 0 {
-				t.Errorf("installed after remove = %v", names)
+			if left != tc.left {
+				t.Errorf("the unit is left %s, want %s", left, tc.left)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "homestead-a.container")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the file after Remove: %v, want it gone", err)
 			}
 		})
+	}
+}
+
+// refusingResetSystemd refuses to reset a unit's failed state.
+type refusingResetSystemd struct{ fakeSystemd }
+
+func (r *refusingResetSystemd) ResetFailedUnitContext(ctx context.Context, name string) error {
+	return godbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}
+}
+
+// A reset refused for any reason but that the unit is not loaded fails the
+// Remove, which keeps the file, for the next pass to try again.
+func TestRemoveFailsWhenTheResetIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-a.container", Header+"\n")
+	sd := &refusingResetSystemd{fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("failed", "exit-code")}}}
+	e := testEngine(dir, &sd.fakeSystemd)
+	e.connect = func(context.Context) (systemd, error) { return sd, nil }
+	if err := e.Remove(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "reset the failed state of homestead-a.service") {
+		t.Fatalf("Remove = %v, want the refused reset", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-a.container")); err != nil {
+		t.Errorf("the file after a failed Remove: %v, want it kept", err)
 	}
 }
 
