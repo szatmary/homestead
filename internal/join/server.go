@@ -216,7 +216,7 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 		WrapPublicKey: req.GetWrapPublicKey(),
 		WebPublicKey:  req.GetWebPublicKey(),
 		State:         pb.NodeState_NODE_STATE_PENDING,
-		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery()),
+		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery(), req.GetFacts().GetDiskEncryption()),
 		Facts:         req.GetFacts(),
 	}
 	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn, sinceStandIn))

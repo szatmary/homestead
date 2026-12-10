@@ -32,7 +32,7 @@ var (
 	// ErrLastEligible means a change would demote or remove the cluster's
 	// last leader-eligible node: the last APPROVED node whose priority is not
 	// NEVER, as the store records it (records.Replicators).
-	ErrLastEligible = errors.New("daemon: the last leader-eligible node cannot be demoted or removed")
+	ErrLastEligible = errors.New("daemon: the last leader-eligible node cannot be demoted or removed. At least one node must store the CA: turn it on for another node first.")
 	// ErrHandoffTimeout means a leader that demotes or removes itself brought
 	// no leader-eligible peer up to date within HandoffTimeout: nothing was
 	// written, and the node still leads.

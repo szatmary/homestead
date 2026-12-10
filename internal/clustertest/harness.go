@@ -592,12 +592,13 @@ func (c *Cluster) StoresEqual(nodes ...*Node) bool {
 	return true
 }
 
-// tierFacts are the facts of a machine of each capability tier.
+// tierFacts are the facts of a machine of each capability tier, each with an
+// encrypted disk, as a node that may store the CA has.
 var tierFacts = map[int]*pb.Facts{
-	1: {Cores: 8, MemBytes: 16 << 30, Wired: true},
-	2: {Cores: 4, MemBytes: 4 << 30},
-	3: {Cores: 2, MemBytes: 2 << 30},
-	4: {Cores: 8, MemBytes: 16 << 30, Battery: true},
+	1: {Cores: 8, MemBytes: 16 << 30, Wired: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	2: {Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	3: {Cores: 2, MemBytes: 2 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	4: {Cores: 8, MemBytes: 16 << 30, Battery: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
 }
 
 // factsForTier returns the facts of a machine that rank.Tier puts in tier.

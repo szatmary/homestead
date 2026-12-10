@@ -123,10 +123,12 @@ func PriorityValue(p pb.Priority) (value int, ranked bool, err error) {
 	return 0, false, fmt.Errorf("rank: invalid priority %v", p)
 }
 
-// DefaultPriority is the priority a new node starts with: NEVER on battery,
-// otherwise NORMAL.
-func DefaultPriority(battery bool) pb.Priority {
-	if battery {
+// DefaultPriority is the priority a new node starts with: NORMAL if it has no
+// battery and its disk is encrypted, otherwise NEVER, so that the Store CA's
+// key stays only where the disk protects it. A disk that can't be told, or
+// that a node too old to report it left unspecified, counts as not encrypted.
+func DefaultPriority(battery bool, disk pb.DiskEncryption) pb.Priority {
+	if battery || disk != pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED {
 		return pb.Priority_PRIORITY_NEVER
 	}
 	return pb.Priority_PRIORITY_NORMAL

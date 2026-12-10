@@ -229,6 +229,37 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 	}
 }
 
+// A joining node's default priority comes from its disk: ranked if the disk
+// is encrypted, NEVER if it is not (spec §7.2).
+func TestJoinDefaultFromDisk(t *testing.T) {
+	for name, tt := range map[string]struct {
+		disk pb.DiskEncryption
+		want pb.Priority
+	}{
+		"encrypted":     {pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, pb.Priority_PRIORITY_NORMAL},
+		"not encrypted": {pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, pb.Priority_PRIORITY_NEVER},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, _ := newLeader(t)
+			j := newJoiner(t)
+			j.facts = &pb.Facts{Cores: 2, MemBytes: 2 << 30, DiskEncryption: tt.disk}
+			if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := core.Joins().JoinReveal(t.Context(), j.revealRequest()); err != nil {
+				t.Fatal(err)
+			}
+			rec, ok, err := records.Node(core.Store(), j.id.ID)
+			if err != nil || !ok {
+				t.Fatalf("no record of the joiner: %v", err)
+			}
+			if rec.GetPriority() != tt.want {
+				t.Errorf("the joiner's default priority = %v, want %v", rec.GetPriority(), tt.want)
+			}
+		})
+	}
+}
+
 // A JoinReveal whose nonce is not the one JoinStart committed to is refused,
 // writes nothing, and ends the exchange.
 func TestFalseRevealRejected(t *testing.T) {

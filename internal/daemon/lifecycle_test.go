@@ -439,6 +439,15 @@ func TestHandOffSkipsAPeerWithoutTheDataKey(t *testing.T) {
 	}
 }
 
+// ErrLastEligible says why the last node that stores the CA stays, and what
+// to do: the page and the API show this sentence (spec §7.3).
+func TestErrLastEligibleWording(t *testing.T) {
+	const want = "At least one node must store the CA: turn it on for another node first."
+	if !strings.Contains(ErrLastEligible.Error(), want) {
+		t.Errorf("ErrLastEligible = %q, want it to contain %q", ErrLastEligible, want)
+	}
+}
+
 // No change of a node record ends the eligibility of the cluster's last
 // leader-eligible node, whoever makes it: UpdateNode refuses it with
 // ErrLastEligible, as UpdateMember and RemoveNode do, and writes nothing.

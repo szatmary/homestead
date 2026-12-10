@@ -121,7 +121,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	if rec.GetState() == pb.NodeState_NODE_STATE_PENDING {
 		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(nodeinfo.DiskStateOf(rec.GetFacts()))
 		n.JoinCode = rec.GetJoinCode()
-		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery())
+		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery(), rec.GetFacts().GetDiskEncryption())
 		return n, nil
 	}
 	// records.Nodes checked that the id is a UUID in canonical form.
