@@ -23,6 +23,12 @@ type DiskState struct {
 	Reason     string
 }
 
+// DiskStateOf returns the disk state that facts carry: what ReadFacts stored
+// of its probe.
+func DiskStateOf(f *pb.Facts) DiskState {
+	return DiskState{Encryption: f.GetDiskEncryption(), Reason: f.GetDiskEncryptionReason()}
+}
+
 func unknownDisk(format string, args ...any) DiskState {
 	return DiskState{pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, fmt.Sprintf(format, args...)}
 }

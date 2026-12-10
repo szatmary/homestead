@@ -119,7 +119,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 		Facts:    factsOf(rec.GetFacts()),
 	}
 	if rec.GetState() == pb.NodeState_NODE_STATE_PENDING {
-		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(nodeinfo.DiskState{Encryption: rec.GetFacts().GetDiskEncryption(), Reason: rec.GetFacts().GetDiskEncryptionReason()})
+		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(nodeinfo.DiskStateOf(rec.GetFacts()))
 		n.JoinCode = rec.GetJoinCode()
 		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery())
 		return n, nil

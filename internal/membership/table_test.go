@@ -926,6 +926,24 @@ func TestPeerHasVersion(t *testing.T) {
 	}
 }
 
+// A peer's Disk is its last heartbeat's, and a new one is no table change.
+func TestDiskChangeIsNoTableChange(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, idle, clk.Now()))
+	changed := tb.OnChange()
+	clk.Advance(Interval)
+	r := idle
+	r.Disk = nodeinfo.DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED}
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	if closed(changed) {
+		t.Fatal("a heartbeat that changed only Disk fired OnChange")
+	}
+	if p, _ := tb.Peer(a); p.Disk != r.Disk {
+		t.Fatalf("Peer.Disk = %+v after the next heartbeat, want %+v", p.Disk, r.Disk)
+	}
+}
+
 func TestChecksChangeIsNoTableChange(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())

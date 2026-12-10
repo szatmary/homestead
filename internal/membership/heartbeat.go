@@ -146,15 +146,14 @@ func (hb Heartbeat) check() error {
 // bugs in whatever built the report.
 func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	m := &pb.Heartbeat{
-		From:      hb.From.String(),
-		Tier:      uint32(hb.Tier),
-		Eligible:  hb.Eligible,
-		Wall:      timestamppb.New(hb.Wall),
-		Usage:     encodeUsage(hb.Usage),
-		Resyncing: hb.Resyncing,
-		Port:      uint32(hb.Port),
-		Version:   hb.Version,
-
+		From:                 hb.From.String(),
+		Tier:                 uint32(hb.Tier),
+		Eligible:             hb.Eligible,
+		Wall:                 timestamppb.New(hb.Wall),
+		Usage:                encodeUsage(hb.Usage),
+		Resyncing:            hb.Resyncing,
+		Port:                 uint32(hb.Port),
+		Version:              hb.Version,
 		DiskEncryption:       hb.Disk.Encryption,
 		DiskEncryptionReason: hb.Disk.Reason,
 	}

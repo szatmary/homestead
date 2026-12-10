@@ -459,7 +459,7 @@ func (c *Core) selfStatus() membership.Status {
 	s.Checks = c.latestChecks()
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
-	s.Disk = nodeinfo.DiskState{Encryption: c.cfg.Facts.GetDiskEncryption(), Reason: c.cfg.Facts.GetDiskEncryptionReason()}
+	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	return s
 }
 
