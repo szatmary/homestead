@@ -198,6 +198,9 @@ So:
   account's sub-IDs (Podman's `UserNS=auto`, which the engine adds). Root
   in the container is a sub-ID, not the account, so the account's 0700
   files are closed to it.
+  - A second account for containers would do the same, but the daemon
+    could not drive that account's systemd manager. Each account's bus is
+    open to that account alone. That is why I chose namespaces.
 - **The quadlet checker becomes an allowlist.**
   - **Today** it refuses only problems in `[Homestead]`, and a second
     `Image=` or `Exec=`; everything else passes through. That stays true
@@ -210,7 +213,10 @@ So:
       `TimeoutStartSec=`;
     - a `Volume=` or `Mount=` whose host path is in the data directory or
       under it, or that asks Podman to change its owner (`:U`);
-    - `AddDevice=`.
+    - `AddDevice=`, `AddCapability=` and `SecurityLabelDisable=`.
+  - **Other host paths stay allowed,** such as a media folder. In its own
+    namespace, a container reads them only as any other account could, and
+    writing to them is for the storage design to settle.
   - **The builder sets the rest of the list from the spike.** The rule is
     that a key is allowed only if it cannot reach past the container's own
     namespace. The architecture's rule for the Mac backend applies: a
@@ -339,7 +345,7 @@ remove them. A node that comes back keeps its place in the cluster.
 | Other accounts' files | yes | only what they let anyone read |
 | Installing software, system files | yes | no |
 | The cluster's data and secrets (on leader-eligible nodes) | yes | yes: the daemon holds them in either case |
-| **If instead a write token is stolen:** what its containers get | root on every node | a namespace of their own: neither the account's files nor root (6.3.1) |
+| **With no bug at all:** what a container gets, from anyone who can write one (a write token, or anyone on the network while no password is set) | root on every node, through `[Service]` lines, `PodmanArgs=` or a volume of `/` | a namespace of its own: neither the account's files nor root (6.3.1) |
 | A way up to root | not needed | a kernel bug in user namespaces, which every rootless container system shares; or the owner later running `sudo homestead fix` on that machine, whose commands the binary chooses |
 
 ### 6.8 macOS
@@ -388,7 +394,14 @@ the Ubuntu amd64 node, with care, because that node is in use. It checks:
   with `podman logs`, on Podman 4.9.3 and 5.x;
 - the hello world reached on its published port 8088;
 - `podman unshare true`;
-- the keys for the allowlist (6.3.1).
+- the keys for the allowlist (6.3.1);
+- what the Pis' kernel, which has no memory cgroup controller, does with
+  memory limits; this is so with or without root;
+- whether a published port answers from the network on the arm64
+  workstation. There, Docker's firewall rule drops the forwarding that
+  rootful Podman's port mapping needs (first-workload §6.10). Rootless
+  Podman forwards ports in its own process, with `pasta` or `slirp4netns`,
+  which should avoid that rule.
 
 **Tests**, in Go, with the engine's fake:
 
