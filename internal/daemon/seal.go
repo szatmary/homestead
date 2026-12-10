@@ -72,20 +72,28 @@ func (c *Core) sealInPlace(h *holding) error {
 	return nil
 }
 
+// compact is store.Compact. A test replaces it to hold a compaction part way.
+var compact = store.Compact
+
 // compaction is the compaction of this node's store (store.Compact), which
 // drops from its file the plain values that sealing in place left in free
 // pages. Run makes it between runs of the node's tasks, as it does a role
 // change (roleChange): it releases the store, closes it, compacts its file,
 // and opens and holds it again, as NewCore does, which fills the keyring, and
 // sets the store's sealer, from the store again (hold). The store holds the
-// same records, with the same stamps, before and after.
+// same records, with the same stamps, before and after. Meanwhile a call
+// that finds no store says the node is compacting it (releaseToCompact).
 func (c *Core) compaction() *roleChange {
 	return &roleChange{what: "compaction of the store", make: func() error {
-		h := c.release()
+		h := c.releaseToCompact()
+		// Cleared once the store is held again, or once the compaction
+		// fails: that ends the node's run, so the node then holds no store
+		// because it stops, as ErrNoStore says.
+		defer c.compacting.Store(false)
 		if err := h.store.Close(); err != nil {
 			return fmt.Errorf("close the store: %w", err)
 		}
-		if err := store.Compact(nodefiles.StorePath(c.cfg.DataDir), nodefiles.StoreCompactPath(c.cfg.DataDir)); err != nil {
+		if err := compact(nodefiles.StorePath(c.cfg.DataDir), nodefiles.StoreCompactPath(c.cfg.DataDir)); err != nil {
 			return err
 		}
 		s, stamps, err := c.openStore(c.id.ID)

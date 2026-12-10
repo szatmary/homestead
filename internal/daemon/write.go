@@ -201,13 +201,14 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.S
 // held. A node that leads holds a store; one that became a worker since it
 // last led, or was removed, holds none, and refuses the write with an error
 // that is both ErrNotLeader, as every write that finds the node not leading
-// is, and ErrNoStore, as every read of a store it does not hold is. The store
-// changes only under writeMu (release, replaceStore), so it stays the node's
-// until writeMu is released.
+// is, and ErrNoStore, as every read of a store it does not hold is
+// (heldOrNone): a node that compacts its store holds none meanwhile too. The
+// store changes only under writeMu (release, replaceStore), so it stays the
+// node's until writeMu is released.
 func (c *Core) writable() (*holding, error) {
-	h := c.held.Load()
-	if h == nil {
-		return nil, fmt.Errorf("%w: %w", ErrNotLeader, ErrNoStore)
+	h, err := c.heldOrNone()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotLeader, err)
 	}
 	return h, nil
 }
@@ -216,11 +217,21 @@ func (c *Core) writable() (*holding, error) {
 // it held none. It waits for the uses of the store under way through
 // WithStore (roleMu), and for the write under way, if any (writeMu), so that
 // nothing uses the store, and no write is made to it, once it is released.
-func (c *Core) release() *holding {
+func (c *Core) release() *holding { return c.releaseFor(false) }
+
+// releaseToCompact releases the store as release does, to compact it
+// (compaction): until the compaction clears compacting, a call that finds no
+// store says the node is compacting it (heldOrNone).
+func (c *Core) releaseToCompact() *holding { return c.releaseFor(true) }
+
+// releaseFor releases the store, for release and releaseToCompact, and sets
+// compacting as it does, so that the two change together.
+func (c *Core) releaseFor(compacting bool) *holding {
 	c.roleMu.Lock()
 	defer c.roleMu.Unlock()
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	c.compacting.Store(compacting)
 	return c.held.Swap(nil)
 }
 

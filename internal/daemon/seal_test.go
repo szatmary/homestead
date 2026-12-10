@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,6 +163,60 @@ func TestSealStoreSealsAndCompacts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(after, before) {
 		t.Errorf("the compacted store reads %+v, want what it read before, %+v", after, before)
+	}
+}
+
+// While a node compacts its store, it holds none, as a worker does; but it
+// is no worker, and was neither removed nor has it stopped. WithStore, Auth,
+// and a write that found the node leading before the store was released
+// (writable), each refuse with an error that says the node is compacting
+// its store, and that errors.Is reports as ErrNoStore, as the callers that
+// handle a node that holds no store need. Once the compaction is done, each
+// works again.
+func TestNoStoreWhileCompactingSaysSo(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	inCompact, proceed := make(chan struct{}), make(chan struct{})
+	var free sync.Once
+	letGo := func() { free.Do(func() { close(proceed) }) }
+	compact = func(path, tmp string) error {
+		close(inCompact)
+		<-proceed
+		return store.Compact(path, tmp)
+	}
+	made := make(chan error, 1)
+	var compaction sync.WaitGroup
+	t.Cleanup(func() { letGo(); compaction.Wait(); compact = store.Compact })
+	compaction.Go(func() { made <- core.compaction().make() })
+	<-inCompact // the node released its store, and compacts it
+
+	calls := map[string]func() error{
+		"WithStore": func() error {
+			return core.WithStore(func(*store.Store, *secrets.Keyring) error { return nil })
+		},
+		"Auth": func() error {
+			_, err := core.Auth()
+			return err
+		},
+		"writable": func() error {
+			core.writeMu.Lock()
+			defer core.writeMu.Unlock()
+			_, err := core.writable()
+			return err
+		},
+	}
+	for call, f := range calls {
+		if err := f(); !errors.Is(err, ErrNoStore) || !strings.Contains(err.Error(), "compacting its store") || strings.Contains(err.Error(), "worker") {
+			t.Errorf("%s while the node compacts its store = %v; want ErrNoStore, saying the node is compacting its store", call, err)
+		}
+	}
+	letGo()
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+	for call, f := range calls {
+		if err := f(); err != nil {
+			t.Errorf("%s once the compaction is done = %v, want nil", call, err)
+		}
 	}
 }
 
