@@ -17,12 +17,14 @@ const EVERY_CALL: Meanings = {
 };
 
 // The words the page shows for a failed call: what the code means for the
-// call, when its table says, then the server's own message.
+// call, when its table says, then the server's own message in parentheses,
+// unless that message already contains the meaning: then the meaning alone,
+// so that a sentence the server and the page share shows once.
 export function errorText(err: unknown, meanings: Meanings = {}): string {
   const e = ConnectError.from(err);
   const meaning = meanings[e.code] ?? EVERY_CALL[e.code];
   const server = e.rawMessage;
-  if (meaning !== undefined) return server === "" ? meaning : `${meaning} (${server})`;
+  if (meaning !== undefined) return server === "" || server.includes(meaning) ? meaning : `${meaning} (${server})`;
   if (server !== "") return server;
   return `The call failed (${Code[e.code]}).`;
 }

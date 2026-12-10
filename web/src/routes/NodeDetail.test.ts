@@ -19,6 +19,9 @@ import {
   type FixtureOverrides,
 } from "../testing/fixtures";
 
+const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
+const WIRE = `daemon: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER`;
+
 async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise<void> {
   location.hash = nodeHref(id);
   render(App, { props: { clients: createClients(fixtureTransport(undefined, overrides)) } });
@@ -82,14 +85,34 @@ describe("NodeDetail", () => {
 
   it("shows the API's refusal to turn off the last node that stores the CA", async () => {
     const update = () => {
-      throw new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
+      throw new ConnectError(WIRE, Code.FailedPrecondition);
     };
     await renderNode(LEADER_ID, { nodes: { update } });
     await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
     await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "At least one node must store the CA: turn it on for another node first. (the last leader-eligible node)",
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe(SENTENCE);
+    expect(screen.getByRole("dialog").textContent?.split(SENTENCE)).toHaveLength(2);
+  });
+
+  it("disables the Store CA box while the form's own call runs", async () => {
+    const answer = held<{ confirmed: boolean }>();
+    await renderNode(LEADER_ID, { nodes: { update: () => answer.promise } });
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "nuc-den" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(true);
+    answer.resolve({ confirmed: true });
+    await screen.findByText("Saved.");
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("does not ask again when the open dialog's text is clicked", async () => {
+    await renderNode(LEADER_ID);
+    const box = screen.getByRole("checkbox", { name: "Store CA" });
+    await fireEvent.click(box);
+    const clicks = vi.fn();
+    box.addEventListener("click", clicks);
+    await fireEvent.click(screen.getByText(/will delete its copy of the store/));
+    expect(clicks).not.toHaveBeenCalled();
   });
 
   it("states the disk, and warns under Machine when the CA is on a disk that isn't encrypted", async () => {

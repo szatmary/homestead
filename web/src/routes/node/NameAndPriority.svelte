@@ -48,10 +48,10 @@
     bind:value={() => draftName ?? node.name, (v) => (draftName = v)}
     disabled={call.running}
   />
-  <label class="store-ca">
-    <StoreCaBox {node} {nodes} />
+  <span class="store-ca">
+    <StoreCaBox {node} {nodes} disabled={call.running} />
     Store CA
-  </label>
+  </span>
   {#if stores}
     <label for="{uid}-priority">Priority</label>
     <select

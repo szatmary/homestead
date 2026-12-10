@@ -10,6 +10,11 @@ describe("errorText", () => {
     );
   });
 
+  it("gives the meaning alone when the server's message already contains it", () => {
+    const err = new ConnectError("auth: Wrong password. more", Code.PermissionDenied);
+    expect(errorText(err, { [Code.PermissionDenied]: "Wrong password." })).toBe("Wrong password.");
+  });
+
   it("explains ResourceExhausted for every call", () => {
     const err = new ConnectError("auth: too many attempts", Code.ResourceExhausted);
     expect(errorText(err)).toBe("Too many attempts; wait a while and try again. (auth: too many attempts)");
@@ -40,13 +45,18 @@ describe("errorText", () => {
   });
 });
 
+const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
+const WIRE = `daemon: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER`;
+
 describe("the last node that stores the CA", () => {
   const refusal = new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
 
-  it("is refused in Update with the page's sentence, then the server's message", () => {
-    expect(errorText(refusal, UPDATE)).toBe(
-      "At least one node must store the CA: turn it on for another node first. (the last leader-eligible node)",
-    );
+  it("is refused in Update with the sentence once, when the server's message holds it", () => {
+    expect(errorText(new ConnectError(WIRE, Code.FailedPrecondition), UPDATE)).toBe(SENTENCE);
+  });
+
+  it("is refused in Update with the sentence, then a server message that lacks it", () => {
+    expect(errorText(refusal, UPDATE)).toBe(`${SENTENCE} (the last leader-eligible node)`);
   });
 
   it("is refused in Remove by naming the node as the last that stores the CA", () => {

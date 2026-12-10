@@ -8,6 +8,8 @@ import { checkedNode } from "../lib/state.svelte";
 import { eligibleNode, fixtureTransport, leaderNode, offlineWorkerNode, WORKER_ID } from "../testing/fixtures";
 import StoreCaDialog from "./StoreCaDialog.svelte";
 
+const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
+const WIRE = `daemon: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER`;
 const KEEPS = "pi-attic will keep a copy of the store and the key to the cluster's secrets on its disk.";
 const PLAIN = "Its disk isn't encrypted: anyone who takes the disk can read them.";
 const DELETES = "pi-garage will delete its copy of the store, and stop being able to lead.";
@@ -76,12 +78,11 @@ describe("StoreCaDialog", () => {
 
   it("shows the refusal to turn off the last node that stores the CA", async () => {
     const update = () => {
-      throw new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
+      throw new ConnectError(WIRE, Code.FailedPrecondition);
     };
     render(StoreCaDialog, { props: props(checkedNode(leaderNode()), update) });
     await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "At least one node must store the CA: turn it on for another node first.",
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe(SENTENCE);
+    expect(screen.getByRole("dialog").textContent?.split(SENTENCE)).toHaveLength(2);
   });
 });
