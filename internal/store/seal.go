@@ -55,29 +55,28 @@ func (s *Store) loadSealer() Sealer {
 //
 // It seals in one transaction. When it seals a value, it sets the compaction
 // mark in that transaction too: the plain value stays in a free page of the
-// file, which Compact drops. It returns ErrNoSealer if no sealer is set.
+// file, which Compact drops. It looks for a value to seal in a read
+// transaction first, so that a store with none, as most are each time a node
+// looks, opens no write transaction, which would sync the disk. It returns
+// ErrNoSealer if no sealer is set.
 func (s *Store) SealInPlace() (int, error) {
 	sl := s.loadSealer()
 	if sl == nil {
 		return 0, fmt.Errorf("store: no sealer is set to seal the store in place with: %w", ErrNoSealer)
 	}
+	var found bool
+	err := s.view(func(tx *bbolt.Tx) error {
+		plain, err := keptPlain(tx, sl)
+		found = len(plain) > 0
+		return err
+	})
+	if err != nil || !found {
+		return 0, err
+	}
 	var sealed int
-	err := s.update(func(tx *bbolt.Tx) error {
-		var plain []Record
-		err := forEachRecord(tx, func(k Key, raw []byte) error {
-			r, isSealed, err := readHeader(k, raw)
-			if err != nil {
-				return err
-			}
-			if isSealed || r.Deleted || !sl.Sealable(k) {
-				return nil
-			}
-			if r, err = decode(sl, k, raw); err != nil {
-				return err
-			}
-			plain = append(plain, r)
-			return nil
-		})
+	err = s.update(func(tx *bbolt.Tx) error {
+		// Again, in this transaction: a write may have come since the look.
+		plain, err := keptPlain(tx, sl)
 		if err != nil {
 			return err
 		}
@@ -102,4 +101,25 @@ func (s *Store) SealInPlace() (int, error) {
 		return 0, err
 	}
 	return sealed, nil
+}
+
+// keptPlain returns the live records in tx that sl seals and whose values
+// are kept plain, with their values.
+func keptPlain(tx *bbolt.Tx, sl Sealer) ([]Record, error) {
+	var plain []Record
+	err := forEachRecord(tx, func(k Key, raw []byte) error {
+		r, isSealed, err := readHeader(k, raw)
+		if err != nil {
+			return err
+		}
+		if isSealed || r.Deleted || !sl.Sealable(k) {
+			return nil
+		}
+		if r, err = decode(sl, k, raw); err != nil {
+			return err
+		}
+		plain = append(plain, r)
+		return nil
+	})
+	return plain, err
 }

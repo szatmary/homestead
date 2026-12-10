@@ -397,6 +397,27 @@ func TestSealInPlaceMarksCompaction(t *testing.T) {
 	}
 }
 
+// SealInPlace with nothing to seal commits no write transaction, which would
+// sync the disk: a node calls it as each run of its tasks starts, and after
+// each refresh of its keyring, and most calls find nothing to seal.
+func TestSealInPlaceWithNothingToSealWritesNothing(t *testing.T) {
+	s, _ := newSealingStore(t)
+	c := newClock(clock.NewFake(epoch))
+	mustPut(t, s, c, Key{KindWorkload, "sealed"}, "v", false)
+	mustPut(t, s, c, Key{KindNode, "n"}, "node", false) // a kind the sealer does not seal
+	mustPut(t, s, c, Key{KindWorkload, "gone"}, "v", false)
+	if _, err := s.Delete(c, Key{KindWorkload, "gone"}); err != nil { // a marker, which has no value
+		t.Fatal(err)
+	}
+	before := committedWrites(t, s)
+	if n, err := s.SealInPlace(); err != nil || n != 0 {
+		t.Fatalf("SealInPlace of a sealed store = %d, %v; want 0", n, err)
+	}
+	if got := committedWrites(t, s) - before; got != 0 {
+		t.Fatalf("SealInPlace with nothing to seal committed %d write transactions, want none", got)
+	}
+}
+
 // SetSealer may be called while records are written and read; the race
 // detector checks it.
 func TestSetSealerConcurrently(t *testing.T) {
