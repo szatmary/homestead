@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -105,7 +106,8 @@ type Deps interface {
 // Mount, on the public mux, and never behind transport.RequireNode alone,
 // since the joining node has no certificate.
 type Server struct {
-	d Deps
+	d   Deps
+	log *slog.Logger
 
 	mu        sync.Mutex              // guards exchanges
 	exchanges map[uuid.UUID]*exchange // by join_id
@@ -149,9 +151,9 @@ const codeStandIn = "000000"
 
 var sinceStandIn = time.Date(1, time.January, 1, 0, 0, 0, 999_999_999, time.UTC)
 
-// NewServer returns the Server of the node d.
-func NewServer(d Deps) *Server {
-	return &Server{d: d, exchanges: map[uuid.UUID]*exchange{}, awaits: map[uuid.UUID][]*awaitCall{}}
+// NewServer returns the Server of the node d, which logs to log.
+func NewServer(d Deps, log *slog.Logger) *Server {
+	return &Server{d: d, log: log, exchanges: map[uuid.UUID]*exchange{}, awaits: map[uuid.UUID][]*awaitCall{}}
 }
 
 var _ pbconnect.JoinServiceHandler = (*Server)(nil)
@@ -174,7 +176,7 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 	if err != nil {
 		return nil, err
 	}
-	ex, err := newExchange(id, req, s.d.Clock().Now())
+	ex, err := newExchange(id, req, s.d.Clock().Now(), s.log)
 	if err != nil {
 		return nil, err
 	}
@@ -197,10 +199,12 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 }
 
 // newExchange returns the exchange that req begins at now, for the node id.
-// Before anything is kept of req, it checks the PENDING record that the
-// exchange's reveal writes, its code and pending_since aside, with
-// records.Check: the keys, the hostname, the name, and the record's size.
-func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchange, error) {
+// Before anything is kept of req, it drops from req's facts what this build
+// does not know (knownFacts), logging that to log, and checks the PENDING
+// record that the exchange's reveal writes, its code and pending_since
+// aside, with records.Check: the keys, the hostname, the name, and the
+// record's size.
+func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time, log *slog.Logger) (*exchange, error) {
 	ex := &exchange{started: now}
 	if len(req.GetCommit()) != len(ex.commit) {
 		return nil, invalid("commit is %d bytes, want %d", len(req.GetCommit()), len(ex.commit))
@@ -209,6 +213,7 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 	if req.GetFacts() == nil {
 		return nil, invalid("no facts: the leader needs them, to choose the node's default priority among them")
 	}
+	facts := knownFacts(id, req.GetFacts(), log)
 	ex.record = &pb.NodeRecord{
 		Id:            id.String(),
 		Name:          req.GetName(),
@@ -217,8 +222,8 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 		WrapPublicKey: req.GetWrapPublicKey(),
 		WebPublicKey:  req.GetWebPublicKey(),
 		State:         pb.NodeState_NODE_STATE_PENDING,
-		Priority:      rank.DefaultPriority(req.GetFacts().GetBattery()),
-		Facts:         req.GetFacts(),
+		Priority:      rank.DefaultPriority(facts.GetBattery(), facts.GetDiskEncryption()),
+		Facts:         facts,
 	}
 	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn, sinceStandIn))
 	if err != nil {
@@ -233,6 +238,23 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time) (*exchan
 	}
 	ex.leaderNonce = nonce
 	return ex, nil
+}
+
+// knownFacts returns facts, which the joining node id sent, less a disk
+// encryption this build does not know: one added since, which a newer node
+// reports. It drops the value and its reason, as a heartbeat's is dropped
+// (membership), so the pending node's disk shows as not reported, as from a
+// build before the field, and its Store CA starts off (rank.DefaultPriority).
+// It logs the drop at Warn, naming id.
+func knownFacts(id uuid.UUID, facts *pb.Facts, log *slog.Logger) *pb.Facts {
+	disk := facts.GetDiskEncryption()
+	if _, known := pb.DiskEncryption_name[int32(disk)]; known {
+		return facts
+	}
+	log.Warn("a join's facts name a disk encryption this build does not know, a newer build's: the value is dropped", "join_id", id, "disk_encryption", int32(disk))
+	kept := proto.Clone(facts).(*pb.Facts)
+	kept.DiskEncryption, kept.DiskEncryptionReason = pb.DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED, ""
+	return kept
 }
 
 // JoinReveal ends an exchange, and writes the joining node's PENDING record:

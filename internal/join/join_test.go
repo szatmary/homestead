@@ -27,6 +27,7 @@ import (
 	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
@@ -69,6 +70,12 @@ func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error
 // and its clock.
 func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 	t.Helper()
+	return newLeaderLogging(t, slog.DiscardHandler)
+}
+
+// newLeaderLogging is newLeader, with a node that logs to log.
+func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake) {
+	t.Helper()
 	fake := clock.NewFake(start)
 	core, err := daemon.NewCore(daemon.Config{
 		DataDir:    t.TempDir(),
@@ -84,7 +91,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Engine:     workloadtest.New(fake),
 		Registry:   noRegistry{},
 		FixAccount: fixrun.Account{Root: true, Name: "root"},
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(log),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +244,66 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 	if !proto.Equal(rec, want) {
 		t.Errorf("the PENDING record is %v, want %v", rec, want)
 	}
+}
+
+// A joining node's default priority comes from its disk: ranked if the disk
+// is encrypted, NEVER if it is not (spec §7.2).
+func TestJoinDefaultFromDisk(t *testing.T) {
+	for name, tt := range map[string]struct {
+		disk pb.DiskEncryption
+		want pb.Priority
+	}{
+		"encrypted":     {pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, pb.Priority_PRIORITY_NORMAL},
+		"not encrypted": {pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, pb.Priority_PRIORITY_NEVER},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, _ := newLeader(t)
+			j := newJoiner(t)
+			j.facts = &pb.Facts{Cores: 2, MemBytes: 2 << 30, DiskEncryption: tt.disk}
+			if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := core.Joins().JoinReveal(t.Context(), j.revealRequest()); err != nil {
+				t.Fatal(err)
+			}
+			rec, ok, err := records.Node(core.Store(), j.id.ID)
+			if err != nil || !ok {
+				t.Fatalf("no record of the joiner: %v", err)
+			}
+			if rec.GetPriority() != tt.want {
+				t.Errorf("the joiner's default priority = %v, want %v", rec.GetPriority(), tt.want)
+			}
+		})
+	}
+}
+
+// A joining node, of a newer build, that reports a disk encryption this
+// build does not know joins without it, as a heartbeat's is dropped: its
+// PENDING record holds no disk encryption, so its disk shows as not reported
+// and Store CA starts off, and the leader says so at Warn, naming it.
+func TestJoinDropsADiskEncryptionThisBuildDoesNotKnow(t *testing.T) {
+	lines := &logtest.Lines{}
+	core, _ := newLeaderLogging(t, lines)
+	lines.Take() // the leader's own, as it bootstraps
+	j := newJoiner(t)
+	j.facts = &pb.Facts{Cores: 2, MemBytes: 2 << 30, DiskEncryption: 99, DiskEncryptionReason: "a newer build's reason"}
+	if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.Joins().JoinReveal(t.Context(), j.revealRequest()); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok, err := records.Node(core.Store(), j.id.ID)
+	if err != nil || !ok {
+		t.Fatalf("no record of the joiner: %v", err)
+	}
+	if want := (&pb.Facts{Cores: 2, MemBytes: 2 << 30}); !proto.Equal(rec.GetFacts(), want) {
+		t.Errorf("the PENDING record's facts are %v, want %v: the disk encryption and its reason dropped", rec.GetFacts(), want)
+	}
+	if rec.GetPriority() != pb.Priority_PRIORITY_NEVER {
+		t.Errorf("the joiner's default priority = %v, want NEVER: Store CA off", rec.GetPriority())
+	}
+	lines.Want(t, "WARN a join's facts name a disk encryption this build does not know, a newer build's: the value is dropped join_id="+j.id.ID.String()+" disk_encryption=99")
 }
 
 // A JoinReveal whose nonce is not the one JoinStart committed to is refused,

@@ -62,23 +62,70 @@ banner until you do.
 ## What each machine keeps
 
 The cluster's state lives in a store that the machines copy between them.
+Each machine has a **Store CA** box, on the Nodes page and on its own page.
 
-- **Machines that can lead** (the default) keep a full copy of the store,
-  and their own copy of the key that opens the cluster's secrets. Among
-  those secrets is the CA's private key.
+- **Machines with Store CA on** keep a full copy of the store, and their
+  own copy of the cluster's data key, which opens it. The store holds the
+  cluster's secrets, and among them is the CA's private key. Only these
+  machines can lead.
   - Machines start without anyone typing a passphrase, so each one's copy
-    of that key is opened by a key on the same disk.
+    of the data key is opened by a key on the same disk.
   - So anyone with root on such a machine, or with its disk in hand,
-    controls the cluster.
-- **Machines set to "never lead"** keep no store and no key to the secrets.
-- **In the store, secrets are encrypted.** The rest of the store is not
-  yet: container definitions, for example, are readable on the disk of
-  every machine that can lead.
+    controls the cluster. Encrypting the store doesn't change that for a
+    disk that isn't encrypted: the key that opens the store is on it too.
+    That is why the page warns about such a machine.
+- **Machines with Store CA off** keep no store and no data key, and can't
+  lead. Turning the box off deletes the machine's copies of both.
+- **The box's default comes from the disk.** As each machine starts,
+  Homestead checks whether its data directory is on an encrypted disk:
+  dm-crypt (such as LUKS) on Linux, FileVault on macOS. A machine that
+  joins starts with Store CA on if its disk is encrypted, and off if it
+  isn't or if Homestead can't tell. A machine with a battery starts with it
+  off, whatever its disk, because a laptop leaves the house. The machine
+  that creates the cluster has it on, whatever its disk, because a cluster
+  needs a machine that can lead. You can change the box for any machine,
+  but Homestead refuses to turn it off for the last machine that has it on.
+- **The page warns about a machine that stores the CA on a disk that isn't
+  encrypted.** The Nodes page flags it "CA on an unencrypted disk", and its
+  own page says that anyone who takes the disk can read the CA key and
+  secrets.
 - **Each machine's own private key** is on its disk, readable only by
   root.
 
+In the store:
+
+- **Each record's kind, name, timestamp and flags stay plain**, because the
+  machines need them to compare and copy their stores. The names include
+  node IDs, container names and setting names.
+- **A few records keep their values plain:**
+  - the machines' own records: names, host names, public keys, priority,
+    state and facts, but no secrets. A machine reads them before it holds
+    the data key;
+  - each machine's copy of the data key, which is already encrypted to that
+    machine's own key;
+  - the setting that names the current data key, which holds the key's ID,
+    not the key.
+- **Every other value is encrypted** with the data key
+  (XChaCha20-Poly1305), as a machine writes it to its own copy.
+- **A machine sends its values to the others as plain values**, inside the
+  cluster's TLS. Secrets are the exception: they stay encrypted with the
+  data key from end to end.
+- **Plain values from before are removed from the file.** A store written
+  by a version that kept it plain holds plain values, and so does the copy
+  of a machine whose Store CA box was just turned on, until its copy of the
+  data key arrives. Once the machine holds the key, it encrypts its copy in
+  place, then rewrites the file, because the database keeps old values in
+  its free space until it reuses it. On an SD card or SSD the old file can
+  stay readable until the drive reuses the space (see "Deleting isn't
+  erasing" below).
+- **Going back to an older version isn't supported** once a machine has
+  encrypted its store. Versions that kept the store plain don't know which
+  values are encrypted: they take an encrypted value for a plain one, so
+  they may fail on it or misread it, and could send it to other machines as
+  if it were plain.
+
 Homestead doesn't encrypt disks. If a machine could be stolen or lost, and
-it can lead, encrypt its disk, or set it to "never lead".
+it has Store CA on, encrypt its disk, or turn Store CA off.
 
 ## Removing a machine
 
@@ -98,7 +145,9 @@ it can lead, encrypt its disk, or set it to "never lead".
   most container settings to Podman without checking them. Anyone who can
   save a container can take over every machine. Give the admin password,
   or a read-write token, only to people you would give root to.
-- **The store isn't encrypted at rest**, apart from secrets.
+- **Container definitions are plain outside the store.** Each machine's
+  quadlet files, and Podman's own state, keep the definitions of the
+  containers it runs, `Environment=` values included, readable on its disk.
 - **Browsers don't trust the page's certificate.** It comes from the
   cluster's own CA, so your browser warns you the first time.
 - **The Doctor's Run button runs commands as root.** It runs only the
@@ -115,18 +164,13 @@ These are designs, not yet built, and they may change.
   their own account, each container in a user namespace of its own, with
   a short list of container settings that are allowed. Root would be used
   only by a person typing `sudo` at the machine.
-- **Keys at rest.** The whole store would be encrypted, record by record.
-  Each machine would get a **Store CA** choice: only machines that store the
-  CA could lead. It would default on for a machine whose disk is
-  encrypted, and off otherwise. The page would warn about a machine that
-  stores the CA on a disk that isn't encrypted.
 
 ## Running Homestead more safely today
 
 - Set the admin password as soon as the first machine is up.
 - Keep port 7443 on a network you trust. Don't expose it to the internet.
-- Set machines that could be stolen, or that you trust less, to "never
-  lead".
-- Encrypt the disks of the machines that can lead, where you can.
+- Turn Store CA off for machines that could be stolen, or that you trust
+  less.
+- Encrypt the disks of the machines with Store CA on, where you can.
 - Treat the admin password like the root password of every machine in the
   cluster, because today it is.

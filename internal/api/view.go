@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
@@ -118,8 +119,9 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 		Facts:    factsOf(rec.GetFacts()),
 	}
 	if rec.GetState() == pb.NodeState_NODE_STATE_PENDING {
+		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(nodeinfo.DiskStateOf(rec.GetFacts()))
 		n.JoinCode = rec.GetJoinCode()
-		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery())
+		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery(), rec.GetFacts().GetDiskEncryption())
 		return n, nil
 	}
 	// records.Nodes checked that the id is a UUID in canonical form.
@@ -145,6 +147,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 		n.Connected = true
 		n.Checks = checksOf(sight.selfReport.Checks)
 		n.Version = sight.selfReport.Version
+		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(sight.selfReport.Disk)
 		n.ReportedTime = timestamppb.New(sight.now)
 		n.Eligible = n.Ranked && s.node.Eligible()
 	} else {
@@ -152,20 +155,33 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 		if p, heard := s.node.Table().Peer(id); heard {
 			n.Checks = checksOf(p.Checks)
 			n.Version = p.Version
+			n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(p.Disk)
 			n.ReportedTime = timestamppb.New(p.Wall)
 			n.LastHeard = timestamppb.New(p.LastSeen)
 			// A node that is not connected leads no one now, whatever its
 			// last heartbeat said.
 			n.Eligible = n.Ranked && n.Connected && p.Eligible
+		} else {
+			n.DiskEncryption, n.DiskEncryptionReason = pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, "not heard from yet"
 		}
 	}
 	n.InProbation = n.Ranked && n.Connected && !n.Eligible && !n.Skewed && !n.MissingDataKey
 	return n, nil
 }
 
+// diskStateOf returns the disk encryption and reason that a Node carries for the
+// state d that a node reported: never UNSPECIFIED, which only a daemon built
+// before the field sends.
+func diskStateOf(d nodeinfo.DiskState) (pb.DiskEncryption, string) {
+	if d.Encryption == pb.DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED {
+		return pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, "its Homestead doesn't report it"
+	}
+	return d.Encryption, d.Reason
+}
+
 // missesDataKey reports whether this node's store holds no live wrap of the
 // current data key, dataKey, for node id (spec §8): while the store names no
-// current data key, as secrets.Keyring.HoldsCurrent finds, no node holds
+// current data key, as secrets.Keyring.HeldCurrent finds, no node holds
 // one.
 func (s nodesService) missesDataKey(id uuid.UUID, dataKey string) (bool, error) {
 	if dataKey == "" {

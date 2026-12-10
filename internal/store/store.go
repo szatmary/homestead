@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -70,19 +71,22 @@ type DigestEntry struct {
 	Sticky bool
 }
 
-// Store holds records on disk. It is safe for concurrent use.
+// Store holds records on disk. With a sealer set, it keeps values sealed and
+// gives them back plain. It is safe for concurrent use.
 type Store struct {
 	db   *bbolt.DB
 	subs subscribers
+	// sealer is the Sealer SetSealer set, nil if none is. Each transaction
+	// that reads or writes values loads it once, as the transaction begins
+	// (viewSealing, updateSealing), so that no transaction mixes two sealers,
+	// and none uses a sealer older than the transaction.
+	sealer atomic.Pointer[Sealer]
 }
 
 // Open opens the store at path, creating it if absent. It errors, naming path,
 // if the file is not a valid store.
 func Open(path string) (*Store, error) {
-	if err := checkNotTruncated(path); err != nil {
-		return nil, fmt.Errorf("open store %s: %w", path, err)
-	}
-	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout})
+	db, err := openFile(path, false)
 	if err != nil {
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
@@ -94,18 +98,58 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
-// Close stops all subscriptions and closes the file.
+// openFile opens the bbolt file at path, read-only if readOnly, creating it
+// if absent and not readOnly. It refuses a truncated file first, which bbolt
+// would read past the end of.
+func openFile(path string, readOnly bool) (*bbolt.DB, error) {
+	if err := checkNotTruncated(path); err != nil {
+		return nil, err
+	}
+	return bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout, ReadOnly: readOnly})
+}
+
+// Close stops all subscriptions and closes the file. Closing a store that is
+// closed already does nothing.
 func (s *Store) Close() error {
 	s.subs.cancelAll()
 	return s.db.Close()
 }
 
+// beforeTx runs as each transaction of a store is about to begin, before
+// bbolt opens it, and so before a write waits for bbolt's writer lock. It
+// does nothing; a test replaces it to hold a call there.
+var beforeTx = func() {}
+
 // view runs fn in a read transaction. On a closed store it returns ErrClosed.
-func (s *Store) view(fn func(*bbolt.Tx) error) error { return closedAs(s.db.View(fn)) }
+func (s *Store) view(fn func(*bbolt.Tx) error) error {
+	beforeTx()
+	return closedAs(s.db.View(fn))
+}
 
 // update runs fn in a write transaction. On a closed store it returns
 // ErrClosed.
-func (s *Store) update(fn func(*bbolt.Tx) error) error { return closedAs(s.db.Update(fn)) }
+func (s *Store) update(fn func(*bbolt.Tx) error) error {
+	beforeTx()
+	return closedAs(s.db.Update(fn))
+}
+
+// viewSealing runs fn in a read transaction, as view does, with the sealer
+// set as the transaction begins, or nil if none is. A sealed value the
+// transaction reads was written before it began, by a write that had a
+// sealer set (updateSealing), so fn has one to open it with, unless the
+// sealer was removed since.
+func (s *Store) viewSealing(fn func(tx *bbolt.Tx, sl Sealer) error) error {
+	return s.view(func(tx *bbolt.Tx) error { return fn(tx, s.loadSealer()) })
+}
+
+// updateSealing runs fn in a write transaction, as update does, with the
+// sealer set once bbolt has given the transaction its writer lock, or nil if
+// none is. A write that waited for the lock while a sealer was set seals with
+// it: it never keeps a value plain after the SealInPlace that the setting set
+// off, which nothing would seal.
+func (s *Store) updateSealing(fn func(tx *bbolt.Tx, sl Sealer) error) error {
+	return s.update(func(tx *bbolt.Tx) error { return fn(tx, s.loadSealer()) })
+}
 
 // closedAs returns ErrClosed for bbolt's error for a closed database, and err
 // otherwise.
@@ -148,7 +192,7 @@ func (s *Store) Get(k Key) (Record, bool, error) {
 func (s *Store) Lookup(k Key) (Record, bool, error) {
 	var rec Record
 	var found bool
-	err := s.view(func(tx *bbolt.Tx) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		b, err := bucket(tx, k.Kind)
 		if err != nil {
 			return err
@@ -157,7 +201,7 @@ func (s *Store) Lookup(k Key) (Record, bool, error) {
 		if raw == nil {
 			return nil
 		}
-		if rec, err = decode(k, raw); err != nil {
+		if rec, err = decode(sl, k, raw); err != nil {
 			return err
 		}
 		found = true
@@ -172,8 +216,12 @@ func (s *Store) Lookup(k Key) (Record, bool, error) {
 // List returns the live records of kind.
 func (s *Store) List(kind Kind) ([]Record, error) {
 	var out []Record
-	err := s.view(func(tx *bbolt.Tx) error {
-		return scanKind(tx, kind, func(r Record) error {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		return forEachRecordOf(tx, kind, func(k Key, raw []byte) error {
+			r, err := decode(sl, k, raw)
+			if err != nil {
+				return err
+			}
 			if !r.Deleted {
 				out = append(out, r)
 			}
@@ -205,10 +253,11 @@ func (s *Store) writeLocal(r Record) (Record, error) {
 	return r, nil
 }
 
-// Digest returns an entry for every record, markers included.
+// Digest returns an entry for every record, markers included. It reads only
+// headers, so a sealed copy of a record and a plain one have equal entries.
 func (s *Store) Digest() ([]DigestEntry, error) {
 	var out []DigestEntry
-	err := s.scanAll(func(r Record) error {
+	err := s.scanHeaders(func(r Record) error {
 		out = append(out, DigestEntry{Key: r.Key, Stamp: r.Stamp, Sticky: r.Sticky})
 		return nil
 	})
@@ -218,7 +267,7 @@ func (s *Store) Digest() ([]DigestEntry, error) {
 // Latest returns the newest stamp of any record, or the zero Stamp if empty.
 func (s *Store) Latest() (hlc.Stamp, error) {
 	var latest hlc.Stamp
-	err := s.scanAll(func(r Record) error {
+	err := s.scanHeaders(func(r Record) error {
 		if r.Stamp.Compare(latest) > 0 {
 			latest = r.Stamp
 		}
@@ -237,7 +286,9 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 // The store then holds only another node's records, so in the same
 // transaction Replace sets the merge mark to c's latest stamp, which has
 // observed recs: every record up to it is one a peer holds, and c stamps
-// every later write after it.
+// every later write after it. When a record it removes keeps plain a value
+// the sealer set seals, it sets the compaction mark in that transaction too,
+// as a write that replaces one does (putIfWins).
 //
 // Once the transaction commits, it announces the records it stored to
 // subscribers, in batch order. It announces nothing of the records it
@@ -247,7 +298,17 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 		return err
 	}
 	var stored []Record
-	err := s.update(func(tx *bbolt.Tx) error {
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		// A value kept plain that sl seals stays, once its bucket is
+		// deleted, in a free page of the file, as one a write replaces does.
+		var freesPlain bool
+		err := forEachKeptPlain(tx, sl, func(Key, []byte) error {
+			freesPlain = true
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
@@ -256,9 +317,13 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 				return fmt.Errorf("create bucket %q: %w", k, err)
 			}
 		}
-		var err error
-		if stored, err = putWinners(tx, recs); err != nil {
+		if stored, err = putWinners(tx, sl, recs); err != nil {
 			return err
+		}
+		if freesPlain {
+			if err := setMark(tx, compactionMarkKey); err != nil {
+				return err
+			}
 		}
 		return putMergeMark(tx, c.Latest())
 	})
@@ -269,28 +334,40 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 	return nil
 }
 
-func (s *Store) scanAll(fn func(Record) error) error {
+// scanHeaders calls fn with every record, kind by kind, as its header has
+// it: without its value, which it neither copies nor opens.
+func (s *Store) scanHeaders(fn func(Record) error) error {
 	return s.view(func(tx *bbolt.Tx) error {
-		for _, k := range kinds {
-			if err := scanKind(tx, k, fn); err != nil {
+		return forEachRecord(tx, func(k Key, raw []byte) error {
+			r, _, err := readHeader(k, raw)
+			if err != nil {
 				return err
 			}
-		}
-		return nil
+			return fn(r)
+		})
 	})
 }
 
-func scanKind(tx *bbolt.Tx, kind Kind, fn func(Record) error) error {
+// forEachRecord calls fn with the key and the stored bytes of every record,
+// kind by kind. raw is bbolt's: it is valid only for the transaction.
+func forEachRecord(tx *bbolt.Tx, fn func(k Key, raw []byte) error) error {
+	for _, kind := range kinds {
+		if err := forEachRecordOf(tx, kind, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// forEachRecordOf calls fn with the key and the stored bytes of every record
+// of kind. raw is bbolt's: it is valid only for the transaction.
+func forEachRecordOf(tx *bbolt.Tx, kind Kind, fn func(k Key, raw []byte) error) error {
 	b, err := bucket(tx, kind)
 	if err != nil {
 		return err
 	}
 	return b.ForEach(func(id, raw []byte) error {
-		r, err := decode(Key{Kind: kind, ID: string(id)}, raw)
-		if err != nil {
-			return err
-		}
-		return fn(r)
+		return fn(Key{Kind: kind, ID: string(id)}, raw)
 	})
 }
 
@@ -316,38 +393,84 @@ func bucket(tx *bbolt.Tx, kind Kind) (*bbolt.Bucket, error) {
 
 // On disk a record is a fixed header followed by the value: its stamp, then
 // its flags (1), then the value. A stamp is wall (8, big endian) | counter
-// (4) | node (16).
+// (4) | node (16). The header is always plain; flagSealed says the value is
+// kept as a Sealer sealed it.
 const (
 	stampSize   = 8 + 4 + 16
 	headerSize  = stampSize + 1
 	flagDeleted = 1 << 0
 	flagSticky  = 1 << 1
+	flagSealed  = 1 << 2
+	// knownFlags are the flags this version reads. A header with any other
+	// bit is refused, never read as if the bit were clear.
+	knownFlags = flagDeleted | flagSticky | flagSealed
 )
 
-func encode(r Record) []byte {
-	buf := make([]byte, headerSize, headerSize+len(r.Value))
-	putStamp(buf, r.Stamp)
+// encode returns r as the store keeps it. Its value is sealed with sl if sl
+// is set, sl seals r's key, and r is live: a deletion marker has no value.
+func encode(sl Sealer, r Record) ([]byte, error) {
+	var flags byte
 	if r.Deleted {
-		buf[stampSize] |= flagDeleted
+		flags |= flagDeleted
 	}
 	if r.Sticky {
-		buf[stampSize] |= flagSticky
+		flags |= flagSticky
 	}
-	return append(buf, r.Value...)
+	value := r.Value
+	if sl != nil && !r.Deleted && sl.Sealable(r.Key) {
+		sealed, err := sl.Seal(r.Key, r.Value)
+		if err != nil {
+			return nil, fmt.Errorf("store: seal %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+		}
+		value = sealed
+		flags |= flagSealed
+	}
+	buf := make([]byte, headerSize, headerSize+len(value))
+	putStamp(buf, r.Stamp)
+	buf[stampSize] = flags
+	return append(buf, value...), nil
 }
 
-// decode copies out of raw, which bbolt only keeps valid for the transaction.
-func decode(k Key, raw []byte) (Record, error) {
+// readHeader returns what raw's header says of the record at k: the record
+// without its value, and whether that value is sealed. Merging and comparing
+// stores need no more, so they need no sealer.
+func readHeader(k Key, raw []byte) (r Record, sealed bool, err error) {
 	if len(raw) < headerSize {
-		return Record{}, fmt.Errorf("store: record %s/%s is %d bytes, shorter than the %d byte header", k.Kind, k.ID, len(raw), headerSize)
+		return Record{}, false, fmt.Errorf("store: record %s/%s is %d bytes, shorter than the %d byte header", k.Kind, k.ID, len(raw), headerSize)
 	}
-	r := Record{
+	flags := raw[stampSize]
+	if flags&^knownFlags != 0 {
+		return Record{}, false, fmt.Errorf("store: record %s/%s has flags %08b, with bits this version does not know", k.Kind, k.ID, flags)
+	}
+	r = Record{
 		Key:     k,
 		Stamp:   readStamp(raw),
-		Deleted: raw[stampSize]&flagDeleted != 0,
-		Sticky:  raw[stampSize]&flagSticky != 0,
+		Deleted: flags&flagDeleted != 0,
+		Sticky:  flags&flagSticky != 0,
 	}
-	if value := raw[headerSize:]; len(value) > 0 {
+	return r, flags&flagSealed != 0, nil
+}
+
+// decode returns the record at k that raw holds, its value opened with sl if
+// the header says it is sealed: with no sealer set, that is ErrNoSealer.
+// Whether a value is sealed is the header's to say, not sl's, so a value kept
+// plain before a sealer was set still reads. decode copies out of raw, which
+// bbolt only keeps valid for the transaction.
+func decode(sl Sealer, k Key, raw []byte) (Record, error) {
+	r, sealed, err := readHeader(k, raw)
+	if err != nil {
+		return Record{}, err
+	}
+	value := raw[headerSize:]
+	if sealed {
+		if sl == nil {
+			return Record{}, fmt.Errorf("%w: %s/%s", ErrNoSealer, k.Kind, k.ID)
+		}
+		if value, err = sl.Open(k, value); err != nil {
+			return Record{}, fmt.Errorf("store: open %s/%s: %w", k.Kind, k.ID, err)
+		}
+	}
+	if len(value) > 0 {
 		r.Value = append([]byte(nil), value...)
 	}
 	return r, nil

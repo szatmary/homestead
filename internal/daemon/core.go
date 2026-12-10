@@ -28,6 +28,8 @@
 //     its tasks: promotion to leader-eligible, demotion to worker, and the
 //     end of a removed node;
 //   - resync.go: the resync of a node whose clock ran ahead;
+//   - seal.go: sealing the store's values in place once the node holds the
+//     data key, and the compaction of its file that follows;
 //   - discard.go: the merges that tell what store peers hold of this node's
 //     writes, and the log of the records it discards;
 //   - renew.go: renewing this node's certificates;
@@ -261,8 +263,15 @@ type Core struct {
 
 	// held is the store this node holds, and what is kept of it: nil on a
 	// worker. Run changes it, and cached, only between runs of the node's
-	// tasks, as the node's role changes (role.go, resync.go).
+	// tasks, as the node's role changes, or its store is replaced or
+	// compacted (role.go, resync.go, seal.go).
 	held atomic.Pointer[holding]
+	// compacting is set while this node compacts its store, and holds none
+	// meanwhile (compaction): releaseToCompact sets it, under roleMu and
+	// writeMu, as it releases the store, and the compaction clears it once
+	// it holds the store again, or fails. A call that finds no store says so
+	// (heldOrNone).
+	compacting atomic.Bool
 	// roleMu holds the node's role for a caller outside the node's tasks and
 	// the calls served on its port, which Run does not drain before a role
 	// change: such a caller uses the store under roleMu held for reading
@@ -293,8 +302,14 @@ type Core struct {
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
-	keyringMu   sync.Mutex              // serializes refreshKeyring, so its log follows the refreshes in order
+	// keyringMu serializes refreshKeyring, so that its log follows the
+	// refreshes in order, and so that the store's sealer, which it sets,
+	// stays as it is while the store is sealed in place (sealInPlace).
+	keyringMu   sync.Mutex
 	keyFailures *failurelog.Log[string] // of the key wraps for this node, by data key
+	// sealDue wakes the sealing task (sealStore) after each refresh of the
+	// keyring, which sets the store's sealer or removes it (refreshKeyring).
+	sealDue chan struct{}
 
 	ownRecord  *failurelog.Log[struct{}] // of this node's own node record, missing from its store
 	promotions *failurelog.Log[struct{}] // of this worker's promotions to leader-eligible
@@ -421,6 +436,7 @@ func NewCore(cfg Config) (*Core, error) {
 		placerDue:         make(chan struct{}, 1),
 		platformReaderDue: make(chan struct{}, 1),
 		doctorDue:         make(chan struct{}, 1),
+		sealDue:           make(chan struct{}, 1),
 		listening:         newEvent(),
 		sampled:           newEvent(),
 		samples:           failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
@@ -507,10 +523,6 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err != nil {
 		return err
 	}
-	probation, err := probationOf(s)
-	if err != nil {
-		return err
-	}
 	c.become(id, priority, m, view)
 	if err := c.hintCachedPeers(); err != nil {
 		return err
@@ -518,7 +530,15 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err := c.hold(id, s, stamps); err != nil {
 		return err
 	}
-	c.probation.Store(int64(probation))
+	// After hold, which sets the store's sealer if this node holds the data
+	// key: with none, it cannot open what its store keeps sealed, the
+	// probation period among it, which is a setting.
+	if err := openable(s); err != nil {
+		return err
+	}
+	if err := c.reloadProbation(); err != nil {
+		return err
+	}
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }
@@ -593,7 +613,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
-	c.joins = join.NewServer(c)
+	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 }
 
@@ -635,8 +655,44 @@ func (c *Core) heldStore(what string) *holding {
 func (c *Core) holdsStore() bool { return c.held.Load() != nil }
 
 // ErrNoStore means a node was asked for its store, or for what needs one, and
-// holds none.
+// holds none. While the node compacts its store, the error is
+// errCompacting, which says so, and which errors.Is reports as ErrNoStore.
 var ErrNoStore = errors.New("daemon: this node holds no store: it is a worker, whose priority is NEVER, and which forwards every public call to a node that holds one (spec §15), or it was removed from its cluster, or it has stopped")
+
+// errCompacting is ErrNoStore while this node compacts its store
+// (compaction): it holds none until the compaction is done, though it is no
+// worker, and was neither removed nor has it stopped, as ErrNoStore's text
+// says.
+var errCompacting error = compactingError{}
+
+// compactingError is errCompacting's type: its text is its own, not
+// ErrNoStore's, and errors.Is reports it as ErrNoStore (Is), so every caller
+// that handles a node that holds no store handles it too.
+type compactingError struct{}
+
+func (compactingError) Error() string {
+	return "daemon: this node is compacting its store, and holds it again once that is done, shortly"
+}
+
+// Is reports whether target is ErrNoStore.
+func (compactingError) Is(target error) bool { return target == ErrNoStore }
+
+// heldOrNone returns what this node holds of its store, or, if it holds
+// none, ErrNoStore: errCompacting while it compacts the store. The caller
+// must hold roleMu, for reading at least, or writeMu, both of which release
+// holds as it swaps the store out and sets compacting: so the store, and
+// why there is none, are of one release. compacting is read first: the
+// compaction clears it only once it holds the store again (compaction).
+func (c *Core) heldOrNone() (*holding, error) {
+	compacting := c.compacting.Load()
+	if h := c.held.Load(); h != nil {
+		return h, nil
+	}
+	if compacting {
+		return nil, errCompacting
+	}
+	return nil, ErrNoStore
+}
 
 // ID is this node's UUID.
 func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
@@ -665,15 +721,16 @@ func (c *Core) Keyring() *secrets.Keyring { return c.requireStore("Keyring").key
 // releases neither. It is how a caller that Run does not drain uses the
 // store, as Store's contract requires: the node's auth.Service reads it so.
 // On a node that holds no store, a worker, it is ErrNoStore, and use does not
-// run. use must not call WithStore, even through another call: a role change
-// waiting for the outer call would hold off the inner one for ever.
+// run; so it is while the node compacts its store (heldOrNone). use must not
+// call WithStore, even through another call: a role change waiting for the
+// outer call would hold off the inner one for ever.
 func (c *Core) WithStore(use func(*store.Store, *secrets.Keyring) error) error {
 	c.requireMember("WithStore")
 	c.roleMu.RLock()
 	defer c.roleMu.RUnlock()
-	h := c.held.Load()
-	if h == nil {
-		return ErrNoStore
+	h, err := c.heldOrNone()
+	if err != nil {
+		return err
 	}
 	return use(h.store, h.keyring)
 }
@@ -683,12 +740,16 @@ func (c *Core) WithStore(use func(*store.Store, *secrets.Keyring) error) error {
 // attempts to log in, and runs one password hash at a time, whatever the
 // node's role. It reads the store the node holds at each call (WithStore),
 // and writes through the node's write path (Write, Delete). On a worker,
-// which holds no store and forwards every public call, Auth is ErrNoStore;
-// and a node demoted to worker since Auth returned fails each call of the
-// service with ErrNoStore.
+// which holds no store and forwards every public call, Auth is ErrNoStore,
+// as it is while the node compacts its store (heldOrNone); and a node
+// demoted to worker since Auth returned fails each call of the service with
+// ErrNoStore.
 func (c *Core) Auth() (*auth.Service, error) {
-	if !c.requireMember("Auth").holdsStore() {
-		return nil, ErrNoStore
+	c.requireMember("Auth")
+	c.roleMu.RLock()
+	defer c.roleMu.RUnlock()
+	if _, err := c.heldOrNone(); err != nil {
+		return nil, err
 	}
 	return c.auth, nil
 }

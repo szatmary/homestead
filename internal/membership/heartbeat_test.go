@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -67,6 +68,28 @@ func TestHeartbeatCarriesVersion(t *testing.T) {
 		if got.Version != version || !reflect.DeepEqual(got, hb) {
 			t.Errorf("version %q: decoded\n%+v\nwant\n%+v", version, got, hb)
 		}
+	}
+}
+
+// A heartbeat carries the sender's disk encryption, and the reason it could
+// not tell.
+func TestHeartbeatCarriesDisk(t *testing.T) {
+	for name, disk := range map[string]nodeinfo.DiskState{
+		"encrypted": {Encryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+		"unknown":   {Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "no sysfs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := idle
+			r.Disk = disk
+			hb := heartbeat(a, r, start)
+			got, _, err := decodeHeartbeat(wire(hb))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Disk != disk || !reflect.DeepEqual(got, hb) {
+				t.Errorf("decoded\n%+v\nwant\n%+v", got, hb)
+			}
+		})
 	}
 }
 
@@ -135,8 +158,30 @@ func TestDecodeSkipsAStateThisBuildDoesNotKnow(t *testing.T) {
 	if !reflect.DeepEqual(got, hb) {
 		t.Errorf("decoded\n%+v\nwant it without db's status\n%+v", got, hb)
 	}
-	if want := []unknownState{{container: "db", state: 99}}; !slices.Equal(unknown, want) {
-		t.Errorf("the statuses in states this build does not know are %+v, want %+v", unknown, want)
+	if want := []unknownValue{"container db in state 99"}; !slices.Equal(unknown, want) {
+		t.Errorf("the values this build does not know are %q, want %q", unknown, want)
+	}
+}
+
+// A disk encryption this build does not know is handled as a container's
+// state is: the heartbeat decodes without it, which leaves the sender's disk
+// not reported, and the value is returned apart, for the Runner to log.
+func TestDecodeSkipsADiskEncryptionThisBuildDoesNotKnow(t *testing.T) {
+	r := idle
+	r.Disk = nodeinfo.DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "a newer reason"}
+	hb := heartbeat(a, r, start)
+	m := wire(hb)
+	m.DiskEncryption = 99
+	got, unknown, err := decodeHeartbeat(m)
+	if err != nil {
+		t.Fatalf("a heartbeat with a disk encryption this build does not know is refused: %v", err)
+	}
+	hb.Disk = nodeinfo.DiskState{}
+	if !reflect.DeepEqual(got, hb) {
+		t.Errorf("decoded\n%+v\nwant it without the disk\n%+v", got, hb)
+	}
+	if want := []unknownValue{"disk encryption 99"}; !slices.Equal(unknown, want) {
+		t.Errorf("the values this build does not know are %q, want %q", unknown, want)
 	}
 }
 

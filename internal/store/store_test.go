@@ -500,25 +500,31 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 	c := newClock(clock.NewFake(epoch))
 	k := Key{KindSetting, "a"}
 	mustPut(t, s, c, k, "1", false)
+	s.SetSealer(&fakeSealer{}) // so that SealInPlace reaches the file
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	for name, call := range map[string]func() error{
-		"Get":        func() error { _, _, err := s.Get(k); return err },
-		"Lookup":     func() error { _, _, err := s.Lookup(k); return err },
-		"List":       func() error { _, err := s.List(KindSetting); return err },
-		"Digest":     func() error { _, err := s.Digest(); return err },
-		"Latest":     func() error { _, err := s.Latest(); return err },
-		"NewerThan":  func() error { _, err := s.NewerThan(nil); return err },
-		"Put":        func() error { _, err := s.Put(c, k, []byte("2"), false); return err },
-		"Delete":     func() error { _, err := s.Delete(c, k); return err },
-		"ApplyBatch": func() error { return s.ApplyBatch(c, []Record{setting("b", "1", -time.Second)}) },
-		"Replace":    func() error { return s.Replace(c, []Record{setting("b", "1", -time.Second)}) },
+		"Get":           func() error { _, _, err := s.Get(k); return err },
+		"Lookup":        func() error { _, _, err := s.Lookup(k); return err },
+		"List":          func() error { _, err := s.List(KindSetting); return err },
+		"Digest":        func() error { _, err := s.Digest(); return err },
+		"Latest":        func() error { _, err := s.Latest(); return err },
+		"NewerThan":     func() error { _, err := s.NewerThan(nil); return err },
+		"Put":           func() error { _, err := s.Put(c, k, []byte("2"), false); return err },
+		"Delete":        func() error { _, err := s.Delete(c, k); return err },
+		"ApplyBatch":    func() error { return s.ApplyBatch(c, []Record{setting("b", "1", -time.Second)}) },
+		"Replace":       func() error { return s.Replace(c, []Record{setting("b", "1", -time.Second)}) },
+		"SealInPlace":   func() error { _, err := s.SealInPlace(); return err },
+		"CompactionDue": func() error { _, err := s.CompactionDue(); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrClosed) {
 			t.Errorf("%s on a closed store = %v, want ErrClosed", name, err)
 		}
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close on a closed store = %v, want nil: it does nothing", err)
 	}
 }
 
@@ -577,6 +583,32 @@ func TestShortRecordIsErrorNamingKey(t *testing.T) {
 
 	if _, _, err := s.Get(k); err == nil || !strings.Contains(err.Error(), "setting/short") {
 		t.Fatalf("Get of a short record: %v; want an error naming setting/short", err)
+	}
+}
+
+// A header with a flag bit this version does not know is refused, naming the
+// record and its flags, rather than read as if the bit were clear: that is
+// how a build older than flagSealed would misread a sealed value.
+func TestUnknownFlagIsErrorNamingKey(t *testing.T) {
+	s := newStore(t)
+	k := Key{KindSetting, "odd"}
+	raw := make([]byte, headerSize)
+	putStamp(raw, stampAt(-time.Second))
+	raw[stampSize] = flagSticky | 1<<5
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket([]byte(k.Kind)).Put([]byte(k.ID), raw)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, call := range map[string]func() error{
+		"Get":    func() error { _, _, err := s.Get(k); return err },
+		"Digest": func() error { _, err := s.Digest(); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "setting/odd") || !strings.Contains(err.Error(), "00100010") {
+			t.Errorf("%s of a record with an unknown flag: %v; want an error naming setting/odd and its flags 00100010", name, err)
+		}
 	}
 }
 

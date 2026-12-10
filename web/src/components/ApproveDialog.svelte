@@ -1,16 +1,17 @@
 <!-- Asks the user to compare a PENDING node's join code with the one its
-     machine shows, to choose its priority, and to approve or reject it
-     (spec §11). -->
+     machine shows, to choose whether it stores the CA and its priority, and to
+     approve or reject it (spec §11, §7.2). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { Priority } from "../gen/homestead/v1/records_pb";
   import { Call } from "../lib/call.svelte";
-  import { machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
+  import { diskWords, machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
   import { APPROVE_OR_REJECT } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
+  import StoreCaOnNotice from "./StoreCaOnNotice.svelte";
 
   let {
     node,
@@ -21,15 +22,17 @@
   const uid = $props.id();
   const call = new Call(APPROVE_OR_REJECT);
   let frame: ReturnType<typeof CallDialog>;
-  // The dialog offers the server's default first (spec §11, "Default priority").
-  let priority = $state(untrack(() => node.defaultPriority));
+  // The dialog offers the server's default first (spec §7.2): Store CA is off
+  // when it is never, and a node turned on from there starts at normal.
+  let stores = $state(untrack(() => node.defaultPriority !== Priority.NEVER));
+  let priority = $state(untrack(() => (node.defaultPriority === Priority.NEVER ? Priority.NORMAL : node.defaultPriority)));
   // The decision on its way, for its button's label.
   let deciding = $state<"approve" | "reject" | null>(null);
 
   function decide(decision: "approve" | "reject"): void {
     deciding = decision;
     const send = async (): Promise<void> => {
-      if (decision === "approve") await nodes.approve({ id: node.id, priority });
+      if (decision === "approve") await nodes.approve({ id: node.id, priority: stores ? priority : Priority.NEVER });
       else await nodes.reject({ id: node.id });
     };
     void call.run(send, () => frame.close());
@@ -45,16 +48,26 @@
     <bdi>{node.hostname}</bdi>: <bdi>{machine(node.facts)}</bdi>
   </p>
 
-  <label for="{uid}-priority">Priority</label>
-  <select id="{uid}-priority" bind:value={priority} disabled={call.running}>
-    {#each priorityChoices as choice (choice)}
-      <option value={choice}>{priorityName(choice)}</option>
-    {/each}
-  </select>
-  <p class="hint">{priorityMeaning(priority)}</p>
+  <p title={node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason}>
+    Disk: {diskWords(node.diskEncryption)}
+  </p>
+  <label>
+    <input type="checkbox" aria-label="Store CA" bind:checked={stores} disabled={call.running} />
+    Store CA
+  </label>
+  {#if stores}
+    <StoreCaOnNotice {node} />
+    <label for="{uid}-priority">Priority</label>
+    <select id="{uid}-priority" bind:value={priority} disabled={call.running}>
+      {#each priorityChoices as choice (choice)}
+        <option value={choice}>{priorityName(choice)}</option>
+      {/each}
+    </select>
+    <p class="hint">{priorityMeaning(priority)}</p>
+  {/if}
   {#if node.facts.battery && node.defaultPriority === Priority.NEVER}
     <p class="hint">
-      This machine has a battery, so never is suggested: a leader-eligible node holds the whole store and can decrypt
+      This machine has a battery, so Store CA is off: a node that stores the CA holds the whole store and can decrypt
       it, and a laptop leaves the house.
     </p>
   {/if}

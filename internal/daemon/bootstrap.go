@@ -38,7 +38,8 @@ const bootstrapPriority = pb.Priority_PRIORITY_NORMAL
 //  6. signs this node's node and web certificates, and saves them with both
 //     CA certificates;
 //  7. saves this node's priority in node.json;
-//  8. exempts this node from probation, for this process only.
+//  8. seals the store, and compacts it (sealFoundingStore);
+//  9. exempts this node from probation, for this process only.
 //
 // A node that has an identity, or a store, is refused: it belongs to a
 // cluster already, or holds what is left of one.
@@ -74,10 +75,23 @@ func (c *Core) Bootstrap(name string) error {
 		return fmt.Errorf("daemon: bootstrap: create the store: %w", err)
 	}
 	if err := c.bootstrap(id, auth, fingerprint, s, now); err != nil {
-		return errors.Join(err, s.Close())
+		return errors.Join(err, c.closeFailedBootstrap(s))
 	}
 	c.eligibility.ExemptInit()
 	return nil
+}
+
+// closeFailedBootstrap closes what a Bootstrap that failed leaves open: s,
+// the store it made, and the store this node holds, if it holds one. Once
+// the founding store's compaction has reopened it (sealFoundingStore), that
+// is another store, and s is closed already, which closing again does not
+// change (store.Store.Close).
+func (c *Core) closeFailedBootstrap(s *store.Store) error {
+	err := s.Close()
+	if h := c.held.Swap(nil); h != nil && h.store != s {
+		err = errors.Join(err, h.store.Close())
+	}
+	return err
 }
 
 // bootstrap is Bootstrap from step 3 on, with the empty store s, and leaves
@@ -103,7 +117,10 @@ func (c *Core) bootstrap(id *nodefiles.Identity, auth authorities, fingerprint s
 	if err := nodefiles.SavePriority(c.cfg.DataDir, bootstrapPriority); err != nil {
 		return err
 	}
-	return c.load(id, bootstrapPriority, certs, s, stamps)
+	if err := c.load(id, bootstrapPriority, certs, s, stamps); err != nil {
+		return err
+	}
+	return c.sealFoundingStore()
 }
 
 // foundingRecords returns the records of Bootstrap's steps 3 to 5, in that

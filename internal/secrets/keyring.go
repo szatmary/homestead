@@ -132,22 +132,23 @@ func (k *Keyring) Current(s *store.Store) (DataKey, error) {
 	return k.Get(keyID)
 }
 
-// HoldsCurrent reports whether the keyring holds the data key the cluster
-// settings name as current: false while the setting is unset, or names a key
-// this node holds no usable wrap of (ErrNoKey). Any other error, as from a
-// store that cannot be read, is returned.
-func (k *Keyring) HoldsCurrent(s *store.Store) (bool, error) {
+// HeldCurrent returns the data key the cluster settings name as current, and
+// whether the keyring holds it: false while the setting is unset, or names a
+// key this node holds no usable wrap of (ErrNoKey). It reads the setting
+// once, so the key it returns is the one it says it holds. Any other error,
+// as from a store that cannot be read, is returned.
+func (k *Keyring) HeldCurrent(s *store.Store) (DataKey, bool, error) {
 	keyID, ok, err := records.Setting(s, records.SettingCurrentDataKey)
 	if err != nil || !ok {
-		return false, err
+		return DataKey{}, false, err
 	}
-	switch _, err := k.Get(keyID); {
+	switch dk, err := k.Get(keyID); {
 	case err == nil:
-		return true, nil
+		return dk, true, nil
 	case errors.Is(err, ErrNoKey):
-		return false, nil
+		return DataKey{}, false, nil
 	default:
-		return false, err
+		return DataKey{}, false, err
 	}
 }
 

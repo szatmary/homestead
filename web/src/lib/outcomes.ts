@@ -17,12 +17,14 @@ const EVERY_CALL: Meanings = {
 };
 
 // The words the page shows for a failed call: what the code means for the
-// call, when its table says, then the server's own message.
+// call, when its table says, then the server's own message in parentheses,
+// unless that message already contains the meaning: then the meaning alone,
+// so that a sentence the server and the page share shows once.
 export function errorText(err: unknown, meanings: Meanings = {}): string {
   const e = ConnectError.from(err);
   const meaning = meanings[e.code] ?? EVERY_CALL[e.code];
   const server = e.rawMessage;
-  if (meaning !== undefined) return server === "" ? meaning : `${meaning} (${server})`;
+  if (meaning !== undefined) return server === "" || server.includes(meaning) ? meaning : `${meaning} (${server})`;
   if (server !== "") return server;
   return `The call failed (${Code[e.code]}).`;
 }
@@ -72,7 +74,7 @@ const NOT_APPROVED = "This node is no longer an approved member.";
 
 export const REMOVE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
-  [Code.FailedPrecondition]: "This is the last leader-eligible node, so it cannot be removed.",
+  [Code.FailedPrecondition]: "This is the last node that stores the CA, so it cannot be removed.",
   [Code.NotFound]: NOT_APPROVED,
 };
 
@@ -117,7 +119,7 @@ export const FIX: Meanings = {
 
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
-  [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",
+  [Code.FailedPrecondition]: "At least one node must store the CA: turn it on for another node first.",
   [Code.NotFound]: NOT_APPROVED,
   [Code.InvalidArgument]: "The cluster refused the name or the priority.",
 };

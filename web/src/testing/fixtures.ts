@@ -43,7 +43,7 @@ import {
   type WorkloadsView,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, NodeState, Priority } from "../gen/homestead/v1/records_pb";
 
 export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
 export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
@@ -174,6 +174,7 @@ export function leaderNode(): Node {
     address: "https://nuc-office.local:7443",
     state: NodeState.APPROVED,
     priority: Priority.PREFER,
+    diskEncryption: DiskEncryption.ENCRYPTED,
     facts: create(NodeFactsSchema, {
       os: "linux",
       osVersion: "Debian 13",
@@ -205,6 +206,7 @@ export function eligibleNode(): Node {
     address: "https://pi-garage.local:7443",
     state: NodeState.APPROVED,
     priority: Priority.NORMAL,
+    diskEncryption: DiskEncryption.NOT_ENCRYPTED,
     facts: create(NodeFactsSchema, {
       os: "linux",
       osVersion: "Debian 13",
@@ -240,6 +242,8 @@ export function offlineWorkerNode(): Node {
     address: "https://pi-attic.local:7443",
     state: NodeState.APPROVED,
     priority: Priority.NEVER,
+    diskEncryption: DiskEncryption.UNKNOWN,
+    diskEncryptionReason: "its Homestead doesn't report it",
     facts: create(NodeFactsSchema, {
       os: "linux",
       osVersion: "Debian 13",
@@ -275,6 +279,7 @@ export function pendingNode(): Node {
       wired: true,
     }),
     joinCode: "482913",
+    diskEncryption: DiskEncryption.ENCRYPTED,
     defaultPriority: Priority.NORMAL,
   });
 }

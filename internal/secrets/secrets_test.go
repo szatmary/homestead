@@ -623,35 +623,40 @@ func TestKeyringCurrent(t *testing.T) {
 	}
 }
 
-// HoldsCurrent says whether the keyring holds the current data key: not while
-// no key is current, nor while this node's wrap of it has not arrived.
-func TestKeyringHoldsCurrent(t *testing.T) {
+// HeldCurrent gives the current data key, and whether the keyring holds it:
+// not while no key is current, nor while this node's wrap of it has not
+// arrived.
+func TestKeyringHeldCurrent(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
 	dk := mustDataKey(t)
 	k := NewKeyring(me, cluster)
-	holds := func(want bool, when string) {
+	held := func(want bool, when string) {
 		t.Helper()
-		if got, err := k.HoldsCurrent(f.Store); err != nil || got != want {
-			t.Fatalf("HoldsCurrent %s = %v, %v; want %v", when, got, err, want)
+		got, ok, err := k.HeldCurrent(f.Store)
+		if err != nil || ok != want {
+			t.Fatalf("HeldCurrent %s = %v, %v; want %v", when, ok, err, want)
+		}
+		if want && got != dk {
+			t.Fatalf("HeldCurrent %s = key %s, want %s", when, got, dk)
 		}
 	}
 
-	holds(false, "with the setting unset")
+	held(false, "with the setting unset")
 	f.setCurrent(t, dk.ID)
-	holds(false, "before the wrap arrives")
+	held(false, "before the wrap arrives")
 	f.wrapFor(t, dk, me)
 	mustRefresh(t, k, f.Store)
-	holds(true, "once the wrap unwraps")
+	held(true, "once the wrap unwraps")
 }
 
-func TestKeyringHoldsCurrentOnClosedStoreIsError(t *testing.T) {
+func TestKeyringHeldCurrentOnClosedStoreIsError(t *testing.T) {
 	f := newFixture(t)
 	if err := f.Store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeyring(mustIdentity(t), cluster).HoldsCurrent(f.Store); !errors.Is(err, store.ErrClosed) {
-		t.Fatalf("HoldsCurrent = %v, want store.ErrClosed", err)
+	if _, _, err := NewKeyring(mustIdentity(t), cluster).HeldCurrent(f.Store); !errors.Is(err, store.ErrClosed) {
+		t.Fatalf("HeldCurrent = %v, want store.ErrClosed", err)
 	}
 }
 

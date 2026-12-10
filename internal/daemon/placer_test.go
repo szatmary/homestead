@@ -588,6 +588,7 @@ func TestPlacementOfANodeWithNoFactsFails(t *testing.T) {
 		if err := core.Bootstrap("first"); err != nil {
 			t.Fatal(err)
 		}
+		lines.Take() // Bootstrap's own, not under test here
 		bare := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
 		putNode(t, core, bare)
 		writeWorkload(t, core, "web", containerFile(busybox, "Copies=1"))

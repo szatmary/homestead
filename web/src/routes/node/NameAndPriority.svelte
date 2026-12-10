@@ -1,10 +1,13 @@
 <!-- The form that renames an APPROVED node and sets its priority
-     (NodesService.Update). It shows the node's own values until the user
-     changes one, and sends only what changed. -->
+     (NodesService.Update), and its Store CA box. The box asks first and
+     changes at once; the form shows the node's own values until the user
+     changes one, and sends only what changed. A node that does not store the
+     CA has no priority to choose. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../../gen/homestead/v1/public_pb";
-  import type { Priority } from "../../gen/homestead/v1/records_pb";
+  import { Priority } from "../../gen/homestead/v1/records_pb";
+  import StoreCaBox from "../../components/StoreCaBox.svelte";
   import { Call } from "../../lib/call.svelte";
   import { priorityChoices, priorityMeaning, priorityName } from "../../lib/format";
   import { unconfirmed, UPDATE } from "../../lib/outcomes";
@@ -18,8 +21,9 @@
   let draftName = $state<string | null>(null);
   let draftPriority = $state<Priority | null>(null);
   const nameChange = $derived(draftName !== null && draftName !== node.name ? draftName : undefined);
+  const stores = $derived(node.priority !== Priority.NEVER);
   const priorityChange = $derived(
-    draftPriority !== null && draftPriority !== node.priority ? draftPriority : undefined,
+    stores && draftPriority !== null && draftPriority !== node.priority ? draftPriority : undefined,
   );
   let saved = $state<string | null>(null);
 
@@ -44,17 +48,25 @@
     bind:value={() => draftName ?? node.name, (v) => (draftName = v)}
     disabled={call.running}
   />
-  <label for="{uid}-priority">Priority</label>
-  <select
-    id="{uid}-priority"
-    bind:value={() => draftPriority ?? node.priority, (v) => (draftPriority = v)}
-    disabled={call.running}
-  >
-    {#each priorityChoices as choice (choice)}
-      <option value={choice}>{priorityName(choice)}</option>
-    {/each}
-  </select>
-  <p class="hint">{priorityMeaning(draftPriority ?? node.priority)}</p>
+  <!-- The label is beside the box, not around it: the box's dialog must sit
+       outside any label (StoreCaBox). A click on it clicks the box. -->
+  <div class="store-ca">
+    <StoreCaBox id="{uid}-store-ca" {node} {nodes} disabled={call.running} />
+    <label for="{uid}-store-ca">Store CA</label>
+  </div>
+  {#if stores}
+    <label for="{uid}-priority">Priority</label>
+    <select
+      id="{uid}-priority"
+      bind:value={() => draftPriority ?? node.priority, (v) => (draftPriority = v)}
+      disabled={call.running}
+    >
+      {#each priorityChoices as choice (choice)}
+        <option value={choice}>{priorityName(choice)}</option>
+      {/each}
+    </select>
+  {/if}
+  <p class="hint">{priorityMeaning(stores ? (draftPriority ?? node.priority) : node.priority)}</p>
   {#if call.error}<p class="error" role="alert"><bdi>{call.error}</bdi></p>{/if}
   {#if saved}<p role="status">{saved}</p>{/if}
   <button
@@ -65,3 +77,13 @@
     {call.running ? "Saving…" : "Save"}
   </button>
 </form>
+
+<style>
+  .store-ca {
+    margin: 0.75rem 0 0.25rem;
+  }
+
+  .store-ca label {
+    display: inline;
+  }
+</style>

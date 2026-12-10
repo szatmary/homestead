@@ -9,8 +9,8 @@ import "homestead/v1/records.proto";
 // The public API (spec §15): what browsers, the command-line tool and
 // scripts call. Every node serves it on its one port, as Connect and as JSON
 // over HTTPS. Its messages are its own: it takes only the NodeState,
-// Priority, WorkloadState and Failover enums from records.proto, so
-// that replication can change without changing this API.
+// Priority, WorkloadState, Failover and DiskEncryption enums from
+// records.proto, so that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
@@ -392,6 +392,15 @@ message Node {
   // answering node has not heard from since it started, and for one whose
   // daemon was built before this field.
   string version = 21;
+
+  // Whether the disk that holds the node's data directory is encrypted at
+  // rest (spec §7.4): for a PENDING node, as it said when it asked to join;
+  // for the answering node, as its daemon probed it at start; for another,
+  // as in its latest heartbeat. Never UNSPECIFIED: a node the answering node
+  // has not heard from since it started, and one whose daemon was built
+  // before the field, are UNKNOWN, and the reason says so.
+  DiskEncryption disk_encryption = 22;
+  string disk_encryption_reason = 23; // why it is UNKNOWN; empty otherwise
 }
 
 // DoctorCheck is one thing a node's Doctor checked.

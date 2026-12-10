@@ -77,6 +77,12 @@ type Report struct {
 	// runtime/debug.ReadBuildInfo. Empty from a daemon built before the
 	// field. Like Checks, it is no table change.
 	Version string
+	// Disk is whether the node's data-directory disk is encrypted, as
+	// nodeinfo.ReadFacts probed it at daemon start. Its Encryption is
+	// UNSPECIFIED from a daemon built before the field, and from one that
+	// sent a value this build does not know (decodeHeartbeat). Like Version,
+	// it is no table change.
+	Disk nodeinfo.DiskState
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -141,14 +147,16 @@ func (hb Heartbeat) check() error {
 // bugs in whatever built the report.
 func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	m := &pb.Heartbeat{
-		From:      hb.From.String(),
-		Tier:      uint32(hb.Tier),
-		Eligible:  hb.Eligible,
-		Wall:      timestamppb.New(hb.Wall),
-		Usage:     encodeUsage(hb.Usage),
-		Resyncing: hb.Resyncing,
-		Port:      uint32(hb.Port),
-		Version:   hb.Version,
+		From:                 hb.From.String(),
+		Tier:                 uint32(hb.Tier),
+		Eligible:             hb.Eligible,
+		Wall:                 timestamppb.New(hb.Wall),
+		Usage:                encodeUsage(hb.Usage),
+		Resyncing:            hb.Resyncing,
+		Port:                 uint32(hb.Port),
+		Version:              hb.Version,
+		DiskEncryption:       hb.Disk.Encryption,
+		DiskEncryptionReason: hb.Disk.Reason,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -238,19 +246,21 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 	return m
 }
 
-// unknownState is a container's status that a heartbeat carried in a state
-// this build does not know: one added since, which a newer node reports.
-type unknownState struct {
-	container string
-	state     int32 // its number on the wire
-}
+// unknownValue is a value of an enum that a heartbeat carried, and that this
+// build does not know: one added since, which a newer node reports. It names
+// what carried the value, and the value's number on the wire, as in
+// "container web in state 9" or "disk encryption 9".
+type unknownValue string
 
 // decodeHeartbeat returns the heartbeat that m carries, or an error that names
 // a field that is missing or malformed. The result passes check, which
-// refuses a tier outside 1 to 4. A container's status in a state this build
-// does not know is no error: the heartbeat goes without it, so the container
-// shows as no report from the sender, and unknown holds it.
-func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err error) {
+// refuses a tier outside 1 to 4. A value this build does not know is no
+// error, and unknown holds it: a container's status in such a state, which
+// the heartbeat goes without, so the container shows as no report from the
+// sender; and a disk encryption, which the heartbeat goes without too, so the
+// sender's disk shows as not reported, as from a daemon built before the
+// field.
+func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err error) {
 	if m == nil {
 		return Heartbeat{}, nil, errors.New("heartbeat: missing")
 	}
@@ -259,6 +269,11 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err
 		return Heartbeat{}, nil, fieldError("from", err)
 	}
 	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
+	if _, ok := pb.DiskEncryption_name[int32(m.GetDiskEncryption())]; ok {
+		hb.Disk = nodeinfo.DiskState{Encryption: m.GetDiskEncryption(), Reason: m.GetDiskEncryptionReason()}
+	} else {
+		unknown = append(unknown, unknownValue(fmt.Sprintf("disk encryption %d", m.GetDiskEncryption())))
+	}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
 			return Heartbeat{}, nil, fieldError("leader", err)
@@ -309,7 +324,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err
 		case err != nil:
 			return Heartbeat{}, nil, err
 		case !known:
-			unknown = append(unknown, unknownState{container: w.GetName(), state: int32(w.GetState())})
+			unknown = append(unknown, unknownValue(fmt.Sprintf("container %s in state %d", w.GetName(), w.GetState())))
 		default:
 			hb.Workloads = append(hb.Workloads, ws)
 		}

@@ -100,7 +100,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
-		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30},
+		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
 		Version:    testVersion,
 		Clock:      c,
 		Dialer:     &net.Dialer{},

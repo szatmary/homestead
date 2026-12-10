@@ -1,6 +1,6 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
-import { errorText, unconfirmed } from "./outcomes";
+import { errorText, REMOVE, unconfirmed, UPDATE } from "./outcomes";
 
 describe("errorText", () => {
   it("says what the code means for the call, then gives the server's message", () => {
@@ -8,6 +8,11 @@ describe("errorText", () => {
     expect(errorText(err, { [Code.PermissionDenied]: "Wrong password." })).toBe(
       "Wrong password. (auth: wrong password)",
     );
+  });
+
+  it("gives the meaning alone when the server's message already contains it", () => {
+    const err = new ConnectError("auth: Wrong password. more", Code.PermissionDenied);
+    expect(errorText(err, { [Code.PermissionDenied]: "Wrong password." })).toBe("Wrong password.");
   });
 
   it("explains ResourceExhausted for every call", () => {
@@ -37,6 +42,27 @@ describe("errorText", () => {
 
   it("gives the message of an error that is not from a call", () => {
     expect(errorText(new Error("the server left token unset"))).toBe("the server left token unset");
+  });
+});
+
+const SENTENCE = "At least one node must store the CA: turn it on for another node first.";
+const WIRE = `daemon: node 8b4d2f6a is the only APPROVED node whose priority is not NEVER: the last leader-eligible node cannot be demoted or removed. ${SENTENCE}`;
+
+describe("the last node that stores the CA", () => {
+  const refusal = new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
+
+  it("is refused in Update with the sentence once, when the server's message holds it", () => {
+    expect(errorText(new ConnectError(WIRE, Code.FailedPrecondition), UPDATE)).toBe(SENTENCE);
+  });
+
+  it("is refused in Update with the sentence, then a server message that lacks it", () => {
+    expect(errorText(refusal, UPDATE)).toBe(`${SENTENCE} (the last leader-eligible node)`);
+  });
+
+  it("is refused in Remove by naming the node as the last that stores the CA", () => {
+    expect(errorText(refusal, REMOVE)).toBe(
+      "This is the last node that stores the CA, so it cannot be removed. (the last leader-eligible node)",
+    );
   });
 });
 

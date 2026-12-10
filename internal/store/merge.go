@@ -63,12 +63,13 @@ func observeBatch(c *hlc.Clock, recs []Record) error {
 
 // write stores, in one transaction, each of recs that wins against the record
 // it would replace, and once that commits announces the stored records to
-// subscribers in order. It returns the records it stored.
+// subscribers in order. It returns the records it stored. Those, and what
+// it announces, are recs as given: plain, whatever the store keeps.
 func (s *Store) write(recs []Record) ([]Record, error) {
 	var stored []Record
-	err := s.update(func(tx *bbolt.Tx) error {
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		var err error
-		stored, err = putWinners(tx, recs)
+		stored, err = putWinners(tx, sl, recs)
 		return err
 	})
 	if err != nil {
@@ -79,11 +80,11 @@ func (s *Store) write(recs []Record) ([]Record, error) {
 }
 
 // putWinners puts in tx, in order, each of recs that wins against the record
-// at its key, and returns those it put.
-func putWinners(tx *bbolt.Tx, recs []Record) ([]Record, error) {
+// at its key, sealing with sl as encode does, and returns those it put.
+func putWinners(tx *bbolt.Tx, sl Sealer, recs []Record) ([]Record, error) {
 	var stored []Record
 	for _, r := range recs {
-		won, err := putIfWins(tx, r)
+		won, err := putIfWins(tx, sl, r)
 		if err != nil {
 			return nil, err
 		}
@@ -101,41 +102,75 @@ func (s *Store) announce(recs []Record) {
 	}
 }
 
-// putIfWins puts r in tx if it wins against the record at its key, and
-// reports whether it did.
-func putIfWins(tx *bbolt.Tx, r Record) (bool, error) {
+// putIfWins puts r in tx, sealing with sl as encode does, if it wins against
+// the record at its key, and reports whether it did. Which wins is the
+// headers' to say, so it opens no value: a record replaces a sealed one with
+// no sealer set. When r replaces a record that keeps plain a value sl seals,
+// that value stays in a free page of the file, so putIfWins sets the
+// compaction mark in tx as well.
+func putIfWins(tx *bbolt.Tx, sl Sealer, r Record) (bool, error) {
 	b, err := bucket(tx, r.Key.Kind)
 	if err != nil {
 		return false, err
 	}
+	var freesPlain bool
 	if raw := b.Get([]byte(r.Key.ID)); raw != nil {
-		current, err := decode(r.Key, raw)
+		current, sealed, err := readHeader(r.Key, raw)
 		if err != nil {
 			return false, err
 		}
 		if !Wins(r, current) {
 			return false, nil
 		}
+		freesPlain = keepsPlain(sl, current, sealed)
 	}
-	if err := b.Put([]byte(r.Key.ID), encode(r)); err != nil {
-		return false, fmt.Errorf("store %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	if err := put(b, sl, r); err != nil {
+		return false, err
+	}
+	if freesPlain {
+		if err := setMark(tx, compactionMarkKey); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }
 
+// put keeps r in b, its kind's bucket, as encode makes it with sl.
+func put(b *bbolt.Bucket, sl Sealer, r Record) error {
+	raw, err := encode(sl, r)
+	if err != nil {
+		return err
+	}
+	if err := b.Put([]byte(r.Key.ID), raw); err != nil {
+		return fmt.Errorf("store %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+	}
+	return nil
+}
+
 // NewerThan returns our records that win against the remote digest or that the
-// remote lacks, markers included.
+// remote lacks, markers included. It returns them plain, for the wire: it
+// opens the value of each it returns, and of no other.
 func (s *Store) NewerThan(remote []DigestEntry) ([]Record, error) {
 	theirs := make(map[Key]Record, len(remote))
 	for _, e := range remote {
 		theirs[e.Key] = Record{Key: e.Key, Stamp: e.Stamp, Sticky: e.Sticky}
 	}
 	var out []Record
-	err := s.scanAll(func(r Record) error {
-		if other, ok := theirs[r.Key]; !ok || Wins(r, other) {
+	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		return forEachRecord(tx, func(k Key, raw []byte) error {
+			r, _, err := readHeader(k, raw)
+			if err != nil {
+				return err
+			}
+			if other, ok := theirs[k]; ok && !Wins(r, other) {
+				return nil
+			}
+			if r, err = decode(sl, k, raw); err != nil {
+				return err
+			}
 			out = append(out, r)
-		}
-		return nil
+			return nil
+		})
 	})
 	return out, err
 }

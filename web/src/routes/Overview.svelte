@@ -55,7 +55,7 @@
   </a>
 </p>
 
-<Nodes {store} heading="h2" />
+<Nodes {store} {nodes} heading="h2" />
 
 {#if reviewing}
   <ApproveDialog node={reviewing} {nodes} onclose={() => (reviewing = null)} />

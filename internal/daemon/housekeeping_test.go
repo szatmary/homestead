@@ -184,6 +184,7 @@ func TestHousekeepingFailureIsLoggedOnceAndItsRecovery(t *testing.T) {
 		if err := core.Bootstrap("first"); err != nil {
 			t.Fatal(err)
 		}
+		lines.Take() // Bootstrap's own, not under test here
 		var failing atomic.Pointer[error]
 		broken := errors.New("broken")
 		failing.Store(&broken)
@@ -210,6 +211,7 @@ func TestHousekeepingFailureIsClosedWhenTheLeadIsLost(t *testing.T) {
 		if err := core.Bootstrap("first"); err != nil {
 			t.Fatal(err)
 		}
+		lines.Take() // Bootstrap's own, not under test here
 		peer := withPeer(t, core, fake)
 		var failing atomic.Pointer[error]
 		broken := errors.New("broken")

@@ -39,7 +39,7 @@ var settings = map[string]func(value string) error{
 		_, err := parseProbation(value)
 		return err
 	},
-	SettingCurrentDataKey: checkDataKeyID,
+	SettingCurrentDataKey: CheckDataKeyID,
 }
 
 // defaultProbation is the probation period when probation-seconds is unset.
@@ -52,8 +52,8 @@ const maxProbationSeconds = math.MaxInt64 / int64(time.Second)
 // is that many bytes in lowercase hex (secrets.NewDataKey).
 const DataKeyIDBytes = 16
 
-// checkDataKeyID returns an error unless id is a data key's ID.
-func checkDataKeyID(id string) error {
+// CheckDataKeyID returns an error unless id is a data key's ID.
+func CheckDataKeyID(id string) error {
 	if len(id) != hex.EncodedLen(DataKeyIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
 		return fmt.Errorf("%q is not a data key ID, %d lowercase hex digits", id, hex.EncodedLen(DataKeyIDBytes))
 	}
@@ -571,7 +571,7 @@ func checkedKeyWrap(r store.Record) (*pb.KeyWrapRecord, error) {
 
 // checkKeyWrap applies Check's rules of key wraps to w, stored under id.
 func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
-	if err := checkDataKeyID(w.GetDataKeyId()); err != nil {
+	if err := CheckDataKeyID(w.GetDataKeyId()); err != nil {
 		return fmt.Errorf("data_key_id: %w", err)
 	}
 	node, err := uuid.Parse(w.GetNodeId())
@@ -629,7 +629,7 @@ func checkSecret(id string, rec *pb.SecretRecord) error {
 	if rec.GetName() != id {
 		return fmt.Errorf("its name field %q is not the name it is stored under", rec.GetName())
 	}
-	if err := checkDataKeyID(rec.GetDataKeyId()); err != nil {
+	if err := CheckDataKeyID(rec.GetDataKeyId()); err != nil {
 		return fmt.Errorf("data_key_id: %w", err)
 	}
 	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSecretBytes {

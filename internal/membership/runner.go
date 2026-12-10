@@ -37,9 +37,9 @@ type Runner struct {
 	clients func(addr string) pbconnect.PeerServiceClient
 	status  func() Status
 	log     *slog.Logger
-	// unknownStates logs, by peer, the containers its heartbeats report in
-	// states this build does not know (noteUnknownStates).
-	unknownStates *failurelog.Log[uuid.UUID]
+	// unknownValues logs, by peer, the values its heartbeats carry that this
+	// build does not know (noteUnknownValues).
+	unknownValues *failurelog.Log[uuid.UUID]
 }
 
 // NewRunner returns a Runner for table t, whose node listens on port, which
@@ -58,7 +58,7 @@ func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) p
 	}
 	return &Runner{
 		table: t, clock: c, port: port, clients: clients, status: status, log: log,
-		unknownStates: failurelog.New[uuid.UUID](log, slog.LevelWarn, "peer"),
+		unknownValues: failurelog.New[uuid.UUID](log, slog.LevelWarn, "peer"),
 	}
 }
 
@@ -193,7 +193,7 @@ func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServ
 		return fmt.Errorf("%w: node %s answered with a heartbeat from node %s", errBadReply, p.ID, hb.From)
 	}
 	r.table.observeReply(hb, p.Addr)
-	r.noteUnknownStates(hb.From, unknown)
+	r.noteUnknownValues(hb.From, unknown)
 	return nil
 }
 
@@ -268,10 +268,10 @@ func (r *Runner) ServeHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (
 	return &pb.HeartbeatResponse{Heartbeat: m}, nil
 }
 
-// answer observes hb, which node caller sent with the statuses unknown in
-// states this build does not know (decodeHeartbeat), and returns this node's
+// answer observes hb, which node caller sent with the values unknown that
+// this build does not know (decodeHeartbeat), and returns this node's
 // heartbeat in reply.
-func (r *Runner) answer(caller uuid.UUID, hb Heartbeat, unknown []unknownState) (Heartbeat, error) {
+func (r *Runner) answer(caller uuid.UUID, hb Heartbeat, unknown []unknownValue) (Heartbeat, error) {
 	if hb.From == r.table.self {
 		return Heartbeat{}, connect.Errorf(connect.CodeInvalidArgument, "membership: the heartbeat is from this node, %s, itself", hb.From)
 	}
@@ -279,23 +279,23 @@ func (r *Runner) answer(caller uuid.UUID, hb Heartbeat, unknown []unknownState) 
 		return Heartbeat{}, connect.Errorf(connect.CodePermissionDenied, "membership: node %s sent a heartbeat from node %s; a node sends only its own", caller, hb.From)
 	}
 	r.table.Observe(hb)
-	r.noteUnknownStates(hb.From, unknown)
+	r.noteUnknownValues(hb.From, unknown)
 	return r.heartbeat(), nil
 }
 
-// noteUnknownStates logs unknown, the statuses that an observed heartbeat
-// from peer carried in states this build does not know, at Warn, once until
-// they change, and at Info once a heartbeat from peer carries none.
-func (r *Runner) noteUnknownStates(peer uuid.UUID, unknown []unknownState) {
+// noteUnknownValues logs unknown, the values that an observed heartbeat from
+// peer carried and this build does not know, at Warn, once until they
+// change, and at Info once a heartbeat from peer carries none.
+func (r *Runner) noteUnknownValues(peer uuid.UUID, unknown []unknownValue) {
 	if len(unknown) == 0 {
-		r.unknownStates.Recovered(peer, "the peer reports its containers in states this build knows again")
+		r.unknownValues.Recovered(peer, "the peer reports only values this build knows again")
 		return
 	}
 	reports := make([]string, len(unknown))
 	for i, u := range unknown {
-		reports[i] = fmt.Sprintf("container %s in state %d", u.container, u.state)
+		reports[i] = string(u)
 	}
-	r.unknownStates.Failed(peer, "the peer reports containers in states this build does not know, a newer build's: this node shows them as no report from it", errors.New(strings.Join(reports, ", ")))
+	r.unknownValues.Failed(peer, "the peer reports values this build does not know, a newer build's: this node shows them as no report from it", errors.New(strings.Join(reports, ", ")))
 }
 
 // heartbeat returns this node's heartbeat now: its Status's Report, never its

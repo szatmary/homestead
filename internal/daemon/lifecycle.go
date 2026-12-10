@@ -32,8 +32,10 @@ import (
 var (
 	// ErrLastEligible means a change would demote or remove the cluster's
 	// last leader-eligible node: the last APPROVED node whose priority is not
-	// NEVER, as the store records it (records.Replicators).
-	ErrLastEligible = errors.New("daemon: the last leader-eligible node cannot be demoted or removed")
+	// NEVER, as the store records it (records.Replicators). Every refusal
+	// wraps it last, with the daemon's prefix, so that it ends with the
+	// sentence the page shows (spec §7.3): its text has no prefix of its own.
+	ErrLastEligible = errors.New("the last leader-eligible node cannot be demoted or removed. At least one node must store the CA: turn it on for another node first.")
 	// ErrHandoffTimeout means a leader that demotes or removes itself brought
 	// no leader-eligible peer up to date within HandoffTimeout: nothing was
 	// written, and the node still leads.
@@ -256,7 +258,7 @@ func checkNotLastEligible(s *store.Store, id uuid.UUID) error {
 		return err
 	}
 	if len(replicators) == 1 && replicators[0].GetId() == id.String() {
-		return fmt.Errorf("%w: node %s is the only APPROVED node whose priority is not NEVER", ErrLastEligible, id)
+		return fmt.Errorf("daemon: node %s is the only APPROVED node whose priority is not NEVER: %w", id, ErrLastEligible)
 	}
 	return nil
 }
@@ -467,7 +469,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	case err != nil:
 		return false, err
 	case last && !destroyCluster:
-		return false, fmt.Errorf("daemon: leave: %w: leaving would end the cluster, and needs destroyCluster", ErrLastEligible)
+		return false, fmt.Errorf("daemon: leave: leaving would end the cluster, and needs destroyCluster: %w", ErrLastEligible)
 	case last:
 		c.depart()
 		c.leave(fmt.Errorf("%w: it was the last leader-eligible node, and destroyed the cluster", errLeft))

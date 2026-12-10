@@ -239,6 +239,8 @@ message Heartbeat {
   repeated HeartbeatCheck checks = 11; // the sender's latest Doctor checks; empty until it has run
   repeated HeartbeatWorkload workloads = 12; // one per container in the sender's current list
   string version = 13; // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
+  DiskEncryption disk_encryption = 14; // whether the sender's data-directory disk is encrypted, probed at its daemon start; UNSPECIFIED from a daemon built before this field
+  string disk_encryption_reason = 15; // why the sender can't tell; empty unless UNKNOWN
 }
 
 // HeartbeatCheck is one Doctor check on the sender.

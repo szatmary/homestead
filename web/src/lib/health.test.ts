@@ -10,7 +10,8 @@ import {
   type DoctorCheck,
   type Node,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, NodeState, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { caOnPlainDisk } from "./format";
 import { clusterHealth, type ClusterView } from "./health";
 import type { HeldView } from "./workloads.svelte";
 
@@ -80,6 +81,22 @@ describe("clusterHealth", () => {
       [C, pending],
     ]);
     expect(clusterHealth(view({ nodes }), undefined)).toEqual({ healthy: true, text: "all healthy" });
+  });
+
+  it("does not count a CA on an unencrypted disk, which is a choice the owner made", () => {
+    const plain = create(NodeSchema, {
+      id: A,
+      name: A,
+      state: NodeState.APPROVED,
+      connected: true,
+      priority: Priority.NORMAL,
+      diskEncryption: DiskEncryption.NOT_ENCRYPTED,
+    });
+    expect(caOnPlainDisk(plain)).toBe(true);
+    expect(clusterHealth(view({ nodes: new Map([[A, plain]]) }), undefined)).toEqual({
+      healthy: true,
+      text: "all healthy",
+    });
   });
 
   it("counts in the plural, and names every cause, the most serious first", () => {

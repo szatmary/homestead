@@ -19,10 +19,13 @@ a real machine, network or user.
 - **Machines.** Three or more, on one LAN, which passes multicast. The
   Raspberry Pi Zero 2 W joins a 2.4 GHz Wi-Fi network only; it has about
   415 MiB of usable memory (the daemon hashes one password at a time, about
-  0.8 s each) and a 208 MB `/tmp`. A Mac that is a laptop has a battery, so
-  its default priority is `never` (spec §11): it joins and shows usage, but
-  never leads, unless you set its priority. Choose the machine to unplug in
-  step 18 from the ones that can lead.
+  0.8 s each) and a 208 MB `/tmp`. A machine joins with its Store CA box
+  off unless its disk is encrypted, and a Mac that is a laptop joins with
+  it off whatever its disk (keys-at-rest design §7.2): such a machine joins
+  and shows usage, but never leads, unless you turn the box on. Steps 17
+  to 21 need at least two machines that can lead: the first has Store CA
+  on, so tick it for another when you approve it (step 12), or on the
+  Nodes page. Choose the machine to unplug in step 18 from those.
 - **Browser.** One that works with the page's post-quantum TLS (`homestead
   status` lists them). Safari, Chrome and Firefox show no certificate
   prompt (spec §10). The page's certificate is signed by the cluster's web
@@ -151,8 +154,12 @@ To remove a node for good, run `homestead leave` (step 23) before
     dialog shows the code. Passed when the code is the one `<node-b>`
     printed, and `Approve` makes the join command print `Approved: this node
     is a member of the cluster.` and `homestead nodes` list `<node-b>` as
-    `approved`. The dialog's priority is `normal` for a machine with no
-    battery, and `never` for one with a battery.
+    `approved`. The dialog shows `Disk: encrypted`, `Disk: not encrypted`
+    or `Disk: can't tell`, and a Store CA box: on for an encrypted disk,
+    off for any other, and off for a machine with a battery whatever its
+    disk. With the box on it shows the priority, `normal`, and, for a disk
+    that isn't encrypted, `Its disk isn't encrypted: anyone who takes the
+    disk can read them.`
 13. **Join by address.** On `<node-c>`: `sudo homestead join
     <node-a-or-b>.local:7443`. Passed as steps 11 and 12: the same code on
     both sides, the page's `Approve`, then `Approved: this node is a

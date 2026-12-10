@@ -3,6 +3,7 @@
 package secrets
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -58,6 +59,16 @@ func (dk DataKey) MarshalText() ([]byte, error) { return []byte(dk.ID), nil }
 // LogValue is the key's ID only.
 func (dk DataKey) LogValue() slog.Value { return slog.StringValue(dk.ID) }
 
+// newCipher returns the AEAD that seals and opens under dk: a secret's value
+// (Seal) and a store record's (ValueSealer).
+func newCipher(dk DataKey) (cipher.AEAD, error) {
+	aead, err := chacha20poly1305.NewX(dk.Key[:])
+	if err != nil {
+		return nil, fmt.Errorf("secrets: create cipher for data key %s: %w", dk.ID, err)
+	}
+	return aead, nil
+}
+
 // NewDataKey generates a data key with a random ID of
 // records.DataKeyIDBytes bytes, hex-encoded. The error is always nil:
 // crypto/rand.Read never returns one (a failing system random source crashes
@@ -79,9 +90,9 @@ func Seal(dk DataKey, name string, plaintext []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := chacha20poly1305.NewX(dk.Key[:])
+	aead, err := newCipher(dk)
 	if err != nil {
-		return nil, fmt.Errorf("secrets: create cipher: %w", err)
+		return nil, err
 	}
 	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
 	rand.Read(out) // never fails; see NewDataKey
@@ -95,9 +106,9 @@ func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := chacha20poly1305.NewX(dk.Key[:])
+	aead, err := newCipher(dk)
 	if err != nil {
-		return nil, fmt.Errorf("secrets: create cipher: %w", err)
+		return nil, err
 	}
 	if len(sealed) < aead.NonceSize() {
 		return nil, fmt.Errorf("secrets: sealed secret %q is %d bytes, shorter than its %d-byte nonce", name, len(sealed), aead.NonceSize())
