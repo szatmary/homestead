@@ -23,9 +23,16 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 )
 
-// killGrace is how long a command's process group has to end after SIGTERM,
-// before SIGKILL.
-const killGrace = 10 * time.Second
+const (
+	// killGrace is how long a command's process group has to end after
+	// SIGTERM, before SIGKILL.
+	killGrace = 10 * time.Second
+	// killWait is how long a command has to end after SIGKILL, its output
+	// closed, before its run ends without it. A process that the group's
+	// SIGKILL cannot reach, such as a root command under sudo, or one in a
+	// session of its own, is then left running.
+	killWait = 10 * time.Second
+)
 
 // passwordRequired is what sudo -n says, in the C locale, when it needs a
 // password.
@@ -57,7 +64,7 @@ type Account struct {
 // Config is what a Runner runs with.
 type Config struct {
 	Account     Account
-	Timeout     time.Duration // a run's time limit, a whole number of minutes: 30 * time.Minute
+	Timeout     time.Duration // a run's time limit: 30 * time.Minute
 	OutputLimit int           // how many of a run's last bytes of output it keeps: 64 << 10
 	Done        func()        // called as each run ends: the daemon runs the Doctor at once
 	Log         *slog.Logger
@@ -101,7 +108,7 @@ type Run struct {
 	Started   time.Time
 	Ended     time.Time // zero while it runs
 	ExitCode  int       // the failed command's; 0 when every one succeeded; -1 with Err
-	Err       string    // why it ended with no exit status: a command that could not be started or ended on a signal, the time limit, or the daemon stopping
+	Err       string    // why it ended with no exit status: a command that could not be started or ended on a signal, the time limit, or the daemon stopping, then with a command that could not be stopped, if one could not
 	Output    string    // the last OutputLimit bytes, valid UTF-8
 	Truncated bool      // earlier output was dropped
 }
@@ -132,8 +139,8 @@ func New(base context.Context, cfg Config) *Runner {
 	switch {
 	case cfg.Account.Name == "":
 		panic("fixrun: Config.Account has no Name")
-	case cfg.Timeout < time.Minute || cfg.Timeout%time.Minute != 0:
-		panic(fmt.Sprintf("fixrun: Config.Timeout %v is not a whole number of minutes", cfg.Timeout))
+	case cfg.Timeout <= 0:
+		panic(fmt.Sprintf("fixrun: Config.Timeout %v is no time limit", cfg.Timeout))
 	case cfg.OutputLimit <= 0:
 		panic(fmt.Sprintf("fixrun: Config.OutputLimit %d keeps no output", cfg.OutputLimit))
 	case cfg.Done == nil || cfg.Log == nil || cfg.Clock == nil:
@@ -319,8 +326,8 @@ func (r *Runner) begin(check doctor.Check, inv invocation, caller string) {
 
 // run runs rec's commands, in order, each after a "$ <command>" line, until
 // one fails, the time limit passes (deadline), or the Runner's base ends.
-// It then records the run's end, frees the runner, logs the end, and calls
-// Done.
+// It then ends the run's output, records the run's end, frees the runner,
+// logs the end, and calls Done.
 func (r *Runner) run(rec *record, commands [][]string, inv invocation, deadline <-chan time.Time) {
 	ctx, stop := context.WithCancelCause(r.base)
 	defer stop(nil)
@@ -344,6 +351,7 @@ func (r *Runner) run(rec *record, commands [][]string, inv invocation, deadline 
 		}
 	}
 
+	rec.out.seal()
 	r.mu.Lock()
 	rec.run.Ended = r.cfg.Clock.Now()
 	rec.run.ExitCode, rec.run.Err = code, why
@@ -360,7 +368,8 @@ func (r *Runner) run(rec *record, commands [][]string, inv invocation, deadline 
 // command runs args, a run's command whose line is line, as inv says, in a
 // process group of its own, its output going to out. It returns the
 // command's exit status; or -1 and why it has none: it could not start, it
-// ended on a signal, or ctx ended, which stops its process group.
+// ended on a signal, or ctx ended, which stops its process group. A command
+// that does not stop is left running, and named in the log.
 func (r *Runner) command(ctx context.Context, args []string, line string, inv invocation, out *tail) (code int, why string) {
 	argv := append(slices.Clone(inv.prefix), args...)
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -385,8 +394,12 @@ func (r *Runner) command(ctx context.Context, args []string, line string, inv in
 		}
 		return -1, fmt.Sprintf("%s ended: %v", line, err)
 	case <-ctx.Done():
-		r.stop(cmd.Process.Pid, waited)
-		return -1, r.stopped(ctx)
+		why := r.stopped(ctx)
+		if !r.stop(cmd.Process.Pid, waited) {
+			r.cfg.Log.Warn("a Doctor fix's command could not be stopped: it is left running", "command", line, "pgid", cmd.Process.Pid)
+			why += ", but " + line + " could not be stopped, and is left running"
+		}
+		return -1, why
 	}
 }
 
@@ -394,24 +407,45 @@ func (r *Runner) command(ctx context.Context, args []string, line string, inv in
 // stopping.
 func (r *Runner) stopped(ctx context.Context) string {
 	if errors.Is(context.Cause(ctx), errTimeLimit) {
-		return fmt.Sprintf("stopped after the %d-minute time limit", r.cfg.Timeout/time.Minute)
+		return timeLimitPassed(r.cfg.Timeout)
 	}
 	return "stopped because this node's Homestead stopped"
 }
 
+// timeLimitPassed is the Err of a run stopped at its time limit, d: in
+// minutes when d is a whole number of them, and as it is otherwise.
+func timeLimitPassed(d time.Duration) string {
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("stopped after the %d-minute time limit", d/time.Minute)
+	}
+	return fmt.Sprintf("stopped after its time limit of %v", d)
+}
+
 // stop ends the process group pgid, whose leader's Wait sends to waited:
-// SIGTERM, then SIGKILL if the leader is still not waited for killGrace
-// later. The group's processes all die, so a command's children do too.
-// Under sudo, which leads the group, sudo passes SIGTERM on to its command.
-func (r *Runner) stop(pgid int, waited <-chan error) {
+// SIGTERM, then SIGKILL if Wait has not returned killGrace later. The
+// group's processes all die, so a command's children do too. Under sudo,
+// which leads the group, sudo passes SIGTERM on to its command.
+//
+// It reports whether Wait returned, the command's output closed, within
+// killWait after SIGKILL. If not, a process the group's SIGKILL cannot
+// reach holds the output open, and is left running: Wait returns, to no
+// one, when it ends. Each wait counts from just before its signal.
+func (r *Runner) stop(pgid int, waited <-chan error) bool {
+	grace := r.cfg.Clock.After(killGrace)
 	r.signal(pgid, syscall.SIGTERM)
 	select {
 	case <-waited:
-		return
-	case <-r.cfg.Clock.After(killGrace):
+		return true
+	case <-grace:
 	}
+	limit := r.cfg.Clock.After(killWait)
 	r.signal(pgid, syscall.SIGKILL)
-	<-waited
+	select {
+	case <-waited:
+		return true
+	case <-limit:
+		return false
+	}
 }
 
 // signal sends sig to the process group pgid. A group that is gone already
@@ -445,13 +479,18 @@ type tail struct {
 	buf       []byte
 	truncated bool // bytes were dropped from the front
 	open      bool // the last byte kept does not end a line
+	sealed    bool // the run ended: what is written now is dropped
 }
 
-// Write keeps p, dropping the oldest bytes past the limit. It never fails.
+// Write keeps p, dropping the oldest bytes past the limit; once the output
+// is sealed, it drops all of p. It never fails, so that a writer never
+// blocks on a full pipe.
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.keep(p)
+	if !t.sealed {
+		t.keep(p)
+	}
 	return len(p), nil
 }
 
@@ -460,10 +499,21 @@ func (t *tail) Write(p []byte) (int, error) {
 func (t *tail) line(s string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.sealed {
+		return
+	}
 	if t.open {
 		t.keep([]byte("\n"))
 	}
 	t.keep([]byte(s + "\n"))
+}
+
+// seal ends the output as its run ends: a process left running cannot
+// change an ended run's output.
+func (t *tail) seal() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sealed = true
 }
 
 // keep appends p, dropping the oldest bytes past the limit. t.mu is held.
@@ -485,5 +535,5 @@ func (t *tail) keep(p []byte) {
 func (t *tail) read() (output string, truncated bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return strings.ToValidUTF8(string(t.buf), "�"), t.truncated
+	return strings.ToValidUTF8(string(t.buf), "\uFFFD"), t.truncated
 }

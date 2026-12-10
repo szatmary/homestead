@@ -428,30 +428,34 @@ while kill -0 $! 2>/dev/null; do wait $!; done`), pid}}
 	child := pidIn(t, pid)
 
 	h.clock.Advance(timeout)
-	eventually(t, "the shell's report of SIGTERM", func() bool {
+	sawSIGTERM(t, h)
+	// The 10 seconds count from SIGTERM, which the shell has had: moving
+	// the clock by them sends SIGKILL, and the clock moves no further.
+	h.clock.Advance(10 * time.Second)
+	got := h.wait(t)
+	want := Run{
+		Check:    "Podman",
+		Commands: lines(commands),
+		Started:  start,
+		Ended:    start.Add(timeout + 10*time.Second),
+		ExitCode: -1,
+		Err:      "stopped after the 30-minute time limit",
+		Output:   output(commands, "got TERM\n"),
+	}
+	if !equalRuns(got, want) {
+		t.Errorf("the run = %+v, want %+v", got, want)
+	}
+	gone(t, child)
+}
+
+// sawSIGTERM waits for the output of h's run to say "got TERM": the run's
+// command has had SIGTERM.
+func sawSIGTERM(t *testing.T, h *harness) {
+	t.Helper()
+	eventually(t, "the command's report of SIGTERM", func() bool {
 		run, _ := h.runner.Latest()
 		return strings.Contains(run.Output, "got TERM")
 	})
-	// The runner waits for the 10 seconds on the fake clock from just after
-	// it sent SIGTERM, a moment the test cannot see: it moves the clock on
-	// a second at a time until the run ends.
-	var got Run
-	eventually(t, "the run's end", func() bool {
-		select {
-		case got = <-h.done:
-			return true
-		default:
-			h.clock.Advance(time.Second)
-			return false
-		}
-	})
-	if got.ExitCode != -1 || got.Err != "stopped after the 30-minute time limit" || got.Output != output(commands, "got TERM\n") {
-		t.Errorf("the run = %+v, want stopped at the time limit, the shell having got SIGTERM", got)
-	}
-	if got.Ended.Before(start.Add(timeout + 10*time.Second)) {
-		t.Errorf("the run ended at %v, before %v, 10 seconds after SIGTERM", got.Ended, start.Add(timeout+10*time.Second))
-	}
-	gone(t, child)
 }
 
 // The daemon stopping, which ends the Runner's base, ends the run.
@@ -494,7 +498,7 @@ func TestOutputLimit(t *testing.T) {
 	h.start(t, failed(commands...), "")
 
 	got := h.wait(t)
-	if want := "�xyz�end\n"; got.Output != want || !got.Truncated {
+	if want := "\uFFFDxyz\uFFFDend\n"; got.Output != want || !got.Truncated {
 		t.Errorf("the output = %q, truncated %t, want %q, truncated", got.Output, got.Truncated, want)
 	}
 }
@@ -699,7 +703,7 @@ func TestNewRefusesABadConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"no account name":         func(c *Config) { c.Account.Name = "" },
 		"no time limit":           func(c *Config) { c.Timeout = 0 },
-		"part of a minute":        func(c *Config) { c.Timeout = 90 * time.Second },
+		"a negative time limit":   func(c *Config) { c.Timeout = -time.Minute },
 		"no output kept":          func(c *Config) { c.OutputLimit = 0 },
 		"no Done":                 func(c *Config) { c.Done = nil },
 		"no Log":                  func(c *Config) { c.Log = nil },
@@ -718,6 +722,38 @@ func TestNewRefusesABadConfig(t *testing.T) {
 		})
 	}
 	New(context.Background(), good) // the good one does not panic
+}
+
+// The time limit is worded in minutes when it is a whole number of them,
+// and as it is otherwise.
+func TestTimeLimitWording(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		30 * time.Minute: "stopped after the 30-minute time limit",
+		time.Hour:        "stopped after the 60-minute time limit",
+		90 * time.Second: "stopped after its time limit of 1m30s",
+	} {
+		if got := timeLimitPassed(d); got != want {
+			t.Errorf("timeLimitPassed(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// Once a run ends, what its commands still write is dropped: a process
+// left running cannot change an ended run's output. It is still taken, so
+// that such a process does not block on a full pipe.
+func TestTailDropsWhatIsWrittenOnceSealed(t *testing.T) {
+	out := &tail{limit: 64}
+	if _, err := out.Write([]byte("kept\n")); err != nil {
+		t.Fatal(err)
+	}
+	out.seal()
+	if n, err := out.Write([]byte("late\n")); n != len("late\n") || err != nil {
+		t.Errorf("Write after seal = %d, %v, want all of it taken", n, err)
+	}
+	out.line("$ late")
+	if got, truncated := out.read(); got != "kept\n" || truncated {
+		t.Errorf("the output = %q, truncated %t, want only what came before the seal", got, truncated)
+	}
 }
 
 func TestOutcomeString(t *testing.T) {
