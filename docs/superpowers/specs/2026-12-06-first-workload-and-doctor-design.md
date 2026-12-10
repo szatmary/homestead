@@ -790,6 +790,17 @@ that fix on its node, and asks for a password when sudo needs one.
   - **The password** is never stored, logged, or put in the run's output.
     It travels only over the TLS connections that the API and the nodes
     already use.
+  - **A known limit** (my call to leave it). Suppose sudoers lets the
+    account run one of the fix's commands with no password, by a
+    per-command `NOPASSWD` rule, but not `true`. Then sudo does not read
+    the password line for that command, and the line becomes the command's
+    standard input.
+    - It reaches only a command of the node's own fix, running on that
+      node.
+    - It needs both a daemon that is not root and that rule.
+  - **Only an incorrect password is "refused".** sudo's other failures,
+    such as an account that is not in sudoers, are errors in sudo's own
+    words, so the page does not ask for the password forever.
   - **A daemon that is not root, on a node without sudo,** is refused:
     "this node's Homestead runs as <account>, which is not root, and the
     node has no sudo".
