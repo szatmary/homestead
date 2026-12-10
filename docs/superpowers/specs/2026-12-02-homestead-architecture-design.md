@@ -237,9 +237,8 @@ The minimum system that the CA key can live in.
   store, wrapped separately for each leader-eligible node with that node's
   public key. A node unwraps its own copy with a private key that never
   leaves it.
-- The data key is replaced automatically when a leader-eligible node is
-  removed or demoted, so that machine cannot read anything written
-  afterwards.
+- The data key is never replaced (owner, 2026-12-03; section 18). A removed
+  or demoted node never receives the store again.
 - Nodes start unattended. No passphrase is needed after a reboot. This
   protects backups and store dumps; it does not protect against root on a
   leader-eligible node.
