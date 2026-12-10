@@ -23,6 +23,7 @@
 package join
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -179,7 +180,7 @@ func (s *Server) JoinStart(ctx context.Context, req *pb.JoinStartRequest) (*pb.J
 	}
 	// A first look, so that a join that cannot go on is refused before the
 	// node shows a code; JoinReveal looks again as it writes.
-	if err := s.checkNewJoin(id); err != nil {
+	if err := s.checkNewJoin(id, ex.record); err != nil {
 		return nil, err
 	}
 
@@ -262,7 +263,7 @@ func (s *Server) JoinReveal(ctx context.Context, req *pb.JoinRevealRequest) (*pb
 	code := joincode.Code(ex.record.GetCertPublicKey(), ex.record.GetWrapPublicKey(), ex.record.GetWebPublicKey(),
 		s.d.ClusterFingerprint(), webCAFingerprint, nonce, ex.leaderNonce)
 	err = s.d.UpdateNode(id, func(*pb.NodeRecord) (*pb.NodeRecord, error) {
-		if err := s.checkNewJoin(id); err != nil {
+		if err := s.checkNewJoin(id, ex.record); err != nil {
 			return nil, err
 		}
 		// A join waits pendingTimeout from now, when its record is written.
@@ -293,13 +294,21 @@ func (s *Server) takeExchange(id uuid.UUID, nonce joincode.Nonce, now time.Time)
 	return ex, nil
 }
 
-// checkNewJoin returns nil if a join of node id may go on: the store holds
-// no record of id, live or deleted, and fewer than maxPending PENDING
-// records. A join never replaces a node record, nor takes the ID of a node
-// that was removed or rejected. JoinReveal checks it within UpdateNode, so
-// no other write comes between the check and the write of the PENDING
-// record.
-func (s *Server) checkNewJoin(id uuid.UUID) error {
+// ErrRemovedKey means a join presented a public key of a removed node: the
+// cluster refuses that machine's keys for good, and a join with any of them
+// never becomes pending (spec §5.5).
+var ErrRemovedKey = errors.New("this machine's key belongs to a removed node")
+
+// checkNewJoin returns nil if a join of node id, whose PENDING record would
+// be joining, less its code and pending_since, may go on: the store holds no
+// record of id, live or deleted; no REMOVED record holds any of joining's
+// three public keys, each as the same kind of key; and the store holds fewer
+// than maxPending PENDING records. A join never replaces a node record, nor
+// takes the ID of a node that was removed or rejected, nor the key of one
+// that was removed: that is refused, AlreadyExists, with ErrRemovedKey as
+// its message and its cause. JoinReveal checks it within UpdateNode, so no
+// other write comes between the check and the write of the PENDING record.
+func (s *Server) checkNewJoin(id uuid.UUID, joining *pb.NodeRecord) error {
 	_, held, err := s.d.Store().Lookup(nodeKey(id))
 	if err != nil {
 		return storeError(err)
@@ -314,8 +323,13 @@ func (s *Server) checkNewJoin(id uuid.UUID) error {
 	}
 	pending := 0
 	for _, n := range nodes {
-		if n.GetState() == pb.NodeState_NODE_STATE_PENDING {
+		switch n.GetState() {
+		case pb.NodeState_NODE_STATE_PENDING:
 			pending++
+		case pb.NodeState_NODE_STATE_REMOVED:
+			if sharesKey(n, joining) {
+				return connect.NewError(connect.CodeAlreadyExists, ErrRemovedKey.Error()).WithCause(ErrRemovedKey)
+			}
 		}
 	}
 	if pending >= maxPending {
@@ -323,6 +337,15 @@ func (s *Server) checkNewJoin(id uuid.UUID) error {
 			"join: %d pending joins wait for approval, the most the cluster keeps: approve or reject one first", maxPending))
 	}
 	return nil
+}
+
+// sharesKey reports whether removed, a REMOVED node record, holds a public key
+// of joining's, as the same kind of key: its certificate, wrapping or web key.
+// joining passed records.Check as PENDING, so it holds all three, none empty.
+func sharesKey(removed, joining *pb.NodeRecord) bool {
+	return bytes.Equal(removed.GetCertPublicKey(), joining.GetCertPublicKey()) ||
+		bytes.Equal(removed.GetWrapPublicKey(), joining.GetWrapPublicKey()) ||
+		bytes.Equal(removed.GetWebPublicKey(), joining.GetWebPublicKey())
 }
 
 // forgetOldExchanges forgets every exchange that began exchangeTimeout or

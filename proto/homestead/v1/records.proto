@@ -76,6 +76,9 @@ message NodeRecord {
   // The machine's hostname, one DNS label, which the node's certificates
   // name (spec section 9).
   string hostname = 11;
+  // When the node was removed. Removal trims a record to its id, its three
+  // public keys, its state and this (spec section 5.5).
+  google.protobuf.Timestamp removed_at = 12;
 }
 
 message SecretRecord {

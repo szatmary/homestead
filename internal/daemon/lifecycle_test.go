@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -19,6 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -491,6 +494,59 @@ func TestRemoveNodeRecordsTheNodeRemoved(t *testing.T) {
 	}
 	if again, _, _ := first.Store().Get(nodeKey(peer)); again.Stamp != removed.Stamp {
 		t.Fatal("removing a REMOVED node again wrote its record again")
+	}
+}
+
+// RemoveNode trims the node's record to its ID, its three public keys,
+// REMOVED, and removed_at, when it was removed, stored sticky (spec §5.5):
+// its name, hostname, facts and priority go.
+func TestRemoveTrimsRecord(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	peer, err := nodefiles.NewIdentity("kitchen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := recordstest.NodeOf(t, peer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	approved.Facts = &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4}
+	putNode(t, first, approved)
+	fake.Advance(time.Minute)
+	removedAt := fake.Now()
+
+	if err := first.RemoveNode(peer.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantTrimmed(t, first, approved, removedAt)
+}
+
+// wantTrimmed fails the test unless core's store holds the record of the
+// node whose record was rec trimmed, as removal leaves it, removed at at:
+// rec's ID and three public keys, REMOVED, and removed_at, stored sticky.
+func wantTrimmed(t *testing.T, core *Core, rec *pb.NodeRecord, at time.Time) {
+	t.Helper()
+	r, ok, err := core.Store().Get(nodeKey(uuid.MustParse(rec.GetId())))
+	if err != nil || !ok || !r.Sticky {
+		t.Fatalf("the removed node's record: live %v, sticky %v (%v); want it live and sticky", ok, r.Sticky, err)
+	}
+	got := &pb.NodeRecord{}
+	if err := proto.Unmarshal(r.Value, got); err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.NodeRecord{
+		Id:            rec.GetId(),
+		CertPublicKey: rec.GetCertPublicKey(),
+		WrapPublicKey: rec.GetWrapPublicKey(),
+		WebPublicKey:  rec.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_REMOVED,
+		RemovedAt:     timestamppb.New(at),
+	}
+	if !proto.Equal(got, want) {
+		// Without the keys, which are too long to read.
+		keysKept := slices.Equal(got.GetCertPublicKey(), want.GetCertPublicKey()) &&
+			slices.Equal(got.GetWrapPublicKey(), want.GetWrapPublicKey()) && slices.Equal(got.GetWebPublicKey(), want.GetWebPublicKey())
+		got.CertPublicKey, got.WrapPublicKey, got.WebPublicKey = nil, nil, nil
+		want.CertPublicKey, want.WrapPublicKey, want.WebPublicKey = nil, nil, nil
+		t.Fatalf("the removed node's record, its keys aside, is {%v}, want {%v}; its three keys kept: %v", got, want, keysKept)
 	}
 }
 

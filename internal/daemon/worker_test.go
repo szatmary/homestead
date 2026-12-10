@@ -112,6 +112,23 @@ func TestWorkerStartsFromItsMemberList(t *testing.T) {
 	}
 }
 
+// A worker's member list may hold a REMOVED member whose record removal
+// trimmed, with no name and no priority (spec §5.5): the worker starts from it,
+// and its peer checks refuse that member as removed.
+func TestWorkerStartsWithATrimmedRemovedMember(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	gone := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	goneID := uuid.MustParse(gone.GetId())
+	dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member {
+		return append(joinedList(t, first, w), nodefiles.Member{ID: goneID, CertPublicKey: gone.GetCertPublicKey(), State: pb.NodeState_NODE_STATE_REMOVED})
+	})
+	worker := newCore(t, dir, fake)
+	if got := worker.view.lookup(goneID); !reflect.DeepEqual(got, ca.Removed()) {
+		t.Errorf("the worker's peer checks see the removed member as %+v, want it removed", got)
+	}
+}
+
 // A worker holds no store, and no wrap of a data key: asking it for either
 // panics, naming what was asked.
 func TestWorkerRefusesWhatNeedsAStore(t *testing.T) {

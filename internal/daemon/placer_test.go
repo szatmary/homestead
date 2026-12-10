@@ -566,12 +566,14 @@ func TestDeletedContainerLosesAssignment(t *testing.T) {
 }
 
 // An assignment lists each node of Nodes= whose record is REMOVED (spec
-// §5.5).
+// §5.5), which removal trims to its ID, its keys, its state and removed_at.
 func TestPlacerListsRemovedNodes(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	kept, gone := addWorker(t, core, "kept"), addWorker(t, core, "gone")
 	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", nodesLine(gone, kept)))
-	putNode(t, core, recordstest.Node(t, gone, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NEVER))
+	if err := core.RemoveNode(gone); err != nil {
+		t.Fatal(err)
+	}
 	placeNow(t, core)
 	if got, want := assignmentOf(t, core, "web").Rec.GetRemovedNodes(), []string{gone.String()}; !slices.Equal(got, want) {
 		t.Errorf("the assignment lists the removed nodes %q, want %q", got, want)

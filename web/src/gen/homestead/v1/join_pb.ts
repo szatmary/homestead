@@ -296,9 +296,10 @@ export const JoinService: GenService<{
    * the exchange in memory, for 5 minutes at most, until JoinReveal. A second
    * JoinStart for the same join_id replaces the exchange. Refused with
    * AlreadyExists when the leader's store holds, or held, a record for
-   * join_id; with ResourceExhausted when 16 exchanges are under way, or the
-   * store holds 16 PENDING records; and with InvalidArgument for a malformed
-   * request.
+   * join_id, or a removed node's record holds one of the three public keys,
+   * saying "this machine's key belongs to a removed node"; with
+   * ResourceExhausted when 16 exchanges are under way, or the store holds 16
+   * PENDING records; and with InvalidArgument for a malformed request.
    *
    * @generated from rpc homestead.v1.JoinService.JoinStart
    */

@@ -276,7 +276,10 @@ func TestCheckNodeRecords(t *testing.T) {
 		"removed, with no hostname":          {r: removed(withHostname(""))},
 
 		// The display name: not empty, UTF-8, of 64 bytes at most, and no
-		// control characters, in every state.
+		// control characters, in every state. A REMOVED record trimmed
+		// carries none (TestCheckAcceptsTrimmedRemoved); these REMOVED
+		// records, with no removed_at, were written before removal trimmed
+		// records.
 		"approved, a name of 64 bytes": {r: approved(withName(strings.Repeat("é", 32)))},
 		"approved, no name":            {r: approved(withName("")), wantErr: "no name"},
 		"pending, no name":             {r: pending(withName("")), wantErr: "no name"},
@@ -371,7 +374,8 @@ func newWrongKeys(t *testing.T) wrongKeys {
 
 // Check parses each public key of a PENDING or APPROVED node record as its
 // kind, and refuses a key that does not parse, or is of another kind. The
-// keys of a REMOVED record are not checked.
+// keys of a REMOVED record written before removal trimmed records are not
+// checked.
 func TestCheckNodeRecordKeys(t *testing.T) {
 	id := uuid.New()
 	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
@@ -409,6 +413,64 @@ func TestCheckNodeRecordKeys(t *testing.T) {
 		"removed, with keys that do not parse": {r: record(pb.NodeState_NODE_STATE_REMOVED, func(n *pb.NodeRecord) {
 			n.CertPublicKey, n.WrapPublicKey, n.WebPublicKey = wrong.garbage, wrong.garbage, wrong.garbage
 		})},
+	})
+}
+
+// Check accepts a REMOVED record trimmed as removal leaves it (spec §5.5):
+// its id, its three public keys, each parsing as its kind, its state, and
+// removed_at. A record so trimmed is refused in any other state, and a
+// REMOVED record with removed_at that carries anything more is refused. A
+// REMOVED record with no removed_at, written before removal trimmed records,
+// is accepted as before (TestCheckNodeRecords).
+func TestCheckAcceptsTrimmedRemoved(t *testing.T) {
+	id := uuid.New()
+	nodeKey := store.Key{Kind: store.KindNode, ID: id.String()}
+	full := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	// trimmed returns the record of node id trimmed, in state, as edit
+	// changes it.
+	trimmed := func(state pb.NodeState, edit func(n *pb.NodeRecord)) store.Record {
+		n := &pb.NodeRecord{
+			Id:            full.GetId(),
+			CertPublicKey: full.GetCertPublicKey(),
+			WrapPublicKey: full.GetWrapPublicKey(),
+			WebPublicKey:  full.GetWebPublicKey(),
+			State:         state,
+			RemovedAt:     timestamppb.New(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)),
+		}
+		edit(n)
+		return store.Record{Key: nodeKey, Value: encode(t, n), Sticky: state == pb.NodeState_NODE_STATE_REMOVED}
+	}
+	removed := func(edit func(n *pb.NodeRecord)) store.Record { return trimmed(pb.NodeState_NODE_STATE_REMOVED, edit) }
+	keep := func(*pb.NodeRecord) {}
+	wrong := newWrongKeys(t)
+
+	runCheckCases(t, map[string]checkCase{
+		"removed, trimmed": {r: removed(keep)},
+
+		"approved, trimmed":                     {r: trimmed(pb.NodeState_NODE_STATE_APPROVED, keep), wantErr: "removed_at"},
+		"pending, trimmed":                      {r: trimmed(pb.NodeState_NODE_STATE_PENDING, keep), wantErr: "removed_at"},
+		"approved, trimmed, with no removed_at": {r: trimmed(pb.NodeState_NODE_STATE_APPROVED, func(n *pb.NodeRecord) { n.RemovedAt = nil }), wantErr: "no name"},
+		"approved, with a removed_at": {r: store.Record{Key: nodeKey, Value: encode(t, func() *pb.NodeRecord {
+			n := proto.Clone(full).(*pb.NodeRecord)
+			n.RemovedAt = timestamppb.New(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
+			return n
+		}())}, wantErr: "removed_at"},
+
+		"removed, trimmed, with a name":     {r: removed(func(n *pb.NodeRecord) { n.Name = "kitchen" }), wantErr: "carries more"},
+		"removed, trimmed, with a priority": {r: removed(func(n *pb.NodeRecord) { n.Priority = pb.Priority_PRIORITY_NORMAL }), wantErr: "carries more"},
+		"removed, trimmed, with facts":      {r: removed(func(n *pb.NodeRecord) { n.Facts = &pb.Facts{Os: "linux"} }), wantErr: "carries more"},
+		"removed, trimmed, with a hostname": {r: removed(func(n *pb.NodeRecord) { n.Hostname = "kitchen" }), wantErr: "carries more"},
+
+		"removed, trimmed, with no certificate key": {r: removed(func(n *pb.NodeRecord) { n.CertPublicKey = nil }), wantErr: "cert_public_key"},
+		"removed, trimmed, with no wrapping key":    {r: removed(func(n *pb.NodeRecord) { n.WrapPublicKey = nil }), wantErr: "wrap_public_key"},
+		"removed, trimmed, with a web key that does not parse": {
+			r:       removed(func(n *pb.NodeRecord) { n.WebPublicKey = wrong.garbage }),
+			wantErr: "web_public_key: it does not parse",
+		},
+		"removed, trimmed, with a removed_at out of range": {
+			r:       removed(func(n *pb.NodeRecord) { n.RemovedAt = &timestamppb.Timestamp{Seconds: 1, Nanos: -1} }),
+			wantErr: "removed_at",
+		},
 	})
 }
 

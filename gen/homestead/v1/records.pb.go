@@ -440,7 +440,10 @@ type NodeRecord struct {
 	WebPublicKey []byte `protobuf:"bytes,10,opt,name=web_public_key,json=webPublicKey,proto3" json:"web_public_key,omitempty"`
 	// The machine's hostname, one DNS label, which the node's certificates
 	// name (spec section 9).
-	Hostname      string `protobuf:"bytes,11,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Hostname string `protobuf:"bytes,11,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	// When the node was removed. Removal trims a record to its id, its three
+	// public keys, its state and this (spec section 5.5).
+	RemovedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=removed_at,json=removedAt,proto3" json:"removed_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -550,6 +553,13 @@ func (x *NodeRecord) GetHostname() string {
 		return x.Hostname
 	}
 	return ""
+}
+
+func (x *NodeRecord) GetRemovedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RemovedAt
+	}
+	return nil
 }
 
 type SecretRecord struct {
@@ -1160,7 +1170,7 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\tgpu_model\x18\b \x01(\tR\bgpuModel\x12\x18\n" +
 	"\abattery\x18\t \x01(\bR\abattery\x12\x14\n" +
 	"\x05wired\x18\n" +
-	" \x01(\bR\x05wired\"\xae\x03\n" +
+	" \x01(\bR\x05wired\"\xe9\x03\n" +
 	"\n" +
 	"NodeRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1174,7 +1184,9 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\rpending_since\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\fpendingSince\x12$\n" +
 	"\x0eweb_public_key\x18\n" +
 	" \x01(\fR\fwebPublicKey\x12\x1a\n" +
-	"\bhostname\x18\v \x01(\tR\bhostname\"r\n" +
+	"\bhostname\x18\v \x01(\tR\bhostname\x129\n" +
+	"\n" +
+	"removed_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tremovedAt\"r\n" +
 	"\fSecretRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sealed\x18\x02 \x01(\fR\x06sealed\x12\x1e\n" +
@@ -1281,18 +1293,19 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
 	5,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
 	16, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	16, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	16, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	16, // 7: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	14, // 8: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	16, // 9: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	16, // 10: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	15, // 11: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	16, // 5: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	16, // 6: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	16, // 7: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	16, // 8: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	14, // 9: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	16, // 10: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	16, // 11: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	15, // 12: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }

@@ -60,8 +60,9 @@ func (c *Core) role() pb.NodeRole {
 }
 
 // nameOf returns the display name of node id, as the member view records it.
-// This node's own name, while its record is missing from the view (spec
-// §11), is the one it was made with, which its identity holds.
+// This node's own name, while the view records none, as while its record is
+// missing from the view (spec §11) or once removal has trimmed it (spec
+// §5.5), is the one it was made with, which its identity holds.
 func (c *Core) nameOf(id uuid.UUID) string {
 	if name, ok := c.view.name(id); ok {
 		return name

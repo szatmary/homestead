@@ -283,17 +283,23 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //
 // A live record must follow the rules of its kind:
 //   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
-//     and its id is the UUID of its key, in canonical form; its name, the
-//     display name, is not empty, is at most 64 bytes (maxNameBytes), and
-//     has no control character; its state is PENDING, APPROVED or REMOVED,
-//     and its priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED
-//     record names the machine's hostname, one DNS label (ca.CheckLabel), and
-//     carries all three of the node's public keys, which signing its
-//     certificates, checking its peers, and wrapping the data key for it need,
-//     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
-//     A PENDING record carries its join code, six decimal digits, and the
-//     time it was written, pending_since; an APPROVED record carries
-//     neither.
+//     and its id is the UUID of its key, in canonical form. A record with
+//     removed_at is trimmed, as removal leaves it (spec §5.5): it is
+//     REMOVED, its removed_at is a valid time, and it carries nothing but
+//     its id, its state, removed_at, and all three of the node's public
+//     keys, which refuse the machine for good, each parsing as its kind
+//     (CertPublicKey, WebPublicKey, WrapPublicKey). Any other record's name,
+//     the display name, is not empty, is at most 64 bytes (maxNameBytes),
+//     and has no control character; its state is PENDING, APPROVED or
+//     REMOVED, and its priority NEVER, PREFER, NORMAL or AVOID. A REMOVED
+//     one was written before removal trimmed records, and the leader's
+//     housekeeping trims it. A PENDING or APPROVED record names the
+//     machine's hostname, one DNS label (ca.CheckLabel), and carries all
+//     three of the node's public keys, which signing its certificates,
+//     checking its peers, and wrapping the data key for it need, each
+//     parsing as its kind. A PENDING record carries its join code, six
+//     decimal digits, and the time it was written, pending_since; an
+//     APPROVED record carries neither.
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
@@ -425,6 +431,9 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	if n.GetId() != id {
 		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
 	}
+	if n.GetRemovedAt() != nil {
+		return checkTrimmed(n)
+	}
 	if err := CheckName(n.GetName()); err != nil {
 		return err
 	}
@@ -433,7 +442,7 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	}
 	switch n.GetState() {
 	case pb.NodeState_NODE_STATE_REMOVED:
-		return nil
+		return nil // written before removal trimmed records (checkTrimmed)
 	case pb.NodeState_NODE_STATE_PENDING:
 		if err := checkPendingJoin(n); err != nil {
 			return err
@@ -446,6 +455,31 @@ func checkNode(id string, n *pb.NodeRecord) error {
 		return checkMachine(n)
 	}
 	return fmt.Errorf("invalid state %v", n.GetState())
+}
+
+// checkTrimmed applies Check's rules of a trimmed record, as removal leaves
+// it (spec §5.5), to n, a node record with removed_at: n is REMOVED, its
+// removed_at is a valid time, and it carries nothing but its id, its three
+// public keys, each parsing as its kind, its state and removed_at.
+func checkTrimmed(n *pb.NodeRecord) error {
+	if n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		return fmt.Errorf("it is %v, and carries removed_at, which only a REMOVED record carries", n.GetState())
+	}
+	if err := checkTime("removed_at", n.GetRemovedAt()); err != nil {
+		return err
+	}
+	trimmed := &pb.NodeRecord{
+		Id:            n.GetId(),
+		CertPublicKey: n.GetCertPublicKey(),
+		WrapPublicKey: n.GetWrapPublicKey(),
+		WebPublicKey:  n.GetWebPublicKey(),
+		State:         n.GetState(),
+		RemovedAt:     n.GetRemovedAt(),
+	}
+	if !proto.Equal(n, trimmed) {
+		return errors.New("it is REMOVED, with removed_at, and carries more than removal leaves of a record: its id, its three public keys, its state and removed_at")
+	}
+	return checkNodeKeys(n)
 }
 
 // ErrInvalidName means a name breaks its rule: a display name, of a node or

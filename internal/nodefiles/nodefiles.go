@@ -108,7 +108,8 @@ type Local struct {
 // its peer checks, and its status. Name is the member's display name.
 // CertPublicKey is the PKIX DER of the member's ML-DSA-65 certificate key,
 // and Name, State and Priority are as its node record holds them: a REMOVED
-// member stays in the list, so the node can tell it so.
+// member stays in the list, so the node can tell it so, with no name and no
+// priority once removal has trimmed its record (spec §5.5).
 type Member struct {
 	ID            uuid.UUID    `json:"id"`
 	Name          string       `json:"name"`

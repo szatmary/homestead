@@ -8,6 +8,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 func localStatus(t *testing.T, c *Core) *pb.LocalServiceStatusResponse {
@@ -39,6 +40,23 @@ func TestLocalStatusOfTheFirstNode(t *testing.T) {
 		t.Errorf("peers %v and skewed pairs %v, want none", got.GetPeers(), got.GetSkewedPairs())
 	case got.GetCertError() != "" || got.GetMissingDataKey() || got.GetOwnRecordMissing():
 		t.Errorf("reports a certificate error %q, a missing data key %v, a missing own record %v; want none", got.GetCertError(), got.GetMissingDataKey(), got.GetOwnRecordMissing())
+	}
+}
+
+// A node whose own record is REMOVED, which removal trimmed to no name (spec
+// §5.5), reports the name it was made with, as it does while its record is
+// missing: here a worker, whose member list records its removal.
+func TestLocalStatusNamesANodeWhoseRecordWasTrimmed(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member {
+		list := joinedList(t, first, w)
+		list[1] = nodefiles.Member{ID: w.ID, CertPublicKey: list[1].CertPublicKey, State: pb.NodeState_NODE_STATE_REMOVED}
+		return list
+	})
+	worker := newCore(t, dir, fake)
+	if got := localStatus(t, worker).GetName(); got != "worker" {
+		t.Errorf("the removed worker's status names it %q, want %q, the name it was made with", got, "worker")
 	}
 }
 

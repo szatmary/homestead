@@ -48,10 +48,11 @@ func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *m
 
 // checkCached returns an error unless members, a worker's member list as
 // members.json holds it, is one the worker can run with: each member has a
-// UUID, which no other has, is APPROVED or REMOVED, with a valid priority;
-// each APPROVED
-// member's certificate key parses, as records.Check requires of its record
-// (records.ParseCertKey); and the list holds the worker itself.
+// UUID, which no other has, and is APPROVED or REMOVED; each APPROVED
+// member has a valid priority, and its certificate key parses, as
+// records.Check requires of its record (records.ParseCertKey), while a
+// REMOVED member, whose record removal trims, may have neither (spec §5.5);
+// and the list holds the worker itself.
 func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 	seen := make(map[uuid.UUID]bool, len(members))
 	for _, m := range members {
@@ -63,10 +64,10 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 		case m.State != pb.NodeState_NODE_STATE_APPROVED && m.State != pb.NodeState_NODE_STATE_REMOVED:
 			return fmt.Errorf("member %s is %v, where only APPROVED and REMOVED members belong", m.ID, m.State)
 		}
-		if _, _, err := rank.PriorityValue(m.Priority); err != nil {
-			return fmt.Errorf("member %s: %w", m.ID, err)
-		}
 		if m.State == pb.NodeState_NODE_STATE_APPROVED {
+			if _, _, err := rank.PriorityValue(m.Priority); err != nil {
+				return fmt.Errorf("member %s: %w", m.ID, err)
+			}
 			if _, err := records.ParseCertKey(m.CertPublicKey); err != nil {
 				return fmt.Errorf("member %s: cert_public_key: %w", m.ID, err)
 			}
