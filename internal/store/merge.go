@@ -105,23 +105,32 @@ func (s *Store) announce(recs []Record) {
 // putIfWins puts r in tx, sealing with sl as encode does, if it wins against
 // the record at its key, and reports whether it did. Which wins is the
 // headers' to say, so it opens no value: a record replaces a sealed one with
-// no sealer set.
+// no sealer set. When r replaces a record that keeps plain a value sl seals,
+// that value stays in a free page of the file, so putIfWins sets the
+// compaction mark in tx as well.
 func putIfWins(tx *bbolt.Tx, sl Sealer, r Record) (bool, error) {
 	b, err := bucket(tx, r.Key.Kind)
 	if err != nil {
 		return false, err
 	}
+	var freesPlain bool
 	if raw := b.Get([]byte(r.Key.ID)); raw != nil {
-		current, _, err := readHeader(r.Key, raw)
+		current, sealed, err := readHeader(r.Key, raw)
 		if err != nil {
 			return false, err
 		}
 		if !Wins(r, current) {
 			return false, nil
 		}
+		freesPlain = keepsPlain(sl, current, sealed)
 	}
 	if err := put(b, sl, r); err != nil {
 		return false, err
+	}
+	if freesPlain {
+		if err := putCompactionMark(tx); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }

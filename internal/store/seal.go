@@ -51,41 +51,38 @@ func (s *Store) loadSealer() Sealer {
 	return nil
 }
 
+// errNothingToSeal is what SealInPlace's transaction returns when it finds
+// no value kept plain, so that bbolt rolls the transaction back: a rolled
+// back transaction writes nothing, where a committed one, even of no change,
+// writes the file's meta page and syncs the disk.
+var errNothingToSeal = errors.New("store: no value is kept plain to seal")
+
 // SealInPlace seals, with the sealer set, the value of every live record
 // that the sealer seals and that is still kept plain, and returns how many
 // it sealed. Sealing in place is no edit: each record keeps its stamp and
 // flags, so the digest is unchanged and a sealed copy still compares equal
 // to a plain one, and it announces nothing, so nothing replicates it.
 //
-// It seals in one transaction. When it seals a value, it sets the compaction
-// mark in that transaction too: the plain value stays in a free page of the
-// file, which Compact drops. It looks for a value to seal in a read
-// transaction first, so that a store with none, as most are each time a node
-// looks, opens no write transaction, which would sync the disk. Each of the
-// two transactions uses the sealer set as it begins (viewSealing,
-// updateSealing), and returns ErrNoSealer if none is set.
+// It looks for the values and seals them in one write transaction, which
+// uses the sealer set as it begins (updateSealing) and returns ErrNoSealer
+// if none is set. A write transaction waits for the one under way, so it
+// sees the value a write that began before the sealer was set keeps plain.
+// When it seals a value, it sets the compaction mark in that transaction
+// too: the plain value stays in a free page of the file, which Compact
+// drops. When it finds none, as it does in most stores each time a node
+// looks, it rolls back, and writes nothing.
 func (s *Store) SealInPlace() (int, error) {
-	var found bool
-	err := s.viewSealing(func(tx *bbolt.Tx, sl Sealer) error {
-		if sl == nil {
-			return errNoSealerToSealWith
-		}
-		plain, err := keptPlain(tx, sl)
-		found = len(plain) > 0
-		return err
-	})
-	if err != nil || !found {
-		return 0, err
-	}
 	var sealed int
-	err = s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		if sl == nil {
 			return errNoSealerToSealWith
 		}
-		// Again, in this transaction: a write may have come since the look.
 		plain, err := keptPlain(tx, sl)
 		if err != nil {
 			return err
+		}
+		if len(plain) == 0 {
+			return errNothingToSeal
 		}
 		// bbolt does not allow a bucket to change while it is iterated over,
 		// so the values are sealed once the scan is done.
@@ -99,11 +96,11 @@ func (s *Store) SealInPlace() (int, error) {
 			}
 		}
 		sealed = len(plain)
-		if sealed == 0 {
-			return nil
-		}
 		return putCompactionMark(tx)
 	})
+	if errors.Is(err, errNothingToSeal) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -114,19 +111,41 @@ func (s *Store) SealInPlace() (int, error) {
 // are kept plain, with their values.
 func keptPlain(tx *bbolt.Tx, sl Sealer) ([]Record, error) {
 	var plain []Record
-	err := forEachRecord(tx, func(k Key, raw []byte) error {
-		r, isSealed, err := readHeader(k, raw)
+	err := forEachKeptPlain(tx, sl, func(k Key, raw []byte) error {
+		r, err := decode(sl, k, raw)
 		if err != nil {
-			return err
-		}
-		if isSealed || r.Deleted || !sl.Sealable(k) {
-			return nil
-		}
-		if r, err = decode(sl, k, raw); err != nil {
 			return err
 		}
 		plain = append(plain, r)
 		return nil
 	})
 	return plain, err
+}
+
+// forEachKeptPlain calls fn with the key and the stored bytes of every live
+// record in tx that keeps plain a value sl seals, kind by kind. With no
+// sealer, no value is one it seals. raw is bbolt's: it is valid only for the
+// transaction.
+func forEachKeptPlain(tx *bbolt.Tx, sl Sealer, fn func(k Key, raw []byte) error) error {
+	if sl == nil {
+		return nil
+	}
+	return forEachRecord(tx, func(k Key, raw []byte) error {
+		r, sealed, err := readHeader(k, raw)
+		if err != nil {
+			return err
+		}
+		if !keepsPlain(sl, r, sealed) {
+			return nil
+		}
+		return fn(k, raw)
+	})
+}
+
+// keepsPlain reports whether r, as its header has it, with sealed from the
+// header too, is a live record that keeps plain a value sl seals: one
+// SealInPlace seals, and which, once a write replaces it, stays in a free
+// page of the file until Compact drops it. With no sealer, none is.
+func keepsPlain(sl Sealer, r Record, sealed bool) bool {
+	return sl != nil && !sealed && !r.Deleted && sl.Sealable(r.Key)
 }

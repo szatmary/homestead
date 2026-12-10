@@ -535,6 +535,125 @@ func TestSealInPlaceUsesTheSealerSetAsItBegins(t *testing.T) {
 	}
 }
 
+// SealInPlace waits for a write already in its transaction, which loaded no
+// sealer before SetSealer set one, and seals the value the write keeps
+// plain. A look that did not wait for the write would find nothing plain,
+// and leave the value so, with nothing to seal it after.
+func TestSealInPlaceWaitsForAWriteUnderWay(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	k := Key{KindWorkload, "under-way"}
+	inTx, proceed := make(chan struct{}), make(chan struct{})
+	var free sync.Once
+	letGo := func() { free.Do(func() { close(proceed) }) }
+	wrote := make(chan error, 1)
+	type result struct {
+		n   int
+		err error
+	}
+	sealed := make(chan result, 1)
+	var calls sync.WaitGroup
+	t.Cleanup(func() { letGo(); calls.Wait() })
+	calls.Go(func() {
+		wrote <- s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+			close(inTx)
+			<-proceed
+			_, err := putWinners(tx, sl, []Record{{Key: k, Value: []byte("v"), Stamp: c.Now()}})
+			return err
+		})
+	})
+	<-inTx // the write holds bbolt's writer lock, with no sealer
+
+	s.SetSealer(&fakeSealer{})
+	calls.Go(func() {
+		n, err := s.SealInPlace()
+		sealed <- result{n, err}
+	})
+	select {
+	case r := <-sealed:
+		t.Fatalf("SealInPlace = %d, %v before the write under way committed; want it to wait for the write", r.n, r.err)
+	case <-time.After(100 * time.Millisecond): // it waits for the writer lock, as it must
+	}
+	letGo()
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if r := <-sealed; r.err != nil || r.n != 1 {
+		t.Fatalf("SealInPlace once the write committed = %d, %v; want 1", r.n, r.err)
+	}
+	if !isSealed(t, s, k) {
+		t.Errorf("%v is kept plain once SealInPlace has run", k)
+	}
+	if due, err := s.CompactionDue(); err != nil || !due {
+		t.Errorf("CompactionDue = %v, %v; want true", due, err)
+	}
+}
+
+// A write, of a value or a deletion marker, that replaces a live value kept
+// plain, of a kind the sealer seals, while a sealer is set, leaves the plain
+// value in a free page of the file: it sets the compaction mark in its
+// transaction, as SealInPlace does. A write that replaces no plain value, or
+// one the sealer does not seal, sets none.
+func TestReplacingAPlainValueMarksCompaction(t *testing.T) {
+	k, node := Key{KindWorkload, "w"}, Key{KindNode, "n"}
+	plainAt := func(k Key) func(t *testing.T, s *Store, c *hlc.Clock) {
+		return func(t *testing.T, s *Store, c *hlc.Clock) { mustPut(t, s, c, k, "plaintext", false) }
+	}
+	for name, tc := range map[string]struct {
+		// before writes, with no sealer set, the record write replaces.
+		before func(t *testing.T, s *Store, c *hlc.Clock)
+		// write replaces it, with a sealer set.
+		write func(s *Store, c *hlc.Clock) error
+		due   bool
+	}{
+		"a plain value, replaced by Put": {plainAt(k), func(s *Store, c *hlc.Clock) error {
+			_, err := s.Put(c, k, []byte("v"), false)
+			return err
+		}, true},
+		"a plain value, deleted": {plainAt(k), func(s *Store, c *hlc.Clock) error {
+			_, err := s.Delete(c, k)
+			return err
+		}, true},
+		"a plain value, replaced by Replace": {plainAt(k), func(s *Store, c *hlc.Clock) error {
+			return s.Replace(c, []Record{{Key: Key{KindSetting, "s"}, Value: []byte("v"), Stamp: c.Now()}})
+		}, true},
+		"a sealed value": {func(t *testing.T, s *Store, c *hlc.Clock) {
+			s.SetSealer(&fakeSealer{})
+			mustPut(t, s, c, k, "v", false)
+			s.SetSealer(nil)
+		}, func(s *Store, c *hlc.Clock) error {
+			_, err := s.Put(c, k, []byte("v2"), false)
+			return err
+		}, false},
+		"a deletion marker": {func(t *testing.T, s *Store, c *hlc.Clock) {
+			mustPut(t, s, c, k, "plaintext", false)
+			if _, err := s.Delete(c, k); err != nil {
+				t.Fatal(err)
+			}
+		}, func(s *Store, c *hlc.Clock) error {
+			_, err := s.Put(c, k, []byte("v"), false)
+			return err
+		}, false},
+		"a plain value of a kind the sealer does not seal": {plainAt(node), func(s *Store, c *hlc.Clock) error {
+			_, err := s.Put(c, node, []byte("v"), false)
+			return err
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			c := newClock(clock.NewFake(epoch))
+			tc.before(t, s, c)
+			s.SetSealer(&fakeSealer{})
+			if err := tc.write(s, c); err != nil {
+				t.Fatal(err)
+			}
+			if due, err := s.CompactionDue(); err != nil || due != tc.due {
+				t.Errorf("CompactionDue = %v, %v; want %v", due, err, tc.due)
+			}
+		})
+	}
+}
+
 // SetSealer may be called while records are written and read; the race
 // detector checks it.
 func TestSetSealerConcurrently(t *testing.T) {

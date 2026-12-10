@@ -282,7 +282,9 @@ func (s *Store) Latest() (hlc.Stamp, error) {
 // The store then holds only another node's records, so in the same
 // transaction Replace sets the merge mark to c's latest stamp, which has
 // observed recs: every record up to it is one a peer holds, and c stamps
-// every later write after it.
+// every later write after it. When a record it removes keeps plain a value
+// the sealer set seals, it sets the compaction mark in that transaction too,
+// as a write that replaces one does (putIfWins).
 //
 // Once the transaction commits, it announces the records it stored to
 // subscribers, in batch order. It announces nothing of the records it
@@ -293,6 +295,16 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 	}
 	var stored []Record
 	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		// A value kept plain that sl seals stays, once its bucket is
+		// deleted, in a free page of the file, as one a write replaces does.
+		var freesPlain bool
+		err := forEachKeptPlain(tx, sl, func(Key, []byte) error {
+			freesPlain = true
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 		for _, k := range kinds {
 			if err := tx.DeleteBucket([]byte(k)); err != nil {
 				return fmt.Errorf("delete bucket %q: %w", k, err)
@@ -301,9 +313,13 @@ func (s *Store) Replace(c *hlc.Clock, recs []Record) error {
 				return fmt.Errorf("create bucket %q: %w", k, err)
 			}
 		}
-		var err error
 		if stored, err = putWinners(tx, sl, recs); err != nil {
 			return err
+		}
+		if freesPlain {
+			if err := putCompactionMark(tx); err != nil {
+				return err
+			}
 		}
 		return putMergeMark(tx, c.Latest())
 	})
