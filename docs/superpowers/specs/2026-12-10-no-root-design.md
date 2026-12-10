@@ -207,16 +207,44 @@ So:
     for parsing.
   - **Running** needs every key to be on the list, which holds only keys
     that keep a container inside its own namespace.
-  - **Always refused:**
-    - `UserNS=` and `PodmanArgs=`;
+  - **Always refused: settings that undo the namespace, or that reach the
+    host.**
+    - `UserNS=`, `PodmanArgs=`, and `UIDMap=`, `GIDMap=`, `SubUIDMap=` and
+      `SubGIDMap=`. The last four would override or conflict with
+      `UserNS=auto`, so they are refused with a message saying so, not left
+      to Podman.
     - every `[Service]` key except `Restart=`, `RestartSec=` and
       `TimeoutStartSec=`;
-    - a `Volume=` or `Mount=` whose host path is in the data directory or
-      under it, or that asks Podman to change its owner (`:U`);
     - `AddDevice=`, `AddCapability=` and `SecurityLabelDisable=`.
-  - **Other host paths stay allowed,** such as a media folder. In its own
-    namespace, a container reads them only as any other account could, and
-    writing to them is for the storage design to settle.
+  - **Always refused: settings Podman carries out itself, on the host, as
+    the account, outside the container's namespace.** `UserNS=auto` does
+    not cover these:
+    - `EnvironmentFile=`: Podman reads the host file. Environment comes
+      from `Environment=`, and later from secrets.
+    - `GlobalArgs=` and `ContainersConfModule=`: they can name hook
+      directories, whose hooks run on the host, or other storage roots.
+    - `LogDriver=` and `LogOpt=`: a log path writes a host file. The
+      account's `containers.conf` sets logging (6.3).
+    - `Rootfs=`, and an `Image=` that names a local transport (`dir:`,
+      `oci-archive:`, `docker-archive:` and the like): Podman reads the
+      host path. An image comes only from a registry.
+    - `Secret=`: it would read any secret in the account's Podman store,
+      another container's included. It comes back with secrets for
+      workloads.
+    - `Network=container:` and `Pod=`: they join another container's
+      network. That is not root, but it crosses from one container into
+      another. This is my call, for this slice.
+  - **Host paths in `Volume=` and `Mount=`.**
+    - Refused: the data directory, any folder above it (`/`, `/var`,
+      `/var/lib`), and anything inside it, compared after
+      `filepath.Clean`. Also refused: asking Podman to change the owner
+      (`:U`).
+    - Symlinks can't be resolved where definitions are written. So the
+      real guarantee is `UserNS=auto` together with the data directory's
+      0700 mode, and the path check is a second layer.
+    - Other host paths stay allowed, such as a media folder. A container
+      in its own namespace reads them only as any other account could.
+      Writing to them is for the storage design to settle.
   - **The builder sets the rest of the list from the spike.** The rule is
     that a key is allowed only if it cannot reach past the container's own
     namespace. The architecture's rule for the Mac backend applies: a
@@ -395,6 +423,8 @@ the Ubuntu amd64 node, with care, because that node is in use. It checks:
 - the hello world reached on its published port 8088;
 - `podman unshare true`;
 - the keys for the allowlist (6.3.1);
+- that a container with `Volume=/var/lib:/x` cannot read
+  `/x/homestead`, which tests the guarantee and not the path check;
 - what the Pis' kernel, which has no memory cgroup controller, does with
   memory limits; this is so with or without root;
 - whether a published port answers from the network on the arm64
@@ -410,9 +440,12 @@ the Ubuntu amd64 node, with care, because that node is in use. It checks:
   second run that changes nothing;
 - the engine's paths and bus in rootless mode;
 - the Doctor's new checks;
-- the allowlist: each always-refused key, a volume in the data directory,
-  `:U`, and a stored record the allowlist refuses still passing
-  `records.Check`;
+- the allowlist:
+  - each always-refused key, and each local image transport;
+  - a volume of the data directory, of each folder above it, and of a path
+    inside it, each written with `..` or a doubled `/`;
+  - `:U`;
+  - a stored record the allowlist refuses still passing `records.Check`;
 - `homestead fix` turning port numbers from the daemon into commands, and
   refusing a number outside 1 to 1023, or anything that is not a number.
 
