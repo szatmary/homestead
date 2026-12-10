@@ -110,15 +110,17 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // records.Check: a node a container names may be removed later, and the
 // record must still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
-	placement, err := quadlet.Check(name, file)
+	def, err := quadlet.Check(name, file)
 	if err != nil {
 		return nil, badDefinition(err)
 	}
+	// The node list is read before WriteIf, so a node removed in that window
+	// passes; that is fine, as a later removal never makes a stored record invalid.
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range placement.Nodes {
+	for _, id := range def.Placement.Nodes {
 		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
 			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
 		}) {

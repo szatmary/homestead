@@ -30,6 +30,7 @@ type Workload struct {
 	Rec       *pb.WorkloadRecord
 	Stamp     hlc.Stamp
 	Placement quadlet.Placement
+	Ports     []quadlet.HostPort // the host ports its file takes
 	Created   time.Time
 }
 
@@ -56,30 +57,30 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err := proto.Unmarshal(r.Value, w); err != nil {
 		return Workload{}, fmt.Errorf("decode workload record %q: %w", r.Key.ID, err)
 	}
-	placement, err := checkWorkload(r.Key.ID, w)
+	def, err := checkWorkload(r.Key.ID, w)
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Placement: placement, Created: w.GetCreated().AsTime()}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Placement: def.Placement, Ports: def.Ports, Created: w.GetCreated().AsTime()}, nil
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under
-// name, and returns the placement of its file.
-func checkWorkload(name string, w *pb.WorkloadRecord) (quadlet.Placement, error) {
+// name, and returns what its file says.
+func checkWorkload(name string, w *pb.WorkloadRecord) (quadlet.Definition, error) {
 	if err := quadlet.CheckName(name); err != nil {
-		return quadlet.Placement{}, err
+		return quadlet.Definition{}, err
 	}
 	if w.GetKind() != WorkloadKindContainer {
-		return quadlet.Placement{}, fmt.Errorf("its kind %q is not %q", w.GetKind(), WorkloadKindContainer)
+		return quadlet.Definition{}, fmt.Errorf("its kind %q is not %q", w.GetKind(), WorkloadKindContainer)
 	}
 	if w.GetCreated() == nil {
-		return quadlet.Placement{}, errors.New("it has no created time")
+		return quadlet.Definition{}, errors.New("it has no created time")
 	}
-	placement, err := quadlet.Check(name, w.GetFile())
+	def, err := quadlet.Check(name, w.GetFile())
 	if err != nil {
-		return quadlet.Placement{}, fmt.Errorf("its file: %w", err)
+		return quadlet.Definition{}, fmt.Errorf("its file: %w", err)
 	}
-	return placement, nil
+	return def, nil
 }
 
 // WorkloadValue returns the value of the workload record of the container

@@ -104,33 +104,40 @@ func CheckName(name string) error {
 	return nil
 }
 
+// Definition is what a checked file says of where and how a container runs.
+type Definition struct {
+	Placement Placement
+	Ports     []HostPort // the host ports it takes, in file order, without duplicates
+}
+
 // Check checks file as the definition of the container name (spec §6.1)
-// and returns its placement. Its error is Problems, or CheckName's.
-func Check(name string, file []byte) (Placement, error) {
+// and returns what it says. Its error is Problems, or CheckName's.
+func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
-		return Placement{}, err
+		return Definition{}, err
 	}
-	_, placement, problems := checkFile(file)
+	_, def, problems := checkFile(file)
 	if len(problems) > 0 {
-		return Placement{}, problems
+		return Definition{}, problems
 	}
-	return placement, nil
+	return def, nil
 }
 
 // checkFile applies the rules of spec §6.1 that do not depend on the
 // container's name. It returns the parsed lines even when it also returns
 // problems.
-func checkFile(file []byte) ([]line, Placement, Problems) {
+func checkFile(file []byte) ([]line, Definition, Problems) {
 	if len(file) > MaxFileBytes {
-		return nil, Placement{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
+		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
 	if !utf8.Valid(file) {
-		return nil, Placement{}, Problems{{0, "the file is not valid UTF-8"}}
+		return nil, Definition{}, Problems{{0, "the file is not valid UTF-8"}}
 	}
 	lines, problems := parse(file)
 
 	p := placementReader{placement: Placement{Copies: 1}}
 	var sawImage, sawExec bool
+	var ports []HostPort
 	for _, l := range lines {
 		switch {
 		case l.kind != kindAssignment:
@@ -148,6 +155,16 @@ func checkFile(file []byte) ([]line, Placement, Problems) {
 				problems = append(problems, Problem{l.number, "Image= is set twice"})
 			}
 			sawImage = true
+		case l.section == containerSection && l.key == "PublishPort":
+			taken, err := readPublishPort(l.value)
+			if err != nil {
+				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
+			}
+			for _, hp := range taken {
+				if !slices.Contains(ports, hp) {
+					ports = append(ports, hp)
+				}
+			}
 		case l.section == containerSection && l.key == "Exec":
 			if sawExec {
 				problems = append(problems, Problem{l.number, "Exec= is set twice"})
@@ -163,9 +180,9 @@ func checkFile(file []byte) ([]line, Placement, Problems) {
 	}
 	if len(problems) > 0 {
 		sortProblems(problems)
-		return lines, Placement{}, problems
+		return lines, Definition{}, problems
 	}
-	return lines, p.placement, nil
+	return lines, Definition{Placement: p.placement, Ports: ports}, nil
 }
 
 // fullyQualified reports whether image names its registry: the part before

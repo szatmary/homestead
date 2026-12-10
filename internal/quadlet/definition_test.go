@@ -36,9 +36,9 @@ func TestNameFromFileName(t *testing.T) {
 }
 
 func TestCheckHelloExample(t *testing.T) {
-	p, err := Check("hello", examples.Hello())
-	if err != nil || !p.All || p.Failover != FailoverMove {
-		t.Fatalf("Check = %+v, %v; want a placement on all nodes, nil", p, err)
+	def, err := Check("hello", examples.Hello())
+	if p := def.Placement; err != nil || !p.All || p.Failover != FailoverMove {
+		t.Fatalf("Check = %+v, %v; want a placement on all nodes, nil", def.Placement, err)
 	}
 }
 
@@ -99,8 +99,8 @@ func TestProblemsError(t *testing.T) {
 
 func TestCRLFAndBOMAccepted(t *testing.T) {
 	file := "\xEF\xBB\xBF" + strings.ReplaceAll(valid, "\n", "\r\n")
-	if p, err := Check("x", []byte(file)); err != nil || !p.All {
-		t.Fatalf("Check = %+v, %v", p, err)
+	if def, err := Check("x", []byte(file)); err != nil || !def.Placement.All {
+		t.Fatalf("Check = %+v, %v", def, err)
 	}
 	got := Quadlet([]byte(file))
 	if want := "[Container]\r\nImage=r.io/x\r\n"; string(got) != want {
@@ -186,8 +186,8 @@ func TestCopies(t *testing.T) {
 		"":                                       {Copies: 1},
 		"[Homestead]\nCopies=2\nFailover=stay\n": {Copies: 2, Failover: FailoverStay},
 	} {
-		got, err := Check("x", container(in))
-		if err != nil || !reflect.DeepEqual(got, want) {
+		def, err := Check("x", container(in))
+		if got := def.Placement; err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("Check(%q) = %+v, %v; want %+v", in, got, err, want)
 		}
 	}
@@ -199,7 +199,8 @@ func TestCopies(t *testing.T) {
 }
 
 func TestNodes(t *testing.T) {
-	got, err := Check("x", container("[Homestead]\nNodes="+nodeA+" "+nodeB+"\nNodes="+nodeB+"\nNodes="+nodeA+"\n"))
+	def, err := Check("x", container("[Homestead]\nNodes="+nodeA+" "+nodeB+"\nNodes="+nodeB+"\nNodes="+nodeA+"\n"))
+	got := def.Placement
 	want := []uuid.UUID{uuid.MustParse(nodeA), uuid.MustParse(nodeB)}
 	if err != nil || !slices.Equal(got.Nodes, want) {
 		t.Errorf("Check = %+v, %v; want nodes %v, once each, in file order", got, err, want)
@@ -210,8 +211,8 @@ func TestNodes(t *testing.T) {
 
 func TestFailover(t *testing.T) {
 	for in, want := range map[string]Failover{"stay": FailoverStay, "move": FailoverMove} {
-		got, err := Check("x", container("[Homestead]\nFailover="+in+"\n"))
-		if err != nil || got.Failover != want {
+		def, err := Check("x", container("[Homestead]\nFailover="+in+"\n"))
+		if got := def.Placement; err != nil || got.Failover != want {
 			t.Errorf("Failover=%s: Check = %+v, %v; want %v", in, got, err, want)
 		}
 	}
@@ -241,5 +242,35 @@ func TestImageFullyQualified(t *testing.T) {
 	}
 	for _, image := range []string{"busybox:1.37", "library/busybox", "busybox"} {
 		problemAt(t, []byte("[Homestead]\n[Container]\nImage="+image+"\n"), 3, "docker.io/library/busybox:1.37")
+	}
+}
+
+func TestHostPorts(t *testing.T) {
+	for in, want := range map[string][]HostPort{
+		"8080:80":             {{8080, "tcp"}},
+		"53:53/udp":           {{53, "udp"}},
+		"5000:5000/sctp":      {{5000, "sctp"}},
+		"127.0.0.1:9000:9000": {{9000, "tcp"}},
+		"[::1]:8080:80":       {{8080, "tcp"}},
+		"8000-8002:8000-8002": {{8000, "tcp"}, {8001, "tcp"}, {8002, "tcp"}},
+		"80":                  nil,
+		"127.0.0.1::80":       nil,
+		"[::1]:80":            nil,
+	} {
+		def, err := Check("x", []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"))
+		if err != nil || !reflect.DeepEqual(def.Ports, want) {
+			t.Errorf("PublishPort=%s: Check = %v, %v; want ports %v", in, def.Ports, err, want)
+		}
+	}
+	file := "[Container]\nImage=r.io/x\nPublishPort=80:80\nPublishPort=80:81\nPublishPort=80:80/udp\n[Service]\nPublishPort=junk\n"
+	def, err := Check("x", []byte(file))
+	if want := []HostPort{{80, "tcp"}, {80, "udp"}}; err != nil || !reflect.DeepEqual(def.Ports, want) {
+		t.Errorf("Check = %v, %v; want ports %v, once each and from [Container] only", def.Ports, err, want)
+	}
+}
+
+func TestPublishPortRefusals(t *testing.T) {
+	for _, in := range []string{"abc:80", "8080:abc", "8080:80/icmp", "0:80", "9000-8000:80", "::1:8080:80", "65536:80", "", "1:2:3:4"} {
+		problemAt(t, []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"), 3, "PublishPort=")
 	}
 }

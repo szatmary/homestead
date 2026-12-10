@@ -500,6 +500,7 @@ func TestEditPlacement(t *testing.T) {
 		{"nodes cleared", "[Homestead]\nNodes=" + nodeA + "\n" + rest, func(f *Fields) { f.Nodes = nil }, "[Homestead]\n" + rest},
 		{"stay added", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Failover = FailoverStay }, "[Homestead]\nCopies=2\nFailover=stay\n" + rest},
 		{"move written as stay", "[Homestead]\nFailover=move\n" + rest, func(f *Fields) { f.Failover = FailoverStay }, "[Homestead]\nFailover=stay\n" + rest},
+		{"no section, no final newline", "[Container]\nImage=r.io/x", func(f *Fields) { f.Copies = 3 }, "[Container]\nImage=r.io/x\n\n[Homestead]\nCopies=3"},
 		{"stay removed", "[Homestead]\nFailover=stay\n" + rest, func(f *Fields) { f.Failover = FailoverMove }, "[Homestead]\n" + rest},
 	} {
 		f, _, err := FieldsFromFile([]byte(tc.in))
@@ -512,27 +513,5 @@ func TestEditPlacement(t *testing.T) {
 		if err != nil || string(got) != tc.want {
 			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
 		}
-	}
-}
-
-func TestHostPorts(t *testing.T) {
-	for in, want := range map[string][]HostPort{
-		"8080:80":             {{8080, "tcp"}},
-		"53:53/udp":           {{53, "udp"}},
-		"127.0.0.1:9000:9000": {{9000, "tcp"}},
-		"[::1]:9001:9001/udp": {{9001, "udp"}},
-		"8000-8002:8000-8002": {{8000, "tcp"}, {8001, "tcp"}, {8002, "tcp"}},
-		"80":                  nil,
-		"127.0.0.1::80":       nil,
-		"[::1]:80":            nil,
-	} {
-		got := HostPorts([]byte("[Container]\nImage=r.io/x\nPublishPort=" + in + "\n"))
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("PublishPort=%s: HostPorts = %v; want %v", in, got, want)
-		}
-	}
-	file := "[Container]\nImage=r.io/x\nPublishPort=80:80\nPublishPort=80:81\nPublishPort=80:80/udp\n[Service]\nPublishPort=1:1\n"
-	if got, want := HostPorts([]byte(file)), []HostPort{{80, "tcp"}, {80, "udp"}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("HostPorts = %v; want %v, once each and from [Container] only", got, want)
 	}
 }

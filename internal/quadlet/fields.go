@@ -78,7 +78,8 @@ type modelVar struct {
 // readModel reads file as fields. It applies the file rules of Check, then
 // the rules only the form needs. Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, placement, problems := checkFile(file)
+	lines, def, problems := checkFile(file)
+	placement := def.Placement
 	m := &model{lines: lines, image: -1, exec: -1, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
 	for _, id := range placement.Nodes {

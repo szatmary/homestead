@@ -93,7 +93,7 @@
   </fieldset>
 
   <p class="caption">Runs on</p>
-  <p class="placement">{runsOnWords(fields)}</p>
+  <p class="runs-on">{runsOnWords(fields)}</p>
 </fieldset>
 
 {#if fileOnly.length > 0}
@@ -136,7 +136,7 @@
     max-width: 40rem;
   }
 
-  .placement {
+  .runs-on {
     margin: 0;
   }
 
