@@ -125,3 +125,31 @@ message WorkloadRecord {
   bytes file = 2; // the whole definition, [Homestead] included
   google.protobuf.Timestamp created = 4; // when the container was created; kept on update; orders placement
 }
+
+// AssignmentRecord is where one container runs, stored under the container's
+// name. Only the leader writes it, and it is deleted with its container.
+message AssignmentRecord {
+  repeated string nodes = 1; // assigned node IDs, in order
+  repeated Platform platforms = 2; // the image's platforms as last read
+  string platforms_image = 3; // the image reference they were read for
+  google.protobuf.Timestamp platforms_read = 4; // when the list in use was read; unset if never
+  google.protobuf.Timestamp platforms_tried = 5; // when the last read was tried
+  string platforms_error = 6; // the last read's error; empty if it worked
+  repeated Unplaced unplaced = 7; // nodes not used, each with its reason
+  repeated string removed_nodes = 8; // IDs in Nodes= that name removed nodes
+}
+
+// Platform is one build of an image: an operating system and architecture,
+// and a variant where the architecture has them (as v8 of arm64).
+message Platform {
+  string os = 1;
+  string arch = 2;
+  string variant = 3; // empty if none
+}
+
+// Unplaced is a node a container is not assigned to, with the leader's
+// reason, in words for the page.
+message Unplaced {
+  string node_id = 1;
+  string reason = 2; // never empty
+}

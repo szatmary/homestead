@@ -21,6 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodetest"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -377,5 +378,60 @@ func TestCheckListRefusesBadWorkload(t *testing.T) {
 				t.Fatalf("FollowMembers = %v, want an error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// writeAssignment has core write the assignment of the container name to
+// nodes.
+func writeAssignment(t *testing.T, core *daemon.Core, name string, nodes ...uuid.UUID) {
+	t.Helper()
+	a := &pb.AssignmentRecord{}
+	for _, n := range nodes {
+		a.Nodes = append(a.Nodes, n.String())
+	}
+	r, err := records.AssignmentRecord(name, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(r.Key, r.Value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The member list carries the live assignment records beside the workloads,
+// with their stamps, and wakes a Members stream when one changes.
+func TestMemberListCarriesAssignments(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "web")
+	writeWorkload(t, l.core, "hello")
+	writeAssignment(t, l.core, "web", l.worker.ID)
+	writeAssignment(t, l.core, "hello", l.worker.ID, l.server.ID)
+	writeAssignment(t, l.core, "gone", l.worker.ID)
+	if err := l.core.Delete(store.Key{Kind: store.KindAssignment, ID: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := l.core.Store().List(store.KindAssignment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 2 || !reflect.DeepEqual(list.Assignments, want) {
+		t.Fatalf("MemberList.Assignments = %+v, want the two live records, with their stamps, %+v", list.Assignments, want)
+	}
+
+	stream := l.members(t, t.Context())
+	if _, err := stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	writeAssignment(t, l.core, "web", l.server.ID)
+	msg, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.GetAssignments(); len(got) != 2 {
+		t.Fatalf("the list after a write carries %d assignments, want 2", len(got))
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -53,6 +54,23 @@ func writeWorkload(t *testing.T, core *Core, name string, file []byte) {
 	}
 }
 
+// writeAssignment has core, which leads, store the assignment of the container
+// name to nodes.
+func writeAssignment(t *testing.T, core *Core, name string, nodes ...uuid.UUID) {
+	t.Helper()
+	a := &pb.AssignmentRecord{}
+	for _, n := range nodes {
+		a.Nodes = append(a.Nodes, n.String())
+	}
+	r, err := records.AssignmentRecord(name, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(r.Key, r.Value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // runTask runs task, which name names, until the test ends, as a run of a
 // node's tasks runs it (taskGroup).
 func runTask(t *testing.T, name string, task func(ctx context.Context) error) {
@@ -90,7 +108,9 @@ func runningHello(t *testing.T) (*running, *workloadtest.Engine) {
 	t.Helper()
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
-	writeWorkload(t, r.member(t), "hello", examples.Hello())
+	core := r.member(t)
+	writeWorkload(t, core, "hello", examples.Hello())
+	writeAssignment(t, core, "hello", core.ID())
 	e := r.cfg.Engine.(*workloadtest.Engine)
 	awaitRunning(t, r, e, "hello")
 	return r, e
@@ -243,6 +263,9 @@ func TestWorkerRunsMemberListWorkloads(t *testing.T) {
 		}
 
 		writeWorkload(t, first, "hello", examples.Hello())
+		writeWorkload(t, first, "elsewhere", examples.Hello())
+		writeAssignment(t, first, "hello", worker.ID())
+		writeAssignment(t, first, "elsewhere", first.ID())
 		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
 			t.Fatal(err)
 		}
@@ -267,6 +290,7 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		core, _ := bootstrapped(t, fake)
 		runWorkloadTasks(t, core)
 		writeWorkload(t, core, "hello", examples.Hello())
+		writeAssignment(t, core, "hello", core.ID())
 		synctest.Wait()
 		if self := core.SelfReport(); !reflect.DeepEqual(self.Usage, nodeinfo.Usage{}) {
 			t.Errorf("before the first usage sample, SelfReport has the usage %+v, want none", self.Usage)
@@ -334,6 +358,7 @@ func TestDoctorWakesTheReconcilerOnlyOnAChange(t *testing.T) {
 		core, _ := bootstrapped(t, clock.NewFake(start))
 		e := engineOf(core)
 		writeWorkload(t, core, "hello", examples.Hello())
+		writeAssignment(t, core, "hello", core.ID())
 		runTask(t, "workloads", core.runWorkloads)
 		synctest.Wait()
 		if calls := e.Take(); len(calls) != 0 {
@@ -437,5 +462,76 @@ func TestWorkloadsNotRemovedWhileTheReconcilerRuns(t *testing.T) {
 			}
 		}()
 		core.removeWorkloads()
+	})
+}
+
+// assignedTo gives a node the containers whose assignment lists it, in the
+// order of its workloads: a container with no assignment runs nowhere, and an
+// assignment for a container that is not defined is ignored.
+func TestAssignedTo(t *testing.T) {
+	me, other := uuid.New(), uuid.New()
+	workloadOf := func(name string) records.Workload {
+		return records.Workload{Name: name, Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n")}}
+	}
+	assignmentOf := func(name string, nodes ...uuid.UUID) records.Assignment {
+		return records.Assignment{Name: name, Nodes: nodes}
+	}
+	ws := []records.Workload{workloadOf("a"), workloadOf("b"), workloadOf("c"), workloadOf("d")}
+	as := []records.Assignment{
+		assignmentOf("a", other, me),
+		assignmentOf("b", other),
+		assignmentOf("d", me),
+		assignmentOf("undefined", me),
+	}
+	names := func(specs []workload.Spec) []string {
+		var out []string
+		for _, s := range specs {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	if got, want := names(assignedTo(me, ws, as)), []string{"a", "d"}; !slices.Equal(got, want) {
+		t.Errorf("a node in the lists of a and d runs %v, want %v", got, want)
+	}
+	if got, want := names(assignedTo(other, ws, as)), []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("a node in the lists of a and b runs %v, want %v", got, want)
+	}
+	if got := assignedTo(uuid.New(), ws, as); len(got) != 0 {
+		t.Errorf("a node in no list runs %v, want nothing", names(got))
+	}
+}
+
+// A store node gives its reconciler only the containers assigned to it.
+func TestReloadWorkloadsFiltersByAssignment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		core, _ := bootstrapped(t, clock.NewFake(start))
+		e := engineOf(core)
+		writeWorkload(t, core, "mine", examples.Hello())
+		writeWorkload(t, core, "theirs", examples.Hello())
+		writeWorkload(t, core, "unassigned", examples.Hello())
+		writeAssignment(t, core, "mine", core.ID())
+		writeAssignment(t, core, "theirs", uuid.New())
+		runWorkloadTasks(t, core)
+		synctest.Wait()
+		if _, ok := e.Files()["mine"]; !ok || e.Unit("mine").Active != "active" {
+			t.Errorf("the container assigned here is %+v, want running", e.Unit("mine"))
+		}
+		files := e.Files()
+		if _, ok := files["theirs"]; ok {
+			t.Error("the container assigned elsewhere has a file here")
+		}
+		if _, ok := files["unassigned"]; ok {
+			t.Error("the container with no assignment has a file here")
+		}
+		if got := core.reconciler.Statuses(); len(got) != 1 || got[0].Name != "mine" {
+			t.Errorf("the reconciler reports %+v, want mine alone", got)
+		}
+
+		// Its assignment moved away, the container goes from this node.
+		writeAssignment(t, core, "mine", uuid.New())
+		synctest.Wait()
+		if _, ok := e.Files()["mine"]; ok {
+			t.Error("once assigned elsewhere, the container's file is still here")
+		}
 	})
 }

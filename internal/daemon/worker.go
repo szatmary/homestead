@@ -192,9 +192,9 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved. Its workload records become the reconciler's list, which a worker
-// has none of until its first member list since it started (spec §6.4, step
-// 1). A list that ranks this node calls for its promotion to leader-eligible
+// saved. The containers of its workload records that its assignment records
+// give this node become the reconciler's list, which a worker has none of
+// until its first member list since it started (spec §6.4, step 1). A list that ranks this node calls for its promotion to leader-eligible
 // (spec §12, "Role changes"): takeMembers makes ready the files of a node
 // that holds a store (promote), and returns the *roleChange that ends the
 // run, which Run completes. A promotion that fails is an error, wrapping
@@ -202,7 +202,7 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 // follows again at the next membership.Interval, and so tries the promotion
 // again.
 func (c *Core) takeMembers(list join.MemberList) error {
-	workloads, err := listedWorkloads(list.Workloads)
+	workloads, err := listedWorkloads(c.id.ID, list)
 	if err != nil {
 		return err
 	}

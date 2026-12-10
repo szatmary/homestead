@@ -316,6 +316,10 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     quadlet.CheckName; its kind is container; its file passes
 //     quadlet.Check under that name; and its placement is the one the file
 //     names.
+//   - assignment: its value is at most 64 KiB (maxAssignmentRecordBytes) and
+//     decodes; it is stored under its name, which follows quadlet.CheckName;
+//     its nodes, its unplaced nodes and its removed nodes are each a UUID,
+//     its nodes none twice; and each unplaced node has a reason.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -341,6 +345,8 @@ func Check(r store.Record) error {
 		_, err = checkedSession(r)
 	case store.KindWorkload:
 		_, err = CheckedWorkload(r)
+	case store.KindAssignment:
+		_, err = CheckedAssignment(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

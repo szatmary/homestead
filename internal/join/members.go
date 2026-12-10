@@ -27,8 +27,8 @@ import (
 // Members streams the member list to the calling node: see peer.proto. Only
 // a node that holds a store serves it; it must be served behind
 // transport.RequireNode. It sends the list when the call begins and again
-// after every change to a node or workload record, and checks before each
-// send that the caller is still an approved member.
+// after every change to a node, workload or assignment record, and checks
+// before each send that the caller is still an approved member.
 func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -51,9 +51,13 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 	}
 }
 
-// listChanged waits until stored announces a change to a node or workload
-// record, and takes every other change announced by then: the next list
-// covers them. It returns Unavailable if ctx ends first, as when this node
+// listKinds holds the kinds of record whose change calls for the member list
+// again.
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true}
+
+// listChanged waits until stored announces a change to a node, workload or
+// assignment record, and takes every other change announced by then: the
+// next list covers them. It returns Unavailable if ctx ends first, as when this node
 // stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
 	changed := false
@@ -76,14 +80,14 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 		if !open {
 			return connect.NewError(connect.CodeUnavailable, "join: Members: this node's store closed")
 		}
-		changed = changed || r.Key.Kind == store.KindNode || r.Key.Kind == store.KindWorkload
+		changed = changed || listKinds[r.Key.Kind]
 	}
 }
 
 // memberList returns the member list as caller is sent it: every APPROVED
-// and REMOVED node record in this node's store, and every live workload
-// record, with their stamps. A caller whose own record is not among them as
-// APPROVED is refused with PermissionDenied.
+// and REMOVED node record in this node's store, and every live workload and
+// assignment record, with their stamps. A caller whose own record is not
+// among them as APPROVED is refused with PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {
@@ -112,6 +116,13 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	for _, r := range workloads {
 		list.Workloads = append(list.Workloads, replication.ToProto(r))
 	}
+	assignments, err := s.d.Store().List(store.KindAssignment)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	for _, r := range assignments {
+		list.Assignments = append(list.Assignments, replication.ToProto(r))
+	}
 	if !approved {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
 			"join: Members: node %s is not an approved member, to which alone the member list is served", caller))
@@ -134,6 +145,11 @@ type MemberList struct {
 	// runs, and what a worker that becomes leader-eligible seeds its store
 	// with.
 	Workloads []store.Record
+	// Assignments are the live assignment records the list carried, with
+	// their stamps, in the order it carried them: which of the workloads the
+	// worker runs, and what a worker that becomes leader-eligible seeds its
+	// store with.
+	Assignments []store.Record
 }
 
 // Own returns the node record of node self that l carries, with its stamp;
@@ -217,7 +233,8 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 
 // checkList checks msg, a member list sent to node self: it must hold live
 // node records that records.Check accepts, each APPROVED or REMOVED, and
-// self's as APPROVED, and live workload records that records.Check accepts.
+// self's as APPROVED, and live workload and assignment records that
+// records.Check accepts.
 func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	recs, nodes, err := checkMembers("the member list carries", msg.GetMembers())
 	if err != nil {
@@ -231,29 +248,33 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if own, ok := nodes[self]; !ok || own.GetState() != pb.NodeState_NODE_STATE_APPROVED {
 		return MemberList{}, fmt.Errorf("join: the member list carries no APPROVED record of this node, %s", self)
 	}
-	workloads, err := checkWorkloads(msg.GetWorkloads())
+	workloads, err := checkListed(store.KindWorkload, msg.GetWorkloads())
 	if err != nil {
 		return MemberList{}, err
 	}
-	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads}, nil
+	assignments, err := checkListed(store.KindAssignment, msg.GetAssignments())
+	if err != nil {
+		return MemberList{}, err
+	}
+	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments}, nil
 }
 
-// checkWorkloads decodes the workload records of a member list, each of which
-// must be a live workload record that records.Check accepts, and each named
-// once: the reconciler's SetList expects that.
-func checkWorkloads(workloads []*pb.Record) ([]store.Record, error) {
-	recs := make([]store.Record, len(workloads))
-	named := make(map[string]bool, len(workloads))
-	for i, w := range workloads {
+// checkListed decodes the records of kind in a member list, each of which
+// must be a live record of that kind that records.Check accepts, and each
+// named once: the reconciler's SetList expects that.
+func checkListed(kind store.Kind, listed []*pb.Record) ([]store.Record, error) {
+	recs := make([]store.Record, len(listed))
+	named := make(map[string]bool, len(listed))
+	for i, w := range listed {
 		r, err := replication.FromProto(w)
 		if err != nil {
-			return nil, fmt.Errorf("join: the member list carries a workload record that %w", err)
+			return nil, fmt.Errorf("join: the member list carries a %s record that %w", kind, err)
 		}
-		if r.Key.Kind != store.KindWorkload || r.Deleted {
-			return nil, fmt.Errorf("join: the member list carries %s/%s, which is not a live workload record", r.Key.Kind, r.Key.ID)
+		if r.Key.Kind != kind || r.Deleted {
+			return nil, fmt.Errorf("join: the member list carries %s/%s, which is not a live %s record", r.Key.Kind, r.Key.ID, kind)
 		}
 		if named[r.Key.ID] {
-			return nil, fmt.Errorf("join: the member list carries workload record %s twice", r.Key.ID)
+			return nil, fmt.Errorf("join: the member list carries %s record %s twice", kind, r.Key.ID)
 		}
 		named[r.Key.ID] = true
 		recs[i] = r

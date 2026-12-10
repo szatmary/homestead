@@ -46,6 +46,9 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 	if list.Workloads, err = core.Store().List(store.KindWorkload); err != nil {
 		t.Fatal(err)
 	}
+	if list.Assignments, err = core.Store().List(store.KindAssignment); err != nil {
+		t.Fatal(err)
+	}
 	return list
 }
 
@@ -512,17 +515,22 @@ func TestNodeChangesNeedTheLeader(t *testing.T) {
 	}
 }
 
-// A promoted worker's store holds the workload records its member list
-// carried, with their stamps, as well as the node records.
+// A promoted worker's store holds the workload and assignment records its
+// member list carried, with their stamps, as well as the node records.
 func TestPromoteSeedsWorkloads(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	writeWorkload(t, first, "hello", examples.Hello())
-	key := store.Key{Kind: store.KindWorkload, ID: "hello"}
-	want, ok, err := first.Store().Get(key)
-	if err != nil || !ok {
-		t.Fatalf("the first node's workload record: %v, %v", ok, err)
+	writeAssignment(t, first, "hello", worker.ID())
+	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}}
+	want := make([]store.Record, len(keys))
+	for i, key := range keys {
+		r, ok, err := first.Store().Get(key)
+		if err != nil || !ok {
+			t.Fatalf("the first node's %s record: %v, %v", key.Kind, ok, err)
+		}
+		want[i] = r
 	}
 	if _, err := worker.promote(memberListOf(t, first), pb.Priority_PRIORITY_AVOID); err != nil {
 		t.Fatal(err)
@@ -532,11 +540,13 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	got, ok, err := s.Get(key)
-	if err != nil || !ok {
-		t.Fatalf("the promoted worker's store holds no workload record %s: %v, %v", key.ID, ok, err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("the promoted worker holds the workload %+v, want the first node's, with its stamp, %+v", got, want)
+	for i, key := range keys {
+		got, ok, err := s.Get(key)
+		if err != nil || !ok {
+			t.Fatalf("the promoted worker's store holds no %s record %s: %v, %v", key.Kind, key.ID, ok, err)
+		}
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Fatalf("the promoted worker holds the %s %+v, want the first node's, with its stamp, %+v", key.Kind, got, want[i])
+		}
 	}
 }

@@ -921,6 +921,224 @@ func (x *WorkloadRecord) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
+// AssignmentRecord is where one container runs, stored under the container's
+// name. Only the leader writes it, and it is deleted with its container.
+type AssignmentRecord struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Nodes          []string               `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`                                         // assigned node IDs, in order
+	Platforms      []*Platform            `protobuf:"bytes,2,rep,name=platforms,proto3" json:"platforms,omitempty"`                                 // the image's platforms as last read
+	PlatformsImage string                 `protobuf:"bytes,3,opt,name=platforms_image,json=platformsImage,proto3" json:"platforms_image,omitempty"` // the image reference they were read for
+	PlatformsRead  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=platforms_read,json=platformsRead,proto3" json:"platforms_read,omitempty"`    // when the list in use was read; unset if never
+	PlatformsTried *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=platforms_tried,json=platformsTried,proto3" json:"platforms_tried,omitempty"` // when the last read was tried
+	PlatformsError string                 `protobuf:"bytes,6,opt,name=platforms_error,json=platformsError,proto3" json:"platforms_error,omitempty"` // the last read's error; empty if it worked
+	Unplaced       []*Unplaced            `protobuf:"bytes,7,rep,name=unplaced,proto3" json:"unplaced,omitempty"`                                   // nodes not used, each with its reason
+	RemovedNodes   []string               `protobuf:"bytes,8,rep,name=removed_nodes,json=removedNodes,proto3" json:"removed_nodes,omitempty"`       // IDs in Nodes= that name removed nodes
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *AssignmentRecord) Reset() {
+	*x = AssignmentRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssignmentRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssignmentRecord) ProtoMessage() {}
+
+func (x *AssignmentRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssignmentRecord.ProtoReflect.Descriptor instead.
+func (*AssignmentRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *AssignmentRecord) GetNodes() []string {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *AssignmentRecord) GetPlatforms() []*Platform {
+	if x != nil {
+		return x.Platforms
+	}
+	return nil
+}
+
+func (x *AssignmentRecord) GetPlatformsImage() string {
+	if x != nil {
+		return x.PlatformsImage
+	}
+	return ""
+}
+
+func (x *AssignmentRecord) GetPlatformsRead() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PlatformsRead
+	}
+	return nil
+}
+
+func (x *AssignmentRecord) GetPlatformsTried() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PlatformsTried
+	}
+	return nil
+}
+
+func (x *AssignmentRecord) GetPlatformsError() string {
+	if x != nil {
+		return x.PlatformsError
+	}
+	return ""
+}
+
+func (x *AssignmentRecord) GetUnplaced() []*Unplaced {
+	if x != nil {
+		return x.Unplaced
+	}
+	return nil
+}
+
+func (x *AssignmentRecord) GetRemovedNodes() []string {
+	if x != nil {
+		return x.RemovedNodes
+	}
+	return nil
+}
+
+// Platform is one build of an image: an operating system and architecture,
+// and a variant where the architecture has them (as v8 of arm64).
+type Platform struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string                 `protobuf:"bytes,2,opt,name=arch,proto3" json:"arch,omitempty"`
+	Variant       string                 `protobuf:"bytes,3,opt,name=variant,proto3" json:"variant,omitempty"` // empty if none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Platform) Reset() {
+	*x = Platform{}
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Platform) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Platform) ProtoMessage() {}
+
+func (x *Platform) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Platform.ProtoReflect.Descriptor instead.
+func (*Platform) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Platform) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *Platform) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *Platform) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
+}
+
+// Unplaced is a node a container is not assigned to, with the leader's
+// reason, in words for the page.
+type Unplaced struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"` // never empty
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Unplaced) Reset() {
+	*x = Unplaced{}
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Unplaced) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Unplaced) ProtoMessage() {}
+
+func (x *Unplaced) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Unplaced.ProtoReflect.Descriptor instead.
+func (*Unplaced) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Unplaced) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *Unplaced) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_homestead_v1_records_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_records_proto_rawDesc = "" +
@@ -981,7 +1199,23 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x0eWorkloadRecord\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\fR\x04file\x124\n" +
-	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement*p\n" +
+	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement\"\x91\x03\n" +
+	"\x10AssignmentRecord\x12\x14\n" +
+	"\x05nodes\x18\x01 \x03(\tR\x05nodes\x124\n" +
+	"\tplatforms\x18\x02 \x03(\v2\x16.homestead.v1.PlatformR\tplatforms\x12'\n" +
+	"\x0fplatforms_image\x18\x03 \x01(\tR\x0eplatformsImage\x12A\n" +
+	"\x0eplatforms_read\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\rplatformsRead\x12C\n" +
+	"\x0fplatforms_tried\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0eplatformsTried\x12'\n" +
+	"\x0fplatforms_error\x18\x06 \x01(\tR\x0eplatformsError\x122\n" +
+	"\bunplaced\x18\a \x03(\v2\x16.homestead.v1.UnplacedR\bunplaced\x12#\n" +
+	"\rremoved_nodes\x18\b \x03(\tR\fremovedNodes\"H\n" +
+	"\bPlatform\x12\x0e\n" +
+	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +
+	"\avariant\x18\x03 \x01(\tR\avariant\";\n" +
+	"\bUnplaced\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason*p\n" +
 	"\tNodeState\x12\x1a\n" +
 	"\x16NODE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NODE_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -1021,7 +1255,7 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -1036,22 +1270,29 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*SessionRecord)(nil),         // 10: homestead.v1.SessionRecord
 	(*SettingRecord)(nil),         // 11: homestead.v1.SettingRecord
 	(*WorkloadRecord)(nil),        // 12: homestead.v1.WorkloadRecord
-	(*timestamppb.Timestamp)(nil), // 13: google.protobuf.Timestamp
+	(*AssignmentRecord)(nil),      // 13: homestead.v1.AssignmentRecord
+	(*Platform)(nil),              // 14: homestead.v1.Platform
+	(*Unplaced)(nil),              // 15: homestead.v1.Unplaced
+	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
 	4,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	0,  // 1: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 2: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
 	5,  // 3: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	13, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	13, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	13, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	13, // 7: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	16, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	16, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	16, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	16, // 7: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	14, // 8: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	16, // 9: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	16, // 10: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	15, // 11: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -1065,7 +1306,7 @@ func file_homestead_v1_records_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   9,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/records.proto.
  */
 export const file_homestead_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQiwAEKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgivgIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiagoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAEUglwbGFjZW1lbnQqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEAQq9QEKDVdvcmtsb2FkU3RhdGUSHgoaV09SS0xPQURfU1RBVEVfVU5TUEVDSUZJRUQQABIaChZXT1JLTE9BRF9TVEFURV9SVU5OSU5HEAESGwoXV09SS0xPQURfU1RBVEVfU1RBUlRJTkcQAhIaChZXT1JLTE9BRF9TVEFURV9TVE9QUEVEEAMSGQoVV09SS0xPQURfU1RBVEVfRkFJTEVEEAQSGgoWV09SS0xPQURfU1RBVEVfQkxPQ0tFRBAFEhwKGFdPUktMT0FEX1NUQVRFX05PX1JFUE9SVBAGEhoKFldPUktMT0FEX1NUQVRFX09GRkxJTkUQBypKCghGYWlsb3ZlchIYChRGQUlMT1ZFUl9VTlNQRUNJRklFRBAAEhEKDUZBSUxPVkVSX1NUQVkQARIRCg1GQUlMT1ZFUl9NT1ZFEAJCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQiwAEKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgivgIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiagoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAEUglwbGFjZW1lbnQiqAIKEEFzc2lnbm1lbnRSZWNvcmQSDQoFbm9kZXMYASADKAkSKQoJcGxhdGZvcm1zGAIgAygLMhYuaG9tZXN0ZWFkLnYxLlBsYXRmb3JtEhcKD3BsYXRmb3Jtc19pbWFnZRgDIAEoCRIyCg5wbGF0Zm9ybXNfcmVhZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPcGxhdGZvcm1zX3RyaWVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9wbGF0Zm9ybXNfZXJyb3IYBiABKAkSKAoIdW5wbGFjZWQYByADKAsyFi5ob21lc3RlYWQudjEuVW5wbGFjZWQSFQoNcmVtb3ZlZF9ub2RlcxgIIAMoCSI1CghQbGF0Zm9ybRIKCgJvcxgBIAEoCRIMCgRhcmNoGAIgASgJEg8KB3ZhcmlhbnQYAyABKAkiKwoIVW5wbGFjZWQSDwoHbm9kZV9pZBgBIAEoCRIOCgZyZWFzb24YAiABKAkqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEAQq9QEKDVdvcmtsb2FkU3RhdGUSHgoaV09SS0xPQURfU1RBVEVfVU5TUEVDSUZJRUQQABIaChZXT1JLTE9BRF9TVEFURV9SVU5OSU5HEAESGwoXV09SS0xPQURfU1RBVEVfU1RBUlRJTkcQAhIaChZXT1JLTE9BRF9TVEFURV9TVE9QUEVEEAMSGQoVV09SS0xPQURfU1RBVEVfRkFJTEVEEAQSGgoWV09SS0xPQURfU1RBVEVfQkxPQ0tFRBAFEhwKGFdPUktMT0FEX1NUQVRFX05PX1JFUE9SVBAGEhoKFldPUktMT0FEX1NUQVRFX09GRkxJTkUQBypKCghGYWlsb3ZlchIYChRGQUlMT1ZFUl9VTlNQRUNJRklFRBAAEhEKDUZBSUxPVkVSX1NUQVkQARIRCg1GQUlMT1ZFUl9NT1ZFEAJCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message homestead.v1.Disk
@@ -361,6 +361,136 @@ export type WorkloadRecord = Message<"homestead.v1.WorkloadRecord"> & {
  */
 export const WorkloadRecordSchema: GenMessage<WorkloadRecord> = /*@__PURE__*/
   messageDesc(file_homestead_v1_records, 8);
+
+/**
+ * AssignmentRecord is where one container runs, stored under the container's
+ * name. Only the leader writes it, and it is deleted with its container.
+ *
+ * @generated from message homestead.v1.AssignmentRecord
+ */
+export type AssignmentRecord = Message<"homestead.v1.AssignmentRecord"> & {
+  /**
+   * assigned node IDs, in order
+   *
+   * @generated from field: repeated string nodes = 1;
+   */
+  nodes: string[];
+
+  /**
+   * the image's platforms as last read
+   *
+   * @generated from field: repeated homestead.v1.Platform platforms = 2;
+   */
+  platforms: Platform[];
+
+  /**
+   * the image reference they were read for
+   *
+   * @generated from field: string platforms_image = 3;
+   */
+  platformsImage: string;
+
+  /**
+   * when the list in use was read; unset if never
+   *
+   * @generated from field: google.protobuf.Timestamp platforms_read = 4;
+   */
+  platformsRead?: Timestamp | undefined;
+
+  /**
+   * when the last read was tried
+   *
+   * @generated from field: google.protobuf.Timestamp platforms_tried = 5;
+   */
+  platformsTried?: Timestamp | undefined;
+
+  /**
+   * the last read's error; empty if it worked
+   *
+   * @generated from field: string platforms_error = 6;
+   */
+  platformsError: string;
+
+  /**
+   * nodes not used, each with its reason
+   *
+   * @generated from field: repeated homestead.v1.Unplaced unplaced = 7;
+   */
+  unplaced: Unplaced[];
+
+  /**
+   * IDs in Nodes= that name removed nodes
+   *
+   * @generated from field: repeated string removed_nodes = 8;
+   */
+  removedNodes: string[];
+};
+
+/**
+ * Describes the message homestead.v1.AssignmentRecord.
+ * Use `create(AssignmentRecordSchema)` to create a new message.
+ */
+export const AssignmentRecordSchema: GenMessage<AssignmentRecord> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 9);
+
+/**
+ * Platform is one build of an image: an operating system and architecture,
+ * and a variant where the architecture has them (as v8 of arm64).
+ *
+ * @generated from message homestead.v1.Platform
+ */
+export type Platform = Message<"homestead.v1.Platform"> & {
+  /**
+   * @generated from field: string os = 1;
+   */
+  os: string;
+
+  /**
+   * @generated from field: string arch = 2;
+   */
+  arch: string;
+
+  /**
+   * empty if none
+   *
+   * @generated from field: string variant = 3;
+   */
+  variant: string;
+};
+
+/**
+ * Describes the message homestead.v1.Platform.
+ * Use `create(PlatformSchema)` to create a new message.
+ */
+export const PlatformSchema: GenMessage<Platform> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 10);
+
+/**
+ * Unplaced is a node a container is not assigned to, with the leader's
+ * reason, in words for the page.
+ *
+ * @generated from message homestead.v1.Unplaced
+ */
+export type Unplaced = Message<"homestead.v1.Unplaced"> & {
+  /**
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+
+  /**
+   * never empty
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message homestead.v1.Unplaced.
+ * Use `create(UnplacedSchema)` to create a new message.
+ */
+export const UnplacedSchema: GenMessage<Unplaced> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 11);
 
 /**
  * @generated from enum homestead.v1.NodeState

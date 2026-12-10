@@ -263,7 +263,7 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 // now in its store, from this node's own write or from a peer: the member
 // view for a node record, the keyring for a key wrap or the setting that
 // names the current data key, the probation period for its setting, and the
-// reconciler's list for a workload record. Records of any other kind change
+// reconciler's list for a workload or assignment record. Records of any other kind change
 // nothing here. It is safe to call more than once for the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
@@ -271,7 +271,7 @@ func (c *Core) applied(r store.Record) error {
 		return c.reloadMembers()
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
-	case store.KindWorkload:
+	case store.KindWorkload, store.KindAssignment:
 		return c.reloadWorkloads()
 	case store.KindSetting:
 		switch r.Key.ID {

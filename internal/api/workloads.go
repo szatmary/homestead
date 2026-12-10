@@ -224,13 +224,14 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 }
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
-// Watch: the containers, the nodes it lists them on, and the tokens and
-// sessions that its caller's credential names.
+// Watch: the containers, where they are assigned, the nodes it lists them
+// on, and the tokens and sessions that its caller's credential names.
 var workloadWakes = map[store.Kind]bool{
-	store.KindWorkload: true,
-	store.KindNode:     true,
-	store.KindToken:    true,
-	store.KindSession:  true,
+	store.KindWorkload:   true,
+	store.KindAssignment: true,
+	store.KindNode:       true,
+	store.KindToken:      true,
+	store.KindSession:    true,
 }
 
 // view returns every container, as this node sees them now: the definitions
