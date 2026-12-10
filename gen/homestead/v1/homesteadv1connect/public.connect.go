@@ -773,6 +773,7 @@ type NodesServiceClient interface {
 	//     passes now, or its fix has no commands; or the
 	//     node cannot run it, as one whose Homestead is not
 	//     root and that has no sudo
+	//   sudo failed otherwise, in its own words               Internal
 	//   no APPROVED node has the id                           NotFound
 	//   the node is not connected: "<node> is offline"        Unavailable
 	//   the id is not a canonical UUID                        InvalidArgument
@@ -783,7 +784,7 @@ type NodesServiceClient interface {
 	// ended, which the node keeps in memory until its next run or its
 	// daemon's restart. Access: session. NotFound when no APPROVED node has
 	// the id; Unavailable, "<node> is offline", when the node is not
-	// connected.
+	// connected; InvalidArgument when the id is not a canonical UUID.
 	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 
@@ -909,6 +910,7 @@ type NodesServiceHandler interface {
 	//     passes now, or its fix has no commands; or the
 	//     node cannot run it, as one whose Homestead is not
 	//     root and that has no sudo
+	//   sudo failed otherwise, in its own words               Internal
 	//   no APPROVED node has the id                           NotFound
 	//   the node is not connected: "<node> is offline"        Unavailable
 	//   the id is not a canonical UUID                        InvalidArgument
@@ -919,7 +921,7 @@ type NodesServiceHandler interface {
 	// ended, which the node keeps in memory until its next run or its
 	// daemon's restart. Access: session. NotFound when no APPROVED node has
 	// the id; Unavailable, "<node> is offline", when the node is not
-	// connected.
+	// connected; InvalidArgument when the id is not a canonical UUID.
 	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 

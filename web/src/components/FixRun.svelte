@@ -25,12 +25,18 @@
   let account = $state("");
   let password = $state("");
   let refused = $state(false);
-  // A run was going when this one was asked for.
+  // A run was going when this one was asked for. It is said only while that
+  // run is followed: once it ends, its end shows as any run's does.
   let busy = $state(false);
 
   // The latest run read from the node, and whether it is still being read.
   let run = $state<FixRun>();
   let following = $state(false);
+  // Why following stopped before the run's end, said in place of "running":
+  // the node answered that it has no run, or asking it failed, in the call's
+  // words. null while the run is followed, and once it ended.
+  type Lost = { kind: "no run" } | { kind: "failed"; error: string };
+  let lost = $state<Lost | null>(null);
   let destroyed = false;
 
   const runnable = $derived(!check.ok && !check.note && check.run.length > 0);
@@ -83,27 +89,33 @@
     if (call.error !== null) step = "idle";
   }
 
-  // Reads the node's run every second until it ends, the page leaves, or a
-  // read fails.
+  // Reads the node's run every second until it ends, the node has none, a
+  // read fails, or the page leaves (spec §6.13, "Following a run ends").
   async function follow(): Promise<void> {
     if (following) return;
     following = true;
+    lost = null;
     try {
       while (!destroyed) {
         let answer;
         try {
           answer = await nodes.fixRun({ nodeId: node.id });
         } catch (err) {
-          if (!destroyed) call.error = errorText(err, FIX);
+          if (!destroyed) lost = { kind: "failed", error: errorText(err, FIX) };
           return;
         }
         if (destroyed) return;
+        if (answer.run === undefined) {
+          lost = { kind: "no run" };
+          return;
+        }
         run = answer.run;
-        if (run?.ended) return;
+        if (run.ended) return;
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       }
     } finally {
       following = false;
+      busy = false;
     }
   }
 
@@ -113,7 +125,15 @@
   };
 </script>
 
-{#if runnable || run || call.error}
+{#snippet lostWords(lost: Lost)}
+  {#if lost.kind === "no run"}
+    <span><bdi>{node.name}</bdi> has no run now; its Homestead may have restarted</span>
+  {:else}
+    <span class="error" role="alert">can't tell how the run is going: <bdi>{lost.error}</bdi></span>
+  {/if}
+{/snippet}
+
+{#if runnable || run || lost || call.error}
   <div class="fix-run">
     {#if runnable && step === "idle"}
       <button type="button" disabled={call.running || following} onclick={ask}>Run on <bdi>{node.name}</bdi></button>
@@ -147,10 +167,12 @@
     {#if run}
       <p class="status">
         <bdi>{run.check}</bdi>:
-        {#if !run.ended}<span>running</span>{:else}<span>{ending(run)}</span>{/if}
+        {#if lost}{@render lostWords(lost)}{:else if !run.ended}<span>running</span>{:else}<span>{ending(run)}</span>{/if}
       </p>
       {#if run.truncated}<p class="hint">Earlier output was dropped.</p>{/if}
       <pre class="output"><bdi>{run.output}</bdi></pre>
+    {:else if lost}
+      <p class="status">{@render lostWords(lost)}</p>
     {/if}
   </div>
 {/if}

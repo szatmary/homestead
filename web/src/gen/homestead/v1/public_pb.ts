@@ -2821,6 +2821,7 @@ export const NodesService: GenService<{
    *     passes now, or its fix has no commands; or the
    *     node cannot run it, as one whose Homestead is not
    *     root and that has no sudo
+   *   sudo failed otherwise, in its own words               Internal
    *   no APPROVED node has the id                           NotFound
    *   the node is not connected: "<node> is offline"        Unavailable
    *   the id is not a canonical UUID                        InvalidArgument
@@ -2839,7 +2840,7 @@ export const NodesService: GenService<{
    * ended, which the node keeps in memory until its next run or its
    * daemon's restart. Access: session. NotFound when no APPROVED node has
    * the id; Unavailable, "<node> is offline", when the node is not
-   * connected.
+   * connected; InvalidArgument when the id is not a canonical UUID.
    *
    * @generated from rpc homestead.v1.NodesService.FixRun
    */

@@ -63,9 +63,9 @@ func wantRefused(t *testing.T, what string, err error, says string) {
 }
 
 // A node runs the fix of its own failed check, as its Doctor's latest run
-// found it, and keeps the run, which FixRun shows as it goes and once it
-// ends. As the run ends, the Doctor runs again at once, long before its next
-// tick, which this clock never reaches: it finds what the fix did.
+// found it, and keeps the run, which FixRun shows once it ends. As the run
+// ends, the Doctor runs again at once, long before its next tick, which this
+// clock never reaches: it finds what the fix did.
 func TestRunFixOnThisNode(t *testing.T) {
 	r, core, e, fake := runningWithChecks(t, testFixAccount, []doctor.Check{failedPodman, workloadtest.CanRun[1]})
 	e.SetChecks(workloadtest.CanRun) // what the Doctor finds once the fix has run

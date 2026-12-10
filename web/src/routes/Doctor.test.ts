@@ -66,8 +66,9 @@ function run(fields: MessageInitShape<typeof FixRunSchema>): FixRun {
 }
 
 // A node that answers RunFix with each outcome in turn, and FixRun with each
-// run in turn, then the last again; and the requests it was sent.
-function fixNode(outcomes: Array<FixOutcome | ConnectError>, runs: FixRun[] = []) {
+// run in turn, then the last again: undefined is no run, and an error fails
+// the call; and the requests it was sent.
+function fixNode(outcomes: Array<FixOutcome | ConnectError>, runs: Array<FixRun | undefined | ConnectError> = []) {
   const runFixes: NodesServiceRunFixRequest[] = [];
   const polls: NodesServiceFixRunRequest[] = [];
   const nodes: FixtureOverrides["nodes"] = {
@@ -80,7 +81,9 @@ function fixNode(outcomes: Array<FixOutcome | ConnectError>, runs: FixRun[] = []
     },
     fixRun: (req) => {
       polls.push(req);
-      return { run: runs[Math.min(polls.length, runs.length) - 1] };
+      const answer = runs[Math.min(polls.length, runs.length) - 1];
+      if (answer instanceof ConnectError) throw answer;
+      return { run: answer };
     },
   };
   return { nodes, runFixes, polls };
@@ -264,7 +267,9 @@ describe("Doctor, running a fix", () => {
     const { nodes } = fixNode([new ConnectError("pi-garage is offline", Code.Unavailable)]);
     renderDoctor(fixtureSnapshot(), nodes);
     await confirm();
-    expect((await within(garage()).findByRole("alert")).textContent).toContain("pi-garage is offline");
+    expect((await within(garage()).findByRole("alert")).textContent).toBe(
+      "The node or the cluster's leader cannot be reached now. (pi-garage is offline)",
+    );
   });
 
   it("polls FixRun every second, shows the output, then finished, and stops polling", async () => {
@@ -317,6 +322,58 @@ describe("Doctor, running a fix", () => {
     await within(garage()).findByText(says("A run is going on pi-garage already."));
     await within(garage()).findByText("running");
     expect(within(garage()).getByText(/\$ apt-get update/)).toBeTruthy();
+  });
+
+  it("says a run is going already only while it goes on, then shows its end as any run's", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { nodes } = fixNode(
+      [FixOutcome.BUSY],
+      [run({ output: "$ apt-get update\n" }), run({ output: "$ apt-get update\ndone\n", ended: timestampFromMs(5_000) })],
+    );
+    renderDoctor(fixtureSnapshot(), nodes);
+    await confirm();
+    await within(garage()).findByText(says("A run is going on pi-garage already."));
+    await vi.advanceTimersByTimeAsync(1000);
+    await within(garage()).findByText("finished");
+    expect(within(garage()).queryByText(says("A run is going on pi-garage already."))).toBeNull();
+  });
+
+  it("stops following when the node has no run now, says so, and offers the fix again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { nodes, polls } = fixNode([FixOutcome.STARTED], [run({ output: "$ apt-get update\n" }), undefined]);
+    renderDoctor(fixtureSnapshot(), nodes);
+    await confirm();
+    await within(garage()).findByText("running");
+    await vi.advanceTimersByTimeAsync(1000);
+    await within(garage()).findByText(says("pi-garage has no run now; its Homestead may have restarted"));
+    expect(within(garage()).queryByText("running")).toBeNull();
+    // What was read of the run stays shown.
+    expect(within(garage()).getByText(/\$ apt-get update/)).toBeTruthy();
+    expect(within(garage()).getByRole("button", { name: "Run on pi-garage" }).hasAttribute("disabled")).toBe(false);
+    const calls = polls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls).toHaveLength(calls);
+  });
+
+  it("says it can't tell how the run is going once asking fails, and no longer says running", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { nodes, polls } = fixNode(
+      [FixOutcome.STARTED],
+      [run({ output: "$ apt-get update\n" }), new ConnectError("pi-garage is offline", Code.Unavailable)],
+    );
+    renderDoctor(fixtureSnapshot(), nodes);
+    await confirm();
+    await within(garage()).findByText("running");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await within(garage()).findByRole("alert")).textContent).toBe(
+      "can't tell how the run is going: The node or the cluster's leader cannot be reached now. (pi-garage is offline)",
+    );
+    expect(within(garage()).queryByText("running")).toBeNull();
+    expect(within(garage()).getByText(/\$ apt-get update/)).toBeTruthy();
+    expect(within(garage()).getByRole("button", { name: "Run on pi-garage" }).hasAttribute("disabled")).toBe(false);
+    const calls = polls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls).toHaveLength(calls);
   });
 
   it("stops polling when the page leaves the Doctor", async () => {

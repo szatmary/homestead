@@ -152,8 +152,8 @@ func (s nodesService) FixRun(ctx context.Context, req *pb.NodesServiceFixRunRequ
 	return &pb.NodesServiceFixRunResponse{Run: run}, nil
 }
 
-// approvedID parses s, the id of a node that a request names, which must be
-// an APPROVED member's: as nodeID and requireState refuse it.
+// approvedID parses text, the id of a node that a request names, which must
+// be an APPROVED member's: as nodeID and requireState refuse it.
 func (s nodesService) approvedID(text string) (uuid.UUID, error) {
 	id, err := nodeID(text)
 	if err != nil {
