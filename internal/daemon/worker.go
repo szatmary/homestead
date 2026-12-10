@@ -247,11 +247,12 @@ func sameMember(a, b nodefiles.Member) bool {
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers
-// heartbeats, and refuses RenewCert, Leave and IssueSetupCode, as a node that
-// does not lead, naming the leader (join.Server). It holds no store, so it
-// refuses the calls that carry store records, and Members, with
-// FailedPrecondition.
+// heartbeats, and the calls about this node's fixes (fixService), and
+// refuses RenewCert, Leave and IssueSetupCode, as a node that does not lead,
+// naming the leader (join.Server). It holds no store, so it refuses the
+// calls that carry store records, and Members, with FailedPrecondition.
 type workerPeerService struct {
+	fixService
 	id     uuid.UUID
 	runner *membership.Runner
 	joins  *join.Server

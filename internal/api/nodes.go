@@ -121,6 +121,50 @@ func (s nodesService) Update(_ context.Context, req *pb.NodesServiceUpdateReques
 	return &pb.NodesServiceUpdateResponse{Confirmed: confirmed}, nil
 }
 
+// RunFix asks the node to run the fix of an APPROVED member's check on that
+// member (Node.RunFix), for the caller's address, which the member logs.
+func (s nodesService) RunFix(ctx context.Context, req *pb.NodesServiceRunFixRequest) (*pb.NodesServiceRunFixResponse, error) {
+	id, err := s.approvedID(req.GetNodeId())
+	if err != nil {
+		return nil, err
+	}
+	caller, err := callerAddr(ctx)
+	if err != nil {
+		return nil, err
+	}
+	outcome, account, err := s.node.RunFix(ctx, id, req.GetCheck(), req.GetPassword(), caller)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.NodesServiceRunFixResponse{Outcome: outcome, Account: account}, nil
+}
+
+// FixRun returns an APPROVED member's latest run of a fix (Node.FixRun).
+func (s nodesService) FixRun(ctx context.Context, req *pb.NodesServiceFixRunRequest) (*pb.NodesServiceFixRunResponse, error) {
+	id, err := s.approvedID(req.GetNodeId())
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.node.FixRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.NodesServiceFixRunResponse{Run: run}, nil
+}
+
+// approvedID parses s, the id of a node that a request names, which must be
+// an APPROVED member's: as nodeID and requireState refuse it.
+func (s nodesService) approvedID(text string) (uuid.UUID, error) {
+	id, err := nodeID(text)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if err := s.requireState(id, pb.NodeState_NODE_STATE_APPROVED); err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
+}
+
 // handedOff returns the outcome of a change that may end the leader's own
 // eligibility, and so hand its role off first (spec §12, "Role changes"),
 // from err, the change's error: confirmed is true when the change is

@@ -50,6 +50,8 @@
 //     and sweeping expired sessions;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
+//   - fix.go: running a Doctor fix on this node, or asking the member it is
+//     for, and the latest run;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -77,6 +79,7 @@ import (
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -126,13 +129,19 @@ type Config struct {
 	// needs to (workloads.go). The daemon passes podman.New's; tests pass
 	// one in memory (workloadtest).
 	Engine workload.Engine
-	Log    *slog.Logger
+	// FixAccount is the account the daemon runs as, which says how a Doctor
+	// fix's commands run on this node (fix.go): as they are as root,
+	// otherwise with sudo, whose password is that account's. Its Name is
+	// required too. The daemon passes the process's own; tests pass root,
+	// so that a fix runs its commands as they are, with no sudo.
+	FixAccount fixrun.Account
+	Log        *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
-// or an error naming the first required field that is unset, ListenAddr if
-// it names no port, or a host at which the node could not be announced, or
-// Hostname if it is not one DNS label.
+// or an error naming the first required field that is unset, FixAccount's
+// Name among them, ListenAddr if it names no port, or a host at which the
+// node could not be announced, or Hostname if it is not one DNS label.
 func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
 		name  string
@@ -149,6 +158,8 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
+		{"FixAccount", cfg.FixAccount == (fixrun.Account{})},
+		{"FixAccount.Name", cfg.FixAccount.Name == ""},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
@@ -343,6 +354,12 @@ type Core struct {
 	checksMu sync.Mutex
 	checks   []doctor.Check
 	checked  bool
+	// doctorDue wakes the Doctor, to run its checks at once, as a fix's run
+	// ends (wakeDoctor).
+	doctorDue chan struct{}
+	// fixes runs this node's Doctor fixes, from Run's start to its end
+	// (fix.go).
+	fixes atomic.Pointer[fixrun.Runner]
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -375,6 +392,7 @@ func NewCore(cfg Config) (*Core, error) {
 		refusals:        make(chan uuid.UUID, 1),
 		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
+		doctorDue:       make(chan struct{}, 1),
 		listening:       newEvent(),
 		sampled:         newEvent(),
 		samples:         failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),

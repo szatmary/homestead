@@ -24,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -72,6 +73,7 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(fake),
+		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

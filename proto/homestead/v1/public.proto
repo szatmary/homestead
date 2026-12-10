@@ -290,6 +290,33 @@ service NodesService {
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
   rpc Update(NodesServiceUpdateRequest) returns (NodesServiceUpdateResponse);
+  // RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
+  // that node (spec §6.13). The node runs the commands that its own latest
+  // Doctor run gives the check (DoctorCheck.run), never commands a request
+  // sends. It runs one fix at a time, and a run goes on to its end whatever
+  // the caller does; FixRun shows it. A node whose Homestead is not root
+  // runs the commands with sudo, which may need the password of the account
+  // the node's Homestead runs as. Access: session: no token allows it.
+  //
+  //   Outcome                                               Code
+  //   the run started; a password is needed; sudo refused   OK, with the outcome
+  //     the password; or a run is going already
+  //   the node has no check of that name; the check         FailedPrecondition
+  //     passes now, or its fix has no commands; or the
+  //     node cannot run it, as one whose Homestead is not
+  //     root and that has no sudo
+  //   no APPROVED node has the id                           NotFound
+  //   the node is not connected: "<node> is offline"        Unavailable
+  //   the id is not a canonical UUID                        InvalidArgument
+  //   no valid session or token came with the call          Unauthenticated
+  //   a token came with the call                            PermissionDenied
+  rpc RunFix(NodesServiceRunFixRequest) returns (NodesServiceRunFixResponse);
+  // FixRun returns an APPROVED node's latest run of a fix, going on or
+  // ended, which the node keeps in memory until its next run or its
+  // daemon's restart. Access: session. NotFound when no APPROVED node has
+  // the id; Unavailable, "<node> is offline", when the node is not
+  // connected.
+  rpc FixRun(NodesServiceFixRunRequest) returns (NodesServiceFixRunResponse);
 }
 
 // Node is one node of the cluster, as the answering node sees it: its
@@ -566,6 +593,56 @@ message NodesServiceUpdateResponse {
   // undone, the old leader keeps its store until a peer confirms it, and it
   // finishes on its own. Retrying is not needed.
   bool confirmed = 1;
+}
+
+message NodesServiceRunFixRequest {
+  string node_id = 1; // the APPROVED node's UUID, canonical text
+  string check = 2; // the name of the node's failed check, as DoctorCheck.name
+  // The password of the account the node's Homestead runs as, for sudo;
+  // empty until RunFix has answered PASSWORD_NEEDED. It is never stored or
+  // logged, nor put in the run's output.
+  string password = 3;
+}
+
+message NodesServiceRunFixResponse {
+  FixOutcome outcome = 1; // never UNSPECIFIED
+  string account = 2; // set with PASSWORD_NEEDED and PASSWORD_REFUSED: the account whose password sudo needs
+}
+
+// FixOutcome is what RunFix did.
+enum FixOutcome {
+  FIX_OUTCOME_UNSPECIFIED = 0;
+  FIX_OUTCOME_STARTED = 1; // the run started: FixRun shows it
+  FIX_OUTCOME_PASSWORD_NEEDED = 2; // sudo needs the account's password, and none came: nothing ran
+  FIX_OUTCOME_PASSWORD_REFUSED = 3; // sudo refused the password: nothing ran
+  FIX_OUTCOME_BUSY = 4; // a run is going on the node already, which FixRun shows: nothing else ran
+}
+
+message NodesServiceFixRunRequest {
+  string node_id = 1; // the APPROVED node's UUID, canonical text
+}
+
+message NodesServiceFixRunResponse {
+  FixRun run = 1; // unset: no run since the node's daemon started
+}
+
+// FixRun is a run of a Doctor fix on a node, going on or ended.
+message FixRun {
+  string check = 1; // the check's name
+  repeated string commands = 2; // the commands, in order, each as one line, shell-quoted, as DoctorCheck.run
+  google.protobuf.Timestamp started = 3; // by the node's clock
+  google.protobuf.Timestamp ended = 4; // by the node's clock; unset while it runs
+  // The exit code of the command that failed, after which the run ended; 0
+  // when every command succeeded; -1 when error is set.
+  int32 exit_code = 5;
+  // Why the run ended with no exit code: a command could not start, or ended
+  // on a signal; or the run was stopped, at its 30-minute limit or as the
+  // node's Homestead stopped. Empty otherwise.
+  string error = 6;
+  // The last 64 KiB of the run's standard output and standard error
+  // together, valid UTF-8: each command's after a "$ <command>" line.
+  string output = 7;
+  bool truncated = 8; // earlier output was dropped
 }
 
 // SecretsService stores secret values (spec §8). Values travel only inward:

@@ -177,9 +177,12 @@ func (n openNode) WithStore(use func(*store.Store, *secrets.Keyring) error) erro
 
 func (n openNode) Delete(store.Key) error { panic("openNode.Delete") }
 
+// wantCode fails the test unless err is code, with a message that holds
+// message. A client's error wraps the answer's (connect.Client.CallUnary
+// joins it with the stream's close), so err is unwrapped.
 func wantCode(t *testing.T, what string, err error, code connect.Code, message string) {
 	t.Helper()
-	cerr, ok := err.(*connect.Error)
+	cerr, ok := errors.AsType[*connect.Error](err)
 	if !ok || cerr.Code() != code || !strings.Contains(cerr.Message(), message) {
 		t.Fatalf("%s = %v, want %v with %q", what, err, code, message)
 	}
@@ -716,20 +719,28 @@ func TestNodeVersion(t *testing.T) {
 	}
 }
 
-// serve serves n's API over HTTP, and returns a client of its
-// WorkloadsService, and the server.
+// serve serves n's API over HTTP, on a cluster that is open, and returns a
+// client of its WorkloadsService, and the server.
 func serve(t *testing.T, n *fakeNode) (pbconnect.WorkloadsServiceClient, *httptest.Server) {
+	t.Helper()
+	srv := mount(t, n, auth.NewService(openNode{n}, n.clk))
+	conn := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
+	return pbconnect.NewWorkloadsServiceClient(conn), srv
+}
+
+// mount serves the API of node, which a authenticates the callers of, over
+// HTTP, until the test ends, and returns the server.
+func mount(t *testing.T, node Node, a *auth.Service) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	errs := Errors{}
 	for _, field := range []*error{&errs.NoLeader, &errs.NotLeader, &errs.InvalidChange, &errs.NotApproved, &errs.LastEligible, &errs.HandoffTimeout, &errs.HandoffUnconfirmed} {
 		*field = io.ErrUnexpectedEOF
 	}
-	Mount(mux, Config{Node: n, Auth: auth.NewService(openNode{n}, n.clk), Errors: errs, Log: slog.New(slog.DiscardHandler)})
+	Mount(mux, Config{Node: node, Auth: a, Errors: errs, Log: slog.New(slog.DiscardHandler)})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	conn := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
-	return pbconnect.NewWorkloadsServiceClient(conn), srv
+	return srv
 }
 
 // A request of 200 KiB is read: the limit is 256 KiB, and a file of 64 KiB

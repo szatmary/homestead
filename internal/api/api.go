@@ -21,6 +21,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -88,6 +89,17 @@ type Node interface {
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
 	// Errors.NotApproved.
 	RemoveNode(id uuid.UUID) error
+	// RunFix has member id, this node or another, run the fix of its own
+	// check named check (spec §6.13), with password for sudo, for caller,
+	// the public API's caller's address, which the member logs. It returns
+	// what came of it, and with PASSWORD_NEEDED or PASSWORD_REFUSED, the
+	// account whose password sudo needs. Its errors are the answer's, each
+	// with its code, as NodesService.RunFix states them: a member that is
+	// not connected is Unavailable.
+	RunFix(ctx context.Context, id uuid.UUID, check, password, caller string) (outcome pb.FixOutcome, account string, err error)
+	// FixRun returns member id's latest run of a fix, nil if it has had
+	// none; its errors are as RunFix's.
+	FixRun(ctx context.Context, id uuid.UUID) (*pb.FixRun, error)
 }
 
 // Errors are the errors of the node, the daemon's, that the API answers with

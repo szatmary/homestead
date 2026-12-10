@@ -61,6 +61,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(c),
+		FixAccount: testFixAccount,
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

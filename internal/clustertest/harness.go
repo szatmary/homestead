@@ -33,6 +33,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -331,6 +332,9 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
 		Engine:     n.engine,
+		// Root, as far as a Doctor fix knows, so that a fix runs its commands
+		// as they are, with no sudo: these tests need no root to run them.
+		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        n.logger(),
 	}
 }

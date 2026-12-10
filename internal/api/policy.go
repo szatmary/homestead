@@ -91,6 +91,10 @@ var Policies = map[string]Policy{
 	pbconnect.NodesServiceRejectProcedure:  {Access: AccessWrite, Mutates: true},
 	pbconnect.NodesServiceRemoveProcedure:  {Access: AccessWrite, Mutates: true},
 	pbconnect.NodesServiceUpdateProcedure:  {Access: AccessWrite, Mutates: true},
+	// A fix runs on the node it is for, and writes nothing to the store: any
+	// node that holds one serves RunFix, and calls that node (Node.RunFix).
+	pbconnect.NodesServiceRunFixProcedure: {Access: AccessSession},
+	pbconnect.NodesServiceFixRunProcedure: {Access: AccessSession},
 
 	pbconnect.SecretsServiceSetProcedure:       {Access: AccessWrite, Mutates: true},
 	pbconnect.SecretsServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},

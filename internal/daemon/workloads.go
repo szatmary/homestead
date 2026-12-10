@@ -41,10 +41,24 @@ const removeWorkloadsTimeout = 30 * time.Second
 // once, and then every DoctorInterval, until ctx ends, and takes in the
 // results of each run (takeChecks). A run that ctx ends is not taken in: what
 // it found is the end of ctx, not the node.
+//
+// The end of a fix's run wakes it (wakeDoctor), to run at once, and find
+// what the fix did. Each run answers every wake-up and tick that came
+// before it: those that come while it runs ask for one run more, not one
+// each.
 func (c *Core) runDoctor(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(DoctorInterval)
 	defer tick.Stop()
 	for {
+		// This run answers every wake-up and tick so far.
+		select {
+		case <-c.doctorDue:
+		default:
+		}
+		select {
+		case <-tick.C():
+		default:
+		}
 		checks := c.cfg.Engine.Checks(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -54,9 +68,16 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C():
+		case <-c.doctorDue:
 		}
 	}
 }
+
+// wakeDoctor has the Doctor run its checks at once (runDoctor), as a fix's
+// run ends. It never blocks: a wake-up that is pending already stands for
+// this one, and the first run of the next Doctor answers one that comes
+// while none runs, as between two runs of the node's tasks.
+func (c *Core) wakeDoctor() { wake(c.doctorDue) }
 
 // takeChecks keeps checks, the results of a run of the Doctor, as its latest,
 // which the heartbeats carry, and gives them to the reconciler unless they
