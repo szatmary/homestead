@@ -3,40 +3,24 @@
 // root, or with sudo when the daemon is not root. It keeps the latest run,
 // with the last of its output, for the page to read while the run goes on
 // and after it ends.
+//
+// This file is the Runner: its configuration, Start, and the latest run.
+// sudo.go settles how a fix's commands run, run.go runs them and ends them,
+// and output.go keeps their output.
 package fixrun
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"os/exec"
 	"slices"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/doctor"
 )
-
-const (
-	// killGrace is how long a command's process group has to end after
-	// SIGTERM, before SIGKILL.
-	killGrace = 10 * time.Second
-	// killWait is how long a command has to end after SIGKILL, its output
-	// closed, before its run ends without it. A process that the group's
-	// SIGKILL cannot reach, such as a root command under sudo, or one in a
-	// session of its own, is then left running.
-	killWait = 10 * time.Second
-)
-
-// passwordRequired is what sudo -n says, in the C locale, when it needs a
-// password.
-const passwordRequired = "a password is required"
 
 // ErrRefused is what every fix Start refuses to run is: one whose check
 // passes, one with no commands, one on a node where the daemon is not root
@@ -49,9 +33,6 @@ type refusal struct{ why string }
 
 func (r *refusal) Error() string        { return r.why }
 func (r *refusal) Is(target error) bool { return target == ErrRefused }
-
-// errTimeLimit is the cause that ends a run at its time limit.
-var errTimeLimit = errors.New("the time limit passed")
 
 // Account is the account this node's daemon runs as, which says how a fix's
 // commands run: as they are as root, otherwise with sudo.
@@ -66,9 +47,13 @@ type Config struct {
 	Account     Account
 	Timeout     time.Duration // a run's time limit: 30 * time.Minute
 	OutputLimit int           // how many of a run's last bytes of output it keeps: 64 << 10
-	Done        func()        // called as each run ends: the daemon runs the Doctor at once
-	Log         *slog.Logger
-	Clock       clock.Clock
+	// Done is called as each run ends, from the run's goroutine, outside
+	// the Runner's lock: the daemon runs the Doctor at once. It is called
+	// too for a run that base ending stopped, as the daemon shuts down, so
+	// it must not block.
+	Done  func()
+	Log   *slog.Logger
+	Clock clock.Clock
 }
 
 // Outcome is what Start did with a fix it did not refuse.
@@ -103,14 +88,19 @@ func (o Outcome) String() string {
 
 // Run is a run of a fix, going on or ended.
 type Run struct {
-	Check     string   // the check's name
-	Commands  []string // doctor.CommandLine of each
-	Started   time.Time
-	Ended     time.Time // zero while it runs
-	ExitCode  int       // the failed command's; 0 when every one succeeded; -1 with Err
-	Err       string    // why it ended with no exit status: a command that could not be started or ended on a signal, the time limit, or the daemon stopping, then with a command that could not be stopped, if one could not
-	Output    string    // the last OutputLimit bytes, valid UTF-8
-	Truncated bool      // earlier output was dropped
+	Check    string   // the check's name
+	Commands []string // doctor.CommandLine of each
+	Started  time.Time
+	Ended    time.Time // zero while it runs
+	ExitCode int       // the failed command's; 0 when every one succeeded; -1 with Err
+	// Err says why the run ended with no exit status; it is empty when the
+	// run ended with one. Either a command could not be started, or ended
+	// on a signal; or the run was stopped, at its time limit or as the
+	// daemon stopped, and Err then also says whether a command could not be
+	// stopped, and was left running.
+	Err       string
+	Output    string // the last OutputLimit bytes, valid UTF-8
+	Truncated bool   // earlier output was dropped
 }
 
 // Runner runs this node's Doctor fixes, one at a time, and keeps the latest
@@ -164,10 +154,10 @@ func (r *Runner) Start(ctx context.Context, check doctor.Check, password, caller
 	if !r.reserve() {
 		return Busy, nil
 	}
-	inv, stop, err := r.settle(ctx, password)
-	if err != nil || stop != 0 {
+	inv, prevented, err := r.settle(ctx, password)
+	if err != nil || prevented != 0 {
 		r.release()
-		return stop, err
+		return prevented, err
 	}
 	r.begin(check, inv, caller)
 	return Started, nil
@@ -207,255 +197,6 @@ func (r *Runner) release() {
 	r.busy = false
 }
 
-// invocation is how a run's commands run: each after prefix, which is sudo
-// and its options when the daemon is not root, with stdin, the password
-// for sudo -S, as its standard input. A command's standard input is
-// otherwise empty.
-type invocation struct {
-	prefix []string
-	stdin  string
-}
-
-// settle finds how this node runs a fix's commands, by its Account: as they
-// are as root; otherwise with sudo -n if sudo needs no password, or with
-// sudo -S and password if sudo takes it. stop is the outcome that keeps the
-// run from starting, PasswordNeeded or PasswordRefused; 0 when it may start.
-func (r *Runner) settle(ctx context.Context, password string) (inv invocation, stop Outcome, err error) {
-	a := r.cfg.Account
-	if a.Root {
-		return invocation{}, 0, nil
-	}
-	if a.Sudo == "" {
-		return invocation{}, 0, &refusal{fmt.Sprintf("this node's Homestead runs as %s, which is not root, and the node has no sudo", a.Name)}
-	}
-	needed, err := r.sudoNeedsPassword(ctx)
-	switch {
-	case err != nil:
-		return invocation{}, 0, err
-	case !needed:
-		return invocation{prefix: []string{a.Sudo, "-n", "--"}}, 0, nil
-	case password == "":
-		return invocation{}, PasswordNeeded, nil
-	case strings.ContainsAny(password, "\r\n"):
-		// sudo -S reads a password up to a line break, and leaves the rest
-		// to the command.
-		return invocation{}, 0, &refusal{"a password for sudo cannot hold a line break"}
-	}
-	stdin := password + "\n"
-	took, err := r.sudoTakes(ctx, stdin)
-	switch {
-	case err != nil:
-		return invocation{}, 0, err
-	case !took:
-		return invocation{}, PasswordRefused, nil
-	}
-	return invocation{prefix: []string{a.Sudo, "-S", "-k", "-p", "", "--"}, stdin: stdin}, 0, nil
-}
-
-// sudoNeedsPassword runs sudo -n true, which fails saying "a password is
-// required" if sudo needs one. It runs in the C locale, so that sudo says
-// it in English. Any other failure is an error, with what sudo said.
-func (r *Runner) sudoNeedsPassword(ctx context.Context) (bool, error) {
-	sudo := r.cfg.Account.Sudo
-	cmd := exec.CommandContext(ctx, sudo, "-n", "true")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err == nil {
-		return false, nil
-	}
-	if ctx.Err() != nil {
-		return false, fmt.Errorf("ask sudo whether it needs a password: %w", ctx.Err())
-	}
-	said := strings.TrimSpace(stderr.String())
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.Exited() && strings.Contains(said, passwordRequired) {
-		return true, nil
-	}
-	if said == "" {
-		return false, fmt.Errorf("%s -n true: %w", sudo, err)
-	}
-	return false, fmt.Errorf("%s -n true: %w: %s", sudo, err, said)
-}
-
-// sudoTakes reports whether sudo takes the password stdin holds, running
-//
-//	sudo -S -k -p '' true
-//
-// -k has sudo ignore any credentials it keeps, so that it asks for the
-// password, and the empty -p asks with no prompt. An exit status but
-// success is sudo refusing it. What sudo says is discarded.
-func (r *Runner) sudoTakes(ctx context.Context, stdin string) (bool, error) {
-	sudo := r.cfg.Account.Sudo
-	cmd := exec.CommandContext(ctx, sudo, "-S", "-k", "-p", "", "true")
-	cmd.Stdin = strings.NewReader(stdin)
-	err := cmd.Run()
-	if err == nil {
-		return true, nil
-	}
-	if ctx.Err() != nil {
-		return false, fmt.Errorf("check the password with sudo: %w", ctx.Err())
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.Exited() {
-		return false, nil
-	}
-	return false, fmt.Errorf("check the password with %s: %w", sudo, err)
-}
-
-// begin starts a run of check's fix, its commands run as inv says, on the
-// runner a Start holds. The run goes on in a goroutine of its own, and its
-// time limit counts from now.
-func (r *Runner) begin(check doctor.Check, inv invocation, caller string) {
-	commands := make([][]string, len(check.Run))
-	lines := make([]string, len(check.Run))
-	for i, args := range check.Run {
-		commands[i] = slices.Clone(args)
-		lines[i] = doctor.CommandLine(args)
-	}
-	rec := &record{
-		run: Run{Check: check.Name, Commands: lines, Started: r.cfg.Clock.Now()},
-		out: &tail{limit: r.cfg.OutputLimit},
-	}
-	deadline := r.cfg.Clock.After(r.cfg.Timeout)
-	r.mu.Lock()
-	r.latest = rec
-	r.mu.Unlock()
-	r.cfg.Log.Info("this node runs a Doctor fix", "check", check.Name, "commands", strings.Join(lines, " && "), "caller", caller)
-	go r.run(rec, commands, inv, deadline)
-}
-
-// run runs rec's commands, in order, each after a "$ <command>" line, until
-// one fails, the time limit passes (deadline), or the Runner's base ends.
-// It then ends the run's output, records the run's end, frees the runner,
-// logs the end, and calls Done.
-func (r *Runner) run(rec *record, commands [][]string, inv invocation, deadline <-chan time.Time) {
-	ctx, stop := context.WithCancelCause(r.base)
-	defer stop(nil)
-	go func() {
-		select {
-		case <-deadline:
-			stop(errTimeLimit)
-		case <-ctx.Done():
-		}
-	}()
-
-	code, why := 0, ""
-	for i, args := range commands {
-		if ctx.Err() != nil {
-			code, why = -1, r.stopped(ctx)
-			break
-		}
-		rec.out.line("$ " + rec.run.Commands[i])
-		if code, why = r.command(ctx, args, rec.run.Commands[i], inv, rec.out); code != 0 {
-			break
-		}
-	}
-
-	rec.out.seal()
-	r.mu.Lock()
-	rec.run.Ended = r.cfg.Clock.Now()
-	rec.run.ExitCode, rec.run.Err = code, why
-	r.busy = false
-	r.mu.Unlock()
-	attrs := []any{"check", rec.run.Check, "exit_code", code}
-	if why != "" {
-		attrs = append(attrs, "err", why)
-	}
-	r.cfg.Log.Info("this node's Doctor fix ended", attrs...)
-	r.cfg.Done()
-}
-
-// command runs args, a run's command whose line is line, as inv says, in a
-// process group of its own, its output going to out. It returns the
-// command's exit status; or -1 and why it has none: it could not start, it
-// ended on a signal, or ctx ended, which stops its process group. A command
-// that does not stop is left running, and named in the log.
-func (r *Runner) command(ctx context.Context, args []string, line string, inv invocation, out *tail) (code int, why string) {
-	argv := append(slices.Clone(inv.prefix), args...)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout, cmd.Stderr = out, out
-	if inv.stdin != "" {
-		cmd.Stdin = strings.NewReader(inv.stdin)
-	}
-	if err := cmd.Start(); err != nil {
-		return -1, fmt.Sprintf("%s could not start: %v", line, err)
-	}
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
-	select {
-	case err := <-waited:
-		exit, isExit := errors.AsType[*exec.ExitError](err)
-		switch {
-		case err == nil:
-			return 0, ""
-		case isExit && exit.Exited():
-			return exit.ExitCode(), ""
-		}
-		return -1, fmt.Sprintf("%s ended: %v", line, err)
-	case <-ctx.Done():
-		why := r.stopped(ctx)
-		if !r.stop(cmd.Process.Pid, waited) {
-			r.cfg.Log.Warn("a Doctor fix's command could not be stopped: it is left running", "command", line, "pgid", cmd.Process.Pid)
-			why += ", but " + line + " could not be stopped, and is left running"
-		}
-		return -1, why
-	}
-}
-
-// stopped says why ctx, a run's, ended: the time limit, or the daemon
-// stopping.
-func (r *Runner) stopped(ctx context.Context) string {
-	if errors.Is(context.Cause(ctx), errTimeLimit) {
-		return timeLimitPassed(r.cfg.Timeout)
-	}
-	return "stopped because this node's Homestead stopped"
-}
-
-// timeLimitPassed is the Err of a run stopped at its time limit, d: in
-// minutes when d is a whole number of them, and as it is otherwise.
-func timeLimitPassed(d time.Duration) string {
-	if d%time.Minute == 0 {
-		return fmt.Sprintf("stopped after the %d-minute time limit", d/time.Minute)
-	}
-	return fmt.Sprintf("stopped after its time limit of %v", d)
-}
-
-// stop ends the process group pgid, whose leader's Wait sends to waited:
-// SIGTERM, then SIGKILL if Wait has not returned killGrace later. The
-// group's processes all die, so a command's children do too. Under sudo,
-// which leads the group, sudo passes SIGTERM on to its command.
-//
-// It reports whether Wait returned, the command's output closed, within
-// killWait after SIGKILL. If not, a process the group's SIGKILL cannot
-// reach holds the output open, and is left running: Wait returns, to no
-// one, when it ends. Each wait counts from just before its signal.
-func (r *Runner) stop(pgid int, waited <-chan error) bool {
-	grace := r.cfg.Clock.After(killGrace)
-	r.signal(pgid, syscall.SIGTERM)
-	select {
-	case <-waited:
-		return true
-	case <-grace:
-	}
-	limit := r.cfg.Clock.After(killWait)
-	r.signal(pgid, syscall.SIGKILL)
-	select {
-	case <-waited:
-		return true
-	case <-limit:
-		return false
-	}
-}
-
-// signal sends sig to the process group pgid. A group that is gone already
-// needs none; any other failure is logged.
-func (r *Runner) signal(pgid int, sig syscall.Signal) {
-	if err := syscall.Kill(-pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-		r.cfg.Log.Error("a Doctor fix's command could not be signalled", "pgid", pgid, "signal", sig, "err", err)
-	}
-}
-
 // Latest returns the latest run, and false if there has been none. It is a
 // copy, which any goroutine may take while the run goes on.
 func (r *Runner) Latest() (Run, bool) {
@@ -468,72 +209,4 @@ func (r *Runner) Latest() (Run, bool) {
 	run.Commands = slices.Clone(run.Commands)
 	run.Output, run.Truncated = r.latest.out.read()
 	return run, true
-}
-
-// tail is a run's output: it keeps the last limit bytes written to it. Its
-// commands write it while Latest reads it.
-type tail struct {
-	limit int
-
-	mu        sync.Mutex
-	buf       []byte
-	truncated bool // bytes were dropped from the front
-	open      bool // the last byte kept does not end a line
-	sealed    bool // the run ended: what is written now is dropped
-}
-
-// Write keeps p, dropping the oldest bytes past the limit; once the output
-// is sealed, it drops all of p. It never fails, so that a writer never
-// blocks on a full pipe.
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.sealed {
-		t.keep(p)
-	}
-	return len(p), nil
-}
-
-// line writes s as a line of its own: after a line break, unless the
-// output so far ends with one, and ended with one.
-func (t *tail) line(s string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.sealed {
-		return
-	}
-	if t.open {
-		t.keep([]byte("\n"))
-	}
-	t.keep([]byte(s + "\n"))
-}
-
-// seal ends the output as its run ends: a process left running cannot
-// change an ended run's output.
-func (t *tail) seal() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.sealed = true
-}
-
-// keep appends p, dropping the oldest bytes past the limit. t.mu is held.
-func (t *tail) keep(p []byte) {
-	if len(p) == 0 {
-		return
-	}
-	t.buf = append(t.buf, p...)
-	if over := len(t.buf) - t.limit; over > 0 {
-		t.buf = append(t.buf[:0], t.buf[over:]...)
-		t.truncated = true
-	}
-	t.open = p[len(p)-1] != '\n'
-}
-
-// read returns the output kept, made valid UTF-8: each run of bytes that is
-// not, such as the end of a character the limit cut, is U+FFFD. truncated
-// is whether bytes were dropped.
-func (t *tail) read() (output string, truncated bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return strings.ToValidUTF8(string(t.buf), "\uFFFD"), t.truncated
 }

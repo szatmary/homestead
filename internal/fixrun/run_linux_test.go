@@ -3,6 +3,7 @@
 package fixrun
 
 import (
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,10 +20,14 @@ import (
 // seconds after SIGKILL all the same, saying so; the process is left
 // running, and named in the log; and the runner is free.
 func TestRunEndsWhenItsProcessesCannotBeStopped(t *testing.T) {
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatalf("this test needs util-linux's setsid: %v", err)
+	}
 	dir := t.TempDir()
 	pid := filepath.Join(dir, "pid")
 	commands := [][]string{{script(t, dir, "escape", `trap 'echo got TERM; exit 143' TERM
-setsid sh -c 'echo $$ > "$1"; exec sleep 1000' sh "$1" &
+`+doctor.CommandLine([]string{setsid})+` sh -c 'echo $$ > "$1"; exec sleep 1000' sh "$1" &
 wait`), pid}}
 	h := newHarness(t, root)
 	h.start(t, failed(commands...), "")
