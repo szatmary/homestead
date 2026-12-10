@@ -126,11 +126,13 @@ func (c *Core) compaction() *roleChange {
 // Init has just waited for.
 func (c *Core) sealFoundingStore() error {
 	err := c.sealPass(c.heldStore("sealFoundingStore"))
-	var change *roleChange
-	if errors.As(err, &change) {
-		return change.make()
+	if change, ok := errors.AsType[*roleChange](err); ok {
+		err = change.make()
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("daemon: bootstrap: seal and compact the founding store: %w", err)
+	}
+	return nil
 }
 
 // openable returns an error if s keeps a value sealed and holds no sealer

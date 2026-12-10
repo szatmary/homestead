@@ -105,7 +105,8 @@ func openFile(path string, readOnly bool) (*bbolt.DB, error) {
 	return bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout, ReadOnly: readOnly})
 }
 
-// Close stops all subscriptions and closes the file.
+// Close stops all subscriptions and closes the file. Closing a store that is
+// closed already does nothing.
 func (s *Store) Close() error {
 	s.subs.cancelAll()
 	return s.db.Close()

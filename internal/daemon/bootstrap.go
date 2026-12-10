@@ -75,10 +75,23 @@ func (c *Core) Bootstrap(name string) error {
 		return fmt.Errorf("daemon: bootstrap: create the store: %w", err)
 	}
 	if err := c.bootstrap(id, auth, fingerprint, s, now); err != nil {
-		return errors.Join(err, s.Close())
+		return errors.Join(err, c.closeFailedBootstrap(s))
 	}
 	c.eligibility.ExemptInit()
 	return nil
+}
+
+// closeFailedBootstrap closes what a Bootstrap that failed leaves open: s,
+// the store it made, and the store this node holds, if it holds one. Once
+// the founding store's compaction has reopened it (sealFoundingStore), that
+// is another store, and s is closed already, which closing again does not
+// change (store.Store.Close).
+func (c *Core) closeFailedBootstrap(s *store.Store) error {
+	err := s.Close()
+	if h := c.held.Swap(nil); h != nil && h.store != s {
+		err = errors.Join(err, h.store.Close())
+	}
+	return err
 }
 
 // bootstrap is Bootstrap from step 3 on, with the empty store s, and leaves

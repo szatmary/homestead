@@ -11,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -97,6 +100,48 @@ func TestBootstrapCompactsTheFoundingStore(t *testing.T) {
 	}
 	if err := core.sealPass(core.held.Load()); err != nil {
 		t.Fatalf("the first run's seal pass = %v, want nil: nothing to seal, and no compaction due", err)
+	}
+}
+
+// A Bootstrap that fails once the compaction of the founding store has
+// reopened it says what it was doing, and closes the store it reopened, as
+// it does the one it made: nothing holds the store's file once it returns.
+func TestBootstrapThatFailsAfterTheCompactionClosesTheStore(t *testing.T) {
+	compact = func(path, tmp string) error {
+		if err := store.Compact(path, tmp); err != nil {
+			return err
+		}
+		// A current-data-key setting that does not decode: holding the
+		// reopened store, which reads it (refreshKeyring), fails.
+		s, err := store.Open(path)
+		if err != nil {
+			return err
+		}
+		latest, err := s.Latest()
+		if err != nil {
+			return errors.Join(err, s.Close())
+		}
+		_, err = s.Put(hlc.New(uuid.New(), clock.NewFake(start), latest), store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, []byte{0xff}, false)
+		return errors.Join(err, s.Close())
+	}
+	t.Cleanup(func() { compact = store.Compact })
+	dir := t.TempDir()
+	core := newCore(t, dir, clock.NewFake(start))
+	err := core.Bootstrap("first")
+	if err == nil {
+		t.Fatal("Bootstrap = nil, want the failure to hold the reopened store")
+	}
+	if want := "daemon: bootstrap: seal and compact the founding store: "; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("Bootstrap = %v, want it to begin %q", err, want)
+	}
+	// bbolt locks the file while a store has it open: Open waits, then gives
+	// up.
+	s, err := store.Open(nodefiles.StorePath(dir))
+	if err != nil {
+		t.Fatalf("open the store once Bootstrap failed: %v; want no store left holding it", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

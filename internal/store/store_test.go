@@ -523,6 +523,9 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 			t.Errorf("%s on a closed store = %v, want ErrClosed", name, err)
 		}
 	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close on a closed store = %v, want nil: it does nothing", err)
+	}
 }
 
 func TestSubscribeAfterClose(t *testing.T) {
