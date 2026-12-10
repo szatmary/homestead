@@ -65,13 +65,11 @@ func mergeStore(t *testing.T, records ...[]Record) (*Store, *hlc.Clock) {
 
 // state returns every record in s, markers included, in key order: the full
 // state two converged replicas must agree on, values and deleted flags too.
+// Values are plain, opened with s's sealer.
 func state(t *testing.T, s *Store) []Record {
 	t.Helper()
-	var out []Record
-	if err := s.scanAll(func(r Record) error {
-		out = append(out, r)
-		return nil
-	}); err != nil {
+	out, err := s.NewerThan(nil) // a remote that holds nothing is sent everything
+	if err != nil {
 		t.Fatal(err)
 	}
 	slices.SortFunc(out, func(a, b Record) int {

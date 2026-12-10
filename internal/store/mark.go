@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 
 	"go.etcd.io/bbolt"
@@ -20,11 +21,21 @@ import (
 // so every record it wrote counts as held by none, which is right for a node
 // that never reached one. A store made before the mark existed has none
 // either; none was ever shipped.
+//
+// The compaction mark is kept the same way. SealInPlace sets it when it
+// seals a value, since the plain value it replaced stays in a free page of
+// the file until bbolt reuses the page; Compact clears it in the copy it
+// makes, which has no free page. It is kept in the file, so a node that
+// stops before it compacts does so when it starts again.
 
 var (
 	// metaBucket holds the store's own metadata. Its name is no Kind.
-	metaBucket   = []byte("store-meta")
-	mergeMarkKey = []byte("merge-mark")
+	metaBucket        = []byte("store-meta")
+	mergeMarkKey      = []byte("merge-mark")
+	compactionMarkKey = []byte("compaction-due")
+	// compactionDue is the compaction mark's value: that the key is there is
+	// what counts.
+	compactionDue = []byte{1}
 )
 
 // MergeMark returns the store's merge mark, or the zero stamp if none is set.
@@ -80,6 +91,46 @@ func putMergeMark(tx *bbolt.Tx, m hlc.Stamp) error {
 	putStamp(buf, m)
 	if err := b.Put(mergeMarkKey, buf); err != nil {
 		return fmt.Errorf("store: write the merge mark: %w", err)
+	}
+	return nil
+}
+
+// compactionMarkIn reports whether the compaction mark is set in tx.
+func compactionMarkIn(tx *bbolt.Tx) (bool, error) {
+	b, err := meta(tx)
+	if err != nil {
+		return false, err
+	}
+	raw := b.Get(compactionMarkKey)
+	if raw == nil {
+		return false, nil
+	}
+	if !bytes.Equal(raw, compactionDue) {
+		return false, fmt.Errorf("store: the compaction mark holds %x, not the %x it is written with", raw, compactionDue)
+	}
+	return true, nil
+}
+
+// putCompactionMark sets the compaction mark in tx.
+func putCompactionMark(tx *bbolt.Tx) error {
+	b, err := meta(tx)
+	if err != nil {
+		return err
+	}
+	if err := b.Put(compactionMarkKey, compactionDue); err != nil {
+		return fmt.Errorf("store: write the compaction mark: %w", err)
+	}
+	return nil
+}
+
+// deleteCompactionMark clears the compaction mark in tx.
+func deleteCompactionMark(tx *bbolt.Tx) error {
+	b, err := meta(tx)
+	if err != nil {
+		return err
+	}
+	if err := b.Delete(compactionMarkKey); err != nil {
+		return fmt.Errorf("store: clear the compaction mark: %w", err)
 	}
 	return nil
 }

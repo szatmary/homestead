@@ -1,0 +1,105 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+
+	"go.etcd.io/bbolt"
+)
+
+// Sealer seals and opens the values the store keeps. Sealable says which
+// keys' values it seals; a value is opened only if its header says sealed.
+//
+// Only what the store keeps is sealed; what it gives out, to a reader, a
+// subscriber or a peer, is plain. Seal and Open must neither change the
+// bytes they are given nor keep them: Seal's are the caller's record, and
+// Open's are bbolt's, valid only during the call.
+type Sealer interface {
+	Sealable(k Key) bool
+	Seal(k Key, plain []byte) ([]byte, error)
+	Open(k Key, sealed []byte) ([]byte, error)
+}
+
+// ErrNoSealer is returned for a sealed value read with no sealer set, and by
+// SealInPlace with none to seal with.
+var ErrNoSealer = errors.New("store: the value is sealed, and this node holds no key to open it")
+
+// SetSealer sets sl as the sealer the store seals the values it writes with,
+// and opens the sealed values it reads with, from its next transaction on;
+// nil removes it. A value already kept stays as it is: SealInPlace seals
+// those still plain. It is safe to call while the store is read and written.
+func (s *Store) SetSealer(sl Sealer) {
+	if sl == nil {
+		s.sealer.Store(nil)
+		return
+	}
+	s.sealer.Store(&sl)
+}
+
+// Sealing reports whether a sealer is set.
+func (s *Store) Sealing() bool { return s.loadSealer() != nil }
+
+// loadSealer returns the sealer set, or nil if none is.
+func (s *Store) loadSealer() Sealer {
+	if p := s.sealer.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SealInPlace seals, with the sealer set, the value of every live record
+// that the sealer seals and that is still kept plain, and returns how many
+// it sealed. Sealing in place is no edit: each record keeps its stamp and
+// flags, so the digest is unchanged and a sealed copy still compares equal
+// to a plain one, and it announces nothing, so nothing replicates it.
+//
+// It seals in one transaction. When it seals a value, it sets the compaction
+// mark in that transaction too: the plain value stays in a free page of the
+// file, which Compact drops. It returns ErrNoSealer if no sealer is set.
+func (s *Store) SealInPlace() (int, error) {
+	sl := s.loadSealer()
+	if sl == nil {
+		return 0, fmt.Errorf("store: no sealer is set to seal the store in place with: %w", ErrNoSealer)
+	}
+	var sealed int
+	err := s.update(func(tx *bbolt.Tx) error {
+		var plain []Record
+		err := forEachRecord(tx, func(k Key, raw []byte) error {
+			r, isSealed, err := readHeader(k, raw)
+			if err != nil {
+				return err
+			}
+			if isSealed || r.Deleted || !sl.Sealable(k) {
+				return nil
+			}
+			if r, err = decode(sl, k, raw); err != nil {
+				return err
+			}
+			plain = append(plain, r)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		// bbolt does not allow a bucket to change while it is iterated over,
+		// so the values are sealed once the scan is done.
+		for _, r := range plain {
+			b, err := bucket(tx, r.Key.Kind)
+			if err != nil {
+				return err
+			}
+			if err := put(b, sl, r); err != nil {
+				return err
+			}
+		}
+		sealed = len(plain)
+		if sealed == 0 {
+			return nil
+		}
+		return putCompactionMark(tx)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return sealed, nil
+}

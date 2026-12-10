@@ -500,21 +500,24 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 	c := newClock(clock.NewFake(epoch))
 	k := Key{KindSetting, "a"}
 	mustPut(t, s, c, k, "1", false)
+	s.SetSealer(&fakeSealer{}) // so that SealInPlace reaches the file
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	for name, call := range map[string]func() error{
-		"Get":        func() error { _, _, err := s.Get(k); return err },
-		"Lookup":     func() error { _, _, err := s.Lookup(k); return err },
-		"List":       func() error { _, err := s.List(KindSetting); return err },
-		"Digest":     func() error { _, err := s.Digest(); return err },
-		"Latest":     func() error { _, err := s.Latest(); return err },
-		"NewerThan":  func() error { _, err := s.NewerThan(nil); return err },
-		"Put":        func() error { _, err := s.Put(c, k, []byte("2"), false); return err },
-		"Delete":     func() error { _, err := s.Delete(c, k); return err },
-		"ApplyBatch": func() error { return s.ApplyBatch(c, []Record{setting("b", "1", -time.Second)}) },
-		"Replace":    func() error { return s.Replace(c, []Record{setting("b", "1", -time.Second)}) },
+		"Get":           func() error { _, _, err := s.Get(k); return err },
+		"Lookup":        func() error { _, _, err := s.Lookup(k); return err },
+		"List":          func() error { _, err := s.List(KindSetting); return err },
+		"Digest":        func() error { _, err := s.Digest(); return err },
+		"Latest":        func() error { _, err := s.Latest(); return err },
+		"NewerThan":     func() error { _, err := s.NewerThan(nil); return err },
+		"Put":           func() error { _, err := s.Put(c, k, []byte("2"), false); return err },
+		"Delete":        func() error { _, err := s.Delete(c, k); return err },
+		"ApplyBatch":    func() error { return s.ApplyBatch(c, []Record{setting("b", "1", -time.Second)}) },
+		"Replace":       func() error { return s.Replace(c, []Record{setting("b", "1", -time.Second)}) },
+		"SealInPlace":   func() error { _, err := s.SealInPlace(); return err },
+		"CompactionDue": func() error { _, err := s.CompactionDue(); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrClosed) {
 			t.Errorf("%s on a closed store = %v, want ErrClosed", name, err)
