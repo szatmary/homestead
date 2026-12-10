@@ -1,5 +1,5 @@
 [Homestead]
-Placement=every-node
+Copies=all
 
 [Container]
 Image=docker.io/traefik/whoami:latest

@@ -9,7 +9,7 @@ import {
   type Workload,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
 import { fixtureTransport } from "../testing/fixtures";
 import { container, onNode } from "../testing/workloads";
@@ -157,9 +157,14 @@ describe("the contract", () => {
   const breaks: [string, Workload[], string][] = [
     ["a container with no fields", [hello({ fields: undefined })], "it left the fields of hello unset"],
     [
-      "an UNSPECIFIED placement",
-      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox" }) })],
-      "the placement of hello is UNSPECIFIED",
+      "an UNSPECIFIED failover",
+      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox", allNodes: true }) })],
+      "the failover of hello is UNSPECIFIED",
+    ],
+    [
+      "no copies, and not all nodes",
+      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox", failover: Failover.MOVE }) })],
+      "hello runs no copies and is not on all nodes",
     ],
     [
       "an UNSPECIFIED state",
@@ -193,7 +198,7 @@ describe("the contract", () => {
     await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
     const fields = create(WorkloadFieldsSchema, {
       image: "busybox",
-      placement: WorkloadPlacement.EVERY_NODE,
+      allNodes: true, failover: Failover.MOVE,
       ports: [
         { host: 8080, container: 80, protocol: "tcp" },
         { host: 8080, container: 81, protocol: "tcp" },

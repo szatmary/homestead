@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -43,9 +44,9 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	value, err := records.WorkloadValue(name, file)
+	value, err := s.valueOf(name, file, s.node.Clock().Now())
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, err
 	}
 	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(_ store.Record, ok bool) error {
 		if ok {
@@ -83,9 +84,9 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	value, err := records.WorkloadValue(name, file)
+	value, err := s.valueOf(name, file, w.Created)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, err
 	}
 	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(current store.Record, ok bool) error {
 		switch {
@@ -100,6 +101,35 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 		return nil, err
 	}
 	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp)}, nil
+}
+
+// valueOf returns the value of the record of the container name, created at
+// created, whose definition is file. A definition that breaks a rule, or
+// whose Nodes= names a node that is no APPROVED member, is InvalidArgument.
+// The node check is made here, as the container is saved, and not by
+// records.Check: a node a container names may be removed later, and the
+// record must still be accepted from the other nodes then.
+func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
+	placement, err := quadlet.Check(name, file)
+	if err != nil {
+		return nil, badDefinition(err)
+	}
+	nodes, err := records.Nodes(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range placement.Nodes {
+		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
+			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
+		}) {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+		}
+	}
+	value, err := records.WorkloadValue(name, file, created)
+	if err != nil {
+		return nil, badDefinition(err)
+	}
+	return value, nil
 }
 
 // errChanged is an Update at a version the container has left.
@@ -136,11 +166,7 @@ func (workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServi
 	} else if err != nil {
 		return nil, err
 	}
-	fields, err := fieldsMessage(f)
-	if err != nil {
-		return nil, err
-	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fields, FileOnly: settingsOf(settings)}, nil
+	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings)}, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one
@@ -254,15 +280,11 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: the stored file of container %s, which records.Check passed, cannot be read: %w", w.Name, err)
 	}
-	fields, err := fieldsMessage(f)
-	if err != nil {
-		return nil, fmt.Errorf("api: container %s: %w", w.Name, err)
-	}
 	return &pb.Workload{
 		Name:      w.Name,
 		Version:   versionOf(w.Stamp),
 		File:      string(w.Rec.GetFile()),
-		Fields:    fields,
+		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
 		OpenPorts: openPortsOf(f.Ports),
 	}, nil
@@ -396,11 +418,18 @@ func settingsOf(settings []quadlet.Setting) []*pb.WorkloadSetting {
 // fileFromFields returns the file for f, the fields of a request, as
 // quadlet.FileFromFields makes it; its error is Problems.
 func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
-	fields := quadlet.Fields{Image: f.GetImage(), Command: f.GetCommand()}
-	// A placement that is not EVERY_NODE is no placement, which quadlet
-	// reports as a problem.
-	if f.GetPlacement() == pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE {
-		fields.Placement = quadlet.PlacementEveryNode
+	fields := quadlet.Fields{
+		Image:    f.GetImage(),
+		Command:  f.GetCommand(),
+		Copies:   int(f.GetCopies()),
+		AllNodes: f.GetAllNodes(),
+		Nodes:    f.GetNodes(),
+	}
+	switch f.GetFailover() {
+	case pb.Failover_FAILOVER_UNSPECIFIED, pb.Failover_FAILOVER_MOVE:
+		fields.Failover = quadlet.FailoverMove
+	case pb.Failover_FAILOVER_STAY:
+		fields.Failover = quadlet.FailoverStay
 	}
 	var portProblems quadlet.Problems
 	for _, p := range f.GetPorts() {
@@ -428,11 +457,10 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
-func fieldsMessage(f quadlet.Fields) (*pb.WorkloadFields, error) {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command}
-	var err error
-	if out.Placement, err = records.WorkloadPlacement(f.Placement); err != nil {
-		return nil, fmt.Errorf("api: quadlet read the fields of a file: %w", err)
+func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: uint32(f.Copies), AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE}
+	if f.Failover == quadlet.FailoverStay {
+		out.Failover = pb.Failover_FAILOVER_STAY
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})
@@ -440,5 +468,5 @@ func fieldsMessage(f quadlet.Fields) (*pb.WorkloadFields, error) {
 	for _, e := range f.Environment {
 		out.Environment = append(out.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value})
 	}
-	return out, nil
+	return out
 }

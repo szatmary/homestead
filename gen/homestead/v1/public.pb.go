@@ -3668,7 +3668,10 @@ type WorkloadFields struct {
 	Command       string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
 	Ports         []*WorkloadPort        `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
 	Environment   []*WorkloadEnv         `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty"`
-	Placement     WorkloadPlacement      `protobuf:"varint,5,opt,name=placement,proto3,enum=homestead.v1.WorkloadPlacement" json:"placement,omitempty"` // EVERY_NODE, the only one; UNSPECIFIED is a problem
+	Copies        uint32                 `protobuf:"varint,6,opt,name=copies,proto3" json:"copies,omitempty"`                                // how many copies run, from 1; 0 when all_nodes
+	AllNodes      bool                   `protobuf:"varint,7,opt,name=all_nodes,json=allNodes,proto3" json:"all_nodes,omitempty"`            // one copy on every node that can run it
+	Nodes         []string               `protobuf:"bytes,8,rep,name=nodes,proto3" json:"nodes,omitempty"`                                   // the IDs of the nodes that may run it; empty for any node
+	Failover      Failover               `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"` // STAY or MOVE; UNSPECIFIED is MOVE; STAY has no meaning with all_nodes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3731,11 +3734,32 @@ func (x *WorkloadFields) GetEnvironment() []*WorkloadEnv {
 	return nil
 }
 
-func (x *WorkloadFields) GetPlacement() WorkloadPlacement {
+func (x *WorkloadFields) GetCopies() uint32 {
 	if x != nil {
-		return x.Placement
+		return x.Copies
 	}
-	return WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED
+	return 0
+}
+
+func (x *WorkloadFields) GetAllNodes() bool {
+	if x != nil {
+		return x.AllNodes
+	}
+	return false
+}
+
+func (x *WorkloadFields) GetNodes() []string {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *WorkloadFields) GetFailover() Failover {
+	if x != nil {
+		return x.Failover
+	}
+	return Failover_FAILOVER_UNSPECIFIED
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -5058,13 +5082,16 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\bprotocol\x18\x03 \x01(\tR\bprotocol\"5\n" +
 	"\vWorkloadEnv\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\xee\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xbf\x02\n" +
 	"\x0eWorkloadFields\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x120\n" +
 	"\x05ports\x18\x03 \x03(\v2\x1a.homestead.v1.WorkloadPortR\x05ports\x12;\n" +
-	"\venvironment\x18\x04 \x03(\v2\x19.homestead.v1.WorkloadEnvR\venvironment\x12=\n" +
-	"\tplacement\x18\x05 \x01(\x0e2\x1f.homestead.v1.WorkloadPlacementR\tplacement\"g\n" +
+	"\venvironment\x18\x04 \x03(\v2\x19.homestead.v1.WorkloadEnvR\venvironment\x12\x16\n" +
+	"\x06copies\x18\x06 \x01(\rR\x06copies\x12\x1b\n" +
+	"\tall_nodes\x18\a \x01(\bR\ballNodes\x12\x14\n" +
+	"\x05nodes\x18\b \x03(\tR\x05nodes\x122\n" +
+	"\bfailover\x18\t \x01(\x0e2\x16.homestead.v1.FailoverR\bfailoverJ\x04\b\x05\x10\x06R\tplacement\"g\n" +
 	"\x0fWorkloadSetting\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\rR\x04line\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x10\n" +
@@ -5285,7 +5312,7 @@ var file_homestead_v1_public_proto_goTypes = []any{
 	(NodeState)(0),                                 // 86: homestead.v1.NodeState
 	(Priority)(0),                                  // 87: homestead.v1.Priority
 	(*emptypb.Empty)(nil),                          // 88: google.protobuf.Empty
-	(WorkloadPlacement)(0),                         // 89: homestead.v1.WorkloadPlacement
+	(Failover)(0),                                  // 89: homestead.v1.Failover
 	(WorkloadState)(0),                             // 90: homestead.v1.WorkloadState
 }
 var file_homestead_v1_public_proto_depIdxs = []int32{
@@ -5331,7 +5358,7 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	85, // 39: homestead.v1.FixRun.ended:type_name -> google.protobuf.Timestamp
 	62, // 40: homestead.v1.WorkloadFields.ports:type_name -> homestead.v1.WorkloadPort
 	63, // 41: homestead.v1.WorkloadFields.environment:type_name -> homestead.v1.WorkloadEnv
-	89, // 42: homestead.v1.WorkloadFields.placement:type_name -> homestead.v1.WorkloadPlacement
+	89, // 42: homestead.v1.WorkloadFields.failover:type_name -> homestead.v1.Failover
 	64, // 43: homestead.v1.WorkloadSource.fields:type_name -> homestead.v1.WorkloadFields
 	90, // 44: homestead.v1.WorkloadOnNode.state:type_name -> homestead.v1.WorkloadState
 	85, // 45: homestead.v1.WorkloadOnNode.running_since:type_name -> google.protobuf.Timestamp

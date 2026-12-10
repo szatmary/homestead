@@ -11,7 +11,7 @@ import type {
   WorkloadsServiceWatchResponse,
   WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { contractError, required } from "./api";
 import { WatchLoop } from "./watch";
 
@@ -74,8 +74,11 @@ function checkedView(view: WorkloadsView): HeldView {
 
 function checkedWorkload(w: Workload): HeldWorkload {
   const fields = required(w.fields, `the fields of ${w.name}`);
-  if (fields.placement === WorkloadPlacement.UNSPECIFIED) {
-    throw contractError(`the placement of ${w.name} is UNSPECIFIED`);
+  if (fields.failover === Failover.UNSPECIFIED) {
+    throw contractError(`the failover of ${w.name} is UNSPECIFIED`);
+  }
+  if (!fields.allNodes && fields.copies < 1) {
+    throw contractError(`${w.name} runs no copies and is not on all nodes`);
   }
   const nodes = new Set<string>();
   for (const on of w.nodes) {

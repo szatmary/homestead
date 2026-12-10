@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import type { FormFields } from "../lib/draft.svelte";
-  import { placementWords } from "../lib/format";
+  import { runsOnWords } from "../lib/format";
 
   let {
     fields = $bindable(),
@@ -93,7 +93,7 @@
   </fieldset>
 
   <p class="caption">Runs on</p>
-  <p class="placement">{placementWords(fields.placement)}</p>
+  <p class="placement">{runsOnWords(fields)}</p>
 </fieldset>
 
 {#if fileOnly.length > 0}

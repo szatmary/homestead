@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -121,7 +122,7 @@ func writeSetting(t *testing.T, n *Node, name, value string) {
 // is file, through n, which must lead.
 func writeWorkload(t *testing.T, n *Node, name string, file []byte) {
 	t.Helper()
-	b, err := proto.Marshal(&pb.WorkloadRecord{Kind: records.WorkloadKindContainer, File: file, Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	b, err := proto.Marshal(&pb.WorkloadRecord{Kind: records.WorkloadKindContainer, File: file, Created: timestamppb.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

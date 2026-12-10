@@ -1,7 +1,7 @@
 # Written by Homestead; changes made here are overwritten.
 # A web server that reports where it runs.
 [Homestead]
-Placement=every-node
+Copies=all
 
 ; the container itself
 [Container]

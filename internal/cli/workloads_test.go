@@ -75,7 +75,7 @@ const whoami = "[Container]\nImage=traefik/whoami:v1.10\n"
 func TestWorkloadAddCreates(t *testing.T) {
 	u, calls := workloadUser(t, stubWorkloads{})
 	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
-	if want := "Added container hello: one copy on every node with Podman.\n"; r.stdout != want {
+	if want := "Added container hello.\n"; r.stdout != want {
 		t.Errorf("workload add = %v, want stdout %q", r, want)
 	}
 	if want := fmt.Sprintf("List, Create hello %q", whoami); calls.String() != want {

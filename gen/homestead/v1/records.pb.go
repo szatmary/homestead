@@ -198,50 +198,54 @@ func (WorkloadState) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{2}
 }
 
-// WorkloadPlacement says where a workload runs.
-type WorkloadPlacement int32
+// Failover says what a container does when a node of its copies stays
+// disconnected.
+type Failover int32
 
 const (
-	WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED WorkloadPlacement = 0
-	WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE  WorkloadPlacement = 1
+	Failover_FAILOVER_UNSPECIFIED Failover = 0
+	Failover_FAILOVER_STAY        Failover = 1 // the copy waits for its node
+	Failover_FAILOVER_MOVE        Failover = 2 // the copy moves to another node
 )
 
-// Enum value maps for WorkloadPlacement.
+// Enum value maps for Failover.
 var (
-	WorkloadPlacement_name = map[int32]string{
-		0: "WORKLOAD_PLACEMENT_UNSPECIFIED",
-		1: "WORKLOAD_PLACEMENT_EVERY_NODE",
+	Failover_name = map[int32]string{
+		0: "FAILOVER_UNSPECIFIED",
+		1: "FAILOVER_STAY",
+		2: "FAILOVER_MOVE",
 	}
-	WorkloadPlacement_value = map[string]int32{
-		"WORKLOAD_PLACEMENT_UNSPECIFIED": 0,
-		"WORKLOAD_PLACEMENT_EVERY_NODE":  1,
+	Failover_value = map[string]int32{
+		"FAILOVER_UNSPECIFIED": 0,
+		"FAILOVER_STAY":        1,
+		"FAILOVER_MOVE":        2,
 	}
 )
 
-func (x WorkloadPlacement) Enum() *WorkloadPlacement {
-	p := new(WorkloadPlacement)
+func (x Failover) Enum() *Failover {
+	p := new(Failover)
 	*p = x
 	return p
 }
 
-func (x WorkloadPlacement) String() string {
+func (x Failover) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (WorkloadPlacement) Descriptor() protoreflect.EnumDescriptor {
+func (Failover) Descriptor() protoreflect.EnumDescriptor {
 	return file_homestead_v1_records_proto_enumTypes[3].Descriptor()
 }
 
-func (WorkloadPlacement) Type() protoreflect.EnumType {
+func (Failover) Type() protoreflect.EnumType {
 	return &file_homestead_v1_records_proto_enumTypes[3]
 }
 
-func (x WorkloadPlacement) Number() protoreflect.EnumNumber {
+func (x Failover) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use WorkloadPlacement.Descriptor instead.
-func (WorkloadPlacement) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use Failover.Descriptor instead.
+func (Failover) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{3}
 }
 
@@ -859,9 +863,9 @@ func (x *SettingRecord) GetValue() string {
 // WorkloadRecord is a workload's definition, stored under its name.
 type WorkloadRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                                                // "container"
-	File          []byte                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`                                                // the whole definition, [Homestead] included
-	Placement     WorkloadPlacement      `protobuf:"varint,3,opt,name=placement,proto3,enum=homestead.v1.WorkloadPlacement" json:"placement,omitempty"` // the placement the file's [Homestead] section names
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`       // "container"
+	File          []byte                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`       // the whole definition, [Homestead] included
+	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"` // when the container was created; kept on update; orders placement
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -910,11 +914,11 @@ func (x *WorkloadRecord) GetFile() []byte {
 	return nil
 }
 
-func (x *WorkloadRecord) GetPlacement() WorkloadPlacement {
+func (x *WorkloadRecord) GetCreated() *timestamppb.Timestamp {
 	if x != nil {
-		return x.Placement
+		return x.Created
 	}
-	return WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED
+	return nil
 }
 
 var File_homestead_v1_records_proto protoreflect.FileDescriptor
@@ -973,11 +977,11 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"9\n" +
 	"\rSettingRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"w\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\x7f\n" +
 	"\x0eWorkloadRecord\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
-	"\x04file\x18\x02 \x01(\fR\x04file\x12=\n" +
-	"\tplacement\x18\x03 \x01(\x0e2\x1f.homestead.v1.WorkloadPlacementR\tplacement*p\n" +
+	"\x04file\x18\x02 \x01(\fR\x04file\x124\n" +
+	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement*p\n" +
 	"\tNodeState\x12\x1a\n" +
 	"\x16NODE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NODE_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -997,10 +1001,11 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x15WORKLOAD_STATE_FAILED\x10\x04\x12\x1a\n" +
 	"\x16WORKLOAD_STATE_BLOCKED\x10\x05\x12\x1c\n" +
 	"\x18WORKLOAD_STATE_NO_REPORT\x10\x06\x12\x1a\n" +
-	"\x16WORKLOAD_STATE_OFFLINE\x10\a*Z\n" +
-	"\x11WorkloadPlacement\x12\"\n" +
-	"\x1eWORKLOAD_PLACEMENT_UNSPECIFIED\x10\x00\x12!\n" +
-	"\x1dWORKLOAD_PLACEMENT_EVERY_NODE\x10\x01B\xad\x01\n" +
+	"\x16WORKLOAD_STATE_OFFLINE\x10\a*J\n" +
+	"\bFailover\x12\x18\n" +
+	"\x14FAILOVER_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rFAILOVER_STAY\x10\x01\x12\x11\n" +
+	"\rFAILOVER_MOVE\x10\x02B\xad\x01\n" +
 	"\x10com.homestead.v1B\fRecordsProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -1021,7 +1026,7 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
 	(WorkloadState)(0),            // 2: homestead.v1.WorkloadState
-	(WorkloadPlacement)(0),        // 3: homestead.v1.WorkloadPlacement
+	(Failover)(0),                 // 3: homestead.v1.Failover
 	(*Disk)(nil),                  // 4: homestead.v1.Disk
 	(*Facts)(nil),                 // 5: homestead.v1.Facts
 	(*NodeRecord)(nil),            // 6: homestead.v1.NodeRecord
@@ -1041,7 +1046,7 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	13, // 4: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
 	13, // 5: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
 	13, // 6: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	3,  // 7: homestead.v1.WorkloadRecord.placement:type_name -> homestead.v1.WorkloadPlacement
+	13, // 7: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
 	8,  // [8:8] is the sub-list for method output_type
 	8,  // [8:8] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name

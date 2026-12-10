@@ -41,7 +41,7 @@ import (
 // whoami is a container that publishes a TCP port, and has settings no
 // field shows.
 const whoami = `[Homestead]
-Placement=every-node
+Copies=all
 
 [Container]
 Image=docker.io/traefik/whoami:latest
@@ -219,7 +219,7 @@ var helloFields = &pb.WorkloadFields{
 	Command:     "sleep 1000",
 	Ports:       []*pb.WorkloadPort{{Host: 8088, Container: 80, Protocol: "tcp"}},
 	Environment: []*pb.WorkloadEnv{{Key: "GREETING", Value: "hello world"}},
-	Placement:   pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE,
+	AllNodes:    true,
 }
 
 func TestCreateFromFile(t *testing.T) {
@@ -235,7 +235,7 @@ func TestCreateFromFile(t *testing.T) {
 	if w.GetName() != "hello" || w.GetVersion() != version || w.GetFile() != string(examples.Hello()) {
 		t.Errorf("List = %v, want hello at version %q with the file as given", w, version)
 	}
-	if w.GetFields().GetImage() != "docker.io/library/busybox:1.37" || w.GetFields().GetPlacement() != pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE {
+	if w.GetFields().GetImage() != "docker.io/library/busybox:1.37" || !w.GetFields().GetAllNodes() {
 		t.Errorf("the fields = %v, want the file's", w.GetFields())
 	}
 	stored, ok, err := records.WorkloadNamed(n.st, "hello")
@@ -256,7 +256,7 @@ func TestCreateFromFieldsStoresGeneratedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, err := quadlet.FileFromFields(quadlet.Fields{
-		Image: helloFields.Image, Command: "sleep 1000", Placement: quadlet.PlacementEveryNode,
+		Image: helloFields.Image, Command: "sleep 1000", AllNodes: true,
 		Ports:       []quadlet.Port{{Host: 8088, Container: 80, Protocol: "tcp"}},
 		Environment: []quadlet.EnvVar{{Key: "GREETING", Value: "hello world"}},
 	}, nil)
@@ -270,7 +270,7 @@ func TestCreateFromFieldsStoresGeneratedFile(t *testing.T) {
 
 	// Update with fields keeps the settings of the file that no field names.
 	version := create(t, s, "whoami", whoami)
-	edited := &pb.WorkloadFields{Image: "docker.io/traefik/whoami:v1.10", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE,
+	edited := &pb.WorkloadFields{Image: "docker.io/traefik/whoami:v1.10", AllNodes: true,
 		Ports:       []*pb.WorkloadPort{{Host: 8089, Container: 80, Protocol: "tcp"}},
 		Environment: []*pb.WorkloadEnv{{Key: "TZ", Value: "America/Los_Angeles"}}}
 	if _, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "whoami", Version: version, Source: fieldsSource(edited)}); err != nil {
@@ -338,7 +338,7 @@ func TestUpdateChecksTheVersionUnderTheWriteLock(t *testing.T) {
 	s := n.service(t)
 	version := create(t, s, "hello", string(examples.Hello()))
 	k := store.Key{Kind: store.KindWorkload, ID: "hello"}
-	value, err := records.WorkloadValue("hello", []byte(whoami))
+	value, err := records.WorkloadValue("hello", []byte(whoami), start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +383,7 @@ func (n *interleavingNode) DeleteIf(k store.Key, cond func(store.Record, bool) e
 func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
 	n := newFakeNode(t)
 	k := store.Key{Kind: store.KindWorkload, ID: "hello"}
-	other, err := records.WorkloadValue("hello", []byte(whoami))
+	other, err := records.WorkloadValue("hello", []byte(whoami), start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,10 +502,10 @@ func TestRemoveMissing(t *testing.T) {
 func TestCreateWithProblems(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
-	badFile := "[Homestead]\nPlacement=every-node\nColour=red\n\n[Container]\nImage=busybox\n"
+	badFile := "[Homestead]\nCopies=all\nColour=red\n\n[Container]\nImage=docker.io/library/busybox\n"
 	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(badFile)})
 	wantCode(t, "Create of a file with a problem", err, connect.CodeInvalidArgument, "line 3: ")
-	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fieldsSource(&pb.WorkloadFields{Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})})
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fieldsSource(&pb.WorkloadFields{AllNodes: true})})
 	wantCode(t, "Create of fields with no image", err, connect.CodeInvalidArgument, "needs an image")
 	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "Hello", Source: fileSource(whoami)})
 	wantCode(t, "Create of an invalid name", err, connect.CodeInvalidArgument, "Hello")
@@ -530,7 +530,7 @@ func TestFieldsFromFileProblems(t *testing.T) {
 		t.Errorf("the first setting only in the file = %v, want Container Memory=128m at line 8", got)
 	}
 
-	resp, err = s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=x\nnot a line\n"})
+	resp, err = s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=r.io/x\nnot a line\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,22 +551,22 @@ func TestFileFromFields(t *testing.T) {
 		t.Fatalf("FileFromFields with no current file = %v, %v; want a new file", fresh, err)
 	}
 	edited, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{
-		Fields: &pb.WorkloadFields{Image: "x", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}, CurrentFile: whoami})
-	if err != nil || !strings.Contains(edited.GetFile(), "Memory=128m") || !strings.Contains(edited.GetFile(), "Image=x") {
+		Fields: &pb.WorkloadFields{Image: "r.io/x", AllNodes: true}, CurrentFile: whoami})
+	if err != nil || !strings.Contains(edited.GetFile(), "Memory=128m") || !strings.Contains(edited.GetFile(), "Image=r.io/x") {
 		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Memory", edited, err)
 	}
 
 	// One answer lists every problem: the port's, and the missing image.
 	both, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: &pb.WorkloadFields{
-		Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, Ports: []*pb.WorkloadPort{{Host: 70000, Container: 80, Protocol: "tcp"}}}})
+		AllNodes: true, Ports: []*pb.WorkloadPort{{Host: 70000, Container: 80, Protocol: "tcp"}}}})
 	if err != nil || len(both.GetProblems()) != 2 || !strings.Contains(both.GetProblems()[0].GetMessage(), "image") || !strings.Contains(both.GetProblems()[1].GetMessage(), "port 70000:80") {
 		t.Errorf("FileFromFields with a bad port and no image = %v, %v; want both problems", both, err)
 	}
 
 	for what, fields := range map[string]*pb.WorkloadFields{
-		"no image":        {Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE},
-		"no placement":    {Image: "x"},
-		"a port too high": {Image: "x", Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE, Ports: []*pb.WorkloadPort{{Host: 65537, Container: 80, Protocol: "tcp"}}},
+		"no image":        {AllNodes: true},
+		"no copies":       {Image: "r.io/x"},
+		"a port too high": {Image: "r.io/x", AllNodes: true, Ports: []*pb.WorkloadPort{{Host: 65537, Container: 80, Protocol: "tcp"}}},
 	} {
 		resp, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: fields})
 		if err != nil || resp.GetFile() != "" || len(resp.GetProblems()) == 0 {
@@ -640,7 +640,7 @@ func TestViewOpenPorts(t *testing.T) {
 	create(t, s, "whoami", whoami)
 	// Ports the form models: TCP only, sorted, without duplicates. One bound
 	// to an address is a file-only setting, and has no Open link.
-	create(t, s, "ports", "[Homestead]\nPlacement=every-node\n\n[Container]\nImage=x\nPublishPort=9000:1/udp\nPublishPort=8090:1\nPublishPort=8090:2\nPublishPort=80:3\nPublishPort=127.0.0.1:7000:4\n")
+	create(t, s, "ports", "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\nPublishPort=9000:1/udp\nPublishPort=8090:1\nPublishPort=8090:2\nPublishPort=80:3\nPublishPort=127.0.0.1:7000:4\n")
 
 	got := map[string][]uint32{}
 	for _, w := range list(t, s).GetWorkloads() {
@@ -763,7 +763,7 @@ func TestRequestLimit(t *testing.T) {
 		t.Cleanup(func() { resp.Body.Close() })
 		return resp
 	}
-	header := "[Homestead]\nPlacement=every-node\n\n[Container]\nImage=x\n"
+	header := "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\n"
 
 	// 64 KiB of file, as a JSON request that is 64 KiB and a bit.
 	max := header + "#" + strings.Repeat("x", quadlet.MaxFileBytes-len(header)-2) + "\n"
@@ -840,5 +840,61 @@ func TestWatchSendsOnWorkloadWrite(t *testing.T) {
 	n.clk.Advance(membership.Interval)
 	if v := receive(); v.GetWorkloads()[0].GetNodes()[0].GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
 		t.Fatalf("the view after the node reported = %v, want hello running on this node", v)
+	}
+}
+
+func TestSaveRefusesUnknownNode(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	pending, removed, approved := uuid.New(), uuid.New(), uuid.New()
+	n.addNode(t, pending, "pending", pb.NodeState_NODE_STATE_PENDING)
+	n.addNode(t, removed, "removed", pb.NodeState_NODE_STATE_REMOVED)
+	n.addNode(t, approved, "approved", pb.NodeState_NODE_STATE_APPROVED)
+	file := func(id uuid.UUID) string {
+		return "[Homestead]\nCopies=1\nNodes=" + id.String() + "\n[Container]\nImage=r.io/x\n"
+	}
+
+	for _, id := range []uuid.UUID{uuid.New(), pending, removed} {
+		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "pinned", Source: fileSource(file(id))})
+		wantCode(t, "Create with Nodes= naming "+id.String(), err, connect.CodeInvalidArgument, "no approved node has the ID "+id.String())
+	}
+	version := create(t, s, "pinned", file(approved))
+	_, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "pinned", Version: version, Source: fileSource(file(removed))})
+	wantCode(t, "Update with Nodes= naming a removed node", err, connect.CodeInvalidArgument, "no approved node has the ID "+removed.String())
+}
+
+func TestFieldsRoundTrip(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	for name, f := range map[string]*pb.WorkloadFields{
+		"two copies, staying": {Image: "r.io/x", Copies: 2, Failover: pb.Failover_FAILOVER_STAY},
+		"all nodes":           {Image: "r.io/x", AllNodes: true, Failover: pb.Failover_FAILOVER_MOVE},
+		"pinned":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE},
+	} {
+		made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
+		if err != nil || len(made.GetProblems()) != 0 {
+			t.Fatalf("%s: FileFromFields = %v, %v", name, made, err)
+		}
+		read, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: made.GetFile()})
+		if err != nil || !proto.Equal(read.GetFields(), f) {
+			t.Errorf("%s: FieldsFromFile = %v, %v; want %v", name, read.GetFields(), err, f)
+		}
+	}
+}
+
+func TestUpdateKeepsCreated(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	first, _, err := records.WorkloadNamed(n.st, "hello")
+	if err != nil || !first.Created.Equal(start) {
+		t.Fatalf("created = %v, %v; want the clock's %v", first.Created, err, start)
+	}
+	n.clk.Advance(time.Hour)
+	if _, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(whoami)}); err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := records.WorkloadNamed(n.st, "hello")
+	if err != nil || !second.Created.Equal(start) {
+		t.Errorf("created after Update = %v, %v; want the first, %v", second.Created, err, start)
 	}
 }

@@ -15,7 +15,7 @@ import {
   type WorkloadSetting,
   type WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
+import { Failover } from "../gen/homestead/v1/records_pb";
 import { required } from "./api";
 import type { Tab } from "./definition";
 import { errorText } from "./outcomes";
@@ -42,13 +42,15 @@ export interface FormFields {
   command: string;
   ports: FormPort[];
   environment: FormVariable[];
-  placement: WorkloadPlacement;
+  copies: number;
+  allNodes: boolean;
+  nodes: string[];
+  failover: Failover;
 }
 
-// The fields of a new container: none filled in, and on every node, the
-// only placement there is.
+// The fields of a new container: none filled in, and one copy on any node.
 export function blankForm(): FormFields {
-  return { image: "", command: "", ports: [], environment: [], placement: WorkloadPlacement.EVERY_NODE };
+  return { image: "", command: "", ports: [], environment: [], copies: 1, allNodes: false, nodes: [], failover: Failover.MOVE };
 }
 
 export function formOf(fields: WorkloadFields): FormFields {
@@ -57,7 +59,10 @@ export function formOf(fields: WorkloadFields): FormFields {
     command: fields.command,
     ports: fields.ports.map((p) => ({ host: String(p.host), container: String(p.container), protocol: p.protocol })),
     environment: fields.environment.map((e) => ({ key: e.key, value: e.value })),
-    placement: fields.placement,
+    copies: fields.copies,
+    allNodes: fields.allNodes,
+    nodes: [...fields.nodes],
+    failover: fields.failover,
   };
 }
 
@@ -87,7 +92,10 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     command: form.command,
     ports,
     environment: form.environment.map((e) => ({ key: e.key, value: e.value })),
-    placement: form.placement,
+    copies: form.copies,
+    allNodes: form.allNodes,
+    nodes: form.nodes,
+    failover: form.failover,
   });
 }
 

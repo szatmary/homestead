@@ -109,15 +109,19 @@ message SettingRecord {
   string value = 2;
 }
 
-// WorkloadPlacement says where a workload runs.
-enum WorkloadPlacement {
-  WORKLOAD_PLACEMENT_UNSPECIFIED = 0;
-  WORKLOAD_PLACEMENT_EVERY_NODE = 1;
+// Failover says what a container does when a node of its copies stays
+// disconnected.
+enum Failover {
+  FAILOVER_UNSPECIFIED = 0;
+  FAILOVER_STAY = 1; // the copy waits for its node
+  FAILOVER_MOVE = 2; // the copy moves to another node
 }
 
 // WorkloadRecord is a workload's definition, stored under its name.
 message WorkloadRecord {
+  reserved 3;
+  reserved "placement";
   string kind = 1; // "container"
   bytes file = 2; // the whole definition, [Homestead] included
-  WorkloadPlacement placement = 3; // the placement the file's [Homestead] section names
+  google.protobuf.Timestamp created = 4; // when the container was created; kept on update; orders placement
 }

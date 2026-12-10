@@ -9,7 +9,7 @@ import "homestead/v1/records.proto";
 // The public API (spec §15): what browsers, the command-line tool and
 // scripts call. Every node serves it on its one port, as Connect and as JSON
 // over HTTPS. Its messages are its own: it takes only the NodeState,
-// Priority, WorkloadState and WorkloadPlacement enums from records.proto, so
+// Priority, WorkloadState and Failover enums from records.proto, so
 // that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
@@ -750,11 +750,16 @@ message WorkloadEnv {
 // WorkloadFields are what the form shows of a container; every other
 // setting of its file is a WorkloadSetting.
 message WorkloadFields {
+  reserved 5;
+  reserved "placement";
   string image = 1; // the image to run, such as "traefik/whoami:v1.10"; required
   string command = 2; // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
   repeated WorkloadPort ports = 3;
   repeated WorkloadEnv environment = 4;
-  WorkloadPlacement placement = 5; // EVERY_NODE, the only one; UNSPECIFIED is a problem
+  uint32 copies = 6; // how many copies run, from 1; 0 when all_nodes
+  bool all_nodes = 7; // one copy on every node that can run it
+  repeated string nodes = 8; // the IDs of the nodes that may run it; empty for any node
+  Failover failover = 9; // STAY or MOVE; UNSPECIFIED is MOVE; STAY has no meaning with all_nodes
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form

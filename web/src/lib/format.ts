@@ -12,7 +12,7 @@ import {
   type NodeFacts,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -145,14 +145,10 @@ export function workloadStateName(state: WorkloadState): string {
   }
 }
 
-// Where a container runs, in words.
-export function placementWords(placement: WorkloadPlacement): string {
-  switch (placement) {
-    case WorkloadPlacement.EVERY_NODE:
-      return "One copy on every node with Podman";
-    case WorkloadPlacement.UNSPECIFIED:
-      throw new Error("placementWords: UNSPECIFIED; the API always sets a placement");
-  }
+// How many copies of a container run, in words.
+export function runsOnWords(fields: { copies: number; allNodes: boolean }): string {
+  if (fields.allNodes) return "one copy on every node";
+  return fields.copies === 1 ? "1 copy" : `${fields.copies} copies`;
 }
 
 // One thing wrong with a definition, as the API's error messages write it:

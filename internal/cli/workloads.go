@@ -58,7 +58,7 @@ func (c *invocation) addWorkload(args []string) error {
 	if _, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: source}); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Added container %s: one copy on every node with Podman.\n", name)
+	fmt.Fprintf(c.out, "Added container %s.\n", name)
 	return nil
 }
 

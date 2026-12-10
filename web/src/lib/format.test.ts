@@ -11,7 +11,7 @@ import {
   TokenScope,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 import {
   bytes,
   calendarDate,
@@ -23,7 +23,7 @@ import {
   gpu,
   machine,
   percent,
-  placementWords,
+  runsOnWords,
   priorityChoices,
   priorityName,
   problemText,
@@ -287,13 +287,11 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("placementWords", () => {
-  it("says where a container runs", () => {
-    expect(placementWords(WorkloadPlacement.EVERY_NODE)).toBe("One copy on every node with Podman");
-  });
-
-  it("refuses UNSPECIFIED, which the API never sends", () => {
-    expect(() => placementWords(WorkloadPlacement.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+describe("runsOnWords", () => {
+  it("says how many copies run", () => {
+    expect(runsOnWords({ copies: 1, allNodes: false })).toBe("1 copy");
+    expect(runsOnWords({ copies: 3, allNodes: false })).toBe("3 copies");
+    expect(runsOnWords({ copies: 0, allNodes: true })).toBe("one copy on every node");
   });
 });
 

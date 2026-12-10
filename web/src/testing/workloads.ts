@@ -11,7 +11,7 @@ import {
   type WorkloadOnNode,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 export function onNode(index: number, state: WorkloadState, more: MessageInitShape<typeof WorkloadOnNodeSchema> = {}): WorkloadOnNode {
   return create(WorkloadOnNodeSchema, {
@@ -34,7 +34,7 @@ export function container(
     name,
     version: "v1",
     file: `[Container]\nImage=${image}\n`,
-    fields: create(WorkloadFieldsSchema, { image, placement: WorkloadPlacement.EVERY_NODE }),
+    fields: create(WorkloadFieldsSchema, { image, allNodes: true, failover: Failover.MOVE }),
     nodes: states.map((state, i) => onNode(i + 1, state)),
     ...more,
   });

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { WorkloadFieldsSchema, WorkloadSettingSchema, type WorkloadsView } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { create } from "@bufbuild/protobuf";
 import { fixtureTransport, viewThenHold } from "../testing/fixtures";
@@ -38,7 +38,7 @@ describe("Workload", () => {
     renderPage(viewOf(container("whoami", "traefik/whoami:v1.10", [RUNNING, RUNNING, FAILED])));
     expect(await screen.findByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
     expect(screen.getAllByText("traefik/whoami:v1.10").length).toBeGreaterThan(0);
-    expect(screen.getByText("One copy on every node with Podman")).toBeTruthy();
+    expect(screen.getByText("one copy on every node")).toBeTruthy();
     expect(screen.getByText("running on 2 of 3 nodes")).toBeTruthy();
     const edit = screen.getByRole("link", { name: "Edit" }) as HTMLAnchorElement;
     expect(edit.getAttribute("href")).toBe("#/workloads/whoami/edit");
@@ -126,7 +126,7 @@ describe("Workload", () => {
     const w = container("whoami", "traefik/whoami", [FAILED], {
       fields: create(WorkloadFieldsSchema, {
         image: "traefik/whoami",
-        placement: WorkloadPlacement.EVERY_NODE,
+        allNodes: true, failover: Failover.MOVE,
         ports: [
           { host: 8080, container: 80, protocol: "tcp" },
           { host: 8080, container: 81, protocol: "tcp" },

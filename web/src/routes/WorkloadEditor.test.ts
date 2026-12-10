@@ -16,7 +16,7 @@ import {
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { held, type Held } from "../testing/dialog";
 import { Feed } from "../testing/feed";
@@ -50,7 +50,7 @@ function watchMessage(view: WorkloadsView): WorkloadsServiceWatchResponse {
 }
 
 function fieldsWith(image: string): FieldsAnswer {
-  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+  return { fields: { image, allNodes: true, failover: Failover.MOVE } };
 }
 
 function tab(name: "Form" | "File"): HTMLElement {
@@ -273,7 +273,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("Save on new calls Create with name and source, then shows the container page", async () => {
-    const text = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\n";
+    const text = "[Homestead]\nCopies=all\n[Container]\nImage=nginx\n";
     let feed: Feed<WorkloadsServiceWatchResponse> | undefined;
     const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => {
       feed?.push(watchMessage(viewOf(container("web", "nginx", [RUNNING]))));

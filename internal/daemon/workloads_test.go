@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -36,7 +37,7 @@ func engineOf(core *Core) *workloadtest.Engine {
 // workloadValue is the value of the workload record of file, a container's.
 func workloadValue(t *testing.T, file []byte) []byte {
 	t.Helper()
-	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: records.WorkloadKindContainer, File: file, Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: records.WorkloadKindContainer, File: file, Created: timestamppb.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

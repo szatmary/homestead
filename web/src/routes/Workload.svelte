@@ -11,7 +11,7 @@
   import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import type { Tab } from "../lib/definition";
-  import { placementWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import { runsOnWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import { runningOn } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
@@ -49,7 +49,7 @@
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
       <p class="image"><bdi>{fields.image}</bdi></p>
-      <p class="hint">{placementWords(fields.placement)}</p>
+      <p class="hint">{runsOnWords(fields)}</p>
       <p>running on {runningOn(workload)} of {workload.nodes.length} nodes</p>
     </div>
     <div class="buttons">

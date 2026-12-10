@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -222,11 +223,11 @@ func (w withoutCaller) Members(_ context.Context, _ *pb.MembersRequest, stream p
 // workloadKey is the key of the workload record named name.
 func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
 
-// writeWorkload has core write the every-node workload name, defined by the
+// writeWorkload has core write the workload name, defined by the
 // example hello file.
 func writeWorkload(t *testing.T, core *daemon.Core, name string) {
 	t.Helper()
-	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Created: timestamppb.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

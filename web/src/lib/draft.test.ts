@@ -8,7 +8,7 @@ import {
   type WorkloadsServiceFileFromFieldsRequest,
   type WorkloadsServiceFileFromFieldsResponseSchema,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
+import { Failover } from "../gen/homestead/v1/records_pb";
 import { held, type Held } from "../testing/dialog";
 import { fixtureTransport } from "../testing/fixtures";
 import { createClients } from "./api";
@@ -50,7 +50,7 @@ function harness(): Harness {
 }
 
 function fieldsWith(image: string): FieldsAnswer {
-  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+  return { fields: { image, allNodes: true, failover: Failover.MOVE } };
 }
 
 // Call i, which the test knows was made: with fake timers, the advance that
@@ -157,8 +157,8 @@ describe("WorkloadDraft", () => {
 
   it("edits the file it holds, so its other settings stay", async () => {
     const h = harness();
-    const file = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\nNetwork=host\n";
-    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    const file = "[Homestead]\nCopies=all\n[Container]\nImage=nginx\nNetwork=host\n";
+    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "nginx:1";
     h.draft.formEdited();
     h.draft.show("file");
@@ -167,7 +167,7 @@ describe("WorkloadDraft", () => {
 
   it("keeps the file and says why while the fields have problems", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -228,7 +228,7 @@ describe("WorkloadDraft", () => {
 
   it("saves from the tab showing when Save was pressed, whichever shows once the form's file answers", async () => {
     const h = harness();
-    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     const saved = h.draft.fileToSave();
@@ -239,7 +239,7 @@ describe("WorkloadDraft", () => {
 
   it("forgets the form's problems once the file is read again, problems or not", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -261,7 +261,7 @@ describe("WorkloadDraft", () => {
 
   it("is dirty from an edit of either tab or a loaded file until a load or a save", () => {
     const h = harness();
-    const stored = create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE });
+    const stored = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
     expect(h.draft.dirty).toBe(false);
     h.draft.formEdited();
     expect(h.draft.dirty).toBe(true);
@@ -310,18 +310,23 @@ describe("the form's fields", () => {
       command: 'sh -c "exec nginx"',
       ports: [{ host: 8080, container: 80, protocol: "tcp" }],
       environment: [{ key: "A", value: "b c" }],
-      placement: WorkloadPlacement.EVERY_NODE,
+      copies: 2,
+      nodes: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+      failover: Failover.STAY,
     });
     expect(fieldsOf(formOf(fields))).toEqual(fields);
   });
 
-  it("start blank, for every node", () => {
+  it("start blank, with one copy on any node", () => {
     expect(blankForm()).toEqual({
       image: "",
       command: "",
       ports: [],
       environment: [],
-      placement: WorkloadPlacement.EVERY_NODE,
+      copies: 1,
+      allNodes: false,
+      nodes: [],
+      failover: Failover.MOVE,
     });
   });
 
