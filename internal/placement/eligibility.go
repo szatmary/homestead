@@ -13,6 +13,19 @@ import (
 // page shows one reason per node: not in the node list, not Linux, no
 // matching platform, port clash (spec §5.2, §5.3).
 func whyNotEligible(n Node, c Container, claims portClaims) string {
+	if why := whyCannotRun(n, c); why != "" {
+		return why
+	}
+	if port, owner, ok := claims.clash(n.ID, c.Ports); ok {
+		return portReason(port, owner)
+	}
+	return ""
+}
+
+// whyCannotRun is the part of whyNotEligible that does not depend on where
+// other containers are placed: the node list, Linux and the image's
+// platforms. It is "" when the container could run on the node.
+func whyCannotRun(n Node, c Container) string {
 	if len(c.Placement.Nodes) > 0 && !slices.Contains(c.Placement.Nodes, n.ID) {
 		return "not in this container's node list"
 	}
@@ -22,9 +35,6 @@ func whyNotEligible(n Node, c Container, claims portClaims) string {
 	}
 	if !runsOn(c, n) {
 		return fmt.Sprintf("can't run here: the image has no %s/%s build", n.OS, n.Arch)
-	}
-	if port, owner, ok := claims.clash(n.ID, c.Ports); ok {
-		return portReason(port, owner)
 	}
 	return ""
 }

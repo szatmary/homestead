@@ -60,9 +60,16 @@ type Decision struct {
 //
 // The count of copies per node, which decides where an added copy goes,
 // starts from every container's current assignment, so a node that a later
-// container already runs on counts as loaded. An added copy never takes a
-// node where another container's current assignment holds a host port it
-// wants: that would displace a running copy.
+// container already runs on counts as loaded. Each container's own copies
+// are replaced by its decision as it is made.
+//
+// An added copy never takes a node where a later container's current
+// assignment holds a host port it wants: that would displace a running copy.
+// Only later containers are checked, since an earlier one counts by its new
+// decision. A later container holds its ports on an assigned node only if
+// that node passes its own checks that do not depend on placement: the node
+// list, Linux and the image's platforms. A node it will drop holds nothing,
+// so placing Place's own output changes nothing.
 func Place(nodes []Node, containers []Container) map[string]Decision {
 	nodes = slices.Clone(nodes)
 	slices.SortFunc(nodes, func(a, b Node) int { return bytes.Compare(a.ID[:], b.ID[:]) })
@@ -74,6 +81,10 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 		return cmp.Compare(a.Name, b.Name)
 	})
 
+	byID := make(map[uuid.UUID]Node, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
 	copies := map[uuid.UUID]int{} // copies on each node: current assignments, replaced by decisions as they are made
 	for _, c := range order {
 		for _, id := range distinct(c.Assigned) {
@@ -88,8 +99,13 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 		}
 		later := portClaims{} // host ports held by the containers not yet placed, by their current assignments
 		for _, l := range order[i+1:] {
+			if !l.PlatformsKnown {
+				continue
+			}
 			for _, id := range distinct(l.Assigned) {
-				later.add(id, l)
+				if n, ok := byID[id]; ok && whyCannotRun(n, l) == "" {
+					later.add(id, l)
+				}
 			}
 		}
 		d := placeOne(nodes, c, copies, claims, later)
@@ -130,8 +146,8 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 	}
 
 	// A node where a later container's running copy holds a port this
-	// container wants is passed over for an added copy; it is not eligible
-	// in general, since a copy already there stays.
+	// container wants stays eligible, so a copy already there stays, but
+	// is passed over for an added copy.
 	held := map[uuid.UUID]string{}
 	for id := range eligible {
 		if slices.Contains(c.Assigned, id) {
@@ -172,7 +188,8 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 	return d
 }
 
-// slot is one assigned node and whether failover wants the copy moved.
+// slot is one assigned node and whether the copy is to move: failover wants
+// it moved, or Move left its node out.
 type slot struct {
 	id   uuid.UUID
 	move bool
@@ -180,54 +197,73 @@ type slot struct {
 
 // place chooses the nodes of a Copies=N container (spec §5.2, §5.4). It
 // keeps the first N assigned nodes that are still eligible, in order. A copy
-// that failover or Move wants moved takes the next candidate; with none, it
-// stays, so nothing is removed to be created again. Missing copies are then
-// added from the candidates.
+// that is to move takes, in order, a surplus assigned node that stays (one
+// past the first N, eligible and not itself moving), then the next
+// candidate; with neither, it stays, so nothing is removed to be created
+// again. Missing copies are then added from the candidates.
 func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid.UUID]string, copies map[uuid.UUID]int) []uuid.UUID {
-	var kept []slot
+	var assigned []slot
 	for _, id := range distinct(c.Assigned) {
 		n, ok := eligible[id]
 		if !ok {
 			continue
 		}
 		away := c.Placement.Failover == quadlet.FailoverMove && !n.Connected && n.DisconnectedFor >= MoveAfter
-		kept = append(kept, slot{id, away || id == c.Exclude})
+		assigned = append(assigned, slot{id, away || id == c.Exclude})
 	}
-	if len(kept) > c.Placement.Copies {
-		kept = kept[:c.Placement.Copies]
+	kept, surplus := assigned, []slot(nil)
+	if len(assigned) > c.Placement.Copies {
+		kept, surplus = assigned[:c.Placement.Copies], assigned[c.Placement.Copies:]
+	}
+	var spare []uuid.UUID
+	for _, s := range surplus {
+		if !s.move {
+			spare = append(spare, s.id)
+		}
 	}
 
 	// Candidates are eligible, connected, not blocked, hold no copy, and are
 	// not passed over. The fewest copies of any container go first, then the
 	// lowest ID; nodes are sorted by ID, so a stable sort gives that.
-	var candidates []Node
+	var candidates []uuid.UUID
+	var byLoad []Node
 	for _, n := range nodes {
 		_, ok := eligible[n.ID]
 		if ok && n.Connected && n.Blocked == "" && n.ID != c.Exclude && held[n.ID] == "" &&
-			!slices.ContainsFunc(kept, func(s slot) bool { return s.id == n.ID }) {
-			candidates = append(candidates, n)
+			!slices.ContainsFunc(assigned, func(s slot) bool { return s.id == n.ID }) {
+			byLoad = append(byLoad, n)
 		}
 	}
-	slices.SortStableFunc(candidates, func(a, b Node) int { return copies[a.ID] - copies[b.ID] })
+	slices.SortStableFunc(byLoad, func(a, b Node) int { return copies[a.ID] - copies[b.ID] })
+	for _, n := range byLoad {
+		candidates = append(candidates, n.ID)
+	}
 
 	var placed []uuid.UUID
 	for _, s := range kept {
-		if s.move && len(candidates) > 0 {
-			placed = append(placed, candidates[0].ID)
+		switch {
+		case !s.move:
+			placed = append(placed, s.id)
+		case len(spare) > 0:
+			placed = append(placed, spare[0])
+			spare = spare[1:]
+		case len(candidates) > 0:
+			placed = append(placed, candidates[0])
 			candidates = candidates[1:]
-		} else {
+		default:
 			placed = append(placed, s.id)
 		}
 	}
 	for len(placed) < c.Placement.Copies && len(candidates) > 0 {
-		placed = append(placed, candidates[0].ID)
+		placed = append(placed, candidates[0])
 		candidates = candidates[1:]
 	}
 	return placed
 }
 
-// portClaims records which container holds each host port on each node, for
-// the containers placed so far.
+// portClaims records which container holds each host port on each node: for
+// earlier containers by their new decisions, for later ones by their current
+// assignments.
 type portClaims map[uuid.UUID]map[quadlet.HostPort]string
 
 func (p portClaims) add(node uuid.UUID, c Container) {
@@ -241,8 +277,8 @@ func (p portClaims) add(node uuid.UUID, c Container) {
 	}
 }
 
-// clash returns the first of ports that an earlier container holds on the
-// node, with that container's name.
+// clash returns the first of ports that a container recorded here holds on
+// the node, with that container's name.
 func (p portClaims) clash(node uuid.UUID, ports []quadlet.HostPort) (port string, owner string, ok bool) {
 	for _, hp := range ports {
 		if name, held := p[node][hp]; held {

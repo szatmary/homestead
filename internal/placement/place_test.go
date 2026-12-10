@@ -342,3 +342,49 @@ func TestFailoverMoveInPlace(t *testing.T) {
 	c.Assigned = ids(1, 2)
 	wantNodes(t, Place([]Node{node(1), away, node(3)}, []Container{c})["a"], 1, 3)
 }
+
+func TestPlaceFixpointWithDroppedLaterCopy(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	c := ctr("c", 0, 2)
+	c.Ports, c.Assigned = port, ids(1)
+	l := ctr("l", 1, 1)
+	l.Ports, l.Assigned, l.Placement.Nodes = port, ids(2), ids(1)
+	nodes := []Node{node(1), node(2)}
+	first := Place(nodes, []Container{c, l})
+	wantNodes(t, first["c"], 1, 2)
+	wantNodes(t, first["l"])
+	c.Assigned, l.Assigned = first["c"].Nodes, first["l"].Nodes
+	if second := Place(nodes, []Container{c, l}); !reflect.DeepEqual(first, second) {
+		t.Fatalf("not a fixpoint:\n%v\n%v", first, second)
+	}
+}
+
+func TestCopiesLoweredKeepsRunningSurplus(t *testing.T) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, time.Hour
+	c := ctr("a", 0, 2)
+	c.Assigned = ids(1, 2, 3)
+	other := ctr("b", 1, 1)
+	other.Assigned = ids(3)
+	other.Placement.Nodes = ids(3)
+	d := Place([]Node{away, node(2), node(3), node(4)}, []Container{c, other})["a"]
+	wantNodes(t, d, 3, 2)
+}
+
+func TestPlaceAllSkipsLaterRunningPort(t *testing.T) {
+	port := []quadlet.HostPort{{Port: 80, Proto: "tcp"}}
+	all := ctr("all", 0, 0)
+	all.Placement.All, all.Ports = true, port
+	l := ctr("l", 1, 1)
+	l.Ports, l.Assigned, l.Placement.Nodes = port, ids(2), ids(2)
+	d := Place([]Node{node(1), node(2)}, []Container{all, l})["all"]
+	wantNodes(t, d, 1)
+	wantReason(t, d, 2, "port 80/tcp is used here by l")
+}
+
+func TestMoveExcludeStaysWithoutCandidate(t *testing.T) {
+	c := ctr("a", 0, 1)
+	c.Placement.Failover = quadlet.FailoverStay
+	c.Assigned, c.Exclude = ids(1), id(1)
+	wantNodes(t, Place([]Node{node(1)}, []Container{c})["a"], 1)
+}
