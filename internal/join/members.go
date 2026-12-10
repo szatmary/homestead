@@ -27,8 +27,8 @@ import (
 // Members streams the member list to the calling node: see peer.proto. Only
 // a node that holds a store serves it; it must be served behind
 // transport.RequireNode. It sends the list when the call begins and again
-// after every change to a node or workload record, and checks before each send that the
-// caller is still an approved member.
+// after every change to a node or workload record, and checks before each
+// send that the caller is still an approved member.
 func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -52,9 +52,9 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 }
 
 // listChanged waits until stored announces a change to a node or workload
-// record, and takes every other change announced by then: the next list covers them.
-// It returns Unavailable if ctx ends first, as when this node stops, or the
-// store closes.
+// record, and takes every other change announced by then: the next list
+// covers them. It returns Unavailable if ctx ends first, as when this node
+// stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
 	changed := false
 	for {
@@ -82,8 +82,8 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload
-// record, with their stamps. A caller whose own record is
-// not among them as APPROVED is refused with PermissionDenied.
+// record, with their stamps. A caller whose own record is not among them as
+// APPROVED is refused with PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {

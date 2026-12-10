@@ -234,41 +234,50 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 	return m
 }
 
+// unknownState is a container's status that a heartbeat carried in a state
+// this build does not know: one added since, which a newer node reports.
+type unknownState struct {
+	container string
+	state     int32 // its number on the wire
+}
+
 // decodeHeartbeat returns the heartbeat that m carries, or an error that names
 // a field that is missing or malformed. The result passes check, which
-// refuses a tier outside 1 to 4.
-func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
+// refuses a tier outside 1 to 4. A container's status in a state this build
+// does not know is no error: the heartbeat goes without it, so the container
+// shows as no report from the sender, and unknown holds it.
+func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err error) {
 	if m == nil {
-		return Heartbeat{}, errors.New("heartbeat: missing")
+		return Heartbeat{}, nil, errors.New("heartbeat: missing")
 	}
 	from, err := ca.ParseNodeID(m.GetFrom())
 	if err != nil {
-		return Heartbeat{}, fieldError("from", err)
+		return Heartbeat{}, nil, fieldError("from", err)
 	}
-	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
+	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
-			return Heartbeat{}, fieldError("leader", err)
+			return Heartbeat{}, nil, fieldError("leader", err)
 		}
 	}
 	if m.GetPort() == 0 || m.GetPort() > 65535 {
-		return Heartbeat{}, fieldError("port", fmt.Errorf("%d is not a port", m.GetPort()))
+		return Heartbeat{}, nil, fieldError("port", fmt.Errorf("%d is not a port", m.GetPort()))
 	}
 	hb.Port = uint16(m.GetPort())
 	if hb.Wall, err = decodeTime(m.GetWall()); err != nil {
-		return Heartbeat{}, fieldError("wall", err)
+		return Heartbeat{}, nil, fieldError("wall", err)
 	}
 	if hb.Usage, err = decodeUsage(m.GetUsage()); err != nil {
-		return Heartbeat{}, err
+		return Heartbeat{}, nil, err
 	}
 	for i, p := range m.GetPeers() {
 		id, err := ca.ParseNodeID(p.GetId())
 		if err != nil {
-			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].id", i), err)
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("peers[%d].id", i), err)
 		}
 		addr, err := transport.ParseNodeAddr(p.GetAddr())
 		if err != nil {
-			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
 		}
 		hb.Peers = append(hb.Peers, PeerAddr{ID: id, Addr: addr})
 	}
@@ -276,54 +285,63 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 		field := fmt.Sprintf("skewed_peers[%d]", i)
 		id, err := ca.ParseNodeID(s)
 		if err != nil {
-			return Heartbeat{}, fieldError(field, err)
+			return Heartbeat{}, nil, fieldError(field, err)
 		}
 		if id == from {
-			return Heartbeat{}, fieldError(field, fmt.Errorf("node %s is the sender, which is never skewed against itself", id))
+			return Heartbeat{}, nil, fieldError(field, fmt.Errorf("node %s is the sender, which is never skewed against itself", id))
 		}
 		hb.SkewedPeers = append(hb.SkewedPeers, id)
 	}
 	for i, c := range m.GetChecks() {
 		if c.GetName() == "" {
-			return Heartbeat{}, fieldError(fmt.Sprintf("checks[%d].name", i), errors.New("empty"))
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("checks[%d].name", i), errors.New("empty"))
 		}
 		hb.Checks = append(hb.Checks, doctor.Check{Name: c.GetName(), OK: c.GetOk(), Found: c.GetFound(), Fix: c.GetFix(), Note: c.GetNote()})
 	}
 	for i, w := range m.GetWorkloads() {
-		ws, err := decodeWorkload(w, fmt.Sprintf("workloads[%d]", i))
-		if err != nil {
-			return Heartbeat{}, err
+		ws, known, err := decodeWorkload(w, fmt.Sprintf("workloads[%d]", i))
+		switch {
+		case err != nil:
+			return Heartbeat{}, nil, err
+		case !known:
+			unknown = append(unknown, unknownState{container: w.GetName(), state: int32(w.GetState())})
+		default:
+			hb.Workloads = append(hb.Workloads, ws)
 		}
-		hb.Workloads = append(hb.Workloads, ws)
 	}
 	if err := hb.check(); err != nil {
-		return Heartbeat{}, err
+		return Heartbeat{}, nil, err
 	}
-	return hb, nil
+	return hb, unknown, nil
 }
 
 // decodeWorkload returns the status that m carries, which the heartbeat
-// field named field holds.
-func decodeWorkload(m *pb.HeartbeatWorkload, field string) (workload.Status, error) {
+// field named field holds. A state this build does not know, one added
+// since, is no error: known is false, and the status is to be skipped.
+func decodeWorkload(m *pb.HeartbeatWorkload, field string) (ws workload.Status, known bool, err error) {
 	if m.GetName() == "" {
-		return workload.Status{}, fieldError(field+".name", errors.New("empty"))
+		return workload.Status{}, false, fieldError(field+".name", errors.New("empty"))
+	}
+	if _, ok := pb.WorkloadState_name[int32(m.GetState())]; !ok {
+		return workload.Status{}, false, nil
 	}
 	state, err := decodeWorkloadState(m.GetState())
 	if err != nil {
-		return workload.Status{}, fieldError(field+".state", err)
+		return workload.Status{}, false, fieldError(field+".state", err)
 	}
-	ws := workload.Status{Name: m.GetName(), State: state, Detail: m.GetDetail(), Restarts: int(m.GetRestarts())}
+	ws = workload.Status{Name: m.GetName(), State: state, Detail: m.GetDetail(), Restarts: int(m.GetRestarts())}
 	if ws.RunningSince, err = decodeOptionalTime(m.GetRunningSince()); err != nil {
-		return workload.Status{}, fieldError(field+".running_since", err)
+		return workload.Status{}, false, fieldError(field+".running_since", err)
 	}
 	if ws.NextStart, err = decodeOptionalTime(m.GetNextStart()); err != nil {
-		return workload.Status{}, fieldError(field+".next_start", err)
+		return workload.Status{}, false, fieldError(field+".next_start", err)
 	}
-	return ws, nil
+	return ws, true, nil
 }
 
-// decodeWorkloadState refuses the states that are for public views only, as
-// well as UNSPECIFIED and any value this build does not know.
+// decodeWorkloadState returns s, a state this build knows, as a node reports
+// it, and refuses the states that no node reports: UNSPECIFIED, and those
+// for public views only.
 func decodeWorkloadState(s pb.WorkloadState) (workload.State, error) {
 	switch s {
 	case pb.WorkloadState_WORKLOAD_STATE_RUNNING:

@@ -44,11 +44,11 @@ import (
 // now, so that the tool's check of a node's certificate, which reads the real
 // time, passes; none is advanced, so no timer of a node fires.
 
-// patience bounds the wait for something a daemon does on its own, on a
-// machine that may be loaded.
 // testVersion is the Homestead version of the nodes these tests make.
 const testVersion = "v0.0.0-test"
 
+// patience bounds the wait for something a daemon does on its own, on a
+// machine that may be loaded.
 const patience = time.Minute
 
 // password is the admin password the tests set.

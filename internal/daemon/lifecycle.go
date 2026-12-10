@@ -367,7 +367,8 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // removal"). The cluster first records it as REMOVED, under both rules of
 // spec §12: a node that leads removes itself after a hand-off (handOff), and
 // any other asks the leader to (join.Leave). Leave then returns nil, and Run
-// deletes the node's cluster files, and ends with ErrNodeRemoved. A leader
+// stops and removes the node's containers, then deletes its cluster files,
+// and ends with ErrNodeRemoved (removed). A leader
 // whose removal is written, but not confirmed by the peer it handed off to,
 // returns ErrHandoffUnconfirmed: it keeps its files until a peer confirms
 // the removal, and then Run ends so; a hand-off that brought no peer up to
@@ -484,7 +485,8 @@ func (c *Core) stay() {
 
 // leave ends this node's membership with cause, which satisfies
 // errors.Is(cause, errLeft): Run's leaving task ends the run with it, and Run
-// deletes the node's cluster files (removed). A cause already waiting wins.
+// stops and removes the node's containers, then deletes its cluster files
+// (removed). A cause already waiting wins.
 func (c *Core) leave(cause error) {
 	select {
 	case c.leaving <- cause:

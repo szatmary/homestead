@@ -130,7 +130,10 @@ func (Priority) EnumDescriptor() ([]byte, []int) {
 }
 
 // WorkloadState is the state of a container on a node. NO_REPORT and OFFLINE
-// are for public views only: a node never reports them.
+// are for public views only: a node never reports them. A later build may
+// add a state: a node of an older build skips a status in a state it does
+// not know, and shows that container on the node that reported it as
+// NO_REPORT.
 type WorkloadState int32
 
 const (

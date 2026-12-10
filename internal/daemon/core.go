@@ -298,7 +298,8 @@ type Core struct {
 	// (learnOwnRecord).
 	refusals chan uuid.UUID
 	// leaving carries the end of this node's membership, as Leave decides
-	// it: Run deletes the node's cluster files and returns ErrNodeRemoved.
+	// it: Run stops and removes the node's containers, then deletes its
+	// cluster files, and returns ErrNodeRemoved (removed).
 	leaving chan error
 	// departing is set once Leave asks the cluster to remove this node
 	// (depart), and cleared if Leave finds that it did not (stay). Meanwhile
@@ -329,8 +330,8 @@ type Core struct {
 	// each run of the node's tasks runs (runWorkloads): what it reports, and
 	// remembers of each container, outlasts a role change. reconciling is
 	// held while it runs, and while every container is removed
-	// (removeWorkloads), which so never comes while a pass could write a file
-	// back.
+	// (removeWorkloads), so that the removal never runs while a pass could
+	// write a file back.
 	reconciler  *workload.Reconciler
 	reconciling sync.Mutex
 	// listMu serializes the reloads of the reconciler's list from the store

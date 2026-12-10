@@ -2,6 +2,7 @@ package membership
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func doctored() Report {
 
 func TestHeartbeatCarriesChecksAndWorkloads(t *testing.T) {
 	hb := heartbeat(a, doctored(), start)
-	got, err := decodeHeartbeat(wire(hb))
+	got, _, err := decodeHeartbeat(wire(hb))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestHeartbeatCarriesVersion(t *testing.T) {
 		r := idle
 		r.Version = version
 		hb := heartbeat(a, r, start)
-		got, err := decodeHeartbeat(wire(hb))
+		got, _, err := decodeHeartbeat(wire(hb))
 		if err != nil {
 			t.Fatalf("version %q: %v", version, err)
 		}
@@ -96,7 +97,6 @@ func TestDecodeRefusesBadWorkload(t *testing.T) {
 		{"unspecified state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_UNSPECIFIED }, "workloads[0].state"},
 		{"no-report state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_NO_REPORT }, "workloads[0].state"},
 		{"offline state", func(m *pb.Heartbeat) { ok(m).State = pb.WorkloadState_WORKLOAD_STATE_OFFLINE }, "workloads[0].state"},
-		{"unknown state", func(m *pb.Heartbeat) { ok(m).State = 99 }, "workloads[0].state"},
 		{"empty name", func(m *pb.Heartbeat) { ok(m).Name = "" }, "workloads[0].name"},
 		{"invalid running_since", func(m *pb.Heartbeat) { ok(m).RunningSince = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].running_since"},
 		{"invalid next_start", func(m *pb.Heartbeat) { ok(m).NextStart = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].next_start"},
@@ -106,11 +106,32 @@ func TestDecodeRefusesBadWorkload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := wire(heartbeat(a, doctored(), start))
 			tt.change(m)
-			hb, err := decodeHeartbeat(m)
+			hb, _, err := decodeHeartbeat(m)
 			if err == nil || !strings.Contains(err.Error(), tt.field) {
 				t.Fatalf("decoded %+v, err = %v, want an error naming %q", hb, err, tt.field)
 			}
 		})
+	}
+}
+
+// A container's status in a state this build does not know, which a newer
+// build may add, refuses nothing: the heartbeat decodes without it, which
+// leaves the container with no report from the sender, and the status is
+// returned apart, for the Runner to log.
+func TestDecodeSkipsAStateThisBuildDoesNotKnow(t *testing.T) {
+	hb := heartbeat(a, doctored(), start)
+	m := wire(hb)
+	m.GetWorkloads()[1].State = 99 // db's
+	got, unknown, err := decodeHeartbeat(m)
+	if err != nil {
+		t.Fatalf("a heartbeat with a state this build does not know is refused: %v", err)
+	}
+	hb.Workloads = slices.DeleteFunc(slices.Clone(hb.Workloads), func(s workload.Status) bool { return s.Name == "db" })
+	if !reflect.DeepEqual(got, hb) {
+		t.Errorf("decoded\n%+v\nwant it without db's status\n%+v", got, hb)
+	}
+	if want := []unknownState{{container: "db", state: 99}}; !slices.Equal(unknown, want) {
+		t.Errorf("the statuses in states this build does not know are %+v, want %+v", unknown, want)
 	}
 }
 
@@ -134,7 +155,7 @@ func TestHeartbeatSurvivesTheWire(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := decodeHeartbeat(wire(tt.hb))
+			got, _, err := decodeHeartbeat(wire(tt.hb))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +201,7 @@ func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 		t.Run(addr, func(t *testing.T) {
 			m := wire(heartbeat(a, idle, start))
 			m.Peers = []*pb.PeerAddr{{Id: c.String(), Addr: "10.0.0.3:7443"}, {Id: b.String(), Addr: addr}}
-			_, err := decodeHeartbeat(m)
+			_, _, err := decodeHeartbeat(m)
 			if err == nil || !strings.Contains(err.Error(), "field peers[1].addr") || !strings.Contains(err.Error(), strconv.Quote(addr)) {
 				t.Fatalf("err = %v, want one naming field peers[1].addr and the address %q", err, addr)
 			}
@@ -191,7 +212,7 @@ func TestDecodeRefusesBadPeerAddress(t *testing.T) {
 func TestDecodeKeepsTheCanonicalPeerAddress(t *testing.T) {
 	m := wire(heartbeat(a, idle, start))
 	m.Peers = []*pb.PeerAddr{{Id: b.String(), Addr: "Kitchen.Local:07443"}}
-	hb, err := decodeHeartbeat(m)
+	hb, _, err := decodeHeartbeat(m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +258,7 @@ func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := tt.change(proto.CloneOf(valid()))
-			hb, err := decodeHeartbeat(m)
+			hb, _, err := decodeHeartbeat(m)
 			if err == nil {
 				t.Fatalf("decoded %+v, want an error naming %q", hb, tt.field)
 			}

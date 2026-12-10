@@ -439,8 +439,9 @@ func (c *Core) SelfReport() membership.Report {
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
 // Doctor's latest checks, and the state of each of its containers
-// (workloads.go); its version; and whether its store's clock is ahead (aheadOfWall): its
-// peers then treat the pair as skewed until it resyncs (resync.go).
+// (workloads.go); its version; and whether its store's clock is ahead
+// (aheadOfWall): its peers then treat the pair as skewed until it resyncs
+// (resync.go).
 func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {

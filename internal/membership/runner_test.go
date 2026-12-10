@@ -18,6 +18,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 const (
@@ -32,7 +33,7 @@ func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
 	n := newNode(newNetwork(), clk, self, "", me)
 	caller := report(4, false)
 
-	got, err := n.runner.answer(a, Heartbeat{From: a, Report: caller, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}})
+	got, err := n.runner.answer(a, Heartbeat{From: a, Report: caller, Wall: clk.Now(), Peers: []PeerAddr{{ID: b, Addr: addrB}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestHeartbeatReportsTheSkewedPeers(t *testing.T) {
 	n.table.Observe(heartbeat(b, idle, clk.Now()))
 	n.table.MarkSkewed(b)
 	n.table.Observe(heartbeat(d, idle, clk.Now()))
-	got, err := n.runner.answer(a, heartbeat(a, idle, clk.Now()))
+	got, err := n.runner.answer(a, heartbeat(a, idle, clk.Now()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestHeartbeatReportsTheSkewedPeers(t *testing.T) {
 
 func TestAnswerRefusesForgedSender(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
-	_, err := n.runner.answer(a, heartbeat(b, idle, start))
+	_, err := n.runner.answer(a, heartbeat(b, idle, start), nil)
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("err = %v, want PermissionDenied", err)
 	}
@@ -82,7 +83,7 @@ func TestAnswerRefusesForgedSender(t *testing.T) {
 func TestAnswerRefusesOwnHeartbeat(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
 	for _, caller := range []uuid.UUID{self, a} {
-		_, err := n.runner.answer(caller, heartbeat(self, idle, start))
+		_, err := n.runner.answer(caller, heartbeat(self, idle, start), nil)
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("caller %s: err = %v, want InvalidArgument", caller, err)
 		}
@@ -129,7 +130,7 @@ func TestSelfStatusMustBeValid(t *testing.T) {
 					t.Fatal("answering with the status did not panic")
 				}
 			}()
-			n.runner.answer(a, heartbeat(a, idle, start))
+			n.runner.answer(a, heartbeat(a, idle, start), nil)
 		})
 	}
 }
@@ -253,7 +254,7 @@ func TestRunnerHealsTheAddressOfAPeerThatOnlyCallsIn(t *testing.T) {
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 	n.log.waitForRecord(t, func(r logged) bool { return r.kind() == "call-failed-unavailable" }, "the call to b's old address to fail")
-	if _, err := n.runner.answer(b, heartbeat(b, idle, clk.Now())); err != nil {
+	if _, err := n.runner.answer(b, heartbeat(b, idle, clk.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -341,6 +342,81 @@ func TestRunnerLogsTransitionsOnly(t *testing.T) {
 		if got[i].attrs["peer"].String() != b.String() || got[i].attrs["addr"].String() != addrB {
 			t.Errorf("record %d does not name peer %s at %s: %+v", i, b, addrB, got[i])
 		}
+	}
+}
+
+// A peer's reply that reports a container in a state this build does not
+// know, a newer build's, is observed without that container's status, and
+// logged at Warn, naming the peer, the container and the state's number,
+// once until that changes; its end is logged at Info.
+func TestRunnerLogsUnknownStatesOnce(t *testing.T) {
+	clk := clock.NewFake(start)
+	net := newNetwork()
+	states := []pb.WorkloadState{99, 99, 98, pb.WorkloadState_WORKLOAD_STATE_RUNNING}
+	calls := make(chan int, 1)
+	var made atomic.Int32
+	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+		i := int(made.Add(1)) - 1
+		calls <- i
+		if i >= len(states) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		resp := reply(clk, b, idle)
+		resp.Heartbeat.Workloads = []*pb.HeartbeatWorkload{{Name: "web", State: states[i]}}
+		return resp, nil
+	})
+	n := newNode(net, clk, a, addrA, worker)
+	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
+	n.run(t)
+
+	for range states {
+		receive(t, calls, "the next heartbeat to b")
+		clk.Advance(Interval)
+	}
+	receive(t, calls, "the heartbeat after the last scripted one")
+
+	got := n.log.all()
+	const unknownMsg = "the peer reports containers in states this build does not know, a newer build's: this node shows them as no report from it"
+	want := []struct {
+		level   slog.Level
+		message string
+		err     string
+	}{
+		{slog.LevelWarn, unknownMsg, "container web in state 99"},
+		{slog.LevelWarn, unknownMsg, "container web in state 98"},
+		{slog.LevelInfo, "the peer reports its containers in states this build knows again", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("logged %d records, want %d: %v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].level != w.level || got[i].message != w.message || got[i].attrs["peer"].String() != b.String() {
+			t.Errorf("record %d = %v, want level %v, %q, naming peer %s", i, got[i], w.level, w.message, b)
+		}
+		if err, ok := got[i].attrs["err"]; ok != (w.err != "") || ok && err.String() != w.err {
+			t.Errorf("record %d = %v, want the error %q", i, got[i], w.err)
+		}
+	}
+	p, ok := n.table.Peer(b)
+	if want := []workload.Status{{Name: "web", State: workload.StateRunning}}; !ok || !reflect.DeepEqual(p.Workloads, want) {
+		t.Errorf("b's last heartbeat carries %+v, want %+v", p.Workloads, want)
+	}
+}
+
+// A heartbeat a peer sends in is logged alike, as it is observed.
+func TestAnswerLogsUnknownStatesOnce(t *testing.T) {
+	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
+	unknown := []unknownState{{container: "web", state: 99}, {container: "db", state: 99}}
+	for range 2 {
+		if _, err := n.runner.answer(a, heartbeat(a, idle, start), unknown); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := n.log.all()
+	if len(got) != 1 || got[0].level != slog.LevelWarn || got[0].attrs["peer"].String() != a.String() ||
+		got[0].attrs["err"].String() != "container web in state 99, container db in state 99" {
+		t.Errorf("logged %v, want one warning naming peer %s, and each container and its state", got, a)
 	}
 }
 

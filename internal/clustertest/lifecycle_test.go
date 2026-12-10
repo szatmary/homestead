@@ -30,6 +30,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // Role changes, removal, leaving, and a clock that was ahead (spec §12).
@@ -131,6 +132,26 @@ func (c *Cluster) wiped(n *Node) {
 	}
 }
 
+// runs returns a condition that holds once n runs the container name.
+func runs(n *Node, name string) func() bool {
+	return func() bool { return n.engine.Unit(name).Active == "active" }
+}
+
+// keptRunning fails the test unless n's engine was asked neither to remove
+// nor to start the container name since the last Take, and its unit is
+// active since since, as it was.
+func keptRunning(t *testing.T, n *Node, name string, since time.Time) {
+	t.Helper()
+	for _, call := range n.engine.Take() {
+		if call == "Remove "+name || call == "Start "+name || call == "Restart "+name {
+			t.Errorf("%s's engine was called %q, want %s left running", n.Name, call, name)
+		}
+	}
+	if u := n.engine.Unit(name); u.Active != "active" || !u.ActiveSince.Equal(since) {
+		t.Errorf("%s's unit of %s is %+v, want it active since %v, as it was", n.Name, name, u, since)
+	}
+}
+
 // stillRunning fails the test if n has stopped.
 func stillRunning(t *testing.T, n *Node) {
 	t.Helper()
@@ -145,8 +166,9 @@ func stillRunning(t *testing.T, n *Node) {
 // A worker that a leader ranks is promoted (spec §17 [9]): it creates its
 // store, merges, and unwraps the data key from the wrap the leader's
 // housekeeping writes for it. No call carries the data key itself (spec §17
-// [16]). Once its probation has passed, with the others stopped, it leads,
-// and opens the CA key.
+// [16]). Its containers run on throughout: its store starts with the
+// workload records too (spec §6.3). Once its probation has passed, with the
+// others stopped, it leads, and opens the CA key.
 func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -154,10 +176,16 @@ func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, worker), "the worker does not take the first node to lead")
+		writeWorkload(t, leader, "hello", examples.Hello())
+		c.Eventually(runs(worker, "hello"), "the worker does not run hello")
+		since := worker.engine.Unit("hello").ActiveSince
+		worker.engine.Take()
 
 		setPriority(t, leader, worker, pb.Priority_PRIORITY_AVOID)
 		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
 		c.Advance(twoRounds) // the promoted node merges with the leader, and follows it
+		c.Advance(workload.PassInterval)
+		keptRunning(t, worker, "hello", since)
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
@@ -424,7 +452,9 @@ func discardedNothing(t *testing.T, n *Node) {
 // A leader-eligible node that does not lead, demoted by the leader, learns
 // its own record from the leader that now refuses its records, becomes a
 // worker, and runs on; the leader's housekeeping deletes its wrap, and the
-// leader leads on. It wrote nothing, so it loses nothing.
+// leader leads on. It wrote nothing, so it loses nothing. It runs the
+// container the leader wrote, as replication brings it, and runs it on
+// throughout.
 func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -432,6 +462,10 @@ func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 		member := c.AddMember(pb.Priority_PRIORITY_AVOID, 3)
 		c.Advance(probation + oneRound)
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
+		writeWorkload(t, leader, "hello", examples.Hello())
+		c.Eventually(runs(member, "hello"), "the ranked follower does not run the container the leader wrote")
+		since := member.engine.Unit("hello").ActiveSince
+		member.engine.Take()
 		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
 		if err != nil {
 			t.Fatal(err)
@@ -448,6 +482,35 @@ func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 		c.Advance(twoRounds)
 		c.Eventually(leads(leader, leader, member), "the leader does not lead the demoted member")
 		discardedNothing(t, member)
+		c.Advance(workload.PassInterval)
+		keptRunning(t, member, "hello", since)
+	})
+}
+
+// A container whose record the leader deletes is removed from every node:
+// from a ranked follower, as replication brings the deletion, and from a
+// worker, as its member list does (spec §6.4, step 3).
+func TestDeletedWorkloadIsRemovedEverywhere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		follower := c.AddMember(pb.Priority_PRIORITY_AVOID, 3)
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 4)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(leader, leader, follower, worker), "the first node does not lead")
+		nodes := []*Node{leader, follower, worker}
+		writeWorkload(t, leader, "hello", examples.Hello())
+		for _, n := range nodes {
+			c.Eventually(runs(n, "hello"), n.Name+" does not run hello")
+		}
+
+		if err := leader.Core.Delete(store.Key{Kind: store.KindWorkload, ID: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			c.Eventually(func() bool { return len(n.engine.Files()) == 0 && !n.engine.Unit("hello").Found },
+				n.Name+" still has hello once its record is deleted")
+		}
 	})
 }
 

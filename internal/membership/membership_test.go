@@ -261,11 +261,11 @@ func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*p
 // no remote addresses, so it learns none from the call.
 func handlerOf(r *Runner) handler {
 	return func(_ context.Context, from uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		hb, err := decodeHeartbeat(req.GetHeartbeat())
+		hb, unknown, err := decodeHeartbeat(req.GetHeartbeat())
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
-		reply, err := r.answer(from, hb)
+		reply, err := r.answer(from, hb, unknown)
 		if err != nil {
 			return nil, err
 		}

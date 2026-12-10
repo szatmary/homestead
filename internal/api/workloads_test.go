@@ -315,6 +315,19 @@ func TestUpdateStaleVersion(t *testing.T) {
 	wantCode(t, "Update of a missing container", err, connect.CodeNotFound, "missing")
 }
 
+// An Update without a version names no read to check: it is refused as a bad
+// request, not as a change since a read, and the stored file stays.
+func TestUpdateWithoutVersion(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	create(t, s, "hello", string(examples.Hello()))
+	_, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Source: fileSource(whoami)})
+	wantCode(t, "Update without a version", err, connect.CodeInvalidArgument, "version is required")
+	if stored, _, _ := records.WorkloadNamed(n.st, "hello"); !bytes.Equal(stored.Rec.GetFile(), examples.Hello()) {
+		t.Errorf("the refused Update changed the stored file to\n%s", stored.Rec.GetFile())
+	}
+}
+
 // The version is checked under the write lock, in the same step as the
 // write: an Update whose container changes after Update read it is refused.
 func TestUpdateChecksTheVersionUnderTheWriteLock(t *testing.T) {

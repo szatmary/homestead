@@ -63,7 +63,11 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 // still at the version the caller read: the check and the write are one step
 // under the node's write lock. A definition given as fields edits the stored
 // file, which the version names, so that what the fields do not name stays.
+// An Update without a version is refused: it names no read to check.
 func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
+	if req.GetVersion() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "version is required")
+	}
 	name := req.GetName()
 	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
 	if err != nil {
