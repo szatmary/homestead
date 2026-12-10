@@ -199,7 +199,7 @@ func TestSealedStoreNoKeyFailsToLoad(t *testing.T) {
 		}
 		t.Fatal("NewCore on a sealed store with no usable wrap of the data key succeeded, want an error")
 	}
-	if name := "setting/" + records.SettingProbationSeconds; !errors.Is(err, store.ErrNoSealer) || !strings.Contains(err.Error(), name) {
-		t.Fatalf("NewCore = %v, want ErrNoSealer naming %s", err, name)
+	if name := "setting/" + records.SettingProbationSeconds; !errors.Is(err, store.ErrNoSealer) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), dk.ID) {
+		t.Fatalf("NewCore = %v, want ErrNoSealer naming %s and the current data key, %s", err, name, dk.ID)
 	}
 }

@@ -498,7 +498,7 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	// After hold, which sets the store's sealer if this node holds the data
 	// key: the probation period is a setting, which the store keeps sealed.
 	if err := c.reloadProbation(); err != nil {
-		return err
+		return noUsableKey(s, err)
 	}
 	c.id = id // last: a Core with an identity is a member
 	return nil
