@@ -346,38 +346,45 @@ func TestRunnerLogsTransitionsOnly(t *testing.T) {
 }
 
 // A peer's reply that reports a container in a state this build does not
-// know, a newer build's, is observed without that container's status, and
-// logged at Warn, naming the peer, the container and the state's number,
-// once until that changes; its end is logged at Info.
-func TestRunnerLogsUnknownStatesOnce(t *testing.T) {
+// know, a newer build's, or its disk in such an encryption, is observed
+// without that container's status, or without the disk, and logged at Warn,
+// naming the peer and each value, once until that changes; its end is
+// logged at Info.
+func TestRunnerLogsUnknownValuesOnce(t *testing.T) {
 	clk := clock.NewFake(start)
 	net := newNetwork()
-	states := []pb.WorkloadState{99, 99, 98, pb.WorkloadState_WORKLOAD_STATE_RUNNING}
+	encrypted := pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED
+	running := pb.WorkloadState_WORKLOAD_STATE_RUNNING
+	replies := []struct {
+		state pb.WorkloadState
+		disk  pb.DiskEncryption
+	}{{99, encrypted}, {99, encrypted}, {98, encrypted}, {running, 97}, {running, encrypted}}
 	calls := make(chan int, 1)
 	var made atomic.Int32
 	net.listen(addrB, func(ctx context.Context, _ uuid.UUID, _ *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
 		i := int(made.Add(1)) - 1
 		calls <- i
-		if i >= len(states) {
+		if i >= len(replies) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
 		resp := reply(clk, b, idle)
-		resp.Heartbeat.Workloads = []*pb.HeartbeatWorkload{{Name: "web", State: states[i]}}
+		resp.Heartbeat.Workloads = []*pb.HeartbeatWorkload{{Name: "web", State: replies[i].state}}
+		resp.Heartbeat.DiskEncryption = replies[i].disk
 		return resp, nil
 	})
 	n := newNode(net, clk, a, addrA, worker)
 	mustHint(t, n.table, PeerAddr{ID: b, Addr: addrB})
 	n.run(t)
 
-	for range states {
+	for range replies {
 		receive(t, calls, "the next heartbeat to b")
 		clk.Advance(Interval)
 	}
 	receive(t, calls, "the heartbeat after the last scripted one")
 
 	got := n.log.all()
-	const unknownMsg = "the peer reports containers in states this build does not know, a newer build's: this node shows them as no report from it"
+	const unknownMsg = "the peer reports values this build does not know, a newer build's: this node shows them as no report from it"
 	want := []struct {
 		level   slog.Level
 		message string
@@ -385,7 +392,8 @@ func TestRunnerLogsUnknownStatesOnce(t *testing.T) {
 	}{
 		{slog.LevelWarn, unknownMsg, "container web in state 99"},
 		{slog.LevelWarn, unknownMsg, "container web in state 98"},
-		{slog.LevelInfo, "the peer reports its containers in states this build knows again", ""},
+		{slog.LevelWarn, unknownMsg, "disk encryption 97"},
+		{slog.LevelInfo, "the peer reports only values this build knows again", ""},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("logged %d records, want %d: %v", len(got), len(want), got)
@@ -399,15 +407,15 @@ func TestRunnerLogsUnknownStatesOnce(t *testing.T) {
 		}
 	}
 	p, ok := n.table.Peer(b)
-	if want := []workload.Status{{Name: "web", State: workload.StateRunning}}; !ok || !reflect.DeepEqual(p.Workloads, want) {
-		t.Errorf("b's last heartbeat carries %+v, want %+v", p.Workloads, want)
+	if want := []workload.Status{{Name: "web", State: workload.StateRunning}}; !ok || !reflect.DeepEqual(p.Workloads, want) || p.Disk.Encryption != encrypted {
+		t.Errorf("b's last heartbeat carries %+v and disk %v, want %+v and %v", p.Workloads, p.Disk.Encryption, want, encrypted)
 	}
 }
 
 // A heartbeat a peer sends in is logged alike, as it is observed.
-func TestAnswerLogsUnknownStatesOnce(t *testing.T) {
+func TestAnswerLogsUnknownValuesOnce(t *testing.T) {
 	n := newNode(newNetwork(), clock.NewFake(start), self, "", worker)
-	unknown := []unknownState{{container: "web", state: 99}, {container: "db", state: 99}}
+	unknown := []unknownValue{"container web in state 99", "container db in state 99"}
 	for range 2 {
 		if _, err := n.runner.answer(a, heartbeat(a, idle, start), unknown); err != nil {
 			t.Fatal(err)
