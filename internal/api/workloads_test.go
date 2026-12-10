@@ -148,11 +148,17 @@ func (n *fakeNode) addNode(t *testing.T, id uuid.UUID, name string, state pb.Nod
 	t.Helper()
 	rec := recordstest.Node(t, id, state, pb.Priority_PRIORITY_NORMAL)
 	rec.Name = name
+	n.putNode(t, rec)
+}
+
+// putNode stores rec as a node record.
+func (n *fakeNode) putNode(t *testing.T, rec *pb.NodeRecord) {
+	t.Helper()
 	value, err := proto.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindNode, ID: id.String()}, value, false); err != nil {
+	if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindNode, ID: rec.GetId()}, value, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -716,6 +722,48 @@ func TestNodeVersion(t *testing.T) {
 	want := map[string]string{"self": "v0.0.0-20261205205953-1e615bf69afa", "heard": "v0.3.0", "silent": "", "pending": ""}
 	if !maps.Equal(got, want) {
 		t.Errorf("the versions of the nodes = %q, want %q", got, want)
+	}
+}
+
+// Node.disk_encryption is a PENDING node's from the facts it sent, the
+// answering node's own from its report, and a peer's from its latest
+// heartbeat. It is never UNSPECIFIED: a peer whose daemon predates the
+// field, and one not heard from, are UNKNOWN, each with its reason.
+func TestNodeDisk(t *testing.T) {
+	n := newFakeNode(t)
+	pending, heard, old, silent := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	rec := recordstest.Node(t, pending, pb.NodeState_NODE_STATE_PENDING, pb.Priority_PRIORITY_NORMAL)
+	rec.Name = "pending"
+	rec.Facts = &pb.Facts{DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED}
+	n.putNode(t, rec)
+	n.addNode(t, heard, "heard", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, old, "old", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, silent, "silent", pb.NodeState_NODE_STATE_APPROVED)
+	n.setReport(membership.Report{Disk: nodeinfo.DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "no sysfs"}})
+	n.hear(heard, membership.Report{Disk: nodeinfo.DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED}})
+	n.hear(old, membership.Report{})
+
+	v, err := nodesService{node: n, history: nodeinfo.NewHistory()}.view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type disk struct {
+		encryption pb.DiskEncryption
+		reason     string
+	}
+	got := map[string]disk{}
+	for _, node := range v.nodes {
+		got[node.GetName()] = disk{node.GetDiskEncryption(), node.GetDiskEncryptionReason()}
+	}
+	want := map[string]disk{
+		"pending": {pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, ""},
+		"self":    {pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, "no sysfs"},
+		"heard":   {pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, ""},
+		"old":     {pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, "its Homestead doesn't report it"},
+		"silent":  {pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, "not heard from yet"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the disk encryption of the nodes = %v, want %v", got, want)
 	}
 }
 

@@ -35,6 +35,14 @@ enum WorkloadState {
   WORKLOAD_STATE_OFFLINE = 7; // public views only: the node is not connected
 }
 
+// DiskEncryption is whether a node's data-directory disk is encrypted at rest.
+enum DiskEncryption {
+  DISK_ENCRYPTION_UNSPECIFIED = 0; // sent by a node built before the field
+  DISK_ENCRYPTION_ENCRYPTED = 1;
+  DISK_ENCRYPTION_NOT_ENCRYPTED = 2;
+  DISK_ENCRYPTION_UNKNOWN = 3; // the node can't tell; the reason says why
+}
+
 message Disk {
   string mount = 1;
   uint64 total_bytes = 2;
@@ -51,6 +59,8 @@ message Facts {
   string gpu_model = 8;
   bool battery = 9;
   bool wired = 10;
+  DiskEncryption disk_encryption = 11; // whether the data directory's disk is encrypted, probed at daemon start
+  string disk_encryption_reason = 12; // why the node can't tell; empty unless UNKNOWN
 }
 
 message NodeRecord {

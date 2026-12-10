@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,7 +110,7 @@ func newRenewing(t *testing.T) *renewing {
 func (r *renewing) follower(t *testing.T, leader uuid.UUID, addr string, known bool) membership.PeerAddr {
 	t.Helper()
 	n := r.nodes.AddNode(t)
-	served := servePeer(t, n, peers{joins: join.NewServer(notLeading{Core: r.core, leader: leader, addr: addr, known: known})})
+	served := servePeer(t, n, peers{joins: join.NewServer(notLeading{Core: r.core, leader: leader, addr: addr, known: known}, slog.New(slog.DiscardHandler))})
 	return membership.PeerAddr{ID: n.ID, Addr: served}
 }
 
@@ -183,8 +184,8 @@ func TestRenewAsksEachNodeOnce(t *testing.T) {
 	// Each names the other, at an address known only once both serve.
 	firstDeps := &notLeading{Core: r.core, leader: second.ID, known: true}
 	secondDeps := &notLeading{Core: r.core, leader: first.ID, known: true}
-	firstAddr := servePeer(t, first, peers{joins: join.NewServer(firstDeps)})
-	secondAddr := servePeer(t, second, peers{joins: join.NewServer(secondDeps)})
+	firstAddr := servePeer(t, first, peers{joins: join.NewServer(firstDeps, slog.New(slog.DiscardHandler))})
+	secondAddr := servePeer(t, second, peers{joins: join.NewServer(secondDeps, slog.New(slog.DiscardHandler))})
 	firstDeps.addr, secondDeps.addr = secondAddr, firstAddr
 
 	var called calls

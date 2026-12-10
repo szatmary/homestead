@@ -3,7 +3,6 @@ package daemon
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -202,13 +201,14 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.S
 // held. A node that leads holds a store; one that became a worker since it
 // last led, or was removed, holds none, and refuses the write with an error
 // that is both ErrNotLeader, as every write that finds the node not leading
-// is, and ErrNoStore, as every read of a store it does not hold is. The store
-// changes only under writeMu (release, replaceStore), so it stays the node's
-// until writeMu is released.
+// is, and ErrNoStore, as every read of a store it does not hold is
+// (heldOrNone): a node that compacts its store holds none meanwhile too. The
+// store changes only under writeMu (release, replaceStore), so it stays the
+// node's until writeMu is released.
 func (c *Core) writable() (*holding, error) {
-	h := c.held.Load()
-	if h == nil {
-		return nil, fmt.Errorf("%w: %w", ErrNotLeader, ErrNoStore)
+	h, err := c.heldOrNone()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotLeader, err)
 	}
 	return h, nil
 }
@@ -217,11 +217,21 @@ func (c *Core) writable() (*holding, error) {
 // it held none. It waits for the uses of the store under way through
 // WithStore (roleMu), and for the write under way, if any (writeMu), so that
 // nothing uses the store, and no write is made to it, once it is released.
-func (c *Core) release() *holding {
+func (c *Core) release() *holding { return c.releaseFor(false) }
+
+// releaseToCompact releases the store as release does, to compact it
+// (compaction): until the compaction clears compacting, a call that finds no
+// store says the node is compacting it (heldOrNone).
+func (c *Core) releaseToCompact() *holding { return c.releaseFor(true) }
+
+// releaseFor releases the store, for release and releaseToCompact, and sets
+// compacting as it does, so that the two change together.
+func (c *Core) releaseFor(compacting bool) *holding {
 	c.roleMu.Lock()
 	defer c.roleMu.Unlock()
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	c.compacting.Store(compacting)
 	return c.held.Swap(nil)
 }
 
@@ -261,10 +271,11 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
-// view for a node record, the keyring for a key wrap or the setting that
-// names the current data key, the probation period for its setting, and the
-// reconciler's list for a workload record. Records of any other kind change
-// nothing here. It is safe to call more than once for the same record.
+// view for a node record, the keyring, and the store's sealer, for a key wrap
+// or the setting that names the current data key, the probation period for
+// its setting, and the reconciler's list for a workload record. Records of
+// any other kind change nothing here. It is safe to call more than once for
+// the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
@@ -299,8 +310,11 @@ func (c *Core) reload() error {
 }
 
 // refreshKeyring refreshes the keyring from the store, reports the wraps for
-// this node that do not unwrap (reportUnusable), and tells eligibility
-// whether this node holds the current data key (spec §12). Unusable wraps
+// this node that do not unwrap (reportUnusable), tells eligibility whether
+// this node holds the current data key (spec §12), and has the store seal
+// what it keeps under that key while this node holds it, and keep it plain
+// while it does not (spec §7.6). It then wakes the sealing task (sealStore),
+// which seals in place what the store kept plain meanwhile. Unusable wraps
 // are not an error: only the addressee can tell a wrap is bad, so one bad
 // wrap from a faulty leader would otherwise stop the node, and stop it again
 // at every start.
@@ -313,11 +327,17 @@ func (c *Core) refreshKeyring() error {
 		return err
 	}
 	c.reportUnusable(unusable)
-	holds, err := h.keyring.HoldsCurrent(h.store)
+	dk, holds, err := h.keyring.HeldCurrent(h.store)
 	if err != nil {
 		return err
 	}
 	c.eligibility.SetHoldsKey(holds)
+	if holds {
+		h.store.SetSealer(secrets.NewValueSealer(h.keyring, dk))
+	} else {
+		h.store.SetSealer(nil)
+	}
+	wake(c.sealDue)
 	return nil
 }
 
@@ -384,19 +404,10 @@ func wake(ch chan struct{}) {
 func (c *Core) reloadProbation() error {
 	c.probationMu.Lock()
 	defer c.probationMu.Unlock()
-	p, err := probationOf(c.heldStore("reloadProbation").store)
+	p, err := records.Probation(c.heldStore("reloadProbation").store)
 	if err != nil {
-		return err
+		return fmt.Errorf("daemon: load the probation period: %w", err)
 	}
 	c.probation.Store(int64(p))
 	return nil
-}
-
-// probationOf returns the probation period that s records.
-func probationOf(s *store.Store) (time.Duration, error) {
-	p, err := records.Probation(s)
-	if err != nil {
-		return 0, fmt.Errorf("daemon: load the probation period: %w", err)
-	}
-	return p, nil
 }

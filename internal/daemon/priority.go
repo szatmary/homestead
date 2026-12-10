@@ -30,9 +30,11 @@ import (
 // no store, and a ranked priority a member that holds one. A priority that is
 // not valid, as an unspecified one, is an error naming node.json, and a
 // ranked member's store missing an error naming store.db: no role change
-// leaves either. The file of the other role, left by a role change that a
-// crash cut short, is removed, and logged at Warn: store.db of a worker, or
-// members.json of a member that holds a store.
+// leaves either. The files of the other role, left by a role change that a
+// crash cut short, are removed, and each logged at Warn: members.json of a
+// member that holds a store; or store.db of a worker, and the copy of it
+// that a compaction a crash cut short leaves (nodefiles.StoreCompactPath),
+// which holds the node's wrap of the data key, as store.db does.
 func isWorker(dir string, p pb.Priority, log *slog.Logger) (bool, error) {
 	_, ranked, err := rank.PriorityValue(p)
 	if err != nil {
@@ -45,16 +47,18 @@ func isWorker(dir string, p pb.Priority, log *slog.Logger) (bool, error) {
 	case ranked && !held:
 		return false, fmt.Errorf("daemon: %s is missing: this node's priority, in %s, is %v, so it holds a store", nodefiles.StorePath(dir), nodefiles.LocalPath(dir), p)
 	}
-	leftover := nodefiles.MembersPath(dir)
+	leftovers := []string{nodefiles.MembersPath(dir)}
 	if !ranked {
-		leftover = nodefiles.StorePath(dir)
+		leftovers = []string{nodefiles.StorePath(dir), nodefiles.StoreCompactPath(dir)}
 	}
-	removed, err := removeIfThere(leftover)
-	if err != nil {
-		return false, fmt.Errorf("daemon: remove %s, left by a role change that did not finish: %w", leftover, err)
-	}
-	if removed {
-		log.Warn("removed a file left by a change of this node's role that did not finish: this node's priority, in node.json, says it does not use it", "file", leftover, "priority", p)
+	for _, leftover := range leftovers {
+		removed, err := removeIfThere(leftover)
+		if err != nil {
+			return false, fmt.Errorf("daemon: remove %s, left by a role change that did not finish: %w", leftover, err)
+		}
+		if removed {
+			log.Warn("removed a file left by a change of this node's role that did not finish: this node's priority, in node.json, says it does not use it", "file", leftover, "priority", p)
+		}
 	}
 	return !ranked, nil
 }

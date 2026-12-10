@@ -38,7 +38,10 @@ const (
 	membersFile   dataFile = "members.json"
 	peersFile     dataFile = "peers.json"
 	storeFile     dataFile = "store.db"
-	socketFile    dataFile = "homestead.sock"
+	// storeCompactFile is the copy of the store that a compaction of it
+	// makes beside it, and renames over it (store.Compact).
+	storeCompactFile dataFile = "store.db.compact"
+	socketFile       dataFile = "homestead.sock"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -142,6 +145,12 @@ func identityExists(dir string, found error) error {
 
 // StorePath is the location of the store database inside dir.
 func StorePath(dir string) string { return storeFile.in(dir) }
+
+// StoreCompactPath is the path, in dir, of the copy of the store that a
+// compaction of it makes beside it, and renames over it (store.Compact).
+// Only a compaction makes a file there, so a compaction may remove one that a
+// crash left, and so may a wipe (WipeCluster).
+func StoreCompactPath(dir string) string { return storeCompactFile.in(dir) }
 
 // MembersPath is the path of the cached member list, members.json, in dir.
 func MembersPath(dir string) string { return membersFile.in(dir) }
@@ -452,14 +461,19 @@ var clusterFiles = []dataFile{nodeJSONFile, nodeKeyFile, nodeCertFile, webCertFi
 func isIdentityFile(f dataFile) bool { return f == nodeJSONFile || f == nodeKeyFile }
 
 // WipeCluster removes the node's cluster state: identity, certificates,
-// member list, peer addresses, and store; and then any temp file of one of
-// them, left by a write that a crash cut short, which may hold a private key
-// (writeTemp). The directory, the control socket, and any other file stay.
+// member list, peer addresses, and store; then the store's compaction copy,
+// which a compaction that a crash cut short leaves beside the store
+// (StoreCompactPath); and then any temp file of one of them, left by a
+// write that a crash cut short, which may hold a private key (writeTemp).
+// The directory, the control socket, and any other file stay.
 func WipeCluster(dir string) error {
 	for _, f := range clusterFiles {
 		if err := removeIfThere(f.in(dir)); err != nil {
 			return err
 		}
+	}
+	if err := removeIfThere(StoreCompactPath(dir)); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -499,7 +513,7 @@ func StartAfresh(dir string) string {
 	for i, f := range clusterFiles {
 		names[i] = string(f)
 	}
-	return fmt.Sprintf("to start this node afresh, in no cluster, delete from %s each of %s that is there, and any file whose name is one of those followed by .tmp- and more; then set the node up again with homestead init or homestead join", dir, strings.Join(names, ", "))
+	return fmt.Sprintf("to start this node afresh, in no cluster, delete from %s each of %s and %s that is there, and any file whose name is one of those followed by .tmp- and more; then set the node up again with homestead init or homestead join", dir, strings.Join(names, ", "), storeCompactFile)
 }
 
 // IdentityAlone reports whether dir holds a node identity, both its files,

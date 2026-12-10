@@ -81,7 +81,7 @@ describe("Overview", () => {
   it("lists the approved nodes, and not the pending one", async () => {
     renderOverview();
     const list = await screen.findByRole("list");
-    expect(within(list).getAllByRole("link").map((a) => a.querySelector(".name")?.textContent)).toEqual([
+    expect(within(list).getAllByRole("link").map((a) => a.textContent)).toEqual([
       "nuc-office",
       "pi-attic",
       "pi-garage",

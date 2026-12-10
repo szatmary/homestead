@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shirou/gopsutil/v4/disk"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 )
 
@@ -319,7 +320,7 @@ func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 // the GPU query succeeds, and whether there is a reportable disk, varies.
 func TestReadFactsOnThisMachine(t *testing.T) {
 	var logs bytes.Buffer // a failing GPU query logs a warning here
-	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)))
+	f, err := ReadFacts(slog.New(slog.NewTextHandler(&logs, nil)), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,8 +606,10 @@ func TestParseCPUInfoModel(t *testing.T) {
 func TestReadFactsSurvivesFailingGPUModelQuery(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	f, err := readFacts(context.Background(), log, func(context.Context) (string, error) {
+	f, err := readFacts(context.Background(), log, t.TempDir(), func(context.Context) (string, error) {
 		return "", errors.New("driver mismatch")
+	}, func(string) DiskState {
+		return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -616,6 +619,27 @@ func TestReadFactsSurvivesFailingGPUModelQuery(t *testing.T) {
 	}
 	if n := bytes.Count(logs.Bytes(), []byte("\n")); n != 1 || !bytes.Contains(logs.Bytes(), []byte("driver mismatch")) || !bytes.Contains(logs.Bytes(), []byte("level=WARN")) {
 		t.Fatalf("want exactly one warn record naming the error, got:\n%s", logs.String())
+	}
+}
+
+func TestReadFactsReportsTheDiskProbe(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	dir := t.TempDir()
+	var probed string
+	f, err := readFacts(context.Background(), log, dir, func(context.Context) (string, error) { return "", nil },
+		func(d string) DiskState {
+			probed = d
+			return DiskState{Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "no way to tell"}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != dir || f.DiskEncryption != pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN || f.DiskEncryptionReason != "no way to tell" {
+		t.Fatalf("probed %q, facts %v %q", probed, f.DiskEncryption, f.DiskEncryptionReason)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("level=INFO")) || !bytes.Contains(logs.Bytes(), []byte("no way to tell")) {
+		t.Fatalf("want an info record with the reason, got:\n%s", logs.String())
 	}
 }
 

@@ -19,14 +19,17 @@ import (
 // is on a physical wired interface. CpuModel is empty when the
 // platform reports none (some ARM boards). Disks are the reportable
 // filesystems (see isReportableDisk), less any whose size could not be
-// read, which is logged (diskFacts).
-func ReadFacts(log *slog.Logger) (*pb.Facts, error) {
-	return readFacts(context.Background(), log, gpuModel)
+// read, which is logged (diskFacts). The disk encryption fields come from
+// probing the disk under dataDir; a probe that cannot tell is UNKNOWN with a
+// reason, not an error.
+func ReadFacts(log *slog.Logger, dataDir string) (*pb.Facts, error) {
+	return readFacts(context.Background(), log, dataDir, gpuModel, ProbeDisk)
 }
 
-// readFacts is ReadFacts with the GPU model query injected. A failing query
-// leaves gpu_model empty (the GPU is reported as unavailable) and is logged.
-func readFacts(ctx context.Context, log *slog.Logger, queryGPUModel func(context.Context) (string, error)) (*pb.Facts, error) {
+// readFacts is ReadFacts with the GPU model query and the disk probe
+// injected. A failing GPU query leaves gpu_model empty (the GPU is reported
+// as unavailable) and is logged.
+func readFacts(ctx context.Context, log *slog.Logger, dataDir string, queryGPUModel func(context.Context) (string, error), probeDisk func(string) DiskState) (*pb.Facts, error) {
 	h, err := host.InfoWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading host info: %w", err)
@@ -75,17 +78,23 @@ func readFacts(ctx context.Context, log *slog.Logger, queryGPUModel func(context
 	if err != nil {
 		return nil, fmt.Errorf("detecting wired network: %w", err)
 	}
+	disk := probeDisk(dataDir)
+	if disk.Encryption == pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN {
+		log.Info("cannot tell whether the data directory's disk is encrypted", "dir", dataDir, "reason", disk.Reason)
+	}
 	return &pb.Facts{
-		Os:        runtime.GOOS,
-		OsVersion: h.PlatformVersion,
-		CpuModel:  cpuModel,
-		Cores:     uint32(cores),
-		Arch:      runtime.GOARCH,
-		MemBytes:  vm.Total,
-		Disks:     diskFacts(disks, unreadable, log),
-		GpuModel:  gpu,
-		Battery:   battery,
-		Wired:     wired,
+		Os:                   runtime.GOOS,
+		OsVersion:            h.PlatformVersion,
+		CpuModel:             cpuModel,
+		Cores:                uint32(cores),
+		Arch:                 runtime.GOARCH,
+		MemBytes:             vm.Total,
+		Disks:                diskFacts(disks, unreadable, log),
+		GpuModel:             gpu,
+		Battery:              battery,
+		Wired:                wired,
+		DiskEncryption:       disk.Encryption,
+		DiskEncryptionReason: disk.Reason,
 	}, nil
 }
 

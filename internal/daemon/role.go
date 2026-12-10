@@ -37,8 +37,8 @@ import (
 // that a crash at any point leaves files that NewCore accepts (priority.go).
 
 // roleChange is the error with which a run of a node's tasks ends when the
-// node's role must change, or its store be replaced: what the change needs
-// is ready, and make completes the change, between runs.
+// node's role must change, or its store be replaced or compacted: what the
+// change needs is ready, and make completes the change, between runs.
 type roleChange struct {
 	what string // the change, as "promotion to leader-eligible"
 	// make completes the change, with nothing of the node running. An error
@@ -46,7 +46,9 @@ type roleChange struct {
 	// undone, its rank or NEVER saved, and the node completes it as it starts
 	// again (NewCore). A resync changes nothing that is not its single
 	// transaction (store.Replace): the node starts again with the store it
-	// had, and resyncs again.
+	// had, and resyncs again. A compaction leaves the store's file as it was,
+	// its compaction still due, or compacted (store.Compact): the node starts
+	// again with it, and compacts it as it starts if it is still due.
 	make func() error
 }
 

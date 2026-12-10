@@ -384,7 +384,7 @@ func (t *Table) KnownAddrs() []PeerAddr {
 // change is anything that alters which peers are connected, a connected
 // peer's Tier, Eligible, Leader, or Skewed, or the set of SkewedPairs; and
 // Forget of a node the table holds, and MarkSkewed. A heartbeat that changes
-// only Wall, Usage, Checks, Workloads, Version, LastSeen, or Peers is no
+// only Wall, Usage, Checks, Workloads, Version, Disk, LastSeen, or Peers is no
 // change, nor is one whose SkewedPeers leave the set of SkewedPairs as it
 // was. Nor is a change of the member view, which the table only consults:
 // the view's owner knows of it, and asks Leader and StorePeers again.

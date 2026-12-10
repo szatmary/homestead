@@ -32,11 +32,12 @@ import (
 // that holds a store also keeps it in step with its peers' (replicator),
 // runs the leader's housekeeping, and claims the cluster's name, while it
 // leads (housekeep, holdClusterName), keeps what it holds in memory in step
-// with its store, and watches its own role (watchRole); a worker follows the
-// member list instead (followMembers). Run returns nil once ctx has ended
-// and everything it started has stopped, the calls it was serving included,
-// but for a fix's run, which it ends and does not wait for (newFixRunner);
-// its containers run on (spec §6.4, "Leaving").
+// with its store, watches its own role (watchRole), and seals its store once
+// it holds the data key (sealStore); a worker follows the member list
+// instead (followMembers). Run returns nil once ctx has ended and everything
+// it started has stopped, the calls it was serving included, but for a fix's
+// run, which it ends and does not wait for (newFixRunner); its containers run
+// on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -45,8 +46,9 @@ import (
 //
 // The node's role changes between runs of its tasks (runRole): a run that
 // finds the node's role must change, or its clock-ahead store must be
-// replaced, ends; Run makes the change with nothing of the node running, its
-// port closed too, and runs the node's tasks again (roleChange).
+// replaced, or its sealed store compacted, ends; Run makes the change with
+// nothing of the node running, its port closed too, and runs the node's
+// tasks again (roleChange).
 //
 // A node removed from its cluster, as a peer refusing it as removed tells it
 // (transport.ErrRemoved), or as Leave ends it, is done: Run removes its
@@ -162,6 +164,7 @@ func (c *Core) runRole(ctx context.Context) error {
 			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
 		}
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
+		tasks.start("sealing the store", func() error { return c.sealStore(ctx, h) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
 	}
@@ -449,7 +452,7 @@ func (c *Core) SelfReport() membership.Report {
 // Doctor's latest checks, and the state of each of its containers
 // (workloads.go); its version; and whether its store's clock is ahead
 // (aheadOfWall): its peers then treat the pair as skewed until it resyncs
-// (resync.go).
+// (resync.go); and the encryption of its disk, as its facts say.
 func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {
@@ -459,6 +462,7 @@ func (c *Core) selfStatus() membership.Status {
 	s.Checks = c.latestChecks()
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
+	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	return s
 }
 
