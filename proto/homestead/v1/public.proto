@@ -804,7 +804,9 @@ message WorkloadOnNode {
   // OFFLINE when the node is not connected; NO_REPORT when the node is
   // connected, and its latest heartbeat says nothing of this container.
   WorkloadState state = 4;
-  string detail = 5; // why it failed, or is blocked; empty otherwise
+  // Why it failed, or is blocked; "waiting for <node>" when the container
+  // has Failover=stay and this node is not connected; empty otherwise.
+  string detail = 5;
   google.protobuf.Timestamp running_since = 6; // by the node's clock; set when RUNNING
   uint32 restarts = 7; // how often the node has started it again, since the node's daemon started
   google.protobuf.Timestamp next_start = 8; // by the node's clock; set when FAILED and the node will start it again
@@ -824,7 +826,43 @@ message Workload {
   // show, as one bound to an address, is a file-only setting, and is not
   // here.
   repeated uint32 open_ports = 6;
-  repeated WorkloadOnNode nodes = 7; // one for every APPROVED node, ordered by node name, then id
+  // One row for each node the container is assigned to, in the order of the
+  // assignment. An assigned node that is no longer APPROVED is left out: the
+  // leader drops it from the assignment moments later. The copies wanted,
+  // all_nodes and the failover setting are in fields.
+  repeated WorkloadOnNode nodes = 7;
+  // The image's platforms, as last read. Where the image's platforms have not
+  // been read yet (the leader has not made its first pass over the container,
+  // or its first read is pending), platforms_read is unset and so are
+  // platforms_error, platforms, nodes and unplaced: that is "not read yet",
+  // not "can't run anywhere".
+  repeated WorkloadPlatform platforms = 8;
+  // Why the last read of the platforms failed; empty if it worked. The
+  // platforms in use, if any, are the last list that was read.
+  string platforms_error = 9;
+  // When the list in use was read; unset if none has been.
+  google.protobuf.Timestamp platforms_read = 10;
+  // The nodes the container does not run on, each with the leader's reason,
+  // as the leader stored them, in its order. The node's name is its current
+  // one.
+  repeated WorkloadUnplaced unplaced = 11;
+  // IDs in the container's node list that name removed nodes: node UUIDs,
+  // canonical text. The node is gone; there is no name.
+  repeated string removed_nodes = 12;
+}
+
+// WorkloadPlatform is one build of an image.
+message WorkloadPlatform {
+  string os = 1;
+  string arch = 2;
+  string variant = 3; // empty if none
+}
+
+// WorkloadUnplaced is an APPROVED node a container does not run on, and why.
+message WorkloadUnplaced {
+  string node_id = 1; // the node's UUID, canonical text
+  string node_name = 2;
+  string reason = 3; // in words for the page, never empty
 }
 
 // WorkloadsView is every container, ordered by name.

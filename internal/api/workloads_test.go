@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -153,6 +154,21 @@ func (n *fakeNode) addNode(t *testing.T, id uuid.UUID, name string, state pb.Nod
 		t.Fatal(err)
 	}
 	if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindNode, ID: id.String()}, value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// removeNode stores the node record of id as removal leaves it: trimmed, and
+// sticky.
+func (n *fakeNode) removeNode(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	rec := recordstest.Node(t, id, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+	rec = &pb.NodeRecord{Id: rec.Id, CertPublicKey: rec.CertPublicKey, WrapPublicKey: rec.WrapPublicKey, WebPublicKey: rec.WebPublicKey, State: rec.State, RemovedAt: timestamppb.New(start)}
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindNode, ID: id.String()}, value, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -575,7 +591,7 @@ func TestFileFromFields(t *testing.T) {
 	}
 }
 
-// A node's state is its own report for this node; OFFLINE for a node not
+// The rows are the assigned nodes'. A node's state is its own report for this node; OFFLINE for a node not
 // connected; NO_REPORT for a connected one that says nothing of the
 // container; and what its heartbeat says otherwise.
 func TestViewNodeStates(t *testing.T) {
@@ -587,6 +603,7 @@ func TestViewNodeStates(t *testing.T) {
 	n.addNode(t, failing, "d-failing", pb.NodeState_NODE_STATE_APPROVED)
 	n.addNode(t, pending, "e-pending", pb.NodeState_NODE_STATE_PENDING)
 	create(t, s, "hello", string(examples.Hello()))
+	n.assign(t, "hello", assigned(offline, silent, failing, n.id)) // pending is not assigned
 
 	since, next := start.Add(-time.Hour), start.Add(time.Minute)
 	n.setReport(membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: since, Restarts: 2}}})
@@ -631,6 +648,222 @@ func TestViewNodeStates(t *testing.T) {
 	n.setReport(membership.Report{})
 	if got := list(t, s).GetWorkloads()[0].GetNodes()[3]; got.GetState() != pb.WorkloadState_WORKLOAD_STATE_NO_REPORT {
 		t.Errorf("this node with no status for the container is %v, want NO_REPORT", got.GetState())
+	}
+}
+
+// assign has the node store the assignment record a, the leader's, of the
+// container called name.
+func (n *fakeNode) assign(t *testing.T, name string, a *pb.AssignmentRecord) {
+	t.Helper()
+	r, err := records.AssignmentRecord(name, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.st.Put(n.stamp, r.Key, r.Value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assigned is an assignment to nodes, with a platform list read at start.
+func assigned(nodes ...uuid.UUID) *pb.AssignmentRecord {
+	a := &pb.AssignmentRecord{
+		Platforms:     []*pb.Platform{{Os: "linux", Arch: "arm64", Variant: "v8"}},
+		PlatformsRead: timestamppb.New(start),
+	}
+	for _, id := range nodes {
+		a.Nodes = append(a.Nodes, id.String())
+	}
+	return a
+}
+
+func unplaced(id uuid.UUID, reason string) *pb.Unplaced {
+	return &pb.Unplaced{NodeId: id.String(), Reason: reason}
+}
+
+const stayFile = "[Homestead]\nCopies=1\nFailover=stay\n\n[Container]\nImage=r.io/x\n"
+
+// A container has a row for each node it is assigned to, in the assignment's
+// order, and none for the other approved nodes.
+func TestViewAssignedRowsOnly(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	a, b := uuid.New(), uuid.New()
+	n.addNode(t, a, "a-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, b, "b-node", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "hello", stayFile)
+	n.assign(t, "hello", assigned(b))
+
+	w := list(t, s).GetWorkloads()[0]
+	if rows := w.GetNodes(); len(rows) != 1 || rows[0].GetNodeName() != "b-node" || rows[0].GetNodeId() != b.String() {
+		t.Fatalf("rows = %v, want one for b-node", rows)
+	}
+	if w.GetFields().GetCopies() != 1 || w.GetFields().GetFailover() != pb.Failover_FAILOVER_STAY {
+		t.Errorf("fields = %v, want 1 copy, stay", w.GetFields())
+	}
+	if got := w.GetPlatforms(); len(got) != 1 || got[0].GetOs() != "linux" || got[0].GetArch() != "arm64" || got[0].GetVariant() != "v8" {
+		t.Errorf("platforms = %v, want linux/arm64/v8", got)
+	}
+	if !w.GetPlatformsRead().AsTime().Equal(start) || w.GetPlatformsError() != "" {
+		t.Errorf("platforms read at %v with error %q, want %v and none", w.GetPlatformsRead().AsTime(), w.GetPlatformsError(), start)
+	}
+
+	n.assign(t, "hello", assigned(b, a))
+	rows := list(t, s).GetWorkloads()[0].GetNodes()
+	if len(rows) != 2 || rows[0].GetNodeName() != "b-node" || rows[1].GetNodeName() != "a-node" {
+		t.Fatalf("rows = %v, want b-node, a-node: the assignment's order", rows)
+	}
+}
+
+// The reasons are the leader's, with the node's current name.
+func TestViewUnplacedReasons(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	a, b := uuid.New(), uuid.New()
+	n.addNode(t, a, "a-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, b, "b-node", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "hello", stayFile)
+	rec := assigned(n.id)
+	rec.Unplaced = []*pb.Unplaced{unplaced(b, "offline"), unplaced(a, "can't run here: containers run on Linux nodes only, for now")}
+	n.assign(t, "hello", rec)
+
+	var got []string
+	for _, u := range list(t, s).GetWorkloads()[0].GetUnplaced() {
+		got = append(got, u.GetNodeName()+" "+u.GetNodeId()+": "+u.GetReason())
+	}
+	want := []string{
+		"b-node " + b.String() + ": offline",
+		"a-node " + a.String() + ": can't run here: containers run on Linux nodes only, for now",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unplaced = %q, want %q", got, want)
+	}
+
+	// A node is renamed: the view shows the name it has now.
+	n.addNode(t, b, "renamed", pb.NodeState_NODE_STATE_APPROVED)
+	if got := list(t, s).GetWorkloads()[0].GetUnplaced()[0].GetNodeName(); got != "renamed" {
+		t.Errorf("unplaced node name = %q, want renamed", got)
+	}
+}
+
+// A node that was removed leaves the assignment a moment after, in the
+// leader's next pass; until then it is left out, and that is no error.
+func TestViewLeavesOutRemovedNodes(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	gone, other := uuid.New(), uuid.New()
+	n.addNode(t, gone, "gone", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, other, "other", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "hello", stayFile)
+	rec := assigned(gone, n.id)
+	rec.Unplaced = []*pb.Unplaced{unplaced(gone, "offline"), unplaced(other, "offline")}
+	n.assign(t, "hello", rec)
+	n.removeNode(t, gone)
+
+	w := list(t, s).GetWorkloads()[0]
+	if len(w.GetNodes()) != 1 || w.GetNodes()[0].GetNodeName() != "self" {
+		t.Errorf("rows = %v, want one for self", w.GetNodes())
+	}
+	if len(w.GetUnplaced()) != 1 || w.GetUnplaced()[0].GetNodeName() != "other" {
+		t.Errorf("unplaced = %v, want other only", w.GetUnplaced())
+	}
+}
+
+// A node ID with no record at all cannot be: records are never deleted.
+func TestViewUnknownNodeIsAnError(t *testing.T) {
+	ghost := uuid.New()
+	for name, rec := range map[string]func() *pb.AssignmentRecord{
+		"assigned": func() *pb.AssignmentRecord { return assigned(ghost) },
+		"unplaced": func() *pb.AssignmentRecord {
+			a := assigned()
+			a.Unplaced = []*pb.Unplaced{unplaced(ghost, "offline")}
+			return a
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newFakeNode(t)
+			s := n.service(t)
+			create(t, s, "hello", stayFile)
+			n.assign(t, "hello", rec())
+			_, err := s.List(t.Context(), &pb.WorkloadsServiceListRequest{})
+			if err == nil || !strings.Contains(err.Error(), "hello") || !strings.Contains(err.Error(), ghost.String()) {
+				t.Fatalf("List = %v, want an error naming hello and %s", err, ghost)
+			}
+		})
+	}
+}
+
+// A copy that stays waits for its node while the node is not connected.
+func TestViewWaitingForNode(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	away := uuid.New()
+	n.addNode(t, away, "away", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "stays", stayFile)
+	create(t, s, "moves", strings.Replace(stayFile, "stay", "move", 1))
+	n.assign(t, "stays", assigned(away))
+	n.assign(t, "moves", assigned(away))
+
+	for _, w := range list(t, s).GetWorkloads() {
+		row := w.GetNodes()[0]
+		want := ""
+		if w.GetName() == "stays" {
+			want = "waiting for away"
+		}
+		if row.GetState() != pb.WorkloadState_WORKLOAD_STATE_OFFLINE || row.GetDetail() != want {
+			t.Errorf("%s: row = %v/%q, want OFFLINE/%q", w.GetName(), row.GetState(), row.GetDetail(), want)
+		}
+	}
+
+	// Connected, the node's own report stands.
+	n.hear(away, membership.Report{Workloads: []workload.Status{{Name: "stays", State: workload.StateRunning}}})
+	if row := list(t, s).GetWorkloads()[1].GetNodes()[0]; row.GetDetail() != "" || row.GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
+		t.Errorf("connected row = %v/%q, want RUNNING with no detail", row.GetState(), row.GetDetail())
+	}
+}
+
+// When the last read failed, the error comes with when the list in use was
+// read.
+func TestViewPlatformsError(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	create(t, s, "hello", stayFile)
+	rec := assigned(n.id)
+	rec.PlatformsError = "can't read the image's platforms from r.io: timeout"
+	n.assign(t, "hello", rec)
+
+	w := list(t, s).GetWorkloads()[0]
+	if w.GetPlatformsError() != rec.PlatformsError || !w.GetPlatformsRead().AsTime().Equal(start) || len(w.GetPlatforms()) != 1 {
+		t.Errorf("platforms = %v, error %q, read %v; want the list in use, the error, and %v", w.GetPlatforms(), w.GetPlatformsError(), w.GetPlatformsRead().AsTime(), start)
+	}
+}
+
+func TestViewRemovedInList(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	gone := uuid.New()
+	create(t, s, "hello", stayFile)
+	rec := assigned(n.id)
+	rec.RemovedNodes = []string{gone.String()}
+	n.assign(t, "hello", rec)
+	if got := list(t, s).GetWorkloads()[0].GetRemovedNodes(); !slices.Equal(got, []string{gone.String()}) {
+		t.Errorf("removed_nodes = %v, want [%s]", got, gone)
+	}
+}
+
+// Until the leader has read the platforms, a container shows no rows, no
+// reasons and no platforms: "not read yet", whether there is no assignment or
+// one that has nothing yet.
+func TestViewNoAssignment(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	create(t, s, "hello", stayFile)
+	create(t, s, "pending", stayFile)
+	n.assign(t, "pending", &pb.AssignmentRecord{})
+	for _, w := range list(t, s).GetWorkloads() {
+		if len(w.GetNodes()) != 0 || len(w.GetUnplaced()) != 0 || len(w.GetPlatforms()) != 0 ||
+			w.GetPlatformsRead() != nil || w.GetPlatformsError() != "" || len(w.GetRemovedNodes()) != 0 {
+			t.Errorf("%s = %v, want no rows, reasons or platforms", w.GetName(), w)
+		}
 	}
 }
 
@@ -833,6 +1066,12 @@ func TestWatchSendsOnWorkloadWrite(t *testing.T) {
 	create(t, s, "hello", string(examples.Hello()))
 	if v := receive(); len(v.GetWorkloads()) != 1 || v.GetWorkloads()[0].GetName() != "hello" {
 		t.Fatalf("the view after the write = %v, want hello, and no repeat of the first view", v)
+	}
+
+	// The leader's assignment wakes it, with the row.
+	n.assign(t, "hello", assigned(n.id))
+	if v := receive(); len(v.GetWorkloads()[0].GetNodes()) != 1 {
+		t.Fatalf("the view after the assignment = %v, want a row for this node", v)
 	}
 
 	// A change of a node's state is seen at the next tick.

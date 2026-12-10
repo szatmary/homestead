@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -249,18 +248,19 @@ var workloadWakes = map[store.Kind]bool{
 }
 
 // view returns every container, as this node sees them now: the definitions
-// from its store, and the state of each on every APPROVED node from this
-// node's own report and the latest heartbeats of the others.
+// and the leader's assignments from its store, and the state of each copy on
+// its assigned nodes from this node's own report and the latest heartbeats of
+// the others.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	st, table := s.node.Store(), s.node.Table()
-	nodes, err := records.Nodes(st)
+	nodeList, err := records.Nodes(st)
 	if err != nil {
 		return nil, err
 	}
-	nodes = slices.DeleteFunc(nodes, func(rec *pb.NodeRecord) bool { return rec.GetState() != pb.NodeState_NODE_STATE_APPROVED })
-	slices.SortFunc(nodes, func(a, b *pb.NodeRecord) int {
-		return cmp.Or(cmp.Compare(a.GetName(), b.GetName()), cmp.Compare(a.GetId(), b.GetId()))
-	})
+	nodes := make(map[string]*pb.NodeRecord, len(nodeList))
+	for _, rec := range nodeList {
+		nodes[rec.GetId()] = rec
+	}
 	reports := nodeReports{self: s.node.ID(), reported: map[uuid.UUID][]workload.Status{s.node.ID(): s.node.SelfReport().Workloads}}
 	for _, p := range table.Connected() {
 		reports.reported[p.From] = p.Workloads
@@ -270,23 +270,77 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	if err != nil {
 		return nil, err
 	}
+	assignments, err := records.Assignments(st)
+	if err != nil {
+		return nil, err
+	}
 	view := &pb.WorkloadsView{}
 	for _, w := range ws {
 		out, err := workloadOf(w)
 		if err != nil {
 			return nil, err
 		}
-		for _, rec := range nodes {
-			// records.Nodes checked that the id is a UUID in canonical form.
-			on, err := reports.onNode(rec, w.Name)
-			if err != nil {
+		// A container the leader has not placed yet has no assignment.
+		if i := slices.IndexFunc(assignments, func(a records.Assignment) bool { return a.Name == w.Name }); i >= 0 {
+			if err := showAssignment(out, assignments[i], nodes, reports); err != nil {
 				return nil, err
 			}
-			out.Nodes = append(out.Nodes, on)
 		}
 		view.Workloads = append(view.Workloads, out)
 	}
 	return view, nil
+}
+
+// showAssignment adds to out, the container as the API reports it, what the
+// leader's assignment a says: the rows of its assigned nodes, the reasons for
+// the others, and the image's platforms. nodes holds every node record by id.
+//
+// A node that is no longer APPROVED is left out of the rows and the reasons.
+// That is expected: a removal is stored at once, and the leader drops the node
+// from the assignment in its next pass, a moment later. A node with no record
+// at all is a bug, since records of nodes are never deleted: an error.
+func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb.NodeRecord, reports nodeReports) error {
+	approved := func(id string) (*pb.NodeRecord, bool, error) {
+		rec, ok := nodes[id]
+		if !ok {
+			return nil, false, fmt.Errorf("api: the assignment of container %s names node %s, which has no record", a.Name, id)
+		}
+		return rec, rec.GetState() == pb.NodeState_NODE_STATE_APPROVED, nil
+	}
+	stay := out.GetFields().GetFailover() == pb.Failover_FAILOVER_STAY
+	for _, id := range a.Rec.GetNodes() {
+		rec, ok, err := approved(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		on, err := reports.onNode(rec, a.Name)
+		if err != nil {
+			return err
+		}
+		if stay && on.State == pb.WorkloadState_WORKLOAD_STATE_OFFLINE {
+			on.Detail = "waiting for " + rec.GetName()
+		}
+		out.Nodes = append(out.Nodes, on)
+	}
+	for _, u := range a.Rec.GetUnplaced() {
+		rec, ok, err := approved(u.GetNodeId())
+		if err != nil {
+			return err
+		}
+		if ok {
+			out.Unplaced = append(out.Unplaced, &pb.WorkloadUnplaced{NodeId: u.GetNodeId(), NodeName: rec.GetName(), Reason: u.GetReason()})
+		}
+	}
+	for _, p := range a.Rec.GetPlatforms() {
+		out.Platforms = append(out.Platforms, &pb.WorkloadPlatform{Os: p.GetOs(), Arch: p.GetArch(), Variant: p.GetVariant()})
+	}
+	out.PlatformsError = a.Rec.GetPlatformsError()
+	out.PlatformsRead = a.Rec.GetPlatformsRead()
+	out.RemovedNodes = a.Rec.GetRemovedNodes()
+	return nil
 }
 
 // workloadOf returns w, a stored container, as the API reports it, with no
