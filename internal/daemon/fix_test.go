@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,12 +34,14 @@ var failedPodman = doctor.Check{Name: "Podman", Found: "not installed", Fix: "su
 const caller = "192.0.2.7"
 
 // runningWithChecks runs, until the test ends, a daemon that is the first
-// node of a new cluster, called node, whose Doctor finds checks. It returns
-// once the Doctor has taken them in, with its member, engine and clock.
-func runningWithChecks(t *testing.T, checks []doctor.Check) (*running, *Core, *workloadtest.Engine, *clock.Fake) {
+// node of a new cluster, called node, which runs as account, and whose
+// Doctor finds checks. It returns once the Doctor has taken them in, with
+// its member, engine and clock.
+func runningWithChecks(t *testing.T, account fixrun.Account, checks []doctor.Check) (*running, *Core, *workloadtest.Engine, *clock.Fake) {
 	t.Helper()
 	fake := clock.NewFake(time.Now())
 	cfg := daemonConfig(t, shortDir(t), "node", fake)
+	cfg.FixAccount = account
 	e := cfg.Engine.(*workloadtest.Engine)
 	e.SetChecks(checks)
 	r := startDaemon(t, cfg)
@@ -63,7 +67,7 @@ func wantRefused(t *testing.T, what string, err error, says string) {
 // ends. As the run ends, the Doctor runs again at once, long before its next
 // tick, which this clock never reaches: it finds what the fix did.
 func TestRunFixOnThisNode(t *testing.T) {
-	r, core, e, fake := runningWithChecks(t, []doctor.Check{failedPodman, workloadtest.CanRun[1]})
+	r, core, e, fake := runningWithChecks(t, testFixAccount, []doctor.Check{failedPodman, workloadtest.CanRun[1]})
 	e.SetChecks(workloadtest.CanRun) // what the Doctor finds once the fix has run
 
 	outcome, account, err := core.RunFix(t.Context(), core.ID(), "Podman", "", caller)
@@ -98,7 +102,7 @@ func TestRunFixOnThisNode(t *testing.T) {
 // A fix of a check that passes now is refused, as FailedPrecondition, with
 // the runner's reason, and nothing runs.
 func TestRunFixRefusesAPassingCheck(t *testing.T) {
-	_, core, _, _ := runningWithChecks(t, workloadtest.CanRun)
+	_, core, _, _ := runningWithChecks(t, testFixAccount, workloadtest.CanRun)
 	_, _, err := core.RunFix(t.Context(), core.ID(), "Podman", "", caller)
 	wantRefused(t, "RunFix of a check that passes", err, "the Podman check passes now: there is nothing to fix")
 	if run, err := core.FixRun(t.Context(), core.ID()); err != nil || run != nil {
@@ -110,11 +114,68 @@ func TestRunFixRefusesAPassingCheck(t *testing.T) {
 // FailedPrecondition, naming the node and the check, and nothing runs: the
 // node runs only the fixes of its own checks.
 func TestRunFixUnknownCheck(t *testing.T) {
-	_, core, _, _ := runningWithChecks(t, []doctor.Check{failedPodman})
+	_, core, _, _ := runningWithChecks(t, testFixAccount, []doctor.Check{failedPodman})
 	_, _, err := core.RunFix(t.Context(), core.ID(), "Docker", "", caller)
 	wantRefused(t, "RunFix of a check the node does not have", err, "node has no check named Docker")
 	if run, err := core.FixRun(t.Context(), core.ID()); err != nil || run != nil {
 		t.Errorf("FixRun after the refusal = %v, %v; want no run", run, err)
+	}
+}
+
+// fakeSudo is a sudo, in dir, that needs a password, and refuses every one
+// but "unlisted", which it takes, and then says the account is not in the
+// sudoers file, as sudo does once it has checked the password.
+func fakeSudo(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "sudo")
+	script := `#!/bin/sh
+case "$1" in
+-n)
+	echo "sudo: a password is required" >&2
+	;;
+-S)
+	IFS= read -r password
+	if [ "$password" = unlisted ]; then
+		echo "homestead is not in the sudoers file." >&2
+	else
+		echo "Sorry, try again." >&2
+	fi
+	;;
+esac
+exit 1
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A node whose Homestead is not root runs a fix with sudo: RunFix answers
+// that sudo needs a password, or refused the one given, naming the account
+// whose password it needs, and nothing runs. sudo failing in any other way
+// is Internal, in sudo's own words.
+func TestRunFixWithSudo(t *testing.T) {
+	sudo := fakeSudo(t, t.TempDir())
+	_, core, _, _ := runningWithChecks(t, fixrun.Account{Name: "homestead", Sudo: sudo}, []doctor.Check{failedPodman})
+
+	for _, tc := range []struct {
+		password string
+		want     pb.FixOutcome
+	}{
+		{"", pb.FixOutcome_FIX_OUTCOME_PASSWORD_NEEDED},
+		{"a wrong password", pb.FixOutcome_FIX_OUTCOME_PASSWORD_REFUSED},
+	} {
+		outcome, account, err := core.RunFix(t.Context(), core.ID(), "Podman", tc.password, caller)
+		if err != nil || outcome != tc.want || account != "homestead" {
+			t.Errorf("RunFix with the password %q = %v, %q, %v; want %v, naming the account homestead", tc.password, outcome, account, err, tc.want)
+		}
+	}
+	_, _, err := core.RunFix(t.Context(), core.ID(), "Podman", "unlisted", caller)
+	if cerr, ok := err.(*connect.Error); !ok || cerr.Code() != connect.CodeInternal || !strings.Contains(cerr.Message(), "homestead is not in the sudoers file.") {
+		t.Errorf("RunFix as an account sudo does not list = %v, want Internal, in sudo's words", err)
+	}
+	if run, err := core.FixRun(t.Context(), core.ID()); err != nil || run != nil {
+		t.Errorf("FixRun = %v, %v; want no run", run, err)
 	}
 }
 
