@@ -133,6 +133,9 @@ func TestWorkloadAddRefusesAMissingFile(t *testing.T) {
 	}
 }
 
+// A container on every node counts the nodes it is assigned; one that runs
+// a number of copies counts against that number, which may be more than its
+// rows: a copy the cluster has no node for has no row.
 func TestWorkloadList(t *testing.T) {
 	var nodes []*pb.WorkloadOnNode
 	for i := 1; i <= 7; i++ {
@@ -142,17 +145,22 @@ func TestWorkloadList(t *testing.T) {
 		}
 		nodes = append(nodes, on)
 	}
+	running := []*pb.WorkloadOnNode{{NodeName: "node-1", State: pb.WorkloadState_WORKLOAD_STATE_RUNNING}}
 	u, _ := workloadUser(t, stubWorkloads{listed: []*pb.Workload{
-		{Name: "whoami", Fields: &pb.WorkloadFields{Image: "traefik/whoami:v1.10"}, Nodes: nodes},
-		{Name: "db", Fields: &pb.WorkloadFields{Image: "postgres:17"}, Nodes: []*pb.WorkloadOnNode{
+		{Name: "whoami", Fields: &pb.WorkloadFields{Image: "traefik/whoami:v1.10", AllNodes: true}, Nodes: nodes},
+		{Name: "agent", Fields: &pb.WorkloadFields{Image: "busybox", AllNodes: true}, Nodes: running},
+		{Name: "db", Fields: &pb.WorkloadFields{Image: "postgres:17", Copies: 3}, Nodes: []*pb.WorkloadOnNode{
 			{NodeName: "node-1", State: pb.WorkloadState_WORKLOAD_STATE_NO_REPORT},
 			{NodeName: "node-2", State: pb.WorkloadState_WORKLOAD_STATE_OFFLINE},
 		}},
+		{Name: "cache", Fields: &pb.WorkloadFields{Image: "redis:7", Copies: 1}, Nodes: running},
 	}})
 	r := u.succeeds(t, "", "workload", "list")
 	want := "NAME    IMAGE                 NODES\n" +
 		"whoami  traefik/whoami:v1.10  running on 6 of 7 nodes; node-4: blocked (port 80 is in use)\n" +
-		"db      postgres:17           running on 0 of 2 nodes; node-1: no report; node-2: offline\n"
+		"agent   busybox               running on 1 of 1 node\n" +
+		"db      postgres:17           running 0 of 3 copies; node-1: no report; node-2: offline\n" +
+		"cache   redis:7               running 1 of 1 copy\n"
 	if r.stdout != want {
 		t.Errorf("workload list = %q, want %q", r.stdout, want)
 	}
