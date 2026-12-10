@@ -13,9 +13,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/placement"
@@ -98,13 +100,15 @@ func nodesLine(ids ...uuid.UUID) string {
 	return "Nodes=" + strings.Join(words, " ")
 }
 
-// addWorker writes, through core, the record of a new approved worker on a
-// Linux machine with an arm64 CPU, and returns its ID. A worker's priority is
-// NEVER, so its heartbeats change neither who leads nor whom core merges with.
-func addWorker(t *testing.T, core *Core) uuid.UUID {
+// addWorker writes, through core, the record of a new approved worker called
+// name, on a Linux machine with an arm64 CPU, and returns its ID. A worker's
+// priority is NEVER, so its heartbeats change neither who leads nor whom core
+// merges with.
+func addWorker(t *testing.T, core *Core, name string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	rec := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
+	rec.Name = name
 	rec.Facts = &pb.Facts{Os: "linux", Arch: "arm64"}
 	putNode(t, core, rec)
 	return id
@@ -116,10 +120,16 @@ func hear(core *Core, c clock.Clock, node uuid.UUID) {
 	core.Table().Observe(membership.Heartbeat{From: node, Report: membership.Report{Tier: 3}, Wall: c.Now()})
 }
 
-// placeNow runs one placement pass on core, which must work.
+// placeNow runs a placement pass on core, then the reads of image platforms
+// it asks for, then the pass that writes them, as the placer and the
+// platform reader do in turn. Each pass must work.
 func placeNow(t *testing.T, core *Core) {
 	t.Helper()
-	if err := core.place(t.Context()); err != nil {
+	if err := core.place(); err != nil {
+		t.Fatalf("a placement pass failed: %v", err)
+	}
+	core.readWantedPlatforms(t.Context())
+	if err := core.place(); err != nil {
 		t.Fatalf("a placement pass failed: %v", err)
 	}
 }
@@ -145,10 +155,12 @@ func latest(t *testing.T, core *Core) hlc.Stamp {
 	return stamp
 }
 
-// startPlacer runs core's placer until the test ends.
+// startPlacer runs core's placer, and its platform reader, until the test
+// ends.
 func startPlacer(t *testing.T, core *Core) {
 	t.Helper()
 	startTask(t, "runPlacer", core.runPlacer)
+	startTask(t, "runPlatformReader", core.runPlatformReader)
 }
 
 // A Config with no Registry is refused, naming it: the leader reads the
@@ -169,7 +181,7 @@ func TestPlacerWritesAssignment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
 		core, _ := bootstrapped(t, fake)
-		worker := addWorker(t, core)
+		worker := addWorker(t, core, "worker")
 		hear(core, fake, worker)
 		startStoreWatch(t, core)
 		startPlacer(t, core)
@@ -218,7 +230,7 @@ func TestPlacerWritesOnlyChanges(t *testing.T) {
 func TestNewLeaderKeepsAssignments(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, dir := bootstrapped(t, fake)
-	a, b := addWorker(t, first), addWorker(t, first)
+	a, b := addWorker(t, first, "a"), addWorker(t, first, "b")
 	hear(first, fake, a)
 	hear(first, fake, b)
 	writeWorkload(t, first, "web", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(a, b)))
@@ -236,7 +248,7 @@ func TestNewLeaderKeepsAssignments(t *testing.T) {
 	}
 
 	restarted := newCore(t, dir, fake) // serves its probation
-	if err := restarted.place(t.Context()); !errors.Is(err, ErrNoLeader) {
+	if err := restarted.place(); !errors.Is(err, ErrNoLeader) {
 		t.Fatalf("a pass during probation = %v, want ErrNoLeader", err)
 	}
 	fake.Advance(restarted.probationPeriod())
@@ -265,6 +277,152 @@ func TestNewLeaderKeepsAssignments(t *testing.T) {
 	if got, want := assignmentOf(t, restarted, "web").Nodes, []uuid.UUID{other}; !slices.Equal(got, want) {
 		t.Errorf("%v after the new leader began leading, the container is assigned to %v, want %v", placement.MoveAfter, got, want)
 	}
+}
+
+// A node heard from has been disconnected since its latest heartbeat, not
+// since this node began leading: a copy with Failover=move moves off it 5
+// minutes after that heartbeat, and not before.
+func TestFailoverCountsFromTheLatestHeartbeat(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	a, b := addWorker(t, core, "a"), addWorker(t, core, "b")
+	hear(core, fake, a)
+	hear(core, fake, b)
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(a, b)))
+	placeNow(t, core)
+	on := assignmentOf(t, core, "web").Nodes
+	if len(on) != 1 {
+		t.Fatalf("the container is assigned to %v, want one node", on)
+	}
+	other := a
+	if on[0] == a {
+		other = b
+	}
+
+	fake.Advance(time.Minute)
+	hear(core, fake, on[0]) // its last heartbeat
+	hear(core, fake, other)
+	fake.Advance(placement.MoveAfter - time.Second)
+	hear(core, fake, other)
+	placeNow(t, core)
+	if got := assignmentOf(t, core, "web").Nodes; !slices.Equal(got, on) {
+		t.Fatalf("1s short of %v after the node's last heartbeat, the container is assigned to %v, want %v", placement.MoveAfter, got, on)
+	}
+	fake.Advance(time.Second)
+	hear(core, fake, other)
+	placeNow(t, core)
+	if got, want := assignmentOf(t, core, "web").Nodes, []uuid.UUID{other}; !slices.Equal(got, want) {
+		t.Errorf("%v after the node's last heartbeat, the container is assigned to %v, want %v", placement.MoveAfter, got, want)
+	}
+}
+
+// A run of the placer times a node it has never heard from as disconnected
+// since the run began, not since an earlier pass found this node leading.
+func TestPlacerTimesUnheardNodesFromItsStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		heard, unheard := addWorker(t, core, "heard"), addWorker(t, core, "unheard")
+		writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(heard, unheard)))
+		r, err := records.AssignmentRecord("web", &pb.AssignmentRecord{
+			Nodes:          []string{unheard.String()},
+			Platforms:      []*pb.Platform{{Os: "linux", Arch: "arm64"}},
+			PlatformsImage: busybox,
+			PlatformsRead:  timestamppb.New(start),
+			PlatformsTried: timestamppb.New(start),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := core.Write(r.Key, r.Value, false); err != nil {
+			t.Fatal(err)
+		}
+		hear(core, fake, heard)
+		placeNow(t, core) // finds this node leading, at start
+		want := []uuid.UUID{unheard}
+		if got := assignmentOf(t, core, "web").Nodes; !slices.Equal(got, want) {
+			t.Fatalf("the container is assigned to %v, want %v, where it was", got, want)
+		}
+
+		fake.Advance(placement.MoveAfter)
+		hear(core, fake, heard)
+		startPlacer(t, core)
+		synctest.Wait()
+		if got := assignmentOf(t, core, "web").Nodes; !slices.Equal(got, want) {
+			t.Errorf("as the placer starts, %v after an earlier pass, the container is assigned to %v; want %v, where it was", placement.MoveAfter, got, want)
+		}
+	})
+}
+
+// Containers that run the same image share each read of its platforms.
+func TestContainersOfOneImageShareARead(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1"))
+	writeWorkload(t, core, "worker", containerFile(busybox, "Copies=1"))
+	placeNow(t, core)
+	if n := registryOf(core).readsOf(busybox); n != 1 {
+		t.Errorf("two containers of one image read it %d times, want once", n)
+	}
+	for _, name := range []string{"web", "worker"} {
+		if a := assignmentOf(t, core, name); a.Rec.GetPlatformsRead() == nil || len(a.Nodes) != 1 {
+			t.Errorf("%s is assigned to %v, with platforms read at %v; want this node, by a list read", name, a.Nodes, a.Rec.GetPlatformsRead())
+		}
+	}
+	fake.Advance(platformsRefresh)
+	placeNow(t, core)
+	if n := registryOf(core).readsOf(busybox); n != 2 {
+		t.Errorf("24h later, two containers of one image have read it %d times, want twice", n)
+	}
+}
+
+// A pass never waits for a read of an image's platforms: while one hangs,
+// the placer moves a copy with Failover=move off a node disconnected for 5
+// minutes, and not before, by the list it has.
+func TestPlacerDoesNotWaitForARead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		a, b := addWorker(t, core, "a"), addWorker(t, core, "b")
+		hear(core, fake, a)
+		hear(core, fake, b)
+		startStoreWatch(t, core)
+		startPlacer(t, core)
+		writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(a, b)))
+		synctest.Wait()
+		on := assignmentOf(t, core, "web").Nodes
+		if len(on) != 1 {
+			t.Fatalf("the container is assigned to %v, want one node", on)
+		}
+		other := a
+		if on[0] == a {
+			other = b
+		}
+
+		release := make(chan struct{})
+		defer close(release)
+		reg := registryOf(core)
+		reg.during(func(string) { <-release }) // every read hangs, until the test ends
+		const updated = "docker.io/library/busybox:1.36"
+		writeWorkload(t, core, "web", containerFile(updated, "Copies=1", "Failover=move", nodesLine(a, b)))
+		synctest.Wait()
+		if n := reg.readsOf(updated); n != 1 {
+			t.Fatalf("the new image has been read %d times, want once: the read that hangs", n)
+		}
+
+		fake.Advance(placement.MoveAfter - time.Second)
+		hear(core, fake, other)
+		synctest.Wait()
+		if got := assignmentOf(t, core, "web").Nodes; !slices.Equal(got, on) {
+			t.Fatalf("1s short of %v after the node's last heartbeat, the container is assigned to %v, want %v", placement.MoveAfter, got, on)
+		}
+		fake.Advance(time.Second)
+		hear(core, fake, other)
+		synctest.Wait()
+		if got, want := assignmentOf(t, core, "web").Nodes, []uuid.UUID{other}; !slices.Equal(got, want) {
+			t.Errorf("%v after the node's last heartbeat, with a read hanging, the container is assigned to %v, want %v", placement.MoveAfter, got, want)
+		}
+	})
 }
 
 // An image is read as its container is created, and again as its Image=
@@ -354,9 +512,9 @@ func TestPlatformsFailureKeepsList(t *testing.T) {
 	}
 }
 
-// A pass reads no image once its node no longer leads: a node deposed during
-// one read reads no other, and writes nothing.
-func TestPlacerReadsNothingOnceDeposed(t *testing.T) {
+// The platform reader reads no image once its node no longer leads: a node
+// deposed during one read reads no other, and no pass writes the read.
+func TestPlatformReaderReadsNothingOnceDeposed(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
 	peer := withPeer(t, core, fake)
@@ -369,19 +527,26 @@ func TestPlacerReadsNothingOnceDeposed(t *testing.T) {
 	const other = "docker.io/library/busybox:1.36"
 	writeWorkload(t, core, "first", containerFile(busybox, "Copies=1"))
 	writeWorkload(t, core, "second", containerFile(other, "Copies=1"))
+	if err := core.place(); err != nil { // asks for both images' reads
+		t.Fatal(err)
+	}
 	reg := registryOf(core)
 	reg.during(func(string) {
 		reg.during(nil)
 		promote(t, core, peer)
 	})
-	if err := core.place(t.Context()); !errors.Is(err, ErrNotLeader) {
-		t.Fatalf("a pass whose node was deposed during a read = %v, want ErrNotLeader", err)
+	core.readWantedPlatforms(t.Context())
+	if a, b := reg.readsOf(busybox), reg.readsOf(other); a+b != 1 {
+		t.Errorf("the images were read %d and %d times, want one read in all: the one during which the node was deposed", a, b)
 	}
-	if got := []int{reg.readsOf(busybox), reg.readsOf(other)}; !slices.Equal(got, []int{1, 0}) {
-		t.Errorf("the images were read %v times, want [1 0]: the first, during which the node was deposed, and no other", got)
+	if err := core.place(); !errors.Is(err, ErrNotLeader) {
+		t.Fatalf("a pass on the deposed node = %v, want ErrNotLeader", err)
 	}
-	if as, err := records.Assignments(core.Store()); err != nil || len(as) != 0 {
-		t.Errorf("the deposed node wrote the assignments %v (%v), want none", as, err)
+	if read := assignmentOf(t, core, "first").Rec.GetPlatformsTried(); read != nil {
+		t.Errorf("the deposed node wrote the read it made, tried at %v, want none written", read.AsTime())
+	}
+	if kept := core.platformReads.finished(map[string]bool{busybox: true, other: true}); len(kept) != 0 {
+		t.Errorf("the deposed node keeps the reads %v for a later pass, want none: they were made for its lead", kept)
 	}
 }
 
@@ -404,7 +569,7 @@ func TestDeletedContainerLosesAssignment(t *testing.T) {
 // §5.5).
 func TestPlacerListsRemovedNodes(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
-	kept, gone := addWorker(t, core), addWorker(t, core)
+	kept, gone := addWorker(t, core, "kept"), addWorker(t, core, "gone")
 	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", nodesLine(gone, kept)))
 	putNode(t, core, recordstest.Node(t, gone, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NEVER))
 	placeNow(t, core)
@@ -424,7 +589,7 @@ func TestPlacementOfANodeWithNoFactsFails(t *testing.T) {
 		bare := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
 		putNode(t, core, bare)
 		writeWorkload(t, core, "web", containerFile(busybox, "Copies=1"))
-		if err := core.place(t.Context()); err == nil || !strings.Contains(err.Error(), bare.GetId()) {
+		if err := core.place(); err == nil || !strings.Contains(err.Error(), bare.GetId()) {
 			t.Fatalf("a pass with a node that has no facts = %v, want an error naming it", err)
 		}
 		if _, ok, err := records.AssignmentNamed(core.Store(), "web"); err != nil || ok {
@@ -451,16 +616,26 @@ func wantFailedPrecondition(t *testing.T, what string, err error, says string) {
 	}
 }
 
+// hearBlocked has core's table hear a heartbeat from node now, which
+// connects it for membership.DownAfter, whose Doctor checks block containers
+// there: Podman is not installed.
+func hearBlocked(core *Core, c clock.Clock, node uuid.UUID) {
+	checks := []doctor.Check{{Name: "Podman", Found: "not installed"}}
+	core.Table().Observe(membership.Heartbeat{From: node, Report: membership.Report{Tier: 3, Checks: checks}, Wall: c.Now()})
+}
+
 // Move takes a copy of a container with Failover=stay off its node, which is
-// disconnected, to another node, which later passes keep. It refuses a copy
-// whose node is connected, a container with Failover=move, a node that runs
-// no copy, and a copy no other node can take, naming why each could not.
+// disconnected, to another node, which later passes keep. It refuses a
+// container with Copies=all, a copy whose node is connected, a container with
+// Failover=move, a node that runs no copy, and a copy no other node can take,
+// naming why each could not: it is not listed, offline or blocked.
 func TestMoveCopy(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
-	x, y := addWorker(t, core), addWorker(t, core)
+	x, y, off, blocked := addWorker(t, core, "x"), addWorker(t, core, "y"), addWorker(t, core, "off"), addWorker(t, core, "blocked")
 	hear(core, fake, x)
 	hear(core, fake, y)
+	hearBlocked(core, fake, blocked)
 	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(x, y)))
 	placeNow(t, core)
 	from := assignmentOf(t, core, "web").Nodes[0]
@@ -468,19 +643,28 @@ func TestMoveCopy(t *testing.T) {
 	if from == x {
 		to = y
 	}
+	writeWorkload(t, core, "everywhere", containerFile(busybox, "Copies=all"))
 	writeWorkload(t, core, "mover", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(from)))
 	writeWorkload(t, core, "lonely", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(from)))
+	writeWorkload(t, core, "stuck", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(from, off)))
+	writeWorkload(t, core, "held", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(from, blocked)))
 	placeNow(t, core)
 
 	wantFailedPrecondition(t, "Move off a connected node", core.MoveCopy(t.Context(), "web", from), "is connected")
 
 	fake.Advance(membership.DownAfter + time.Second)
 	hear(core, fake, to)
+	hearBlocked(core, fake, blocked)
+	wantFailedPrecondition(t, "Move of a container with Copies=all", core.MoveCopy(t.Context(), "everywhere", from), "Copies=all")
 	wantFailedPrecondition(t, "Move of a container with Failover=move", core.MoveCopy(t.Context(), "mover", from), "Failover=move")
 	wantFailedPrecondition(t, "Move off a node that runs no copy", core.MoveCopy(t.Context(), "web", to), "runs no copy")
 	wantFailedPrecondition(t, "Move of a copy no other node can take", core.MoveCopy(t.Context(), "lonely", from), "not in this container's node list")
-	if got, want := assignmentOf(t, core, "lonely").Nodes, []uuid.UUID{from}; !slices.Equal(got, want) {
-		t.Errorf("after a refused Move, the container is assigned to %v, want %v as it was", got, want)
+	wantFailedPrecondition(t, "Move of a copy whose other node is offline", core.MoveCopy(t.Context(), "stuck", from), core.nodeLabel(off)+": offline")
+	wantFailedPrecondition(t, "Move of a copy whose other node is blocked", core.MoveCopy(t.Context(), "held", from), core.nodeLabel(blocked)+": blocked: Podman: not installed")
+	for _, name := range []string{"lonely", "stuck", "held"} {
+		if got, want := assignmentOf(t, core, name).Nodes, []uuid.UUID{from}; !slices.Equal(got, want) {
+			t.Errorf("after a refused Move, %s is assigned to %v, want %v as it was", name, got, want)
+		}
 	}
 	err := core.MoveCopy(t.Context(), "gone", from)
 	if cerr, ok := errors.AsType[*connect.Error](err); !ok || cerr.Code() != connect.CodeNotFound {

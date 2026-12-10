@@ -30,14 +30,15 @@ import (
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
 // runWorkloads), and the Doctor's fixes it is asked for (fix.go). A member
 // that holds a store also keeps it in step with its peers' (replicator),
-// runs the leader's housekeeping, places the cluster's containers, and
-// claims the cluster's name, while it leads (housekeep, runPlacer,
-// holdClusterName), keeps what it holds in memory in step with its store,
-// and watches its own role (watchRole); a worker follows the member list
-// instead (followMembers). Run returns nil once ctx has ended
-// and everything it started has stopped, the calls it was serving included,
-// but for a fix's run, which it ends and does not wait for (newFixRunner);
-// its containers run on (spec §6.4, "Leaving").
+// runs the leader's housekeeping, places the cluster's containers, reads the
+// platforms of their images, and claims the cluster's name, while it leads
+// (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
+// holds in memory in step with its store, and watches its own role
+// (watchRole); a worker follows the member list instead (followMembers).
+// Run returns nil once ctx has ended and everything it started has stopped,
+// the calls it was serving included, but for a fix's run, which it ends and
+// does not wait for (newFixRunner); its containers run on (spec §6.4,
+// "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -160,6 +161,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
+		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
 		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
 			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
 		}
