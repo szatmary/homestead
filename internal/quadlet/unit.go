@@ -76,7 +76,8 @@ func parse(file []byte) ([]line, Problems) {
 				break
 			}
 			if !isComment(content) && endsInContinuation(content) && len(rest) > 0 {
-				text.WriteString(strings.TrimSuffix(content, `\`))
+				// systemd replaces the backslash with a space.
+				text.WriteString(strings.TrimSuffix(content, `\`) + " ")
 				continue
 			}
 			text.WriteString(content)

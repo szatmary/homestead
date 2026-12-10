@@ -279,11 +279,15 @@ type editor struct {
 	insert  map[int][]string // lines to add after a line; -1 is before the first
 }
 
+func newEditor(lines []line) *editor {
+	return &editor{lines: lines, replace: map[int]string{}, remove: map[int]bool{}, insert: map[int][]string{}}
+}
+
 func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert[after], text) }
 
 // edit returns m's file changed to hold f.
 func (m *model) edit(f Fields) []byte {
-	e := &editor{lines: m.lines, replace: map[int]string{}, remove: map[int]bool{}, insert: map[int][]string{}}
+	e := newEditor(m.lines)
 
 	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image

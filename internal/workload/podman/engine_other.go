@@ -5,7 +5,6 @@ package podman
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"runtime"
 
 	"github.com/szatmary/homestead/internal/doctor"
@@ -18,7 +17,7 @@ var errNotLinux = errors.New("containers run on Linux nodes only, for now")
 type engine struct{}
 
 // New returns the engine for this OS, which runs no containers.
-func New(_ *slog.Logger) workload.Engine { return engine{} }
+func New() workload.Engine { return engine{} }
 
 func (engine) Checks(context.Context) []doctor.Check {
 	return []doctor.Check{{Name: "Linux", Found: runtime.GOOS, Fix: errNotLinux.Error(), Note: true}}

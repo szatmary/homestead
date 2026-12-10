@@ -173,8 +173,11 @@ func sortProblems(problems Problems) {
 	})
 }
 
-// Quadlet returns file without its [Homestead] section: every other byte
-// unchanged. file must pass Check.
+// Quadlet returns file without its [Homestead] section, and without the
+// byte order mark it may start with: what it returns is never the start of
+// a file, as the node writes a line of its own before it, and a mark
+// anywhere else is no mark. Every other byte is unchanged. file must pass
+// Check.
 func Quadlet(file []byte) []byte {
 	lines, problems := parse(file)
 	if len(problems) > 0 {
@@ -182,9 +185,6 @@ func Quadlet(file []byte) []byte {
 	}
 	var out bytes.Buffer
 	out.Grow(len(file))
-	if bytes.HasPrefix(file, bom) {
-		out.Write(bom)
-	}
 	for i, l := range lines {
 		if l.section == homesteadSection {
 			continue
@@ -196,4 +196,37 @@ func Quadlet(file []byte) []byte {
 		out.Write(raw)
 	}
 	return out.Bytes()
+}
+
+// WithDefault returns file with the line key=value in section, unless file
+// sets key in section already, as it may: then it returns file as it is.
+// The line goes right after the section's first header, or, if file has no
+// such section, into a new one at its end, after a blank line. Each line it
+// adds ends with the file's own line ending, and so does the file then.
+// file must parse as a unit file, as what Quadlet returns does: one that
+// does not is a bug, and WithDefault panics.
+func WithDefault(file []byte, section, key, value string) []byte {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		panic(errors.New("quadlet.WithDefault: file is not a unit file: " + problems.Error()))
+	}
+	header := -1 // the index in lines of the section's first header
+	for i, l := range lines {
+		switch {
+		case l.kind == kindAssignment && l.section == section && l.key == key:
+			return file
+		case l.kind == kindHeader && l.section == section && header < 0:
+			header = i
+		}
+	}
+	e := newEditor(lines)
+	if header >= 0 {
+		e.add(header, key+"="+value)
+	} else {
+		last := len(lines) - 1
+		e.add(last, "")
+		e.add(last, "["+section+"]")
+		e.add(last, key+"="+value)
+	}
+	return e.assemble(true)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +16,12 @@ import (
 )
 
 // fakeSystemd answers for systemd: unit properties by unit and property
-// name, and a record of the jobs it was asked to queue.
+// name, and a record of the jobs it was asked to queue and the units whose
+// failed state it was asked to reset.
 type fakeSystemd struct {
 	version string
 	props   map[string]map[string]any // unit -> "Interface.Property" -> value; a unit not here is not loaded
-	jobs    []string                  // "start homestead-a.service replace"
+	calls   []string                  // "start homestead-a.service replace", "reset-failed homestead-a.service"
 	closed  bool
 	reloads int
 }
@@ -51,7 +53,7 @@ func (f *fakeSystemd) read(unit, iface, prop string) (*dbus.Property, error) {
 }
 
 func (f *fakeSystemd) job(verb string, unit, mode string, ch chan<- string) (int, error) {
-	f.jobs = append(f.jobs, verb+" "+unit+" "+mode)
+	f.calls = append(f.calls, verb+" "+unit+" "+mode)
 	if ch != nil {
 		ch <- "done"
 	}
@@ -68,6 +70,20 @@ func (f *fakeSystemd) RestartUnitContext(ctx context.Context, name, mode string,
 
 func (f *fakeSystemd) StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
 	return f.job("stop", name, mode, ch)
+}
+
+// ResetFailedUnitContext resets a failed unit to inactive, as systemd does,
+// and leaves any other unit as it is; a unit that is not loaded is an error.
+func (f *fakeSystemd) ResetFailedUnitContext(ctx context.Context, name string) error {
+	f.calls = append(f.calls, "reset-failed "+name)
+	u, ok := f.props[name]
+	if !ok {
+		return godbus.Error{Name: "org.freedesktop.systemd1.NoSuchUnit"}
+	}
+	if u["Unit.ActiveState"] == "failed" {
+		u["Unit.ActiveState"], u["Service.Result"] = "inactive", "success"
+	}
+	return nil
 }
 
 func (f *fakeSystemd) ReloadContext(ctx context.Context) error { f.reloads++; return nil }
@@ -135,8 +151,8 @@ func TestStartAndRestartUseReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"start homestead-a.service replace", "restart homestead-a.service replace"}
-	if len(sd.jobs) != 2 || sd.jobs[0] != want[0] || sd.jobs[1] != want[1] {
-		t.Errorf("jobs = %v, want %v", sd.jobs, want)
+	if !slices.Equal(sd.calls, want) {
+		t.Errorf("calls = %v, want %v", sd.calls, want)
 	}
 }
 
@@ -163,22 +179,34 @@ func (h *hangingSystemd) StartUnitContext(ctx context.Context, name, mode string
 	return 1, nil // queued; ch is never written to
 }
 
-func TestRemoveStopsThenDeletes(t *testing.T) {
-	dir := t.TempDir()
-	put(t, dir, "homestead-a.container", Header+"\n")
-	sd := &fakeSystemd{props: map[string]map[string]any{
-		"homestead-a.service": {"Unit.LoadState": "loaded", "Unit.ActiveState": "active", "Service.Result": "success", "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)},
-	}}
-	e := testEngine(dir, sd)
-	if err := e.Remove(context.Background(), "a"); err != nil {
-		t.Fatal(err)
-	}
-	if len(sd.jobs) != 1 || sd.jobs[0] != "stop homestead-a.service replace" {
-		t.Errorf("jobs = %v, want one stop", sd.jobs)
-	}
-	names, _ := e.Installed(context.Background())
-	if len(names) != 0 {
-		t.Errorf("installed after remove = %v", names)
+// Remove stops the unit, resets its failed state, which a stop leaves as it
+// is, and deletes the file: a failed unit is left inactive, not listed as
+// failed by systemd once its file is gone.
+func TestRemoveStopsResetsThenDeletes(t *testing.T) {
+	for _, tc := range []struct{ active, result string }{
+		{"active", "success"},
+		{"failed", "exit-code"},
+	} {
+		t.Run(tc.active, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, "homestead-a.container", Header+"\n")
+			unit := map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": tc.active, "Service.Result": tc.result, "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)}
+			sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": unit}}
+			e := testEngine(dir, sd)
+			if err := e.Remove(context.Background(), "a"); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"stop homestead-a.service replace", "reset-failed homestead-a.service"}; !slices.Equal(sd.calls, want) {
+				t.Errorf("calls = %v, want %v", sd.calls, want)
+			}
+			if tc.active == "failed" && unit["Unit.ActiveState"] != "inactive" {
+				t.Errorf("the failed unit is left %v, want inactive", unit["Unit.ActiveState"])
+			}
+			names, _ := e.Installed(context.Background())
+			if len(names) != 0 {
+				t.Errorf("installed after remove = %v", names)
+			}
+		})
 	}
 }
 
@@ -190,8 +218,8 @@ func TestRemoveForeignStopsNothing(t *testing.T) {
 	if err := e.Remove(context.Background(), "a"); !errors.Is(err, workload.ErrForeignFile) {
 		t.Errorf("error = %v, want ErrForeignFile", err)
 	}
-	if len(sd.jobs) != 0 {
-		t.Errorf("jobs = %v, want none: the unit belongs to someone else's file", sd.jobs)
+	if len(sd.calls) != 0 {
+		t.Errorf("calls = %v, want none: the unit belongs to someone else's file", sd.calls)
 	}
 }
 

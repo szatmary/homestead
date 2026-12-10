@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -49,6 +51,22 @@ func TestRenderKeepsCRLF(t *testing.T) {
 	want := Header + "\r\n[Container]\r\nImage=x\r\n\r\n[Service]\r\nTimeoutStartSec=900\r\n"
 	if got != want {
 		t.Errorf("render = %q, want %q", got, want)
+	}
+}
+
+// A stored file that starts with a byte order mark is written with none:
+// after the Header, a mark would be a stray character at the start of line
+// 2, which a unit file parser refuses.
+func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join("..", "..", "quadlet", "testdata", "bom.container"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
+		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
+	}
+	if got := render(quadlet.Quadlet(file)); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+		t.Errorf("render holds a BOM: %q", got)
 	}
 }
 
@@ -144,6 +162,37 @@ func TestRemoveFile(t *testing.T) {
 	}
 	if err := removeFile(dir, "a"); err != nil {
 		t.Errorf("removing a file already gone: %v", err)
+	}
+}
+
+// A symlink by a container's name is foreign, whatever it points at, or if
+// it points at nothing: it is neither followed nor replaced, as written or
+// removed.
+func TestSymlinkIsForeign(t *testing.T) {
+	for _, tc := range []struct{ name, target string }{
+		{"dangling", "nowhere.container"},
+		{"to a file Homestead wrote", "homestead-a.container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, "homestead-a.container", Header+"\n[Container]\nImage=a\n")
+			link := filepath.Join(dir, "homestead-x.container")
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writeFile(dir, "x", []byte(Header+"\n[Container]\nImage=x\n")); !errors.Is(err, workload.ErrForeignFile) {
+				t.Errorf("writeFile = %v, want ErrForeignFile", err)
+			}
+			if err := removeFile(dir, "x"); !errors.Is(err, workload.ErrForeignFile) {
+				t.Errorf("removeFile = %v, want ErrForeignFile", err)
+			}
+			if target, err := os.Readlink(link); err != nil || target != tc.target {
+				t.Errorf("the symlink now reads %q, %v; want it left pointing at %q", target, err, tc.target)
+			}
+			if got, err := installed(dir); err != nil || !slices.Equal(got, []string{"a"}) {
+				t.Errorf("installed = %v, %v; want [a] alone", got, err)
+			}
+		})
 	}
 }
 

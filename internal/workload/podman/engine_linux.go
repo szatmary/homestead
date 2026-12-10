@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +37,7 @@ type systemd interface {
 	StartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
+	ResetFailedUnitContext(ctx context.Context, name string) error
 	ReloadContext(ctx context.Context) error
 	Close()
 }
@@ -54,7 +54,7 @@ type engine struct {
 
 // New returns the engine for this OS: Podman with systemd, which connects to
 // the system bus on each call that needs it.
-func New(_ *slog.Logger) workload.Engine {
+func New() workload.Engine {
 	return &engine{
 		dir:           Dir,
 		podmanPath:    "podman",
@@ -139,7 +139,10 @@ func (e *engine) Remove(ctx context.Context, name string) error {
 	return removeFile(e.dir, name)
 }
 
-// stop stops the container's unit, and waits for the job to end.
+// stop stops the container's unit, waits for the job to end, and then
+// resets the unit's failed state, if it has one: stopping a failed unit
+// leaves it failed, and systemd would go on listing it as failed, and itself
+// as degraded, once its file is gone.
 func (e *engine) stop(ctx context.Context, name string) error {
 	unit := unitName(name)
 	return e.withSystemd(ctx, func(s systemd) error {
@@ -152,10 +155,13 @@ func (e *engine) stop(ctx context.Context, name string) error {
 			if result != "done" {
 				return fmt.Errorf("stop %s: systemd's job ended %q", unit, result)
 			}
-			return nil
 		case <-ctx.Done():
 			return fmt.Errorf("stop %s: %w", unit, ctx.Err())
 		}
+		if err := s.ResetFailedUnitContext(ctx, unit); err != nil {
+			return fmt.Errorf("reset the failed state of %s: %w", unit, err)
+		}
+		return nil
 	})
 }
 

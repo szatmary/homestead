@@ -229,7 +229,7 @@ func TestWorkerRunsMemberListWorkloads(t *testing.T) {
 		first, _ := bootstrapped(t, fake)
 		worker, _ := newWorker(t, first, fake)
 		e := engineOf(worker)
-		e.Install("old", []byte("[Container]\nImage=old\n"))
+		e.Install(workload.Spec{Name: "old", Quadlet: []byte("[Container]\nImage=old\n")}, workload.UnitState{Found: true, Active: "inactive"})
 		runWorkloadTasks(t, worker)
 		synctest.Wait()
 		if u := e.Unit("old"); u.Active != "active" {

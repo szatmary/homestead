@@ -70,7 +70,7 @@ func TestCommentInsideContinuationIsSkipped(t *testing.T) {
 		t.Fatal(problems)
 	}
 	a := lines[1]
-	if a.value != "x y" || a.span != 3 || string(a.raw) != "A=x \\\n# note\ny\n" {
+	if a.value != "x  y" || a.span != 3 || string(a.raw) != "A=x \\\n# note\ny\n" {
 		t.Errorf("A line = %+v (value %q)", a, a.value)
 	}
 	if lines[2].key != "B" || lines[2].number != 5 {
@@ -83,7 +83,22 @@ func TestEscapedBackslashDoesNotContinue(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	if len(lines) != 4 || lines[1].value != `x\\` || lines[2].key != "B" || lines[3].value != "yz" {
+	if len(lines) != 4 || lines[1].value != `x\\` || lines[2].key != "B" || lines[3].value != "y z" {
 		t.Errorf("lines = %+v", lines)
+	}
+}
+
+// A backslash that continues a line is replaced by a space, as systemd
+// replaces it: the lines are never run together.
+func TestContinuationJoinsWithASpace(t *testing.T) {
+	lines, problems := parse([]byte("[Container]\nImage=docker.io/library/\\\nbusybox\nEnvironment=A=1\\\nB=2\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if got := lines[1].value; got != "docker.io/library/ busybox" {
+		t.Errorf("Image = %q, want the two lines joined by a space", got)
+	}
+	if got := lines[2].value; got != "A=1 B=2" {
+		t.Errorf("Environment = %q, want the two lines joined by a space", got)
 	}
 }

@@ -7,7 +7,7 @@
 package podman
 
 import (
-	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -26,6 +27,10 @@ const Dir = "/etc/containers/systemd"
 
 // Header is the first line of every file Homestead writes. It is how
 // Homestead knows its own files from anyone else's.
+//
+// Never change it, by so much as a byte: every node's files carry it, and
+// once it changed, each of them would be a file Homestead did not write. It
+// would never be removed or rewritten again, and its container would fail.
 const Header = "# Written by Homestead; changes made here are overwritten."
 
 const (
@@ -35,7 +40,7 @@ const (
 	// startTimeout is the unit's TimeoutStartSec unless the file sets one:
 	// systemd's default of 90 seconds includes the image pull, which a large
 	// image over a slow link can exceed forever.
-	startTimeout = "TimeoutStartSec=900"
+	startTimeout = "900"
 )
 
 func fileName(name string) string { return filePrefix + name + fileSuffix }
@@ -50,71 +55,34 @@ func (e *foreignFileError) Error() string {
 
 func (e *foreignFileError) Is(target error) bool { return target == workload.ErrForeignFile }
 
-// firstLine returns the first line of the file at path, without its line
-// ending.
-func firstLine(path string) (string, error) {
+// startsWithHeader reports whether the file at path, a regular file, starts
+// with the Header line. It reads no more than that line can take: the Header
+// and a CRLF.
+func startsWithHeader(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer f.Close()
-	line, err := bufio.NewReader(f).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
+	start := make([]byte, len(Header)+len("\r\n"))
+	n, err := io.ReadFull(f, start)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return false, err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	line, _, _ := bytes.Cut(start[:n], []byte("\n"))
+	return string(bytes.TrimSuffix(line, []byte("\r"))) == Header, nil
 }
 
-// render is the content of a container's file: the Header, then the stored
-// quadlet, with TimeoutStartSec=900 in its [Service] section unless the file
-// sets one (the section is added at the end if the file has none). The
-// file's own line ending, LF or CRLF, is kept in the lines added.
-func render(quadlet []byte) []byte {
+// render is the content of a container's file: the Header, then q, the
+// stored quadlet, with TimeoutStartSec=900 in its [Service] section unless q
+// sets one there (quadlet.WithDefault). The Header ends with q's own line
+// ending, as the lines WithDefault adds do: CRLF if q's first line ends so.
+func render(q []byte) []byte {
 	eol := "\n"
-	if strings.Contains(string(quadlet), "\r\n") {
+	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
 	}
-	lines := strings.SplitAfter(string(quadlet), "\n")
-	if lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	section := ""
-	service := -1 // index of the first [Service] header line
-	hasTimeout := false
-	for i, line := range lines {
-		t := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]"):
-			section = t
-			if section == "[Service]" && service < 0 {
-				service = i
-			}
-		case section == "[Service]" && strings.HasPrefix(t, "TimeoutStartSec="):
-			hasTimeout = true
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString(Header + eol)
-	switch {
-	case hasTimeout:
-		b.WriteString(strings.Join(lines, ""))
-	case service >= 0:
-		b.WriteString(strings.Join(lines[:service+1], ""))
-		if !strings.HasSuffix(lines[service], "\n") {
-			b.WriteString(eol)
-		}
-		b.WriteString(startTimeout + eol)
-		b.WriteString(strings.Join(lines[service+1:], ""))
-	default:
-		b.WriteString(strings.Join(lines, ""))
-		if len(lines) > 0 && !strings.HasSuffix(lines[len(lines)-1], "\n") {
-			b.WriteString(eol)
-		}
-		b.WriteString(eol + "[Service]" + eol + startTimeout + eol)
-	}
-	return []byte(b.String())
+	return append([]byte(Header+eol), quadlet.WithDefault(q, "Service", "TimeoutStartSec", startTimeout)...)
 }
 
 // installed returns the names of the containers whose files in dir Homestead
@@ -133,11 +101,11 @@ func installed(dir string) ([]string, error) {
 		if !e.Type().IsRegular() || !strings.HasPrefix(f, filePrefix) || !strings.HasSuffix(f, fileSuffix) {
 			continue
 		}
-		first, err := firstLine(filepath.Join(dir, f))
+		own, err := startsWithHeader(filepath.Join(dir, f))
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", f, err)
 		}
-		if first == Header {
+		if own {
 			names = append(names, strings.TrimSuffix(strings.TrimPrefix(f, filePrefix), fileSuffix))
 		}
 	}
@@ -145,17 +113,27 @@ func installed(dir string) ([]string, error) {
 	return names, nil
 }
 
-// ownFile reports whether the file at path exists and Homestead wrote it. A
-// file that exists and is not Homestead's is a foreignFileError.
+// ownFile reports whether anything is at path, and whether it is a file
+// Homestead wrote. Anything else there is a foreignFileError: a file that
+// does not start with the Header, and anything that is not a regular file,
+// such as a symlink, which is never followed, or a FIFO, which is never
+// opened.
 func ownFile(path string) (exists bool, err error) {
-	first, err := firstLine(path)
+	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", filepath.Base(path), err)
 	}
-	if first != Header {
+	if !fi.Mode().IsRegular() {
+		return true, &foreignFileError{file: filepath.Base(path)}
+	}
+	own, err := startsWithHeader(path)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	if !own {
 		return true, &foreignFileError{file: filepath.Base(path)}
 	}
 	return true, nil

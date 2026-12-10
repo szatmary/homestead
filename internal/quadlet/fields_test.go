@@ -105,7 +105,8 @@ func TestFieldsFromContinuations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Command != `--port 80 --name "a b"` {
+	// Each continuing backslash is a space, beside the one before it.
+	if f.Command != `--port 80  --name "a b"` {
 		t.Errorf("command = %q", f.Command)
 	}
 	if want := []EnvVar{{"A", "1"}, {"B", "2"}}; !reflect.DeepEqual(f.Environment, want) {

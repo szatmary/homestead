@@ -1,9 +1,10 @@
 // Package workloadtest gives tests a workload.Engine in memory, which runs
-// nothing on the machine: for the tests of the daemon, and of what runs
-// daemons. Only tests import it.
+// nothing on the machine: for the tests of the reconciler, of the daemon,
+// and of what runs daemons. Only tests import it.
 package workloadtest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -20,19 +21,23 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 
 // Engine is a workload.Engine in memory: the files Homestead wrote, by
 // container, and the unit of each that a Reload makes, inactive. A start
-// leaves a unit active from the clock's time, as though its job ran at once.
-// Its Checks are CanRun until SetChecks. It records each call, which During
-// may make do something more, and is safe to use from several goroutines at
-// once.
+// leaves a unit active from the clock's time, as though its job ran at once,
+// with systemd's count of its restarts begun again from zero, as systemd's
+// own start does. Its Checks are CanRun until SetChecks. It records each
+// call, which During may make do something more, and is safe to use from
+// several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
-	mu     sync.Mutex
-	checks []doctor.Check
-	files  map[string][]byte             // by container
-	units  map[string]workload.UnitState // by container
-	calls  []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Reload", "Start a", "Restart a", "State a"
-	during map[string]func(ctx context.Context) error
+	mu       sync.Mutex
+	checks   []doctor.Check
+	files    map[string][]byte             // by container
+	units    map[string]workload.UnitState // by container
+	foreign  map[string]bool               // the containers whose files Homestead did not write
+	noUnit   map[string]bool               // the containers whose files Podman's generator makes no unit of
+	startsTo map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
+	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Reload", "Start a", "Restart a", "State a"
+	during   map[string]func(ctx context.Context) error
 }
 
 var _ workload.Engine = (*Engine)(nil)
@@ -40,11 +45,14 @@ var _ workload.Engine = (*Engine)(nil)
 // New returns an Engine with no file, whose units start at c's time.
 func New(c clock.Clock) *Engine {
 	return &Engine{
-		clock:  c,
-		checks: CanRun,
-		files:  map[string][]byte{},
-		units:  map[string]workload.UnitState{},
-		during: map[string]func(context.Context) error{},
+		clock:    c,
+		checks:   CanRun,
+		files:    map[string][]byte{},
+		units:    map[string]workload.UnitState{},
+		foreign:  map[string]bool{},
+		noUnit:   map[string]bool{},
+		startsTo: map[string]string{},
+		during:   map[string]func(context.Context) error{},
 	}
 }
 
@@ -79,12 +87,17 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
+// Write writes s's file, unless a file Homestead did not write has its name
+// (SetForeign): that is workload.ErrForeignFile.
 func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := e.call(ctx, "Write "+s.Name); err != nil {
 		return false, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.foreign[s.Name] {
+		return false, workload.ErrForeignFile
+	}
 	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) {
 		return false, nil
 	}
@@ -103,6 +116,8 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
+// Reload makes the unit of each file that has none, inactive, but for the
+// files Podman's generator makes no unit of (SetNoUnit).
 func (e *Engine) Reload(ctx context.Context) error {
 	if err := e.call(ctx, "Reload"); err != nil {
 		return err
@@ -110,13 +125,15 @@ func (e *Engine) Reload(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for name := range e.files {
-		if _, ok := e.units[name]; !ok {
+		if _, ok := e.units[name]; !ok && !e.noUnit[name] {
 			e.units[name] = workload.UnitState{Found: true, Active: "inactive"}
 		}
 	}
 	return nil
 }
 
+// Start leaves the unit active from the clock's time, or in the state
+// SetStartsTo set for it, with its ActiveSince as it was.
 func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	call := "Start " + name
 	if restart {
@@ -131,7 +148,11 @@ func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	if !ok {
 		return fmt.Errorf("workloadtest: unit homestead-%s.service not found", name)
 	}
-	u.Active, u.ActiveSince = "active", e.clock.Now()
+	u.Active = cmp.Or(e.startsTo[name], "active")
+	if u.Active == "active" {
+		u.ActiveSince = e.clock.Now()
+	}
+	u.SystemdRestarts = 0
 	e.units[name] = u
 	return nil
 }
@@ -150,19 +171,55 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 	e.checks = slices.Clone(checks)
 }
 
-// Install gives the machine the file of the container name, as Homestead
-// wrote it, and its unit, inactive: what a machine that booted has of a
-// container that ran before.
-func (e *Engine) Install(name string, quadlet []byte) {
+// Install gives the machine s's file, as Homestead wrote it, and u, its
+// unit, unless u is not Found: what a machine that booted has of a container
+// that ran before, or, with no unit, of one whose file was written and not
+// yet made a unit.
+func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.files[name] = slices.Clone(quadlet)
-	e.units[name] = workload.UnitState{Found: true, Active: "inactive"}
+	e.files[s.Name] = slices.Clone(s.Quadlet)
+	if u.Found {
+		e.units[s.Name] = u
+	}
+}
+
+// Update changes the unit of the container name, as systemd would.
+func (e *Engine) Update(name string, change func(u *workload.UnitState)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	u := e.units[name]
+	change(&u)
+	e.units[name] = u
+}
+
+// SetForeign gives the machine a file by the name of the container name that
+// Homestead did not write, which Write does not overwrite.
+func (e *Engine) SetForeign(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.foreign[name] = true
+}
+
+// SetNoUnit makes Podman's generator make no unit of the file of the
+// container name.
+func (e *Engine) SetNoUnit(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.noUnit[name] = true
+}
+
+// SetStartsTo makes a start leave the unit of the container name in the
+// ActiveState active, from now on.
+func (e *Engine) SetStartsTo(name, active string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.startsTo[name] = active
 }
 
 // During makes f run as call runs, from now on, with the call's context:
-// f's error is the call's, and a call that f fails does nothing more. call
-// is named as Take names it; Checks runs nothing.
+// f's error is the call's, and a call that f fails does nothing more. A nil
+// f runs nothing again. call is named as Take names it; Checks runs nothing.
 func (e *Engine) During(call string, f func(ctx context.Context) error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

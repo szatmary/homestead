@@ -103,8 +103,37 @@ func TestCRLFAndBOMAccepted(t *testing.T) {
 		t.Fatalf("Check = %v, %v", p, err)
 	}
 	got := Quadlet([]byte(file))
-	if want := "\xEF\xBB\xBF[Container]\r\nImage=x\r\n"; string(got) != want {
+	if want := "[Container]\r\nImage=x\r\n"; string(got) != want {
+		t.Errorf("Quadlet = %q; want the BOM dropped and CRLF kept: %q", got, want)
+	}
+}
+
+// A file that starts with a BOM and with the [Container] section loses the
+// BOM too: what Quadlet returns is never the start of a file.
+func TestQuadletDropsTheBOMBeforeAnySection(t *testing.T) {
+	file := "\xEF\xBB\xBF[Container]\nImage=x\n[Homestead]\nPlacement=every-node\n"
+	if got, want := string(Quadlet([]byte(file))), "[Container]\nImage=x\n"; got != want {
 		t.Errorf("Quadlet = %q; want %q", got, want)
+	}
+}
+
+func TestWithDefault(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"after the section's first header", "[Service]\nRestart=always\n[Service]\n", "[Service]\nT=9\nRestart=always\n[Service]\n"},
+		{"set already", "[Service]\nT=1\n", "[Service]\nT=1\n"},
+		{"set empty", "[Service]\nT=\n", "[Service]\nT=\n"},
+		{"set in another section", "[Container]\nT=1\n", "[Container]\nT=1\n\n[Service]\nT=9\n"},
+		{"no section", "[Container]\nImage=x\n", "[Container]\nImage=x\n\n[Service]\nT=9\n"},
+		{"no final line ending", "[Container]\r\nImage=x", "[Container]\r\nImage=x\r\n\r\n[Service]\r\nT=9\r\n"},
+		{"a header with no line ending", "[Container]\nImage=x\n[Service]", "[Container]\nImage=x\n[Service]\nT=9\n"},
+		// A continued value that looks like a header is a value, and a
+		// continued T= is set.
+		{"a header inside a continuation", "[Container]\nExec=a \\\n[Service]\n", "[Container]\nExec=a \\\n[Service]\n\n[Service]\nT=9\n"},
+		{"a key inside a continuation", "[Service]\nT=1 \\\n2\n", "[Service]\nT=1 \\\n2\n"},
+	} {
+		if got := string(WithDefault([]byte(tc.in), "Service", "T", "9")); got != tc.want {
+			t.Errorf("%s: WithDefault = %q; want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

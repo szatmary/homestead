@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
@@ -91,7 +92,8 @@ type Engine interface {
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.
 	Write(ctx context.Context, s Spec) (changed bool, err error)
-	// Remove stops the container's unit, then deletes its file.
+	// Remove stops the container's unit, then deletes its file. It may run
+	// for several containers at once (RemoveAll).
 	Remove(ctx context.Context, name string) error
 	// Reload makes the engine take in the files as they are now, making a
 	// unit of each.
@@ -107,19 +109,25 @@ type Engine interface {
 
 // RemoveAll stops and deletes every container whose file Homestead wrote
 // on this node, then reloads the engine: what a node does as it leaves its
-// cluster (spec §6.4, "Leaving"). It goes on past a container it cannot
-// remove, and returns every error, joined.
+// cluster (spec §6.4, "Leaving"). It removes them all at once, since each
+// removal waits for its unit to stop: a bound on ctx then bounds the slowest
+// stop, not the sum of them. It goes on past a container it cannot remove,
+// and returns every error, joined.
 func RemoveAll(ctx context.Context, e Engine) error {
 	names, err := e.Installed(ctx)
 	if err != nil {
 		return fmt.Errorf("workload: remove every container: list them: %w", err)
 	}
-	var errs []error
-	for _, name := range names {
-		if err := e.Remove(ctx, name); err != nil {
-			errs = append(errs, fmt.Errorf("workload: remove container %s: %w", name, err))
-		}
+	errs := make([]error, len(names)) // by name; nil for one removed
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			if err := e.Remove(ctx, name); err != nil {
+				errs[i] = fmt.Errorf("workload: remove container %s: %w", name, err)
+			}
+		})
 	}
+	wg.Wait()
 	if err := e.Reload(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("workload: remove every container: reload the engine: %w", err))
 	}

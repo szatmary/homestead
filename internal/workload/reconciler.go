@@ -78,7 +78,7 @@ type container struct {
 	restartDue  bool      // its file changed, and its unit has not been restarted since
 	lastStart   time.Time // the last start given its unit since its file last changed; zero if none
 	startErr    error     // the error of that start, while its unit still needs one
-	seenRunning bool      // whether its unit has been seen running
+	seenRunning bool      // whether its unit has been seen to run (observe)
 	restarts    int       // Status.Restarts
 	systemdSeen bool      // whether its unit's SystemdRestarts has been read
 	systemd     int       // its unit's SystemdRestarts, as last read
@@ -406,7 +406,7 @@ func (c *container) mayStart(now time.Time) bool {
 
 // started takes in a start the reconciler gave the container's unit. It is
 // a restart of the container unless it was the first start of a changed
-// file, or the unit was never seen running.
+// file, or the unit was never seen to run.
 func (c *container) started(restart bool) {
 	switch {
 	case restart:
@@ -416,12 +416,17 @@ func (c *container) started(restart bool) {
 	}
 }
 
-// observe takes in what u says of the container's unit: whether it is
-// running, and systemd's own restarts of it. Those before the daemon
-// started are not counted, and a count lower than the last read began again
-// from zero, at a start of the unit.
+// observe takes in what u says of the container's unit: whether it runs, or
+// ran since the reconciler last started it, and systemd's own restarts of
+// it. A unit that became active after that start, by u.ActiveSince, which
+// systemd keeps once the unit is no longer active, ran: one that crashes
+// within a pass of its start is a run, and its next start a restart. One
+// that never became active, as when its image cannot be pulled, did not
+// run. Both times are the machine's wall clock. systemd's restarts before
+// the daemon started are not counted, and a count lower than the last read
+// began again from zero, at a start of the unit.
 func (c *container) observe(u UnitState) {
-	if isRunning(u.Active) {
+	if isRunning(u.Active) || !c.lastStart.IsZero() && !u.ActiveSince.Before(c.lastStart) {
 		c.seenRunning = true
 	}
 	switch {

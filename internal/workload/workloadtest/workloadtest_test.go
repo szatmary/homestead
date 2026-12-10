@@ -58,11 +58,46 @@ func TestEngineRunsAContainer(t *testing.T) {
 	}
 }
 
+// A test may give the machine a file Homestead did not write, a file that
+// Podman's generator makes no unit of, and a unit that a start leaves other
+// than active. A start begins systemd's count of the unit's restarts again.
+func TestEngineControls(t *testing.T) {
+	ctx := t.Context()
+	e := New(clock.NewFake(t0))
+	e.SetForeign("theirs")
+	if _, err := e.Write(ctx, workload.Spec{Name: "theirs", Quadlet: []byte("[Container]\nImage=x\n")}); !errors.Is(err, workload.ErrForeignFile) {
+		t.Errorf("Write over a file Homestead did not write = %v, want ErrForeignFile", err)
+	}
+
+	e.SetNoUnit("broken")
+	e.Install(workload.Spec{Name: "broken", Quadlet: []byte("[Container]\n")}, workload.UnitState{})
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.Unit("broken"); u.Found {
+		t.Errorf("after the Reload, the unit of a file the generator makes none of is %+v, want none", u)
+	}
+
+	before := t0.Add(-time.Hour)
+	e.Install(workload.Spec{Name: "crashing", Quadlet: []byte("[Container]\nImage=x\n")}, workload.UnitState{Found: true, Active: "failed", ActiveSince: before, SystemdRestarts: 3})
+	e.SetStartsTo("crashing", "failed")
+	if err := e.Start(ctx, "crashing", false); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.Unit("crashing"); u.Active != "failed" || !u.ActiveSince.Equal(before) || u.SystemdRestarts != 0 {
+		t.Errorf("after the Start, the unit is %+v, want failed, active last since %v, and restarted by systemd 0 times", u, before)
+	}
+	e.Update("crashing", func(u *workload.UnitState) { u.Active = "active" })
+	if u := e.Unit("crashing"); u.Active != "active" {
+		t.Errorf("after the Update, the unit is %+v, want active", u)
+	}
+}
+
 // What During sets runs as its call does, with the call's context, and its
 // error is the call's, which then does nothing more.
 func TestDuringFailsTheCall(t *testing.T) {
 	e := New(clock.NewFake(t0))
-	e.Install("hello", []byte("[Container]\nImage=hello\n"))
+	e.Install(workload.Spec{Name: "hello", Quadlet: []byte("[Container]\nImage=hello\n")}, workload.UnitState{Found: true, Active: "inactive"})
 	errNo := errors.New("no")
 	type key struct{}
 	ctx := context.WithValue(t.Context(), key{}, "the call's")

@@ -162,7 +162,7 @@ func runDaemon(args []string) (err error) {
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
-		Engine:     podman.New(log),
+		Engine:     podman.New(),
 		Log:        log,
 	})
 	if err != nil {
