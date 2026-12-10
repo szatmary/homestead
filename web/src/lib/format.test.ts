@@ -9,6 +9,7 @@ import {
   NodeFactsSchema,
   NodeSchema,
   TokenScope,
+  WorkloadPlatformSchema,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
@@ -25,6 +26,7 @@ import {
   gpu,
   machine,
   percent,
+  platformsText,
   priorityChoices,
   priorityName,
   problemText,
@@ -297,6 +299,16 @@ describe("failoverName", () => {
 
   it("refuses UNSPECIFIED, which the page never holds", () => {
     expect(() => failoverName(Failover.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("platformsText", () => {
+  it("writes each platform as os/arch, with its variant if it has one, in the order read", () => {
+    const platforms = [
+      create(WorkloadPlatformSchema, { os: "linux", arch: "amd64" }),
+      create(WorkloadPlatformSchema, { os: "linux", arch: "arm64", variant: "v8" }),
+    ];
+    expect(platformsText(platforms)).toBe("linux/amd64, linux/arm64/v8");
   });
 });
 

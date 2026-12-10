@@ -12,7 +12,7 @@ import {
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { ELIGIBLE_ID, fixtureTransport, REMOVED_ID, viewThenHold, type FixtureOverrides } from "../testing/fixtures";
-import { container, copiesOf, onNode, secondsAgo, secondsAhead, viewOf } from "../testing/workloads";
+import { container, copiesOf, NOT_READ, onNode, secondsAgo, secondsAhead, viewOf } from "../testing/workloads";
 
 const { RUNNING, FAILED, BLOCKED, STARTING, STOPPED, NO_REPORT, OFFLINE } = WorkloadState;
 
@@ -96,26 +96,36 @@ describe("Workload", () => {
     expect(screen.queryByText("a node in this container's list was removed")).toBeNull();
   });
 
+  it("shows the image's platforms under the image", async () => {
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
+    expect(await screen.findByText("Platforms: linux/amd64, linux/arm64/v8")).toBeTruthy();
+  });
+
   it("says it is reading the image's platforms, not that it can't run, until they are read", async () => {
-    renderPage(viewOf(container("whoami", IMAGE, [], { fields: copiesOf(IMAGE, 2), platformsRead: undefined })));
+    renderPage(viewOf(container("whoami", IMAGE, [], { fields: copiesOf(IMAGE, 2), ...NOT_READ })));
     expect(await screen.findByText("running 0 of 2 copies")).toBeTruthy();
     expect(screen.getByText("reading the image's platforms")).toBeTruthy();
+    expect(screen.queryByText(/^Platforms:/)).toBeNull();
     expect(screen.queryByRole("list", { name: "Not running on" })).toBeNull();
   });
 
-  it("shows why the image's platforms could not be read, and when the list it is placed by was read", async () => {
+  it("shows why the image's platforms could not be read, and when the platforms it is placed by were read", async () => {
     const error = "can't read the image's platforms from docker.io: too many requests";
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields: copiesOf(IMAGE, 1), platformsError: error })));
     expect(await screen.findByText(error)).toBeTruthy();
-    expect(screen.getByText("Placed by the list read 2026-12-04 09:05.")).toBeTruthy();
+    expect(screen.getByText("Platforms: linux/amd64, linux/arm64/v8")).toBeTruthy();
+    expect(screen.getByText("Placed by the image's platforms as read 2026-12-04 09:05.")).toBeTruthy();
     expect(screen.getByText("running 1 of 1 copy")).toBeTruthy();
   });
 
   it("says a container whose image's platforms were never read runs nowhere until a read works", async () => {
     const error = "can't read the image's platforms from docker.io: no such image";
-    renderPage(viewOf(container("whoami", IMAGE, [], { platformsRead: undefined, platformsError: error })));
+    renderPage(viewOf(container("whoami", IMAGE, [], { ...NOT_READ, platformsError: error })));
     expect(await screen.findByText(error)).toBeTruthy();
-    expect(screen.getByText("No list has been read yet, so it runs on no node until a read works.")).toBeTruthy();
+    expect(
+      screen.getByText("The image's platforms have never been read, so it runs on no node until a read works."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Platforms:/)).toBeNull();
     expect(screen.queryByText("reading the image's platforms")).toBeNull();
   });
 

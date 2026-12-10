@@ -1,6 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles, priorities, containers' states, failover and problems, and
-// removed nodes.
+// times, roles, priorities, containers' states, failover, images' platforms
+// and problems, and removed nodes.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -10,6 +10,7 @@ import {
   type Node,
   type NodeDiskUsage,
   type NodeFacts,
+  type WorkloadPlatform,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
@@ -159,6 +160,12 @@ export function failoverName(failover: Failover): string {
     case Failover.UNSPECIFIED:
       throw new Error("failoverName: UNSPECIFIED; the page holds STAY or MOVE");
   }
+}
+
+// An image's platforms, in the order read, as a registry writes each:
+// "linux/amd64, linux/arm64/v8".
+export function platformsText(platforms: readonly WorkloadPlatform[]): string {
+  return platforms.map((p) => [p.os, p.arch, p.variant].filter((part) => part !== "").join("/")).join(", ");
 }
 
 // How the page names a removed node, which has no name left: by the first 8

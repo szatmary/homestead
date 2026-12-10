@@ -12,7 +12,7 @@ import {
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
 import { fixtureTransport } from "../testing/fixtures";
-import { container, onNode } from "../testing/workloads";
+import { container, NOT_READ, onNode } from "../testing/workloads";
 import { createClients } from "./api";
 import { RECONNECT_DELAY_MS } from "./watch";
 import { WorkloadsStore } from "./workloads.svelte";
@@ -179,17 +179,22 @@ describe("the contract", () => {
     ],
     [
       "rows before its image's platforms are read",
-      [hello({ platformsRead: undefined })],
+      [hello(NOT_READ)],
       "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
     ],
     [
       "reasons before its image's platforms are read",
       [
         container("hello", "busybox", [], {
-          platformsRead: undefined,
+          ...NOT_READ,
           unplaced: [{ nodeId: "id-1", nodeName: "node-1", reason: "offline" }],
         }),
       ],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+    ],
+    [
+      "platforms before its image's platforms are read",
+      [container("hello", "busybox", [], { platformsRead: undefined })],
       "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
     ],
   ];
@@ -232,9 +237,9 @@ describe("the contract", () => {
   it("is kept by a container whose image's platforms are not read yet, or could not be read, with no rows", async () => {
     const h = started();
     await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
-    const pending = container("hello", "busybox", [], { platformsRead: undefined });
+    const pending = container("hello", "busybox", [], NOT_READ);
     const failed = container("whoami", "busybox", [], {
-      platformsRead: undefined,
+      ...NOT_READ,
       platformsError: "can't read the image's platforms from docker.io: no such image",
     });
     feed(h, 0).push(messageOf(pending, failed));

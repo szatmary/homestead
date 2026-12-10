@@ -1,10 +1,10 @@
-<!-- One container's page (spec §6.8, §5.10): its image and how many of its
-     copies run; a row for each node it is assigned, with its state, how long
-     it has been up, its restarts, links to open it, and Move for a copy that
-     waits for its node; below the rows, each node it does not run on, with
-     the leader's reason, or that the image's platforms are being read; why
-     the platforms could not be read, if so; and its definition on read-only
-     Form and File tabs. -->
+<!-- One container's page (spec §6.8, §5.10): its image, the image's
+     platforms, and how many of its copies run; a row for each node it is
+     assigned, with its state, how long it has been up, its restarts, links to
+     open it, and Move for a copy that waits for its node; below the rows,
+     each node it does not run on, with the leader's reason, or that the
+     image's platforms are being read; why the platforms could not be read, if
+     so; and its definition on read-only Form and File tabs. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
@@ -15,7 +15,7 @@
   import type { WorkloadOnNode, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import type { Tab } from "../lib/definition";
-  import { dateTime, failoverName, secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import { dateTime, failoverName, platformsText, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
   import { listedNames, runningWords, waitsForItsNode } from "../lib/workload";
@@ -64,6 +64,7 @@
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
       <p class="image"><bdi>{fields.image}</bdi></p>
+      {#if workload.platformsRead}<p class="image">Platforms: {platformsText(workload.platforms)}</p>{/if}
       <p>{runningWords(workload)}</p>
     </div>
     <div class="buttons">
@@ -112,9 +113,9 @@
     <p class="error"><bdi>{workload.platformsError}</bdi></p>
     <p class="hint">
       {#if workload.platformsRead}
-        Placed by the list read {dateTime(workload.platformsRead)}.
+        Placed by the image's platforms as read {dateTime(workload.platformsRead)}.
       {:else}
-        No list has been read yet, so it runs on no node until a read works.
+        The image's platforms have never been read, so it runs on no node until a read works.
       {/if}
     </p>
   {:else if workload.platformsRead === undefined}
