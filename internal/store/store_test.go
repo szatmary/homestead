@@ -583,6 +583,32 @@ func TestShortRecordIsErrorNamingKey(t *testing.T) {
 	}
 }
 
+// A header with a flag bit this version does not know is refused, naming the
+// record and its flags, rather than read as if the bit were clear: that is
+// how a build older than flagSealed would misread a sealed value.
+func TestUnknownFlagIsErrorNamingKey(t *testing.T) {
+	s := newStore(t)
+	k := Key{KindSetting, "odd"}
+	raw := make([]byte, headerSize)
+	putStamp(raw, stampAt(-time.Second))
+	raw[stampSize] = flagSticky | 1<<5
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket([]byte(k.Kind)).Put([]byte(k.ID), raw)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, call := range map[string]func() error{
+		"Get":    func() error { _, _, err := s.Get(k); return err },
+		"Digest": func() error { _, err := s.Digest(); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "setting/odd") || !strings.Contains(err.Error(), "00100010") {
+			t.Errorf("%s of a record with an unknown flag: %v; want an error naming setting/odd and its flags 00100010", name, err)
+		}
+	}
+}
+
 func TestOpenCorruptFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 	junk := make([]byte, 100)

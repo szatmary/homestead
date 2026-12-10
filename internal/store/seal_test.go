@@ -236,6 +236,32 @@ func TestNewerThanSendsPlain(t *testing.T) {
 	}
 }
 
+// NewerThan opens the value of each record it returns, and of no other: a
+// record the remote already holds is not opened.
+func TestNewerThanOpensOnlyWhatItSends(t *testing.T) {
+	s, sl := newSealingStore(t)
+	c := newClock(clock.NewFake(epoch))
+	var held []DigestEntry
+	for i := range 4 {
+		r := mustPut(t, s, c, Key{KindWorkload, fmt.Sprintf("w%d", i)}, "v", false)
+		if i%2 == 0 {
+			held = append(held, DigestEntry{Key: r.Key, Stamp: r.Stamp})
+		}
+	}
+	opens := sl.opens.Load()
+
+	recs, err := s.NewerThan(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 {
+		t.Fatalf("NewerThan = %+v; want the 2 records the remote does not hold", recs)
+	}
+	if got := sl.opens.Load() - opens; got != int64(len(recs)) {
+		t.Fatalf("NewerThan opened %d values and returned %d records; want one open per record returned", got, len(recs))
+	}
+}
+
 // A store with a sealer seals the plain values it takes from a peer before
 // it keeps them.
 func TestApplyBatchSealsReceivedValues(t *testing.T) {

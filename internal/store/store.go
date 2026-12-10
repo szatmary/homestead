@@ -353,6 +353,9 @@ const (
 	flagDeleted = 1 << 0
 	flagSticky  = 1 << 1
 	flagSealed  = 1 << 2
+	// knownFlags are the flags this version reads. A header with any other
+	// bit is refused, never read as if the bit were clear.
+	knownFlags = flagDeleted | flagSticky | flagSealed
 )
 
 // encode returns r as the store keeps it. Its value is sealed with sl if sl
@@ -388,6 +391,9 @@ func readHeader(k Key, raw []byte) (r Record, sealed bool, err error) {
 		return Record{}, false, fmt.Errorf("store: record %s/%s is %d bytes, shorter than the %d byte header", k.Kind, k.ID, len(raw), headerSize)
 	}
 	flags := raw[stampSize]
+	if flags&^knownFlags != 0 {
+		return Record{}, false, fmt.Errorf("store: record %s/%s has flags %08b, with bits this version does not know", k.Kind, k.ID, flags)
+	}
 	r = Record{
 		Key:     k,
 		Stamp:   readStamp(raw),
