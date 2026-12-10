@@ -115,7 +115,13 @@ describe("Overview", () => {
   });
 
   it("says when every check passes, and a note is not a problem", async () => {
-    const note = create(DoctorCheckSchema, { name: "Linux", ok: false, found: "darwin", note: true });
+    const note = create(DoctorCheckSchema, {
+      name: "Linux",
+      ok: false,
+      found: "darwin",
+      fix: "containers run on Linux nodes only, for now",
+      note: true,
+    });
     const leader = create(NodeSchema, { ...leaderNode(), checks: [...leaderNode().checks, note] });
     renderOverview(create(ClusterSnapshotSchema, { nodes: [leader], leaderId: LEADER_ID }));
     expect(await screen.findByRole("link", { name: "Doctor: all checks pass" })).toBeTruthy();

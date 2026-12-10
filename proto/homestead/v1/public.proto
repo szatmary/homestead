@@ -371,7 +371,9 @@ message DoctorCheck {
   string name = 1; // what was checked: "Podman", "systemd", "Linux"
   bool ok = 2; // it passed
   string found = 3; // what was found: "5.4.2", "not installed"
-  string fix = 4; // a one-line fix for a failure; empty when ok
+  // For a failure, a one-line fix. For a note, what the note says, such as
+  // "containers run on Linux nodes only, for now". Empty when ok.
+  string fix = 4;
   bool note = 5; // information the user cannot act on, such as a node that is not Linux; never a problem
 }
 

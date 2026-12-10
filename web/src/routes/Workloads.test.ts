@@ -1,11 +1,17 @@
+import { create } from "@bufbuild/protobuf";
 import { render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "../App.svelte";
 import { WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
+import { Feed } from "../testing/feed";
 import { fixtureTransport, viewThenHold } from "../testing/fixtures";
 import { container, viewOf } from "../testing/workloads";
-import type { WorkloadsView } from "../gen/homestead/v1/public_pb";
+import {
+  WorkloadsServiceWatchResponseSchema,
+  type WorkloadsServiceWatchResponse,
+  type WorkloadsView,
+} from "../gen/homestead/v1/public_pb";
 
 const { RUNNING, FAILED, BLOCKED } = WorkloadState;
 
@@ -67,6 +73,21 @@ describe("Workloads", () => {
     renderList(viewOf());
     const button = (await screen.findByRole("link", { name: "New container" })) as HTMLAnchorElement;
     expect(button.getAttribute("href")).toBe("#/workloads/new");
+  });
+
+  it("says live updates of containers are paused while the stream is down, not before the first view", async () => {
+    location.hash = "#/workloads";
+    const feed = new Feed<WorkloadsServiceWatchResponse>();
+    const transport = fixtureTransport(undefined, { workloads: { watch: (_req, ctx) => feed.serve(ctx.signal) } });
+    render(App, { props: { clients: createClients(transport) } });
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect(screen.queryByText(/containers paused/)).toBeNull();
+    feed.push(create(WorkloadsServiceWatchResponseSchema, { view: viewOf(container("hello", "busybox", [RUNNING])) }));
+    await screen.findByRole("link", { name: /hello/ });
+    expect(screen.queryByText(/containers paused/)).toBeNull();
+    feed.end();
+    expect(await screen.findByText("Live updates of containers paused; reconnecting…")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /hello/ })).toBeTruthy();
   });
 
   it("says so when there are no containers", async () => {

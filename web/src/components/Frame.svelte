@@ -6,6 +6,7 @@
   import type { Clients } from "../lib/api";
   import { Call, type FirstPassword, type Session } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
+  import { setGuardLeaving, type LeaveGuard } from "../lib/leaving";
   import { parseRoute } from "../lib/route";
   import OpenBanner from "./OpenBanner.svelte";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -37,8 +38,26 @@
   } = $props();
 
   let hash = $state(location.hash);
+  // The guard of the page showing, if it holds work that leaving would lose
+  // (lib/leaving.ts).
+  let guard: LeaveGuard | null = null;
+  setGuardLeaving((g) => {
+    guard = g;
+    return () => {
+      if (guard === g) guard = null;
+    };
+  });
   onMount(() => {
+    // A hashchange fires after the change, so the hash may be back already,
+    // or have moved on to what Frame follows: then there is nothing to ask.
+    // When the page's guard says to stay, the hash that names the page comes
+    // back, with no new entry in the history.
     const follow = (): void => {
+      if (location.hash === hash) return;
+      if (guard !== null && !guard()) {
+        history.replaceState(history.state, "", hash);
+        return;
+      }
       hash = location.hash;
     };
     addEventListener("hashchange", follow);
@@ -92,6 +111,10 @@
 
   <main class="page">
     {#if !store.live}<p class="notice">Live updates paused; reconnecting…</p>{/if}
+    <!-- Before the first view, the container screens say they are loading. -->
+    {#if workloads.view !== undefined && !workloads.live}
+      <p class="notice">Live updates of containers paused; reconnecting…</p>
+    {/if}
     {#if store.error}<p class="error" role="alert"><bdi>{store.error}</bdi></p>{/if}
     {#if workloads.error}<p class="error" role="alert"><bdi>{workloads.error}</bdi></p>{/if}
     {#if logoutCall.error}<p class="error" role="alert"><bdi>{logoutCall.error}</bdi></p>{/if}

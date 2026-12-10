@@ -3,13 +3,12 @@
      failed or cannot run it. A row opens the container's page. -->
 <script lang="ts">
   import WorkloadDots from "../components/WorkloadDots.svelte";
-  import type { WorkloadsView } from "../gen/homestead/v1/public_pb";
-  import { required } from "../lib/api";
   import { workloadHref } from "../lib/route";
   import { runningOn, trouble } from "../lib/workload";
+  import type { HeldView } from "../lib/workloads.svelte";
 
   // undefined until the first view arrives.
-  let { view }: { view: WorkloadsView | undefined } = $props();
+  let { view }: { view: HeldView | undefined } = $props();
 </script>
 
 <div class="head">
@@ -28,7 +27,7 @@
       <li>
         <a class="row" href={workloadHref(w.name)}>
           <span class="name"><bdi>{w.name}</bdi></span>
-          <span class="image"><bdi>{required(w.fields, `the fields of ${w.name}`).image}</bdi></span>
+          <span class="image"><bdi>{w.fields.image}</bdi></span>
           <WorkloadDots nodes={w.nodes} />
           <span class="count">running on {runningOn(w)} of {w.nodes.length}</span>
           {#if note}<span class="note">{note}</span>{/if}

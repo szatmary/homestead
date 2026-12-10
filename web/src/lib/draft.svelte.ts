@@ -7,7 +7,6 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { Client } from "@connectrpc/connect";
-import type { Tab } from "../components/DefinitionTabs.svelte";
 import {
   WorkloadFieldsSchema,
   WorkloadProblemSchema,
@@ -18,6 +17,7 @@ import {
 } from "../gen/homestead/v1/public_pb";
 import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
 import { required } from "./api";
+import type { Tab } from "./definition";
 import { errorText } from "./outcomes";
 
 // How long the editor waits after the last keystroke before it converts.
@@ -119,6 +119,9 @@ export class WorkloadDraft {
   edited = $state<Tab | null>(null);
   // Why the latest conversion failed; cleared as the next one starts.
   error = $state<string | null>(null);
+  // The user changed the definition since the editor last loaded or saved
+  // it: leaving the editor would lose the change.
+  dirty = $state(false);
 
   readonly #client: Client<typeof WorkloadsService>;
   // Each edit, in either tab, and each new definition is a new revision. An
@@ -156,11 +159,13 @@ export class WorkloadDraft {
   editFile(text: string): void {
     this.file = text;
     this.#edited("file");
+    this.dirty = true;
   }
 
   // The user changed the form's fields, in place.
   formEdited(): void {
     this.#edited("form");
+    this.dirty = true;
   }
 
   // Converts at once, after a conversion failed.
@@ -168,12 +173,13 @@ export class WorkloadDraft {
     void this.#convert();
   }
 
-  // Starts again from a blank container.
+  // Starts again from a blank container, which leaving loses nothing of.
   blank(): void {
     this.#replaced();
     this.file = "";
     this.form = blankForm();
     this.fileOnly = [];
+    this.dirty = false;
   }
 
   // Starts again from a stored container: its file, and the fields and the
@@ -183,6 +189,7 @@ export class WorkloadDraft {
     this.file = file;
     this.form = formOf(fields);
     this.fileOnly = fileOnly;
+    this.dirty = false;
   }
 
   // Starts again from file, a template or a dropped file, and reads its
@@ -191,7 +198,13 @@ export class WorkloadDraft {
     this.#replaced();
     this.file = file;
     this.edited = "file";
+    this.dirty = true;
     void this.#convert();
+  }
+
+  // The cluster stored the definition: leaving now loses nothing.
+  saved(): void {
+    this.dirty = false;
   }
 
   // The file Save sends from the tab showing as it is called: the File tab's

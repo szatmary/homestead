@@ -4,15 +4,15 @@ import {
   DoctorCheckSchema,
   NodeSchema,
   SkewedPairSchema,
+  WorkloadFieldsSchema,
   WorkloadOnNodeSchema,
   WorkloadSchema,
-  WorkloadsViewSchema,
   type DoctorCheck,
   type Node,
-  type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { NodeState, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { NodeState, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { clusterHealth, type ClusterView } from "./health";
+import type { HeldView } from "./workloads.svelte";
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -27,9 +27,10 @@ function check(change: MessageInitShape<typeof DoctorCheckSchema>): DoctorCheck 
 }
 
 // One container, running on each of the three nodes in the given states.
-function workloads(...states: WorkloadState[]): WorkloadsView {
+function workloads(...states: WorkloadState[]): HeldView {
   const nodes = states.map((state, i) => create(WorkloadOnNodeSchema, { nodeId: `node-${i}`, state }));
-  return create(WorkloadsViewSchema, { workloads: [create(WorkloadSchema, { name: "hello", nodes })] });
+  const fields = create(WorkloadFieldsSchema, { image: "busybox", placement: WorkloadPlacement.EVERY_NODE });
+  return { workloads: [{ ...create(WorkloadSchema, { name: "hello", nodes }), fields }] };
 }
 
 function view(change: Partial<ClusterView> = {}): ClusterView {
@@ -106,7 +107,13 @@ describe("clusterHealth", () => {
   });
 
   it("does not count a note, which is information and not a problem", () => {
-    const note = check({ name: "Linux", ok: false, found: "darwin", note: true });
+    const note = check({
+      name: "Linux",
+      ok: false,
+      found: "darwin",
+      fix: "containers run on Linux nodes only, for now",
+      note: true,
+    });
     const nodes = new Map([[A, approved(A, true, [note])]]);
     expect(clusterHealth(view({ nodes }), undefined)).toEqual({ healthy: true, text: "all healthy" });
   });

@@ -50,7 +50,7 @@ describe("Doctor", () => {
     expect(within(garage).getByText("sudo apt install podman").tagName).toBe("CODE");
     expect(within(garage).getByRole("img", { name: "failed" })).toBeTruthy();
     const leader = screen.getByRole("region", { name: "nuc-office" });
-    expect(within(leader).getAllByRole("img", { name: "passed" })).toHaveLength(3);
+    expect(within(leader).getAllByRole("img", { name: "passed" })).toHaveLength(2);
     expect(within(leader).queryByRole("code")).toBeNull();
   });
 
@@ -63,11 +63,13 @@ describe("Doctor", () => {
     expect(within(attic).queryByText("sudo apt install podman")).toBeNull();
   });
 
-  it("shows a note as a note, not as a pass or a failure", async () => {
+  it("shows a note as a note, with what it says as plain text, not as a pass or a failure", async () => {
+    // As a node that is not Linux reports it (podman.engine.Checks).
     const note = create(DoctorCheckSchema, {
       name: "Linux",
       ok: false,
       found: "darwin",
+      fix: "containers run on Linux nodes only, for now",
       note: true,
     });
     renderDoctor(snapshotOf(leaderNode(), withChecks(eligibleNode(), [note])));
@@ -76,9 +78,21 @@ describe("Doctor", () => {
     expect(within(garage).getByRole("img", { name: "note" })).toBeTruthy();
     expect(within(garage).queryByRole("img", { name: "failed" })).toBeNull();
     expect(within(garage).queryByRole("img", { name: "passed" })).toBeNull();
+    const says = within(garage).getByText("containers run on Linux nodes only, for now");
+    expect(says.closest("code")).toBeNull();
     // A note is not a problem, so no node comes first for it.
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(names).toEqual(["nuc-office", "pi-garage"]);
+  });
+
+  it("shows two checks of one name, as a node may send them", async () => {
+    const podman = (found: string) => create(DoctorCheckSchema, { name: "Podman", ok: true, found });
+    renderDoctor(snapshotOf(withChecks(leaderNode(), [podman("5.4.2"), podman("5.4.1")])));
+    await screen.findByRole("heading", { name: "Doctor" });
+    const leader = screen.getByRole("region", { name: "nuc-office" });
+    expect(within(leader).getAllByText("Podman")).toHaveLength(2);
+    expect(within(leader).getByText("5.4.2")).toBeTruthy();
+    expect(within(leader).getByText("5.4.1")).toBeTruthy();
   });
 
   it("says when a connected node has reported no checks yet", async () => {

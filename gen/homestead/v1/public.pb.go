@@ -1200,12 +1200,14 @@ func (x *Node) GetVersion() string {
 
 // DoctorCheck is one thing a node's Doctor checked.
 type DoctorCheck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`   // what was checked: "Podman", "systemd", "Linux"
-	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`      // it passed
-	Found         string                 `protobuf:"bytes,3,opt,name=found,proto3" json:"found,omitempty"` // what was found: "5.4.2", "not installed"
-	Fix           string                 `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`     // a one-line fix for a failure; empty when ok
-	Note          bool                   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"`  // information the user cannot act on, such as a node that is not Linux; never a problem
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`   // what was checked: "Podman", "systemd", "Linux"
+	Ok    bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`      // it passed
+	Found string                 `protobuf:"bytes,3,opt,name=found,proto3" json:"found,omitempty"` // what was found: "5.4.2", "not installed"
+	// For a failure, a one-line fix. For a note, what the note says, such as
+	// "containers run on Linux nodes only, for now". Empty when ok.
+	Fix           string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
+	Note          bool   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"` // information the user cannot act on, such as a node that is not Linux; never a problem
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

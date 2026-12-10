@@ -1,7 +1,8 @@
 <!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
      needs to run containers. Nodes with a failed check come first. A failure
-     shows its fix as text to copy. An offline node shows only that it is
-     offline: its last results are stale. -->
+     shows its fix as text to copy; a note shows what it says as plain text.
+     An offline node shows only that it is offline: its last results are
+     stale. -->
 <script lang="ts">
   import { NodeState } from "../gen/homestead/v1/records_pb";
   import { problemsOf } from "../lib/doctor";
@@ -32,7 +33,9 @@
       <p class="hint">No results yet.</p>
     {:else}
       <ul>
-        {#each node.checks as check (check.name)}
+        <!-- Unkeyed: the names come from the node, which the page does not
+             trust to keep them apart. -->
+        {#each node.checks as check}
           <li>
             {#if check.note}
               <span class="mark note" role="img" aria-label="note">i</span>
@@ -43,7 +46,9 @@
             {/if}
             <span class="name"><bdi>{check.name}</bdi></span>
             <span class="found"><bdi>{check.found}</bdi></span>
-            {#if !check.ok && !check.note}
+            {#if check.note}
+              <bdi class="says">{check.fix}</bdi>
+            {:else if !check.ok}
               <code class="fix">{check.fix}</code>
             {/if}
           </li>
@@ -109,6 +114,10 @@
 
   .found {
     color: var(--muted);
+  }
+
+  .says {
+    grid-column: 3;
   }
 
   /* One click selects the whole fix, to copy. */

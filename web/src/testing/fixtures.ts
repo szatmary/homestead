@@ -145,7 +145,6 @@ function latest(id: string): NodeUsage {
 
 function passingChecks(): DoctorCheck[] {
   return [
-    create(DoctorCheckSchema, { name: "Linux", ok: true, found: "Debian 13" }),
     create(DoctorCheckSchema, { name: "Podman", ok: true, found: "5.4.2" }),
     create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
   ];
@@ -207,7 +206,6 @@ export function eligibleNode(): Node {
     ranked: true,
     missingDataKey: true,
     checks: [
-      create(DoctorCheckSchema, { name: "Linux", ok: true, found: "Debian 13" }),
       create(DoctorCheckSchema, {
         name: "Podman",
         ok: false,

@@ -5,25 +5,25 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
-  import DefinitionTabs, { type Tab } from "../components/DefinitionTabs.svelte";
+  import DefinitionTabs from "../components/DefinitionTabs.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
-  import type { Workload, WorkloadsService, WorkloadsView } from "../gen/homestead/v1/public_pb";
+  import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
-  import { required } from "../lib/api";
+  import type { Tab } from "../lib/definition";
   import { placementWords, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import { runningOn } from "../lib/workload";
+  import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives.
   let {
     view,
     workloads,
     name,
-  }: { view: WorkloadsView | undefined; workloads: Client<typeof WorkloadsService>; name: string } = $props();
+  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; name: string } = $props();
 
   const workload = $derived(view?.workloads.find((w) => w.name === name));
-  const fields = $derived(workload === undefined ? undefined : required(workload.fields, `the fields of ${name}`));
 
   // The clock that "Up for" and "trying again" count against.
   let now = $state.raw(new Date());
@@ -36,14 +36,15 @@
 
   // The container as it was when the user opened the dialog; the dialog keeps
   // it until it closes, even once Watch shows the container gone.
-  let removing = $state.raw<Workload | null>(null);
+  let removing = $state.raw<HeldWorkload | null>(null);
 </script>
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
 
-{#if workload === undefined || fields === undefined}
+{#if workload === undefined}
   <NoContainer loading={view === undefined} {name} />
 {:else}
+  {@const fields = workload.fields}
   <div class="head">
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
@@ -77,7 +78,7 @@
             {/if}
           </td>
           <td>{#if on.state === WorkloadState.RUNNING && on.runningSince}{upFor(on.runningSince, now)}{/if}</td>
-          <td>{on.restarts}</td>
+          <td>{#if on.state !== WorkloadState.OFFLINE && on.state !== WorkloadState.NO_REPORT}{on.restarts}{/if}</td>
           <td>
             {#if on.state === WorkloadState.RUNNING}
               {#each workload.openPorts as port (port)}
@@ -101,7 +102,9 @@
           <dd>{#if fields.command}<code><bdi>{fields.command}</bdi></code>{:else}the image's own{/if}</dd>
           <dt>Ports</dt>
           <dd>
-            {#each fields.ports as p (`${p.host}/${p.protocol}`)}
+            <!-- Unkeyed: a file may publish one host port twice, which Podman
+                 then refuses, and this page is where the user looks. -->
+            {#each fields.ports as p}
               <div>{p.host} → {p.container}/{p.protocol}</div>
             {:else}
               none
@@ -109,7 +112,8 @@
           </dd>
           <dt>Environment</dt>
           <dd>
-            {#each fields.environment as e (e.key)}
+            <!-- Unkeyed: a file may set one variable twice; the last wins. -->
+            {#each fields.environment as e}
               <div><code><bdi>{e.key}={e.value}</bdi></code></div>
             {:else}
               none

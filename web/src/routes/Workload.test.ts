@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
-import { WorkloadSettingSchema, type WorkloadsView } from "../gen/homestead/v1/public_pb";
-import { WorkloadState } from "../gen/homestead/v1/records_pb";
+import { WorkloadFieldsSchema, WorkloadSettingSchema, type WorkloadsView } from "../gen/homestead/v1/public_pb";
+import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { create } from "@bufbuild/protobuf";
 import { fixtureTransport, viewThenHold } from "../testing/fixtures";
@@ -72,6 +72,13 @@ describe("Workload", () => {
     expect(cells[3]?.textContent).toBe("2");
   });
 
+  it("leaves the restarts blank for a node that is offline or has not reported", async () => {
+    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, OFFLINE, NO_REPORT])));
+    await screen.findByRole("table");
+    const restarts = (node: string) => within(rowOf(node)).getAllByRole("cell")[3]?.textContent;
+    expect([restarts("node-1"), restarts("node-2"), restarts("node-3")]).toEqual(["0", "", ""]);
+  });
+
   it("links each published port of a running node by its hostname", async () => {
     const w = container("whoami", "traefik/whoami", [RUNNING, STOPPED], { openPorts: [8080, 9090] });
     renderPage(viewOf(w));
@@ -113,6 +120,29 @@ describe("Workload", () => {
     await fireEvent.click(screen.getByRole("tab", { name: "File" }));
     expect(screen.getByText(/Image=traefik\/whoami/)).toBeTruthy();
     expect(screen.queryByText("Restart=always")).toBeNull();
+  });
+
+  it("shows a variable set twice and a host port published twice, as a file may have them", async () => {
+    const w = container("whoami", "traefik/whoami", [FAILED], {
+      fields: create(WorkloadFieldsSchema, {
+        image: "traefik/whoami",
+        placement: WorkloadPlacement.EVERY_NODE,
+        ports: [
+          { host: 8080, container: 80, protocol: "tcp" },
+          { host: 8080, container: 81, protocol: "tcp" },
+        ],
+        environment: [
+          { key: "A", value: "1" },
+          { key: "A", value: "2" },
+        ],
+      }),
+    });
+    renderPage(viewOf(w));
+    await screen.findByRole("table");
+    expect(screen.getByText("8080 → 80/tcp")).toBeTruthy();
+    expect(screen.getByText("8080 → 81/tcp")).toBeTruthy();
+    expect(screen.getByText("A=1")).toBeTruthy();
+    expect(screen.getByText("A=2")).toBeTruthy();
   });
 
   it("confirms a removal, naming the container and its nodes, then calls Remove and goes to the list", async () => {

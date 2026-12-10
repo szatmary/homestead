@@ -131,6 +131,18 @@ describe("WorkloadEditor", () => {
     expect(screen.getByText("line 2: Image= is empty")).toBeTruthy();
   });
 
+  it("ties the file's problems to the File box, in a region that announces them", async () => {
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }] }),
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    const described = document.getElementById(fileBox().getAttribute("aria-describedby") ?? "");
+    expect(described?.getAttribute("aria-live")).toBe("polite");
+    expect(described?.textContent?.trim()).toBe("");
+    await typeFile("[Container]\nImage=\n");
+    await vi.waitFor(() => expect(described?.textContent).toContain("line 2: Image= is empty"));
+  });
+
   it("an answer to an older conversion never overwrites newer input", async () => {
     const answers: Held<FieldsAnswer>[] = [];
     renderEditor("#/workloads/new", viewOf(), {
@@ -219,6 +231,16 @@ describe("WorkloadEditor", () => {
     await fireEvent.click(tab("File"));
     expect(fileBox().value).toBe(HELLO_WORLD);
     expect(HELLO_WORLD).toContain("Image=docker.io/library/busybox:1.37");
+  });
+
+  it("Hello world names the container hello, unless the user named it", async () => {
+    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
+    const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+    await fireEvent.click(screen.getByRole("button", { name: "Hello world" }));
+    expect(name.value).toBe("hello");
+    await fireEvent.input(name, { target: { value: "greeter" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Hello world" }));
+    expect(name.value).toBe("greeter");
   });
 
   it("Blank starts again from empty fields", async () => {
@@ -341,6 +363,60 @@ describe("WorkloadEditor", () => {
     expect(update.mock.calls[1]?.[0]).toMatchObject({ name: "whoami", version: "v2" });
     expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v9\n" });
     await vi.waitFor(() => expect(location.hash).toBe("#/workloads/whoami"));
+  });
+
+  describe("leaving with unsaved changes", () => {
+    const question = "Leave without saving your changes?";
+
+    // The editor for a new container, with text typed in its File tab.
+    async function editedNew(): Promise<void> {
+      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("nginx") });
+      await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+      await typeFile("[Container]\nImage=nginx\n");
+    }
+
+    function beforeUnloadPrevented(): boolean {
+      const event = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    it("asks first, and on No stays in the editor, its hash back", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      await editedNew();
+      await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith(question));
+      expect(location.hash).toBe("#/workloads/new");
+      expect(screen.getByRole("heading", { level: 1, name: "New container" })).toBeTruthy();
+      expect(fileBox().value).toBe("[Container]\nImage=nginx\n");
+      confirm.mockRestore();
+    });
+
+    it("asks first, and on Yes leaves", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      await editedNew();
+      await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeTruthy();
+      expect(confirm).toHaveBeenCalledWith(question);
+      expect(location.hash).toBe("#/workloads");
+      confirm.mockRestore();
+    });
+
+    it("asks nothing when nothing would be lost", async () => {
+      const confirm = vi.spyOn(window, "confirm");
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+      expect(beforeUnloadPrevented()).toBe(false);
+      await fireEvent.click(screen.getByRole("link", { name: "← whoami" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
+      expect(confirm).not.toHaveBeenCalled();
+      confirm.mockRestore();
+    });
+
+    it("has the browser ask before the page itself is left", async () => {
+      await editedNew();
+      expect(beforeUnloadPrevented()).toBe(true);
+    });
   });
 
   it("shows a failed conversion's error, and tries again", async () => {

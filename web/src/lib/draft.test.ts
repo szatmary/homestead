@@ -259,6 +259,25 @@ describe("WorkloadDraft", () => {
     expect(await h.draft.fileToSave()).toBe("typed");
   });
 
+  it("is dirty from an edit of either tab or a loaded file until a load or a save", () => {
+    const h = harness();
+    const stored = create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE });
+    expect(h.draft.dirty).toBe(false);
+    h.draft.formEdited();
+    expect(h.draft.dirty).toBe(true);
+    h.draft.load("the file", stored, []);
+    expect(h.draft.dirty).toBe(false);
+    h.draft.show("file");
+    h.draft.editFile("typed");
+    expect(h.draft.dirty).toBe(true);
+    h.draft.saved();
+    expect(h.draft.dirty).toBe(false);
+    h.draft.loadFile("a template");
+    expect(h.draft.dirty).toBe(true);
+    h.draft.blank();
+    expect(h.draft.dirty).toBe(false);
+  });
+
   it("once closed, drops the answer in flight", async () => {
     vi.useFakeTimers();
     const h = harness();

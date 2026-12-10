@@ -1,9 +1,10 @@
 // The one cluster status the header shows, computed from the Watch store's
 // top-level values (public.proto, NodesService.Watch).
 
-import type { Node, SkewedPair, WorkloadsView } from "../gen/homestead/v1/public_pb";
+import type { Node, SkewedPair } from "../gen/homestead/v1/public_pb";
 import { NodeState, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { doctorTally } from "./doctor";
+import type { HeldView } from "./workloads.svelte";
 
 export interface ClusterView {
   readonly nodes: ReadonlyMap<string, Node>;
@@ -27,7 +28,7 @@ function count(n: number, one: string, many: string): string {
 // container is not counted: its Doctor problem is. workloads is undefined
 // until the first view arrives, which counts no container. Each cause has
 // its own words; several are joined, the most serious first.
-export function clusterHealth(view: ClusterView, workloads: WorkloadsView | undefined): Health {
+export function clusterHealth(view: ClusterView, workloads: HeldView | undefined): Health {
   const problems: string[] = [];
   if (view.leaderId === "") problems.push("no leader");
   let offline = 0;

@@ -638,7 +638,8 @@ export type DoctorCheck = Message<"homestead.v1.DoctorCheck"> & {
   found: string;
 
   /**
-   * a one-line fix for a failure; empty when ok
+   * For a failure, a one-line fix. For a note, what the note says, such as
+   * "containers run on Linux nodes only, for now". Empty when ok.
    *
    * @generated from field: string fix = 4;
    */

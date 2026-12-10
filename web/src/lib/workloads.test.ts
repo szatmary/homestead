@@ -1,20 +1,28 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceWatchResponseSchema,
   WorkloadsViewSchema,
+  type Workload,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
+import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
 import { fixtureTransport } from "../testing/fixtures";
+import { container, onNode } from "../testing/workloads";
 import { createClients } from "./api";
 import { RECONNECT_DELAY_MS } from "./watch";
 import { WorkloadsStore } from "./workloads.svelte";
 
+// A message whose view has a container running on one node for each name.
 function message(...names: string[]): WorkloadsServiceWatchResponse {
-  const workloads = names.map((name) => create(WorkloadSchema, { name }));
+  return messageOf(...names.map((name) => container(name, "busybox", [WorkloadState.RUNNING])));
+}
+
+function messageOf(...workloads: Workload[]): WorkloadsServiceWatchResponse {
   return create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { workloads }) });
 }
 
@@ -144,6 +152,63 @@ describe("reconnecting", () => {
 });
 
 describe("the contract", () => {
+  const hello = (more: MessageInitShape<typeof WorkloadSchema>): Workload =>
+    container("hello", "busybox", [WorkloadState.RUNNING], more);
+  const breaks: [string, Workload[], string][] = [
+    ["a container with no fields", [hello({ fields: undefined })], "it left the fields of hello unset"],
+    [
+      "an UNSPECIFIED placement",
+      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox" }) })],
+      "the placement of hello is UNSPECIFIED",
+    ],
+    [
+      "an UNSPECIFIED state",
+      [hello({ nodes: [onNode(1, WorkloadState.UNSPECIFIED)] })],
+      "the state of hello on node id-1 is UNSPECIFIED",
+    ],
+    ["two containers of one name", [hello({}), hello({})], "Watch sent two containers called hello"],
+    [
+      "two rows for one node",
+      [hello({ nodes: [onNode(1, WorkloadState.RUNNING), onNode(1, WorkloadState.FAILED)] })],
+      "hello has two rows for node id-1",
+    ],
+  ];
+  for (const [what, workloads, why] of breaks) {
+    it(`is broken by ${what}, which ends the stream and keeps the last good view`, async () => {
+      vi.useFakeTimers();
+      const h = started();
+      await vi.advanceTimersByTimeAsync(0);
+      feed(h, 0).push(message("whoami"));
+      feed(h, 0).push(messageOf(...workloads));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.store.error).toBe(`Live updates of containers stopped: The server broke the API's contract: ${why}.`);
+      expect(feed(h, 0).aborted).toBe(true);
+      expect(h.store.live).toBe(false);
+      expect(h.store.view?.workloads.map((w) => w.name)).toEqual(["whoami"]);
+    });
+  }
+
+  it("is kept by a container that sets a variable twice and publishes a host port twice", async () => {
+    const h = started();
+    await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
+    const fields = create(WorkloadFieldsSchema, {
+      image: "busybox",
+      placement: WorkloadPlacement.EVERY_NODE,
+      ports: [
+        { host: 8080, container: 80, protocol: "tcp" },
+        { host: 8080, container: 81, protocol: "tcp" },
+      ],
+      environment: [
+        { key: "A", value: "1" },
+        { key: "A", value: "2" },
+      ],
+    });
+    feed(h, 0).push(messageOf(hello({ fields })));
+    await vi.waitFor(() => expect(h.store.live).toBe(true));
+    expect(h.store.view?.workloads[0]?.fields.environment).toHaveLength(2);
+    expect(h.store.error).toBeUndefined();
+  });
+
   it("is broken by a message with no view", async () => {
     vi.useFakeTimers();
     const h = started();

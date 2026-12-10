@@ -6,18 +6,19 @@
      definition. -->
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import HELLO_WORLD from "../../../examples/hello.container?raw";
   import DefinitionTabs from "../components/DefinitionTabs.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import WorkloadForm from "../components/WorkloadForm.svelte";
-  import type { Workload, WorkloadProblem, WorkloadsService, WorkloadsView } from "../gen/homestead/v1/public_pb";
-  import { required } from "../lib/api";
+  import type { WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call, staleOn } from "../lib/call.svelte";
   import { WorkloadDraft } from "../lib/draft.svelte";
   import { problemText } from "../lib/format";
+  import { getGuardLeaving } from "../lib/leaving";
   import { CREATE_WORKLOAD, UPDATE_WORKLOAD } from "../lib/outcomes";
   import { workloadHref } from "../lib/route";
+  import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // name is the container to edit, and null for a new container; Frame
   // makes a new editor for each. view is undefined until the first view
@@ -26,7 +27,7 @@
     view,
     workloads,
     name,
-  }: { view: WorkloadsView | undefined; workloads: Client<typeof WorkloadsService>; name: string | null } = $props();
+  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; name: string | null } = $props();
 
   const uid = $props.id();
   // Frame makes a new editor for each container, so the editor reads its
@@ -34,6 +35,18 @@
   const draft = untrack(() => new WorkloadDraft(workloads));
   onDestroy(() => draft.close());
   const call = untrack(() => new Call(name === null ? CREATE_WORKLOAD : UPDATE_WORKLOAD));
+
+  // While the user's changes are unsaved, leaving asks first: by a link or
+  // Back, within the page, the editor asks; leaving the page itself, the
+  // browser does.
+  const guardLeaving = getGuardLeaving();
+  onMount(() => guardLeaving(() => !draft.dirty || confirm("Leave without saving your changes?")));
+  $effect(() => {
+    if (!draft.dirty) return;
+    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  });
 
   // The suffix of a container's file name: hello.container is the container
   // hello.
@@ -52,8 +65,8 @@
   // Why a dropped file was not loaded.
   let dropError = $state<string | null>(null);
 
-  function open(w: Workload): void {
-    draft.load(w.file, required(w.fields, `the fields of ${w.name}`), w.fileOnly);
+  function open(w: HeldWorkload): void {
+    draft.load(w.file, w.fields, w.fileOnly);
     version = w.version;
     changed = false;
   }
@@ -80,9 +93,12 @@
     draft.blank();
   }
 
+  // Loads the hello world, examples/hello.container, and names a new
+  // container after it, as a dropped file does, unless the user named it.
   function startHelloWorld(): void {
     dropError = null;
     draft.loadFile(HELLO_WORLD);
+    if (newName === "") newName = "hello";
   }
 
   // What Save did: stored the definition; found the container changed since
@@ -112,8 +128,12 @@
         return answer === "stale" ? "changed" : "saved";
       },
       (saved) => {
-        if (saved === "changed") changed = true;
-        else if (saved === "saved") location.hash = workloadHref(saving);
+        if (saved === "changed") {
+          changed = true;
+        } else if (saved === "saved") {
+          draft.saved();
+          location.hash = workloadHref(saving);
+        }
       },
     );
   }
@@ -218,6 +238,7 @@
         {/if}
         <textarea
           aria-label="File"
+          aria-describedby="{uid}-file-problems"
           autocomplete="off"
           spellcheck="false"
           readonly={draft.outOfDate}
@@ -226,7 +247,10 @@
           ondragover={allowFileDrop}
           ondrop={dropped}
         ></textarea>
-        {@render problemList(draft.fileProblems)}
+        <!-- Announced as they change, and read with the File box. -->
+        <div id="{uid}-file-problems" aria-live="polite">
+          {@render problemList(draft.fileProblems)}
+        </div>
         {#if dropError}<p class="error" role="alert"><bdi>{dropError}</bdi></p>{/if}
         <p class="hint">Drop a .container file here to load it.</p>
       {/if}
