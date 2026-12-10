@@ -5,6 +5,7 @@ import type { NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { DiskEncryption, Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
+import { sentence } from "../testing/dialog";
 import { eligibleNode, fixtureTransport, leaderNode, offlineWorkerNode, WORKER_ID } from "../testing/fixtures";
 import StoreCaDialog from "./StoreCaDialog.svelte";
 
@@ -18,9 +19,6 @@ function props(node: ReturnType<typeof checkedNode>, update?: (req: NodesService
   const { nodes } = createClients(fixtureTransport(undefined, { nodes: update ? { update } : {} }));
   return { node, nodes, onclose: vi.fn() };
 }
-
-// A sentence of the dialog, whole: the node's name inside it is in a <bdi>.
-const sentence = (text: string) => (_: string, el: Element | null) => el?.tagName === "P" && el.textContent?.trim() === text;
 
 const worker = (diskEncryption: DiskEncryption) => checkedNode({ ...offlineWorkerNode(), diskEncryption });
 

@@ -18,6 +18,12 @@ export function forceClose(dialog: HTMLElement): void {
   dialog.close();
 }
 
+// A text matcher for a sentence of a dialog, whole: the node's name inside
+// it is in a <bdi>, which getByText's own matching does not look across.
+export function sentence(text: string): (content: string, el: Element | null) => boolean {
+  return (_, el) => el?.tagName === "P" && el.textContent?.trim() === text;
+}
+
 // An answer the test gives when it chooses, to hold a call in flight.
 export interface Held<T> {
   promise: Promise<T>;

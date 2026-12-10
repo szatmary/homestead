@@ -10,7 +10,7 @@
   import { UPDATE, unconfirmed } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
-  import PlainDiskWarning from "./PlainDiskWarning.svelte";
+  import StoreCaOnNotice from "./StoreCaOnNotice.svelte";
 
   let {
     node,
@@ -45,10 +45,7 @@
   {#if waiting}
     <p role="status">{unconfirmed("change")}</p>
   {:else if turningOn}
-    <p>
-      <bdi>{node.name}</bdi> will keep a copy of the store and the key to the cluster's secrets on its disk.
-    </p>
-    <PlainDiskWarning encryption={node.diskEncryption} />
+    <StoreCaOnNotice {node} />
   {:else}
     <p><bdi>{node.name}</bdi> will delete its copy of the store, and stop being able to lead.</p>
   {/if}
