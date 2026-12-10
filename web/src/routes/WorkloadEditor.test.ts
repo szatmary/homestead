@@ -503,7 +503,8 @@ describe("WorkloadEditor", () => {
       return screen.getByLabelText("Number of copies") as HTMLInputElement;
     }
 
-    function radio(name: "A number" | "Every node"): HTMLInputElement {
+    // A choice of Copies, in the words the read-only tab uses.
+    function radio(name: "a number" | "every node"): HTMLInputElement {
       return screen.getByRole("radio", { name }) as HTMLInputElement;
     }
 
@@ -517,7 +518,7 @@ describe("WorkloadEditor", () => {
 
     it("Copies is a number, and If its node goes away says whether a copy waits or moves", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 2));
-      expect(radio("A number").checked).toBe(true);
+      expect(radio("a number").checked).toBe(true);
       expect(copiesBox().value).toBe("2");
       const failover = screen.getByLabelText("If its node goes away") as HTMLSelectElement;
       expect([...failover.options].map((o) => o.textContent)).toEqual(["wait for it", "move to another node"]);
@@ -529,8 +530,8 @@ describe("WorkloadEditor", () => {
 
     it("Copies may be every node instead, which has no number and no If its node goes away", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 2, Failover.STAY));
-      await fireEvent.click(radio("Every node"));
-      expect(radio("Every node").checked).toBe(true);
+      await fireEvent.click(radio("every node"));
+      expect(radio("every node").checked).toBe(true);
       expect(copiesBox().disabled).toBe(true);
       expect(screen.queryByLabelText("If its node goes away")).toBeNull();
       expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.MOVE });
@@ -538,9 +539,9 @@ describe("WorkloadEditor", () => {
 
     it("a container on every node shows every node chosen, and a number to choose from 1", async () => {
       await editing(create(WorkloadFieldsSchema, { image: IMAGE, allNodes: true, failover: Failover.MOVE }));
-      expect(radio("Every node").checked).toBe(true);
+      expect(radio("every node").checked).toBe(true);
       expect(screen.queryByLabelText("If its node goes away")).toBeNull();
-      await fireEvent.click(radio("A number"));
+      await fireEvent.click(radio("a number"));
       expect(copiesBox().disabled).toBe(false);
       expect(copiesBox().value).toBe("1");
       expect(screen.getByLabelText("If its node goes away")).toBeTruthy();

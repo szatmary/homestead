@@ -14,7 +14,7 @@
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import type { WorkloadOnNode, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
-  import type { Tab } from "../lib/definition";
+  import { ANY_NODE, EVERY_NODE, FIELD, type Tab } from "../lib/definition";
   import { dateTime, failoverName, platformsText, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -138,11 +138,11 @@
     <DefinitionTabs selected={tab} onselect={(t) => (tab = t)}>
       {#if tab === "form"}
         <dl>
-          <dt>Image</dt>
+          <dt>{FIELD.image}</dt>
           <dd><bdi>{fields.image}</bdi></dd>
-          <dt>Command</dt>
+          <dt>{FIELD.command}</dt>
           <dd>{#if fields.command}<code><bdi>{fields.command}</bdi></code>{:else}the image's own{/if}</dd>
-          <dt>Ports</dt>
+          <dt>{FIELD.ports}</dt>
           <dd>
             <!-- Unkeyed: a file may publish one host port twice, which Podman
                  then refuses, and this page is where the user looks. -->
@@ -152,7 +152,7 @@
               none
             {/each}
           </dd>
-          <dt>Environment</dt>
+          <dt>{FIELD.environment}</dt>
           <dd>
             <!-- Unkeyed: a file may set one variable twice; the last wins. -->
             {#each fields.environment as e}
@@ -161,19 +161,19 @@
               none
             {/each}
           </dd>
-          <dt>Copies</dt>
-          <dd>{fields.allNodes ? "every node" : fields.copies}</dd>
-          <dt>Only on these nodes</dt>
+          <dt>{FIELD.copies}</dt>
+          <dd>{fields.allNodes ? EVERY_NODE : fields.copies}</dd>
+          <dt>{FIELD.nodes}</dt>
           <dd>
             <!-- Unkeyed: two nodes may share a name. -->
             {#each listedNames(fields.nodes, store.approved, workload.removedNodes) as listed}
               <div><bdi>{listed}</bdi></div>
             {:else}
-              any node
+              {ANY_NODE}
             {/each}
           </dd>
           {#if !fields.allNodes}
-            <dt>If its node goes away</dt>
+            <dt>{FIELD.failover}</dt>
             <dd>{failoverName(fields.failover)}</dd>
           {/if}
         </dl>

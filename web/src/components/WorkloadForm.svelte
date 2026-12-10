@@ -6,6 +6,7 @@
      place, and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
+  import { ANY_NODE, EVERY_NODE, FIELD } from "../lib/definition";
   import type { FormFields } from "../lib/draft.svelte";
   import { failoverChoices, failoverName } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
@@ -67,15 +68,15 @@
      button's too, which a click fires before its change. A select's binding
      takes its value on change, so each select calls onedit then too. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
-  <label for="{uid}-image">Image</label>
+  <label for="{uid}-image">{FIELD.image}</label>
   <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
 
-  <label for="{uid}-command">Command</label>
+  <label for="{uid}-command">{FIELD.command}</label>
   <input id="{uid}-command" class="wide" bind:value={fields.command} autocomplete="off" spellcheck="false" />
   <p class="hint">Empty runs the image's own command. Quote as a systemd unit does.</p>
 
   <fieldset>
-    <legend>Ports</legend>
+    <legend>{FIELD.ports}</legend>
     {#if fields.ports.length > 0}
       <div class="port heads" aria-hidden="true">
         <span>On the node</span><span>In the container</span><span>Protocol</span>
@@ -101,7 +102,7 @@
   </fieldset>
 
   <fieldset>
-    <legend>Environment</legend>
+    <legend>{FIELD.environment}</legend>
     {#each fields.environment as variable, i}
       <div class="variable">
         <input aria-label="Variable {i + 1} name" autocomplete="off" spellcheck="false" bind:value={variable.key} />
@@ -115,9 +116,9 @@
   </fieldset>
 
   <fieldset>
-    <legend>Copies</legend>
+    <legend>{FIELD.copies}</legend>
     <div class="option">
-      <label><input type="radio" name="{uid}-copies" value={false} bind:group={fields.allNodes} /> A number</label>
+      <label><input type="radio" name="{uid}-copies" value={false} bind:group={fields.allNodes} /> a number</label>
       <input
         class="copies"
         type="number"
@@ -129,12 +130,15 @@
       />
     </div>
     <div class="option">
-      <label><input type="radio" name="{uid}-copies" value={true} bind:group={fields.allNodes} /> Every node</label>
+      <label>
+        <input type="radio" name="{uid}-copies" value={true} bind:group={fields.allNodes} />
+        {EVERY_NODE}
+      </label>
     </div>
   </fieldset>
 
   <fieldset>
-    <legend>Only on these nodes</legend>
+    <legend>{FIELD.nodes}</legend>
     {#each approved as node (node.id)}
       <div class="option">
         <label>
@@ -155,11 +159,11 @@
         </label>
       </div>
     {/each}
-    <p class="hint">With none checked, it may run on any node.</p>
+    <p class="hint">With none checked, it may run on {ANY_NODE}.</p>
   </fieldset>
 
   {#if !fields.allNodes}
-    <label for="{uid}-failover">If its node goes away</label>
+    <label for="{uid}-failover">{FIELD.failover}</label>
     <select id="{uid}-failover" bind:value={fields.failover} onchange={onedit}>
       {#each failoverChoices as choice (choice)}
         <option value={choice}>{failoverName(choice)}</option>
