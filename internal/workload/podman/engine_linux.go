@@ -2,6 +2,7 @@ package podman
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,8 @@ type engine struct {
 	podmanPath    string // the podman command
 	osReleasePath string // the file that says which OS this is
 	generatorPath string // Podman's quadlet generator
+	// run runs a command, as journalctl for failedRun.
+	run runner
 	// connect opens a connection to systemd's manager. A connection is made
 	// for each call that needs one, so a systemd that restarts is no problem.
 	connect func(ctx context.Context) (systemd, error)
@@ -66,10 +69,21 @@ func New() workload.Engine {
 		podmanPath:    "podman",
 		osReleasePath: "/etc/os-release",
 		generatorPath: generatorPath,
+		run:           runCommand,
 		connect: func(ctx context.Context) (systemd, error) {
 			return dbus.NewSystemConnectionContext(ctx)
 		},
 	}
+}
+
+// runCommand runs the command and returns its standard output. A command
+// that fails gives an error with what it wrote to standard error.
+func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+	}
+	return out, err
 }
 
 // withSystemd runs fn on a connection to systemd, and closes it.
@@ -215,8 +229,8 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 	return st, err
 }
 
-// unitState reads a unit. LoadState, ActiveState and ActiveEnterTimestamp
-// are of systemd's Unit interface; Result and NRestarts are of its Service
+// unitState reads a unit. LoadState, ActiveState, ActiveEnterTimestamp and
+// InvocationID are of systemd's Unit interface; Result and NRestarts are of its Service
 // interface. A unit that systemd has none of is inactive. A unit with no
 // file, as after the generator refused a changed one, may still run: only
 // its ActiveState is read, since it has no Service interface.
@@ -244,6 +258,11 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 	if since != 0 {
 		st.ActiveSince = time.UnixMicro(int64(since))
 	}
+	id, err := property[[]byte](ctx, s, unit, "Unit", "InvocationID")
+	if err != nil {
+		return st, err
+	}
+	st.InvocationID = hex.EncodeToString(id)
 	if st.Result, err = property[string](ctx, s, unit, "Service", "Result"); err != nil {
 		return st, err
 	}
@@ -253,6 +272,16 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 	}
 	st.SystemdRestarts = int(restarts)
 	return st, nil
+}
+
+// FailedRun reads the journal of the run of the container's unit with the
+// invocation ID (spec §5.11).
+func (e *engine) FailedRun(ctx context.Context, name, invocation string) ([]string, error) {
+	lines, err := failedRun(ctx, e.run, invocation)
+	if err != nil {
+		return nil, fmt.Errorf("read why %s failed: %w", unitName(name), err)
+	}
+	return lines, nil
 }
 
 // Refusals runs the generator's dry run once, and picks the reason for each
