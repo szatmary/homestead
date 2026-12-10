@@ -388,3 +388,22 @@ func TestMoveExcludeStaysWithoutCandidate(t *testing.T) {
 	c.Assigned, c.Exclude = ids(1), id(1)
 	wantNodes(t, Place([]Node{node(1)}, []Container{c})["a"], 1)
 }
+
+func TestMoveSpareMustBeHealthy(t *testing.T) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, time.Hour
+	c := ctr("a", 0, 2)
+	c.Assigned = ids(1, 2, 3)
+	other := ctr("b", 1, 1)
+	other.Assigned, other.Placement.Nodes = ids(3), ids(3)
+
+	off := node(3)
+	off.Connected, off.DisconnectedFor = false, time.Minute
+	blocked := node(3)
+	blocked.Blocked = "Podman: not installed"
+	for name, three := range map[string]Node{"offline": off, "blocked": blocked} {
+		t.Run(name, func(t *testing.T) {
+			wantNodes(t, Place([]Node{away, node(2), three, node(4)}, []Container{c, other})["a"], 4, 2)
+		})
+	}
+}

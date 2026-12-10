@@ -68,8 +68,9 @@ type Decision struct {
 // Only later containers are checked, since an earlier one counts by its new
 // decision. A later container holds its ports on an assigned node only if
 // that node passes its own checks that do not depend on placement: the node
-// list, Linux and the image's platforms. A node it will drop holds nothing,
-// so placing Place's own output changes nothing.
+// list, Linux and the image's platforms. Those drops are seen here. A node a
+// later container drops for other reasons (Copies lowered, Exclude) still
+// holds its ports for this pass; the next pass settles it.
 func Place(nodes []Node, containers []Container) map[string]Decision {
 	nodes = slices.Clone(nodes)
 	slices.SortFunc(nodes, func(a, b Node) int { return bytes.Compare(a.ID[:], b.ID[:]) })
@@ -198,7 +199,7 @@ type slot struct {
 // place chooses the nodes of a Copies=N container (spec §5.2, §5.4). It
 // keeps the first N assigned nodes that are still eligible, in order. A copy
 // that is to move takes, in order, a surplus assigned node that stays (one
-// past the first N, eligible and not itself moving), then the next
+// past the first N, eligible, connected, not blocked and not itself moving), then the next
 // candidate; with neither, it stays, so nothing is removed to be created
 // again. Missing copies are then added from the candidates.
 func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid.UUID]string, copies map[uuid.UUID]int) []uuid.UUID {
@@ -217,7 +218,7 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 	}
 	var spare []uuid.UUID
 	for _, s := range surplus {
-		if !s.move {
+		if n := eligible[s.id]; !s.move && n.Connected && n.Blocked == "" {
 			spare = append(spare, s.id)
 		}
 	}
