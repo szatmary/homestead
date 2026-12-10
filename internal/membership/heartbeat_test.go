@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -67,6 +68,28 @@ func TestHeartbeatCarriesVersion(t *testing.T) {
 		if got.Version != version || !reflect.DeepEqual(got, hb) {
 			t.Errorf("version %q: decoded\n%+v\nwant\n%+v", version, got, hb)
 		}
+	}
+}
+
+// A heartbeat carries the sender's disk encryption, and the reason it could
+// not tell.
+func TestHeartbeatCarriesDisk(t *testing.T) {
+	for name, disk := range map[string]nodeinfo.DiskState{
+		"encrypted": {Encryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+		"unknown":   {Encryption: pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, Reason: "no sysfs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := idle
+			r.Disk = disk
+			hb := heartbeat(a, r, start)
+			got, _, err := decodeHeartbeat(wire(hb))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Disk != disk || !reflect.DeepEqual(got, hb) {
+				t.Errorf("decoded\n%+v\nwant\n%+v", got, hb)
+			}
+		})
 	}
 }
 

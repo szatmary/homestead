@@ -449,7 +449,7 @@ func (c *Core) SelfReport() membership.Report {
 // Doctor's latest checks, and the state of each of its containers
 // (workloads.go); its version; and whether its store's clock is ahead
 // (aheadOfWall): its peers then treat the pair as skewed until it resyncs
-// (resync.go).
+// (resync.go); and the encryption of its disk, as its facts say.
 func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {
@@ -459,6 +459,7 @@ func (c *Core) selfStatus() membership.Status {
 	s.Checks = c.latestChecks()
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
+	s.Disk = nodeinfo.DiskState{Encryption: c.cfg.Facts.GetDiskEncryption(), Reason: c.cfg.Facts.GetDiskEncryptionReason()}
 	return s
 }
 

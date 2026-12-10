@@ -77,6 +77,11 @@ type Report struct {
 	// runtime/debug.ReadBuildInfo. Empty from a daemon built before the
 	// field. Like Checks, it is no table change.
 	Version string
+	// Disk is whether the node's data-directory disk is encrypted, as
+	// nodeinfo.ReadFacts probed it at daemon start. Its Encryption is
+	// UNSPECIFIED from a daemon built before the field. Like Version, it is
+	// no table change.
+	Disk nodeinfo.DiskState
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -149,6 +154,9 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		Resyncing: hb.Resyncing,
 		Port:      uint32(hb.Port),
 		Version:   hb.Version,
+
+		DiskEncryption:       hb.Disk.Encryption,
+		DiskEncryptionReason: hb.Disk.Reason,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -258,7 +266,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err
 	if err != nil {
 		return Heartbeat{}, nil, fieldError("from", err)
 	}
-	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
+	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion(), Disk: nodeinfo.DiskState{Encryption: m.GetDiskEncryption(), Reason: m.GetDiskEncryptionReason()}}}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
 			return Heartbeat{}, nil, fieldError("leader", err)
