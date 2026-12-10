@@ -1,0 +1,138 @@
+# Checks every push and pull request:
+#   - go: vet and the race-detecting tests, on Linux amd64 and arm64. Linux
+#     code, such as the Podman engine, is built and tested only on Linux.
+#   - checks: formatting, go.mod, the generated code against proto/, vet of
+#     the macOS build, the web page's type check and unit tests, and the
+#     release's three binaries.
+#   - e2e: the page against two real daemons on macOS, in Chromium and
+#     WebKit.
+#
+# The Go tests don't run on GitHub's macOS runners. Those are virtual
+# machines with no route for multicast, which the local-network tests send,
+# and a virtual GPU that reports none of the statistics the GPU test reads.
+# Run them on a real Mac: make test.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes an older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on amd64 and on arm64, the Raspberry Pi's architecture, on
+        # the two Ubuntu releases Homestead supports.
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test, with the race detector
+        run: go test -race ./...
+
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Go files are formatted
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "gofmt would change these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Vet the macOS build
+        run: GOOS=darwin GOARCH=arm64 go vet ./...
+
+      - name: The generated code matches proto/
+        run: |
+          make gen
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "make gen changed these files; run it and commit the result:"
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+      # make cross builds the page first: npm ci, then npm run build, which
+      # runs the type check, svelte-check with warnings as errors.
+      - name: Build the page and the release's binaries
+        run: make cross
+
+      - name: The page's unit tests
+        working-directory: web
+        run: npm test
+
+  e2e:
+    # The run's daemons listen on 127.0.0.1, and the page is checked in
+    # Chromium and WebKit, which Playwright runs on macOS as it does on a
+    # developer's Mac.
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build
+        run: make build
+
+      - name: Install Playwright's browsers
+        working-directory: web
+        run: npx playwright install chromium webkit
+
+      - name: Run the end-to-end test
+        working-directory: web
+        run: npx playwright test
+
+      # Each test's trace and both daemons' logs, which the test attaches.
+      - name: Keep the failed run's traces and logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: web/test-results
+          retention-days: 7

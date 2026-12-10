@@ -584,6 +584,33 @@ func TestJoinWithTwoClustersListsThem(t *testing.T) {
 	}
 }
 
+// The clusters found end a join with no address, as an outcome ends any
+// other join, so the daemon is uninitialized again before it sends them: a
+// caller that acts on the message, as the command-line tool does by
+// exiting, finds the node uninitialized.
+func TestJoinIsUninitializedAsItSendsTheClustersFound(t *testing.T) {
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	cfg.Discoverer = &discoverytest.LAN{BrowseEnds: true, Found: []discovery.Announcement{
+		{Cluster: "fingerprint-b", Node: uuid.New(), Addr: "192.0.2.2:7443"},
+		{Cluster: "fingerprint-a", Node: uuid.New(), Addr: "192.0.2.1:7443"},
+	}}
+	r := startDaemon(t, cfg)
+	var states []State
+	err := r.d.join(t.Context(), "", func(msg *pb.LocalServiceJoinResponse) error {
+		if msg.GetClustersFound() == nil {
+			t.Errorf("Join sent %v, want the clusters found alone", msg)
+		}
+		states = append(states, r.d.State())
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 1 || states[0] != Uninitialized {
+		t.Errorf("the daemon's state as each message was sent: %v; want one message, sent UNINITIALIZED", states)
+	}
+}
+
 // Join with no address, given no cluster on the local network, is
 // NotFound, and asks for an address.
 func TestJoinWithNoAddressNeedsACluster(t *testing.T) {

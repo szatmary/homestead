@@ -29,12 +29,14 @@ var (
 
 // join is LocalService.Join: it joins this uninitialized node to a cluster
 // (join.Join), named after the machine's hostname, and sends each message of
-// the call's stream with send: the clusters found, if a join with no address
-// finds more than one, or the join's codes and the problems it works around
-// (follow), and then its outcome: APPROVED once the member's port accepts
-// connections (Core.awaitPort), as the run loop runs it. The daemon is
-// Joining for as long as the call lasts; a member once the node is approved,
-// and uninitialized again otherwise.
+// the call's stream with send: the join's codes and the problems it works
+// around (follow), then its outcome, APPROVED once the member's port accepts
+// connections (Core.awaitPort), as the run loop runs it; or, if a join with
+// no address finds more than one cluster, their list alone. The daemon is
+// Joining until the call's last message, the outcome or the list: a member
+// once the node is approved, and uninitialized again otherwise. It sends that
+// message only once its state has followed it, so a caller that acts on it,
+// as the command-line tool exits, finds the state that it reports.
 //
 // A caller that goes away, which ends ctx, abandons the join: join.Join
 // deletes what it wrote. Its files decide the daemon's state once it ends,
@@ -50,7 +52,7 @@ func (d *Daemon) join(ctx context.Context, addr string, send func(*pb.LocalServi
 	d.state = Joining
 	d.mu.Unlock()
 
-	core, outcome, err := d.joinCluster(ctx, addr, send)
+	core, end, err := d.joinCluster(ctx, addr, send)
 	d.mu.Lock()
 	if core != nil {
 		d.become(core)
@@ -58,7 +60,7 @@ func (d *Daemon) join(ctx context.Context, addr string, send func(*pb.LocalServi
 		d.state = Uninitialized
 	}
 	d.mu.Unlock()
-	if err != nil || outcome == nil {
+	if err != nil || end == nil {
 		return err
 	}
 	if core != nil {
@@ -66,15 +68,20 @@ func (d *Daemon) join(ctx context.Context, addr string, send func(*pb.LocalServi
 			return err
 		}
 	}
-	return send(&pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Outcome{Outcome: outcome}})
+	return send(end)
+}
+
+// outcomeMessage is the message that ends a join with outcome.
+func outcomeMessage(outcome *pb.JoinOutcome) *pb.LocalServiceJoinResponse {
+	return &pb.LocalServiceJoinResponse{Event: &pb.LocalServiceJoinResponse_Outcome{Outcome: outcome}}
 }
 
 // joinCluster runs a join through the member at addr, or, with no address,
-// through the one cluster that discovery finds, and returns the member the
-// node became, if it did, and the join's outcome, which join sends once the
-// daemon's state follows it. A join with no address that finds several
-// clusters sends their list, and returns neither.
-func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.LocalServiceJoinResponse) error) (*Core, *pb.JoinOutcome, error) {
+// through the one cluster that discovery finds. It returns the member the
+// node became, if it did, and the call's last message, which join sends once
+// the daemon's state follows it: the join's outcome, or, for a join with no
+// address that finds several clusters, their list.
+func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.LocalServiceJoinResponse) error) (*Core, *pb.LocalServiceJoinResponse, error) {
 	if addr == "" {
 		clusters, err := d.discover(ctx)
 		if err != nil {
@@ -82,7 +89,7 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 		}
 		if len(clusters) > 1 {
 			found := &pb.LocalServiceJoinResponse_ClustersFound{ClustersFound: &pb.ClustersFound{Clusters: clusters}}
-			return nil, nil, send(&pb.LocalServiceJoinResponse{Event: found})
+			return nil, &pb.LocalServiceJoinResponse{Event: found}, nil
 		}
 		addr = clusters[0].GetAddress()
 	}
@@ -116,9 +123,9 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 	}
 	switch {
 	case core.id != nil:
-		return core, d.approved(core, last, addr), nil
+		return core, outcomeMessage(d.approved(core, last, addr)), nil
 	case last.State == pb.JoinState_JOIN_STATE_REJECTED:
-		return nil, &pb.JoinOutcome{State: pb.JoinState_JOIN_STATE_REJECTED, Reason: last.Reason}, nil
+		return nil, outcomeMessage(&pb.JoinOutcome{State: pb.JoinState_JOIN_STATE_REJECTED, Reason: last.Reason}), nil
 	case sendErr != nil:
 		return nil, nil, sendErr
 	case ctx.Err() != nil:
