@@ -456,7 +456,7 @@ func TestRealSystemd(t *testing.T) {
 // FailedRun reads the journal of the run with the invocation ID, through the
 // engine's command runner.
 func TestFailedRun(t *testing.T) {
-	f := &fakeRun{out: "boom\n"}
+	f := &fakeRun{out: records("boom\n")}
 	e := &engine{run: f.run}
 	got, err := e.FailedRun(t.Context(), "a", invocation)
 	if err != nil || !slices.Equal(got, []string{"boom"}) {
