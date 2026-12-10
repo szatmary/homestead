@@ -54,8 +54,15 @@ Checked on the test cluster and in the code on 2026-12-10.
   comes back and is refused.
 - **"Never lead" exists** as the priority `NEVER`. A node set to it is
   demoted to a worker, and drops its store.
-- **Not built yet:** architecture §9 says the data key is replaced when an
-  eligible node is removed or demoted. No code does this.
+- **A machine with a battery joins at `NEVER`** (cluster-core §11: "a
+  laptop leaves the house").
+- **The data key is never replaced** (owner, 2026-12-03; cluster-core §8).
+  Architecture §9's body still said it was replaced when an eligible node
+  was removed or demoted; that stale text is corrected with this design.
+- **Container definitions are on disk outside the store too:** in each
+  node's quadlet file, and in Podman's own state. The first-workload design
+  says so (§6.8, "Environment values are not secret"), and the editor says
+  so under the Environment field.
 
 ## 3. Goals
 
@@ -66,8 +73,6 @@ Checked on the test cluster and in the code on 2026-12-10.
 - **Homestead detects whether each node's disk is encrypted** and shows it.
 - **The checkbox defaults from the disk.** If the box is on and the disk is
   not encrypted, the page warns.
-- **The data key is replaced** when a node that stores the CA is removed or
-  has its box turned off, as architecture §9 already says.
 
 ## 4. Non-goals
 
@@ -82,6 +87,15 @@ Checked on the test cluster and in the code on 2026-12-10.
   OS.
 - **Unlocking disks.** Homestead doesn't set up disk encryption, or unlock
   it at boot.
+- **A new data key.** The data key is never replaced (owner, 2026-12-03).
+  Under the owner's rules a new key would protect little: a removed node,
+  or one with its box turned off, never receives the store again, and every
+  disk that holds a later copy also holds the key that opens it.
+- **Container definitions outside the store.** "At rest" here means the
+  store, the owner's "synced DB". Quadlet files and Podman's own state keep
+  container definitions, `Environment=` values included, in plain text, as
+  today. Secrets for workloads, a later design, are the place for values
+  that must stay secret. The editor's note under Environment stays.
 
 ## 5. Anti-goals
 
@@ -133,13 +147,16 @@ Checked on the test cluster and in the code on 2026-12-10.
   - turning the box on promotes a worker: it builds its store copy, gets its
     wrapped key, and becomes eligible after probation;
   - turning it off demotes the node: it deletes its store copy and its
-    wrapped key, and the cluster replaces the data key (7.6).
+    wrapped key. The data key stays the same (section 4).
 
 ### 7.2 Defaults
 
 - **A node that joins:** the box is on if its disk is encrypted, and off if
   it isn't, or if Homestead can't tell. The value is set when the node is
   approved, and the approval shows it.
+- **A machine with a battery joins with the box off, whatever its disk**
+  (my call). This keeps today's rule (cluster-core §11): a laptop leaves
+  the house. The owner can turn it on.
 - **The node that creates the cluster** (`homestead init`): on, whatever its
   disk. It made the CA, and a cluster needs a node that can lead. It shows
   the warning if its disk isn't encrypted (my call; with the owner's
@@ -190,7 +207,7 @@ The Nodes list becomes an overview, one row per node:
     cluster's secrets on its disk." If its disk isn't encrypted, it adds:
     "Its disk isn't encrypted: anyone who takes the disk can read them."
   - **off:** "<node> will delete its copy of the store, and stop being able
-    to lead. The cluster will replace the key to its secrets."
+    to lead."
 - **The warning.** A node with the box on and a disk that isn't encrypted
   shows a flag on its row: "CA on an unencrypted disk". Its own page says,
   under Machine: "This node stores the cluster's CA key and secrets on a
@@ -201,72 +218,93 @@ The Nodes list becomes an overview, one row per node:
 - **Each node's own page** shows the same checkbox and disk line, in place of
   "never" in the priority menu.
 
-### 7.6 Replacing the data key
+### 7.6 Upgrading a cluster
 
-This is architecture §9's rule, which this design builds.
+Nodes are updated one at a time. A node running an older version can't
+read a sealed value, and it checks every value it receives, so it would
+refuse every batch a newer node sends it.
 
-- **When a node that stores the CA is removed, or has its box turned off,**
-  the leader:
-  - makes a new data key;
-  - wraps it for each node that still stores the CA;
-  - re-seals every record under the new key.
-- **Old data keys stay in the store, wrapped for the nodes that still store
-  the CA** (my call). After a network split, a merge can bring back records
-  sealed under an older key, and every node must still open them; the
-  leader re-seals them as it meets them. The removed node can't get any key
-  made after it left. What it already had stays on its disk, which is the
-  owner's rule for a node kicked offline.
-- **The seal names its data key**, as secrets' seals do today. A record
-  sealed under a key the node doesn't hold is an error that names the key,
-  never skipped.
+- **Sealing waits for the cluster** (my call).
+  - Nodes go on writing plain values until every *connected* node that
+    stores the CA says, in its heartbeat, that it can read sealed values.
+  - The leader then records a cluster setting, "the store is sealed", once.
+  - From then on every node writes sealed values, and seals its own copy of
+    the store in place.
+- **Sealing in place keeps each record's timestamp** (my call). It isn't an
+  edit: an edit would beat real changes made on the other side of a network
+  split. So nothing replicates the sealing. Each node that stores the CA
+  seals its own copy, and the copies still compare equal.
+- **Each value says whether it is sealed.** Once a node has sealed its
+  store, it seals any plain value it receives before keeping it. Plain
+  values can only come from a node that hasn't yet heard the setting, and
+  none reaches the disk of a node that has.
+- **A node that stores the CA, and was off through the whole update,**
+  comes back on an older version. It can't read what its peers send. The
+  error names the version it needs, and the page's version column shows
+  that it is behind. Updating it fixes both.
+- **Workers are unaffected.** They never read the store; a node that
+  stores the CA opens what they need and sends it over the cluster's mutual
+  TLS.
 
 ### 7.7 Encrypting every record
 
-- **Every record's value is sealed under the current data key,** bound to the
-  record's kind, its name and the key's ID.
-- **Plain:** the kind, the name, the timestamp and the flags. Syncing and
+- **Every value is sealed under the data key,** bound to the record's kind,
+  its name and the key's ID. There is one data key (section 4). A value the
+  node can't open is an error that names the key, never skipped.
+- **Plain:** each record's kind, name, timestamp and flags. Syncing and
   merging need them, and the digest that compares two stores already leaves
   values out.
-- **The wrapped data keys stay plain,** since a node needs its own to open
-  the rest. Each is already wrapped to one node's public key.
+- **Two kinds of record stay plain** (my call):
+  - **the wrapped data keys,** since a node needs its own to open the rest.
+    Each is already wrapped to one node's public key;
+  - **node records.** A node reads them before it can hold its wrap:
+    - to check every peer that connects;
+    - to decide whether a peer may merge with it;
+    - to check each record it receives;
+    - to build its first store when it is approved or promoted.
+
+    They hold names, host names, public keys, priority, state and facts, but
+    no secrets.
 - **Secrets are sealed once, not twice.** Their records become ordinary
   sealed records (how is left to the builder).
-- **Workers are unchanged.** A node that stores the CA opens what a worker
-  needs and sends it over the cluster's mutual TLS, as today.
-- **An existing store is sealed in place** when its node first runs this
-  version. Once every value is sealed, the leader compacts bbolt (copies it
-  to a new file and replaces the old one), so the old plain pages go.
-  Compaction is my call. Without it, the plain values from before stay in
-  free pages until bbolt reuses them.
+- **Once its store is sealed, each node compacts its own copy** (my call).
+  It copies bbolt to a new file and replaces the old one, so the old plain
+  pages go. Without this, the plain values from before would stay in free
+  pages until bbolt reuses them.
 
 ### 7.8 Removing a node: the owner's rules
 
 - **Online:** the node removes everything, as today (section 2).
 - **Offline:** nothing more is done. When it comes back it is refused, and
   removes everything then.
-- **Either way, the data key is replaced** if the node stored the CA (7.6).
 
 ## 8. Testing
 
 **Unit tests:**
 - disk detection over fake `/sys` trees: a plain partition; LUKS on a
   partition; LUKS under LVM; a device the walk can't read ("can't tell");
-- sealing and opening every kind of record, and refusing a record whose key
-  the node doesn't hold;
-- replacing the data key on removal and on the box turned off;
-- a merge that brings back a record sealed under an older key;
-- the default at join and at init;
+- sealing and opening every kind of record, and refusing a value the node
+  can't open;
+- node records and key wraps staying plain;
+- the gate: plain values while a connected node that stores the CA can't
+  read sealed ones; the setting once all can; sealed writes after it;
+- sealing in place keeps every timestamp, and two sealed copies still
+  compare equal;
+- a plain value received after sealing is sealed before it is kept;
+- compaction leaves no plain value in the file;
+- the defaults at join (encrypted disk, plain disk, can't tell, battery)
+  and at init;
 - refusing to turn off the last node that stores the CA;
 - the page's column, flag, confirmations and refusal.
 
 **On the test cluster:**
-- after the update, `strings store.db` on a Pi shows no container
-  definition (once compaction has run);
-- every node shows "not encrypted";
-- the init node shows the warning;
-- turning the box off on a Pi:
-  - deletes its store, and the data key's ID changes;
-  - the Pi still runs its containers;
+- update the nodes one at a time; replication keeps working throughout,
+  and the store is sealed once the last node that stores the CA runs the
+  new version;
+- after that, `strings store.db` on a Pi shows no container definition;
+- every node shows "not encrypted", and the init node shows the warning;
+- turning the box off on a Pi deletes its store, and the Pi still runs its
+  containers;
 - turning off the last node that stores the CA is refused.
 
 **Not run:** an encrypted disk on a node, because none has one. The unit
@@ -276,6 +314,8 @@ tests cover detection. A LUKS loop device on a Pi could cover it later.
 
 - **The record:** how the node record keeps the checkbox, given that
   records at `NEVER` must read as off.
+- **The heartbeat:** how a node says it can read sealed values.
+- **The marker:** how a value says whether it is sealed.
 - **Secrets:** how secrets stop being sealed twice (7.7).
 - **The macOS check for FileVault.**
 - **Removal and leaving:** check that removing, or leaving with, the last
@@ -287,16 +327,20 @@ tests cover detection. A LUKS loop device on a Pi could cover it later.
 | Decision | By |
 |---|---|
 | A node kicked online removes everything; offline, its disk's encryption protects it; a stolen machine gets no more than any OS gives | owner, 2026-12-10 |
-| The store is encrypted at rest | owner, 2026-12-10 |
+| The store ("the synced DB") is encrypted at rest | owner, 2026-12-10 |
 | A Store CA checkbox for each node, in an overview on the Nodes page; only nodes that store the CA can lead | owner, 2026-12-10 |
 | The checkbox defaults on for an encrypted disk, off otherwise; a warning when it is on for a disk that isn't encrypted | owner, 2026-12-10 |
-| Seal every record's value, not the whole file | my call |
+| The data key is never replaced | owner, 2026-12-03 |
+| Seal every value, not the whole file | my call |
+| Node records and key wraps stay plain | my call |
+| Container definitions outside the store stay as they are, until secrets for workloads | my call |
 | The checkbox replaces "never"; prefer, normal and avoid stay | my call |
 | The node that creates the cluster stores the CA whatever its disk | my call |
+| A machine with a battery joins with the box off, as today | my call |
 | The last node that stores the CA can't be turned off | my call |
 | "Can't tell" counts as not encrypted | my call |
 | Disk encryption travels in the heartbeat | my call |
 | The checkbox asks before it changes anything | my call |
 | The warning is not a problem in the top bar | my call |
-| Old data keys stay, wrapped for the nodes that still store the CA | my call |
-| Compact the store once every value is sealed | my call |
+| Sealing waits until every connected node that stores the CA can read sealed values | my call |
+| Sealing in place keeps timestamps; each node seals and compacts its own copy | my call |
