@@ -82,20 +82,21 @@ func noFile(t *testing.T, path string) {
 func TestCompactDropsFreedPlaintext(t *testing.T) {
 	const canary = "canary-plaintext-0001"
 	path := filepath.Join(t.TempDir(), "store.db")
+	tmp := path + ".compact"
 	sl := &fakeSealer{}
 	want, digest := sealedStoreFile(t, path, canary, sl)
 	if !fileHolds(t, path, canary) {
 		t.Fatal("the sealed store's file does not hold the plain value it replaced, so this test shows nothing")
 	}
 
-	if err := Compact(path); err != nil {
+	if err := Compact(path, tmp); err != nil {
 		t.Fatal(err)
 	}
 
 	if fileHolds(t, path, canary) {
 		t.Error("the compacted file still holds the plain value")
 	}
-	noFile(t, path+".compact")
+	noFile(t, tmp)
 	checkStore(t, path, sl, want, digest)
 }
 
@@ -140,7 +141,7 @@ func TestCompactCrashBeforeRename(t *testing.T) {
 	failure := errors.New("injected rename failure")
 	rename = func(string, string) error { return failure }
 	t.Cleanup(func() { rename = os.Rename })
-	if err := Compact(path); !errors.Is(err, failure) || !strings.Contains(err.Error(), path) {
+	if err := Compact(path, tmp); !errors.Is(err, failure) || !strings.Contains(err.Error(), path) {
 		t.Fatalf("Compact with a failing rename = %v; want an error naming %s wrapping %v", err, path, failure)
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
@@ -150,7 +151,7 @@ func TestCompactCrashBeforeRename(t *testing.T) {
 
 	writeLeftover(t, tmp, canary)
 	rename = os.Rename
-	if err := Compact(path); err != nil {
+	if err := Compact(path, tmp); err != nil {
 		t.Fatal(err)
 	}
 	if fileHolds(t, path, canary) {

@@ -9,11 +9,6 @@ import (
 	"go.etcd.io/bbolt"
 )
 
-// CompactTempPath is the path of the temp file Compact copies the store at
-// path into, beside it. Only Homestead makes a file of that name, so Compact
-// may remove one that a crash left, and so may a wipe of the node's files.
-func CompactTempPath(path string) string { return path + ".compact" }
-
 // rename is os.Rename. A test replaces it to make Compact fail before the
 // store's file is replaced.
 var rename = os.Rename
@@ -35,15 +30,15 @@ func (s *Store) CompactionDue() (bool, error) {
 // without its free pages. A value that was replaced, such as a plain value
 // SealInPlace sealed, stays in a free page of the file until bbolt reuses
 // it; the rewritten file holds only what the store holds. Compact copies
-// the store into a temp file beside path, clears the compaction mark in the
-// copy, and renames the copy over path.
+// the store into tmp, a temp file beside path that no one but Compact
+// makes, clears the compaction mark in the copy, and renames the copy over
+// path.
 //
 // A crash before the rename leaves path as it was, compaction mark and all,
 // so the node compacts again as it starts. An error before the rename does
 // too, and removes the temp file. A temp file that a crash left is removed
 // first, never reused.
-func Compact(path string) error {
-	tmp := CompactTempPath(path)
+func Compact(path, tmp string) error {
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("compact store %s: remove the temp file an earlier compaction left: %w", path, err)
 	}

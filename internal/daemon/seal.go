@@ -85,7 +85,7 @@ func (c *Core) compaction() *roleChange {
 		if err := h.store.Close(); err != nil {
 			return fmt.Errorf("close the store: %w", err)
 		}
-		if err := store.Compact(nodefiles.StorePath(c.cfg.DataDir)); err != nil {
+		if err := store.Compact(nodefiles.StorePath(c.cfg.DataDir), nodefiles.StoreCompactPath(c.cfg.DataDir)); err != nil {
 			return err
 		}
 		s, stamps, err := c.openStore(c.id.ID)
