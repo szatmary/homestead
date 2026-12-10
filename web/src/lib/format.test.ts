@@ -11,13 +11,15 @@ import {
   TokenScope,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, NodeState, Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 import {
   bytes,
   calendarDate,
+  caOnPlainDisk,
   clockTime,
   dateTime,
   diskUsage,
+  diskWords,
   offline,
   fullestDisk,
   gpu,
@@ -199,16 +201,41 @@ describe("machine", () => {
 });
 
 describe("role", () => {
-  it("names the leader, a node eligible to lead now, one in probation, any other ranked node, and a worker, as homestead nodes does", () => {
+  it("names the leader, a node that stores the CA (in probation or not, online or not), and a worker", () => {
     expect(role(create(NodeSchema, { leader: true, ranked: true, eligible: true, connected: true }))).toBe("leader");
-    expect(role(create(NodeSchema, { ranked: true, eligible: true, connected: true }))).toBe("eligible");
-    expect(role(create(NodeSchema, { ranked: true, inProbation: true, connected: true }))).toBe("probation");
-    expect(role(create(NodeSchema, { ranked: true, connected: true, missingDataKey: true }))).toBe("ranked");
+    expect(role(create(NodeSchema, { ranked: true, eligible: true, connected: true }))).toBe("stores the CA");
+    expect(role(create(NodeSchema, { ranked: true, inProbation: true, connected: true }))).toBe("stores the CA");
+    expect(role(create(NodeSchema, { ranked: true, connected: false, missingDataKey: true }))).toBe("stores the CA");
     expect(role(create(NodeSchema, { connected: true }))).toBe("worker");
   });
+});
 
-  it("never calls an offline node eligible", () => {
-    expect(role(create(NodeSchema, { ranked: true, connected: false }))).toBe("ranked");
+describe("diskWords", () => {
+  it("names each state of a disk, and says can't tell for one it was not told", () => {
+    expect(diskWords(DiskEncryption.ENCRYPTED)).toBe("encrypted");
+    expect(diskWords(DiskEncryption.NOT_ENCRYPTED)).toBe("not encrypted");
+    expect(diskWords(DiskEncryption.UNKNOWN)).toBe("can't tell");
+    expect(diskWords(DiskEncryption.UNSPECIFIED)).toBe("can't tell");
+  });
+});
+
+describe("caOnPlainDisk", () => {
+  const node = (state: NodeState, priority: Priority, diskEncryption: DiskEncryption) =>
+    create(NodeSchema, { state, priority, diskEncryption });
+
+  it("is true for an approved node that stores the CA on a disk that is not encrypted, or that can't be told", () => {
+    for (const priority of [Priority.PREFER, Priority.NORMAL, Priority.AVOID]) {
+      expect(caOnPlainDisk(node(NodeState.APPROVED, priority, DiskEncryption.NOT_ENCRYPTED))).toBe(true);
+      expect(caOnPlainDisk(node(NodeState.APPROVED, priority, DiskEncryption.UNKNOWN))).toBe(true);
+      expect(caOnPlainDisk(node(NodeState.APPROVED, priority, DiskEncryption.ENCRYPTED))).toBe(false);
+    }
+  });
+
+  it("is false for a worker, whatever its disk, and for a node not yet approved", () => {
+    for (const enc of [DiskEncryption.ENCRYPTED, DiskEncryption.NOT_ENCRYPTED, DiskEncryption.UNKNOWN]) {
+      expect(caOnPlainDisk(node(NodeState.APPROVED, Priority.NEVER, enc))).toBe(false);
+    }
+    expect(caOnPlainDisk(node(NodeState.PENDING, Priority.UNSPECIFIED, DiskEncryption.NOT_ENCRYPTED))).toBe(false);
   });
 });
 
@@ -223,8 +250,8 @@ describe("scopeName", () => {
 });
 
 describe("priorities", () => {
-  it("offers the four priorities, best first, each with its name", () => {
-    expect(priorityChoices.map((p) => priorityName(p))).toEqual(["prefer", "normal", "avoid", "never"]);
+  it("offers the three ranked priorities, best first, each with its name: never is the Store CA box off", () => {
+    expect(priorityChoices.map((p) => priorityName(p))).toEqual(["prefer", "normal", "avoid"]);
   });
 
   it("refuses UNSPECIFIED, which no node holds once approved", () => {

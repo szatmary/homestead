@@ -1,6 +1,6 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
-import { errorText, unconfirmed } from "./outcomes";
+import { errorText, REMOVE, unconfirmed, UPDATE } from "./outcomes";
 
 describe("errorText", () => {
   it("says what the code means for the call, then gives the server's message", () => {
@@ -37,6 +37,22 @@ describe("errorText", () => {
 
   it("gives the message of an error that is not from a call", () => {
     expect(errorText(new Error("the server left token unset"))).toBe("the server left token unset");
+  });
+});
+
+describe("the last node that stores the CA", () => {
+  const refusal = new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
+
+  it("is refused in Update with the page's sentence, then the server's message", () => {
+    expect(errorText(refusal, UPDATE)).toBe(
+      "At least one node must store the CA: turn it on for another node first. (the last leader-eligible node)",
+    );
+  });
+
+  it("is refused in Remove by naming the node as the last that stores the CA", () => {
+    expect(errorText(refusal, REMOVE)).toBe(
+      "This is the last node that stores the CA, so it cannot be removed. (the last leader-eligible node)",
+    );
   });
 });
 

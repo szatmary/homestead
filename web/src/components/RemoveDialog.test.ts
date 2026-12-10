@@ -120,7 +120,7 @@ describe("RemoveDialog", () => {
     });
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "This is the last leader-eligible node, so it cannot be removed. (the last leader-eligible node)",
+      "This is the last node that stores the CA, so it cannot be removed. (the last leader-eligible node)",
     );
   });
 });

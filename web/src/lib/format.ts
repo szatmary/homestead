@@ -12,7 +12,7 @@ import {
   type NodeFacts,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, NodeState, Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -195,23 +195,40 @@ export function machine(facts: NodeFacts): string {
   return `${system}, ${facts.arch}, ${cores}, ${bytes(facts.memTotalBytes)} memory`;
 }
 
-// An APPROVED node's role, by its standing (spec §12), in the words of
-// homestead nodes (internal/cli/nodelist.go, roleOf): the leader; eligible,
-// for a ranked node eligible to lead now; probation, for one in its
-// probation period; ranked, for any other ranked node, as one that is
-// offline or missing the data key; and worker, for a node that is not
-// ranked.
-export function role(node: Node): "leader" | "eligible" | "probation" | "ranked" | "worker" {
+// An APPROVED node's role (spec §7.5): the leader; a node that stores the CA,
+// which is any ranked node, in probation or offline; and a worker, which is
+// not ranked.
+export function role(node: Node): "leader" | "stores the CA" | "worker" {
   if (node.leader) return "leader";
-  if (!node.ranked) return "worker";
-  if (node.eligible) return "eligible";
-  if (node.inProbation) return "probation";
-  return "ranked";
+  return node.ranked ? "stores the CA" : "worker";
 }
 
-// The priorities a user can choose, in rank order (spec §11, "Default
-// priority").
-export const priorityChoices: readonly Priority[] = [Priority.PREFER, Priority.NORMAL, Priority.AVOID, Priority.NEVER];
+// Whether a disk is encrypted, in words (spec §7.5). UNSPECIFIED is a node
+// built before the field, which cannot tell.
+export function diskWords(enc: DiskEncryption): "encrypted" | "not encrypted" | "can't tell" {
+  switch (enc) {
+    case DiskEncryption.ENCRYPTED:
+      return "encrypted";
+    case DiskEncryption.NOT_ENCRYPTED:
+      return "not encrypted";
+    case DiskEncryption.UNKNOWN:
+    case DiskEncryption.UNSPECIFIED:
+      return "can't tell";
+  }
+}
+
+// An approved node that stores the CA on a disk not known to be encrypted:
+// the case the page warns of (spec §7.5). A disk it can't tell counts as not
+// encrypted (spec §7.4).
+export function caOnPlainDisk(node: Node): boolean {
+  return (
+    node.state === NodeState.APPROVED && node.priority !== Priority.NEVER && node.diskEncryption !== DiskEncryption.ENCRYPTED
+  );
+}
+
+// The priorities a user can choose for a node that stores the CA, in rank
+// order (spec §7.1). Never is the Store CA box off, not a choice here.
+export const priorityChoices: readonly Priority[] = [Priority.PREFER, Priority.NORMAL, Priority.AVOID];
 
 export function scopeName(scope: TokenScope): string {
   switch (scope) {

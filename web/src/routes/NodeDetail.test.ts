@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
-import { Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
 import {
+  ELIGIBLE_ID,
   fixtureSnapshot,
   fixtureTransport,
   LEADER_ID,
@@ -56,10 +56,23 @@ describe("NodeDetail", () => {
     expect(update.mock.calls[0]?.[0].priority).toBeUndefined();
   });
 
-  it("says when a demotion of the leader waits for another node to confirm it", async () => {
+  it("shows the Store CA checkbox, checked for a node that stores the CA, in place of never in the menu", async () => {
+    await renderNode(LEADER_ID);
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(true);
+    const options = [...(screen.getByLabelText("Priority") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(options).toEqual(["prefer", "normal", "avoid"]);
+  });
+
+  it("hides the priority menu for a node that does not store the CA", async () => {
+    await renderNode(WORKER_ID);
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByLabelText("Priority")).toBeNull();
+  });
+
+  it("asks before it changes the box, and says when a demotion of the leader waits for another node", async () => {
     await renderNode(LEADER_ID, { nodes: { update: () => ({ confirmed: false }) } });
-    await fireEvent.change(screen.getByLabelText("Priority"), { target: { value: String(Priority.NEVER) } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     expect(
       await screen.findByText(
         "The change is recorded and waiting for another node to confirm it. It finishes on its own; you do not need to try again.",
@@ -67,16 +80,42 @@ describe("NodeDetail", () => {
     ).toBeTruthy();
   });
 
-  it("explains a refused change from the call's code table", async () => {
+  it("shows the API's refusal to turn off the last node that stores the CA", async () => {
     const update = () => {
       throw new ConnectError("the last leader-eligible node", Code.FailedPrecondition);
     };
     await renderNode(LEADER_ID, { nodes: { update } });
-    await fireEvent.change(screen.getByLabelText("Priority"), { target: { value: String(Priority.NEVER) } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "That would leave the cluster with no leader-eligible node. (the last leader-eligible node)",
+      "At least one node must store the CA: turn it on for another node first. (the last leader-eligible node)",
     );
+  });
+
+  it("states the disk, and warns under Machine when the CA is on a disk that isn't encrypted", async () => {
+    const warning =
+      "This node stores the cluster's CA key and secrets on a disk that isn't encrypted. Anyone who takes the disk can read them.";
+    await renderNode(LEADER_ID);
+    expect(screen.getByText("Disk: encrypted")).toBeTruthy();
+    expect(screen.queryByText(warning)).toBeNull();
+    cleanup();
+    await renderNode(ELIGIBLE_ID);
+    expect(screen.getByText("Disk: not encrypted")).toBeTruthy();
+    expect(screen.getByText(warning)).toBeTruthy();
+  });
+
+  it("does not warn for a worker, whose disk the CA is not on", async () => {
+    await renderNode(WORKER_ID);
+    expect(screen.getByText("Disk: can't tell")).toBeTruthy();
+    expect(screen.queryByText(/stores the cluster's CA key/)).toBeNull();
+  });
+
+  it("says a node is in probation, though it already stores the CA", async () => {
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) if (node.id === ELIGIBLE_ID) node.inProbation = true;
+    await renderNode(ELIGIBLE_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    expect(screen.getByText("in probation")).toBeTruthy();
+    expect(screen.getByText("stores the CA")).toBeTruthy();
   });
 
   it("returns to the node list once a removal is confirmed", async () => {

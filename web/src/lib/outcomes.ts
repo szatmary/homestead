@@ -72,7 +72,7 @@ const NOT_APPROVED = "This node is no longer an approved member.";
 
 export const REMOVE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
-  [Code.FailedPrecondition]: "This is the last leader-eligible node, so it cannot be removed.",
+  [Code.FailedPrecondition]: "This is the last node that stores the CA, so it cannot be removed.",
   [Code.NotFound]: NOT_APPROVED,
 };
 
@@ -106,7 +106,7 @@ export const FIX: Meanings = {
 
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
-  [Code.FailedPrecondition]: "That would leave the cluster with no leader-eligible node.",
+  [Code.FailedPrecondition]: "At least one node must store the CA: turn it on for another node first.",
   [Code.NotFound]: NOT_APPROVED,
   [Code.InvalidArgument]: "The cluster refused the name or the priority.",
 };

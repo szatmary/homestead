@@ -21,13 +21,47 @@ describe("ApproveDialog", () => {
     expect(selectedText(screen.getByLabelText("Priority"))).toBe("normal");
   });
 
-  it("offers never first for a machine with a battery, as the server says", () => {
+  it("shows the disk's state", () => {
     const { nodes } = createClients(fixtureTransport());
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
+    expect(screen.getByText("Disk: encrypted")).toBeTruthy();
+  });
+
+  it("checks Store CA for the server's ranked default, and leaves it off for never", () => {
+    const { nodes } = createClients(fixtureTransport());
+    const { unmount } = render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(true);
+    unmount();
     const pending = checkedNode(pendingNode());
     const laptop = checkedNode({ ...pending, facts: { ...pending.facts, battery: true }, defaultPriority: Priority.NEVER });
     render(ApproveDialog, { props: { node: laptop, nodes, onclose: vi.fn() } });
-    expect(selectedText(screen.getByLabelText("Priority"))).toBe("never");
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByLabelText("Priority")).toBeNull();
     expect(screen.getByText(/has a battery/)).toBeTruthy();
+  });
+
+  it("approves with never when Store CA is off", async () => {
+    const approve = vi.fn((_req: NodesServiceApproveRequest) => ({}));
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
+    const onclose = vi.fn();
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
+    expect(approve.mock.calls[0]?.[0]).toMatchObject({ id: PENDING_ID, priority: Priority.NEVER });
+  });
+
+  it("turns Store CA on for a node whose default is off, at normal priority", async () => {
+    const approve = vi.fn((_req: NodesServiceApproveRequest) => ({}));
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
+    const onclose = vi.fn();
+    const pending = checkedNode(pendingNode());
+    render(ApproveDialog, { props: { node: checkedNode({ ...pending, defaultPriority: Priority.NEVER }), nodes, onclose } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Store CA" }));
+    expect(selectedText(screen.getByLabelText("Priority"))).toBe("normal");
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
+    expect(approve.mock.calls[0]?.[0]).toMatchObject({ priority: Priority.NORMAL });
   });
 
   it("approves with the priority the user chose, then closes", async () => {

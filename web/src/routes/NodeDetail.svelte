@@ -8,7 +8,7 @@
   import Sparkline from "../components/Sparkline.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
-  import { bytes, dateTime, diskUsage, gpu, machine, offline, percent, role } from "../lib/format";
+  import { bytes, caOnPlainDisk, dateTime, diskUsage, diskWords, gpu, machine, offline, percent, role } from "../lib/format";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
   import NameAndPriority from "./node/NameAndPriority.svelte";
 
@@ -36,6 +36,7 @@
       <li>waiting for approval</li>
     {:else}
       <li>{role(node)}</li>
+      {#if node.inProbation}<li>in probation</li>{/if}
       {#if node.connected}
         <li>online</li>
       {:else}
@@ -96,6 +97,15 @@
         <dd>{dateTime(node.reportedTime)}</dd>
       {/if}
     </dl>
+    <p title={node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason}>
+      Disk: {diskWords(node.diskEncryption)}
+    </p>
+    {#if caOnPlainDisk(node)}
+      <p class="flag">
+        This node stores the cluster's CA key and secrets on a disk that isn't encrypted. Anyone who takes the disk can
+        read them.
+      </p>
+    {/if}
   </section>
 
   {#if node.state === NodeState.APPROVED}
@@ -184,6 +194,10 @@
   }
 
   .standing .flag {
+    color: var(--warn-text);
+  }
+
+  .flag {
     color: var(--warn-text);
   }
 

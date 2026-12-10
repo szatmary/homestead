@@ -122,7 +122,7 @@
     {#if route.page === "overview"}
       <Overview {store} nodes={clients.nodes} />
     {:else if route.page === "nodes"}
-      <Nodes {store} heading="h1" />
+      <Nodes {store} nodes={clients.nodes} heading="h1" />
     {:else if route.page === "node"}
       {#key route.id}
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
