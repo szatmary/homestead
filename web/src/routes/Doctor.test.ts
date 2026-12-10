@@ -241,6 +241,25 @@ describe("Doctor, running a fix", () => {
     expect(within(garage()).queryByLabelText(/sudo needs its password/)).toBeNull();
   });
 
+  it("does not send a password again after the call that carried it failed", async () => {
+    const { nodes, runFixes } = fixNode([
+      FixOutcome.PASSWORD_NEEDED,
+      new ConnectError("pat is not in the sudoers file.", Code.Internal),
+      FixOutcome.STARTED,
+    ], [run({})]);
+    renderDoctor(fixtureSnapshot(), nodes);
+    await confirm();
+    await fireEvent.input(await within(garage()).findByLabelText(/sudo needs its password/), {
+      target: { value: "secret" },
+    });
+    await click("Run");
+    await within(garage()).findByRole("alert");
+    await click("Run on pi-garage");
+    await click("Run");
+    await within(garage()).findByText("running");
+    expect(runFixes.map((r) => r.password)).toEqual(["", "secret", ""]);
+  });
+
   it("shows an offline node's own error", async () => {
     const { nodes } = fixNode([new ConnectError("pi-garage is offline", Code.Unavailable)]);
     renderDoctor(fixtureSnapshot(), nodes);

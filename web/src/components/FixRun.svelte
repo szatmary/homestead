@@ -51,11 +51,14 @@
   }
 
   async function send(): Promise<void> {
+    // The password goes with this call alone: whatever the call's outcome, it
+    // is not kept to be sent with the next one.
     const sent = password;
+    password = "";
+    refused = false;
     await call.run(
       () => nodes.runFix({ nodeId: node.id, check: check.name, password: sent }),
       (answer) => {
-        password = "";
         refused = answer.outcome === FixOutcome.PASSWORD_REFUSED;
         switch (answer.outcome) {
           case FixOutcome.PASSWORD_NEEDED:
