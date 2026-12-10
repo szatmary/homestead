@@ -1,0 +1,345 @@
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  WorkloadFieldsSchema,
+  type WorkloadsServiceFieldsFromFileRequest,
+  type WorkloadsServiceFieldsFromFileResponseSchema,
+  type WorkloadsServiceFileFromFieldsRequest,
+  type WorkloadsServiceFileFromFieldsResponseSchema,
+} from "../gen/homestead/v1/public_pb";
+import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
+import { held, type Held } from "../testing/dialog";
+import { fixtureTransport } from "../testing/fixtures";
+import { createClients } from "./api";
+import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, WorkloadDraft } from "./draft.svelte";
+
+type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
+type FileAnswer = MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>;
+
+// A draft whose conversions the test answers by hand, in the order it
+// chooses.
+interface Harness {
+  draft: WorkloadDraft;
+  fileCalls: { req: WorkloadsServiceFieldsFromFileRequest; answer: Held<FieldsAnswer> }[];
+  formCalls: { req: WorkloadsServiceFileFromFieldsRequest; answer: Held<FileAnswer> }[];
+}
+
+let open: WorkloadDraft | null = null;
+
+function harness(): Harness {
+  const fileCalls: Harness["fileCalls"] = [];
+  const formCalls: Harness["formCalls"] = [];
+  const transport = fixtureTransport(undefined, {
+    workloads: {
+      fieldsFromFile: (req) => {
+        const answer = held<FieldsAnswer>();
+        fileCalls.push({ req, answer });
+        return answer.promise;
+      },
+      fileFromFields: (req) => {
+        const answer = held<FileAnswer>();
+        formCalls.push({ req, answer });
+        return answer.promise;
+      },
+    },
+  });
+  const draft = new WorkloadDraft(createClients(transport).workloads);
+  open = draft;
+  return { draft, fileCalls, formCalls };
+}
+
+function fieldsWith(image: string): FieldsAnswer {
+  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+}
+
+// Call i, which the test knows was made: with fake timers, the advance that
+// made it has run every answer since.
+function nth<T>(calls: T[], i: number): T {
+  const call = calls[i];
+  if (call === undefined) throw new Error(`no call ${i} yet; ${calls.length} so far`);
+  return call;
+}
+
+// Call i, once the transport has handed it to the fixture.
+async function asked<T>(calls: T[], i: number): Promise<T> {
+  await vi.waitFor(() => nth(calls, i));
+  return nth(calls, i);
+}
+
+// Waits for every answer already given to reach the draft: the fixture
+// transport answers in promises alone, so one task is enough.
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+afterEach(() => {
+  open?.close();
+  open = null;
+  vi.useRealTimers();
+});
+
+describe("WorkloadDraft", () => {
+  it("reads the file's fields half a second after the last keystroke, not before", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("[Container]\nImage=nginx\n");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS - 1);
+    h.draft.editFile("[Container]\nImage=nginx:1\n");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS - 1);
+    expect(h.fileCalls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.fileCalls.map((c) => c.req.file)).toEqual(["[Container]\nImage=nginx:1\n"]);
+    nth(h.fileCalls, 0).answer.resolve(fieldsWith("nginx:1"));
+    await vi.waitFor(() => expect(h.draft.form.image).toBe("nginx:1"));
+    expect(h.draft.edited).toBeNull();
+  });
+
+  it("drops an answer that arrives after a newer keystroke, whichever answer comes first", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("one");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    h.draft.editFile("two");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    expect(h.fileCalls.map((c) => c.req.file)).toEqual(["one", "two"]);
+
+    nth(h.fileCalls, 1).answer.resolve(fieldsWith("image-two"));
+    await vi.waitFor(() => expect(h.draft.form.image).toBe("image-two"));
+    nth(h.fileCalls, 0).answer.resolve({ problems: [{ line: 1, message: "about one" }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.draft.form.image).toBe("image-two");
+    expect(h.draft.fileProblems).toEqual([]);
+
+    h.draft.editFile("three");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    h.draft.editFile("four");
+    nth(h.fileCalls, 2).answer.resolve(fieldsWith("image-three"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.draft.form.image).toBe("image-two");
+    expect(h.draft.edited).toBe("file");
+  });
+
+  it("drops an answer for the form once the user has typed in it again", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.draft.form.image = "nginx";
+    h.draft.formEdited();
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    h.draft.form.image = "nginx:1";
+    h.draft.formEdited();
+    nth(h.formCalls, 0).answer.resolve({ file: "[Container]\nImage=nginx\n" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.draft.file).toBe("");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    expect(nth(h.formCalls, 1).req.fields?.image).toBe("nginx:1");
+    nth(h.formCalls, 1).answer.resolve({ file: "[Container]\nImage=nginx:1\n" });
+    await vi.waitFor(() => expect(h.draft.file).toBe("[Container]\nImage=nginx:1\n"));
+  });
+
+  it("converts at once on a switch to the tab that is out of date, and asks only once", async () => {
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("[Container]\nImage=nginx\n");
+    h.draft.show("form");
+    expect(h.draft.outOfDate).toBe(true);
+    h.draft.show("file");
+    h.draft.show("form");
+    const first = await asked(h.fileCalls, 0);
+    await settled();
+    expect(h.fileCalls).toHaveLength(1);
+    first.answer.resolve(fieldsWith("nginx"));
+    await vi.waitFor(() => expect(h.draft.outOfDate).toBe(false));
+    expect(h.draft.form.image).toBe("nginx");
+  });
+
+  it("edits the file it holds, so its other settings stay", async () => {
+    const h = harness();
+    const file = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\nNetwork=host\n";
+    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "nginx:1";
+    h.draft.formEdited();
+    h.draft.show("file");
+    expect((await asked(h.formCalls, 0)).req.currentFile).toBe(file);
+  });
+
+  it("keeps the file and says why while the fields have problems", async () => {
+    const h = harness();
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "";
+    h.draft.formEdited();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    await vi.waitFor(() => expect(h.draft.formProblems.map((p) => p.message)).toEqual(["a container needs an image"]));
+    expect(h.draft.file).toBe("the file");
+    expect(h.draft.outOfDate).toBe(false);
+  });
+
+  it("names a port that is not a number itself, and asks the server nothing", async () => {
+    const h = harness();
+    h.draft.form.image = "nginx";
+    h.draft.form.ports.push({ host: "80a", container: "80", protocol: "tcp" });
+    h.draft.formEdited();
+    h.draft.show("file");
+    await vi.waitFor(() => expect(h.draft.formProblems).toHaveLength(1));
+    expect(h.formCalls).toHaveLength(0);
+    expect(h.draft.formProblems[0]?.message).toBe('port 1: the port on the node, "80a", is not a number');
+  });
+
+  it("shows a failed conversion's error, and tries again when asked", async () => {
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("x");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.reject(new ConnectError("no leader", Code.Unavailable));
+    await vi.waitFor(() => expect(h.draft.error).toMatch(/no leader/));
+    expect(h.draft.outOfDate).toBe(true);
+    h.draft.retry();
+    expect(h.draft.error).toBeNull();
+    (await asked(h.fileCalls, 1)).answer.resolve(fieldsWith("x"));
+    await vi.waitFor(() => expect(h.draft.outOfDate).toBe(false));
+  });
+
+  it("loads a whole file at once, and reads its fields at once", async () => {
+    const h = harness();
+    h.draft.loadFile("hello");
+    expect(h.draft.file).toBe("hello");
+    expect((await asked(h.fileCalls, 0)).req.file).toBe("hello");
+  });
+
+  it("saves the form's latest fields as the file they make, once that answer comes", async () => {
+    const h = harness();
+    h.draft.form.image = "nginx";
+    h.draft.formEdited();
+    const saved = h.draft.fileToSave();
+    (await asked(h.formCalls, 0)).answer.resolve({ file: "[Container]\nImage=nginx\n" });
+    expect(await saved).toBe("[Container]\nImage=nginx\n");
+  });
+
+  it("saves nothing from the form while its fields have problems", async () => {
+    const h = harness();
+    h.draft.formEdited();
+    const saved = h.draft.fileToSave();
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    expect(await saved).toBeNull();
+  });
+
+  it("saves from the tab showing when Save was pressed, whichever shows once the form's file answers", async () => {
+    const h = harness();
+    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "";
+    h.draft.formEdited();
+    const saved = h.draft.fileToSave();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    expect(await saved).toBeNull();
+  });
+
+  it("forgets the form's problems once the file is read again, problems or not", async () => {
+    const h = harness();
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.form.image = "";
+    h.draft.formEdited();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({ problems: [{ line: 0, message: "a container needs an image" }] });
+    await vi.waitFor(() => expect(h.draft.formProblems).toHaveLength(1));
+    h.draft.editFile("broken");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve({ problems: [{ line: 1, message: "not a section" }] });
+    await vi.waitFor(() => expect(h.draft.fileProblems).toHaveLength(1));
+    expect(h.draft.formProblems).toEqual([]);
+  });
+
+  it("saves the File tab's text as it is", async () => {
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("typed");
+    expect(await h.draft.fileToSave()).toBe("typed");
+  });
+
+  it("is dirty from an edit of either tab or a loaded file until a load or a save", () => {
+    const h = harness();
+    const stored = create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE });
+    expect(h.draft.dirty).toBe(false);
+    h.draft.formEdited();
+    expect(h.draft.dirty).toBe(true);
+    h.draft.load("the file", stored, []);
+    expect(h.draft.dirty).toBe(false);
+    h.draft.show("file");
+    h.draft.editFile("typed");
+    expect(h.draft.dirty).toBe(true);
+    h.draft.saved();
+    expect(h.draft.dirty).toBe(false);
+    h.draft.loadFile("a template");
+    expect(h.draft.dirty).toBe(true);
+    h.draft.blank();
+    expect(h.draft.dirty).toBe(false);
+  });
+
+  it("once closed, drops the answer in flight", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("one");
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    h.draft.close();
+    nth(h.fileCalls, 0).answer.resolve(fieldsWith("one"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.draft.form.image).toBe("");
+  });
+
+  it("once closed, asks nothing more", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.draft.show("file");
+    h.draft.editFile("one");
+    h.draft.close();
+    await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+    h.draft.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.fileCalls).toHaveLength(0);
+  });
+});
+
+describe("the form's fields", () => {
+  it("go to the wire and back unchanged", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "nginx",
+      command: 'sh -c "exec nginx"',
+      ports: [{ host: 8080, container: 80, protocol: "tcp" }],
+      environment: [{ key: "A", value: "b c" }],
+      placement: WorkloadPlacement.EVERY_NODE,
+    });
+    expect(fieldsOf(formOf(fields))).toEqual(fields);
+  });
+
+  it("start blank, for every node", () => {
+    expect(blankForm()).toEqual({
+      image: "",
+      command: "",
+      ports: [],
+      environment: [],
+      placement: WorkloadPlacement.EVERY_NODE,
+    });
+  });
+
+  it("send a port the server can judge, and name one the wire cannot carry", () => {
+    const form = blankForm();
+    form.ports = [
+      { host: "0", container: "70000", protocol: "udp" },
+      { host: "", container: "80", protocol: "tcp" },
+      { host: "-1", container: "99999999999", protocol: "tcp" },
+    ];
+    const result = fieldsOf(form);
+    if (!Array.isArray(result)) throw new Error("expected problems");
+    expect(result.map((p) => [p.line, p.message])).toEqual([
+      [0, "port 2 has no port on the node"],
+      [0, 'port 3: the port on the node, "-1", is not a number'],
+      [0, 'port 3: the port in the container, "99999999999", is not a number'],
+    ]);
+    form.ports = [{ host: "0", container: "70000", protocol: "udp" }];
+    expect(fieldsOf(form)).toMatchObject({ ports: [{ host: 0, container: 70000, protocol: "udp" }] });
+  });
+});

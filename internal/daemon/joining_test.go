@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/logtest"
 )
 
 // A problem that a join works around reaches the join's caller, and the
@@ -40,7 +41,7 @@ func TestJoinSendsEachProblemOnceUntilItChanges(t *testing.T) {
 	}
 	close(progress)
 
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	d := &Daemon{cfg: Config{Log: slog.New(lines)}}
 	var sent []string
 	last, err := d.follow(progress, func(msg *pb.LocalServiceJoinResponse) error {
@@ -62,7 +63,7 @@ func TestJoinSendsEachProblemOnceUntilItChanges(t *testing.T) {
 		t.Errorf("follow sent\n%s\nwant\n%s", strings.Join(sent, "\n"), strings.Join(want, "\n"))
 	}
 	var logged []string
-	for _, line := range lines.take() {
+	for _, line := range lines.Take() {
 		logged = append(logged, line)
 		if !strings.HasPrefix(line, "INFO ") {
 			t.Errorf("the daemon logged %q, want everything at Info", line)

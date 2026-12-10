@@ -15,6 +15,7 @@ package membership
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,9 +23,11 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 const (
@@ -63,6 +66,17 @@ type Report struct {
 	// 12, "A clock that was ahead"). Its peers treat it as skewed until a
 	// heartbeat no longer says so.
 	Resyncing bool
+	// Checks are the node's latest Doctor checks; none until the Doctor has
+	// run. Like Usage, they are no table change (Table.OnChange): the
+	// page's watches wake on every heartbeat interval anyway.
+	Checks []doctor.Check
+	// Workloads are the states of the containers in the node's current
+	// list, one each. Like Checks, they are no table change.
+	Workloads []workload.Status
+	// Version is the node's build: Main.Version from
+	// runtime/debug.ReadBuildInfo. Empty from a daemon built before the
+	// field. Like Checks, it is no table change.
+	Version string
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -122,8 +136,10 @@ func (hb Heartbeat) check() error {
 }
 
 // encodeHeartbeat returns the wire form of hb, which must pass check. No
-// leader is the empty string.
-func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
+// leader is the empty string. The error names a workload that cannot be
+// sent: a state that is no state, or a negative restart count. Both are
+// bugs in whatever built the report.
+func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	m := &pb.Heartbeat{
 		From:      hb.From.String(),
 		Tier:      uint32(hb.Tier),
@@ -132,6 +148,7 @@ func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 		Usage:     encodeUsage(hb.Usage),
 		Resyncing: hb.Resyncing,
 		Port:      uint32(hb.Port),
+		Version:   hb.Version,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -142,7 +159,70 @@ func encodeHeartbeat(hb Heartbeat) *pb.Heartbeat {
 	for _, id := range hb.SkewedPeers {
 		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
-	return m
+	for _, c := range hb.Checks {
+		cm := &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note}
+		for _, args := range c.Run {
+			cm.Run = append(cm.Run, &pb.HeartbeatCommand{Args: args})
+		}
+		m.Checks = append(m.Checks, cm)
+	}
+	for i, w := range hb.Workloads {
+		wm, err := encodeWorkload(w)
+		if err != nil {
+			return nil, fieldError(fmt.Sprintf("workloads[%d]", i), err)
+		}
+		m.Workloads = append(m.Workloads, wm)
+	}
+	return m, nil
+}
+
+func encodeWorkload(w workload.Status) (*pb.HeartbeatWorkload, error) {
+	state, err := EncodeWorkloadState(w.State)
+	if err != nil {
+		return nil, err
+	}
+	if w.Restarts < 0 {
+		return nil, fmt.Errorf("restarts %d is negative", w.Restarts)
+	}
+	if int64(w.Restarts) > math.MaxUint32 {
+		return nil, fmt.Errorf("restarts %d does not fit the wire", w.Restarts)
+	}
+	return &pb.HeartbeatWorkload{
+		Name:         w.Name,
+		State:        state,
+		Detail:       w.Detail,
+		RunningSince: encodeOptionalTime(w.RunningSince),
+		Restarts:     uint32(w.Restarts),
+		NextStart:    encodeOptionalTime(w.NextStart),
+	}, nil
+}
+
+// EncodeWorkloadState returns s, a state a node reports, as the state of the
+// wire and of the public API. A state that is not one a node reports is an
+// error.
+func EncodeWorkloadState(s workload.State) (pb.WorkloadState, error) {
+	switch s {
+	case workload.StateRunning:
+		return pb.WorkloadState_WORKLOAD_STATE_RUNNING, nil
+	case workload.StateStarting:
+		return pb.WorkloadState_WORKLOAD_STATE_STARTING, nil
+	case workload.StateStopped:
+		return pb.WorkloadState_WORKLOAD_STATE_STOPPED, nil
+	case workload.StateFailed:
+		return pb.WorkloadState_WORKLOAD_STATE_FAILED, nil
+	case workload.StateBlocked:
+		return pb.WorkloadState_WORKLOAD_STATE_BLOCKED, nil
+	}
+	return pb.WorkloadState_WORKLOAD_STATE_UNSPECIFIED, fmt.Errorf("state %v is not one a node reports", s)
+}
+
+// encodeOptionalTime is the timestamp of t, or nil, which is unset, for the
+// zero time.
+func encodeOptionalTime(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
 }
 
 func encodeUsage(u nodeinfo.Usage) *pb.Usage {
@@ -158,41 +238,50 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 	return m
 }
 
+// unknownState is a container's status that a heartbeat carried in a state
+// this build does not know: one added since, which a newer node reports.
+type unknownState struct {
+	container string
+	state     int32 // its number on the wire
+}
+
 // decodeHeartbeat returns the heartbeat that m carries, or an error that names
 // a field that is missing or malformed. The result passes check, which
-// refuses a tier outside 1 to 4.
-func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
+// refuses a tier outside 1 to 4. A container's status in a state this build
+// does not know is no error: the heartbeat goes without it, so the container
+// shows as no report from the sender, and unknown holds it.
+func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownState, err error) {
 	if m == nil {
-		return Heartbeat{}, errors.New("heartbeat: missing")
+		return Heartbeat{}, nil, errors.New("heartbeat: missing")
 	}
 	from, err := ca.ParseNodeID(m.GetFrom())
 	if err != nil {
-		return Heartbeat{}, fieldError("from", err)
+		return Heartbeat{}, nil, fieldError("from", err)
 	}
-	hb := Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing()}}
+	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
 	if l := m.GetLeader(); l != "" {
 		if hb.Leader, err = ca.ParseNodeID(l); err != nil {
-			return Heartbeat{}, fieldError("leader", err)
+			return Heartbeat{}, nil, fieldError("leader", err)
 		}
 	}
 	if m.GetPort() == 0 || m.GetPort() > 65535 {
-		return Heartbeat{}, fieldError("port", fmt.Errorf("%d is not a port", m.GetPort()))
+		return Heartbeat{}, nil, fieldError("port", fmt.Errorf("%d is not a port", m.GetPort()))
 	}
 	hb.Port = uint16(m.GetPort())
 	if hb.Wall, err = decodeTime(m.GetWall()); err != nil {
-		return Heartbeat{}, fieldError("wall", err)
+		return Heartbeat{}, nil, fieldError("wall", err)
 	}
 	if hb.Usage, err = decodeUsage(m.GetUsage()); err != nil {
-		return Heartbeat{}, err
+		return Heartbeat{}, nil, err
 	}
 	for i, p := range m.GetPeers() {
 		id, err := ca.ParseNodeID(p.GetId())
 		if err != nil {
-			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].id", i), err)
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("peers[%d].id", i), err)
 		}
 		addr, err := transport.ParseNodeAddr(p.GetAddr())
 		if err != nil {
-			return Heartbeat{}, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("peers[%d].addr", i), err)
 		}
 		hb.Peers = append(hb.Peers, PeerAddr{ID: id, Addr: addr})
 	}
@@ -200,17 +289,103 @@ func decodeHeartbeat(m *pb.Heartbeat) (Heartbeat, error) {
 		field := fmt.Sprintf("skewed_peers[%d]", i)
 		id, err := ca.ParseNodeID(s)
 		if err != nil {
-			return Heartbeat{}, fieldError(field, err)
+			return Heartbeat{}, nil, fieldError(field, err)
 		}
 		if id == from {
-			return Heartbeat{}, fieldError(field, fmt.Errorf("node %s is the sender, which is never skewed against itself", id))
+			return Heartbeat{}, nil, fieldError(field, fmt.Errorf("node %s is the sender, which is never skewed against itself", id))
 		}
 		hb.SkewedPeers = append(hb.SkewedPeers, id)
 	}
-	if err := hb.check(); err != nil {
-		return Heartbeat{}, err
+	for i, c := range m.GetChecks() {
+		check, err := decodeCheck(c, fmt.Sprintf("checks[%d]", i))
+		if err != nil {
+			return Heartbeat{}, nil, err
+		}
+		hb.Checks = append(hb.Checks, check)
 	}
-	return hb, nil
+	for i, w := range m.GetWorkloads() {
+		ws, known, err := decodeWorkload(w, fmt.Sprintf("workloads[%d]", i))
+		switch {
+		case err != nil:
+			return Heartbeat{}, nil, err
+		case !known:
+			unknown = append(unknown, unknownState{container: w.GetName(), state: int32(w.GetState())})
+		default:
+			hb.Workloads = append(hb.Workloads, ws)
+		}
+	}
+	if err := hb.check(); err != nil {
+		return Heartbeat{}, nil, err
+	}
+	return hb, unknown, nil
+}
+
+// decodeCheck returns the Doctor check that m carries, which the heartbeat
+// field named field holds. Only a failed check that is not a note has
+// commands that run its fix, and none of them is empty.
+func decodeCheck(m *pb.HeartbeatCheck, field string) (doctor.Check, error) {
+	if m.GetName() == "" {
+		return doctor.Check{}, fieldError(field+".name", errors.New("empty"))
+	}
+	c := doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote()}
+	if len(m.GetRun()) > 0 {
+		switch {
+		case c.OK:
+			return doctor.Check{}, fieldError(field+".run", errors.New("a check that passes has no fix to run"))
+		case c.Note:
+			return doctor.Check{}, fieldError(field+".run", errors.New("a note has no fix to run"))
+		}
+	}
+	for i, cmd := range m.GetRun() {
+		if len(cmd.GetArgs()) == 0 {
+			return doctor.Check{}, fieldError(fmt.Sprintf("%s.run[%d].args", field, i), errors.New("empty"))
+		}
+		c.Run = append(c.Run, cmd.GetArgs())
+	}
+	return c, nil
+}
+
+// decodeWorkload returns the status that m carries, which the heartbeat
+// field named field holds. A state this build does not know, one added
+// since, is no error: known is false, and the status is to be skipped.
+func decodeWorkload(m *pb.HeartbeatWorkload, field string) (ws workload.Status, known bool, err error) {
+	if m.GetName() == "" {
+		return workload.Status{}, false, fieldError(field+".name", errors.New("empty"))
+	}
+	if _, ok := pb.WorkloadState_name[int32(m.GetState())]; !ok {
+		return workload.Status{}, false, nil
+	}
+	state, err := decodeWorkloadState(m.GetState())
+	if err != nil {
+		return workload.Status{}, false, fieldError(field+".state", err)
+	}
+	ws = workload.Status{Name: m.GetName(), State: state, Detail: m.GetDetail(), Restarts: int(m.GetRestarts())}
+	if ws.RunningSince, err = decodeOptionalTime(m.GetRunningSince()); err != nil {
+		return workload.Status{}, false, fieldError(field+".running_since", err)
+	}
+	if ws.NextStart, err = decodeOptionalTime(m.GetNextStart()); err != nil {
+		return workload.Status{}, false, fieldError(field+".next_start", err)
+	}
+	return ws, true, nil
+}
+
+// decodeWorkloadState returns s, a state this build knows, as a node reports
+// it, and refuses the states that no node reports: UNSPECIFIED, and those
+// for public views only.
+func decodeWorkloadState(s pb.WorkloadState) (workload.State, error) {
+	switch s {
+	case pb.WorkloadState_WORKLOAD_STATE_RUNNING:
+		return workload.StateRunning, nil
+	case pb.WorkloadState_WORKLOAD_STATE_STARTING:
+		return workload.StateStarting, nil
+	case pb.WorkloadState_WORKLOAD_STATE_STOPPED:
+		return workload.StateStopped, nil
+	case pb.WorkloadState_WORKLOAD_STATE_FAILED:
+		return workload.StateFailed, nil
+	case pb.WorkloadState_WORKLOAD_STATE_BLOCKED:
+		return workload.StateBlocked, nil
+	}
+	return 0, fmt.Errorf("%v is not a state a node reports", s)
 }
 
 func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
@@ -245,6 +420,14 @@ func decodeTime(ts *timestamppb.Timestamp) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return ts.AsTime(), nil
+}
+
+// decodeOptionalTime is the time ts holds, or the zero time for an unset ts.
+func decodeOptionalTime(ts *timestamppb.Timestamp) (time.Time, error) {
+	if ts == nil {
+		return time.Time{}, nil
+	}
+	return decodeTime(ts)
 }
 
 // fieldError is a decoding error for the named field.

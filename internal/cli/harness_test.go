@@ -32,9 +32,11 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // The tests run the command-line tool against daemons that run for real in
@@ -42,6 +44,9 @@ import (
 // and, as a member, on a loopback TCP port. Their clocks are fake, and start
 // now, so that the tool's check of a node's certificate, which reads the real
 // time, passes; none is advanced, so no timer of a node fires.
+
+// testVersion is the Homestead version of the nodes these tests make.
+const testVersion = "v0.0.0-test"
 
 // patience bounds the wait for something a daemon does on its own, on a
 // machine that may be loaded.
@@ -81,16 +86,20 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 // whose GPU is gpu, on a local network where no other node is.
 func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
 	t.Helper()
+	c := clock.NewFake(time.Now())
 	return daemon.Config{
 		DataDir:    shortDir(t),
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
-		Clock:      clock.NewFake(time.Now()),
+		Version:    testVersion,
+		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        gpu,
+		Engine:     workloadtest.New(c),
+		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

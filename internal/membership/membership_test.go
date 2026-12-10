@@ -127,6 +127,15 @@ func heartbeat(id uuid.UUID, r Report, wall time.Time) Heartbeat {
 	return Heartbeat{From: id, Report: r, Wall: wall, Port: 7443}
 }
 
+// wire is the wire form of hb, which must encode.
+func wire(hb Heartbeat) *pb.Heartbeat {
+	m, err := encodeHeartbeat(hb)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
 // mustHint gives tb the address hint p, which must be a node address.
 func mustHint(t testing.TB, tb *Table, p PeerAddr) {
 	t.Helper()
@@ -247,27 +256,35 @@ func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*p
 	panic("membership test: a Runner sends only heartbeats, but it called IssueSetupCode")
 }
 
+func (clientFunc) RunFix(context.Context, *pb.RunFixRequest) (*pb.RunFixResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called RunFix")
+}
+
+func (clientFunc) FixRun(context.Context, *pb.FixRunRequest) (*pb.FixRunResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called FixRun")
+}
+
 // handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names. The network has
 // no remote addresses, so it learns none from the call.
 func handlerOf(r *Runner) handler {
 	return func(_ context.Context, from uuid.UUID, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
-		hb, err := decodeHeartbeat(req.GetHeartbeat())
+		hb, unknown, err := decodeHeartbeat(req.GetHeartbeat())
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
-		reply, err := r.answer(from, hb)
+		reply, err := r.answer(from, hb, unknown)
 		if err != nil {
 			return nil, err
 		}
-		return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(reply)}, nil
+		return &pb.HeartbeatResponse{Heartbeat: wire(reply)}, nil
 	}
 }
 
 // reply answers every heartbeat with one from id with report r, sent at
 // clk's time.
 func reply(clk clock.Clock, id uuid.UUID, r Report) *pb.HeartbeatResponse {
-	return &pb.HeartbeatResponse{Heartbeat: encodeHeartbeat(heartbeat(id, r, clk.Now()))}
+	return &pb.HeartbeatResponse{Heartbeat: wire(heartbeat(id, r, clk.Now()))}
 }
 
 // testNode is a node's table and Runner, its log kept for the test.

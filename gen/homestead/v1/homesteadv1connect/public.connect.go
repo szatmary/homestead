@@ -24,6 +24,8 @@ const (
 	NodesServiceName = "homestead.v1.NodesService"
 	// SecretsServiceName is the fully-qualified name of the SecretsService service.
 	SecretsServiceName = "homestead.v1.SecretsService"
+	// WorkloadsServiceName is the fully-qualified name of the WorkloadsService service.
+	WorkloadsServiceName = "homestead.v1.WorkloadsService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -68,12 +70,32 @@ const (
 	NodesServiceRemoveProcedure = "/homestead.v1.NodesService/Remove"
 	// NodesServiceUpdateProcedure is the procedure name of the NodesService's Update RPC.
 	NodesServiceUpdateProcedure = "/homestead.v1.NodesService/Update"
+	// NodesServiceRunFixProcedure is the procedure name of the NodesService's RunFix RPC.
+	NodesServiceRunFixProcedure = "/homestead.v1.NodesService/RunFix"
+	// NodesServiceFixRunProcedure is the procedure name of the NodesService's FixRun RPC.
+	NodesServiceFixRunProcedure = "/homestead.v1.NodesService/FixRun"
 	// SecretsServiceSetProcedure is the procedure name of the SecretsService's Set RPC.
 	SecretsServiceSetProcedure = "/homestead.v1.SecretsService/Set"
 	// SecretsServiceDeleteProcedure is the procedure name of the SecretsService's Delete RPC.
 	SecretsServiceDeleteProcedure = "/homestead.v1.SecretsService/Delete"
 	// SecretsServiceListNamesProcedure is the procedure name of the SecretsService's ListNames RPC.
 	SecretsServiceListNamesProcedure = "/homestead.v1.SecretsService/ListNames"
+	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
+	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
+	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
+	WorkloadsServiceUpdateProcedure = "/homestead.v1.WorkloadsService/Update"
+	// WorkloadsServiceRemoveProcedure is the procedure name of the WorkloadsService's Remove RPC.
+	WorkloadsServiceRemoveProcedure = "/homestead.v1.WorkloadsService/Remove"
+	// WorkloadsServiceFieldsFromFileProcedure is the procedure name of the WorkloadsService's
+	// FieldsFromFile RPC.
+	WorkloadsServiceFieldsFromFileProcedure = "/homestead.v1.WorkloadsService/FieldsFromFile"
+	// WorkloadsServiceFileFromFieldsProcedure is the procedure name of the WorkloadsService's
+	// FileFromFields RPC.
+	WorkloadsServiceFileFromFieldsProcedure = "/homestead.v1.WorkloadsService/FileFromFields"
+	// WorkloadsServiceListProcedure is the procedure name of the WorkloadsService's List RPC.
+	WorkloadsServiceListProcedure = "/homestead.v1.WorkloadsService/List"
+	// WorkloadsServiceWatchProcedure is the procedure name of the WorkloadsService's Watch RPC.
+	WorkloadsServiceWatchProcedure = "/homestead.v1.WorkloadsService/Watch"
 )
 
 var (
@@ -639,6 +661,20 @@ var (
 			Procedure:  NodesServiceUpdateProcedure,
 		}
 	})
+	nodesServiceRunFixSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("RunFix"),
+			Procedure:  NodesServiceRunFixProcedure,
+		}
+	})
+	nodesServiceFixRunSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("FixRun"),
+			Procedure:  NodesServiceFixRunProcedure,
+		}
+	})
 )
 
 // NodesServiceClient is a client for the homestead.v1.NodesService service.
@@ -722,6 +758,34 @@ type NodesServiceClient interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
+	// RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
+	// that node (spec §6.13). The node runs the commands that its own latest
+	// Doctor run gives the check (DoctorCheck.run), never commands a request
+	// sends. It runs one fix at a time, and a run goes on to its end whatever
+	// the caller does; FixRun shows it. A node whose Homestead is not root
+	// runs the commands with sudo, which may need the password of the account
+	// the node's Homestead runs as. Access: session: no token allows it.
+	//
+	//   Outcome                                               Code
+	//   the run started; a password is needed; sudo refused   OK, with the outcome
+	//     the password; or a run is going already
+	//   the node has no check of that name; the check         FailedPrecondition
+	//     passes now, or its fix has no commands; or the
+	//     node cannot run it, as one whose Homestead is not
+	//     root and that has no sudo
+	//   sudo failed otherwise, in its own words               Internal
+	//   no APPROVED node has the id                           NotFound
+	//   the node is not connected: "<node> is offline"        Unavailable
+	//   the id is not a canonical UUID                        InvalidArgument
+	//   no valid session or token came with the call          Unauthenticated
+	//   a token came with the call                            PermissionDenied
+	RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error)
+	// FixRun returns an APPROVED node's latest run of a fix, going on or
+	// ended, which the node keeps in memory until its next run or its
+	// daemon's restart. Access: session. NotFound when no APPROVED node has
+	// the id; Unavailable, "<node> is offline", when the node is not
+	// connected; InvalidArgument when the id is not a canonical UUID.
+	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 
 // NewNodesServiceClient constructs a client for the homestead.v1.NodesService service. Multiple
@@ -831,6 +895,34 @@ type NodesServiceHandler interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
+	// RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
+	// that node (spec §6.13). The node runs the commands that its own latest
+	// Doctor run gives the check (DoctorCheck.run), never commands a request
+	// sends. It runs one fix at a time, and a run goes on to its end whatever
+	// the caller does; FixRun shows it. A node whose Homestead is not root
+	// runs the commands with sudo, which may need the password of the account
+	// the node's Homestead runs as. Access: session: no token allows it.
+	//
+	//   Outcome                                               Code
+	//   the run started; a password is needed; sudo refused   OK, with the outcome
+	//     the password; or a run is going already
+	//   the node has no check of that name; the check         FailedPrecondition
+	//     passes now, or its fix has no commands; or the
+	//     node cannot run it, as one whose Homestead is not
+	//     root and that has no sudo
+	//   sudo failed otherwise, in its own words               Internal
+	//   no APPROVED node has the id                           NotFound
+	//   the node is not connected: "<node> is offline"        Unavailable
+	//   the id is not a canonical UUID                        InvalidArgument
+	//   no valid session or token came with the call          Unauthenticated
+	//   a token came with the call                            PermissionDenied
+	RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error)
+	// FixRun returns an APPROVED node's latest run of a fix, going on or
+	// ended, which the node keeps in memory until its next run or its
+	// daemon's restart. Access: session. NotFound when no APPROVED node has
+	// the id; Unavailable, "<node> is offline", when the node is not
+	// connected; InvalidArgument when the id is not a canonical UUID.
+	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 
 // RegisterNodesServiceHandler registers svc as the homestead.v1.NodesService implementation on
@@ -846,6 +938,8 @@ func RegisterNodesServiceHandler(server *connect.Server, svc NodesServiceHandler
 		connect.Method{Spec: nodesServiceRejectSpec(), Handler: adapter.reject},
 		connect.Method{Spec: nodesServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: nodesServiceUpdateSpec(), Handler: adapter.update},
+		connect.Method{Spec: nodesServiceRunFixSpec(), Handler: adapter.runFix},
+		connect.Method{Spec: nodesServiceFixRunSpec(), Handler: adapter.fixRun},
 	)
 }
 
@@ -897,6 +991,14 @@ func (UnimplementedNodesServiceHandler) Remove(context.Context, *v1.NodesService
 
 func (UnimplementedNodesServiceHandler) Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.Update is not implemented")
+}
+
+func (UnimplementedNodesServiceHandler) RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.RunFix is not implemented")
+}
+
+func (UnimplementedNodesServiceHandler) FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.FixRun is not implemented")
 }
 
 type nodesServiceClient struct {
@@ -962,6 +1064,22 @@ func (c *nodesServiceClient) Remove(ctx context.Context, req *v1.NodesServiceRem
 func (c *nodesServiceClient) Update(ctx context.Context, req *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	var res v1.NodesServiceUpdateResponse
 	if err := c.client.CallUnary(ctx, nodesServiceUpdateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodesServiceClient) RunFix(ctx context.Context, req *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error) {
+	var res v1.NodesServiceRunFixResponse
+	if err := c.client.CallUnary(ctx, nodesServiceRunFixSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodesServiceClient) FixRun(ctx context.Context, req *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error) {
+	var res v1.NodesServiceFixRunResponse
+	if err := c.client.CallUnary(ctx, nodesServiceFixRunSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1055,6 +1173,30 @@ func (h nodesServiceHandler) update(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Update(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodesServiceHandler) runFix(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NodesServiceRunFixRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RunFix(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodesServiceHandler) fixRun(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NodesServiceFixRunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FixRun(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1209,4 +1351,355 @@ func (h secretsServiceHandler) listNames(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	return stream.Send(res)
+}
+
+var (
+	workloadsServiceCreateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Create"),
+			Procedure:  WorkloadsServiceCreateProcedure,
+		}
+	})
+	workloadsServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Update"),
+			Procedure:  WorkloadsServiceUpdateProcedure,
+		}
+	})
+	workloadsServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Remove"),
+			Procedure:  WorkloadsServiceRemoveProcedure,
+		}
+	})
+	workloadsServiceFieldsFromFileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("FieldsFromFile"),
+			Procedure:  WorkloadsServiceFieldsFromFileProcedure,
+		}
+	})
+	workloadsServiceFileFromFieldsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("FileFromFields"),
+			Procedure:  WorkloadsServiceFileFromFieldsProcedure,
+		}
+	})
+	workloadsServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("List"),
+			Procedure:  WorkloadsServiceListProcedure,
+		}
+	})
+	workloadsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Watch"),
+			Procedure:  WorkloadsServiceWatchProcedure,
+		}
+	})
+)
+
+// WorkloadsServiceClient is a client for the homestead.v1.WorkloadsService service.
+type WorkloadsServiceClient interface {
+	// Create stores a new container, which every node with Podman then runs.
+	// Access: write. AlreadyExists, "a container called X exists", when the
+	// name is in use. Returns the version of what it stored.
+	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
+	// Update replaces a container's definition, the fields it shows or the
+	// whole file. A container given as fields keeps every line of its file
+	// that no field names. Access: write. NotFound when no container has the
+	// name; Aborted, "this container changed since you opened it", when
+	// version is not the stored one, so that two people editing one container
+	// cannot silently undo each other. Returns the new version.
+	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
+	// Remove removes a container, which every node then stops and removes.
+	// Access: write. NotFound when no container has the name.
+	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// FieldsFromFile reads the form's fields out of a file. A file with
+	// problems is not an error: the problems come back, and the fields are
+	// empty. Access: read.
+	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
+	// FileFromFields makes the file for the form's fields, by editing
+	// current_file when it is given, so that every line the fields do not
+	// name stays as it was. Fields with problems are not an error: the
+	// problems come back, and the file is empty. Access: read.
+	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
+	// List returns every container, ordered by name. Access: read.
+	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
+	// Watch streams the containers: the first message is the whole view, and
+	// each later one the whole view again, sent only when it differs from the
+	// last one sent. It is checked every few seconds and as a container, a
+	// node, a token or a session is stored. Access: read. Like NodesService's,
+	// the stream may end at any time, and the caller calls Watch again.
+	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
+}
+
+// NewWorkloadsServiceClient constructs a client for the homestead.v1.WorkloadsService service.
+// Multiple service clients may share a single connect.Client.
+func NewWorkloadsServiceClient(client *connect.Client) WorkloadsServiceClient {
+	return &workloadsServiceClient{client: client}
+}
+
+// WorkloadsServiceWatchClientStream is the client stream for the WorkloadsService's Watch RPC.
+type WorkloadsServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s WorkloadsServiceWatchClientStream) Receive() (*v1.WorkloadsServiceWatchResponse, error) {
+	var res v1.WorkloadsServiceWatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WorkloadsServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// WorkloadsServiceHandler is an implementation of the homestead.v1.WorkloadsService service.
+type WorkloadsServiceHandler interface {
+	// Create stores a new container, which every node with Podman then runs.
+	// Access: write. AlreadyExists, "a container called X exists", when the
+	// name is in use. Returns the version of what it stored.
+	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
+	// Update replaces a container's definition, the fields it shows or the
+	// whole file. A container given as fields keeps every line of its file
+	// that no field names. Access: write. NotFound when no container has the
+	// name; Aborted, "this container changed since you opened it", when
+	// version is not the stored one, so that two people editing one container
+	// cannot silently undo each other. Returns the new version.
+	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
+	// Remove removes a container, which every node then stops and removes.
+	// Access: write. NotFound when no container has the name.
+	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// FieldsFromFile reads the form's fields out of a file. A file with
+	// problems is not an error: the problems come back, and the fields are
+	// empty. Access: read.
+	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
+	// FileFromFields makes the file for the form's fields, by editing
+	// current_file when it is given, so that every line the fields do not
+	// name stays as it was. Fields with problems are not an error: the
+	// problems come back, and the file is empty. Access: read.
+	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
+	// List returns every container, ordered by name. Access: read.
+	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
+	// Watch streams the containers: the first message is the whole view, and
+	// each later one the whole view again, sent only when it differs from the
+	// last one sent. It is checked every few seconds and as a container, a
+	// node, a token or a session is stored. Access: read. Like NodesService's,
+	// the stream may end at any time, and the caller calls Watch again.
+	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
+}
+
+// RegisterWorkloadsServiceHandler registers svc as the homestead.v1.WorkloadsService implementation
+// on server.
+func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServiceHandler) {
+	adapter := workloadsServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: workloadsServiceCreateSpec(), Handler: adapter.create},
+		connect.Method{Spec: workloadsServiceUpdateSpec(), Handler: adapter.update},
+		connect.Method{Spec: workloadsServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
+		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
+		connect.Method{Spec: workloadsServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: workloadsServiceWatchSpec(), Handler: adapter.watch},
+	)
+}
+
+// WorkloadsServiceWatchServerStream is the server stream for the WorkloadsService's Watch RPC.
+type WorkloadsServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WorkloadsServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WorkloadsServiceWatchServerStream) Send(res *v1.WorkloadsServiceWatchResponse) error {
+	return s.stream.Send(res)
+}
+
+// UnimplementedWorkloadsServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedWorkloadsServiceHandler struct{}
+
+func (UnimplementedWorkloadsServiceHandler) Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Create is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Update is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Remove is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.FieldsFromFile is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.FileFromFields is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.List is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Watch is not implemented")
+}
+
+type workloadsServiceClient struct {
+	client *connect.Client
+}
+
+func (c *workloadsServiceClient) Create(ctx context.Context, req *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error) {
+	var res v1.WorkloadsServiceCreateResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceCreateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Update(ctx context.Context, req *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error) {
+	var res v1.WorkloadsServiceUpdateResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceUpdateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Remove(ctx context.Context, req *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
+	var res v1.WorkloadsServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) FieldsFromFile(ctx context.Context, req *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error) {
+	var res v1.WorkloadsServiceFieldsFromFileResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceFieldsFromFileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) FileFromFields(ctx context.Context, req *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error) {
+	var res v1.WorkloadsServiceFileFromFieldsResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceFileFromFieldsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) List(ctx context.Context, req *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error) {
+	var res v1.WorkloadsServiceListResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Watch(ctx context.Context, req *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, workloadsServiceWatchSpec(), req)
+	if err != nil {
+		return WorkloadsServiceWatchClientStream{}, err
+	}
+	return WorkloadsServiceWatchClientStream{stream: stream}, nil
+}
+
+type workloadsServiceHandler struct{ svc WorkloadsServiceHandler }
+
+func (h workloadsServiceHandler) create(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceCreateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Create(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) update(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceUpdateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Update(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceRemoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) fieldsFromFile(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceFieldsFromFileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FieldsFromFile(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) fileFromFields(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceFileFromFieldsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FileFromFields(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceWatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, WorkloadsServiceWatchServerStream{stream: stream})
 }

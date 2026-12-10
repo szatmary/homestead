@@ -5,8 +5,23 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 )
+
+// checksOf returns checks, a node's Doctor checks, as the API reports them:
+// each command of a fix as one line, shell-quoted (doctor.CommandLine).
+func checksOf(checks []doctor.Check) []*pb.DoctorCheck {
+	var out []*pb.DoctorCheck
+	for _, c := range checks {
+		dc := &pb.DoctorCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note}
+		for _, args := range c.Run {
+			dc.Run = append(dc.Run, doctor.CommandLine(args))
+		}
+		out = append(out, dc)
+	}
+	return out
+}
 
 // factsOf returns f, a node record's facts, as the API reports them.
 func factsOf(f *pb.Facts) *pb.NodeFacts {

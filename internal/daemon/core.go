@@ -48,6 +48,10 @@
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
 //     and sweeping expired sessions;
+//   - workloads.go: this node's containers: the Doctor, the reconciler and
+//     its list, and the removal of every container as the node leaves;
+//   - fix.go: running a Doctor fix on this node, or asking the member it is
+//     for, and the latest run;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -73,6 +77,9 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -82,6 +89,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // Config is what a node is run with. Every field is required.
@@ -100,6 +108,10 @@ type Config struct {
 	// Facts are the machine's fixed facts, as nodeinfo.ReadFacts reads them.
 	// The capability tier is computed from them once, when the Core is made.
 	Facts *pb.Facts
+	// Version is this build of Homestead, as its heartbeats report it to the
+	// peers and the page shows it: Main.Version from
+	// runtime/debug.ReadBuildInfo.
+	Version string
 
 	// Clock, Dialer, and Listen are the time and the network. The daemon
 	// passes the real ones; tests pass a fake clock and an in-memory network.
@@ -113,13 +125,23 @@ type Config struct {
 	Discoverer discovery.Discoverer
 
 	GPU nodeinfo.GPUSource
-	Log *slog.Logger
+	// Engine runs the node's containers, and the Doctor's checks of what it
+	// needs to (workloads.go). The daemon passes podman.New's; tests pass
+	// one in memory (workloadtest).
+	Engine workload.Engine
+	// FixAccount is the account the daemon runs as, which says how a Doctor
+	// fix's commands run on this node (fix.go): as they are as root,
+	// otherwise with sudo, whose password is that account's. Its Name is
+	// required too. The daemon passes the process's own; tests pass root,
+	// so that a fix runs its commands as they are, with no sudo.
+	FixAccount fixrun.Account
+	Log        *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
-// or an error naming the first required field that is unset, ListenAddr if
-// it names no port, or a host at which the node could not be announced, or
-// Hostname if it is not one DNS label.
+// or an error naming the first required field that is unset, FixAccount's
+// Name among them, ListenAddr if it names no port, or a host at which the
+// node could not be announced, or Hostname if it is not one DNS label.
 func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
 		name  string
@@ -129,11 +151,15 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"ListenAddr", cfg.ListenAddr == ""},
 		{"Hostname", cfg.Hostname == ""},
 		{"Facts", cfg.Facts == nil},
+		{"Version", cfg.Version == ""},
 		{"Clock", cfg.Clock == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Listen", cfg.Listen == nil},
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
+		{"Engine", cfg.Engine == nil},
+		{"FixAccount", cfg.FixAccount == (fixrun.Account{})},
+		{"FixAccount.Name", cfg.FixAccount.Name == ""},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
@@ -248,7 +274,7 @@ type Core struct {
 
 	// certs is this node's certificates, which renewal replaces (tls.go).
 	certs    atomic.Pointer[heldCerts]
-	renewals *failureLog[struct{}] // of the renewals of this node's certificates
+	renewals *failurelog.Log[struct{}] // of the renewals of this node's certificates
 
 	// writeMu serializes this node's writes, each with its reads of the store
 	// and its update of the state in memory (write), and the changes of held
@@ -258,18 +284,18 @@ type Core struct {
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
-	keyringMu   sync.Mutex          // serializes refreshKeyring, so its log follows the refreshes in order
-	keyFailures *failureLog[string] // of the key wraps for this node, by data key
+	keyringMu   sync.Mutex              // serializes refreshKeyring, so its log follows the refreshes in order
+	keyFailures *failurelog.Log[string] // of the key wraps for this node, by data key
 
-	ownRecord  *failureLog[struct{}] // of this node's own node record, missing from its store
-	promotions *failureLog[struct{}] // of this worker's promotions to leader-eligible
+	ownRecord  *failurelog.Log[struct{}] // of this node's own node record, missing from its store
+	promotions *failurelog.Log[struct{}] // of this worker's promotions to leader-eligible
 
 	// history holds the usage samples of this node and of its peers: its
 	// own, as it takes them (setUsage), and its peers', as their heartbeats
 	// carry them (membership.NewTable).
 	history    *nodeinfo.History
-	samples    *failureLog[struct{}] // of the usage samples after the first
-	unreadable *unreadableLog        // of what each sample could not read
+	samples    *failurelog.Log[struct{}] // of the usage samples after the first
+	unreadable *unreadableLog            // of what each sample could not read
 
 	// viewChanged wakes the replicator, or on a worker followMembers, when
 	// the member view changes, which the Table does not announce
@@ -283,7 +309,8 @@ type Core struct {
 	// (learnOwnRecord).
 	refusals chan uuid.UUID
 	// leaving carries the end of this node's membership, as Leave decides
-	// it: Run deletes the node's cluster files and returns ErrNodeRemoved.
+	// it: Run stops and removes the node's containers, then deletes its
+	// cluster files, and returns ErrNodeRemoved (removed).
 	leaving chan error
 	// departing is set once Leave asks the cluster to remove this node
 	// (depart), and cleared if Leave finds that it did not (stay). Meanwhile
@@ -309,6 +336,30 @@ type Core struct {
 	// usage sample (setUsage), which its heartbeats wait for.
 	listening *event
 	sampled   *event
+
+	// reconciler runs this node's containers, one for the Core's life, which
+	// each run of the node's tasks runs (runWorkloads): what it reports, and
+	// remembers of each container, outlasts a role change. reconciling is
+	// held while it runs, and while every container is removed
+	// (removeWorkloads), so that the removal never runs while a pass could
+	// write a file back.
+	reconciler  *workload.Reconciler
+	reconciling sync.Mutex
+	// listMu serializes the reloads of the reconciler's list from the store
+	// (reloadWorkloads), so that the last is of the store's latest records.
+	listMu sync.Mutex
+	// checks are the results of the Doctor's latest run, which the
+	// heartbeats carry, and the last the reconciler was given: none, and
+	// checked false, before its first (takeChecks).
+	checksMu sync.Mutex
+	checks   []doctor.Check
+	checked  bool
+	// doctorDue wakes the Doctor, to run its checks at once, as a fix's run
+	// ends (wakeDoctor).
+	doctorDue chan struct{}
+	// fixes runs this node's Doctor fixes, from Run's start to its end
+	// (fix.go).
+	fixes atomic.Pointer[fixrun.Runner]
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -341,14 +392,16 @@ func NewCore(cfg Config) (*Core, error) {
 		refusals:        make(chan uuid.UUID, 1),
 		leaving:         make(chan error, 1),
 		housekeepingDue: make(chan struct{}, 1),
+		doctorDue:       make(chan struct{}, 1),
 		listening:       newEvent(),
 		sampled:         newEvent(),
-		samples:         newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		samples:         failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		unreadable:      newUnreadableLog(cfg.Log),
-		keyFailures:     newFailureLog[string](cfg.Log, slog.LevelError, "data_key"),
-		ownRecord:       newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
-		promotions:      newFailureLog[struct{}](cfg.Log, slog.LevelError, ""),
-		renewals:        newFailureLog[struct{}](cfg.Log, slog.LevelWarn, ""),
+		keyFailures:     failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
+		ownRecord:       failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		promotions:      failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		renewals:        failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		reconciler:      workload.NewReconciler(cfg.Engine, cfg.Clock, cfg.Log),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

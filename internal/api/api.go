@@ -12,14 +12,16 @@
 //   - policy.go: what each call needs of its caller, and whether it writes;
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
-//   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go:
-//     one service each;
+//   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go,
+//     workloads.go: one service each;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
+//     and how every Watch waits for its next look at its view;
 //   - convert.go: a node's facts and usage, as the API's messages.
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -32,6 +34,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -66,6 +69,18 @@ type Node interface {
 	// it passes records.Check and this node leads.
 	Write(k store.Key, value []byte, sticky bool) error
 	Delete(k store.Key) error
+	// WriteIf writes as Write does, only if cond returns nil for the live
+	// record at k (ok false: none): cond runs under the node's write lock, so
+	// no write comes between its read and the write. Its error is returned as
+	// it is, and nothing is written. It returns the stamp the record was
+	// written with, which is the record's version.
+	WriteIf(k store.Key, value []byte, cond func(current store.Record, ok bool) error) (hlc.Stamp, error)
+	// DeleteIf deletes as Delete does, only if cond returns nil, as WriteIf
+	// does.
+	DeleteIf(k store.Key, cond func(current store.Record, ok bool) error) error
+	// SelfReport is this node's own report, as its heartbeats carry it: its
+	// Doctor's checks, and the state of each of its containers.
+	SelfReport() membership.Report
 	// UpdateMember sets the name, the priority, or both, of an APPROVED
 	// member, whichever is not nil, in one write. A change that breaks a
 	// rule is Errors.InvalidChange, and a node that is not an APPROVED
@@ -74,6 +89,17 @@ type Node interface {
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
 	// Errors.NotApproved.
 	RemoveNode(id uuid.UUID) error
+	// RunFix has member id, this node or another, run the fix of its own
+	// check named check (spec §6.13), with password for sudo, for caller,
+	// the public API's caller's address, which the member logs. It returns
+	// what came of it, and with PASSWORD_NEEDED or PASSWORD_REFUSED, the
+	// account whose password sudo needs. Its errors are the answer's, each
+	// with its code, as NodesService.RunFix states them: a member that is
+	// not connected is Unavailable.
+	RunFix(ctx context.Context, id uuid.UUID, check, password, caller string) (outcome pb.FixOutcome, account string, err error)
+	// FixRun returns member id's latest run of a fix, nil if it has had
+	// none; its errors are as RunFix's.
+	FixRun(ctx context.Context, id uuid.UUID) (*pb.FixRun, error)
 }
 
 // Errors are the errors of the node, the daemon's, that the API answers with
@@ -121,12 +147,16 @@ type Config struct {
 // maxRequestBytes is the most bytes the API reads of a request's message: a
 // larger one is ResourceExhausted, as Connect answers it, and is read no
 // further, which matters most on the calls anyone may make. The largest a
-// caller may send is a SecretsService.Set of a value of
-// records.MaxSecretBytes, 16 KiB, named in up to 128 bytes, which the
-// base64 of the JSON encoding makes some 22 KiB. A value over 16 KiB that
-// the limit admits reaches records.Check, which refuses it as
+// caller may send is a WorkloadsService.Create or Update of a file of
+// quadlet.MaxFileBytes, 64 KiB, which fits in JSON, with its quotes and its
+// line ends escaped, with room to spare; a file made of control characters,
+// which JSON escapes to six bytes each, may not. A file over 64 KiB that the
+// limit admits reaches quadlet.Check, which refuses it as InvalidArgument. A
+// SecretsService.Set of a value of records.MaxSecretBytes, 16 KiB, named in
+// up to 128 bytes, is some 22 KiB in JSON, with its base64. A value over
+// 16 KiB that the limit admits reaches records.Check, which refuses it as
 // InvalidArgument (records.ErrSecretSize).
-const maxRequestBytes = 64 << 10
+const maxRequestBytes = 256 << 10
 
 // Mount serves the public API on mux, each of its services under its path,
 // behind Forwarder. It panics, naming the field, if a field of cfg.Errors is
@@ -141,6 +171,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

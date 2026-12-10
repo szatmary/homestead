@@ -65,6 +65,10 @@
           not known yet
         {/if}
       </dd>
+      {#if node.state === NodeState.APPROVED}
+        <dt>Software</dt>
+        <dd>Homestead {node.version === "" ? "version unknown" : node.version}</dd>
+      {/if}
       <dt>Hostname</dt>
       <dd><bdi>{node.hostname}</bdi></dd>
       <dt>System</dt>

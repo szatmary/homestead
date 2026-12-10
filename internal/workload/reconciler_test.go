@@ -1,0 +1,1021 @@
+package workload_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/workload"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
+)
+
+var (
+	t0     = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) // when each test starts
+	before = t0.Add(-time.Hour)                            // a time before the daemon started
+)
+
+// Why Podman made no unit of a container's file: refused and refusedCpus, a
+// fault in the file itself; elsewhere, someone else's file that it cannot
+// read.
+var (
+	refused     = workload.Refusal{Detail: "Podman refused the file: unsupported key 'Memory' in group 'Container'"}
+	refusedCpus = workload.Refusal{Detail: "Podman refused the file: unsupported key 'Cpus' in group 'Container'"}
+	elsewhere   = workload.Refusal{
+		Detail:    `Podman made no unit from the file, because of a problem elsewhere: error loading "/etc/containers/systemd/other.container", file contains line 3: "[[Container": invalid line`,
+		Elsewhere: true,
+	}
+)
+
+// spec returns the container name, at version: each version is another
+// file.
+func spec(name string, version int) workload.Spec {
+	return workload.Spec{Name: name, Quadlet: fmt.Appendf(nil, "[Container]\nImage=%s:%d\n", name, version)}
+}
+
+// failWith is what During runs to fail its call with err.
+func failWith(err error) func(context.Context) error {
+	return func(context.Context) error { return err }
+}
+
+// harness is a Reconciler over an engine in memory and a fake clock, in a
+// synctest bubble: each step waits until the reconciler is idle again.
+type harness struct {
+	t      *testing.T
+	clock  *clock.Fake
+	engine *workloadtest.Engine
+	lines  *logtest.Lines
+	r      *workload.Reconciler
+
+	cancel context.CancelFunc // ends Run
+	done   chan error         // Run's return
+}
+
+// reconcile runs test with a new harness, and ends its Run.
+func reconcile(t *testing.T, test func(x *harness)) {
+	synctest.Test(t, func(t *testing.T) {
+		c := clock.NewFake(t0)
+		lines := &logtest.Lines{}
+		e := workloadtest.New(c)
+		x := &harness{t: t, clock: c, engine: e, lines: lines, r: workload.NewReconciler(e, c, slog.New(lines))}
+		test(x)
+		if x.cancel == nil {
+			t.Fatal("the test never started the reconciler")
+		}
+		x.cancel()
+		if err := <-x.done; err != nil {
+			t.Errorf("Run returned %v once its context ended, want nil", err)
+		}
+	})
+}
+
+// start runs the reconciler, and waits for its first pass.
+func (x *harness) start() {
+	ctx, cancel := context.WithCancel(x.t.Context())
+	x.cancel, x.done = cancel, make(chan error, 1)
+	go func() { x.done <- x.r.Run(ctx) }()
+	synctest.Wait()
+}
+
+// settle waits for the passes called for to end.
+func (x *harness) settle() { synctest.Wait() }
+
+// after moves the clock on by d, and waits for the passes it calls for.
+func (x *harness) after(d time.Duration) {
+	x.clock.Advance(d)
+	synctest.Wait()
+}
+
+// wantCalls fails the test unless the engine's calls since the last check
+// are want.
+func (x *harness) wantCalls(want ...string) {
+	x.t.Helper()
+	if got := x.engine.Take(); !slices.Equal(got, want) {
+		x.t.Errorf("the engine's calls are %q, want %q", got, want)
+	}
+}
+
+// wantActions is wantCalls, but for the calls that only read: Installed and
+// State.
+func (x *harness) wantActions(want ...string) {
+	x.t.Helper()
+	got := slices.DeleteFunc(x.engine.Take(), func(call string) bool {
+		return call == "Installed" || strings.HasPrefix(call, "State ")
+	})
+	if !slices.Equal(got, want) {
+		x.t.Errorf("the engine's actions are %q, want %q", got, want)
+	}
+}
+
+func (x *harness) wantStatuses(want ...workload.Status) {
+	x.t.Helper()
+	if got := x.r.Statuses(); !slices.EqualFunc(got, want, sameStatus) {
+		x.t.Errorf("the statuses are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func sameStatus(a, b workload.Status) bool {
+	return a.Name == b.Name && a.State == b.State && a.Detail == b.Detail && a.RunningSince.Equal(b.RunningSince) &&
+		a.Restarts == b.Restarts && a.NextStart.Equal(b.NextStart)
+}
+
+// running is the status of the container name, running since since.
+func running(name string, since time.Time, restarts int) workload.Status {
+	return workload.Status{Name: name, State: workload.StateRunning, RunningSince: since, Restarts: restarts}
+}
+
+// Before the first list, the node runs what its files say, and writes and
+// removes nothing (spec §6.4, step 1).
+func TestNoListYetStartsInstalledWritesNothing(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+		x.engine.Install(spec("b", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantCalls("Installed", "State a", "Start a", "State a", "State b")
+		x.wantStatuses(running("a", t0, 0), running("b", before, 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions()
+	})
+}
+
+// Until the Doctor has reported, the reconciler does not know whether the
+// node can run containers: it touches nothing.
+func TestNoChecksYetTouchesNothing(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.after(workload.PassInterval)
+		x.wantCalls()
+		x.wantStatuses()
+
+		x.r.SetChecks(workloadtest.CanRun)
+		x.settle()
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0))
+	})
+}
+
+// A node that cannot run containers touches nothing, and reports each
+// container blocked, naming the reason (spec §6.4, step 2).
+func TestBlockedTouchesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		checks []doctor.Check
+		detail string
+	}{
+		{
+			"a check fails",
+			[]doctor.Check{{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, {Name: "systemd", OK: true, Found: "257"}},
+			"Podman: not installed",
+		},
+		{
+			"a note",
+			[]doctor.Check{{Name: "Linux", Found: "darwin", Fix: "containers run on Linux nodes only, for now", Note: true}},
+			"containers run on Linux nodes only, for now",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+				x.engine.Install(spec("old", 1), workload.UnitState{Found: true, Active: "inactive"})
+				x.r.SetChecks(tc.checks)
+				x.start()
+				x.wantStatuses() // no list yet: it starts nothing, so it reports nothing
+
+				x.r.SetList([]workload.Spec{spec("a", 2), spec("b", 1)})
+				x.settle()
+				x.after(workload.PassInterval)
+				x.wantCalls()
+				x.wantStatuses(
+					workload.Status{Name: "a", State: workload.StateBlocked, Detail: tc.detail},
+					workload.Status{Name: "b", State: workload.StateBlocked, Detail: tc.detail},
+				)
+			})
+		})
+	}
+}
+
+// The files that change are written, systemd is reloaded once for them
+// all, and each changed container is restarted (spec §6.4, steps 3 and 4).
+func TestWritesReloadsOnceAndRestartsChanged(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Restart a", "Restart b")
+		x.wantStatuses(running("a", t0, 0), running("b", t0, 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b") // the same files: no reload, and no restart
+
+		x.r.SetList([]workload.Spec{spec("a", 2), spec("b", 1)})
+		x.settle()
+		x.wantActions("Write a", "Write b", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0), running("b", t0, 0))
+	})
+}
+
+// The first list ends "no list yet": a container not in it is removed, and
+// so is every container once the list is empty.
+func TestRemovesInstalledNotInList(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.Install(spec("old", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantActions()
+		x.wantStatuses(running("a", before, 0), running("old", before, 0))
+
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.settle()
+		x.wantActions("Remove old", "Write a", "Reload")
+		x.wantStatuses(running("a", before, 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+
+		x.r.SetList(nil)
+		x.settle()
+		x.wantActions("Remove a", "Reload")
+		x.wantStatuses()
+	})
+}
+
+// A container whose file Homestead did not write is failed, saying so, and
+// its file and unit are left alone.
+func TestForeignFileFails(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetForeign("a")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantCalls("Installed", "Write a", "Reload")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: workload.ErrForeignFile.Error()})
+
+		x.after(workload.PassInterval)
+		x.wantCalls("Installed", "Write a")
+	})
+}
+
+// A unit that is inactive or failed is started at most once a workload.StartLimit,
+// but a new file is started at once.
+func TestStartLimit(t *testing.T) {
+	t.Run("the unit fails", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			failed := func(next time.Time) workload.Status {
+				return workload.Status{Name: "a", State: workload.StateFailed, Detail: "exit-code", NextStart: next}
+			}
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code"})
+			x.engine.SetStartsTo("a", "failed")
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantActions("Write a", "Reload", "Start a")
+			x.wantStatuses(failed(t0.Add(workload.StartLimit)))
+
+			for range workload.StartLimit/workload.PassInterval - 1 {
+				x.after(workload.PassInterval)
+				x.wantActions("Write a")
+				x.wantStatuses(failed(t0.Add(workload.StartLimit)))
+			}
+			x.after(workload.PassInterval)
+			x.wantActions("Write a", "Start a")
+			x.wantStatuses(failed(t0.Add(2 * workload.StartLimit)))
+
+			x.r.SetList([]workload.Spec{spec("a", 2)})
+			x.settle()
+			x.wantActions("Write a", "Reload", "Restart a")
+			x.wantStatuses(failed(t0.Add(2 * workload.StartLimit)))
+		})
+	})
+	t.Run("the start fails", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			failed := func(next time.Time) workload.Status {
+				return workload.Status{Name: "a", State: workload.StateFailed, Detail: "the system bus refused the call", NextStart: next}
+			}
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+			x.engine.During("Start a", failWith(errors.New("the system bus refused the call")))
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantActions("Write a", "Reload", "Start a")
+			x.wantStatuses(failed(t0.Add(workload.StartLimit)))
+			x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=start its unit: the system bus refused the call")
+
+			for range workload.StartLimit/workload.PassInterval - 1 {
+				x.after(workload.PassInterval)
+				x.wantActions("Write a")
+				x.wantStatuses(failed(t0.Add(workload.StartLimit)))
+			}
+			x.after(workload.PassInterval)
+			x.wantActions("Write a", "Start a")
+			x.wantStatuses(failed(t0.Add(2 * workload.StartLimit)))
+			x.lines.Want(x.t) // the same failure throughout: logged once
+
+			x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.ActiveSince = "active", t0.Add(workload.StartLimit) }) // started by hand
+			x.after(workload.PassInterval)
+			x.wantActions("Write a")
+			x.wantStatuses(running("a", t0.Add(workload.StartLimit), 0))
+			x.lines.Want(x.t, "INFO the engine's calls for the container work again container=a")
+		})
+	})
+}
+
+// Each state of a unit is reported as spec §6.4's table says (step 5).
+func TestStateMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		unit     workload.UnitState // before the pass
+		startsTo string             // the state a start leaves the unit in, if not active
+		want     workload.Status    // but for its name
+	}{
+		{"active", workload.UnitState{Found: true, Active: "active", ActiveSince: before}, "", workload.Status{State: workload.StateRunning, RunningSince: before}},
+		{"reloading", workload.UnitState{Found: true, Active: "reloading", ActiveSince: before}, "", workload.Status{State: workload.StateRunning, RunningSince: before}},
+		{"activating", workload.UnitState{Found: true, Active: "activating"}, "", workload.Status{State: workload.StateStarting}},
+		{"inactive", workload.UnitState{Found: true, Active: "inactive"}, "inactive", workload.Status{State: workload.StateStopped}},
+		{"deactivating", workload.UnitState{Found: true, Active: "deactivating"}, "", workload.Status{State: workload.StateStopped}},
+		{"failed", workload.UnitState{Found: true, Active: "failed", Result: "exit-code"}, "failed", workload.Status{State: workload.StateFailed, Detail: "exit-code", NextStart: t0.Add(workload.StartLimit)}},
+		{"not found", workload.UnitState{Active: "inactive"}, "", workload.Status{State: workload.StateFailed, Detail: refused.Detail}},
+		{"unknown", workload.UnitState{Found: true, Active: "maintenance"}, "", workload.Status{State: workload.StateFailed, Detail: `systemd reports the unit's state as "maintenance"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				x.engine.Install(spec("a", 1), tc.unit)
+				if !tc.unit.Found {
+					x.engine.SetNoUnit("a", refused)
+				}
+				if tc.startsTo != "" {
+					x.engine.SetStartsTo("a", tc.startsTo)
+				}
+				x.r.SetChecks(workloadtest.CanRun)
+				x.r.SetList([]workload.Spec{spec("a", 1)})
+				x.start()
+				want := tc.want
+				want.Name = "a"
+				x.wantStatuses(want)
+			})
+		})
+	}
+	t.Run("not found after a reload", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.SetNoUnit("a", refused)
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantActions("Write a", "Reload", "Refusals")
+			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+		})
+	})
+}
+
+// A container's restarts are the reconciler's starts of a unit seen running
+// before, and systemd's own restarts since the daemon started.
+func TestRestarts(t *testing.T) {
+	t.Run("a start of a unit seen running counts", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantActions("Write a", "Reload")
+			x.wantStatuses(running("a", before, 0))
+
+			x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.Result = "failed", "exit-code" })
+			x.after(workload.PassInterval)
+			x.wantActions("Write a", "Start a")
+			x.wantStatuses(running("a", t0.Add(workload.PassInterval), 1))
+
+			x.engine.Update("a", func(u *workload.UnitState) { u.Active = "inactive" }) // stopped by hand
+			for range workload.StartLimit / workload.PassInterval {
+				x.after(workload.PassInterval)
+			}
+			x.wantStatuses(running("a", t0.Add(workload.PassInterval+workload.StartLimit), 2))
+		})
+	})
+	t.Run("systemd's restarts count from the daemon's start", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before, SystemdRestarts: 4})
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantStatuses(running("a", before, 0)) // systemd's 4 came before the daemon started
+
+			x.engine.Update("a", func(u *workload.UnitState) { u.SystemdRestarts = 6 })
+			x.after(workload.PassInterval)
+			x.wantStatuses(running("a", before, 2))
+			x.wantActions("Write a", "Reload", "Write a")
+
+			// systemd gives up on the unit after one more restart; the
+			// reconciler's start is one more, and systemd counts from zero
+			// again after it.
+			x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.Result, u.SystemdRestarts = "failed", "exit-code", 7 })
+			x.after(workload.PassInterval)
+			x.wantActions("Write a", "Start a")
+			x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 4))
+
+			x.engine.Update("a", func(u *workload.UnitState) { u.SystemdRestarts = 1 })
+			x.after(workload.PassInterval)
+			x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 5))
+		})
+	})
+	t.Run("a new file's first start does not count", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+			x.start()
+			x.wantActions("Write a", "Write b", "Reload", "Restart b")
+			x.wantStatuses(running("a", before, 0), running("b", t0, 0))
+
+			x.r.SetList([]workload.Spec{spec("a", 2), spec("b", 1)})
+			x.settle()
+			x.wantActions("Write a", "Write b", "Reload", "Restart a")
+			x.wantStatuses(running("a", t0, 0), running("b", t0, 0))
+		})
+	})
+	// A unit that crashes within a pass of its start is never seen active by
+	// a pass, but ran all the same, by the time systemd says it became
+	// active: its next start counts. This is the commonest crash loop, as of
+	// a bad flag or setting.
+	t.Run("a unit that ran and crashed between passes counts", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code", ActiveSince: before})
+			x.engine.SetStartsTo("a", "activating")
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			x.wantStatuses(workload.Status{Name: "a", State: workload.StateStarting})
+			for restarts := 1; restarts <= 2; restarts++ {
+				ran := x.clock.Now().Add(time.Second) // a second after its start, it ran, and crashed
+				x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.Result, u.ActiveSince = "failed", "exit-code", ran })
+				for range workload.StartLimit / workload.PassInterval {
+					x.after(workload.PassInterval)
+				}
+				x.wantStatuses(workload.Status{Name: "a", State: workload.StateStarting, Restarts: restarts})
+			}
+		})
+	})
+	// A unit that never became active after its start, as one whose image
+	// cannot be pulled, did not run: its next start does not count, nor does
+	// a run before the daemon started.
+	t.Run("a unit that never became active does not count", func(t *testing.T) {
+		reconcile(t, func(x *harness) {
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code", ActiveSince: before})
+			x.engine.SetStartsTo("a", "failed")
+			x.r.SetChecks(workloadtest.CanRun)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.start()
+			for range workload.StartLimit / workload.PassInterval {
+				x.after(workload.PassInterval)
+			}
+			x.wantActions("Write a", "Reload", "Start a", "Write a", "Write a", "Write a", "Write a", "Write a", "Write a", "Start a")
+			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "exit-code", NextStart: t0.Add(2 * workload.StartLimit)})
+		})
+	})
+}
+
+// A failed reload is tried again on the next pass, and the containers whose
+// files changed wait for it, failed, to be restarted.
+func TestFailedReloadIsRetriedBeforeTheRestart(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.During("Reload", failWith(errors.New("access denied")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 2)})
+		x.start()
+		x.wantActions("Write a", "Reload")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "access denied"})
+		x.lines.Want(x.t, "ERROR reloading the engine failed err=access denied")
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload") // the file is the list's, but its reload is still due
+		x.lines.Want(x.t)
+
+		x.engine.During("Reload", nil)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 0))
+		x.lines.Want(x.t, "INFO reloading the engine works again")
+	})
+}
+
+// A daemon that stopped between a write and its reload left a file that is
+// no change to the next one: its first pass with a list reloads once all
+// the same, so the file gets its unit.
+func TestFirstListPassReloads(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{}) // written, but not yet made a unit
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantStatuses(running("a", t0, 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+	})
+}
+
+// A start cut short because the node stops is no failure, and holds back
+// no start: the next Run reads the unit and starts it at once.
+func TestStartCutShortIsNoFailure(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start() // no checks yet: the pass touches nothing
+		x.engine.During("Start a", func(ctx context.Context) error {
+			x.cancel()
+			return ctx.Err()
+		})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.settle()
+		if err := <-x.done; err != nil {
+			x.t.Errorf("Run returned %v once its context ended, want nil", err)
+		}
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantStatuses()
+		x.lines.Want(x.t)
+
+		x.engine.During("Start a", nil)
+		x.start()
+		x.wantActions("Write a", "Start a")
+		x.wantStatuses(running("a", t0, 0))
+		x.lines.Want(x.t)
+	})
+}
+
+// An error from the engine is logged at Error once until its text changes,
+// and its end at Info.
+func TestEngineErrorLoggedOnce(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.During("State a", failWith(errors.New("the bus is closed")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=read its unit's state: the bus is closed")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "the bus is closed"})
+
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t) // the same error: not logged again
+
+		x.engine.During("State a", failWith(errors.New("the bus is gone")))
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=read its unit's state: the bus is gone")
+
+		x.engine.During("State a", nil)
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t, "INFO the engine's calls for the container work again container=a")
+		x.wantStatuses(running("a", before, 0))
+
+		x.engine.During("Installed", failWith(errors.New("permission denied")))
+		x.after(workload.PassInterval)
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t, "ERROR listing this node's containers failed err=permission denied")
+
+		x.engine.During("Installed", nil)
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t, "INFO listing this node's containers works again")
+	})
+}
+
+// One Run runs at a time, and another may run once it ends, as the daemon's
+// does after each change of the node's role, with what the first learned.
+func TestOneRunAtATime(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		func() {
+			defer func() {
+				if msg, _ := recover().(string); msg != "workload: Run: the reconciler runs already" {
+					x.t.Errorf("a second Run panicked with %q, want the reconciler's refusal", msg)
+				}
+			}()
+			x.r.Run(x.t.Context())
+		}()
+
+		x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.Result = "failed", "exit-code" })
+		x.cancel()
+		if err := <-x.done; err != nil {
+			x.t.Errorf("Run returned %v once its context ended, want nil", err)
+		}
+		x.engine.Take()
+		x.start()
+		x.wantActions("Write a", "Start a")
+		x.wantStatuses(running("a", t0, 1)) // a start of a unit the first Run saw running
+	})
+}
+
+// Statuses returns a copy: changing it changes nothing in the reconciler.
+func TestStatusesIsACopy(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		got := x.r.Statuses()
+		if len(got) != 1 {
+			x.t.Errorf("the statuses are %+v, want a's alone", got)
+			return
+		}
+		got[0].Name = "changed"
+		x.wantStatuses(running("a", t0, 0))
+	})
+}
+
+// wantRemoval fails the test unless calls are RemoveAll's: the listing, a
+// removal of each of names, in any order, as they run at once, and then the
+// reload.
+func wantRemoval(t *testing.T, calls []string, names ...string) {
+	t.Helper()
+	want := []string{"Installed"}
+	for _, name := range names {
+		want = append(want, "Remove "+name)
+	}
+	want = append(want, "Reload")
+	ok := len(calls) == len(want) && calls[0] == want[0] && calls[len(calls)-1] == want[len(want)-1]
+	if ok {
+		removals := slices.Sorted(slices.Values(calls[1 : len(calls)-1]))
+		ok = slices.Equal(removals, want[1:len(want)-1])
+	}
+	if !ok {
+		t.Errorf("the engine's calls are %q, want %q, the removals in any order", calls, want)
+	}
+}
+
+func TestRemoveAll(t *testing.T) {
+	t.Run("every container, then a reload", func(t *testing.T) {
+		e := workloadtest.New(clock.NewFake(t0))
+		e.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active"})
+		e.Install(spec("b", 1), workload.UnitState{Found: true, Active: "failed"})
+		if err := workload.RemoveAll(t.Context(), e); err != nil {
+			t.Fatalf("RemoveAll: %v", err)
+		}
+		wantRemoval(t, e.Take(), "a", "b")
+		if files := e.Files(); len(files) != 0 {
+			t.Errorf("after RemoveAll, the files of %q are left", slices.Sorted(maps.Keys(files)))
+		}
+	})
+	t.Run("past one it cannot remove", func(t *testing.T) {
+		e := workloadtest.New(clock.NewFake(t0))
+		e.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active"})
+		e.Install(spec("b", 1), workload.UnitState{Found: true, Active: "active"})
+		e.During("Remove a", failWith(errors.New("the unit would not stop")))
+		err := workload.RemoveAll(t.Context(), e)
+		if err == nil || !strings.Contains(err.Error(), "remove container a") || !strings.Contains(err.Error(), "the unit would not stop") {
+			t.Errorf("RemoveAll returned %v, want an error naming a and saying why", err)
+		}
+		wantRemoval(t, e.Take(), "a", "b")
+	})
+	t.Run("none it cannot list", func(t *testing.T) {
+		e := workloadtest.New(clock.NewFake(t0))
+		e.During("Installed", failWith(errors.New("permission denied")))
+		if err := workload.RemoveAll(t.Context(), e); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("RemoveAll returned %v, want the listing's error", err)
+		}
+		if got, want := e.Take(), []string{"Installed"}; !slices.Equal(got, want) {
+			t.Errorf("the engine's calls are %q, want %q", got, want)
+		}
+	})
+	// Each removal waits for its unit to stop: they run at once, so that a
+	// bound on the whole bounds the slowest stop, not the sum of them.
+	t.Run("all at once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := workloadtest.New(clock.NewFake(t0))
+			stopped := make(chan struct{})
+			var stopping sync.WaitGroup // the removals under way
+			for _, name := range []string{"a", "b"} {
+				e.Install(spec(name, 1), workload.UnitState{Found: true, Active: "active"})
+				stopping.Add(1)
+				e.During("Remove "+name, func(context.Context) error {
+					stopping.Done()
+					<-stopped
+					return nil
+				})
+			}
+			done := make(chan error, 1)
+			go func() { done <- workload.RemoveAll(t.Context(), e) }()
+			stopping.Wait() // both under way, neither ended: never, were they one after the other
+			close(stopped)
+			if err := <-done; err != nil {
+				t.Fatalf("RemoveAll: %v", err)
+			}
+			wantRemoval(t, e.Take(), "a", "b")
+		})
+	})
+}
+
+// A container whose unit is not found shows the engine's reason. The
+// reconciler asks for it once, and again only after the file changes and the
+// engine reloads (spec §6.12). No start is due for it.
+func TestNotFoundShowsTheRefusal(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+
+		x.after(workload.PassInterval)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write a") // the same reason, kept: no new dry run
+
+		x.engine.SetNoUnit("a", refusedCpus)
+		x.r.SetList([]workload.Spec{spec("a", 2)})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refusedCpus.Detail})
+	})
+}
+
+// Any reload can change any unit, and someone else's broken file can be the
+// reason: a reload for another container's file asks again.
+func TestAnotherContainersReloadAsksForTheRefusalAgain(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.settle()
+		x.wantActions("Write a", "Write b", "Reload", "Refusals", "Restart b")
+	})
+}
+
+// A reason that cannot be read is the container's failure: its detail says
+// so, and it is logged once.
+func TestRefusalErrorIsTheContainersFailure(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.During("Refusals", failWith(errors.New("no generator at /usr/lib/generator")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "no unit was made from the file, and reading why failed: no generator at /usr/lib/generator"})
+		x.lines.Want(x.t, "ERROR an engine call for the container failed container=a err=read why no unit was made: no generator at /usr/lib/generator")
+
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t) // the same error: not logged again
+
+		x.engine.During("Refusals", nil)
+		x.after(workload.PassInterval)
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+		x.lines.Want(x.t, "INFO the engine's calls for the container work again container=a")
+	})
+}
+
+// systemd keeps a changed file's old container running when Podman refuses
+// the new file: the reconciler stops it, so the node runs what the file says,
+// or nothing (spec §6.12). That stop is no restart.
+func TestRefusedFileStopsTheOldContainer(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload")
+		x.wantStatuses(running("a", before, 0))
+
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetList([]workload.Spec{spec("a", 2)})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Stop a", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a") // stopped, and nothing starts it until its file changes
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+	})
+}
+
+// A container whose unit is not found and not running needs no stop.
+func TestNotFoundAndInactiveIsNotStopped(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+	})
+}
+
+// With no list yet, a container whose file got no unit is reported the same
+// way, and a unit that still runs from it is stopped.
+func TestNoListYetShowsTheRefusal(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.Install(spec("a", 1), workload.UnitState{Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantActions("Stop a", "Refusals")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: refused.Detail})
+	})
+}
+
+// notFound is the status of the container name, whose unit is not found, for
+// why.
+func notFound(name string, why workload.Refusal) workload.Status {
+	return workload.Status{Name: name, State: workload.StateFailed, Detail: why.Detail}
+}
+
+// writes is n passes' calls that only write the file of a, which is as the
+// list has it: no reload, and no start.
+func writes(n int) []string {
+	return slices.Repeat([]string{"Write a"}, n)
+}
+
+// passesPerReload is how many passes come in a ReloadLimit.
+const passesPerReload = int(workload.ReloadLimit / workload.PassInterval)
+
+// The engine reads why it made no unit of every file at once: one reading,
+// after a reload, serves every container whose unit is not found (spec
+// §6.12, "One dry run per reload").
+func TestOneReadingOfRefusalsServesEveryContainer(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.SetNoUnit("b", refusedCpus)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", refused), notFound("b", refusedCpus))
+	})
+}
+
+// A reading that fails is the failure of each container that needed it,
+// each logged. It is read again once a pass, not once for each container,
+// until it works; then each container keeps its reason.
+func TestAFailedReadingOfRefusalsIsReadOnceAPass(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.engine.SetNoUnit("b", refusedCpus)
+		x.engine.During("Refusals", failWith(errors.New("no generator at /usr/lib/generator")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Refusals")
+		const detail = "no unit was made from the file, and reading why failed: no generator at /usr/lib/generator"
+		x.wantStatuses(
+			workload.Status{Name: "a", State: workload.StateFailed, Detail: detail},
+			workload.Status{Name: "b", State: workload.StateFailed, Detail: detail},
+		)
+		logged := slices.Sorted(slices.Values(x.lines.Take())) // the containers' failures, in no order
+		if want := []string{
+			"ERROR an engine call for the container failed container=a err=read why no unit was made: no generator at /usr/lib/generator",
+			"ERROR an engine call for the container failed container=b err=read why no unit was made: no generator at /usr/lib/generator",
+		}; !slices.Equal(logged, want) {
+			x.t.Errorf("logged %q, want %q", logged, want)
+		}
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Refusals")
+
+		x.engine.During("Refusals", nil)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Refusals")
+		x.wantStatuses(notFound("a", refused), notFound("b", refusedCpus))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b")
+	})
+}
+
+// A unit found ends its container's reason. A reload by someone else can
+// make it found; a later refusal is then read afresh, and not shown as the
+// old one (spec §6.12).
+func TestAFoundUnitEndsItsReason(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+
+		// Someone else makes the generator make the unit, and reloads.
+		x.engine.ClearNoUnit("a")
+		if err := x.engine.Reload(x.t.Context()); err != nil {
+			x.t.Fatal(err)
+		}
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Write a", "Restart a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0))
+
+		// Then makes it refuse the file for another reason, and reloads.
+		x.engine.SetNoUnit("a", refusedCpus)
+		if err := x.engine.Reload(x.t.Context()); err != nil {
+			x.t.Fatal(err)
+		}
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Write a", "Stop a", "Refusals")
+		x.wantStatuses(notFound("a", refusedCpus))
+	})
+}
+
+// A refused file, once fixed on the page, is written, and the write reloads:
+// its unit is found, the container starts, and its reason is gone. While it
+// is refused, a file of its own brings no reload for a problem elsewhere
+// (spec §6.12).
+func TestRecoversOnceTheRefusedFileIsFixed(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", refused)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+
+		for range 2 * passesPerReload {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(2 * passesPerReload)...)
+		x.wantStatuses(notFound("a", refused))
+
+		x.engine.ClearNoUnit("a")
+		x.r.SetList([]workload.Spec{spec("a", 2)})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.ReloadLimit), 0))
+	})
+}
+
+// While a problem elsewhere keeps a container's unit away, the reconciler
+// reloads the engine once a ReloadLimit, and reads why again after each
+// reload. Once that problem is fixed, the next such reload makes the unit:
+// the container starts, its reason is gone, and the reloads stop (spec
+// §6.12, "Coming back from a problem elsewhere").
+func TestRecoversOnceAProblemElsewhereIsFixed(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetNoUnit("a", elsewhere)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(passesPerReload - 1)...)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload", "Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		x.engine.ClearNoUnit("a") // someone fixes their file
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(passesPerReload - 1)...)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.ReloadLimit), 0))
+
+		for range 2 * passesPerReload {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions(writes(2 * passesPerReload)...)
+	})
+}
+
+// With no list yet, a problem elsewhere reloads the engine too: at the next
+// pass, as the reconciler has made no reload yet, then once a ReloadLimit.
+// Once the problem is fixed, the container starts.
+func TestNoListYetReloadsForAProblemElsewhere(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Active: "inactive"}) // the generator made no unit of it as the node started
+		x.engine.SetNoUnit("a", elsewhere)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantActions("Refusals")
+		x.wantStatuses(notFound("a", elsewhere))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Refusals")
+
+		x.engine.ClearNoUnit("a")
+		for range passesPerReload - 1 {
+			x.after(workload.PassInterval)
+		}
+		x.wantActions()
+		x.after(workload.PassInterval)
+		x.wantActions("Reload", "Start a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval+workload.ReloadLimit), 0))
+	})
+}

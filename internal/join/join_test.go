@@ -24,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -31,11 +32,15 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // These tests call the leader's side of the exchange directly, on a new
 // cluster's first node, which leads at once and runs nothing. The whole
 // join, over the network, is clustertest's.
+
+// testVersion is the Homestead version of the node these tests make.
+const testVersion = "v0.0.0-test"
 
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
@@ -61,11 +66,14 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 		ListenAddr: ":7443",
 		Hostname:   "leader",
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Version:    testVersion,
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
+		Engine:     workloadtest.New(fake),
+		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

@@ -24,6 +24,12 @@ func word[E enum](v E) string {
 	return strings.ToLower(strings.TrimPrefix(v.String(), prefix(v.Descriptor().Values())))
 }
 
+// plain is v, as the tool shows it in a sentence or a table: its word, with
+// the underscores read as spaces, as NO_REPORT is "no report".
+func plain[E enum](v E) string {
+	return strings.ReplaceAll(word(v), "_", " ")
+}
+
 // prefix is the prefix of the names of values, one enum's values.
 func prefix(values protoreflect.EnumValueDescriptors) string {
 	return strings.TrimSuffix(string(values.ByNumber(0).Name()), "UNSPECIFIED")

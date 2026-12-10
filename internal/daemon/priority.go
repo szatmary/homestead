@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rank"
 )
@@ -89,14 +90,14 @@ func storeIn(dir string) (bool, error) {
 // member view.
 type ownPriority struct {
 	dir      string
-	failures *failureLog[struct{}]
+	failures *failurelog.Log[struct{}]
 
 	mu    sync.Mutex
 	saved pb.Priority
 }
 
 func newOwnPriority(dir string, saved pb.Priority, log *slog.Logger) *ownPriority {
-	return &ownPriority{dir: dir, failures: newFailureLog[struct{}](log, slog.LevelError, ""), saved: saved}
+	return &ownPriority{dir: dir, failures: failurelog.New[struct{}](log, slog.LevelError, ""), saved: saved}
 }
 
 // keep saves p in node.json unless node.json holds it already.
@@ -107,10 +108,10 @@ func (o *ownPriority) keep(p pb.Priority) {
 		return
 	}
 	if err := nodefiles.SavePriority(o.dir, p); err != nil {
-		o.failures.failed(struct{}{}, "saving this node's priority to node.json failed: it runs on, and would start again with the priority last saved", err)
+		o.failures.Failed(struct{}{}, "saving this node's priority to node.json failed: it runs on, and would start again with the priority last saved", err)
 		return
 	}
-	o.failures.recovered(struct{}{}, "saving this node's priority to node.json works again")
+	o.failures.Recovered(struct{}{}, "saving this node's priority to node.json works again")
 	o.saved = p
 }
 

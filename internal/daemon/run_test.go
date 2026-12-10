@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 )
 
@@ -121,16 +122,16 @@ func TestWorkRunThatReturnsStopsOnItsOwn(t *testing.T) {
 // What a sample cannot read is logged when it starts failing, or fails in a
 // new way, and when it is read again: never at every sample.
 func TestUnreadableLogLogsEachFailureOnce(t *testing.T) {
-	lines := &logLines{}
+	lines := &logtest.Lines{}
 	l := newUnreadableLog(slog.New(lines))
 	gpuDown, eio := errors.New("gpu exploded"), errors.New("disk usage of /data: input/output error")
 
 	l.settle(nodeinfo.Unreadable{GPU: gpuDown, Disks: map[string]error{"/data": eio}})
-	wantLines(t, lines, "ERROR gpu usage unavailable err=gpu exploded", "ERROR disk usage unavailable mount=/data err=disk usage of /data: input/output error")
+	lines.Want(t, "ERROR gpu usage unavailable err=gpu exploded", "ERROR disk usage unavailable mount=/data err=disk usage of /data: input/output error")
 	l.settle(nodeinfo.Unreadable{GPU: gpuDown, Disks: map[string]error{"/data": eio}})
-	wantLines(t, lines)
+	lines.Want(t)
 	l.settle(nodeinfo.Unreadable{Disks: map[string]error{}})
-	wantLines(t, lines, "INFO gpu usage available again", "INFO disk usage available again mount=/data")
+	lines.Want(t, "INFO gpu usage available again", "INFO disk usage available again mount=/data")
 	l.settle(nodeinfo.Unreadable{Disks: map[string]error{}})
-	wantLines(t, lines)
+	lines.Want(t)
 }

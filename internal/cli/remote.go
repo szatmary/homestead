@@ -25,11 +25,12 @@ import (
 // remoteCluster is the cluster of the saved login, as the remote commands
 // call it.
 type remoteCluster struct {
-	url     string
-	client  *http.Client
-	nodes   pbconnect.NodesServiceClient
-	secrets pbconnect.SecretsServiceClient
-	tokens  pbconnect.TokenServiceClient
+	url       string
+	client    *http.Client
+	nodes     pbconnect.NodesServiceClient
+	secrets   pbconnect.SecretsServiceClient
+	workloads pbconnect.WorkloadsServiceClient
+	tokens    pbconnect.TokenServiceClient
 }
 
 // connect returns the cluster of the saved login.
@@ -44,11 +45,12 @@ func (c *invocation) connect() (*remoteCluster, error) {
 	}
 	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), bearer(cfg.Token))
 	return &remoteCluster{
-		url:     cfg.URL,
-		client:  client,
-		nodes:   pbconnect.NewNodesServiceClient(conn),
-		secrets: pbconnect.NewSecretsServiceClient(conn),
-		tokens:  pbconnect.NewTokenServiceClient(conn),
+		url:       cfg.URL,
+		client:    client,
+		nodes:     pbconnect.NewNodesServiceClient(conn),
+		secrets:   pbconnect.NewSecretsServiceClient(conn),
+		workloads: pbconnect.NewWorkloadsServiceClient(conn),
+		tokens:    pbconnect.NewTokenServiceClient(conn),
 	}, nil
 }
 

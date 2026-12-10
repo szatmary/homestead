@@ -11,6 +11,7 @@
   import { staleOn, type FirstPassword, type Session } from "./lib/call.svelte";
   import { errorText } from "./lib/outcomes";
   import { ClusterStore } from "./lib/state.svelte";
+  import { WorkloadsStore } from "./lib/workloads.svelte";
   import Login from "./routes/Login.svelte";
   import Setup from "./routes/Setup.svelte";
 
@@ -22,7 +23,7 @@
     | { name: "setup" }
     | { name: "login"; note: string | null }
     // open: no admin password is set, so no call needs a session.
-    | { name: "frame"; store: ClusterStore; open: boolean };
+    | { name: "frame"; store: ClusterStore; workloads: WorkloadsStore; open: boolean };
   type FrameScreen = Extract<Screen, { name: "frame" }>;
 
   // Login's note once a password is set, from any screen of this page that
@@ -60,17 +61,24 @@
     else showFrame(!status.passwordSet);
   }
 
-  // The Frame reads the Watch store, which also proves the session: Watch
+  // The Frame reads the Watch stores, which also prove the session: Watch
   // is Unauthenticated without one, and that leads to Login.
   function showFrame(open: boolean): void {
     if (destroyed) return;
     const store = new ClusterStore(clients.nodes);
+    const workloads = new WorkloadsStore(clients.workloads);
     store.start();
-    screen = { name: "frame", store, open };
+    workloads.start();
+    screen = { name: "frame", store, workloads, open };
+  }
+
+  function stopStores(frame: FrameScreen): void {
+    frame.store.stop();
+    frame.workloads.stop();
   }
 
   function showLogin(note: string | null): void {
-    if (screen.name === "frame") screen.store.stop();
+    if (screen.name === "frame") stopStores(screen);
     screen = { name: "login", note };
   }
 
@@ -152,7 +160,7 @@
 
   onDestroy(() => {
     destroyed = true;
-    if (screen.name === "frame") screen.store.stop();
+    if (screen.name === "frame") stopStores(screen);
   });
 
   function message(error: unknown): string {
@@ -181,6 +189,7 @@
     <Frame
       {clients}
       store={screen.store}
+      workloads={screen.workloads}
       open={screen.open}
       {firstPassword}
       {session}
@@ -263,8 +272,11 @@
     outline-offset: 2px;
   }
 
-  :global(button) {
+  :global(button),
+  :global(a.button) {
+    display: inline-block;
     font: inherit;
+    text-decoration: none;
     padding: 0.4rem 0.9rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -273,7 +285,8 @@
     cursor: pointer;
   }
 
-  :global(button:hover:not(:disabled)) {
+  :global(button:hover:not(:disabled)),
+  :global(a.button:hover) {
     background: var(--hover);
   }
 
@@ -282,13 +295,15 @@
     cursor: default;
   }
 
-  :global(button.primary) {
+  :global(button.primary),
+  :global(a.button.primary) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-text);
   }
 
-  :global(button.primary:hover:not(:disabled)) {
+  :global(button.primary:hover:not(:disabled)),
+  :global(a.button.primary:hover) {
     background: var(--accent);
     filter: brightness(1.1);
   }

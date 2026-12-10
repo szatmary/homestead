@@ -11,6 +11,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/failurelog"
 )
 
 // The cluster's name on the local network (spec §10, "The cluster name"):
@@ -73,7 +74,7 @@ const nameFreeQuestions = int(nameFreeAfter / lanInterval)
 func (c *Core) holdClusterName(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(lanInterval)
 	defer tick.Stop()
-	hold := &nameHold{log: c.cfg.Log, clock: c.cfg.Clock, discovery: c.cfg.Discoverer, questions: newFailureLog[struct{}](c.cfg.Log, slog.LevelWarn, "")}
+	hold := &nameHold{log: c.cfg.Log, clock: c.cfg.Clock, discovery: c.cfg.Discoverer, questions: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")}
 	w := c.newLANWork("holding the cluster's name on the local network", slog.LevelError, c.lanAddress, hold.at)
 	defer w.stop()
 	leading := false
@@ -114,7 +115,7 @@ type nameHold struct {
 	log       *slog.Logger
 	clock     clock.Clock
 	discovery discovery.Discoverer
-	questions *failureLog[struct{}] // of the questions that fail
+	questions *failurelog.Log[struct{}] // of the questions that fail
 
 	holds  bool // this node claims the name
 	quiet  int  // the questions in a row that no other host answered
@@ -129,7 +130,7 @@ func (h *nameHold) release() {
 		h.log.Info("this node no longer leads: it gives up the cluster's name on the local network", "name", discovery.ClusterName)
 	}
 	h.holds, h.quiet, h.warned = false, 0, false
-	h.questions.recovered(struct{}{}, "asking who holds the cluster's name on the local network stopped: this node does not lead")
+	h.questions.Recovered(struct{}{}, "asking who holds the cluster's name on the local network stopped: this node does not lead")
 }
 
 // at holds the name at ip, the node's address, until ctx ends. It asks
@@ -162,9 +163,9 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 			}
 			wait = 1
 			if err != nil {
-				h.questions.failed(struct{}{}, "asking who holds the cluster's name on the local network failed: this node holds the name, or does not, as it did, and asks again every "+lanInterval.String(), err)
+				h.questions.Failed(struct{}{}, "asking who holds the cluster's name on the local network failed: this node holds the name, or does not, as it did, and asks again every "+lanInterval.String(), err)
 			} else {
-				h.questions.recovered(struct{}{}, "asking who holds the cluster's name on the local network works again")
+				h.questions.Recovered(struct{}{}, "asking who holds the cluster's name on the local network works again")
 				claim = h.take(ctx, ip, holders, claim)
 				if h.holds {
 					wait = nameFreeQuestions

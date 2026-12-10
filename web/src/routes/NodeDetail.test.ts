@@ -12,6 +12,7 @@ import {
   fixtureSnapshot,
   fixtureTransport,
   LEADER_ID,
+  LEADER_VERSION,
   PENDING_ID,
   snapshotThenHold,
   WORKER_ID,
@@ -39,6 +40,7 @@ describe("NodeDetail", () => {
     expect(screen.getByText("linux Debian 13, amd64, 8 cores, 16G memory")).toBeTruthy();
     expect(screen.getByText("leader")).toBeTruthy();
     expect(screen.getByText("online")).toBeTruthy();
+    expect(screen.getByText(`Homestead ${LEADER_VERSION}`)).toBeTruthy();
     expect(screen.getByText("210G of 512G")).toBeTruthy();
   });
 

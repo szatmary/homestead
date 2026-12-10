@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -25,14 +26,17 @@ import (
 
 // Run runs this member until ctx ends: it serves its one port, exchanges
 // heartbeats, samples its usage, renews its certificates when they need it
-// (renewCerts), and announces itself on the local network, and finds its
-// peers there (findPeers). A member that holds a store also keeps it in step
-// with its peers' (replicator), runs the leader's housekeeping, and claims
-// the cluster's name, while it leads (housekeep, holdClusterName), keeps
-// what it holds in memory in step with its store, and watches its own role
-// (watchRole); a worker follows the member list instead (followMembers).
-// Run returns nil once ctx has ended and everything it started has stopped,
-// the calls it was serving included.
+// (renewCerts), announces itself on the local network, and finds its peers
+// there (findPeers), and runs the Doctor and its containers (runDoctor,
+// runWorkloads), and the Doctor's fixes it is asked for (fix.go). A member
+// that holds a store also keeps it in step with its peers' (replicator),
+// runs the leader's housekeeping, and claims the cluster's name, while it
+// leads (housekeep, holdClusterName), keeps what it holds in memory in step
+// with its store, and watches its own role (watchRole); a worker follows the
+// member list instead (followMembers). Run returns nil once ctx has ended
+// and everything it started has stopped, the calls it was serving included,
+// but for a fix's run, which it ends and does not wait for (newFixRunner);
+// its containers run on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -45,15 +49,19 @@ import (
 // port closed too, and runs the node's tasks again (roleChange).
 //
 // A node removed from its cluster, as a peer refusing it as removed tells it
-// (transport.ErrRemoved), or as Leave ends it, is done: Run deletes its
-// cluster files and returns an error that satisfies errors.Is(err,
-// ErrNodeRemoved) (removed). Anything else that stops on its own is an error,
-// and stops the rest: a store record the node cannot take in, or the port
-// failing.
+// (transport.ErrRemoved), or as Leave ends it, is done: Run removes its
+// containers, deletes its cluster files, and returns an error that satisfies
+// errors.Is(err, ErrNodeRemoved) (removed). Anything else that stops on its
+// own is an error, and stops the rest: a store record the node cannot take
+// in, or the port failing.
 func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
+	// The runs of fixes end with Run, as the daemon stops (newFixRunner).
+	fixes, stopFixes := context.WithCancel(ctx)
+	defer stopFixes()
+	c.fixes.Store(c.newFixRunner(fixes))
 	if c.listensOnLoopback() {
 		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}
@@ -69,6 +77,9 @@ func (c *Core) Run(ctx context.Context) error {
 				return nil
 			}
 		case errors.Is(err, transport.ErrRemoved), errors.Is(err, errLeft):
+			// runRole returns once every task has stopped, the reconciler's
+			// among them: no pass writes a container's file back once removed
+			// removes them all (removeWorkloads).
 			return c.removed(err)
 		default:
 			return err
@@ -133,6 +144,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
+	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
+	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
 	tasks.start("leaving", func() error {
 		select {
 		case <-ctx.Done():
@@ -263,12 +276,13 @@ func (c *Core) afterFirstSample(next http.Handler) http.Handler {
 // (storePeerService).
 func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
 	if h == nil {
-		return workerPeerService{id: c.id.ID, runner: runner, joins: c.joins}
+		return workerPeerService{fixService: fixService{c}, id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
-		Server: replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
-		runner: runner,
-		joins:  c.joins,
+		Server:     replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
+		fixService: fixService{c},
+		runner:     runner,
+		joins:      c.joins,
 	}
 }
 
@@ -373,10 +387,12 @@ func (r *workRun) stop() {
 }
 
 // storePeerService is PeerService as a node that holds a store serves it:
-// replication's calls, the Runner's heartbeat, and join.Server's RenewCert,
-// Members, Leave, and IssueSetupCode.
+// replication's calls, the Runner's heartbeat, join.Server's RenewCert,
+// Members, Leave, and IssueSetupCode, and the calls about this node's fixes
+// (fixService).
 type storePeerService struct {
 	*replication.Server
+	fixService
 	runner *membership.Runner
 	joins  *join.Server
 }
@@ -409,17 +425,40 @@ func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
 	return pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(c.client, "https://"+addr)))
 }
 
-// heartbeatStatus is this node's Status as its heartbeats carry it: the
-// status of leader choice, with the leader it chooses, its latest usage, and
-// whether its store's clock is ahead (aheadOfWall): its peers then treat the
-// pair as skewed until it resyncs (resync.go).
+// heartbeatStatus is this node's Status as its heartbeats carry it
+// (selfStatus), with its latest usage, which they wait for (sampled).
 func (c *Core) heartbeatStatus() membership.Status {
+	s := c.selfStatus()
+	s.Usage = c.latestUsage()
+	return s
+}
+
+// SelfReport is this node's own Report, as its heartbeats carry it
+// (heartbeatStatus); before its first usage sample, which they wait for, it
+// has no usage: the zero Usage.
+func (c *Core) SelfReport() membership.Report {
+	s := c.requireMember("SelfReport").selfStatus()
+	if u, ok := c.history.Latest(c.id.ID); ok {
+		s.Usage = u
+	}
+	return s.Report
+}
+
+// selfStatus is this node's Status as its heartbeats carry it, but for its
+// usage: the status of leader choice, with the leader it chooses; the
+// Doctor's latest checks, and the state of each of its containers
+// (workloads.go); its version; and whether its store's clock is ahead
+// (aheadOfWall): its peers then treat the pair as skewed until it resyncs
+// (resync.go).
+func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {
 		s.Leader = leader
 	}
-	s.Usage = c.latestUsage()
 	s.Resyncing = c.aheadOfWall()
+	s.Checks = c.latestChecks()
+	s.Workloads = c.reconciler.Statuses()
+	s.Version = c.cfg.Version
 	return s
 }
 
@@ -476,10 +515,10 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			c.samples.failed(struct{}{}, "usage sample failed", err)
+			c.samples.Failed(struct{}{}, "usage sample failed", err)
 			continue
 		}
-		c.samples.recovered(struct{}{}, "usage samples work again")
+		c.samples.Recovered(struct{}{}, "usage samples work again")
 		c.unreadable.settle(unreadable)
 		c.setUsage(usage)
 	}
@@ -489,25 +528,25 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 // and each disk, by mount. Each is logged when it starts failing, or fails
 // in a new way, and when it is read again; never at every sample.
 type unreadableLog struct {
-	gpu   *failureLog[struct{}]
-	disks *failureLog[string]
+	gpu   *failurelog.Log[struct{}]
+	disks *failurelog.Log[string]
 }
 
 func newUnreadableLog(log *slog.Logger) *unreadableLog {
 	return &unreadableLog{
-		gpu:   newFailureLog[struct{}](log, slog.LevelError, ""),
-		disks: newFailureLog[string](log, slog.LevelError, "mount"),
+		gpu:   failurelog.New[struct{}](log, slog.LevelError, ""),
+		disks: failurelog.New[string](log, slog.LevelError, "mount"),
 	}
 }
 
 // settle takes u as the whole of what a sample could not read.
 func (l *unreadableLog) settle(u nodeinfo.Unreadable) {
 	if u.GPU != nil {
-		l.gpu.failed(struct{}{}, "gpu usage unavailable", u.GPU)
+		l.gpu.Failed(struct{}{}, "gpu usage unavailable", u.GPU)
 	} else {
-		l.gpu.recovered(struct{}{}, "gpu usage available again")
+		l.gpu.Recovered(struct{}{}, "gpu usage available again")
 	}
-	l.disks.settle(u.Disks, "disk usage unavailable", "disk usage available again")
+	l.disks.Settle(u.Disks, "disk usage unavailable", "disk usage available again")
 }
 
 // setUsage keeps u, this node's latest usage sample, in its history: the

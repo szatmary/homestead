@@ -1,7 +1,7 @@
 <!-- One APPROVED node in the node list: its state, name and role, then its
      live usage with a CPU sparkline, or when it was last heard from. -->
 <script lang="ts">
-  import { bytes, fullestDisk, gpu, offline, percent, role } from "../lib/format";
+  import { bytes, fullestDisk, gpu, offline, percent, role, version } from "../lib/format";
   import { nodeHref } from "../lib/route";
   import type { HeldNode, Usage } from "../lib/state.svelte";
   import Sparkline from "./Sparkline.svelte";
@@ -12,6 +12,7 @@
   let { node, history }: { node: HeldNode; history: readonly Usage[] } = $props();
 
   const cpu = $derived(history.slice(-ROW_SAMPLES).map((s) => s.cpuPercent));
+  const built = $derived(version(node.version));
   const troubled = $derived(node.missingDataKey || node.skewed);
 </script>
 
@@ -25,6 +26,7 @@
   ></span>
   <span class="name"><bdi>{node.name}</bdi></span>
   <span class="role">{role(node)}</span>
+  <span class="version" title={built.title}>{built.text}</span>
   {#if !node.connected}
     {@const since = offline(node.lastHeard)}
     <span class="offline" title={since.title}>{since.text}</span>
@@ -46,7 +48,7 @@
 <style>
   .row {
     display: grid;
-    grid-template-columns: 1rem minmax(6rem, 10rem) 5rem 1fr 7rem;
+    grid-template-columns: 1rem minmax(6rem, 10rem) 5rem 8rem 1fr 7rem;
     align-items: center;
     gap: 0.25rem 0.75rem;
     padding: 0.6rem 0.75rem;
@@ -82,12 +84,13 @@
   }
 
   .role,
+  .version,
   .offline {
     color: var(--muted);
   }
 
   .offline {
-    grid-column: 4 / -1;
+    grid-column: 5 / -1;
   }
 
   .usage {
@@ -95,6 +98,10 @@
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
     font-variant-numeric: tabular-nums;
+  }
+
+  .version {
+    font-size: 0.875rem;
   }
 
   .flag {
@@ -108,6 +115,7 @@
       grid-template-columns: 1rem 1fr auto;
     }
 
+    .version,
     .usage,
     .trend,
     .offline {

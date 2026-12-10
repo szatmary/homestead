@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -33,15 +34,12 @@ import (
 // again, and the node that serves it then, or forwards it, starts over.
 // Watch starts no goroutine.
 func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest, stream pbconnect.NodesServiceWatchServerStream) error {
-	stored, unsubscribe := s.node.Store().Subscribe()
-	defer unsubscribe()
 	// Skew comes from OnChange, not from this tick. The tick is the part of
 	// the view the clock drives: the usage that heartbeats bring, the end of
 	// a node's probation, and last_heard. changes sends only what differs,
 	// so a tick that changes nothing sends nothing.
-	tick := s.node.Clock().NewTicker(membership.Interval)
-	defer tick.Stop()
-	changed := s.node.Table().OnChange()
+	wake, stop := newWaiter(s.node, wakes, true)
+	defer stop()
 	sent, err := s.view()
 	if err != nil {
 		return err
@@ -50,33 +48,8 @@ func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest,
 		return err
 	}
 	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case r, ok := <-stored:
-			if !ok {
-				return errStoreClosed
-			}
-			if !wakes[r.Key.Kind] {
-				continue
-			}
-		case <-changed:
-			changed = s.node.Table().OnChange()
-		case <-tick.C():
-		}
-	pending:
-		for {
-			select {
-			case _, ok := <-stored:
-				if !ok {
-					return errStoreClosed
-				}
-			case <-changed:
-				changed = s.node.Table().OnChange()
-			case <-tick.C():
-			default:
-				break pending
-			}
+		if woken, err := wake.wait(ctx); !woken || err != nil {
+			return err
 		}
 		if err := authorize(ctx, s.auth, pbconnect.NodesServiceWatchProcedure); err != nil {
 			return err
@@ -91,6 +64,66 @@ func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest,
 			}
 		}
 		sent = v
+	}
+}
+
+// waiter waits for a reason to read the view of a Watch again.
+type waiter struct {
+	stored  <-chan store.Record
+	kinds   map[store.Kind]bool // the kinds of record whose change wakes it
+	tick    clock.Ticker        // every membership.Interval
+	table   *membership.Table   // nil: a change of the peers wakes nothing
+	changed <-chan struct{}     // the table's next change
+}
+
+// newWaiter returns a waiter that wakes as a record of a kind in kinds is
+// stored, every membership.Interval, and, if peers, as the membership table
+// reports a change of the peers (OnChange); and stop, which ends it.
+func newWaiter(node Node, kinds map[store.Kind]bool, peers bool) (w *waiter, stop func()) {
+	stored, unsubscribe := node.Store().Subscribe()
+	w = &waiter{stored: stored, kinds: kinds, tick: node.Clock().NewTicker(membership.Interval)}
+	if peers {
+		w.table = node.Table()
+		w.changed = w.table.OnChange()
+	}
+	return w, func() {
+		w.tick.Stop()
+		unsubscribe()
+	}
+}
+
+// wait returns once a reason to read the view again has come, and every
+// reason already pending with it, so that a burst of records costs one view.
+// woken is false when ctx ended first.
+func (w *waiter) wait(ctx context.Context) (woken bool, err error) {
+	for woken := false; !woken; {
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case r, ok := <-w.stored:
+			if !ok {
+				return false, errStoreClosed
+			}
+			woken = w.kinds[r.Key.Kind]
+		case <-w.changed:
+			w.changed = w.table.OnChange()
+			woken = true
+		case <-w.tick.C():
+			woken = true
+		}
+	}
+	for {
+		select {
+		case _, ok := <-w.stored:
+			if !ok {
+				return false, errStoreClosed
+			}
+		case <-w.changed:
+			w.changed = w.table.OnChange()
+		case <-w.tick.C():
+		default:
+			return true, nil
+		}
 	}
 }
 

@@ -141,6 +141,14 @@ func (peerService) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests issue no setup codes")
 }
 
+func (peerService) RunFix(context.Context, *pb.RunFixRequest) (*pb.RunFixResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests run no fixes")
+}
+
+func (peerService) FixRun(context.Context, *pb.FixRunRequest) (*pb.FixRunResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests run no fixes")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

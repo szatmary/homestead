@@ -6,7 +6,7 @@ import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobu
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Empty, Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_empty, file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
-import type { NodeState, Priority } from "./records_pb";
+import type { NodeState, Priority, WorkloadPlacement, WorkloadState } from "./records_pb";
 import { file_homestead_v1_records } from "./records_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/public.proto.
  */
 export const file_homestead_v1_public: GenFile = /*@__PURE__*/
-  fileDesc("Chlob21lc3RlYWQvdjEvcHVibGljLnByb3RvEgxob21lc3RlYWQudjEiGwoZU2V0dXBTZXJ2aWNlU3RhdHVzUmVxdWVzdCJCChpTZXR1cFNlcnZpY2VTdGF0dXNSZXNwb25zZRIOCgZuZWVkZWQYASABKAgSFAoMcGFzc3dvcmRfc2V0GAIgASgIIj0KG1NldHVwU2VydmljZUNvbXBsZXRlUmVxdWVzdBIMCgRjb2RlGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIh4KHFNldHVwU2VydmljZUNvbXBsZXRlUmVzcG9uc2UiKwoXQXV0aFNlcnZpY2VMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiGgoYQXV0aFNlcnZpY2VMb2dpblJlc3BvbnNlIhoKGEF1dGhTZXJ2aWNlTG9nb3V0UmVxdWVzdCIbChlBdXRoU2VydmljZUxvZ291dFJlc3BvbnNlIk4KIEF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0EhQKDG9sZF9wYXNzd29yZBgBIAEoCRIUCgxuZXdfcGFzc3dvcmQYAiABKAkiIwohQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIncKBVRva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSJwoFc2NvcGUYAyABKA4yGC5ob21lc3RlYWQudjEuVG9rZW5TY29wZRIrCgdjcmVhdGVkGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJSChlUb2tlblNlcnZpY2VDcmVhdGVSZXF1ZXN0EgwKBG5hbWUYASABKAkSJwoFc2NvcGUYAiABKA4yGC5ob21lc3RlYWQudjEuVG9rZW5TY29wZSJTChpUb2tlblNlcnZpY2VDcmVhdGVSZXNwb25zZRIiCgV0b2tlbhgBIAEoCzITLmhvbWVzdGVhZC52MS5Ub2tlbhIRCglwbGFpbnRleHQYAiABKAkiGQoXVG9rZW5TZXJ2aWNlTGlzdFJlcXVlc3QiPwoYVG9rZW5TZXJ2aWNlTGlzdFJlc3BvbnNlEiMKBnRva2VucxgBIAMoCzITLmhvbWVzdGVhZC52MS5Ub2tlbiInChlUb2tlblNlcnZpY2VSZXZva2VSZXF1ZXN0EgoKAmlkGAEgASgJIhwKGlRva2VuU2VydmljZVJldm9rZVJlc3BvbnNlIhsKGUNsdXN0ZXJTZXJ2aWNlSW5mb1JlcXVlc3QiigEKGkNsdXN0ZXJTZXJ2aWNlSW5mb1Jlc3BvbnNlEhYKDmNhX2ZpbmdlcnByaW50GAEgASgJEhEKCWxlYWRlcl9pZBgCIAEoCRITCgtsZWFkZXJfbmFtZRgDIAEoCRITCgtjYV9jZXJ0X3BlbRgEIAEoCRIXCg93ZWJfY2FfY2VydF9wZW0YBSABKAkikgQKBE5vZGUSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghob3N0bmFtZRgDIAEoCRIPCgdhZGRyZXNzGAQgASgJEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRImCgVmYWN0cxgHIAEoCzIXLmhvbWVzdGVhZC52MS5Ob2RlRmFjdHMSJgoFdXNhZ2UYCCABKAsyFy5ob21lc3RlYWQudjEuTm9kZVVzYWdlEjEKDXJlcG9ydGVkX3RpbWUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCWNvbm5lY3RlZBgKIAEoCBIuCgpsYXN0X2hlYXJkGBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZsZWFkZXIYCyABKAgSDgoGcmFua2VkGAwgASgIEhAKCGVsaWdpYmxlGA0gASgIEhQKDGluX3Byb2JhdGlvbhgOIAEoCBIOCgZza2V3ZWQYDyABKAgSGAoQbWlzc2luZ19kYXRhX2tleRgQIAEoCBIRCglqb2luX2NvZGUYESABKAkSMAoQZGVmYXVsdF9wcmlvcml0eRgSIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eSLOAQoJTm9kZUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSFwoPbWVtX3RvdGFsX2J5dGVzGAYgASgEEiUKBWRpc2tzGAcgAygLMhYuaG9tZXN0ZWFkLnYxLk5vZGVEaXNrEhEKCWdwdV9tb2RlbBgIIAEoCRIPCgdiYXR0ZXJ5GAkgASgIEg0KBXdpcmVkGAogASgIIi4KCE5vZGVEaXNrEg0KBW1vdW50GAEgASgJEhMKC3RvdGFsX2J5dGVzGAIgASgEIrEBCglOb2RlVXNhZ2USJgoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2NwdV9wZXJjZW50GAIgASgBEhYKDm1lbV91c2VkX2J5dGVzGAMgASgEEioKBWRpc2tzGAQgAygLMhsuaG9tZXN0ZWFkLnYxLk5vZGVEaXNrVXNhZ2USIwoDZ3B1GAUgASgLMhYuaG9tZXN0ZWFkLnYxLkdwdVVzYWdlIrABCg1Ob2RlRGlza1VzYWdlEg0KBW1vdW50GAEgASgJEi0KC3VuYXZhaWxhYmxlGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASMQoIbWVhc3VyZWQYBSABKAsyHS5ob21lc3RlYWQudjEuRGlza01lYXN1cmVtZW50SABCCQoHcmVhZGluZ0oECAIQA0oECAMQBFIKdXNlZF9ieXRlc1ILdG90YWxfYnl0ZXMiOgoPRGlza01lYXN1cmVtZW50EhIKCnVzZWRfYnl0ZXMYASABKAQSEwoLdG90YWxfYnl0ZXMYAiABKAQidgoIR3B1VXNhZ2USLQoLdW5hdmFpbGFibGUYASABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIABIwCghtZWFzdXJlZBgCIAEoCzIcLmhvbWVzdGVhZC52MS5HcHVNZWFzdXJlbWVudEgAQgkKB3JlYWRpbmciOQoOR3B1TWVhc3VyZW1lbnQSDwoHcGVyY2VudBgBIAEoARIWCg5tZW1fdXNlZF9ieXRlcxgCIAEoBCIZChdOb2Rlc1NlcnZpY2VMaXN0UmVxdWVzdCI9ChhOb2Rlc1NlcnZpY2VMaXN0UmVzcG9uc2USIQoFbm9kZXMYASADKAsyEi5ob21lc3RlYWQudjEuTm9kZSIkChZOb2Rlc1NlcnZpY2VHZXRSZXF1ZXN0EgoKAmlkGAEgASgJIjsKF05vZGVzU2VydmljZUdldFJlc3BvbnNlEiAKBG5vZGUYASABKAsyEi5ob21lc3RlYWQudjEuTm9kZSIaChhOb2Rlc1NlcnZpY2VXYXRjaFJlcXVlc3QivgIKGU5vZGVzU2VydmljZVdhdGNoUmVzcG9uc2USMQoIc25hcHNob3QYASABKAsyHS5ob21lc3RlYWQudjEuQ2x1c3RlclNuYXBzaG90SAASIgoEbm9kZRgCIAEoCzISLmhvbWVzdGVhZC52MS5Ob2RlSAASFgoMbm9kZV9sZWZ0X2lkGAMgASgJSAASEwoJbGVhZGVyX2lkGAQgASgJSAASKAoEc2tldxgFIAEoCzIYLmhvbWVzdGVhZC52MS5Ta2V3Q2hhbmdlSAASPgoQbWlzc2luZ19kYXRhX2tleRgGIAEoCzIiLmhvbWVzdGVhZC52MS5NaXNzaW5nRGF0YUtleUNoYW5nZUgAEioKBXVzYWdlGAcgASgLMhkuaG9tZXN0ZWFkLnYxLlVzYWdlQ2hhbmdlSABCBwoFZXZlbnQilQEKD0NsdXN0ZXJTbmFwc2hvdBIhCgVub2RlcxgBIAMoCzISLmhvbWVzdGVhZC52MS5Ob2RlEhEKCWxlYWRlcl9pZBgCIAEoCRIuCgxza2V3ZWRfcGFpcnMYAyADKAsyGC5ob21lc3RlYWQudjEuU2tld2VkUGFpchIcChRtaXNzaW5nX2RhdGFfa2V5X2lkcxgEIAMoCSIyCgpTa2V3ZWRQYWlyEhEKCW5vZGVfYV9pZBgBIAEoCRIRCglub2RlX2JfaWQYAiABKAkiNQoKU2tld0NoYW5nZRInCgVwYWlycxgBIAMoCzIYLmhvbWVzdGVhZC52MS5Ta2V3ZWRQYWlyIigKFE1pc3NpbmdEYXRhS2V5Q2hhbmdlEhAKCG5vZGVfaWRzGAEgAygJInkKC1VzYWdlQ2hhbmdlEg8KB25vZGVfaWQYASABKAkSJgoFdXNhZ2UYAiABKAsyFy5ob21lc3RlYWQudjEuTm9kZVVzYWdlEjEKDXJlcG9ydGVkX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIigKGk5vZGVzU2VydmljZUhpc3RvcnlSZXF1ZXN0EgoKAmlkGAEgASgJIkcKG05vZGVzU2VydmljZUhpc3RvcnlSZXNwb25zZRIoCgdzYW1wbGVzGAEgAygLMhcuaG9tZXN0ZWFkLnYxLk5vZGVVc2FnZSJSChpOb2Rlc1NlcnZpY2VBcHByb3ZlUmVxdWVzdBIKCgJpZBgBIAEoCRIoCghwcmlvcml0eRgCIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eSIdChtOb2Rlc1NlcnZpY2VBcHByb3ZlUmVzcG9uc2UiJwoZTm9kZXNTZXJ2aWNlUmVqZWN0UmVxdWVzdBIKCgJpZBgBIAEoCSIcChpOb2Rlc1NlcnZpY2VSZWplY3RSZXNwb25zZSInChlOb2Rlc1NlcnZpY2VSZW1vdmVSZXF1ZXN0EgoKAmlkGAEgASgJIi8KGk5vZGVzU2VydmljZVJlbW92ZVJlc3BvbnNlEhEKCWNvbmZpcm1lZBgBIAEoCCJ/ChlOb2Rlc1NlcnZpY2VVcGRhdGVSZXF1ZXN0EgoKAmlkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARItCghwcmlvcml0eRgDIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eUgBiAEBQgcKBV9uYW1lQgsKCV9wcmlvcml0eSIvChpOb2Rlc1NlcnZpY2VVcGRhdGVSZXNwb25zZRIRCgljb25maXJtZWQYASABKAgiNwoYU2VjcmV0c1NlcnZpY2VTZXRSZXF1ZXN0EgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAwiGwoZU2VjcmV0c1NlcnZpY2VTZXRSZXNwb25zZSIrChtTZWNyZXRzU2VydmljZURlbGV0ZVJlcXVlc3QSDAoEbmFtZRgBIAEoCSIeChxTZWNyZXRzU2VydmljZURlbGV0ZVJlc3BvbnNlIiAKHlNlY3JldHNTZXJ2aWNlTGlzdE5hbWVzUmVxdWVzdCIwCh9TZWNyZXRzU2VydmljZUxpc3ROYW1lc1Jlc3BvbnNlEg0KBW5hbWVzGAEgAygJKm0KClRva2VuU2NvcGUSGwoXVE9LRU5fU0NPUEVfVU5TUEVDSUZJRUQQABIUChBUT0tFTl9TQ09QRV9SRUFEEAESFQoRVE9LRU5fU0NPUEVfV1JJVEUQAhIVChFUT0tFTl9TQ09QRV9TSEVMTBADMs4BCgxTZXR1cFNlcnZpY2USWwoGU3RhdHVzEicuaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZVN0YXR1c1JlcXVlc3QaKC5ob21lc3RlYWQudjEuU2V0dXBTZXJ2aWNlU3RhdHVzUmVzcG9uc2USYQoIQ29tcGxldGUSKS5ob21lc3RlYWQudjEuU2V0dXBTZXJ2aWNlQ29tcGxldGVSZXF1ZXN0GiouaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZUNvbXBsZXRlUmVzcG9uc2UyswIKC0F1dGhTZXJ2aWNlElYKBUxvZ2luEiUuaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlTG9naW5SZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlTG9naW5SZXNwb25zZRJZCgZMb2dvdXQSJi5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VMb2dvdXRSZXF1ZXN0GicuaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlTG9nb3V0UmVzcG9uc2UScQoOQ2hhbmdlUGFzc3dvcmQSLi5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlcXVlc3QaLy5ob21lc3RlYWQudjEuQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlc3BvbnNlMp8CCgxUb2tlblNlcnZpY2USWwoGQ3JlYXRlEicuaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZUNyZWF0ZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlQ3JlYXRlUmVzcG9uc2USVQoETGlzdBIlLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VMaXN0UmVxdWVzdBomLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VMaXN0UmVzcG9uc2USWwoGUmV2b2tlEicuaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZVJldm9rZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlUmV2b2tlUmVzcG9uc2UyawoOQ2x1c3RlclNlcnZpY2USWQoESW5mbxInLmhvbWVzdGVhZC52MS5DbHVzdGVyU2VydmljZUluZm9SZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLkNsdXN0ZXJTZXJ2aWNlSW5mb1Jlc3BvbnNlMuwFCgxOb2Rlc1NlcnZpY2USVQoETGlzdBIlLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VMaXN0UmVxdWVzdBomLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VMaXN0UmVzcG9uc2USUgoDR2V0EiQuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUdldFJlcXVlc3QaJS5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlR2V0UmVzcG9uc2USWgoFV2F0Y2gSJi5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlV2F0Y2hSZXF1ZXN0GicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVdhdGNoUmVzcG9uc2UwARJeCgdIaXN0b3J5EiguaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUhpc3RvcnlSZXF1ZXN0GikuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUhpc3RvcnlSZXNwb25zZRJeCgdBcHByb3ZlEiguaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUFwcHJvdmVSZXF1ZXN0GikuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUFwcHJvdmVSZXNwb25zZRJbCgZSZWplY3QSJy5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVqZWN0UmVxdWVzdBooLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VSZWplY3RSZXNwb25zZRJbCgZSZW1vdmUSJy5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVtb3ZlUmVxdWVzdBooLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VSZW1vdmVSZXNwb25zZRJbCgZVcGRhdGUSJy5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlVXBkYXRlUmVxdWVzdBooLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VVcGRhdGVSZXNwb25zZTKzAgoOU2VjcmV0c1NlcnZpY2USVgoDU2V0EiYuaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlU2V0UmVxdWVzdBonLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZVNldFJlc3BvbnNlEl8KBkRlbGV0ZRIpLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZURlbGV0ZVJlcXVlc3QaKi5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VEZWxldGVSZXNwb25zZRJoCglMaXN0TmFtZXMSLC5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VMaXN0TmFtZXNSZXF1ZXN0Gi0uaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlTGlzdE5hbWVzUmVzcG9uc2VCrAEKEGNvbS5ob21lc3RlYWQudjFCC1B1YmxpY1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_homestead_v1_records]);
+  fileDesc("Chlob21lc3RlYWQvdjEvcHVibGljLnByb3RvEgxob21lc3RlYWQudjEiGwoZU2V0dXBTZXJ2aWNlU3RhdHVzUmVxdWVzdCJCChpTZXR1cFNlcnZpY2VTdGF0dXNSZXNwb25zZRIOCgZuZWVkZWQYASABKAgSFAoMcGFzc3dvcmRfc2V0GAIgASgIIj0KG1NldHVwU2VydmljZUNvbXBsZXRlUmVxdWVzdBIMCgRjb2RlGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIh4KHFNldHVwU2VydmljZUNvbXBsZXRlUmVzcG9uc2UiKwoXQXV0aFNlcnZpY2VMb2dpblJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkiGgoYQXV0aFNlcnZpY2VMb2dpblJlc3BvbnNlIhoKGEF1dGhTZXJ2aWNlTG9nb3V0UmVxdWVzdCIbChlBdXRoU2VydmljZUxvZ291dFJlc3BvbnNlIk4KIEF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0EhQKDG9sZF9wYXNzd29yZBgBIAEoCRIUCgxuZXdfcGFzc3dvcmQYAiABKAkiIwohQXV0aFNlcnZpY2VDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIncKBVRva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSJwoFc2NvcGUYAyABKA4yGC5ob21lc3RlYWQudjEuVG9rZW5TY29wZRIrCgdjcmVhdGVkGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJSChlUb2tlblNlcnZpY2VDcmVhdGVSZXF1ZXN0EgwKBG5hbWUYASABKAkSJwoFc2NvcGUYAiABKA4yGC5ob21lc3RlYWQudjEuVG9rZW5TY29wZSJTChpUb2tlblNlcnZpY2VDcmVhdGVSZXNwb25zZRIiCgV0b2tlbhgBIAEoCzITLmhvbWVzdGVhZC52MS5Ub2tlbhIRCglwbGFpbnRleHQYAiABKAkiGQoXVG9rZW5TZXJ2aWNlTGlzdFJlcXVlc3QiPwoYVG9rZW5TZXJ2aWNlTGlzdFJlc3BvbnNlEiMKBnRva2VucxgBIAMoCzITLmhvbWVzdGVhZC52MS5Ub2tlbiInChlUb2tlblNlcnZpY2VSZXZva2VSZXF1ZXN0EgoKAmlkGAEgASgJIhwKGlRva2VuU2VydmljZVJldm9rZVJlc3BvbnNlIhsKGUNsdXN0ZXJTZXJ2aWNlSW5mb1JlcXVlc3QiigEKGkNsdXN0ZXJTZXJ2aWNlSW5mb1Jlc3BvbnNlEhYKDmNhX2ZpbmdlcnByaW50GAEgASgJEhEKCWxlYWRlcl9pZBgCIAEoCRITCgtsZWFkZXJfbmFtZRgDIAEoCRITCgtjYV9jZXJ0X3BlbRgEIAEoCRIXCg93ZWJfY2FfY2VydF9wZW0YBSABKAkizgQKBE5vZGUSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghob3N0bmFtZRgDIAEoCRIPCgdhZGRyZXNzGAQgASgJEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRImCgVmYWN0cxgHIAEoCzIXLmhvbWVzdGVhZC52MS5Ob2RlRmFjdHMSJgoFdXNhZ2UYCCABKAsyFy5ob21lc3RlYWQudjEuTm9kZVVzYWdlEjEKDXJlcG9ydGVkX3RpbWUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCWNvbm5lY3RlZBgKIAEoCBIuCgpsYXN0X2hlYXJkGBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZsZWFkZXIYCyABKAgSDgoGcmFua2VkGAwgASgIEhAKCGVsaWdpYmxlGA0gASgIEhQKDGluX3Byb2JhdGlvbhgOIAEoCBIOCgZza2V3ZWQYDyABKAgSGAoQbWlzc2luZ19kYXRhX2tleRgQIAEoCBIRCglqb2luX2NvZGUYESABKAkSMAoQZGVmYXVsdF9wcmlvcml0eRgSIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIpCgZjaGVja3MYFCADKAsyGS5ob21lc3RlYWQudjEuRG9jdG9yQ2hlY2sSDwoHdmVyc2lvbhgVIAEoCSJeCgtEb2N0b3JDaGVjaxIMCgRuYW1lGAEgASgJEgoKAm9rGAIgASgIEg0KBWZvdW5kGAMgASgJEgsKA2ZpeBgEIAEoCRIMCgRub3RlGAUgASgIEgsKA3J1bhgGIAMoCSLOAQoJTm9kZUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSFwoPbWVtX3RvdGFsX2J5dGVzGAYgASgEEiUKBWRpc2tzGAcgAygLMhYuaG9tZXN0ZWFkLnYxLk5vZGVEaXNrEhEKCWdwdV9tb2RlbBgIIAEoCRIPCgdiYXR0ZXJ5GAkgASgIEg0KBXdpcmVkGAogASgIIi4KCE5vZGVEaXNrEg0KBW1vdW50GAEgASgJEhMKC3RvdGFsX2J5dGVzGAIgASgEIrEBCglOb2RlVXNhZ2USJgoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2NwdV9wZXJjZW50GAIgASgBEhYKDm1lbV91c2VkX2J5dGVzGAMgASgEEioKBWRpc2tzGAQgAygLMhsuaG9tZXN0ZWFkLnYxLk5vZGVEaXNrVXNhZ2USIwoDZ3B1GAUgASgLMhYuaG9tZXN0ZWFkLnYxLkdwdVVzYWdlIrABCg1Ob2RlRGlza1VzYWdlEg0KBW1vdW50GAEgASgJEi0KC3VuYXZhaWxhYmxlGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASMQoIbWVhc3VyZWQYBSABKAsyHS5ob21lc3RlYWQudjEuRGlza01lYXN1cmVtZW50SABCCQoHcmVhZGluZ0oECAIQA0oECAMQBFIKdXNlZF9ieXRlc1ILdG90YWxfYnl0ZXMiOgoPRGlza01lYXN1cmVtZW50EhIKCnVzZWRfYnl0ZXMYASABKAQSEwoLdG90YWxfYnl0ZXMYAiABKAQidgoIR3B1VXNhZ2USLQoLdW5hdmFpbGFibGUYASABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIABIwCghtZWFzdXJlZBgCIAEoCzIcLmhvbWVzdGVhZC52MS5HcHVNZWFzdXJlbWVudEgAQgkKB3JlYWRpbmciOQoOR3B1TWVhc3VyZW1lbnQSDwoHcGVyY2VudBgBIAEoARIWCg5tZW1fdXNlZF9ieXRlcxgCIAEoBCIZChdOb2Rlc1NlcnZpY2VMaXN0UmVxdWVzdCI9ChhOb2Rlc1NlcnZpY2VMaXN0UmVzcG9uc2USIQoFbm9kZXMYASADKAsyEi5ob21lc3RlYWQudjEuTm9kZSIkChZOb2Rlc1NlcnZpY2VHZXRSZXF1ZXN0EgoKAmlkGAEgASgJIjsKF05vZGVzU2VydmljZUdldFJlc3BvbnNlEiAKBG5vZGUYASABKAsyEi5ob21lc3RlYWQudjEuTm9kZSIaChhOb2Rlc1NlcnZpY2VXYXRjaFJlcXVlc3QivgIKGU5vZGVzU2VydmljZVdhdGNoUmVzcG9uc2USMQoIc25hcHNob3QYASABKAsyHS5ob21lc3RlYWQudjEuQ2x1c3RlclNuYXBzaG90SAASIgoEbm9kZRgCIAEoCzISLmhvbWVzdGVhZC52MS5Ob2RlSAASFgoMbm9kZV9sZWZ0X2lkGAMgASgJSAASEwoJbGVhZGVyX2lkGAQgASgJSAASKAoEc2tldxgFIAEoCzIYLmhvbWVzdGVhZC52MS5Ta2V3Q2hhbmdlSAASPgoQbWlzc2luZ19kYXRhX2tleRgGIAEoCzIiLmhvbWVzdGVhZC52MS5NaXNzaW5nRGF0YUtleUNoYW5nZUgAEioKBXVzYWdlGAcgASgLMhkuaG9tZXN0ZWFkLnYxLlVzYWdlQ2hhbmdlSABCBwoFZXZlbnQilQEKD0NsdXN0ZXJTbmFwc2hvdBIhCgVub2RlcxgBIAMoCzISLmhvbWVzdGVhZC52MS5Ob2RlEhEKCWxlYWRlcl9pZBgCIAEoCRIuCgxza2V3ZWRfcGFpcnMYAyADKAsyGC5ob21lc3RlYWQudjEuU2tld2VkUGFpchIcChRtaXNzaW5nX2RhdGFfa2V5X2lkcxgEIAMoCSIyCgpTa2V3ZWRQYWlyEhEKCW5vZGVfYV9pZBgBIAEoCRIRCglub2RlX2JfaWQYAiABKAkiNQoKU2tld0NoYW5nZRInCgVwYWlycxgBIAMoCzIYLmhvbWVzdGVhZC52MS5Ta2V3ZWRQYWlyIigKFE1pc3NpbmdEYXRhS2V5Q2hhbmdlEhAKCG5vZGVfaWRzGAEgAygJInkKC1VzYWdlQ2hhbmdlEg8KB25vZGVfaWQYASABKAkSJgoFdXNhZ2UYAiABKAsyFy5ob21lc3RlYWQudjEuTm9kZVVzYWdlEjEKDXJlcG9ydGVkX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIigKGk5vZGVzU2VydmljZUhpc3RvcnlSZXF1ZXN0EgoKAmlkGAEgASgJIkcKG05vZGVzU2VydmljZUhpc3RvcnlSZXNwb25zZRIoCgdzYW1wbGVzGAEgAygLMhcuaG9tZXN0ZWFkLnYxLk5vZGVVc2FnZSJSChpOb2Rlc1NlcnZpY2VBcHByb3ZlUmVxdWVzdBIKCgJpZBgBIAEoCRIoCghwcmlvcml0eRgCIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eSIdChtOb2Rlc1NlcnZpY2VBcHByb3ZlUmVzcG9uc2UiJwoZTm9kZXNTZXJ2aWNlUmVqZWN0UmVxdWVzdBIKCgJpZBgBIAEoCSIcChpOb2Rlc1NlcnZpY2VSZWplY3RSZXNwb25zZSInChlOb2Rlc1NlcnZpY2VSZW1vdmVSZXF1ZXN0EgoKAmlkGAEgASgJIi8KGk5vZGVzU2VydmljZVJlbW92ZVJlc3BvbnNlEhEKCWNvbmZpcm1lZBgBIAEoCCJ/ChlOb2Rlc1NlcnZpY2VVcGRhdGVSZXF1ZXN0EgoKAmlkGAEgASgJEhEKBG5hbWUYAiABKAlIAIgBARItCghwcmlvcml0eRgDIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eUgBiAEBQgcKBV9uYW1lQgsKCV9wcmlvcml0eSIvChpOb2Rlc1NlcnZpY2VVcGRhdGVSZXNwb25zZRIRCgljb25maXJtZWQYASABKAgiTQoZTm9kZXNTZXJ2aWNlUnVuRml4UmVxdWVzdBIPCgdub2RlX2lkGAEgASgJEg0KBWNoZWNrGAIgASgJEhAKCHBhc3N3b3JkGAMgASgJIlgKGk5vZGVzU2VydmljZVJ1bkZpeFJlc3BvbnNlEikKB291dGNvbWUYASABKA4yGC5ob21lc3RlYWQudjEuRml4T3V0Y29tZRIPCgdhY2NvdW50GAIgASgJIiwKGU5vZGVzU2VydmljZUZpeFJ1blJlcXVlc3QSDwoHbm9kZV9pZBgBIAEoCSI/ChpOb2Rlc1NlcnZpY2VGaXhSdW5SZXNwb25zZRIhCgNydW4YASABKAsyFC5ob21lc3RlYWQudjEuRml4UnVuIsYBCgZGaXhSdW4SDQoFY2hlY2sYASABKAkSEAoIY29tbWFuZHMYAiADKAkSKwoHc3RhcnRlZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFZW5kZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCWV4aXRfY29kZRgFIAEoBRINCgVlcnJvchgGIAEoCRIOCgZvdXRwdXQYByABKAkSEQoJdHJ1bmNhdGVkGAggASgIIjcKGFNlY3JldHNTZXJ2aWNlU2V0UmVxdWVzdBIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgMIhsKGVNlY3JldHNTZXJ2aWNlU2V0UmVzcG9uc2UiKwobU2VjcmV0c1NlcnZpY2VEZWxldGVSZXF1ZXN0EgwKBG5hbWUYASABKAkiHgocU2VjcmV0c1NlcnZpY2VEZWxldGVSZXNwb25zZSIgCh5TZWNyZXRzU2VydmljZUxpc3ROYW1lc1JlcXVlc3QiMAofU2VjcmV0c1NlcnZpY2VMaXN0TmFtZXNSZXNwb25zZRINCgVuYW1lcxgBIAMoCSJBCgxXb3JrbG9hZFBvcnQSDAoEaG9zdBgBIAEoDRIRCgljb250YWluZXIYAiABKA0SEAoIcHJvdG9jb2wYAyABKAkiKQoLV29ya2xvYWRFbnYSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJIr8BCg5Xb3JrbG9hZEZpZWxkcxINCgVpbWFnZRgBIAEoCRIPCgdjb21tYW5kGAIgASgJEikKBXBvcnRzGAMgAygLMhouaG9tZXN0ZWFkLnYxLldvcmtsb2FkUG9ydBIuCgtlbnZpcm9ubWVudBgEIAMoCzIZLmhvbWVzdGVhZC52MS5Xb3JrbG9hZEVudhIyCglwbGFjZW1lbnQYBSABKA4yHy5ob21lc3RlYWQudjEuV29ya2xvYWRQbGFjZW1lbnQiTAoPV29ya2xvYWRTZXR0aW5nEgwKBGxpbmUYASABKA0SDwoHc2VjdGlvbhgCIAEoCRILCgNrZXkYAyABKAkSDQoFdmFsdWUYBCABKAkiMAoPV29ya2xvYWRQcm9ibGVtEgwKBGxpbmUYASABKA0SDwoHbWVzc2FnZRgCIAEoCSJaCg5Xb3JrbG9hZFNvdXJjZRIuCgZmaWVsZHMYASABKAsyHC5ob21lc3RlYWQudjEuV29ya2xvYWRGaWVsZHNIABIOCgRmaWxlGAIgASgJSABCCAoGc291cmNlIvcBCg5Xb3JrbG9hZE9uTm9kZRIPCgdub2RlX2lkGAEgASgJEhEKCW5vZGVfbmFtZRgCIAEoCRIQCghob3N0bmFtZRgDIAEoCRIqCgVzdGF0ZRgEIAEoDjIbLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFN0YXRlEg4KBmRldGFpbBgFIAEoCRIxCg1ydW5uaW5nX3NpbmNlGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyZXN0YXJ0cxgHIAEoDRIuCgpuZXh0X3N0YXJ0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLYAQoIV29ya2xvYWQSDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEgwKBGZpbGUYAyABKAkSLAoGZmllbGRzGAQgASgLMhwuaG9tZXN0ZWFkLnYxLldvcmtsb2FkRmllbGRzEjAKCWZpbGVfb25seRgFIAMoCzIdLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFNldHRpbmcSEgoKb3Blbl9wb3J0cxgGIAMoDRIrCgVub2RlcxgHIAMoCzIcLmhvbWVzdGVhZC52MS5Xb3JrbG9hZE9uTm9kZSI6Cg1Xb3JrbG9hZHNWaWV3EikKCXdvcmtsb2FkcxgBIAMoCzIWLmhvbWVzdGVhZC52MS5Xb3JrbG9hZCJbCh1Xb3JrbG9hZHNTZXJ2aWNlQ3JlYXRlUmVxdWVzdBIMCgRuYW1lGAEgASgJEiwKBnNvdXJjZRgCIAEoCzIcLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFNvdXJjZSIxCh5Xb3JrbG9hZHNTZXJ2aWNlQ3JlYXRlUmVzcG9uc2USDwoHdmVyc2lvbhgBIAEoCSJsCh1Xb3JrbG9hZHNTZXJ2aWNlVXBkYXRlUmVxdWVzdBIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSLAoGc291cmNlGAMgASgLMhwuaG9tZXN0ZWFkLnYxLldvcmtsb2FkU291cmNlIjEKHldvcmtsb2Fkc1NlcnZpY2VVcGRhdGVSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJIi0KHVdvcmtsb2Fkc1NlcnZpY2VSZW1vdmVSZXF1ZXN0EgwKBG5hbWUYASABKAkiIAoeV29ya2xvYWRzU2VydmljZVJlbW92ZVJlc3BvbnNlIjUKJVdvcmtsb2Fkc1NlcnZpY2VGaWVsZHNGcm9tRmlsZVJlcXVlc3QSDAoEZmlsZRgBIAEoCSK5AQomV29ya2xvYWRzU2VydmljZUZpZWxkc0Zyb21GaWxlUmVzcG9uc2USLAoGZmllbGRzGAEgASgLMhwuaG9tZXN0ZWFkLnYxLldvcmtsb2FkRmllbGRzEjAKCWZpbGVfb25seRgCIAMoCzIdLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFNldHRpbmcSLwoIcHJvYmxlbXMYAyADKAsyHS5ob21lc3RlYWQudjEuV29ya2xvYWRQcm9ibGVtImsKJVdvcmtsb2Fkc1NlcnZpY2VGaWxlRnJvbUZpZWxkc1JlcXVlc3QSLAoGZmllbGRzGAEgASgLMhwuaG9tZXN0ZWFkLnYxLldvcmtsb2FkRmllbGRzEhQKDGN1cnJlbnRfZmlsZRgCIAEoCSJnCiZXb3JrbG9hZHNTZXJ2aWNlRmlsZUZyb21GaWVsZHNSZXNwb25zZRIMCgRmaWxlGAEgASgJEi8KCHByb2JsZW1zGAIgAygLMh0uaG9tZXN0ZWFkLnYxLldvcmtsb2FkUHJvYmxlbSIdChtXb3JrbG9hZHNTZXJ2aWNlTGlzdFJlcXVlc3QiSQocV29ya2xvYWRzU2VydmljZUxpc3RSZXNwb25zZRIpCgR2aWV3GAEgASgLMhsuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1ZpZXciHgocV29ya2xvYWRzU2VydmljZVdhdGNoUmVxdWVzdCJKCh1Xb3JrbG9hZHNTZXJ2aWNlV2F0Y2hSZXNwb25zZRIpCgR2aWV3GAEgASgLMhsuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1ZpZXcqbQoKVG9rZW5TY29wZRIbChdUT0tFTl9TQ09QRV9VTlNQRUNJRklFRBAAEhQKEFRPS0VOX1NDT1BFX1JFQUQQARIVChFUT0tFTl9TQ09QRV9XUklURRACEhUKEVRPS0VOX1NDT1BFX1NIRUxMEAMqmwEKCkZpeE91dGNvbWUSGwoXRklYX09VVENPTUVfVU5TUEVDSUZJRUQQABIXChNGSVhfT1VUQ09NRV9TVEFSVEVEEAESHwobRklYX09VVENPTUVfUEFTU1dPUkRfTkVFREVEEAISIAocRklYX09VVENPTUVfUEFTU1dPUkRfUkVGVVNFRBADEhQKEEZJWF9PVVRDT01FX0JVU1kQBDLOAQoMU2V0dXBTZXJ2aWNlElsKBlN0YXR1cxInLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VTdGF0dXNSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZVN0YXR1c1Jlc3BvbnNlEmEKCENvbXBsZXRlEikuaG9tZXN0ZWFkLnYxLlNldHVwU2VydmljZUNvbXBsZXRlUmVxdWVzdBoqLmhvbWVzdGVhZC52MS5TZXR1cFNlcnZpY2VDb21wbGV0ZVJlc3BvbnNlMrMCCgtBdXRoU2VydmljZRJWCgVMb2dpbhIlLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ2luUmVxdWVzdBomLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ2luUmVzcG9uc2USWQoGTG9nb3V0EiYuaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlTG9nb3V0UmVxdWVzdBonLmhvbWVzdGVhZC52MS5BdXRoU2VydmljZUxvZ291dFJlc3BvbnNlEnEKDkNoYW5nZVBhc3N3b3JkEi4uaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0Gi8uaG9tZXN0ZWFkLnYxLkF1dGhTZXJ2aWNlQ2hhbmdlUGFzc3dvcmRSZXNwb25zZTKfAgoMVG9rZW5TZXJ2aWNlElsKBkNyZWF0ZRInLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VDcmVhdGVSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZUNyZWF0ZVJlc3BvbnNlElUKBExpc3QSJS5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlTGlzdFJlcXVlc3QaJi5ob21lc3RlYWQudjEuVG9rZW5TZXJ2aWNlTGlzdFJlc3BvbnNlElsKBlJldm9rZRInLmhvbWVzdGVhZC52MS5Ub2tlblNlcnZpY2VSZXZva2VSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlRva2VuU2VydmljZVJldm9rZVJlc3BvbnNlMmsKDkNsdXN0ZXJTZXJ2aWNlElkKBEluZm8SJy5ob21lc3RlYWQudjEuQ2x1c3RlclNlcnZpY2VJbmZvUmVxdWVzdBooLmhvbWVzdGVhZC52MS5DbHVzdGVyU2VydmljZUluZm9SZXNwb25zZTKmBwoMTm9kZXNTZXJ2aWNlElUKBExpc3QSJS5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlTGlzdFJlcXVlc3QaJi5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlTGlzdFJlc3BvbnNlElIKA0dldBIkLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VHZXRSZXF1ZXN0GiUuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUdldFJlc3BvbnNlEloKBVdhdGNoEiYuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVdhdGNoUmVxdWVzdBonLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VXYXRjaFJlc3BvbnNlMAESXgoHSGlzdG9yeRIoLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VIaXN0b3J5UmVxdWVzdBopLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VIaXN0b3J5UmVzcG9uc2USXgoHQXBwcm92ZRIoLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VBcHByb3ZlUmVxdWVzdBopLmhvbWVzdGVhZC52MS5Ob2Rlc1NlcnZpY2VBcHByb3ZlUmVzcG9uc2USWwoGUmVqZWN0EicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlamVjdFJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVqZWN0UmVzcG9uc2USWwoGUmVtb3ZlEicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJlbW92ZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUmVtb3ZlUmVzcG9uc2USWwoGVXBkYXRlEicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVVwZGF0ZVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlVXBkYXRlUmVzcG9uc2USWwoGUnVuRml4EicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZVJ1bkZpeFJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlUnVuRml4UmVzcG9uc2USWwoGRml4UnVuEicuaG9tZXN0ZWFkLnYxLk5vZGVzU2VydmljZUZpeFJ1blJlcXVlc3QaKC5ob21lc3RlYWQudjEuTm9kZXNTZXJ2aWNlRml4UnVuUmVzcG9uc2UyswIKDlNlY3JldHNTZXJ2aWNlElYKA1NldBImLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZVNldFJlcXVlc3QaJy5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VTZXRSZXNwb25zZRJfCgZEZWxldGUSKS5ob21lc3RlYWQudjEuU2VjcmV0c1NlcnZpY2VEZWxldGVSZXF1ZXN0GiouaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlRGVsZXRlUmVzcG9uc2USaAoJTGlzdE5hbWVzEiwuaG9tZXN0ZWFkLnYxLlNlY3JldHNTZXJ2aWNlTGlzdE5hbWVzUmVxdWVzdBotLmhvbWVzdGVhZC52MS5TZWNyZXRzU2VydmljZUxpc3ROYW1lc1Jlc3BvbnNlMv4FChBXb3JrbG9hZHNTZXJ2aWNlEmMKBkNyZWF0ZRIrLmhvbWVzdGVhZC52MS5Xb3JrbG9hZHNTZXJ2aWNlQ3JlYXRlUmVxdWVzdBosLmhvbWVzdGVhZC52MS5Xb3JrbG9hZHNTZXJ2aWNlQ3JlYXRlUmVzcG9uc2USYwoGVXBkYXRlEisuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1NlcnZpY2VVcGRhdGVSZXF1ZXN0GiwuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1NlcnZpY2VVcGRhdGVSZXNwb25zZRJjCgZSZW1vdmUSKy5ob21lc3RlYWQudjEuV29ya2xvYWRzU2VydmljZVJlbW92ZVJlcXVlc3QaLC5ob21lc3RlYWQudjEuV29ya2xvYWRzU2VydmljZVJlbW92ZVJlc3BvbnNlEnsKDkZpZWxkc0Zyb21GaWxlEjMuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1NlcnZpY2VGaWVsZHNGcm9tRmlsZVJlcXVlc3QaNC5ob21lc3RlYWQudjEuV29ya2xvYWRzU2VydmljZUZpZWxkc0Zyb21GaWxlUmVzcG9uc2USewoORmlsZUZyb21GaWVsZHMSMy5ob21lc3RlYWQudjEuV29ya2xvYWRzU2VydmljZUZpbGVGcm9tRmllbGRzUmVxdWVzdBo0LmhvbWVzdGVhZC52MS5Xb3JrbG9hZHNTZXJ2aWNlRmlsZUZyb21GaWVsZHNSZXNwb25zZRJdCgRMaXN0EikuaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1NlcnZpY2VMaXN0UmVxdWVzdBoqLmhvbWVzdGVhZC52MS5Xb3JrbG9hZHNTZXJ2aWNlTGlzdFJlc3BvbnNlEmIKBVdhdGNoEiouaG9tZXN0ZWFkLnYxLldvcmtsb2Fkc1NlcnZpY2VXYXRjaFJlcXVlc3QaKy5ob21lc3RlYWQudjEuV29ya2xvYWRzU2VydmljZVdhdGNoUmVzcG9uc2UwAUKsAQoQY29tLmhvbWVzdGVhZC52MUILUHVibGljUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.SetupServiceStatusRequest
@@ -577,6 +577,30 @@ export type Node = Message<"homestead.v1.Node"> & {
    * @generated from field: homestead.v1.Priority default_priority = 18;
    */
   defaultPriority: Priority;
+
+  /**
+   * The node's latest Doctor checks (spec §6.6): what it found of what it
+   * needs to run containers, in the order it reports them. For the
+   * answering node, its own latest; for another, those in its latest
+   * heartbeat. Empty for a PENDING node, for one the answering node has not
+   * heard from since it started, and until the node's Doctor has run.
+   *
+   * @generated from field: repeated homestead.v1.DoctorCheck checks = 20;
+   */
+  checks: DoctorCheck[];
+
+  /**
+   * The Homestead build the node runs, as Go records it in the binary
+   * (Main.Version from runtime/debug.ReadBuildInfo), such as
+   * v0.0.0-20261205205953-1e615bf69afa, with +dirty when the tree had
+   * uncommitted changes. For the answering node, its own; for another, the
+   * version in its latest heartbeat. Empty for a PENDING node, for one the
+   * answering node has not heard from since it started, and for one whose
+   * daemon was built before this field.
+   *
+   * @generated from field: string version = 21;
+   */
+  version: string;
 };
 
 /**
@@ -585,6 +609,65 @@ export type Node = Message<"homestead.v1.Node"> & {
  */
 export const NodeSchema: GenMessage<Node> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 19);
+
+/**
+ * DoctorCheck is one thing a node's Doctor checked.
+ *
+ * @generated from message homestead.v1.DoctorCheck
+ */
+export type DoctorCheck = Message<"homestead.v1.DoctorCheck"> & {
+  /**
+   * what was checked: "Podman", "systemd", "Linux"
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * it passed
+   *
+   * @generated from field: bool ok = 2;
+   */
+  ok: boolean;
+
+  /**
+   * what was found: "5.4.2", "not installed"
+   *
+   * @generated from field: string found = 3;
+   */
+  found: string;
+
+  /**
+   * For a failure, a one-line fix. For a note, what the note says, such as
+   * "containers run on Linux nodes only, for now". Empty when ok.
+   *
+   * @generated from field: string fix = 4;
+   */
+  fix: string;
+
+  /**
+   * information the user cannot act on, such as a node that is not Linux; never a problem
+   *
+   * @generated from field: bool note = 5;
+   */
+  note: boolean;
+
+  /**
+   * The commands that run the fix on the node, in order, each as one line,
+   * shell-quoted, for the page to show; empty when the node cannot run the
+   * fix itself (spec §6.13).
+   *
+   * @generated from field: repeated string run = 6;
+   */
+  run: string[];
+};
+
+/**
+ * Describes the message homestead.v1.DoctorCheck.
+ * Use `create(DoctorCheckSchema)` to create a new message.
+ */
+export const DoctorCheckSchema: GenMessage<DoctorCheck> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 20);
 
 /**
  * NodeFacts are a node's fixed facts, read when its daemon starts (spec
@@ -669,7 +752,7 @@ export type NodeFacts = Message<"homestead.v1.NodeFacts"> & {
  * Use `create(NodeFactsSchema)` to create a new message.
  */
 export const NodeFactsSchema: GenMessage<NodeFacts> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 20);
+  messageDesc(file_homestead_v1_public, 21);
 
 /**
  * NodeDisk is one of a node's disks, as its fixed facts give it.
@@ -697,7 +780,7 @@ export type NodeDisk = Message<"homestead.v1.NodeDisk"> & {
  * Use `create(NodeDiskSchema)` to create a new message.
  */
 export const NodeDiskSchema: GenMessage<NodeDisk> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 21);
+  messageDesc(file_homestead_v1_public, 22);
 
 /**
  * NodeUsage is one sample of a node's live usage, taken every 5 seconds
@@ -747,7 +830,7 @@ export type NodeUsage = Message<"homestead.v1.NodeUsage"> & {
  * Use `create(NodeUsageSchema)` to create a new message.
  */
 export const NodeUsageSchema: GenMessage<NodeUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 22);
+  messageDesc(file_homestead_v1_public, 23);
 
 /**
  * NodeDiskUsage is the space in use on one of a node's disks, in one
@@ -792,7 +875,7 @@ export type NodeDiskUsage = Message<"homestead.v1.NodeDiskUsage"> & {
  * Use `create(NodeDiskUsageSchema)` to create a new message.
  */
 export const NodeDiskUsageSchema: GenMessage<NodeDiskUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 23);
+  messageDesc(file_homestead_v1_public, 24);
 
 /**
  * DiskMeasurement is a disk reading.
@@ -820,7 +903,7 @@ export type DiskMeasurement = Message<"homestead.v1.DiskMeasurement"> & {
  * Use `create(DiskMeasurementSchema)` to create a new message.
  */
 export const DiskMeasurementSchema: GenMessage<DiskMeasurement> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 24);
+  messageDesc(file_homestead_v1_public, 25);
 
 /**
  * GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of
@@ -857,7 +940,7 @@ export type GpuUsage = Message<"homestead.v1.GpuUsage"> & {
  * Use `create(GpuUsageSchema)` to create a new message.
  */
 export const GpuUsageSchema: GenMessage<GpuUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 25);
+  messageDesc(file_homestead_v1_public, 26);
 
 /**
  * GpuMeasurement is a GPU reading.
@@ -885,7 +968,7 @@ export type GpuMeasurement = Message<"homestead.v1.GpuMeasurement"> & {
  * Use `create(GpuMeasurementSchema)` to create a new message.
  */
 export const GpuMeasurementSchema: GenMessage<GpuMeasurement> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 26);
+  messageDesc(file_homestead_v1_public, 27);
 
 /**
  * @generated from message homestead.v1.NodesServiceListRequest
@@ -898,7 +981,7 @@ export type NodesServiceListRequest = Message<"homestead.v1.NodesServiceListRequ
  * Use `create(NodesServiceListRequestSchema)` to create a new message.
  */
 export const NodesServiceListRequestSchema: GenMessage<NodesServiceListRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 27);
+  messageDesc(file_homestead_v1_public, 28);
 
 /**
  * @generated from message homestead.v1.NodesServiceListResponse
@@ -917,7 +1000,7 @@ export type NodesServiceListResponse = Message<"homestead.v1.NodesServiceListRes
  * Use `create(NodesServiceListResponseSchema)` to create a new message.
  */
 export const NodesServiceListResponseSchema: GenMessage<NodesServiceListResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 28);
+  messageDesc(file_homestead_v1_public, 29);
 
 /**
  * @generated from message homestead.v1.NodesServiceGetRequest
@@ -936,7 +1019,7 @@ export type NodesServiceGetRequest = Message<"homestead.v1.NodesServiceGetReques
  * Use `create(NodesServiceGetRequestSchema)` to create a new message.
  */
 export const NodesServiceGetRequestSchema: GenMessage<NodesServiceGetRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 29);
+  messageDesc(file_homestead_v1_public, 30);
 
 /**
  * @generated from message homestead.v1.NodesServiceGetResponse
@@ -955,7 +1038,7 @@ export type NodesServiceGetResponse = Message<"homestead.v1.NodesServiceGetRespo
  * Use `create(NodesServiceGetResponseSchema)` to create a new message.
  */
 export const NodesServiceGetResponseSchema: GenMessage<NodesServiceGetResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 30);
+  messageDesc(file_homestead_v1_public, 31);
 
 /**
  * @generated from message homestead.v1.NodesServiceWatchRequest
@@ -968,7 +1051,7 @@ export type NodesServiceWatchRequest = Message<"homestead.v1.NodesServiceWatchRe
  * Use `create(NodesServiceWatchRequestSchema)` to create a new message.
  */
 export const NodesServiceWatchRequestSchema: GenMessage<NodesServiceWatchRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 31);
+  messageDesc(file_homestead_v1_public, 32);
 
 /**
  * NodesServiceWatchResponse is one message of the Watch stream: the snapshot
@@ -1045,7 +1128,7 @@ export type NodesServiceWatchResponse = Message<"homestead.v1.NodesServiceWatchR
  * Use `create(NodesServiceWatchResponseSchema)` to create a new message.
  */
 export const NodesServiceWatchResponseSchema: GenMessage<NodesServiceWatchResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 32);
+  messageDesc(file_homestead_v1_public, 33);
 
 /**
  * ClusterSnapshot is the whole of what Watch reports, as it stands when the
@@ -1088,7 +1171,7 @@ export type ClusterSnapshot = Message<"homestead.v1.ClusterSnapshot"> & {
  * Use `create(ClusterSnapshotSchema)` to create a new message.
  */
 export const ClusterSnapshotSchema: GenMessage<ClusterSnapshot> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 33);
+  messageDesc(file_homestead_v1_public, 34);
 
 /**
  * SkewedPair is two nodes whose clocks are more than 10 minutes apart (spec
@@ -1117,7 +1200,7 @@ export type SkewedPair = Message<"homestead.v1.SkewedPair"> & {
  * Use `create(SkewedPairSchema)` to create a new message.
  */
 export const SkewedPairSchema: GenMessage<SkewedPair> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 34);
+  messageDesc(file_homestead_v1_public, 35);
 
 /**
  * SkewChange is the new set of skewed pairs.
@@ -1138,7 +1221,7 @@ export type SkewChange = Message<"homestead.v1.SkewChange"> & {
  * Use `create(SkewChangeSchema)` to create a new message.
  */
 export const SkewChangeSchema: GenMessage<SkewChange> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 35);
+  messageDesc(file_homestead_v1_public, 36);
 
 /**
  * MissingDataKeyChange is the new set of nodes missing the data key.
@@ -1159,7 +1242,7 @@ export type MissingDataKeyChange = Message<"homestead.v1.MissingDataKeyChange"> 
  * Use `create(MissingDataKeyChangeSchema)` to create a new message.
  */
 export const MissingDataKeyChangeSchema: GenMessage<MissingDataKeyChange> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 36);
+  messageDesc(file_homestead_v1_public, 37);
 
 /**
  * UsageChange is a node's new usage sample, sent as the node reports it.
@@ -1194,7 +1277,7 @@ export type UsageChange = Message<"homestead.v1.UsageChange"> & {
  * Use `create(UsageChangeSchema)` to create a new message.
  */
 export const UsageChangeSchema: GenMessage<UsageChange> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 37);
+  messageDesc(file_homestead_v1_public, 38);
 
 /**
  * @generated from message homestead.v1.NodesServiceHistoryRequest
@@ -1213,7 +1296,7 @@ export type NodesServiceHistoryRequest = Message<"homestead.v1.NodesServiceHisto
  * Use `create(NodesServiceHistoryRequestSchema)` to create a new message.
  */
 export const NodesServiceHistoryRequestSchema: GenMessage<NodesServiceHistoryRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 38);
+  messageDesc(file_homestead_v1_public, 39);
 
 /**
  * @generated from message homestead.v1.NodesServiceHistoryResponse
@@ -1235,7 +1318,7 @@ export type NodesServiceHistoryResponse = Message<"homestead.v1.NodesServiceHist
  * Use `create(NodesServiceHistoryResponseSchema)` to create a new message.
  */
 export const NodesServiceHistoryResponseSchema: GenMessage<NodesServiceHistoryResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 39);
+  messageDesc(file_homestead_v1_public, 40);
 
 /**
  * @generated from message homestead.v1.NodesServiceApproveRequest
@@ -1261,7 +1344,7 @@ export type NodesServiceApproveRequest = Message<"homestead.v1.NodesServiceAppro
  * Use `create(NodesServiceApproveRequestSchema)` to create a new message.
  */
 export const NodesServiceApproveRequestSchema: GenMessage<NodesServiceApproveRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 40);
+  messageDesc(file_homestead_v1_public, 41);
 
 /**
  * @generated from message homestead.v1.NodesServiceApproveResponse
@@ -1274,7 +1357,7 @@ export type NodesServiceApproveResponse = Message<"homestead.v1.NodesServiceAppr
  * Use `create(NodesServiceApproveResponseSchema)` to create a new message.
  */
 export const NodesServiceApproveResponseSchema: GenMessage<NodesServiceApproveResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 41);
+  messageDesc(file_homestead_v1_public, 42);
 
 /**
  * @generated from message homestead.v1.NodesServiceRejectRequest
@@ -1293,7 +1376,7 @@ export type NodesServiceRejectRequest = Message<"homestead.v1.NodesServiceReject
  * Use `create(NodesServiceRejectRequestSchema)` to create a new message.
  */
 export const NodesServiceRejectRequestSchema: GenMessage<NodesServiceRejectRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 42);
+  messageDesc(file_homestead_v1_public, 43);
 
 /**
  * @generated from message homestead.v1.NodesServiceRejectResponse
@@ -1306,7 +1389,7 @@ export type NodesServiceRejectResponse = Message<"homestead.v1.NodesServiceRejec
  * Use `create(NodesServiceRejectResponseSchema)` to create a new message.
  */
 export const NodesServiceRejectResponseSchema: GenMessage<NodesServiceRejectResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 43);
+  messageDesc(file_homestead_v1_public, 44);
 
 /**
  * @generated from message homestead.v1.NodesServiceRemoveRequest
@@ -1325,7 +1408,7 @@ export type NodesServiceRemoveRequest = Message<"homestead.v1.NodesServiceRemove
  * Use `create(NodesServiceRemoveRequestSchema)` to create a new message.
  */
 export const NodesServiceRemoveRequestSchema: GenMessage<NodesServiceRemoveRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 44);
+  messageDesc(file_homestead_v1_public, 45);
 
 /**
  * @generated from message homestead.v1.NodesServiceRemoveResponse
@@ -1348,7 +1431,7 @@ export type NodesServiceRemoveResponse = Message<"homestead.v1.NodesServiceRemov
  * Use `create(NodesServiceRemoveResponseSchema)` to create a new message.
  */
 export const NodesServiceRemoveResponseSchema: GenMessage<NodesServiceRemoveResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 45);
+  messageDesc(file_homestead_v1_public, 46);
 
 /**
  * @generated from message homestead.v1.NodesServiceUpdateRequest
@@ -1381,7 +1464,7 @@ export type NodesServiceUpdateRequest = Message<"homestead.v1.NodesServiceUpdate
  * Use `create(NodesServiceUpdateRequestSchema)` to create a new message.
  */
 export const NodesServiceUpdateRequestSchema: GenMessage<NodesServiceUpdateRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 46);
+  messageDesc(file_homestead_v1_public, 47);
 
 /**
  * @generated from message homestead.v1.NodesServiceUpdateResponse
@@ -1404,7 +1487,180 @@ export type NodesServiceUpdateResponse = Message<"homestead.v1.NodesServiceUpdat
  * Use `create(NodesServiceUpdateResponseSchema)` to create a new message.
  */
 export const NodesServiceUpdateResponseSchema: GenMessage<NodesServiceUpdateResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 47);
+  messageDesc(file_homestead_v1_public, 48);
+
+/**
+ * @generated from message homestead.v1.NodesServiceRunFixRequest
+ */
+export type NodesServiceRunFixRequest = Message<"homestead.v1.NodesServiceRunFixRequest"> & {
+  /**
+   * the APPROVED node's UUID, canonical text
+   *
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+
+  /**
+   * the name of the node's failed check, as DoctorCheck.name
+   *
+   * @generated from field: string check = 2;
+   */
+  check: string;
+
+  /**
+   * The password of the account the node's Homestead runs as, for sudo;
+   * empty until RunFix has answered PASSWORD_NEEDED. It is never stored or
+   * logged, nor put in the run's output.
+   *
+   * @generated from field: string password = 3;
+   */
+  password: string;
+};
+
+/**
+ * Describes the message homestead.v1.NodesServiceRunFixRequest.
+ * Use `create(NodesServiceRunFixRequestSchema)` to create a new message.
+ */
+export const NodesServiceRunFixRequestSchema: GenMessage<NodesServiceRunFixRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 49);
+
+/**
+ * @generated from message homestead.v1.NodesServiceRunFixResponse
+ */
+export type NodesServiceRunFixResponse = Message<"homestead.v1.NodesServiceRunFixResponse"> & {
+  /**
+   * never UNSPECIFIED
+   *
+   * @generated from field: homestead.v1.FixOutcome outcome = 1;
+   */
+  outcome: FixOutcome;
+
+  /**
+   * set with PASSWORD_NEEDED and PASSWORD_REFUSED: the account whose password sudo needs
+   *
+   * @generated from field: string account = 2;
+   */
+  account: string;
+};
+
+/**
+ * Describes the message homestead.v1.NodesServiceRunFixResponse.
+ * Use `create(NodesServiceRunFixResponseSchema)` to create a new message.
+ */
+export const NodesServiceRunFixResponseSchema: GenMessage<NodesServiceRunFixResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 50);
+
+/**
+ * @generated from message homestead.v1.NodesServiceFixRunRequest
+ */
+export type NodesServiceFixRunRequest = Message<"homestead.v1.NodesServiceFixRunRequest"> & {
+  /**
+   * the APPROVED node's UUID, canonical text
+   *
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+};
+
+/**
+ * Describes the message homestead.v1.NodesServiceFixRunRequest.
+ * Use `create(NodesServiceFixRunRequestSchema)` to create a new message.
+ */
+export const NodesServiceFixRunRequestSchema: GenMessage<NodesServiceFixRunRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 51);
+
+/**
+ * @generated from message homestead.v1.NodesServiceFixRunResponse
+ */
+export type NodesServiceFixRunResponse = Message<"homestead.v1.NodesServiceFixRunResponse"> & {
+  /**
+   * unset: no run since the node's daemon started
+   *
+   * @generated from field: homestead.v1.FixRun run = 1;
+   */
+  run?: FixRun | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.NodesServiceFixRunResponse.
+ * Use `create(NodesServiceFixRunResponseSchema)` to create a new message.
+ */
+export const NodesServiceFixRunResponseSchema: GenMessage<NodesServiceFixRunResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 52);
+
+/**
+ * FixRun is a run of a Doctor fix on a node, going on or ended.
+ *
+ * @generated from message homestead.v1.FixRun
+ */
+export type FixRun = Message<"homestead.v1.FixRun"> & {
+  /**
+   * the check's name
+   *
+   * @generated from field: string check = 1;
+   */
+  check: string;
+
+  /**
+   * the commands, in order, each as one line, shell-quoted, as DoctorCheck.run
+   *
+   * @generated from field: repeated string commands = 2;
+   */
+  commands: string[];
+
+  /**
+   * by the node's clock
+   *
+   * @generated from field: google.protobuf.Timestamp started = 3;
+   */
+  started?: Timestamp | undefined;
+
+  /**
+   * by the node's clock; unset while it runs
+   *
+   * @generated from field: google.protobuf.Timestamp ended = 4;
+   */
+  ended?: Timestamp | undefined;
+
+  /**
+   * The exit code of the command that failed, after which the run ended; 0
+   * when every command succeeded; -1 when error is set.
+   *
+   * @generated from field: int32 exit_code = 5;
+   */
+  exitCode: number;
+
+  /**
+   * Why the run ended with no exit code: a command could not start, or ended
+   * on a signal; or the run was stopped, at its 30-minute limit or as the
+   * node's Homestead stopped. Empty otherwise.
+   *
+   * @generated from field: string error = 6;
+   */
+  error: string;
+
+  /**
+   * The last 64 KiB of the run's standard output and standard error
+   * together, valid UTF-8: each command's after a "$ <command>" line.
+   *
+   * @generated from field: string output = 7;
+   */
+  output: string;
+
+  /**
+   * earlier output was dropped
+   *
+   * @generated from field: bool truncated = 8;
+   */
+  truncated: boolean;
+};
+
+/**
+ * Describes the message homestead.v1.FixRun.
+ * Use `create(FixRunSchema)` to create a new message.
+ */
+export const FixRunSchema: GenMessage<FixRun> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 53);
 
 /**
  * @generated from message homestead.v1.SecretsServiceSetRequest
@@ -1430,7 +1686,7 @@ export type SecretsServiceSetRequest = Message<"homestead.v1.SecretsServiceSetRe
  * Use `create(SecretsServiceSetRequestSchema)` to create a new message.
  */
 export const SecretsServiceSetRequestSchema: GenMessage<SecretsServiceSetRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 48);
+  messageDesc(file_homestead_v1_public, 54);
 
 /**
  * @generated from message homestead.v1.SecretsServiceSetResponse
@@ -1443,7 +1699,7 @@ export type SecretsServiceSetResponse = Message<"homestead.v1.SecretsServiceSetR
  * Use `create(SecretsServiceSetResponseSchema)` to create a new message.
  */
 export const SecretsServiceSetResponseSchema: GenMessage<SecretsServiceSetResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 49);
+  messageDesc(file_homestead_v1_public, 55);
 
 /**
  * @generated from message homestead.v1.SecretsServiceDeleteRequest
@@ -1462,7 +1718,7 @@ export type SecretsServiceDeleteRequest = Message<"homestead.v1.SecretsServiceDe
  * Use `create(SecretsServiceDeleteRequestSchema)` to create a new message.
  */
 export const SecretsServiceDeleteRequestSchema: GenMessage<SecretsServiceDeleteRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 50);
+  messageDesc(file_homestead_v1_public, 56);
 
 /**
  * @generated from message homestead.v1.SecretsServiceDeleteResponse
@@ -1475,7 +1731,7 @@ export type SecretsServiceDeleteResponse = Message<"homestead.v1.SecretsServiceD
  * Use `create(SecretsServiceDeleteResponseSchema)` to create a new message.
  */
 export const SecretsServiceDeleteResponseSchema: GenMessage<SecretsServiceDeleteResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 51);
+  messageDesc(file_homestead_v1_public, 57);
 
 /**
  * @generated from message homestead.v1.SecretsServiceListNamesRequest
@@ -1488,7 +1744,7 @@ export type SecretsServiceListNamesRequest = Message<"homestead.v1.SecretsServic
  * Use `create(SecretsServiceListNamesRequestSchema)` to create a new message.
  */
 export const SecretsServiceListNamesRequestSchema: GenMessage<SecretsServiceListNamesRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 52);
+  messageDesc(file_homestead_v1_public, 58);
 
 /**
  * @generated from message homestead.v1.SecretsServiceListNamesResponse
@@ -1507,7 +1763,653 @@ export type SecretsServiceListNamesResponse = Message<"homestead.v1.SecretsServi
  * Use `create(SecretsServiceListNamesResponseSchema)` to create a new message.
  */
 export const SecretsServiceListNamesResponseSchema: GenMessage<SecretsServiceListNamesResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_public, 53);
+  messageDesc(file_homestead_v1_public, 59);
+
+/**
+ * WorkloadPort publishes a container port on a host port.
+ *
+ * @generated from message homestead.v1.WorkloadPort
+ */
+export type WorkloadPort = Message<"homestead.v1.WorkloadPort"> & {
+  /**
+   * the port on the node, 1 to 65535
+   *
+   * @generated from field: uint32 host = 1;
+   */
+  host: number;
+
+  /**
+   * the port in the container, 1 to 65535
+   *
+   * @generated from field: uint32 container = 2;
+   */
+  container: number;
+
+  /**
+   * "tcp" or "udp"
+   *
+   * @generated from field: string protocol = 3;
+   */
+  protocol: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadPort.
+ * Use `create(WorkloadPortSchema)` to create a new message.
+ */
+export const WorkloadPortSchema: GenMessage<WorkloadPort> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 60);
+
+/**
+ * WorkloadEnv is one environment variable.
+ *
+ * @generated from message homestead.v1.WorkloadEnv
+ */
+export type WorkloadEnv = Message<"homestead.v1.WorkloadEnv"> & {
+  /**
+   * letters, digits and "_", not starting with a digit
+   *
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * as typed: the file's quoting is not part of it
+   *
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadEnv.
+ * Use `create(WorkloadEnvSchema)` to create a new message.
+ */
+export const WorkloadEnvSchema: GenMessage<WorkloadEnv> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 61);
+
+/**
+ * WorkloadFields are what the form shows of a container; every other
+ * setting of its file is a WorkloadSetting.
+ *
+ * @generated from message homestead.v1.WorkloadFields
+ */
+export type WorkloadFields = Message<"homestead.v1.WorkloadFields"> & {
+  /**
+   * the image to run, such as "traefik/whoami:v1.10"; required
+   *
+   * @generated from field: string image = 1;
+   */
+  image: string;
+
+  /**
+   * the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
+   *
+   * @generated from field: string command = 2;
+   */
+  command: string;
+
+  /**
+   * @generated from field: repeated homestead.v1.WorkloadPort ports = 3;
+   */
+  ports: WorkloadPort[];
+
+  /**
+   * @generated from field: repeated homestead.v1.WorkloadEnv environment = 4;
+   */
+  environment: WorkloadEnv[];
+
+  /**
+   * EVERY_NODE, the only one; UNSPECIFIED is a problem
+   *
+   * @generated from field: homestead.v1.WorkloadPlacement placement = 5;
+   */
+  placement: WorkloadPlacement;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadFields.
+ * Use `create(WorkloadFieldsSchema)` to create a new message.
+ */
+export const WorkloadFieldsSchema: GenMessage<WorkloadFields> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 62);
+
+/**
+ * WorkloadSetting is a line of a file that no field shows, so that the form
+ * leaves it as it is.
+ *
+ * @generated from message homestead.v1.WorkloadSetting
+ */
+export type WorkloadSetting = Message<"homestead.v1.WorkloadSetting"> & {
+  /**
+   * its line in the file, counted from 1
+   *
+   * @generated from field: uint32 line = 1;
+   */
+  line: number;
+
+  /**
+   * such as "Container" or "Service"
+   *
+   * @generated from field: string section = 2;
+   */
+  section: string;
+
+  /**
+   * @generated from field: string key = 3;
+   */
+  key: string;
+
+  /**
+   * @generated from field: string value = 4;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadSetting.
+ * Use `create(WorkloadSettingSchema)` to create a new message.
+ */
+export const WorkloadSettingSchema: GenMessage<WorkloadSetting> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 63);
+
+/**
+ * WorkloadProblem is one thing wrong with a definition.
+ *
+ * @generated from message homestead.v1.WorkloadProblem
+ */
+export type WorkloadProblem = Message<"homestead.v1.WorkloadProblem"> & {
+  /**
+   * counted from 1; 0 is the file or fields as a whole
+   *
+   * @generated from field: uint32 line = 1;
+   */
+  line: number;
+
+  /**
+   * @generated from field: string message = 2;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadProblem.
+ * Use `create(WorkloadProblemSchema)` to create a new message.
+ */
+export const WorkloadProblemSchema: GenMessage<WorkloadProblem> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 64);
+
+/**
+ * WorkloadSource is a container's definition, as the form's fields or as a
+ * whole file.
+ *
+ * @generated from message homestead.v1.WorkloadSource
+ */
+export type WorkloadSource = Message<"homestead.v1.WorkloadSource"> & {
+  /**
+   * @generated from oneof homestead.v1.WorkloadSource.source
+   */
+  source: {
+    /**
+     * @generated from field: homestead.v1.WorkloadFields fields = 1;
+     */
+    value: WorkloadFields;
+    case: "fields";
+  } | {
+    /**
+     * the whole definition, [Homestead] section included
+     *
+     * @generated from field: string file = 2;
+     */
+    value: string;
+    case: "file";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadSource.
+ * Use `create(WorkloadSourceSchema)` to create a new message.
+ */
+export const WorkloadSourceSchema: GenMessage<WorkloadSource> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 65);
+
+/**
+ * WorkloadOnNode is how one APPROVED node runs one container.
+ *
+ * @generated from message homestead.v1.WorkloadOnNode
+ */
+export type WorkloadOnNode = Message<"homestead.v1.WorkloadOnNode"> & {
+  /**
+   * the node's UUID, canonical text
+   *
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+
+  /**
+   * @generated from field: string node_name = 2;
+   */
+  nodeName: string;
+
+  /**
+   * for the Open links: http://<hostname>.local:<port>/
+   *
+   * @generated from field: string hostname = 3;
+   */
+  hostname: string;
+
+  /**
+   * RUNNING, STARTING, STOPPED, FAILED or BLOCKED as the node reports;
+   * OFFLINE when the node is not connected; NO_REPORT when the node is
+   * connected, and its latest heartbeat says nothing of this container.
+   *
+   * @generated from field: homestead.v1.WorkloadState state = 4;
+   */
+  state: WorkloadState;
+
+  /**
+   * why it failed, or is blocked; empty otherwise
+   *
+   * @generated from field: string detail = 5;
+   */
+  detail: string;
+
+  /**
+   * by the node's clock; set when RUNNING
+   *
+   * @generated from field: google.protobuf.Timestamp running_since = 6;
+   */
+  runningSince?: Timestamp | undefined;
+
+  /**
+   * how often the node has started it again, since the node's daemon started
+   *
+   * @generated from field: uint32 restarts = 7;
+   */
+  restarts: number;
+
+  /**
+   * by the node's clock; set when FAILED and the node will start it again
+   *
+   * @generated from field: google.protobuf.Timestamp next_start = 8;
+   */
+  nextStart?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadOnNode.
+ * Use `create(WorkloadOnNodeSchema)` to create a new message.
+ */
+export const WorkloadOnNodeSchema: GenMessage<WorkloadOnNode> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 66);
+
+/**
+ * Workload is one container, as the answering node sees it.
+ *
+ * @generated from message homestead.v1.Workload
+ */
+export type Workload = Message<"homestead.v1.Workload"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * Opaque; Update sends back the one it was read at. Equal versions mean
+   * an unchanged definition.
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * the whole definition, [Homestead] section included
+   *
+   * @generated from field: string file = 3;
+   */
+  file: string;
+
+  /**
+   * what the file shows as the form's fields
+   *
+   * @generated from field: homestead.v1.WorkloadFields fields = 4;
+   */
+  fields?: WorkloadFields | undefined;
+
+  /**
+   * the settings of the file that no field shows, in file order
+   *
+   * @generated from field: repeated homestead.v1.WorkloadSetting file_only = 5;
+   */
+  fileOnly: WorkloadSetting[];
+
+  /**
+   * The host ports of the container's TCP ports, sorted and without
+   * duplicates: where a user may open it. A port that the fields cannot
+   * show, as one bound to an address, is a file-only setting, and is not
+   * here.
+   *
+   * @generated from field: repeated uint32 open_ports = 6;
+   */
+  openPorts: number[];
+
+  /**
+   * one for every APPROVED node, ordered by node name, then id
+   *
+   * @generated from field: repeated homestead.v1.WorkloadOnNode nodes = 7;
+   */
+  nodes: WorkloadOnNode[];
+};
+
+/**
+ * Describes the message homestead.v1.Workload.
+ * Use `create(WorkloadSchema)` to create a new message.
+ */
+export const WorkloadSchema: GenMessage<Workload> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 67);
+
+/**
+ * WorkloadsView is every container, ordered by name.
+ *
+ * @generated from message homestead.v1.WorkloadsView
+ */
+export type WorkloadsView = Message<"homestead.v1.WorkloadsView"> & {
+  /**
+   * @generated from field: repeated homestead.v1.Workload workloads = 1;
+   */
+  workloads: Workload[];
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsView.
+ * Use `create(WorkloadsViewSchema)` to create a new message.
+ */
+export const WorkloadsViewSchema: GenMessage<WorkloadsView> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 68);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceCreateRequest
+ */
+export type WorkloadsServiceCreateRequest = Message<"homestead.v1.WorkloadsServiceCreateRequest"> & {
+  /**
+   * the container's name: see WorkloadsService for the rules
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * required
+   *
+   * @generated from field: homestead.v1.WorkloadSource source = 2;
+   */
+  source?: WorkloadSource | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceCreateRequest.
+ * Use `create(WorkloadsServiceCreateRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceCreateRequestSchema: GenMessage<WorkloadsServiceCreateRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 69);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceCreateResponse
+ */
+export type WorkloadsServiceCreateResponse = Message<"homestead.v1.WorkloadsServiceCreateResponse"> & {
+  /**
+   * of the container as stored
+   *
+   * @generated from field: string version = 1;
+   */
+  version: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceCreateResponse.
+ * Use `create(WorkloadsServiceCreateResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceCreateResponseSchema: GenMessage<WorkloadsServiceCreateResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 70);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceUpdateRequest
+ */
+export type WorkloadsServiceUpdateRequest = Message<"homestead.v1.WorkloadsServiceUpdateRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * the version the caller read, from Workload.version or the last Create or Update
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * required
+   *
+   * @generated from field: homestead.v1.WorkloadSource source = 3;
+   */
+  source?: WorkloadSource | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceUpdateRequest.
+ * Use `create(WorkloadsServiceUpdateRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceUpdateRequestSchema: GenMessage<WorkloadsServiceUpdateRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 71);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceUpdateResponse
+ */
+export type WorkloadsServiceUpdateResponse = Message<"homestead.v1.WorkloadsServiceUpdateResponse"> & {
+  /**
+   * of the container as stored
+   *
+   * @generated from field: string version = 1;
+   */
+  version: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceUpdateResponse.
+ * Use `create(WorkloadsServiceUpdateResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceUpdateResponseSchema: GenMessage<WorkloadsServiceUpdateResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 72);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceRemoveRequest
+ */
+export type WorkloadsServiceRemoveRequest = Message<"homestead.v1.WorkloadsServiceRemoveRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceRemoveRequest.
+ * Use `create(WorkloadsServiceRemoveRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceRemoveRequestSchema: GenMessage<WorkloadsServiceRemoveRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 73);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceRemoveResponse
+ */
+export type WorkloadsServiceRemoveResponse = Message<"homestead.v1.WorkloadsServiceRemoveResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceRemoveResponse.
+ * Use `create(WorkloadsServiceRemoveResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceRemoveResponseSchema: GenMessage<WorkloadsServiceRemoveResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 74);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceFieldsFromFileRequest
+ */
+export type WorkloadsServiceFieldsFromFileRequest = Message<"homestead.v1.WorkloadsServiceFieldsFromFileRequest"> & {
+  /**
+   * @generated from field: string file = 1;
+   */
+  file: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceFieldsFromFileRequest.
+ * Use `create(WorkloadsServiceFieldsFromFileRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceFieldsFromFileRequestSchema: GenMessage<WorkloadsServiceFieldsFromFileRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 75);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceFieldsFromFileResponse
+ */
+export type WorkloadsServiceFieldsFromFileResponse = Message<"homestead.v1.WorkloadsServiceFieldsFromFileResponse"> & {
+  /**
+   * unset when there are problems
+   *
+   * @generated from field: homestead.v1.WorkloadFields fields = 1;
+   */
+  fields?: WorkloadFields | undefined;
+
+  /**
+   * @generated from field: repeated homestead.v1.WorkloadSetting file_only = 2;
+   */
+  fileOnly: WorkloadSetting[];
+
+  /**
+   * in line order, the whole file's last; empty when the file is read
+   *
+   * @generated from field: repeated homestead.v1.WorkloadProblem problems = 3;
+   */
+  problems: WorkloadProblem[];
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceFieldsFromFileResponse.
+ * Use `create(WorkloadsServiceFieldsFromFileResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceFieldsFromFileResponseSchema: GenMessage<WorkloadsServiceFieldsFromFileResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 76);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceFileFromFieldsRequest
+ */
+export type WorkloadsServiceFileFromFieldsRequest = Message<"homestead.v1.WorkloadsServiceFileFromFieldsRequest"> & {
+  /**
+   * @generated from field: homestead.v1.WorkloadFields fields = 1;
+   */
+  fields?: WorkloadFields | undefined;
+
+  /**
+   * The file to edit. A proto3 string cannot tell absent from empty, so an
+   * empty current_file means a new file.
+   *
+   * @generated from field: string current_file = 2;
+   */
+  currentFile: string;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceFileFromFieldsRequest.
+ * Use `create(WorkloadsServiceFileFromFieldsRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceFileFromFieldsRequestSchema: GenMessage<WorkloadsServiceFileFromFieldsRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 77);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceFileFromFieldsResponse
+ */
+export type WorkloadsServiceFileFromFieldsResponse = Message<"homestead.v1.WorkloadsServiceFileFromFieldsResponse"> & {
+  /**
+   * empty when there are problems
+   *
+   * @generated from field: string file = 1;
+   */
+  file: string;
+
+  /**
+   * empty when the file is made
+   *
+   * @generated from field: repeated homestead.v1.WorkloadProblem problems = 2;
+   */
+  problems: WorkloadProblem[];
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceFileFromFieldsResponse.
+ * Use `create(WorkloadsServiceFileFromFieldsResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceFileFromFieldsResponseSchema: GenMessage<WorkloadsServiceFileFromFieldsResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 78);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceListRequest
+ */
+export type WorkloadsServiceListRequest = Message<"homestead.v1.WorkloadsServiceListRequest"> & {
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceListRequest.
+ * Use `create(WorkloadsServiceListRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceListRequestSchema: GenMessage<WorkloadsServiceListRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 79);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceListResponse
+ */
+export type WorkloadsServiceListResponse = Message<"homestead.v1.WorkloadsServiceListResponse"> & {
+  /**
+   * @generated from field: homestead.v1.WorkloadsView view = 1;
+   */
+  view?: WorkloadsView | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceListResponse.
+ * Use `create(WorkloadsServiceListResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceListResponseSchema: GenMessage<WorkloadsServiceListResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 80);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceWatchRequest
+ */
+export type WorkloadsServiceWatchRequest = Message<"homestead.v1.WorkloadsServiceWatchRequest"> & {
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceWatchRequest.
+ * Use `create(WorkloadsServiceWatchRequestSchema)` to create a new message.
+ */
+export const WorkloadsServiceWatchRequestSchema: GenMessage<WorkloadsServiceWatchRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 81);
+
+/**
+ * @generated from message homestead.v1.WorkloadsServiceWatchResponse
+ */
+export type WorkloadsServiceWatchResponse = Message<"homestead.v1.WorkloadsServiceWatchResponse"> & {
+  /**
+   * @generated from field: homestead.v1.WorkloadsView view = 1;
+   */
+  view?: WorkloadsView | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.WorkloadsServiceWatchResponse.
+ * Use `create(WorkloadsServiceWatchResponseSchema)` to create a new message.
+ */
+export const WorkloadsServiceWatchResponseSchema: GenMessage<WorkloadsServiceWatchResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_public, 82);
 
 /**
  * TokenScope is what an API token allows (spec §15, "Who can call what").
@@ -1547,6 +2449,52 @@ export enum TokenScope {
  */
 export const TokenScopeSchema: GenEnum<TokenScope> = /*@__PURE__*/
   enumDesc(file_homestead_v1_public, 0);
+
+/**
+ * FixOutcome is what RunFix did.
+ *
+ * @generated from enum homestead.v1.FixOutcome
+ */
+export enum FixOutcome {
+  /**
+   * @generated from enum value: FIX_OUTCOME_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * the run started: FixRun shows it
+   *
+   * @generated from enum value: FIX_OUTCOME_STARTED = 1;
+   */
+  STARTED = 1,
+
+  /**
+   * sudo needs the account's password, and none came: nothing ran
+   *
+   * @generated from enum value: FIX_OUTCOME_PASSWORD_NEEDED = 2;
+   */
+  PASSWORD_NEEDED = 2,
+
+  /**
+   * sudo refused the password: nothing ran
+   *
+   * @generated from enum value: FIX_OUTCOME_PASSWORD_REFUSED = 3;
+   */
+  PASSWORD_REFUSED = 3,
+
+  /**
+   * a run is going on the node already, which FixRun shows: nothing else ran
+   *
+   * @generated from enum value: FIX_OUTCOME_BUSY = 4;
+   */
+  BUSY = 4,
+}
+
+/**
+ * Describes the enum homestead.v1.FixOutcome.
+ */
+export const FixOutcomeSchema: GenEnum<FixOutcome> = /*@__PURE__*/
+  enumDesc(file_homestead_v1_public, 1);
 
 /**
  * SetupService sets the admin password (spec §15, "Setup and login"): the
@@ -1857,6 +2805,50 @@ export const NodesService: GenService<{
     input: typeof NodesServiceUpdateRequestSchema;
     output: typeof NodesServiceUpdateResponseSchema;
   },
+  /**
+   * RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
+   * that node (spec §6.13). The node runs the commands that its own latest
+   * Doctor run gives the check (DoctorCheck.run), never commands a request
+   * sends. It runs one fix at a time, and a run goes on to its end whatever
+   * the caller does; FixRun shows it. A node whose Homestead is not root
+   * runs the commands with sudo, which may need the password of the account
+   * the node's Homestead runs as. Access: session: no token allows it.
+   *
+   *   Outcome                                               Code
+   *   the run started; a password is needed; sudo refused   OK, with the outcome
+   *     the password; or a run is going already
+   *   the node has no check of that name; the check         FailedPrecondition
+   *     passes now, or its fix has no commands; or the
+   *     node cannot run it, as one whose Homestead is not
+   *     root and that has no sudo
+   *   sudo failed otherwise, in its own words               Internal
+   *   no APPROVED node has the id                           NotFound
+   *   the node is not connected: "<node> is offline"        Unavailable
+   *   the id is not a canonical UUID                        InvalidArgument
+   *   no valid session or token came with the call          Unauthenticated
+   *   a token came with the call                            PermissionDenied
+   *
+   * @generated from rpc homestead.v1.NodesService.RunFix
+   */
+  runFix: {
+    methodKind: "unary";
+    input: typeof NodesServiceRunFixRequestSchema;
+    output: typeof NodesServiceRunFixResponseSchema;
+  },
+  /**
+   * FixRun returns an APPROVED node's latest run of a fix, going on or
+   * ended, which the node keeps in memory until its next run or its
+   * daemon's restart. Access: session. NotFound when no APPROVED node has
+   * the id; Unavailable, "<node> is offline", when the node is not
+   * connected; InvalidArgument when the id is not a canonical UUID.
+   *
+   * @generated from rpc homestead.v1.NodesService.FixRun
+   */
+  fixRun: {
+    methodKind: "unary";
+    input: typeof NodesServiceFixRunRequestSchema;
+    output: typeof NodesServiceFixRunResponseSchema;
+  },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_public, 4);
 
@@ -1910,4 +2902,112 @@ export const SecretsService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_public, 5);
+
+/**
+ * WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
+ * container is a Podman container, stored as a Quadlet file, and runs on
+ * every node that has Podman. Its name is a DNS label: lowercase letters,
+ * digits and "-", 1 to 63 characters, starting and ending with a letter or
+ * digit, and not "new". A definition is a file of at most 64 KiB, or the
+ * fields of the form, from which the file is made; what is stored is always
+ * a file. A definition that breaks a rule, or a name that does, is
+ * InvalidArgument, and its message lists each problem as "line N: ..." (a
+ * problem of the file as a whole has no line). Create, Update and Remove
+ * write to the cluster, and need write access, whatever the credential:
+ * while the cluster is open (see above), they are allowed with no
+ * credential, and so is anyone on the network who can reach a node to run
+ * any container as root on every node with Podman.
+ *
+ * @generated from service homestead.v1.WorkloadsService
+ */
+export const WorkloadsService: GenService<{
+  /**
+   * Create stores a new container, which every node with Podman then runs.
+   * Access: write. AlreadyExists, "a container called X exists", when the
+   * name is in use. Returns the version of what it stored.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.Create
+   */
+  create: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceCreateRequestSchema;
+    output: typeof WorkloadsServiceCreateResponseSchema;
+  },
+  /**
+   * Update replaces a container's definition, the fields it shows or the
+   * whole file. A container given as fields keeps every line of its file
+   * that no field names. Access: write. NotFound when no container has the
+   * name; Aborted, "this container changed since you opened it", when
+   * version is not the stored one, so that two people editing one container
+   * cannot silently undo each other. Returns the new version.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.Update
+   */
+  update: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceUpdateRequestSchema;
+    output: typeof WorkloadsServiceUpdateResponseSchema;
+  },
+  /**
+   * Remove removes a container, which every node then stops and removes.
+   * Access: write. NotFound when no container has the name.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.Remove
+   */
+  remove: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceRemoveRequestSchema;
+    output: typeof WorkloadsServiceRemoveResponseSchema;
+  },
+  /**
+   * FieldsFromFile reads the form's fields out of a file. A file with
+   * problems is not an error: the problems come back, and the fields are
+   * empty. Access: read.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.FieldsFromFile
+   */
+  fieldsFromFile: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceFieldsFromFileRequestSchema;
+    output: typeof WorkloadsServiceFieldsFromFileResponseSchema;
+  },
+  /**
+   * FileFromFields makes the file for the form's fields, by editing
+   * current_file when it is given, so that every line the fields do not
+   * name stays as it was. Fields with problems are not an error: the
+   * problems come back, and the file is empty. Access: read.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.FileFromFields
+   */
+  fileFromFields: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceFileFromFieldsRequestSchema;
+    output: typeof WorkloadsServiceFileFromFieldsResponseSchema;
+  },
+  /**
+   * List returns every container, ordered by name. Access: read.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.List
+   */
+  list: {
+    methodKind: "unary";
+    input: typeof WorkloadsServiceListRequestSchema;
+    output: typeof WorkloadsServiceListResponseSchema;
+  },
+  /**
+   * Watch streams the containers: the first message is the whole view, and
+   * each later one the whole view again, sent only when it differs from the
+   * last one sent. It is checked every few seconds and as a container, a
+   * node, a token or a session is stored. Access: read. Like NodesService's,
+   * the stream may end at any time, and the caller calls Watch again.
+   *
+   * @generated from rpc homestead.v1.WorkloadsService.Watch
+   */
+  watch: {
+    methodKind: "server_streaming";
+    input: typeof WorkloadsServiceWatchRequestSchema;
+    output: typeof WorkloadsServiceWatchResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_homestead_v1_public, 6);
 

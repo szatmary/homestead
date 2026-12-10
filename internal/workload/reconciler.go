@@ -1,0 +1,572 @@
+package workload
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/failurelog"
+)
+
+// PassInterval is how often the reconciler runs a pass when nothing else
+// calls for one.
+const PassInterval = 10 * time.Second
+
+// StartLimit is the least time between two starts the reconciler gives a
+// container's unit, so one that keeps failing is started again once a
+// minute, not on every pass. A changed file lifts it: its unit is
+// restarted at once.
+const StartLimit = time.Minute
+
+// ReloadLimit is the least time between two reloads the reconciler makes
+// while a problem elsewhere keeps a container's unit away
+// (Refusal.Elsewhere): once that problem is fixed, the next reload makes the
+// unit, and the container starts, with no reload by hand (spec §6.12). A
+// changed file reloads at once.
+const ReloadLimit = time.Minute
+
+// The calls for the node as a whole that a pass makes, as their failures
+// name them.
+const (
+	callList   = "listing this node's containers"
+	callReload = "reloading the engine"
+)
+
+// Reconciler runs this node's containers through its Engine, and reports
+// the state of each (spec §6.4). Its inputs are the containers the node is
+// to run (SetList), the Doctor's checks (SetChecks), and the containers
+// whose files the engine has installed. Run makes the node match them, a
+// pass at a time.
+//
+// Until SetChecks, it does not know whether the node can run containers:
+// it touches nothing, and reports nothing. Until SetList, the node has no
+// list yet, which is never taken for an empty one (step 1).
+type Reconciler struct {
+	engine Engine
+	clock  clock.Clock
+	// nodeFailures logs the failures of the calls for the node as a whole,
+	// by call; containerFailures those of the calls for each container, by
+	// container.
+	nodeFailures      *failurelog.Log[string]
+	containerFailures *failurelog.Log[string]
+	due               chan struct{} // a pass is called for; holds one
+	running           atomic.Bool   // whether Run runs
+
+	mu       sync.Mutex
+	list     []Spec         // the containers the node is to run
+	listed   bool           // whether SetList has been called
+	checks   []doctor.Check // the Doctor's latest checks
+	checked  bool           // whether SetChecks has been called
+	statuses []Status       // as the last pass found them, sorted by name
+
+	// Only Run's goroutine uses the rest.
+	containers map[string]*container // what the passes remember of each container
+	// reloadDue is whether a file changed or was removed, or a reload
+	// failed, and the engine has not reloaded since. It is true at first: a
+	// daemon that stopped between a write and its reload left one due, and
+	// the file it wrote is no change to the next.
+	reloadDue bool
+	reloaded  time.Time // when the reconciler last reloaded the engine; zero until it has
+	// refusals reads the engine's Refusals for the pass that runs, once at
+	// most: the first container that needs them reads them, and the answer,
+	// or the error, serves every other.
+	refusals func() (Refusals, error)
+}
+
+// container is what the reconciler remembers of a container between
+// passes, since the daemon started.
+type container struct {
+	restartDue  bool      // its file changed, and its unit has not been restarted since
+	lastStart   time.Time // the last start given its unit since its file last changed; zero if none
+	startErr    error     // the error of that start, while its unit still needs one
+	seenRunning bool      // whether its unit has been seen to run (observe)
+	restarts    int       // Status.Restarts
+	systemdSeen bool      // whether its unit's SystemdRestarts has been read
+	systemd     int       // its unit's SystemdRestarts, as last read
+	// refusal is the engine's reason for making no unit of its file, read
+	// since the engine last reloaded; nil while none is known. Any reload can
+	// change any unit, and someone else's broken file can be the reason, so
+	// each reload ends every container's. A reload by someone else can make
+	// the unit too, so finding it ends the container's, and a later refusal
+	// is read afresh (spec §6.12).
+	refusal *Refusal
+}
+
+// NewReconciler returns the Reconciler of e. It logs the failures of e's
+// calls to log, at Error, once until their error changes, and their ends at
+// Info.
+func NewReconciler(e Engine, c clock.Clock, log *slog.Logger) *Reconciler {
+	return &Reconciler{
+		engine:            e,
+		clock:             c,
+		nodeFailures:      failurelog.New[string](log, slog.LevelError, ""),
+		containerFailures: failurelog.New[string](log, slog.LevelError, "container"),
+		due:               make(chan struct{}, 1),
+		containers:        map[string]*container{},
+		reloadDue:         true,
+	}
+}
+
+// SetList sets the containers the node is to run, each named once, and
+// calls for a pass. The first call ends "no list yet": from then on, a
+// container not in the list is removed, and an empty list removes every
+// one.
+func (r *Reconciler) SetList(specs []Spec) {
+	r.mu.Lock()
+	r.list, r.listed = slices.Clone(specs), true
+	r.mu.Unlock()
+	r.wake()
+}
+
+// SetChecks sets the Doctor's latest checks, and calls for a pass. A check
+// that failed, a note included, blocks every container (doctor.Blocking).
+func (r *Reconciler) SetChecks(checks []doctor.Check) {
+	r.mu.Lock()
+	r.checks, r.checked = slices.Clone(checks), true
+	r.mu.Unlock()
+	r.wake()
+}
+
+// wake calls for a pass, unless one is called for already.
+func (r *Reconciler) wake() {
+	select {
+	case r.due <- struct{}{}:
+	default: // a pass is called for already
+	}
+}
+
+// Run runs a pass at once, then after each SetList or SetChecks, and every
+// PassInterval, until ctx ends. Passes never overlap, and a pass covers
+// every call for one made before it starts. The engine's failures are the
+// containers' statuses, and logged, never Run's: it returns nil once ctx
+// ends. One Run runs at a time: a second, while one runs, panics.
+func (r *Reconciler) Run(ctx context.Context) error {
+	if !r.running.CompareAndSwap(false, true) {
+		panic("workload: Run: the reconciler runs already")
+	}
+	defer r.running.Store(false)
+	tick := r.clock.NewTicker(PassInterval)
+	defer tick.Stop()
+	for {
+		r.pass(ctx)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-r.due:
+		case <-tick.C():
+		}
+	}
+}
+
+// Statuses returns the status of each container, as the last pass found
+// it, sorted by name. It is a copy, and safe to call from any goroutine.
+func (r *Reconciler) Statuses() []Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.statuses)
+}
+
+// pass runs spec §6.4's steps 1 to 5 once. A pass cut short because ctx
+// ended reports and logs nothing: the node stops, and no call failed.
+func (r *Reconciler) pass(ctx context.Context) {
+	select {
+	case <-r.due: // this pass covers the call for it
+	default:
+	}
+	r.mu.Lock()
+	list, listed, checks, checked := r.list, r.listed, r.checks, r.checked
+	r.mu.Unlock()
+	if !checked {
+		return
+	}
+	if check, blocked := doctor.Blocking(checks); blocked {
+		r.report(r.blocked(list, check))
+		return
+	}
+	r.refusals = sync.OnceValues(func() (Refusals, error) { return r.engine.Refusals(ctx) })
+	var o *outcome
+	if listed {
+		o = r.runList(ctx, list)
+	} else {
+		o = r.runInstalled(ctx)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	r.log(o)
+	r.report(o.statuses)
+}
+
+// blocked returns the status of each container in list on a node whose
+// failed check is check (step 2): blocked, naming the reason. With no list
+// yet, the node starts nothing, so it reports nothing.
+func (r *Reconciler) blocked(list []Spec, check doctor.Check) []Status {
+	detail := check.Name + ": " + check.Found
+	if check.Note {
+		detail = check.Fix
+	}
+	statuses := make([]Status, len(list))
+	for i, s := range list {
+		statuses[i] = Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: r.container(s.Name).restarts}
+	}
+	return statuses
+}
+
+// runInstalled is a pass with no list yet (step 1): the node runs what its
+// files say, starting each container installed by step 4's rules, and
+// reports those. It writes and removes nothing, and reloads the engine only
+// for a problem elsewhere (reloadForElsewhere).
+func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
+	o := newOutcome()
+	names, err := r.engine.Installed(ctx)
+	o.called(callList, err)
+	if r.reloadForElsewhere() {
+		r.reload(ctx, o) // a failure is the node's, in o
+	}
+	for _, name := range names {
+		o.add(r.runUnit(ctx, name, r.container(name)))
+	}
+	return o
+}
+
+// runList is a pass with a list (steps 3 to 5): it makes the files match
+// list, reloads the engine if any changed, or for a problem elsewhere
+// (reloadForElsewhere), then starts what should run, and reports each
+// container in list.
+func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
+	o := newOutcome()
+	listed := make(map[string]bool, len(list))
+	for _, s := range list {
+		listed[s.Name] = true
+	}
+	for name := range r.containers {
+		if !listed[name] {
+			delete(r.containers, name)
+		}
+	}
+
+	installed, err := r.engine.Installed(ctx)
+	o.called(callList, err)
+	for _, name := range installed {
+		if listed[name] {
+			continue
+		}
+		if err := r.engine.Remove(ctx, name); err != nil {
+			o.failing[name] = fmt.Errorf("remove it: %w", err)
+			continue
+		}
+		r.reloadDue = true
+	}
+
+	written := make([]string, 0, len(list)) // the containers whose files are the list's
+	for _, s := range list {
+		c := r.container(s.Name)
+		changed, err := r.engine.Write(ctx, s)
+		if err != nil {
+			o.add(c.failed(s.Name, err.Error(), time.Time{}), fmt.Errorf("write its file: %w", err))
+			continue
+		}
+		if changed {
+			c.fileChanged()
+			r.reloadDue = true
+		}
+		written = append(written, s.Name)
+	}
+
+	var reloadErr error
+	if r.reloadDue || r.reloadForElsewhere() {
+		reloadErr = r.reload(ctx, o)
+	}
+
+	for _, name := range written {
+		c := r.container(name)
+		if reloadErr != nil && c.restartDue {
+			// Its unit would restart from its old file: it waits for the
+			// reload, whose failure is logged as the node's.
+			o.add(c.failed(name, reloadErr.Error(), time.Time{}), nil)
+			continue
+		}
+		o.add(r.runUnit(ctx, name, c))
+	}
+	return o
+}
+
+// reload reloads the engine, adding the call to o, and returns its error.
+// Once it reloads, no container's reason for having no unit holds: any
+// reload can change any unit.
+func (r *Reconciler) reload(ctx context.Context, o *outcome) error {
+	err := r.engine.Reload(ctx)
+	o.called(callReload, err)
+	r.reloadDue = err != nil
+	if err == nil {
+		r.reloaded = r.clock.Now()
+		for _, c := range r.containers {
+			c.refusal = nil
+		}
+	}
+	return err
+}
+
+// reloadForElsewhere says whether a reload is due for a problem elsewhere
+// (spec §6.12): a container's unit is not found because of one, as the
+// reason it keeps says, and the reconciler has made no reload for
+// ReloadLimit, or none yet. Its own refused file is no such problem: fixing
+// it writes the file, and the write reloads.
+func (r *Reconciler) reloadForElsewhere() bool {
+	if !r.reloaded.IsZero() && r.clock.Now().Sub(r.reloaded) < ReloadLimit {
+		return false
+	}
+	for _, c := range r.containers {
+		if c.refusal != nil && c.refusal.Elsewhere {
+			return true
+		}
+	}
+	return false
+}
+
+// runUnit starts the container's unit if it should run (step 4), and
+// returns the container's status (step 5), with the error of its call that
+// failed, if one did.
+func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (Status, error) {
+	u, err := r.read(ctx, name, c)
+	if err != nil || !u.Found {
+		return r.unitStatus(ctx, name, c, u, err)
+	}
+	if !c.needsStart(u) {
+		c.startErr = nil // the unit needs no start now: a failed one is over
+		return c.status(name, u, nil)
+	}
+	now := r.clock.Now()
+	if !c.mayStart(now) {
+		return c.status(name, u, nil)
+	}
+	restart := c.restartDue
+	err = r.engine.Start(ctx, name, restart)
+	if err != nil && ctx.Err() != nil {
+		// Cut short because the node stops: no failure, and no start that
+		// holds the next back. The next pass reads the unit and decides.
+		return c.status(name, u, nil)
+	}
+	c.lastStart, c.startErr = now, err
+	if c.startErr != nil {
+		return c.status(name, u, nil)
+	}
+	c.started(restart)
+	u, err = r.read(ctx, name, c)
+	return r.unitStatus(ctx, name, c, u, err)
+}
+
+// unitStatus returns the container's status from what reading its unit
+// returned, u or err, with the error of its call that failed, if one did. A
+// unit that is not found is refused (step 5).
+func (r *Reconciler) unitStatus(ctx context.Context, name string, c *container, u UnitState, err error) (Status, error) {
+	if err == nil && !u.Found {
+		return r.refused(ctx, name, c, u)
+	}
+	return c.status(name, u, err)
+}
+
+// refused returns the status of a container whose unit is not found, u:
+// failed, with the engine's reason, read once a pass for every container that
+// needs one (refusals). Nothing starts it until a reload makes its unit. A
+// unit that still runs, from a file since refused, is stopped first: the node
+// runs what the file says, or nothing (spec §6.12). That stop is no restart.
+func (r *Reconciler) refused(ctx context.Context, name string, c *container, u UnitState) (Status, error) {
+	if u.Active != "inactive" {
+		if err := r.engine.Stop(ctx, name); err != nil {
+			return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit: %w", err)
+		}
+	}
+	if c.refusal == nil {
+		refusals, err := r.refusals()
+		if err != nil {
+			detail := "no unit was made from the file, and reading why failed: " + err.Error()
+			return c.failed(name, detail, time.Time{}), fmt.Errorf("read why no unit was made: %w", err)
+		}
+		refusal := refusals(name)
+		c.refusal = &refusal
+	}
+	return c.failed(name, c.refusal.Detail, time.Time{}), nil
+}
+
+// read reads the container's unit, and takes in what it says. A unit found
+// ends the container's reason for having none.
+func (r *Reconciler) read(ctx context.Context, name string, c *container) (UnitState, error) {
+	u, err := r.engine.State(ctx, name)
+	if err == nil && u.Found {
+		c.observe(u)
+		c.refusal = nil
+	}
+	return u, err
+}
+
+// container returns what the reconciler remembers of the container name,
+// which it remembers from now on if it did not.
+func (r *Reconciler) container(name string) *container {
+	c, ok := r.containers[name]
+	if !ok {
+		c = &container{}
+		r.containers[name] = c
+	}
+	return c
+}
+
+// log logs the failures in o, and the ends of those o no longer has.
+func (r *Reconciler) log(o *outcome) {
+	for _, c := range o.calls {
+		if c.err != nil {
+			r.nodeFailures.Failed(c.call, c.call+" failed", c.err)
+		} else {
+			r.nodeFailures.Recovered(c.call, c.call+" works again")
+		}
+	}
+	r.containerFailures.Settle(o.failing, "an engine call for the container failed", "the engine's calls for the container work again")
+}
+
+// report keeps statuses, sorted by name, for Statuses.
+func (r *Reconciler) report(statuses []Status) {
+	slices.SortFunc(statuses, func(a, b Status) int { return strings.Compare(a.Name, b.Name) })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statuses = statuses
+}
+
+// outcome is what a pass that called the engine found.
+type outcome struct {
+	statuses []Status
+	calls    []nodeCall       // the calls for the node as a whole, in the order made
+	failing  map[string]error // the failed call of each container, by container
+}
+
+// nodeCall is a call for the node as a whole, and its error: nil if it
+// worked.
+type nodeCall struct {
+	call string
+	err  error
+}
+
+func newOutcome() *outcome {
+	return &outcome{failing: map[string]error{}}
+}
+
+// called adds call, a call for the node as a whole, and err, its error: nil
+// if it worked.
+func (o *outcome) called(call string, err error) {
+	o.calls = append(o.calls, nodeCall{call, err})
+}
+
+// add adds s, a container's status, and err, the container's failed call,
+// if one failed.
+func (o *outcome) add(s Status, err error) {
+	o.statuses = append(o.statuses, s)
+	if err != nil {
+		o.failing[s.Name] = err
+	}
+}
+
+// fileChanged takes in that the container's file changed: its unit is to
+// be restarted, at once. The reason the old file got no unit ends with the
+// reload the change calls for.
+func (c *container) fileChanged() {
+	c.restartDue = true
+	c.lastStart = time.Time{}
+}
+
+// needsStart says whether the container's unit, in state u, is to be
+// started (step 4): restarted, if its file changed since it last was, or
+// started, if it is inactive or failed.
+func (c *container) needsStart(u UnitState) bool {
+	return c.restartDue || u.Active == "inactive" || u.Active == "failed"
+}
+
+// mayStart says whether the container's unit may be started at now:
+// StartLimit after its last start.
+func (c *container) mayStart(now time.Time) bool {
+	return c.lastStart.IsZero() || now.Sub(c.lastStart) >= StartLimit
+}
+
+// started takes in a start the reconciler gave the container's unit. It is
+// a restart of the container unless it was the first start of a changed
+// file, or the unit was never seen to run.
+func (c *container) started(restart bool) {
+	switch {
+	case restart:
+		c.restartDue = false
+	case c.seenRunning:
+		c.restarts++
+	}
+}
+
+// observe takes in what u says of the container's unit: whether it runs, or
+// ran since the reconciler last started it, and systemd's own restarts of
+// it. A unit that became active after that start, by u.ActiveSince, which
+// systemd keeps once the unit is no longer active, ran: one that crashes
+// within a pass of its start is a run, and its next start a restart. One
+// that never became active, as when its image cannot be pulled, did not
+// run. Both times are the machine's wall clock. systemd's restarts before
+// the daemon started are not counted, and a count lower than the last read
+// began again from zero, at a start of the unit.
+func (c *container) observe(u UnitState) {
+	if isRunning(u.Active) || !c.lastStart.IsZero() && !u.ActiveSince.Before(c.lastStart) {
+		c.seenRunning = true
+	}
+	switch {
+	case !c.systemdSeen:
+	case u.SystemdRestarts >= c.systemd:
+		c.restarts += u.SystemdRestarts - c.systemd
+	default:
+		c.restarts += u.SystemdRestarts
+	}
+	c.systemdSeen, c.systemd = true, u.SystemdRestarts
+}
+
+// status returns the container's status, by spec §6.4's table, from what
+// reading its unit returned, u, which is found, or err, and from its last
+// start. It returns the error of the container's call that failed, too: the
+// read, or the start.
+func (c *container) status(name string, u UnitState, err error) (Status, error) {
+	switch {
+	case err != nil:
+		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its unit's state: %w", err)
+	case c.startErr != nil:
+		return c.failed(name, c.startErr.Error(), c.nextStart()), fmt.Errorf("start its unit: %w", c.startErr)
+	}
+	s := Status{Name: name, Restarts: c.restarts}
+	switch {
+	case isRunning(u.Active):
+		s.State, s.RunningSince = StateRunning, u.ActiveSince
+	case u.Active == "activating":
+		s.State = StateStarting
+	case u.Active == "inactive" || u.Active == "deactivating":
+		s.State = StateStopped
+	case u.Active == "failed":
+		s.State, s.Detail, s.NextStart = StateFailed, u.Result, c.nextStart()
+	default:
+		s.State, s.Detail = StateFailed, fmt.Sprintf("systemd reports the unit's state as %q", u.Active)
+	}
+	return s, nil
+}
+
+// failed returns the container's status, failed for detail, its unit to be
+// started again at next: zero if no start is due at a time.
+func (c *container) failed(name, detail string, next time.Time) Status {
+	return Status{Name: name, State: StateFailed, Detail: detail, Restarts: c.restarts, NextStart: next}
+}
+
+// nextStart is when the container's unit may be started again: StartLimit
+// after its last start.
+func (c *container) nextStart() time.Time {
+	return c.lastStart.Add(StartLimit)
+}
+
+// isRunning says whether systemd's ActiveState active is a running unit's.
+func isRunning(active string) bool {
+	return active == "active" || active == "reloading"
+}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
@@ -35,7 +36,7 @@ func (c *Core) hintCachedPeers() error {
 // its error changes, and tried again at the next change: the node runs on,
 // and would start again from the addresses last saved.
 func (c *Core) savePeers(ctx context.Context) error {
-	failures := newFailureLog[struct{}](c.cfg.Log, slog.LevelError, "")
+	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelError, "")
 	var saved []membership.PeerAddr
 	for {
 		changed := c.table.AddrsChanged()
@@ -45,9 +46,9 @@ func (c *Core) savePeers(ctx context.Context) error {
 				peers[i] = nodefiles.Peer{ID: p.ID, Addr: p.Addr}
 			}
 			if err := nodefiles.SavePeers(c.cfg.DataDir, peers); err != nil {
-				failures.failed(struct{}{}, "saving this node's peer addresses failed: it runs on, and would start again from the addresses last saved", err)
+				failures.Failed(struct{}{}, "saving this node's peer addresses failed: it runs on, and would start again from the addresses last saved", err)
 			} else {
-				failures.recovered(struct{}{}, "saving this node's peer addresses works again")
+				failures.Recovered(struct{}{}, "saving this node's peer addresses works again")
 				saved = known
 			}
 		}

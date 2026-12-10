@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/daemon"
@@ -20,6 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -215,4 +217,164 @@ func (w withoutCaller) Members(_ context.Context, _ *pb.MembersRequest, stream p
 		return connect.NewError(connect.CodeInternal, fmt.Sprintf("the leader's own record: %v, %v", ok, err))
 	}
 	return stream.Send(&pb.MembersResponse{Members: []*pb.Record{replication.ToProto(r)}})
+}
+
+// workloadKey is the key of the workload record named name.
+func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
+
+// writeWorkload has core write the every-node workload name, defined by the
+// example hello file.
+func writeWorkload(t *testing.T, core *daemon.Core, name string) {
+	t.Helper()
+	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(workloadKey(name), value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// workloadIDs returns the IDs of the workload records of msg, in order.
+func workloadIDs(msg *pb.MembersResponse) []string {
+	var ids []string
+	for _, r := range msg.GetWorkloads() {
+		ids = append(ids, r.GetId())
+	}
+	return ids
+}
+
+// Members sends the live workload records with the member list, with their
+// stamps and in key order, and a worker that follows it gets them as the
+// store holds them.
+func TestMembersSendsWorkloads(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "web")
+	writeWorkload(t, l.core, "hello")
+	writeWorkload(t, l.core, "gone")
+	if err := l.core.Delete(workloadKey("gone")); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := l.members(t, t.Context()).Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := workloadIDs(msg), []string{"hello", "web"}; !slices.Equal(got, want) {
+		t.Fatalf("the list carries the workloads %v, want the live ones, %v", got, want)
+	}
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := l.core.Store().List(store.KindWorkload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(list.Workloads, want) {
+		t.Fatalf("MemberList.Workloads = %+v, want the leader's records, with their stamps, %+v", list.Workloads, want)
+	}
+}
+
+// Members sends the list again after a workload is written and after one is
+// deleted, which shows as the record's absence.
+func TestMembersResendsOnWorkloadChange(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	stream := l.members(t, t.Context())
+	receive := func() []string {
+		msg, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return workloadIDs(msg)
+	}
+	if got := receive(); len(got) != 0 {
+		t.Fatalf("the first list carries the workloads %v, want none", got)
+	}
+	writeWorkload(t, l.core, "hello")
+	if got := receive(); !slices.Equal(got, []string{"hello"}) {
+		t.Fatalf("the list after a write carries the workloads %v, want [hello]", got)
+	}
+	if err := l.core.Delete(workloadKey("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(); len(got) != 0 {
+		t.Fatalf("the list after a deletion carries the workloads %v, want none", got)
+	}
+}
+
+// withWorkloads serves the leader's member list with workloads added to it,
+// as sent.
+type withWorkloads struct {
+	pbconnect.UnimplementedPeerServiceHandler
+	core      *daemon.Core
+	workloads []*pb.Record
+}
+
+func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
+	nodes, err := w.core.Store().List(store.KindNode)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err.Error())
+	}
+	msg := &pb.MembersResponse{Workloads: w.workloads}
+	for _, r := range nodes {
+		msg.Members = append(msg.Members, replication.ToProto(r))
+	}
+	return stream.Send(msg)
+}
+
+// FollowMembers ends with an error at a list that names a workload twice,
+// and the error names it.
+func TestCheckListRefusesWorkloadNamedTwice(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "hello")
+	good, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	if err != nil || !ok {
+		t.Fatalf("the leader's workload: %v, %v", ok, err)
+	}
+	rec := replication.ToProto(good)
+	addr := servePeer(t, l.server, withWorkloads{core: l.core, workloads: []*pb.Record{rec, rec}})
+	err = join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+		t.Error("FollowMembers applied a list that names a workload twice")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "hello") {
+		t.Fatalf("FollowMembers = %v, want an error naming the workload hello", err)
+	}
+}
+
+// FollowMembers ends with an error at a list that carries a workload record
+// that records.Check refuses, a deletion marker, or a record of another kind.
+func TestCheckListRefusesBadWorkload(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "hello")
+	good, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	if err != nil || !ok {
+		t.Fatalf("the leader's workload: %v, %v", ok, err)
+	}
+	node, ok, err := l.core.Store().Lookup(nodeKey(l.worker.ID))
+	if err != nil || !ok {
+		t.Fatalf("the leader's record of the worker: %v, %v", ok, err)
+	}
+	notAWorkload := good
+	notAWorkload.Value = []byte("not a workload record")
+	deleted := store.Record{Key: workloadKey("hello"), Stamp: good.Stamp, Deleted: true}
+	for name, tc := range map[string]struct {
+		rec  store.Record
+		want string
+	}{
+		"a value that is no workload record": {notAWorkload, "workload record"},
+		"a deletion marker":                  {deleted, "not a live workload record"},
+		"a node record":                      {node, "not a live workload record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, workloads: []*pb.Record{replication.ToProto(tc.rec)}})
+			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+				t.Error("FollowMembers applied a list with a bad workload record")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("FollowMembers = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
 }

@@ -1,0 +1,2 @@
+quadlet-generator[812]: Loading source unit file /etc/containers/systemd/homestead-whoami.container
+quadlet-generator[812]: converting "homestead-whoami.container": unsupported key 'Memory' in group 'Container' in /etc/containers/systemd/homestead-whoami.container

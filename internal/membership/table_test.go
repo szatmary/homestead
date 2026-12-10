@@ -887,6 +887,60 @@ func TestPeersAreCopies(t *testing.T) {
 	}
 }
 
+func TestPeerCopiesNewSlices(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, doctored(), clk.Now()))
+	p, _ := tb.Peer(a)
+	p.Checks[0].Name = "changed"
+	p.Workloads[0].Name = "changed"
+	connected := tb.Connected()
+	connected[0].Checks[0].Name = "changed"
+	connected[0].Workloads[0].Name = "changed"
+	again, _ := tb.Peer(a)
+	if again.Checks[0].Name != "Podman" || again.Workloads[0].Name != "web" {
+		t.Fatalf("changing a returned Peer changed the table: %+v", again)
+	}
+}
+
+// A peer's Version is its last heartbeat's, and a new one is no table
+// change.
+func TestPeerHasVersion(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	r := idle
+	r.Version = "v0.3.0"
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	if p, _ := tb.Peer(a); p.Version != "v0.3.0" {
+		t.Fatalf("Peer.Version = %q, want v0.3.0", p.Version)
+	}
+	changed := tb.OnChange()
+	clk.Advance(Interval)
+	r.Version = "v0.4.0"
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	if closed(changed) {
+		t.Fatal("a heartbeat that changed only Version fired OnChange")
+	}
+	if p, _ := tb.Peer(a); p.Version != "v0.4.0" {
+		t.Fatalf("Peer.Version = %q after the next heartbeat, want v0.4.0", p.Version)
+	}
+}
+
+func TestChecksChangeIsNoTableChange(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, idle, clk.Now()))
+	changed := tb.OnChange()
+	clk.Advance(Interval)
+	tb.Observe(heartbeat(a, doctored(), clk.Now()))
+	if closed(changed) {
+		t.Fatal("a heartbeat that changed only Checks and Workloads fired OnChange")
+	}
+	if p, _ := tb.Peer(a); len(p.Checks) != 3 || len(p.Workloads) != 5 {
+		t.Fatalf("the table did not keep the new report: %+v", p)
+	}
+}
+
 func TestObserveRefusesInvalidHeartbeats(t *testing.T) {
 	tests := []struct {
 		name string

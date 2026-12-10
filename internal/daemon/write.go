@@ -30,26 +30,58 @@ var (
 // one that does not is an error, and nothing is written. A node record is
 // refused (errNodeRecord): UpdateNode writes those.
 func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
-	return c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky})
+	_, err := c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky}, nil)
+	return err
+}
+
+// WriteIf writes value at k, as Write does, only if cond returns nil for the
+// live record at k (ok false: none). cond runs under writeMu, so no write
+// comes between its read and the write: it must neither write nor call
+// anything that does. An error from cond is returned as it is, and nothing
+// is written. It returns the stamp the record was written with, which is the
+// record's version: no other write can have come between.
+func (c *Core) WriteIf(k store.Key, value []byte, cond func(current store.Record, ok bool) error) (hlc.Stamp, error) {
+	return c.requireMember("WriteIf").writeRecord(store.Record{Key: k, Value: value}, cond)
+}
+
+// DeleteIf stores a deletion marker at k, as Delete does, only if cond
+// returns nil for the live record at k, under the rules of WriteIf.
+func (c *Core) DeleteIf(k store.Key, cond func(current store.Record, ok bool) error) error {
+	_, err := c.requireMember("DeleteIf").writeRecord(store.Record{Key: k, Deleted: true}, cond)
+	return err
 }
 
 // Delete stores a deletion marker at k with a fresh stamp, under the rules of
 // Write.
 func (c *Core) Delete(k store.Key) error {
-	return c.requireMember("Delete").writeRecord(store.Record{Key: k, Deleted: true})
+	_, err := c.requireMember("Delete").writeRecord(store.Record{Key: k, Deleted: true}, nil)
+	return err
 }
 
-// errNodeRecord means Write or Delete was asked to write a node record, which
-// only UpdateNode writes.
+// errNodeRecord means Write, WriteIf or Delete was asked to write a node
+// record, which only UpdateNode writes.
 var errNodeRecord = errors.New("daemon: a node record is written only by UpdateNode, which changes the record the store holds")
 
-// writeRecord stores r, a record of any kind but a node record, as Write and
-// Delete describe.
-func (c *Core) writeRecord(r store.Record) error {
+// writeRecord stores r, a record of any kind but a node record, as Write,
+// WriteIf and Delete describe: if cond is not nil, only if it returns nil for
+// the live record at r's key. It returns the stamp r was written with.
+func (c *Core) writeRecord(r store.Record, cond func(current store.Record, ok bool) error) (hlc.Stamp, error) {
 	if r.Key.Kind == store.KindNode {
-		return fmt.Errorf("%w: refused the write of %s/%s", errNodeRecord, r.Key.Kind, r.Key.ID)
+		return hlc.Stamp{}, fmt.Errorf("%w: refused the write of %s/%s", errNodeRecord, r.Key.Kind, r.Key.ID)
 	}
-	return c.write(func(*store.Store) (store.Record, bool, error) { return r, true, nil })
+	return c.write(func(s *store.Store) (store.Record, bool, error) {
+		if cond == nil {
+			return r, true, nil
+		}
+		current, ok, err := s.Get(r.Key)
+		if err != nil {
+			return store.Record{}, false, fmt.Errorf("daemon: read %s/%s: %w", r.Key.Kind, r.Key.ID, err)
+		}
+		if err := cond(current, ok); err != nil {
+			return store.Record{}, false, err
+		}
+		return r, true, nil
+	})
 }
 
 // UpdateNode changes the record of node id, if this node leads. It is the
@@ -81,9 +113,10 @@ type nodeUpdate func(current *pb.NodeRecord) (*pb.NodeRecord, error)
 
 // updateNode is UpdateNode, on a member.
 func (c *Core) updateNode(id uuid.UUID, change nodeUpdate) error {
-	return c.write(func(s *store.Store) (store.Record, bool, error) {
+	_, err := c.write(func(s *store.Store) (store.Record, bool, error) {
 		return nodeChange(s, id, change)
 	})
+	return err
 }
 
 // nodeKey is the store key of node id's record.
@@ -140,28 +173,29 @@ func nodeChange(s *store.Store, id uuid.UUID, change nodeUpdate) (store.Record, 
 // comes between next's reads of the store it is given and the write of the
 // record it returns, and the store is not released (release) before the
 // in-memory state is up to date with the write. next returns false to write
-// nothing.
-func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) error {
+// nothing. It returns the stamp of the record it wrote; none, the zero
+// stamp, if it wrote nothing.
+func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.Stamp, error) {
 	if err := c.checkLeading(); err != nil {
-		return err
+		return hlc.Stamp{}, err
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	h, err := c.writable()
 	if err != nil {
-		return err
+		return hlc.Stamp{}, err
 	}
 	r, ok, err := next(h.store)
 	if err != nil || !ok {
-		return err
+		return hlc.Stamp{}, err
 	}
 	stored, err := put(h.store, h.hlc, r)
 	if err != nil {
-		return err
+		return hlc.Stamp{}, err
 	}
 	// Before applied, which may wake the replicator: it must see the write.
 	c.wroteLeading.Store(true)
-	return c.applied(stored)
+	return stored.Stamp, c.applied(stored)
 }
 
 // writable returns the store this node holds, to write to; writeMu must be
@@ -228,15 +262,17 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
 // view for a node record, the keyring for a key wrap or the setting that
-// names the current data key, and the probation period for its setting.
-// Records of any other kind change nothing here. It is safe to call more
-// than once for the same record.
+// names the current data key, the probation period for its setting, and the
+// reconciler's list for a workload record. Records of any other kind change
+// nothing here. It is safe to call more than once for the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
 		return c.reloadMembers()
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
+	case store.KindWorkload:
+		return c.reloadWorkloads()
 	case store.KindSetting:
 		switch r.Key.ID {
 		case records.SettingProbationSeconds:
@@ -256,7 +292,10 @@ func (c *Core) reload() error {
 	if err := c.refreshKeyring(); err != nil {
 		return err
 	}
-	return c.reloadProbation()
+	if err := c.reloadProbation(); err != nil {
+		return err
+	}
+	return c.reloadWorkloads()
 }
 
 // refreshKeyring refreshes the keyring from the store, reports the wraps for
@@ -290,7 +329,7 @@ func (c *Core) reportUnusable(unusable []secrets.UnusableWrap) {
 	for _, u := range unusable {
 		failing[u.KeyID] = u.Err
 	}
-	c.keyFailures.settle(failing,
+	c.keyFailures.Settle(failing,
 		"a key wrap for this node does not unwrap: the secrets under its data key cannot be opened",
 		"the key wrap for this node no longer fails to unwrap")
 }
@@ -314,9 +353,9 @@ func (c *Core) reloadMembers() error {
 		c.table.Forget(id)
 	}
 	if c.view.holdsOwn() {
-		c.ownRecord.recovered(struct{}{}, "this node's own node record is back in its store: it is a member again")
+		c.ownRecord.Recovered(struct{}{}, "this node's own node record is back in its store: it is a member again")
 	} else {
-		c.ownRecord.failed(struct{}{},
+		c.ownRecord.Failed(struct{}{},
 			"this node's own node record is missing from its store: it runs outside the cluster, and neither replicates nor leads",
 			fmt.Errorf("the store holds no node record of node %s", c.id.ID))
 	}

@@ -1,0 +1,89 @@
+// The store the Frame reads for containers: every container and how each
+// node runs it, kept current by WorkloadsService.Watch, which sends the
+// whole view with each message. It checks every view against public.proto's
+// contract, so the screens can rely on what it holds.
+
+import type { Client } from "@connectrpc/connect";
+import type {
+  Workload,
+  WorkloadFields,
+  WorkloadsService,
+  WorkloadsServiceWatchResponse,
+  WorkloadsView,
+} from "../gen/homestead/v1/public_pb";
+import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { contractError, required } from "./api";
+import { WatchLoop } from "./watch";
+
+// A container as the store holds it: checked against the contract.
+export type HeldWorkload = Workload & { fields: WorkloadFields };
+
+// The view as the store holds it: every container, by name, each once.
+export interface HeldView {
+  readonly workloads: readonly HeldWorkload[];
+}
+
+export class WorkloadsStore {
+  // The latest view; undefined until the first message arrives, and kept
+  // while the stream is down, or once a message broke the contract.
+  view = $state.raw<HeldView | undefined>(undefined);
+  // The stream is open and a view has arrived on it.
+  live = $state.raw(false);
+  // Why the stream last failed; cleared by the next view.
+  error = $state.raw<string | undefined>(undefined);
+
+  readonly #loop: WatchLoop<WorkloadsServiceWatchResponse>;
+
+  constructor(client: Client<typeof WorkloadsService>) {
+    this.#loop = new WatchLoop("WorkloadsStore", " of containers", {
+      open: (signal) => client.watch({}, { signal }),
+      apply: (response) => {
+        this.view = checkedView(required(response.view, "the view in a Watch message"));
+        this.live = true;
+        this.error = undefined;
+      },
+      closed: () => (this.live = false),
+      failed: (text) => (this.error = text),
+    });
+  }
+
+  // Watches until stop, calling Watch again RECONNECT_DELAY_MS after each
+  // stream ends or fails, except after Unauthenticated, which needs a login.
+  start(): void {
+    this.#loop.start();
+  }
+
+  // Ends the stream and any wait to reconnect.
+  stop(): void {
+    this.#loop.stop();
+  }
+}
+
+// The view, checked against what public.proto promises of it. A container
+// may set a variable twice, or publish a host port twice, as its file may:
+// those are no break.
+function checkedView(view: WorkloadsView): HeldView {
+  const names = new Set<string>();
+  const workloads = view.workloads.map((w) => {
+    if (names.has(w.name)) throw contractError(`Watch sent two containers called ${w.name}`);
+    names.add(w.name);
+    return checkedWorkload(w);
+  });
+  return { workloads };
+}
+
+function checkedWorkload(w: Workload): HeldWorkload {
+  const fields = required(w.fields, `the fields of ${w.name}`);
+  if (fields.placement === WorkloadPlacement.UNSPECIFIED) {
+    throw contractError(`the placement of ${w.name} is UNSPECIFIED`);
+  }
+  const nodes = new Set<string>();
+  for (const on of w.nodes) {
+    if (nodes.has(on.nodeId)) throw contractError(`${w.name} has two rows for node ${on.nodeId}`);
+    nodes.add(on.nodeId);
+    if (on.state === WorkloadState.UNSPECIFIED) {
+      throw contractError(`the state of ${w.name} on node ${on.nodeId} is UNSPECIFIED`);
+    }
+  }
+  return { ...w, fields };
+}

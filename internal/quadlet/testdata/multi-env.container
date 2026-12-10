@@ -1,0 +1,8 @@
+[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/library/nginx:latest
+Environment=A=1 B="two words" C='it''s' D=
+Environment=E=a\"b
+Environment=F=50% G=$HOME

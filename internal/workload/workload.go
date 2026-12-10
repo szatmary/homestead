@@ -1,0 +1,159 @@
+// Package workload runs this node's containers: its Reconciler makes the
+// node's Engine run the containers the cluster's workload records ask for,
+// and reports the state of each (spec §6.4). The Engine is what runs them;
+// package workload/podman is the one this slice has, Podman with systemd.
+package workload
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/szatmary/homestead/internal/doctor"
+)
+
+// State is the state of a container on a node, as the node reports it.
+type State int
+
+const (
+	// StateRunning: its unit is active.
+	StateRunning State = iota + 1
+	// StateStarting: its unit is activating, which includes pulling its
+	// image.
+	StateStarting
+	// StateStopped: its unit is inactive; a pass starts it.
+	StateStopped
+	// StateFailed: its unit failed, or the node could not run it; the
+	// Detail says why.
+	StateFailed
+	// StateBlocked: the node cannot run containers; the Detail names the
+	// reason.
+	StateBlocked
+)
+
+// String returns the state's name: running, for one.
+func (s State) String() string {
+	switch s {
+	case StateRunning:
+		return "running"
+	case StateStarting:
+		return "starting"
+	case StateStopped:
+		return "stopped"
+	case StateFailed:
+		return "failed"
+	case StateBlocked:
+		return "blocked"
+	}
+	return fmt.Sprintf("State(%d)", int(s))
+}
+
+// Status is what a node reports of one of its containers.
+type Status struct {
+	Name         string
+	State        State
+	Detail       string    // why it failed, or is blocked
+	RunningSince time.Time // set when running
+	Restarts     int       // how often it stopped or failed and was started again, since the daemon started on the node
+	NextStart    time.Time // set when failed and its unit is to be started again
+}
+
+// Spec is a container the node is to run. Its Quadlet is the stored file
+// through quadlet.Quadlet.
+type Spec struct {
+	Name    string
+	Quadlet []byte
+}
+
+// UnitState is what systemd says of a container's unit.
+type UnitState struct {
+	Found           bool      // false if the unit has no file: Podman's quadlet generator made none of the container's, or it is gone
+	Active          string    // systemd's ActiveState: "active", "activating", "inactive", "failed", …; read when Found is false too, since systemd keeps running a unit from a file since refused or removed; "inactive" if systemd has no such unit
+	Result          string    // systemd's Result: "exit-code", for one
+	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
+	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
+}
+
+// Refusal is why the engine made no unit of a container's file.
+type Refusal struct {
+	Detail string // why, as the page shows it; never ""
+	// Elsewhere says the reason is a problem outside the container's file,
+	// such as someone else's file that Podman cannot read: once that is
+	// fixed, a reload makes the unit, with no change to the file.
+	Elsewhere bool
+}
+
+// Refusals gives the Refusal of the container name, from one reading of
+// every file (Engine.Refusals).
+type Refusals func(name string) Refusal
+
+// ErrForeignFile refuses to overwrite a file that Homestead did not write.
+var ErrForeignFile = errors.New("workload: a file Homestead did not write has this container's name")
+
+// Engine runs containers on this node, each from a file Homestead writes,
+// as a unit the engine makes of it. Each method that takes a container's
+// name finds its file and its unit by it.
+type Engine interface {
+	// Checks runs the Doctor's checks of what the engine needs on this node.
+	Checks(ctx context.Context) []doctor.Check
+	// Installed returns the names of the containers whose files Homestead
+	// wrote.
+	Installed(ctx context.Context) ([]string, error)
+	// Write writes the file of s, unless it holds that already: changed
+	// says whether it did. A file that Homestead did not write is not
+	// overwritten: it is an error wrapping ErrForeignFile.
+	Write(ctx context.Context, s Spec) (changed bool, err error)
+	// Remove stops the container's unit if it is not inactive, then deletes
+	// its file. It may run for several containers at once (RemoveAll).
+	Remove(ctx context.Context, name string) error
+	// Stop stops the container's unit if it is not inactive, and waits for
+	// the stop to end, as Remove does before it deletes the file.
+	Stop(ctx context.Context, name string) error
+	// Reload makes the engine take in the files as they are now, making a
+	// unit of each.
+	Reload(ctx context.Context) error
+	// Start starts the container's unit, or restarts it if restart is true,
+	// which starts it if it is stopped. It returns once the start is queued,
+	// and does not wait for its result, which may take minutes while an
+	// image downloads: State says how the start goes.
+	Start(ctx context.Context, name string, restart bool) error
+	// State reads the container's unit.
+	State(ctx context.Context, name string) (UnitState, error)
+	// Refusals reads why the engine made no unit of each file as the files
+	// are now: in Podman's case, from one dry run of its generator, which
+	// reads them all (spec §6.12). Its answer gives a reason for any
+	// container, never "". The reconciler calls it at most once a pass, when
+	// a container whose unit is not found has no reason kept: so once after
+	// each reload, its answer serving every such container, and again only
+	// once it failed, or a reload by someone else took a unit away.
+	Refusals(ctx context.Context) (Refusals, error)
+}
+
+// RemoveAll stops and deletes every container whose file Homestead wrote
+// on this node, then reloads the engine: what a node does as it leaves its
+// cluster (spec §6.4, "Leaving"). It removes them all at once, since each
+// removal waits for its unit to stop: a bound on ctx then bounds the slowest
+// stop, not the sum of them. It goes on past a container it cannot remove,
+// and returns every error, joined.
+func RemoveAll(ctx context.Context, e Engine) error {
+	names, err := e.Installed(ctx)
+	if err != nil {
+		return fmt.Errorf("workload: remove every container: list them: %w", err)
+	}
+	errs := make([]error, len(names)) // by name; nil for one removed
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			if err := e.Remove(ctx, name); err != nil {
+				errs[i] = fmt.Errorf("workload: remove container %s: %w", name, err)
+			}
+		})
+	}
+	wg.Wait()
+	if err := e.Reload(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("workload: remove every container: reload the engine: %w", err))
+	}
+	return errors.Join(errs...)
+}

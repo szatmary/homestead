@@ -14,6 +14,7 @@ import {
   type NodesServiceHistoryResponse,
   type NodesServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
+import { Feed } from "../testing/feed";
 import {
   ELIGIBLE_ID,
   fixtureHistory,
@@ -26,7 +27,8 @@ import {
   WORKER_ID,
 } from "../testing/fixtures";
 import { createClients } from "./api";
-import { ClusterStore, HISTORY_SAMPLES, RECONNECT_DELAY_MS } from "./state.svelte";
+import { ClusterStore, HISTORY_SAMPLES } from "./state.svelte";
+import { RECONNECT_DELAY_MS } from "./watch";
 
 type Event = NodesServiceWatchResponse["event"];
 
@@ -36,57 +38,17 @@ function message(event: Event): NodesServiceWatchResponse {
 
 const snapshot = (): NodesServiceWatchResponse => message({ case: "snapshot", value: fixtureSnapshot() });
 
-type FeedItem = { message: NodesServiceWatchResponse } | { end: true } | { error: unknown };
-
-// One Watch stream, fed by the test.
-class Feed {
-  #items: FeedItem[] = [];
-  #wake: (() => void) | null = null;
-  aborted = false;
-
-  push(m: NodesServiceWatchResponse): void {
-    this.#put({ message: m });
-  }
-  end(): void {
-    this.#put({ end: true });
-  }
-  fail(error: unknown): void {
-    this.#put({ error });
-  }
-  #put(item: FeedItem): void {
-    this.#items.push(item);
-    this.#wake?.();
-  }
-
-  async *serve(signal: AbortSignal): AsyncGenerator<NodesServiceWatchResponse> {
-    signal.addEventListener("abort", () => {
-      this.aborted = true;
-      this.#wake?.();
-    });
-    for (;;) {
-      while (this.#items.length === 0) {
-        if (signal.aborted) return;
-        await new Promise<void>((resolve) => (this.#wake = resolve));
-      }
-      const item = this.#items.shift();
-      if (item === undefined || "end" in item) return;
-      if ("error" in item) throw item.error;
-      yield item.message;
-    }
-  }
-}
-
 interface Harness {
   store: ClusterStore;
-  feeds: Feed[];
+  feeds: Feed<NodesServiceWatchResponse>[];
 }
 
 function harness(history?: (id: string) => Promise<NodesServiceHistoryResponse>): Harness {
-  const feeds: Feed[] = [];
+  const feeds: Feed<NodesServiceWatchResponse>[] = [];
   const transport = fixtureTransport(undefined, {
     nodes: {
       async *watch(_req, ctx) {
-        const feed = new Feed();
+        const feed = new Feed<NodesServiceWatchResponse>();
         feeds.push(feed);
         yield* feed.serve(ctx.signal);
       },
@@ -96,7 +58,7 @@ function harness(history?: (id: string) => Promise<NodesServiceHistoryResponse>)
   return { store: new ClusterStore(createClients(transport).nodes), feeds };
 }
 
-function feed(h: Harness, i: number): Feed {
+function feed(h: Harness, i: number): Feed<NodesServiceWatchResponse> {
   const f = h.feeds[i];
   if (f === undefined) throw new Error(`no Watch call ${i} yet`);
   return f;

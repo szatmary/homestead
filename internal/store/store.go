@@ -21,15 +21,16 @@ import (
 type Kind string
 
 const (
-	KindNode    Kind = "node"
-	KindSecret  Kind = "secret"
-	KindKeyWrap Kind = "keywrap"
-	KindToken   Kind = "token"
-	KindSession Kind = "session"
-	KindSetting Kind = "setting"
+	KindNode     Kind = "node"
+	KindSecret   Kind = "secret"
+	KindKeyWrap  Kind = "keywrap"
+	KindToken    Kind = "token"
+	KindSession  Kind = "session"
+	KindSetting  Kind = "setting"
+	KindWorkload Kind = "workload"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload}
 
 // ErrSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.

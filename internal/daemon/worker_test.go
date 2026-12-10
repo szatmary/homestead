@@ -19,6 +19,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -285,7 +286,7 @@ func TestMembersRunEndedByItsContextIsNoEndOfItsOwn(t *testing.T) {
 		t.Cleanup(worker.client.CloseIdleConnections)
 
 		ctx, cancel := context.WithCancel(t.Context())
-		r := worker.followMembersOf(ctx, first.ID(), firstAddr, newFailureLog[uuid.UUID](cfg.Log, slog.LevelWarn, "peer"))
+		r := worker.followMembersOf(ctx, first.ID(), firstAddr, failurelog.New[uuid.UUID](cfg.Log, slog.LevelWarn, "peer"))
 		cancel()
 		synctest.Wait() // the run has returned
 		select {

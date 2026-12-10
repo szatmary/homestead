@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import App from "./App.svelte";
 import { NodesServiceWatchResponseSchema } from "./gen/homestead/v1/public_pb";
 import { createClients, UNARY_TIMEOUT_MS } from "./lib/api";
-import { RECONNECT_DELAY_MS } from "./lib/state.svelte";
+import { RECONNECT_DELAY_MS } from "./lib/watch";
 import { held } from "./testing/dialog";
 import {
   fixtureSnapshot,
@@ -82,9 +82,9 @@ describe("routing", () => {
     const header = await screen.findByRole("banner");
     expect(header.textContent).toContain("Homestead");
     expect(screen.getByRole("status", { name: "Cluster status" }).textContent).toBe(
-      "1 node offline · 1 node missing the data key",
+      "1 node offline · 1 node missing the data key · 1 Doctor problem",
     );
-    expect(screen.getByRole("navigation").textContent?.replace(/\s+/g, " ").trim()).toBe("Overview Nodes Settings");
+    expect(screen.getByRole("navigation").textContent?.replace(/\s+/g, " ").trim()).toBe("Overview Nodes Workloads Doctor Settings");
   });
 
   it("shows Login when any later call is Unauthenticated", async () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/hlc"
@@ -22,7 +24,8 @@ import (
 )
 
 // memberListOf returns the member list that core serves (join.Server.Members):
-// its APPROVED and REMOVED node records, with their stamps.
+// its APPROVED and REMOVED node records and its live workload records, with
+// their stamps.
 func memberListOf(t *testing.T, core *Core) join.MemberList {
 	t.Helper()
 	recs, err := core.Store().List(store.KindNode)
@@ -39,6 +42,9 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 			list.Members = append(list.Members, nodefiles.Member{ID: uuid.MustParse(n.GetId()), CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
 			list.Records = append(list.Records, r)
 		}
+	}
+	if list.Workloads, err = core.Store().List(store.KindWorkload); err != nil {
+		t.Fatal(err)
 	}
 	return list
 }
@@ -231,7 +237,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 			if _, err := os.Stat(tc.leftover(dir)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("%s: %v, want it removed", tc.leftover(dir), err)
 			}
-			if got := lines.take(); !slices.ContainsFunc(got, func(l string) bool {
+			if got := lines.Take(); !slices.ContainsFunc(got, func(l string) bool {
 				return strings.HasPrefix(l, "WARN removed a file left by a change of this node's role that did not finish") && strings.Contains(l, "file="+tc.leftover(dir))
 			}) {
 				t.Fatalf("logged %q, want a warning that names %s", got, tc.leftover(dir))
@@ -503,5 +509,34 @@ func TestNodeChangesNeedTheLeader(t *testing.T) {
 		if err := change(); !errors.Is(err, ErrNotLeader) {
 			t.Errorf("%s on a node that does not lead = %v, want ErrNotLeader", name, err)
 		}
+	}
+}
+
+// A promoted worker's store holds the workload records its member list
+// carried, with their stamps, as well as the node records.
+func TestPromoteSeedsWorkloads(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+	writeWorkload(t, first, "hello", examples.Hello())
+	key := store.Key{Kind: store.KindWorkload, ID: "hello"}
+	want, ok, err := first.Store().Get(key)
+	if err != nil || !ok {
+		t.Fatalf("the first node's workload record: %v, %v", ok, err)
+	}
+	if _, err := worker.promote(memberListOf(t, first), pb.Priority_PRIORITY_AVOID); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(nodefiles.StorePath(worker.cfg.DataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, ok, err := s.Get(key)
+	if err != nil || !ok {
+		t.Fatalf("the promoted worker's store holds no workload record %s: %v, %v", key.ID, ok, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the promoted worker holds the workload %+v, want the first node's, with its stamp, %+v", got, want)
 	}
 }

@@ -1,0 +1,11 @@
+[Homestead]
+Placement=every-node
+
+[Container]
+Image=docker.io/traefik/whoami:latest
+PublishPort=8089:80
+Environment=TZ=America/Los_Angeles
+Memory=128m
+
+[Service]
+Restart=always

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/secrets"
 )
@@ -82,7 +83,7 @@ type housekeepingJob struct {
 	// wrap sets the job off, beside the interval and the start of a lead.
 	onStoreChange bool
 	run           func(ctx context.Context) error
-	failures      *failureLog[struct{}] // of its runs
+	failures      *failurelog.Log[struct{}] // of its runs
 }
 
 // newHousekeeping returns the housekeeping of c, which holds h. Its jobs
@@ -100,7 +101,7 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 // change sets off if onStoreChange is true. Its failures are logged to c's
 // log.
 func (c *Core) newHousekeepingJob(name string, onStoreChange bool, run func(context.Context) error) *housekeepingJob {
-	return &housekeepingJob{name: name, onStoreChange: onStoreChange, run: run, failures: newFailureLog[struct{}](c.cfg.Log, slog.LevelError, "")}
+	return &housekeepingJob{name: name, onStoreChange: onStoreChange, run: run, failures: failurelog.New[struct{}](c.cfg.Log, slog.LevelError, "")}
 }
 
 // round runs, in turn, every job if all is true, and otherwise the jobs a
@@ -124,7 +125,7 @@ func (hk *housekeeping) round(ctx context.Context, all bool) (leading bool) {
 // this node does not lead, so the job no longer runs here.
 func (hk *housekeeping) stopped() {
 	for _, j := range hk.jobs {
-		j.failures.recovered(struct{}{}, j.name+" stopped: this node does not lead")
+		j.failures.Recovered(struct{}{}, j.name+" stopped: this node does not lead")
 	}
 }
 
@@ -137,11 +138,11 @@ func (j *housekeepingJob) runOnce(ctx context.Context) (leading bool) {
 	err := j.run(ctx)
 	switch {
 	case err == nil:
-		j.failures.recovered(struct{}{}, j.name+" works again")
+		j.failures.Recovered(struct{}{}, j.name+" works again")
 	case errors.Is(err, ErrNotLeader), errors.Is(err, ErrNoLeader):
 		return false
 	case ctx.Err() == nil: // a run cut short because the node stops is no failure either
-		j.failures.failed(struct{}{}, j.name+" failed", err)
+		j.failures.Failed(struct{}{}, j.name+" failed", err)
 	}
 	return true
 }

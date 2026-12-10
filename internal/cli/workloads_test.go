@@ -1,0 +1,178 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+)
+
+// stubWorkloads is a WorkloadsService that lists the containers in listed,
+// and records the calls that change them.
+type stubWorkloads struct {
+	pbconnect.UnimplementedWorkloadsServiceHandler
+	calls  *calls
+	listed []*pb.Workload
+	err    error // what Update answers, when not nil
+}
+
+func (s stubWorkloads) List(context.Context, *pb.WorkloadsServiceListRequest) (*pb.WorkloadsServiceListResponse, error) {
+	s.calls.add("List")
+	return &pb.WorkloadsServiceListResponse{View: &pb.WorkloadsView{Workloads: s.listed}}, nil
+}
+
+func (s stubWorkloads) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
+	s.calls.add(fmt.Sprintf("Create %s %q", req.GetName(), req.GetSource().GetFile()))
+	return &pb.WorkloadsServiceCreateResponse{Version: "v1"}, nil
+}
+
+func (s stubWorkloads) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
+	s.calls.add(fmt.Sprintf("Update %s %s %q", req.GetName(), req.GetVersion(), req.GetSource().GetFile()))
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.WorkloadsServiceUpdateResponse{Version: "v2"}, nil
+}
+
+func (s stubWorkloads) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
+	s.calls.add("Remove " + req.GetName())
+	return &pb.WorkloadsServiceRemoveResponse{}, nil
+}
+
+// workloadUser is a user logged in to a stub node that serves w, and the
+// stub's calls.
+func workloadUser(t *testing.T, w stubWorkloads) (*user, *calls) {
+	t.Helper()
+	s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+		w.calls = c
+		pbconnect.RegisterWorkloadsServiceHandler(rpc, w)
+	})
+	u := userOn(t, t.TempDir())
+	s.loggedIn(t, u, stubToken, stubTokenID)
+	return u, s.calls
+}
+
+// definition writes a quadlet file called fileName, holding content, in a new
+// directory, and returns its path.
+func definition(t *testing.T, fileName, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), fileName)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+const whoami = "[Container]\nImage=traefik/whoami:v1.10\n"
+
+func TestWorkloadAddCreates(t *testing.T) {
+	u, calls := workloadUser(t, stubWorkloads{})
+	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	if want := "Added container hello: one copy on every node with Podman.\n"; r.stdout != want {
+		t.Errorf("workload add = %v, want stdout %q", r, want)
+	}
+	if want := fmt.Sprintf("List, Create hello %q", whoami); calls.String() != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestWorkloadAddReplaces(t *testing.T) {
+	u, calls := workloadUser(t, stubWorkloads{listed: []*pb.Workload{{Name: "other", Version: "x"}, {Name: "hello", Version: "v7"}}})
+	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	if want := "Replaced container hello.\n"; r.stdout != want {
+		t.Errorf("workload add = %v, want stdout %q", r, want)
+	}
+	if want := fmt.Sprintf("List, Update hello v7 %q", whoami); calls.String() != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A container that changed between the List and the Update is the user's to
+// retry: the cluster's message reaches them as it is.
+func TestWorkloadAddReportsAChangedContainer(t *testing.T) {
+	u, _ := workloadUser(t, stubWorkloads{
+		listed: []*pb.Workload{{Name: "hello", Version: "v7"}},
+		err:    connect.NewError(connect.CodeAborted, "this container changed since you opened it"),
+	})
+	r := u.run("", "workload", "add", definition(t, "hello.container", whoami))
+	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "this container changed since you opened it") {
+		t.Errorf("workload add = %v, want exit 1 with the cluster's message", r)
+	}
+}
+
+// A file name that gives no container name is refused before anything is
+// sent: the tool does not even connect.
+func TestWorkloadAddRefusesBadFileName(t *testing.T) {
+	u, calls := workloadUser(t, stubWorkloads{})
+	for fileName, named := range map[string]string{"hello.txt": "hello.txt", "Hello.container": `"Hello"`} {
+		r := u.run("", "workload", "add", definition(t, fileName, whoami))
+		if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, named) {
+			t.Errorf("workload add %s = %v, want exit 1, naming %s", fileName, r, named)
+		}
+	}
+	if calls.String() != "" {
+		t.Errorf("calls = %q, want none", calls)
+	}
+}
+
+func TestWorkloadAddRefusesAMissingFile(t *testing.T) {
+	u, calls := workloadUser(t, stubWorkloads{})
+	r := u.run("", "workload", "add", filepath.Join(t.TempDir(), "hello.container"))
+	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "hello.container") {
+		t.Errorf("workload add of a missing file = %v, want exit 1, naming the file", r)
+	}
+	if calls.String() != "" {
+		t.Errorf("calls = %q, want none", calls)
+	}
+}
+
+func TestWorkloadList(t *testing.T) {
+	var nodes []*pb.WorkloadOnNode
+	for i := 1; i <= 7; i++ {
+		on := &pb.WorkloadOnNode{NodeName: fmt.Sprintf("node-%d", i), State: pb.WorkloadState_WORKLOAD_STATE_RUNNING}
+		if i == 4 {
+			on.State, on.Detail = pb.WorkloadState_WORKLOAD_STATE_BLOCKED, "port 80 is in use"
+		}
+		nodes = append(nodes, on)
+	}
+	u, _ := workloadUser(t, stubWorkloads{listed: []*pb.Workload{
+		{Name: "whoami", Fields: &pb.WorkloadFields{Image: "traefik/whoami:v1.10"}, Nodes: nodes},
+		{Name: "db", Fields: &pb.WorkloadFields{Image: "postgres:17"}, Nodes: []*pb.WorkloadOnNode{
+			{NodeName: "node-1", State: pb.WorkloadState_WORKLOAD_STATE_NO_REPORT},
+			{NodeName: "node-2", State: pb.WorkloadState_WORKLOAD_STATE_OFFLINE},
+		}},
+	}})
+	r := u.succeeds(t, "", "workload", "list")
+	want := "NAME    IMAGE                 NODES\n" +
+		"whoami  traefik/whoami:v1.10  running on 6 of 7 nodes; node-4: blocked (port 80 is in use)\n" +
+		"db      postgres:17           running on 0 of 2 nodes; node-1: no report; node-2: offline\n"
+	if r.stdout != want {
+		t.Errorf("workload list = %q, want %q", r.stdout, want)
+	}
+}
+
+func TestWorkloadListWithNone(t *testing.T) {
+	u, _ := workloadUser(t, stubWorkloads{})
+	r := u.succeeds(t, "", "workload", "list")
+	if want := "No containers.\n"; r.stdout != want {
+		t.Errorf("workload list = %v, want stdout %q", r, want)
+	}
+}
+
+func TestWorkloadRemove(t *testing.T) {
+	u, calls := workloadUser(t, stubWorkloads{})
+	r := u.succeeds(t, "", "workload", "remove", "hello")
+	if want := "Removed container hello.\n"; r.stdout != want {
+		t.Errorf("workload remove = %v, want stdout %q", r, want)
+	}
+	if want := "Remove hello"; calls.String() != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}

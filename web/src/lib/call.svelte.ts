@@ -11,7 +11,8 @@ import { errorText, type Meanings } from "./outcomes";
 
 // The answer of send, or "stale" when it fails with code: a code that means
 // the screen no longer matches the server's state, so the page asks
-// SetupService.Status again instead of showing an error.
+// SetupService.Status again, or the editor offers to reload a container,
+// instead of showing an error.
 export async function staleOn<T>(code: Code, send: () => Promise<T>): Promise<T | "stale"> {
   try {
     return await send();

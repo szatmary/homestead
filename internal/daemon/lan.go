@@ -7,6 +7,7 @@ import (
 	"net"
 
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
 )
 
@@ -142,7 +143,7 @@ type lanWork struct {
 	what     string                                     // the work, as its log lines name it
 	address  func() (net.IP, error)                     // the address the work runs at now
 	work     func(ctx context.Context, ip net.IP) error // runs until ctx ends
-	failures *failureLog[struct{}]
+	failures *failurelog.Log[struct{}]
 
 	run     *workRun // nil while the work does not run
 	ip      net.IP   // the address the run is at
@@ -152,7 +153,7 @@ type lanWork struct {
 // newLANWork returns the lanWork that runs work, named what, at the address
 // that address gives, logging its failures to c's log at level.
 func (c *Core) newLANWork(what string, level slog.Level, address func() (net.IP, error), work func(ctx context.Context, ip net.IP) error) *lanWork {
-	return &lanWork{what: what, address: address, work: work, failures: newFailureLog[struct{}](c.cfg.Log, level, "")}
+	return &lanWork{what: what, address: address, work: work, failures: failurelog.New[struct{}](c.cfg.Log, level, "")}
 }
 
 // look runs the work at its address now, unless it rests: it leaves a run at
@@ -191,7 +192,7 @@ func (w *lanWork) failed() {
 
 // rest logs err, a failure, and rests the work until the next tick.
 func (w *lanWork) rest(err error) {
-	w.failures.failed(struct{}{}, w.what+" failed: the node runs on without it, and tries again", err)
+	w.failures.Failed(struct{}{}, w.what+" failed: the node runs on without it, and tries again", err)
 	w.resting = true
 }
 
@@ -199,7 +200,7 @@ func (w *lanWork) rest(err error) {
 // tick.
 func (w *lanWork) tick() {
 	if w.run != nil {
-		w.failures.recovered(struct{}{}, w.what+" works again")
+		w.failures.Recovered(struct{}{}, w.what+" works again")
 	}
 	w.resting = false
 }
@@ -207,7 +208,7 @@ func (w *lanWork) tick() {
 // idle closes the work's failure, which the work, no longer wanted, does
 // not run to mend, saying why.
 func (w *lanWork) idle(why string) {
-	w.failures.recovered(struct{}{}, w.what+" stopped: "+why)
+	w.failures.Recovered(struct{}{}, w.what+" stopped: "+why)
 }
 
 // stop stops the work, if it runs, and waits for it to return.

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ClusterSnapshotSchema,
+  DoctorCheckSchema,
   NodeSchema,
   NodesServiceWatchResponseSchema,
   SkewedPairSchema,
@@ -16,6 +17,7 @@ import {
   ELIGIBLE_ID,
   fixtureSnapshot,
   fixtureTransport,
+  leaderNode,
   LEADER_ID,
   pendingNode,
   snapshotThenHold,
@@ -104,5 +106,42 @@ describe("Overview", () => {
     renderOverview(create(ClusterSnapshotSchema, { ...fixtureSnapshot(), skewedPairs: [pair] }));
     const line = await screen.findByText(/more than 10 minutes apart/);
     expect([...line.querySelectorAll("bdi")].map((b) => b.textContent)).toEqual(["nuc-office", "pi-garage"]);
+  });
+
+  it("links to the Doctor, and says one problem on one node", async () => {
+    renderOverview();
+    const link = await screen.findByRole("link", { name: "Doctor: 1 problem on 1 node" });
+    expect(link.getAttribute("href")).toBe("#/doctor");
+  });
+
+  it("says when every check passes, and a note is not a problem", async () => {
+    const note = create(DoctorCheckSchema, {
+      name: "Linux",
+      ok: false,
+      found: "darwin",
+      fix: "containers run on Linux nodes only, for now",
+      note: true,
+    });
+    const leader = create(NodeSchema, { ...leaderNode(), checks: [...leaderNode().checks, note] });
+    renderOverview(create(ClusterSnapshotSchema, { nodes: [leader], leaderId: LEADER_ID }));
+    expect(await screen.findByRole("link", { name: "Doctor: all checks pass" })).toBeTruthy();
+  });
+
+  it("does not count the problems of an offline node, which the node list shows", async () => {
+    const offline = create(NodeSchema, { ...leaderNode(), connected: false, leader: false });
+    const failing = create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "install it" });
+    renderOverview(
+      create(ClusterSnapshotSchema, { nodes: [create(NodeSchema, { ...offline, checks: [failing] })], leaderId: "" }),
+    );
+    expect(await screen.findByRole("link", { name: "Doctor: all checks pass" })).toBeTruthy();
+  });
+
+  it("counts the nodes, not the checks, and says problems in the plural", async () => {
+    const failing = (name: string) => create(DoctorCheckSchema, { name, ok: false, found: "no", fix: "fix it" });
+    const leader = create(NodeSchema, { ...leaderNode(), checks: [failing("Podman"), failing("systemd")] });
+    renderOverview(
+      create(ClusterSnapshotSchema, { ...fixtureSnapshot(), nodes: [leader, ...fixtureSnapshot().nodes.filter((n) => n.id !== LEADER_ID)] }),
+    );
+    expect(await screen.findByRole("link", { name: "Doctor: 3 problems on 2 nodes" })).toBeTruthy();
   });
 });

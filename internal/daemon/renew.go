@@ -34,13 +34,13 @@ func (c *Core) renewCerts(ctx context.Context) error {
 		err := c.renewIfDue(ctx)
 		switch {
 		case err == nil:
-			c.renewals.recovered(struct{}{}, "renewing this node's certificates works again")
+			c.renewals.Recovered(struct{}{}, "renewing this node's certificates works again")
 		case errors.Is(err, transport.ErrRemoved):
 			return err
 		case ctx.Err() != nil:
 			return nil
 		default:
-			c.renewals.failed(struct{}{}, "renewing this node's certificates failed; trying again", err)
+			c.renewals.Failed(struct{}{}, "renewing this node's certificates failed; trying again", err)
 			retry = c.cfg.Clock.After(membership.Interval)
 		}
 		select {

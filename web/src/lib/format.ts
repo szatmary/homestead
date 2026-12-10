@@ -1,5 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles and priorities.
+// times, roles, priorities, and containers' states, placements and
+// problems.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -9,8 +10,9 @@ import {
   type Node,
   type NodeDiskUsage,
   type NodeFacts,
+  type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { Priority } from "../gen/homestead/v1/records_pb";
+import { Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -103,6 +105,62 @@ export function dateTime(t: Timestamp): string {
   return `${calendarDate(t)} ${clockTime(t)}`;
 }
 
+// How long a container has been up, from when it started by the node's
+// clock: "40 s", "12 min", "3 h 12 min". A start ahead of now, by clocks
+// that differ, reads as 0 s.
+export function upFor(since: Timestamp, now: Date): string {
+  const seconds = Math.max(0, Math.floor((now.getTime() - timestampDate(since).getTime()) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+// The whole seconds from now until t, rounded up, and 0 once t has passed.
+export function secondsUntil(t: Timestamp, now: Date): number {
+  return Math.max(0, Math.ceil((timestampDate(t).getTime() - now.getTime()) / 1000));
+}
+
+// A container's state on a node, in plain words.
+export function workloadStateName(state: WorkloadState): string {
+  switch (state) {
+    case WorkloadState.RUNNING:
+      return "running";
+    case WorkloadState.STARTING:
+      return "starting";
+    case WorkloadState.STOPPED:
+      return "stopped";
+    case WorkloadState.FAILED:
+      return "failed";
+    case WorkloadState.BLOCKED:
+      return "blocked";
+    case WorkloadState.NO_REPORT:
+      return "no report";
+    case WorkloadState.OFFLINE:
+      return "offline";
+    case WorkloadState.UNSPECIFIED:
+      throw new Error("workloadStateName: UNSPECIFIED; the API always sets a state");
+  }
+}
+
+// Where a container runs, in words.
+export function placementWords(placement: WorkloadPlacement): string {
+  switch (placement) {
+    case WorkloadPlacement.EVERY_NODE:
+      return "One copy on every node with Podman";
+    case WorkloadPlacement.UNSPECIFIED:
+      throw new Error("placementWords: UNSPECIFIED; the API always sets a placement");
+  }
+}
+
+// One thing wrong with a definition, as the API's error messages write it:
+// "line 7: ...", or the message alone for the file or fields as a whole.
+export function problemText(problem: WorkloadProblem): string {
+  return problem.line === 0 ? problem.message : `line ${problem.line}: ${problem.message}`;
+}
+
 // How the page says a node is offline: since when the node serving the page
 // last heard from it, with the full date as a tooltip, or that it has not
 // heard from it since it started (public.proto, Node.last_heard).
@@ -111,6 +169,23 @@ export function offline(lastHeard: Timestamp | undefined): { text: string; title
     return { text: "offline, not heard from since the node serving this page started", title: undefined };
   }
   return { text: `offline since ${clockTime(lastHeard)}`, title: `last heard ${dateTime(lastHeard)}` };
+}
+
+// A pseudo-version that Go records for an untagged build: the commit's first
+// 12 characters follow its 14-digit time, and +dirty marks uncommitted
+// changes.
+const PSEUDO_VERSION = /[-.]\d{14}-([0-9a-f]{12})(\+dirty)?$/;
+
+// How the page shows a node's Homestead version (public.proto, Node.version):
+// a pseudo-version as the commit's first 7 characters, keeping +dirty;
+// any other as it is; with the whole version as a tooltip. An empty version
+// is a node not heard from, or a daemon built before the field.
+export function version(v: string): { text: string; title: string | undefined } {
+  if (v === "") return { text: "version unknown", title: undefined };
+  const pseudo = PSEUDO_VERSION.exec(v);
+  if (pseudo === null) return { text: v, title: v };
+  const [, commit = "", dirty = ""] = pseudo;
+  return { text: `${commit.slice(0, 7)}${dirty}`, title: v };
 }
 
 // A node's machine in one line: system, architecture, cores and memory.

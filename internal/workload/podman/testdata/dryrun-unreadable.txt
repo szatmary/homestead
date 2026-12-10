@@ -1,0 +1,1 @@
+quadlet-generator[812]: error loading "/etc/containers/systemd/homestead-whoami.container", file contains line 1: "Imagee=whoami": invalid line

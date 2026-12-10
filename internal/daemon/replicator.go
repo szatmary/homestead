@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/replication"
@@ -90,7 +91,7 @@ type replicator struct {
 	follow   *run      // the follow under way, if any
 	pausedOn uuid.UUID // the leader whose follow failed, until the next tick
 
-	failures *failureLog[uuid.UUID] // of the merges, by peer
+	failures *failurelog.Log[uuid.UUID] // of the merges, by peer
 }
 
 // newReplicator returns the replicator of c, which holds h, whose merges and
@@ -98,7 +99,7 @@ type replicator struct {
 func newReplicator(ctx context.Context, c *Core, h *holding) *replicator {
 	return &replicator{
 		core: c, held: h, ctx: ctx, ended: make(chan ending), merges: map[uuid.UUID]*run{},
-		failures: newFailureLog[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer"),
+		failures: failurelog.New[uuid.UUID](c.cfg.Log, slog.LevelWarn, "peer"),
 	}
 }
 
@@ -263,17 +264,17 @@ func (r *replicator) mergeEnded(e ending) {
 	case e.err == nil:
 		e.run.state = done
 		c.eligibility.MarkMerged(peer)
-		r.failures.recovered(peer, "merge with peer recovered")
+		r.failures.Recovered(peer, "merge with peer recovered")
 	case errors.Is(e.err, hlc.ErrFuture):
 		// The peer is skewed, so no longer a store peer. Dropping the
 		// merge means that if its next heartbeat clears the mark before
 		// it re-syncs, the next reconcile merges again, and marks it again.
 		r.drop(peer)
 		c.table.MarkSkewed(peer)
-		r.failures.failed(peer, "merge with peer refused its records as stamped too far ahead; marked it skewed", e.err)
+		r.failures.Failed(peer, "merge with peer refused its records as stamped too far ahead; marked it skewed", e.err)
 	default:
 		e.run.state = failed
-		r.failures.failed(peer, "merge with peer failed", e.err)
+		r.failures.Failed(peer, "merge with peer failed", e.err)
 		c.refusedBy(peer, e.err)
 	}
 }

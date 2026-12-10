@@ -311,6 +311,11 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //   - session: its value is at most 1 KiB (maxSessionRecordBytes) and
 //     decodes; its sha256 is 32 bytes, and it is stored under the lowercase
 //     hex of it (SessionID); and its expires time is set, and valid.
+//   - workload: its value is at most quadlet.MaxFileBytes plus 1 KiB
+//     encoded and decodes; it is stored under its name, which follows
+//     quadlet.CheckName; its kind is container; its file passes
+//     quadlet.Check under that name; and its placement is the one the file
+//     names.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -334,6 +339,8 @@ func Check(r store.Record) error {
 		_, err = checkedToken(r)
 	case store.KindSession:
 		_, err = checkedSession(r)
+	case store.KindWorkload:
+		_, err = CheckedWorkload(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

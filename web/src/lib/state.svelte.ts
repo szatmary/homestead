@@ -4,7 +4,7 @@
 // so the screens can rely on what it holds.
 
 import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError, type Client } from "@connectrpc/connect";
+import type { Client } from "@connectrpc/connect";
 import type {
   GpuUsage,
   Node,
@@ -17,8 +17,7 @@ import type {
 import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
 import { contractError, required } from "./api";
 import { errorText } from "./outcomes";
-
-export const RECONNECT_DELAY_MS = 2_000;
+import { WatchLoop } from "./watch";
 
 // One hour of samples, taken every 5 seconds: what History returns at most.
 export const HISTORY_SAMPLES = 720;
@@ -58,26 +57,27 @@ export class ClusterStore {
   ordered = $derived([...this.nodes.values()].sort(byNameThenId));
 
   readonly #client: Client<typeof NodesService>;
-  #run: AbortController | null = null;
+  readonly #loop: WatchLoop<NodesServiceWatchResponse>;
 
   constructor(client: Client<typeof NodesService>) {
     this.#client = client;
+    this.#loop = new WatchLoop("ClusterStore", "", {
+      open: (signal) => client.watch({}, { signal }),
+      apply: (response, first, signal) => this.#apply(response, first, signal),
+      closed: () => (this.live = false),
+      failed: (text) => (this.error = text),
+    });
   }
 
   // Watches until stop, calling Watch again RECONNECT_DELAY_MS after each
   // stream ends or fails, except after Unauthenticated, which needs a login.
   start(): void {
-    if (this.#run !== null) throw new Error("ClusterStore.start: the store is already watching");
-    const run = new AbortController();
-    this.#run = run;
-    void this.#watchUntilStopped(run.signal);
+    this.#loop.start();
   }
 
   // Ends the stream, any History call, and any wait to reconnect.
   stop(): void {
-    this.#run?.abort();
-    this.#run = null;
-    this.live = false;
+    this.#loop.stop();
   }
 
   // A node that a top-level value names: leaderId, a skewed pair, or the
@@ -93,34 +93,6 @@ export class ClusterStore {
   // first usage event arrives.
   samplesOf(id: string): readonly Usage[] {
     return this.history.get(id) ?? NO_SAMPLES;
-  }
-
-  async #watchUntilStopped(stopped: AbortSignal): Promise<void> {
-    while (!stopped.aborted) {
-      await this.#watchOnce(stopped);
-      await delay(RECONNECT_DELAY_MS, stopped);
-    }
-  }
-
-  async #watchOnce(stopped: AbortSignal): Promise<void> {
-    const connection = new AbortController();
-    const signal = AbortSignal.any([stopped, connection.signal]);
-    try {
-      let first = true;
-      for await (const response of this.#client.watch({}, { signal })) {
-        this.#apply(response, first, signal);
-        first = false;
-      }
-    } catch (err) {
-      if (stopped.aborted) return;
-      if (ConnectError.from(err).code === Code.Unauthenticated) this.stop();
-      this.error = `Live updates stopped: ${errorText(err)}`;
-    } finally {
-      // Ends the stream when a message broke the contract, and this
-      // connection's History calls in every case.
-      connection.abort();
-      this.live = false;
-    }
   }
 
   #apply(response: NodesServiceWatchResponse, first: boolean, signal: AbortSignal): void {
@@ -272,23 +244,4 @@ function checkReferences(s: Standing): void {
     held(pair.nodeBId, "a skewed pair names");
   }
   for (const id of s.missingDataKeyIds) held(id, "the nodes missing the data key include");
-}
-
-// Resolves after ms, or as soon as stopped is aborted, which it may already be.
-function delay(ms: number, stopped: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (stopped.aborted) {
-      resolve();
-      return;
-    }
-    const cancel = (): void => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      stopped.removeEventListener("abort", cancel);
-      resolve();
-    }, ms);
-    stopped.addEventListener("abort", cancel, { once: true });
-  });
 }

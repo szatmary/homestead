@@ -1,0 +1,14 @@
+# Homestead's hello world: one copy on every node with Podman.
+# Add it with:  homestead workload add examples/hello.container
+# Then open http://<node>.local:8088/ on any node running it.
+
+[Homestead]
+Placement=every-node
+
+[Unit]
+Description=Homestead hello world
+
+[Container]
+Image=docker.io/library/busybox:1.37
+Network=host
+Exec=sh -c "echo hello from %H > /tmp/index.html && exec httpd -f -p 8088 -h /tmp"

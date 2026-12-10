@@ -33,16 +33,21 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // start is the fake clock's time when a Cluster is made.
 var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+// testVersion is the Homestead version of every node of a Cluster.
+const testVersion = "v0.0.0-test"
 
 const (
 	// eventuallyTimeout is how long Eventually polls, in the bubble's time,
@@ -77,10 +82,13 @@ type Node struct {
 	addr  string
 	facts *pb.Facts
 	gpu   nodeinfo.GPUSource // the machine's GPU: none, unless the test gives it one
-	clock *nodeClock
-	log   *nodeLog
-	stop  context.CancelFunc // nil while the node is stopped
-	done  chan error         // Run's result
+	// engine is the machine's containers, in memory, which outlast the
+	// node's restarts, as a machine's files do.
+	engine *workloadtest.Engine
+	clock  *nodeClock
+	log    *nodeLog
+	stop   context.CancelFunc // nil while the node is stopped
+	done   chan error         // Run's result
 
 	// listenHost is the host of the node's listen address: none, as a
 	// daemon's by default, which listens on every address of the machine
@@ -286,6 +294,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		clock:    &nodeClock{fake: c.clock},
 		log:      &nodeLog{t: c.t},
 	}
+	n.engine = workloadtest.New(n.clock)
 	c.lan.assign(n)
 	c.place(n)
 	c.nodes = append(c.nodes, n)
@@ -316,11 +325,16 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		ListenAddr: net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
 		Hostname:   n.hostname,
 		Facts:      n.facts,
+		Version:    testVersion,
 		Clock:      n.clock,
 		Dialer:     c.net.dialer(n.addr),
 		Listen:     c.listener(n),
 		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
+		Engine:     n.engine,
+		// Root, as far as a Doctor fix knows, so that a fix runs its commands
+		// as they are, with no sudo: these tests need no root to run them.
+		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        n.logger(),
 	}
 }

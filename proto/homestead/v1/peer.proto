@@ -3,6 +3,8 @@ syntax = "proto3";
 package homestead.v1;
 
 import "google/protobuf/timestamp.proto";
+import "homestead/v1/public.proto";
+import "homestead/v1/records.proto";
 
 // PeerService is called by cluster nodes only. It is served behind
 // transport.RequireNode, which names the calling node from its certificate:
@@ -85,6 +87,40 @@ service PeerService {
   // any other node refuses it with FailedPrecondition and a NotLeader
   // detail.
   rpc IssueSetupCode(IssueSetupCodeRequest) returns (IssueSetupCodeResponse);
+
+  // RunFix and FixRun are the public API's NodesService.RunFix and FixRun
+  // on the responder, which runs the fixes of its own Doctor checks (spec
+  // §6.13). A node that holds a store, which authenticated the public API's
+  // caller, calls them for the node the call names, when that is not itself.
+  // Every member serves them, a worker too, and answers as NodesService
+  // does: RunFix names a check of the responder's, never a command, and a
+  // check the responder has no fix to run for is FailedPrecondition.
+
+  // RunFix starts the fix of the responder's failed check.
+  rpc RunFix(RunFixRequest) returns (RunFixResponse);
+  // FixRun returns the responder's latest run of a fix.
+  rpc FixRun(FixRunRequest) returns (FixRunResponse);
+}
+
+message RunFixRequest {
+  string check = 1; // as NodesServiceRunFixRequest.check
+  string password = 2; // as NodesServiceRunFixRequest.password: never stored or logged
+  // The address of the public API's caller, as the calling node found it,
+  // for the responder's log, which names the calling node with it. It is
+  // the calling node's word, which the transport proved a member's, as a
+  // forwarded call's X-Homestead-Forwarded-For is. Never empty.
+  string caller = 3;
+}
+
+message RunFixResponse {
+  FixOutcome outcome = 1; // never UNSPECIFIED
+  string account = 2; // as NodesServiceRunFixResponse.account
+}
+
+message FixRunRequest {}
+
+message FixRunResponse {
+  FixRun run = 1; // unset: no run since the responder's daemon started
 }
 
 message LeaveRequest {}
@@ -118,6 +154,7 @@ message MembersRequest {}
 
 message MembersResponse {
   repeated Record members = 1; // node records, each APPROVED or REMOVED
+  repeated Record workloads = 2; // live workload records
 }
 
 message MergeRequest {
@@ -145,7 +182,7 @@ message ReplicateResponse {
 
 // Record is one versioned store record.
 message Record {
-  string kind = 1; // the store kind: node, secret, keywrap, token, session or setting
+  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting or workload
   string id = 2; // never empty
   bytes value = 3; // the record's protobuf encoding; empty for a deleted record
   Stamp stamp = 4;
@@ -198,6 +235,37 @@ message Heartbeat {
   // with this port: it is how a node learns where a peer that calls it can
   // be called back.
   uint32 port = 10;
+  repeated HeartbeatCheck checks = 11; // the sender's latest Doctor checks; empty until it has run
+  repeated HeartbeatWorkload workloads = 12; // one per container in the sender's current list
+  string version = 13; // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
+}
+
+// HeartbeatCheck is one Doctor check on the sender.
+message HeartbeatCheck {
+  string name = 1; // never empty
+  bool ok = 2;
+  string found = 3;
+  string fix = 4;
+  bool note = 5; // information the user cannot act on, never a problem
+  // The commands that run the fix on the sender, in order; empty when it
+  // cannot run the fix itself. Only a failed check that is not a note has
+  // them.
+  repeated HeartbeatCommand run = 6;
+}
+
+// HeartbeatCommand is one command of a Doctor fix.
+message HeartbeatCommand {
+  repeated string args = 1; // the argument list, run with no shell; never empty
+}
+
+// HeartbeatWorkload is the sender's report of one of its containers.
+message HeartbeatWorkload {
+  string name = 1; // never empty
+  WorkloadState state = 2; // never UNSPECIFIED, NO_REPORT or OFFLINE
+  string detail = 3; // why it failed, or is blocked
+  google.protobuf.Timestamp running_since = 4; // by the sender's clock; unset unless running
+  uint32 restarts = 5;
+  google.protobuf.Timestamp next_start = 6; // by the sender's clock; unset unless failed
 }
 
 message PeerAddr {

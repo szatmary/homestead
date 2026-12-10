@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
@@ -45,11 +46,12 @@ func (s nodesService) view() (clusterView, error) {
 		return cmp.Or(cmp.Compare(a.GetName(), b.GetName()), cmp.Compare(a.GetId(), b.GetId()))
 	})
 	sight := sight{
-		self:      s.node.ID(),
-		now:       s.node.Clock().Now(),
-		connected: map[uuid.UUID]bool{},
-		ports:     map[uuid.UUID]string{s.node.ID(): s.port},
-		skewed:    map[string]bool{},
+		self:       s.node.ID(),
+		selfReport: s.node.SelfReport(),
+		now:        s.node.Clock().Now(),
+		connected:  map[uuid.UUID]bool{},
+		ports:      map[uuid.UUID]string{s.node.ID(): s.port},
+		skewed:     map[string]bool{},
 	}
 	if sight.dataKey, _, err = records.Setting(st, records.SettingCurrentDataKey); err != nil {
 		return clusterView{}, err
@@ -96,12 +98,13 @@ func (s nodesService) view() (clusterView, error) {
 
 // sight is what one view finds out once, of every node at the same moment.
 type sight struct {
-	self      uuid.UUID
-	now       time.Time
-	connected map[uuid.UUID]bool   // the peers connected now (membership.Table.Connected)
-	ports     map[uuid.UUID]string // the port of each node whose address this node knows
-	skewed    map[string]bool      // the ids of the nodes in a skewed pair
-	dataKey   string               // the id of the current data key; empty while the store names none
+	self       uuid.UUID
+	selfReport membership.Report // this node's own report
+	now        time.Time
+	connected  map[uuid.UUID]bool   // the peers connected now (membership.Table.Connected)
+	ports      map[uuid.UUID]string // the port of each node whose address this node knows
+	skewed     map[string]bool      // the ids of the nodes in a skewed pair
+	dataKey    string               // the id of the current data key; empty while the store names none
 }
 
 // nodeOf returns the node whose record is rec, as this node sees it in
@@ -140,11 +143,15 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	}
 	if id == sight.self {
 		n.Connected = true
+		n.Checks = checksOf(sight.selfReport.Checks)
+		n.Version = sight.selfReport.Version
 		n.ReportedTime = timestamppb.New(sight.now)
 		n.Eligible = n.Ranked && s.node.Eligible()
 	} else {
 		n.Connected = sight.connected[id]
 		if p, heard := s.node.Table().Peer(id); heard {
+			n.Checks = checksOf(p.Checks)
+			n.Version = p.Version
 			n.ReportedTime = timestamppb.New(p.Wall)
 			n.LastHeard = timestamppb.New(p.LastSeen)
 			// A node that is not connected leads no one now, whatever its

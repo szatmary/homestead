@@ -117,6 +117,19 @@ func writeSetting(t *testing.T, n *Node, name, value string) {
 	}
 }
 
+// writeWorkload writes the workload record of the container name, whose file
+// is file, through n, which must lead.
+func writeWorkload(t *testing.T, n *Node, name string, file []byte) {
+	t.Helper()
+	b, err := proto.Marshal(&pb.WorkloadRecord{Kind: records.WorkloadKindContainer, File: file, Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Core.Write(store.Key{Kind: store.KindWorkload, ID: name}, b, false); err != nil {
+		t.Fatalf("write %s on %s: %v", name, n.Name, err)
+	}
+}
+
 // updateNode has leader, which must lead, change its record of n, as change
 // says, with daemon.Core.UpdateNode.
 func updateNode(t *testing.T, leader, n *Node, change func(rec *pb.NodeRecord)) {

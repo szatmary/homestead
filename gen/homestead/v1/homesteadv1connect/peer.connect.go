@@ -40,6 +40,10 @@ const (
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
 	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
+	// PeerServiceRunFixProcedure is the procedure name of the PeerService's RunFix RPC.
+	PeerServiceRunFixProcedure = "/homestead.v1.PeerService/RunFix"
+	// PeerServiceFixRunProcedure is the procedure name of the PeerService's FixRun RPC.
+	PeerServiceFixRunProcedure = "/homestead.v1.PeerService/FixRun"
 )
 
 var (
@@ -97,6 +101,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("IssueSetupCode"),
 			Procedure:  PeerServiceIssueSetupCodeProcedure,
+		}
+	})
+	peerServiceRunFixSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("RunFix"),
+			Procedure:  PeerServiceRunFixProcedure,
+		}
+	})
+	peerServiceFixRunSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("FixRun"),
+			Procedure:  PeerServiceFixRunProcedure,
 		}
 	})
 )
@@ -167,6 +185,10 @@ type PeerServiceClient interface {
 	// any other node refuses it with FailedPrecondition and a NotLeader
 	// detail.
 	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
+	// RunFix starts the fix of the responder's failed check.
+	RunFix(context.Context, *v1.RunFixRequest) (*v1.RunFixResponse, error)
+	// FixRun returns the responder's latest run of a fix.
+	FixRun(context.Context, *v1.FixRunRequest) (*v1.FixRunResponse, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -281,6 +303,10 @@ type PeerServiceHandler interface {
 	// any other node refuses it with FailedPrecondition and a NotLeader
 	// detail.
 	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
+	// RunFix starts the fix of the responder's failed check.
+	RunFix(context.Context, *v1.RunFixRequest) (*v1.RunFixResponse, error)
+	// FixRun returns the responder's latest run of a fix.
+	FixRun(context.Context, *v1.FixRunRequest) (*v1.FixRunResponse, error)
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -296,6 +322,8 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
+		connect.Method{Spec: peerServiceRunFixSpec(), Handler: adapter.runFix},
+		connect.Method{Spec: peerServiceFixRunSpec(), Handler: adapter.fixRun},
 	)
 }
 
@@ -364,6 +392,14 @@ func (UnimplementedPeerServiceHandler) IssueSetupCode(context.Context, *v1.Issue
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.IssueSetupCode is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) RunFix(context.Context, *v1.RunFixRequest) (*v1.RunFixResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.RunFix is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) FixRun(context.Context, *v1.FixRunRequest) (*v1.FixRunResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.FixRun is not implemented")
+}
+
 type peerServiceClient struct {
 	client *connect.Client
 }
@@ -427,6 +463,22 @@ func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v
 func (c *peerServiceClient) IssueSetupCode(ctx context.Context, req *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
 	var res v1.IssueSetupCodeResponse
 	if err := c.client.CallUnary(ctx, peerServiceIssueSetupCodeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) RunFix(ctx context.Context, req *v1.RunFixRequest) (*v1.RunFixResponse, error) {
+	var res v1.RunFixResponse
+	if err := c.client.CallUnary(ctx, peerServiceRunFixSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) FixRun(ctx context.Context, req *v1.FixRunRequest) (*v1.FixRunResponse, error) {
+	var res v1.FixRunResponse
+	if err := c.client.CallUnary(ctx, peerServiceFixRunSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -516,6 +568,30 @@ func (h peerServiceHandler) issueSetupCode(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.IssueSetupCode(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) runFix(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunFixRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RunFix(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) fixRun(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FixRunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FixRun(ctx, &req)
 	if err != nil {
 		return err
 	}
