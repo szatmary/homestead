@@ -39,9 +39,8 @@ const nodeHostPrefix = "homestead-node-"
 
 // carrierType is the DNS-SD service type that carries ClusterName. dnssd
 // publishes an address record only for the host of a service, never for a
-// name of its own, so the name is the host of a service of this type: risk
-// check 1 (docs/superpowers/plans/2026-12-03-cluster-core-risk-results.md,
-// "Risk 1").
+// name of its own, so the name is the host of a service of this type (risk
+// check 1).
 const carrierType = "_homestead-name._tcp"
 
 // carrierPort is the port in the carrier's SRV record: dnssd refuses a
@@ -304,8 +303,7 @@ func (m mdns) announce(ctx context.Context, cfg dnssd.Config, ip net.IP) error {
 	}
 	// dnssd documents IPs as deprecated. It is the only way to choose the
 	// address it publishes: without it, dnssd publishes every address of the
-	// interface, IPv6 too (risk check 1,
-	// docs/superpowers/plans/2026-12-03-cluster-core-risk-results.md).
+	// interface, IPv6 too (risk check 1).
 	cfg.Domain, cfg.IPs, cfg.Ifaces = domain, []net.IP{ip.To4()}, []string{iface.Name}
 	srv, err := dnssd.NewService(cfg)
 	if err != nil {

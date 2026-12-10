@@ -1,4 +1,5 @@
 .superpowers/
+docs/superpowers/
 bin/
 web/dist/*
 !web/dist/.gitkeep

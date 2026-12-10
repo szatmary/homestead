@@ -9,8 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 // The browsers the test runs in. Firefox is not among them yet: Playwright's
-// Firefox could not start where this test was written (Risk check 5,
-// "Firefox", in docs/superpowers/plans/2026-12-03-cluster-core-risk-results.md).
+// Firefox could not start where this test was written (risk check 5).
 export const BROWSERS = ["chromium", "webkit"] as const;
 export type Browser = (typeof BROWSERS)[number];
 

@@ -31,8 +31,8 @@ func postQuantum(config *tls.Config) *tls.Config {
 }
 
 // SupportedBrowsers names the browser versions known to make the hybrid
-// ML-KEM key exchange that every connection needs (spec §10), as Risk check 5
-// recorded them (docs/superpowers/plans/2026-12-03-cluster-core-risk-results.md).
+// ML-KEM key exchange that every connection needs (spec §10), as risk check 5
+// recorded them.
 // It is the code's one list of them: `homestead status` shows it, and a
 // daemon's refusal of a client that cannot make the exchange names it. The
 // README names the same browsers.
