@@ -1206,8 +1206,12 @@ type DoctorCheck struct {
 	Found string                 `protobuf:"bytes,3,opt,name=found,proto3" json:"found,omitempty"` // what was found: "5.4.2", "not installed"
 	// For a failure, a one-line fix. For a note, what the note says, such as
 	// "containers run on Linux nodes only, for now". Empty when ok.
-	Fix           string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
-	Note          bool   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"` // information the user cannot act on, such as a node that is not Linux; never a problem
+	Fix  string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
+	Note bool   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"` // information the user cannot act on, such as a node that is not Linux; never a problem
+	// The commands that run the fix on the node, in order, each as one line,
+	// shell-quoted, for the page to show; empty when the node cannot run the
+	// fix itself (spec §6.13).
+	Run           []string `protobuf:"bytes,6,rep,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1275,6 +1279,13 @@ func (x *DoctorCheck) GetNote() bool {
 		return x.Note
 	}
 	return false
+}
+
+func (x *DoctorCheck) GetRun() []string {
+	if x != nil {
+		return x.Run
+	}
+	return nil
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec
@@ -4535,13 +4546,14 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\tjoin_code\x18\x11 \x01(\tR\bjoinCode\x12A\n" +
 	"\x10default_priority\x18\x12 \x01(\x0e2\x16.homestead.v1.PriorityR\x0fdefaultPriority\x121\n" +
 	"\x06checks\x18\x14 \x03(\v2\x19.homestead.v1.DoctorCheckR\x06checks\x12\x18\n" +
-	"\aversion\x18\x15 \x01(\tR\aversion\"m\n" +
+	"\aversion\x18\x15 \x01(\tR\aversion\"\x7f\n" +
 	"\vDoctorCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05found\x18\x03 \x01(\tR\x05found\x12\x10\n" +
 	"\x03fix\x18\x04 \x01(\tR\x03fix\x12\x12\n" +
-	"\x04note\x18\x05 \x01(\bR\x04note\"\xa4\x02\n" +
+	"\x04note\x18\x05 \x01(\bR\x04note\x12\x10\n" +
+	"\x03run\x18\x06 \x03(\tR\x03run\"\xa4\x02\n" +
 	"\tNodeFacts\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x1d\n" +
 	"\n" +

@@ -25,7 +25,7 @@ func doctored() Report {
 	r := report(3, false)
 	r.Checks = []doctor.Check{
 		{Name: "Podman", OK: true, Found: "5.4.2"},
-		{Name: "systemd", Found: "not running", Fix: "start systemd"},
+		{Name: "systemd", Found: "not running", Fix: "start systemd", Run: [][]string{{"sh", "-c", "start systemd"}, {"true"}}},
 		{Name: "Linux", Found: "darwin", Note: true},
 	}
 	r.Workloads = []workload.Status{
@@ -101,6 +101,11 @@ func TestDecodeRefusesBadWorkload(t *testing.T) {
 		{"invalid running_since", func(m *pb.Heartbeat) { ok(m).RunningSince = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].running_since"},
 		{"invalid next_start", func(m *pb.Heartbeat) { ok(m).NextStart = &timestamppb.Timestamp{Nanos: -1} }, "workloads[0].next_start"},
 		{"check with an empty name", func(m *pb.Heartbeat) { m.Checks[1].Name = "" }, "checks[1].name"},
+		{"command with no args", func(m *pb.Heartbeat) { m.Checks[1].Run[1].Args = nil }, "checks[1].run[1].args"},
+		// A Run is a failed check's fix: a check that passes, and a note,
+		// have none.
+		{"passing check with a run", func(m *pb.Heartbeat) { m.Checks[0].Run = m.Checks[1].Run }, "checks[0].run"},
+		{"note with a run", func(m *pb.Heartbeat) { m.Checks[2].Run = m.Checks[1].Run }, "checks[2].run"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

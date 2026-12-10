@@ -223,7 +223,7 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	if runErr != nil {
 		if errors.Is(runErr, exec.ErrNotFound) {
 			c.Found = "not installed"
-			c.Fix = installFix(osRelease)
+			c.Fix, c.Run = installFix(osRelease)
 			return c
 		}
 		c.Found = "podman --version failed: " + runErr.Error()
@@ -245,9 +245,14 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	return c
 }
 
-// installFix is the one-line fix for a node without Podman, by the family of
-// its OS, read from the ID and ID_LIKE of its /etc/os-release.
-func installFix(osRelease []byte) string {
+// installFix is the fix for a node without Podman, by the family of its OS,
+// read from the ID and ID_LIKE of its /etc/os-release: the one-line fix, and
+// the commands that run it on the node, none for an OS of no family it
+// knows (spec §6.13).
+//
+// apt-get runs with no one to answer its questions, as DEBIAN_FRONTEND says.
+// It is set with env, in the command, because sudo does not pass it on.
+func installFix(osRelease []byte) (fix string, run [][]string) {
 	var ids []string
 	for _, line := range strings.Split(string(osRelease), "\n") {
 		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
@@ -258,13 +263,16 @@ func installFix(osRelease []byte) string {
 	for _, id := range ids {
 		switch id {
 		case "debian", "ubuntu", "raspbian":
-			return "sudo apt install podman"
+			return "sudo apt install podman", [][]string{
+				{"apt-get", "update"},
+				{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "podman"},
+			}
 		}
 	}
 	for _, id := range ids {
 		if id == "fedora" {
-			return "sudo dnf install podman"
+			return "sudo dnf install podman", [][]string{{"dnf", "install", "-y", "podman"}}
 		}
 	}
-	return "install Podman 4.4 or later"
+	return "install Podman 4.4 or later", nil
 }

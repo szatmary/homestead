@@ -375,6 +375,10 @@ message DoctorCheck {
   // "containers run on Linux nodes only, for now". Empty when ok.
   string fix = 4;
   bool note = 5; // information the user cannot act on, such as a node that is not Linux; never a problem
+  // The commands that run the fix on the node, in order, each as one line,
+  // shell-quoted, for the page to show; empty when the node cannot run the
+  // fix itself (spec §6.13).
+  repeated string run = 6;
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec

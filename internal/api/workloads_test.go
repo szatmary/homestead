@@ -653,14 +653,17 @@ func TestViewOpenPorts(t *testing.T) {
 
 // Node.checks is this node's own latest checks, and a peer's from its
 // heartbeat, whether or not it is connected still; none for a node not
-// heard from.
+// heard from. A fix's commands are each one line, shell-quoted.
 func TestNodeChecks(t *testing.T) {
 	n := newFakeNode(t)
 	heard, silent := uuid.New(), uuid.New()
 	n.addNode(t, heard, "heard", pb.NodeState_NODE_STATE_APPROVED)
 	n.addNode(t, silent, "silent", pb.NodeState_NODE_STATE_APPROVED)
 	own := []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}}
-	peers := []doctor.Check{{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, {Name: "Linux", OK: true, Found: "macOS", Note: true}}
+	peers := []doctor.Check{
+		{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}, {"sh", "-c", "echo it's done"}}},
+		{Name: "Linux", OK: true, Found: "macOS", Note: true},
+	}
 	n.setReport(membership.Report{Checks: own})
 	n.hear(heard, membership.Report{Checks: peers})
 	n.clk.Advance(membership.DownAfter + time.Second)
@@ -674,8 +677,11 @@ func TestNodeChecks(t *testing.T) {
 		got[node.GetName()] = node.GetChecks()
 	}
 	want := map[string][]*pb.DoctorCheck{
-		"self":   {{Name: "Podman", Ok: true, Found: "5.4.2"}},
-		"heard":  {{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, {Name: "Linux", Ok: true, Found: "macOS", Note: true}},
+		"self": {{Name: "Podman", Ok: true, Found: "5.4.2"}},
+		"heard": {
+			{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: []string{"apt-get update", `sh -c 'echo it'\''s done'`}},
+			{Name: "Linux", Ok: true, Found: "macOS", Note: true},
+		},
 		"silent": nil,
 	}
 	for name, checks := range want {

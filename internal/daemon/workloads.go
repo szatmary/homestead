@@ -66,7 +66,7 @@ func (c *Core) runDoctor(ctx context.Context) error {
 func (c *Core) takeChecks(checks []doctor.Check) {
 	c.checksMu.Lock()
 	defer c.checksMu.Unlock()
-	if c.checked && slices.Equal(checks, c.checks) {
+	if c.checked && slices.EqualFunc(checks, c.checks, doctor.Check.Equal) {
 		return
 	}
 	c.checks, c.checked = checks, true

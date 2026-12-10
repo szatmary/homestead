@@ -212,6 +212,15 @@ message HeartbeatCheck {
   string found = 3;
   string fix = 4;
   bool note = 5; // information the user cannot act on, never a problem
+  // The commands that run the fix on the sender, in order; empty when it
+  // cannot run the fix itself. Only a failed check that is not a note has
+  // them.
+  repeated HeartbeatCommand run = 6;
+}
+
+// HeartbeatCommand is one command of a Doctor fix.
+message HeartbeatCommand {
+  repeated string args = 1; // the argument list, run with no shell; never empty
 }
 
 // HeartbeatWorkload is the sender's report of one of its containers.

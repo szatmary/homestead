@@ -239,36 +239,48 @@ func TestPodmanCheck(t *testing.T) {
 		want   doctor.Check
 		wantOK bool
 	}{
-		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, false},
+		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: debianRun}, false},
 		{"too old", "podman version 4.3.1\n", nil, doctor.Check{Name: "Podman", Found: "4.3.1", Fix: "quadlets need Podman 4.4 or later; this node has 4.3.1"}, false},
 		{"minimum", "podman version 4.4.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.4.0"}, true},
 		{"newer", "podman version 5.4.2\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "5.4.2"}, true},
 	} {
-		if got := podmanCheck(tc.out, tc.err, []byte(debianRelease)); got != tc.want {
+		if got := podmanCheck(tc.out, tc.err, []byte(debianRelease)); !got.Equal(tc.want) {
 			t.Errorf("%s: podmanCheck = %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 
-	if got := podmanCheck("", errors.New("exit status 125"), nil); got.OK || got.Found == "" || got.Fix == "" {
-		t.Errorf("a failing podman = %+v, want a failed check saying what happened", got)
+	// A broken podman, and an unknown OS, have fixes no node can run.
+	if got := podmanCheck("", errors.New("exit status 125"), []byte(debianRelease)); got.OK || got.Found == "" || got.Fix == "" || got.Run != nil {
+		t.Errorf("a failing podman = %+v, want a failed check saying what happened, with no Run", got)
 	}
-	if got := podmanCheck("hello", nil, nil); got.OK || got.Found == "" || got.Fix == "" {
-		t.Errorf("unreadable version = %+v, want a failed check", got)
+	if got := podmanCheck("hello", nil, []byte(debianRelease)); got.OK || got.Found == "" || got.Fix == "" || got.Run != nil {
+		t.Errorf("unreadable version = %+v, want a failed check with no Run", got)
+	}
+	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.4 or later" || got.Run != nil {
+		t.Errorf("missing on an unknown OS = %+v, want the general fix, with no Run", got)
 	}
 }
 
+// debianRun is the Run of the fix for a Debian-family node without Podman.
+var debianRun = [][]string{{"apt-get", "update"}, {"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "podman"}}
+
 func TestInstallFix(t *testing.T) {
-	for _, tc := range []struct{ name, release, want string }{
-		{"Raspberry Pi OS", "ID=debian\nVERSION_ID=12\n", "sudo apt install podman"},
-		{"Ubuntu", "ID=ubuntu\nID_LIKE=debian\n", "sudo apt install podman"},
-		{"Raspbian", "ID=raspbian\nID_LIKE=\"debian\"\n", "sudo apt install podman"},
-		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", "sudo apt install podman"},
-		{"Fedora", "ID=fedora\n", "sudo dnf install podman"},
-		{"Arch", "ID=arch\n", "install Podman 4.4 or later"},
-		{"no os-release", "", "install Podman 4.4 or later"},
+	fedoraRun := [][]string{{"dnf", "install", "-y", "podman"}}
+	for _, tc := range []struct {
+		name, release, fix string
+		run                [][]string
+	}{
+		{"Raspberry Pi OS", "ID=debian\nVERSION_ID=12\n", "sudo apt install podman", debianRun},
+		{"Ubuntu", "ID=ubuntu\nID_LIKE=debian\n", "sudo apt install podman", debianRun},
+		{"Raspbian", "ID=raspbian\nID_LIKE=\"debian\"\n", "sudo apt install podman", debianRun},
+		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", "sudo apt install podman", debianRun},
+		{"Fedora", "ID=fedora\n", "sudo dnf install podman", fedoraRun},
+		{"Arch", "ID=arch\n", "install Podman 4.4 or later", nil},
+		{"no os-release", "", "install Podman 4.4 or later", nil},
 	} {
-		if got := installFix([]byte(tc.release)); got != tc.want {
-			t.Errorf("%s: installFix = %q, want %q", tc.name, got, tc.want)
+		fix, run := installFix([]byte(tc.release))
+		if fix != tc.fix || !slices.EqualFunc(run, tc.run, slices.Equal[[]string]) {
+			t.Errorf("%s: installFix = %q, %q, want %q, %q", tc.name, fix, run, tc.fix, tc.run)
 		}
 	}
 }
