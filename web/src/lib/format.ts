@@ -265,22 +265,20 @@ export function caOnPlainDisk(node: Node): boolean {
   );
 }
 
-// What the page says, under a node's Store CA box or its disk encryption,
-// of a node caOnPlainDisk is true for.
-export const CA_ON_PLAIN_DISK_WARNING =
-  "The CA is stored on a disk that isn't encrypted: anyone who takes the disk can read the CA key and secrets.";
+// The page's warnings, a few words each: each sits by what it is about.
+// A node caOnPlainDisk is true for, under its Store CA box or its disk
+// encryption.
+export const CA_ON_PLAIN_DISK_WARNING = "CA key on an unencrypted disk";
 
-// What the page says of a node missing the data key (public.proto,
-// Node.missing_data_key), as homestead status says it.
-export const MISSING_DATA_KEY_WARNING =
-  "Missing the data key: it can neither open secrets nor lead until the leader wraps the data key for it.";
+// A node missing the data key (public.proto, Node.missing_data_key).
+export const MISSING_DATA_KEY_WARNING = "No data key: can't open secrets or lead";
 
 // How far apart two nodes' clocks may be before they share no records
 // (membership.SkewLimit), in words.
 export const SKEW_LIMIT = "10 minutes";
 
-// What the page says of a node in a skewed pair (public.proto, Node.skewed).
-export const SKEWED_WARNING = `Clock skewed: its clock is more than ${SKEW_LIMIT} from another node's, so the two share no records until they agree.`;
+// A node in a skewed pair (public.proto, Node.skewed).
+export const SKEWED_WARNING = `Clock off by more than ${SKEW_LIMIT}`;
 
 // The priorities a user can choose for a node that stores the CA, in rank
 // order (spec §7.1). Never is the Store CA box off, not a choice here.

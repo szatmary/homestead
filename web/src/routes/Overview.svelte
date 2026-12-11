@@ -49,12 +49,12 @@
     <span aria-hidden="true">⚠</span>
     <div class="problems">
       {#if store.leaderId === ""}
-        <p>No leader: changes to the cluster fail until a leader-eligible node can lead.</p>
+        <p>No leader: changes to the cluster fail</p>
       {/if}
       {#each store.skewedPairs as pair (`${pair.nodeAId} ${pair.nodeBId}`)}
         <p>
-          The clocks of <bdi>{store.named(pair.nodeAId).name}</bdi> and <bdi>{store.named(pair.nodeBId).name}</bdi> are
-          more than {SKEW_LIMIT} apart, so the two share no records until they agree.
+          Clocks of <bdi>{store.named(pair.nodeAId).name}</bdi> and <bdi>{store.named(pair.nodeBId).name}</bdi> are more
+          than {SKEW_LIMIT} apart
         </p>
       {/each}
     </div>

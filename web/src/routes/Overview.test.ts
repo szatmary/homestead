@@ -183,7 +183,7 @@ describe("Overview", () => {
     renderOverview();
     await screen.findByRole("heading", { name: "Needs attention" });
     expect(screen.queryByText(/No leader/)).toBeNull();
-    expect(screen.queryByText(/clocks of/)).toBeNull();
+    expect(screen.queryByText(/Clocks of/)).toBeNull();
   });
 
   it("shows a banner when there is no leader, and the Leader figure says none", async () => {
