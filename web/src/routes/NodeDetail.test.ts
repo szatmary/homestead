@@ -1,12 +1,13 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
+import { keptView } from "../testing/workloads";
 import {
   ELIGIBLE_ID,
   fixtureSnapshot,
@@ -15,6 +16,7 @@ import {
   LEADER_VERSION,
   PENDING_ID,
   snapshotThenHold,
+  viewThenHold,
   WORKER_ID,
   type FixtureOverrides,
 } from "../testing/fixtures";
@@ -147,6 +149,63 @@ describe("NodeDetail", () => {
     await renderNode(ELIGIBLE_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
     expect(screen.getByText("in probation")).toBeTruthy();
     expect(screen.getByText("stores the CA")).toBeTruthy();
+  });
+
+  describe("kept storage", () => {
+    const KEPT = [
+      { id: "rec-1", container: "web", nodeId: WORKER_ID },
+      { id: "rec-2", container: "blog", nodeId: WORKER_ID, deleting: true },
+      { id: "rec-3", container: "elsewhere", nodeId: ELIGIBLE_ID },
+    ];
+
+    function withKept(extra: FixtureOverrides["workloads"] = {}): FixtureOverrides {
+      return { workloads: { watch: (_req, ctx) => viewThenHold(keptView(...KEPT), ctx.signal), ...extra } };
+    }
+
+    it("lists only this node's records: a container with Delete…, or deleting", async () => {
+      await renderNode(WORKER_ID, withKept());
+      expect(await screen.findByRole("heading", { name: "Kept storage" })).toBeTruthy();
+      expect(screen.getByText("web")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Delete… web" })).toBeTruthy();
+      expect(screen.getByText("blog")).toBeTruthy();
+      expect(screen.getByText("deleting")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Delete… blog" })).toBeNull();
+      expect(screen.queryByText("elsewhere")).toBeNull();
+    });
+
+    it("has no section on a node with none", async () => {
+      await renderNode(LEADER_ID, withKept());
+      await screen.findByRole("heading", { name: "Usage" });
+      expect(screen.queryByRole("heading", { name: "Kept storage" })).toBeNull();
+    });
+
+    it("asks, naming the container and the node, then calls DeleteStorage with the record's id", async () => {
+      const deleteStorage = vi.fn((_req: { id: string }) => ({}));
+      await renderNode(WORKER_ID, withKept({ deleteStorage }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Delete… web" }));
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.querySelector("h2")?.textContent).toBe("Delete the stored data of web on pi-attic?");
+      expect(deleteStorage).not.toHaveBeenCalled();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await vi.waitFor(() => expect(deleteStorage).toHaveBeenCalledTimes(1));
+      expect(deleteStorage.mock.calls[0]?.[0]).toMatchObject({ id: "rec-1" });
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("shows a refused deletion in the dialog", async () => {
+      await renderNode(
+        WORKER_ID,
+        withKept({
+          deleteStorage: () => {
+            throw new ConnectError("no such record", Code.NotFound);
+          },
+        }),
+      );
+      await fireEvent.click(await screen.findByRole("button", { name: "Delete… web" }));
+      const dialog = screen.getByRole("dialog");
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      expect((await within(dialog).findByRole("alert")).textContent).toMatch(/no such record/);
+    });
   });
 
   it("returns to the node list once a removal is confirmed", async () => {

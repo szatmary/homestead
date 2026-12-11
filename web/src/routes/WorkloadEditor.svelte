@@ -68,6 +68,9 @@
   // the view shows it now: none for a new container, and none known for one
   // the view no longer has.
   const removedNodes = $derived(current === undefined ? [] : current.removedNodes);
+  // The node that keeps the storage of the container the editor holds, as
+  // stored; empty for a new container.
+  let storedNode = $state("");
   // The version of the container the editor holds, which Update sends back;
   // null for a new container, and until the editor opens the container.
   let version = $state<string | null>(null);
@@ -79,6 +82,7 @@
   function open(w: HeldWorkload): void {
     draft.load(w.file, w.fields, w.fileOnly, w.ignored);
     version = w.version;
+    storedNode = w.fields.pairedNode;
     changed = false;
   }
 
@@ -254,6 +258,7 @@
             bind:fields={draft.form}
             approved={store.approved}
             {removedNodes}
+            {storedNode}
             fileOnly={draft.fileOnly}
             disabled={draft.outOfDate || call.running}
             onedit={() => draft.formEdited()}
