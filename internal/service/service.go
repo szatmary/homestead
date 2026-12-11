@@ -121,8 +121,9 @@ func (h Host) run(ctx context.Context, name string, args ...string) error {
 // makeDirs makes each of dirs that is missing, mode 0700, owned by account
 // and its group, with one install command. One that exists, and everything in
 // it, is left as it is: the account owns it, so root acts on no path in it.
-// Each dir's parent must be root's, so that no one else can put anything at
-// the path between the check and the command.
+// The caller must pass dirs whose parents are root's, so that no one else can
+// put anything at a path between the check and the command: makeDirs does
+// not check it.
 func (h Host) makeDirs(ctx context.Context, account string, dirs ...string) error {
 	var missing []string
 	for _, dir := range dirs {
