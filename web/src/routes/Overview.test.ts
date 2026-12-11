@@ -106,6 +106,39 @@ describe("Overview", () => {
     expect(await screen.findByText("Nothing needs attention.")).toBeTruthy();
   });
 
+  it("doesn't say nothing needs attention before the containers arrive", async () => {
+    const transport = fixtureTransport(undefined, {
+      nodes: {
+        watch: (_req, ctx) =>
+          snapshotThenHold(create(ClusterSnapshotSchema, { nodes: [leaderNode()], leaderId: LEADER_ID }), ctx.signal),
+      },
+      workloads: {
+        async *watch(_req, ctx) {
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+        },
+      },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    const section = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(section).getByText("Loading the containers…")).toBeTruthy();
+    expect(screen.queryByText("Nothing needs attention.")).toBeNull();
+  });
+
+  it("says no container needs attention when none does", async () => {
+    const transport = fixtureTransport(undefined, {
+      workloads: {
+        watch: (_req, ctx) => viewThenHold(viewOf(container("web", "nginx", [WorkloadState.RUNNING])), ctx.signal),
+      },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    const cluster = await screen.findByRole("region", { name: "Cluster" });
+    await vi.waitFor(() =>
+      expect(within(cluster).getByRole("link", { name: /^Containers/ }).textContent?.replace(/\s+/g, " ").trim()).toBe(
+        "Containers 1 none need attention",
+      ),
+    );
+  });
+
   it("lists a container that failed, and counts it on the Containers figure", async () => {
     const transport = fixtureTransport(undefined, {
       workloads: {
@@ -136,7 +169,7 @@ describe("Overview", () => {
     expect(within(cluster).getByRole("link", { name: /^Leader/ }).getAttribute("href")).toBe(`#/nodes/${LEADER_ID}`);
   });
 
-  it("adds up CPU and memory across the connected nodes, and names the fullest disk and each GPU", async () => {
+  it("shows the cores and memory of the connected nodes, the fullest disk and each GPU", async () => {
     renderOverview();
     const text = (await screen.findByText(/of 12 cores$/)).textContent;
     expect(text).toMatch(/^\d+% of 12 cores$/);

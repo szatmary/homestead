@@ -64,7 +64,9 @@
 <section aria-labelledby="attention-title">
   <h2 id="attention-title">Needs attention</h2>
   {#if lines.length === 0}
-    <p class="calm">Nothing needs attention.</p>
+    <!-- Until the containers arrive, it can't say none of them needs
+         attention. -->
+    <p class="calm">{view === undefined ? "Loading the containers…" : "Nothing needs attention."}</p>
   {:else}
     <ul class="box lines">
       {#each lines as line (line.key)}
@@ -94,7 +96,7 @@
           <span class="value">none yet</span>
         {:else}
           <span class="value">{view.workloads.length}</span>
-          <span class="sub">{needing === 0 ? "all running" : `${needing} ${needing === 1 ? "needs" : "need"} attention`}</span>
+          <span class="sub">{needing === 0 ? "none need attention" :`${needing} ${needing === 1 ? "needs" : "need"} attention`}</span>
         {/if}
       </a>
     </li>

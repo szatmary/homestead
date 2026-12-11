@@ -148,6 +148,20 @@ describe("attention", () => {
     expect(attention([], [w]).map((l) => l.says)).toEqual(["running 0 of 1 copy"]);
   });
 
+  it("lists a container on every node with a copy stopped or not reported", () => {
+    const stopped = held(container("a", "a", [WorkloadState.RUNNING, WorkloadState.STOPPED]));
+    const unreported = held(container("b", "b", [WorkloadState.NO_REPORT, WorkloadState.RUNNING]));
+    expect(attention([], [stopped, unreported]).map((l) => `${l.name} ${l.says}`)).toEqual([
+      "a running on 1 of 2 nodes",
+      "b running on 1 of 2 nodes",
+    ]);
+  });
+
+  it("leaves out an every-node container's copy on an offline node, which the node's line covers", () => {
+    const w = held(container("w", "w", [WorkloadState.RUNNING, WorkloadState.OFFLINE]));
+    expect(attention([], [w])).toEqual([]);
+  });
+
   it("lists nodes before containers, each in the order given", () => {
     const w = held(container("w", "w", [WorkloadState.FAILED]));
     const lines = attention([checkedNode(offlineWorkerNode()), checkedNode(eligibleNode())], [w]);
