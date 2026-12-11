@@ -328,3 +328,36 @@ func WithDefault(file []byte, section, key, value string) []byte {
 	}
 	return e.assemble(true)
 }
+
+// WithKey returns file with key=value as the last line of section, and every
+// other line of section that sets key removed. If file has no such section,
+// the line goes into a new one at its end, after a blank line. Each line it
+// adds ends with the file's own line ending, and so does the file then.
+// file must parse as a unit file: one that does not is a bug, and WithKey
+// panics.
+func WithKey(file []byte, section, key, value string) []byte {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		panic(errors.New("quadlet.WithKey: file is not a unit file: " + problems.Error()))
+	}
+	end := -1 // the index in lines of the section's last header or assignment
+	e := newEditor(lines)
+	for i, l := range lines {
+		switch {
+		case l.kind == kindAssignment && l.section == section && l.key == key:
+			e.remove[i] = true
+			end = i
+		case (l.kind == kindAssignment || l.kind == kindHeader) && l.section == section:
+			end = i
+		}
+	}
+	if end >= 0 {
+		e.add(end, key+"="+value)
+	} else {
+		last := len(lines) - 1
+		e.add(last, "")
+		e.add(last, "["+section+"]")
+		e.add(last, key+"="+value)
+	}
+	return e.assemble(true)
+}

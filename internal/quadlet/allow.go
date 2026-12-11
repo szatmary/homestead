@@ -1,0 +1,223 @@
+package quadlet
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// containerKeys are the keys of [Container] that a definition may use: the
+// ones that cannot reach beyond what an unprivileged account may do (spec
+// §7.1).
+var containerKeys = setOf(
+	"AddHost", "AutoUpdate", "DNS", "DNSOption", "DNSSearch", "DropCapability",
+	"Entrypoint", "Environment", "Exec", "ExposeHostPort", "Group", "HealthCmd",
+	"HealthInterval", "HealthLogDestination", "HealthMaxLogCount",
+	"HealthMaxLogSize", "HealthOnFailure", "HealthRetries", "HealthStartPeriod",
+	"HealthStartupCmd", "HealthStartupInterval", "HealthStartupRetries",
+	"HealthStartupSuccess", "HealthStartupTimeout", "HealthTimeout", "HostName",
+	"IP", "IP6", "Image", "Label", "Mask", "Mount", "Network", "NetworkAlias",
+	"NoNewPrivileges", "Notify", "PidsLimit", "PublishPort", "Pull", "ReadOnly",
+	"ReadOnlyTmpfs", "RunInit", "ShmSize", "StopSignal", "StopTimeout", "Sysctl",
+	"Timezone", "Tmpfs", "Ulimit", "User", "Volume", "WorkingDir",
+)
+
+// otherKeys are the keys a definition may use outside [Container].
+var otherKeys = map[string]map[string]bool{
+	"Unit":    setOf("Description"),
+	"Service": setOf("Restart", "RestartSec", "TimeoutStartSec"),
+}
+
+// imageTransports are the prefixes of an Image= that name where podman reads
+// the image from, instead of a registry.
+var imageTransports = setOf("dir", "oci", "oci-archive", "docker-archive", "docker-daemon", "containers-storage", "docker")
+
+// networkModes are the only values of Network=.
+var networkModes = setOf("host", "none", "private", "pasta", "slirp4netns")
+
+func setOf(keys ...string) map[string]bool {
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
+}
+
+// Allow checks file, a container definition, against the list of keys and
+// values Homestead lets a container use when it runs without root, and
+// returns Problems, one for each line it refuses, or nil. It is not part of
+// Check: records already stored stay valid. dataDirs are the directories
+// where Homestead keeps its own files: no volume or mount may reach one, or a
+// directory above it.
+func Allow(file []byte, dataDirs ...string) error {
+	lines, problems := parse(file)
+	var refused Problems
+	refused = append(refused, problems...)
+	refusedSection := map[string]bool{}
+	for _, l := range lines {
+		switch l.kind {
+		case kindHeader:
+			if l.section == homesteadSection || l.section == "Container" || otherKeys[l.section] != nil || refusedSection[l.section] {
+				continue
+			}
+			refusedSection[l.section] = true
+			refused = append(refused, Problem{l.number, fmt.Sprintf("[%s] is not allowed: a container definition may only have [Unit], [Service], [Container] and [Homestead]", l.section)})
+		case kindAssignment:
+			if reason := refuseKey(l, dataDirs); reason != "" {
+				refused = append(refused, Problem{l.number, reason})
+			}
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(refused, func(a, b Problem) int { return a.Line - b.Line })
+	return refused
+}
+
+// refuseKey returns the message for the assignment l, or "" if it is allowed.
+func refuseKey(l line, dataDirs []string) string {
+	switch l.section {
+	case homesteadSection:
+		return ""
+	case "Container":
+		if !containerKeys[l.key] {
+			return fmt.Sprintf("%s= is not allowed: Homestead does not let a container use it without root", l.key)
+		}
+		if reason := refuseValue(l.key, l.value, dataDirs); reason != "" {
+			return fmt.Sprintf("%s=%s is not allowed: %s", l.key, l.value, reason)
+		}
+	default:
+		// Sections that are not allowed are refused at their header.
+		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] {
+			return fmt.Sprintf("%s= is not allowed: only %s may be set in [%s]", l.key, strings.Join(sortedKeys(keys), ", "), l.section)
+		}
+	}
+	return ""
+}
+
+func sortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// refuseValue returns why value is not allowed for key of [Container], or
+// "" if it is.
+func refuseValue(key, value string, dataDirs []string) string {
+	switch key {
+	case "Image":
+		return refuseImage(value)
+	case "Label":
+		name, _, _ := strings.Cut(value, "=")
+		if strings.HasPrefix(name, "io.containers.") || strings.HasPrefix(name, "io.podman.") || name == "PODMAN_SYSTEMD_UNIT" {
+			return "Homestead and podman use this label themselves"
+		}
+	case "Network":
+		if !networkModes[value] {
+			return "Network= may be host, none, private, pasta or slirp4netns"
+		}
+	case "HealthLogDestination":
+		if value != "local" {
+			return "HealthLogDestination= may only be local"
+		}
+	case "Volume":
+		return refuseVolume(value, dataDirs)
+	case "Mount":
+		return refuseMount(value, dataDirs)
+	}
+	return ""
+}
+
+// refuseImage returns why image is not a registry image, or "".
+func refuseImage(image string) string {
+	if strings.HasSuffix(image, ".image") || strings.HasSuffix(image, ".build") {
+		return "an image built or pulled by another quadlet file is not supported"
+	}
+	first, _, hasSlash := strings.Cut(image, "/")
+	host, port, hasColon := strings.Cut(first, ":")
+	switch {
+	case !hasColon:
+		return ""
+	case !hasSlash:
+		// name:tag
+		if imageTransports[host] {
+			return "an image must come from a registry, not " + host + ":"
+		}
+	case port == "" || strings.Trim(port, "0123456789") != "":
+		return "an image must come from a registry, not " + host + ":"
+	}
+	return ""
+}
+
+// refuseVolume returns why value, the value of Volume=, is not allowed, or "".
+func refuseVolume(value string, dataDirs []string) string {
+	parts := strings.Split(value, ":")
+	if len(parts) == 1 {
+		return "" // an anonymous volume
+	}
+	if reason := refuseSource(parts[0], dataDirs); reason != "" {
+		return reason
+	}
+	if len(parts) > 2 && slices.Contains(strings.Split(parts[2], ","), "U") {
+		return "the U option changes the owner of the files in the volume"
+	}
+	return ""
+}
+
+// refuseMount returns why value, the value of Mount=, is not allowed, or "".
+func refuseMount(value string, dataDirs []string) string {
+	var typ, source string
+	hasSource := false
+	for _, opt := range strings.Split(value, ",") {
+		k, v, _ := strings.Cut(opt, "=")
+		switch k {
+		case "type":
+			typ = v
+		case "source", "src":
+			source, hasSource = v, true
+		case "U", "chown":
+			return "the " + k + " option changes the owner of the files in the mount"
+		}
+	}
+	switch typ {
+	case "tmpfs":
+		return ""
+	case "bind":
+		if !hasSource {
+			return "a bind mount needs a source"
+		}
+		return refuseSource(source, dataDirs)
+	}
+	return "Mount= may only be type=tmpfs or type=bind"
+}
+
+// refuseSource returns why src may not be the source of a volume or a bind
+// mount, or "".
+func refuseSource(src string, dataDirs []string) string {
+	switch {
+	case strings.ContainsAny(src, "%$"):
+		return "a source may not hold % or $"
+	case !strings.Contains(src, "/"):
+		return "a named volume is not supported: use an absolute path"
+	case !strings.HasPrefix(src, "/"):
+		return "a source must be an absolute path"
+	}
+	clean := filepath.Clean(src)
+	for _, dir := range dataDirs {
+		dir = filepath.Clean(dir)
+		if clean == dir || isInside(dir, clean) || isInside(clean, dir) {
+			return "Homestead keeps its own files in " + dir
+		}
+	}
+	return ""
+}
+
+// isInside reports whether path lies inside dir, both clean and absolute.
+func isInside(path, dir string) bool {
+	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+}

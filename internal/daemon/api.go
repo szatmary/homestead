@@ -27,8 +27,9 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			HandoffTimeout:     ErrHandoffTimeout,
 			HandoffUnconfirmed: ErrHandoffUnconfirmed,
 		},
-		Port: c.port,
-		Log:  c.cfg.Log,
+		DataDir: c.cfg.DataDir,
+		Port:    c.port,
+		Log:     c.cfg.Log,
 	})
 }
 

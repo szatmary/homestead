@@ -37,6 +37,7 @@ import (
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
@@ -141,6 +142,9 @@ type Config struct {
 	// History holds the usage samples of this node and its peers.
 	History *nodeinfo.History
 	Errors  Errors
+	// DataDir is this node's data directory. Along with the system's default
+	// one, it is where a container may not mount (quadlet.Allow).
+	DataDir string
 	// Port is the port this node's own web page is at, which Node.address
 	// names.
 	Port string
@@ -176,7 +180,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
-	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: dataDirs(cfg.DataDir)})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)
@@ -184,6 +188,15 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	for i := range all.Len() {
 		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)
 	}
+}
+
+// dataDirs returns dir and nodefiles.DefaultDir(), once if they are the same:
+// the directories a container may not mount.
+func dataDirs(dir string) []string {
+	if dir == nodefiles.DefaultDir() {
+		return []string{dir}
+	}
+	return []string{dir, nodefiles.DefaultDir()}
 }
 
 // mustBeSet panics, naming the field, if a field of errs is nil.

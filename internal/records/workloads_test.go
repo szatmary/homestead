@@ -136,3 +136,15 @@ func TestWorkloadRecordCreated(t *testing.T) {
 		t.Errorf("CheckedWorkload = image %q, want %q", w.Image, want)
 	}
 }
+
+// The allowlist is applied as a definition is saved, not by Check: a record
+// stored before it, or arriving from another node, stays valid.
+func TestStoredRefusedDefinitionStillChecks(t *testing.T) {
+	file := []byte("[Container]\nImage=r.io/x\n\n[Install]\nWantedBy=default.target\n")
+	if _, err := CheckedWorkload(workloadRecord(t, "hello", &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: file, Created: timestamppb.New(created)})); err != nil {
+		t.Errorf("CheckedWorkload = %v, want the record accepted", err)
+	}
+	if err := quadlet.Allow(file, "/var/lib/homestead"); err == nil {
+		t.Error("quadlet.Allow = nil, want [Install] refused")
+	}
+}
