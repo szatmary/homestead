@@ -381,35 +381,48 @@ func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
 }
 
 // ended records the end of an attempt with err, after the record was held if
-// wasHeld.
+// wasHeld. The status says it in a few words (holdOutcome); err itself is
+// logged as the hold starts to fail, which, unlike a storage node that is
+// away or not ready, nothing but a fix ends.
 func (r *remote) ended(ctx context.Context, err error, wasHeld bool) {
 	state, detail := holdOutcome(err, wasHeld)
+	failing := false
 	r.update(ctx, func(st *holdStatus) {
+		failing = state == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && (st.state != state || st.detail != detail)
 		*st = holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
 		r.service = nil
 	})
+	if failing {
+		r.log.Warn("storage: a hold failed: "+detail, "container", r.container, "err", err)
+	}
 }
 
-// holdOutcome is the state, and its detail, of a hold that ended with err.
+// holdOutcome is the state of a hold that ended with err, and its detail, a
+// few words for the page. A storage node that refuses the hold as not
+// assigned has records that lag the assignment, or the record's: the hold
+// waits, as for one unprepared.
 func holdOutcome(err error, wasHeld bool) (pb.StorageMountState, string) {
 	if errors.Is(err, io.EOF) {
 		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "the storage node ended the hold"
 	}
 	e, ok := errors.AsType[*connect.Error](err)
 	if !ok || !e.IsRemote() {
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, err.Error()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"
 	}
 	switch e.Code() {
 	case connect.CodeUnavailable:
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, e.Message()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "not ready"
+	case connect.CodePermissionDenied:
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not granted yet"
 	case connect.CodeNotFound:
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, e.Message()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone"
 	case connect.CodeFailedPrecondition:
 		if !wasHeld {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, e.Message()
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not prepared"
 		}
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node ended the hold"
 	}
-	return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, e.Message()
+	return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node refused it"
 }
 
 // errStopped is why a file operation fails at once once the remote has

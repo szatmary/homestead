@@ -1,0 +1,484 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/storage"
+	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+// pairedFile is the file of a container whose paths are paired storage kept
+// on node.
+func pairedFile(node uuid.UUID, paths ...string) []byte {
+	file := "[Homestead]\nCopies=1\n"
+	for _, p := range paths {
+		file += "PairedStorage=" + p + "\n"
+	}
+	return fmt.Appendf(nil, "%sPairedStorageNode=%s\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", file, node)
+}
+
+// writePaired has core, which leads, store rec as the paired record id.
+func writePaired(t *testing.T, core *Core, id uuid.UUID, rec *pb.PairedRecord) {
+	t.Helper()
+	value, err := records.PairedValue(id, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pairedOf returns the live paired records core's store holds.
+func pairedOf(t *testing.T, core *Core) []records.Paired {
+	t.Helper()
+	ps, err := records.PairedRecords(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
+}
+
+// peerNamed has core, which leads, record a node named name in state; one
+// APPROVED is known at an address of its own.
+func peerNamed(t *testing.T, core *Core, name string, state pb.NodeState) uuid.UUID {
+	t.Helper()
+	id, err := nodefiles.NewIdentity(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putNode(t, core, recordstest.NodeOf(t, id, state, pb.Priority_PRIORITY_NORMAL))
+	if state == pb.NodeState_NODE_STATE_APPROVED {
+		if err := core.Table().Hint(membership.PeerAddr{ID: id.ID, Addr: name + ".test:7443"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id.ID
+}
+
+// A container whose file keeps paired storage gets it in its spec: the
+// storage node, the paths, and the live record of the container on that node,
+// prepared once its folders hold every path.
+func TestAssignedToFillsPaired(t *testing.T) {
+	me, keeper := uuid.New(), uuid.New()
+	workloadOf := func(name string, paths ...string) records.Workload {
+		w := records.Workload{Name: name, Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}}
+		if len(paths) > 0 {
+			w.Paired.Node, w.Paired.Paths = keeper, paths
+		}
+		return w
+	}
+	ws := []records.Workload{workloadOf("plain"), workloadOf("ready", "/data"), workloadOf("partial", "/data", "/logs"), workloadOf("new", "/data"), workloadOf("erased", "/data")}
+	var as []records.Assignment
+	for _, w := range ws {
+		as = append(as, records.Assignment{Name: w.Name, Nodes: []uuid.UUID{me}})
+	}
+	ready, partial, erased := uuid.New(), uuid.New(), uuid.New()
+	ps := []records.Paired{
+		{ID: ready, Container: "ready", Node: keeper, Created: []string{"/data"}},
+		{ID: partial, Container: "partial", Node: keeper, Created: []string{"/logs"}},
+		{ID: erased, Container: "erased", Node: keeper, Created: []string{"/data"}, Erase: true},
+		{ID: uuid.New(), Container: "new", Node: uuid.New(), Created: []string{"/data"}}, // kept on another node
+	}
+	got := map[string]*workload.Paired{}
+	for _, s := range assignedTo(me, ws, as, ps) {
+		got[s.Name] = s.Paired
+	}
+	want := map[string]*workload.Paired{
+		"plain":   nil,
+		"ready":   {Node: keeper, Paths: []string{"/data"}, Record: ready, Prepared: true},
+		"partial": {Node: keeper, Paths: []string{"/data", "/logs"}, Record: partial},
+		"new":     {Node: keeper, Paths: []string{"/data"}},
+		"erased":  {Node: keeper, Paths: []string{"/data"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the specs' paired storage is %+v, want %+v", got, want)
+	}
+}
+
+// The gate is given the records this node keeps, those marked for erasure
+// among them, and the node each one-copy container is assigned to: with them
+// it lets this node's own client claim a container assigned here.
+func TestPairedViewFeedsGate(t *testing.T) {
+	me, other := uuid.New(), uuid.New()
+	here, erased := uuid.New(), uuid.New()
+	ps := []records.Paired{
+		{ID: here, Container: "web", Node: me, Created: []string{"/data"}},
+		{ID: erased, Container: "old", Node: me, Created: []string{"/data"}, Erase: true},
+		{ID: uuid.New(), Container: "db", Node: other},
+	}
+	as := []records.Assignment{
+		{Name: "web", Nodes: []uuid.UUID{me}},
+		{Name: "db", Nodes: []uuid.UUID{other}},
+		{Name: "dns", Nodes: []uuid.UUID{me, other}}, // more than one copy: no paired storage
+	}
+	got := pairedView(me, as, ps)
+	want := storage.View{
+		Folders: map[uuid.UUID]storage.Folder{
+			here:   {ID: here, Container: "web", Created: []string{"/data"}},
+			erased: {ID: erased, Container: "old", Created: []string{"/data"}, Erase: true},
+		},
+		Assigned: map[string]uuid.UUID{"web": me, "db": other},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pairedView = %+v, want %+v", got, want)
+	}
+	gate := storage.NewGate(me, clock.NewFake(start))
+	gate.SetView(got)
+	gate.SetLocal(nil)
+	if holder, ok := gate.ClaimLocal(here); !ok || holder != me {
+		t.Errorf("ClaimLocal of the container assigned here = %v, %v; want this node", holder, ok)
+	}
+}
+
+// fakeStorageClient is a storage-client's StorageClientService: Sync answers
+// for each mount the status set for its container, and Held what holds says.
+type fakeStorageClient struct {
+	pbconnect.UnimplementedStorageClientServiceHandler
+
+	mu       sync.Mutex
+	statuses map[string]*pb.StorageMountStatus // by container
+	holds    []*pb.StorageMountStatus
+	synced   [][]*pb.StorageMount // each Sync's mounts
+}
+
+func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.synced = append(f.synced, req.GetMounts())
+	resp := &pb.StorageClientServiceSyncResponse{}
+	for _, m := range req.GetMounts() {
+		st, ok := f.statuses[m.GetContainer()]
+		if !ok {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "the test set no status for %s", m.GetContainer())
+		}
+		st.Container, st.RecordId = m.GetContainer(), m.GetRecordId()
+		resp.Mounts = append(resp.Mounts, st)
+	}
+	return resp, nil
+}
+
+func (f *fakeStorageClient) Held(context.Context, *pb.StorageClientServiceHeldRequest) (*pb.StorageClientServiceHeldResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &pb.StorageClientServiceHeldResponse{Mounts: f.holds}, nil
+}
+
+// serveStorageClient serves f on the storage-client's socket in dir until the
+// test ends.
+func serveStorageClient(t *testing.T, dir string, f *fakeStorageClient) {
+	t.Helper()
+	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpc := connect.NewServer()
+	pbconnect.RegisterStorageClientServiceHandler(rpc, f)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// pairedCore returns a new cluster's first node, in a directory short enough
+// for the storage-client's socket, and that directory.
+func pairedCore(t *testing.T, c clock.Clock) (*Core, string) {
+	t.Helper()
+	dir := shortDir(t)
+	core := newCore(t, dir, c)
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	return core, dir
+}
+
+// Each state of a container's paired storage is shown in a few words, naming
+// its storage node. A container whose storage node was removed, whose record
+// isn't prepared, or whose node's address isn't known, isn't asked of the
+// storage-client.
+func TestStorageDetails(t *testing.T) {
+	core, dir := pairedCore(t, clock.NewFake(start))
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	old := peerNamed(t, core, "old", pb.NodeState_NODE_STATE_APPROVED)
+	gone := peerNamed(t, core, "gone", pb.NodeState_NODE_STATE_REMOVED)
+	far := uuid.New()
+	putNode(t, core, recordstest.Node(t, far, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)) // no address known
+
+	heldSince := start.Add(-time.Hour)
+	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"ready":      {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(heldSince)},
+		"offline":    {State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "no answer"},
+		"waiting":    {State: pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING, Holder: old.String()},
+		"missing":    {State: pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, Detail: "a folder is gone"},
+		"unprepared": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, Detail: "not prepared"},
+		"failed":     {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "the FUSE mount failed"},
+		"releasing":  {State: pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING},
+	}}
+	serveStorageClient(t, dir, f)
+
+	spec := func(name string, node uuid.UUID, prepared bool) workload.Spec {
+		s := workload.Spec{Name: name, Paired: &workload.Paired{Node: node, Paths: []string{"/data"}, Prepared: prepared}}
+		if prepared {
+			s.Paired.Record = uuid.New()
+		}
+		return s
+	}
+	asked := []string{"ready", "offline", "waiting", "missing", "unprepared", "failed", "releasing"}
+	var list []workload.Spec
+	for _, name := range asked {
+		list = append(list, spec(name, keeper, true))
+	}
+	list = append(list,
+		spec("removed", gone, true),
+		spec("new", keeper, false),
+		spec("far", far, true),
+		workload.Spec{Name: "plain"},
+	)
+	got, err := core.paired.Hold(t.Context(), list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	farLabel := core.nodeLabel(far)
+	want := map[string]workload.StorageState{
+		"ready":      {Ready: true, Since: heldSince},
+		"offline":    {Detail: "waiting for its storage on keeper: offline"},
+		"waiting":    {Detail: "waiting for its storage: the old copy on old is stopping"},
+		"missing":    {Detail: "its stored data is missing on keeper"},
+		"unprepared": {Detail: "waiting for its storage on keeper: preparing"},
+		"failed":     {Detail: "can't mount its storage: the FUSE mount failed"},
+		"releasing":  {Detail: "waiting for its storage: the old mount is closing"},
+		"removed":    {Detail: "its storage node was removed"},
+		"new":        {Detail: "waiting for its storage on keeper: preparing"},
+		"far":        {Detail: "waiting for its storage on " + farLabel + ": offline"},
+	}
+	if len(got) != len(want) {
+		t.Errorf("Hold answered for %d containers, want %d: %+v", len(got), len(want), got)
+	}
+	for name, w := range want {
+		if g := got[name]; g.Ready != w.Ready || g.Detail != w.Detail || !g.Since.Equal(w.Since) {
+			t.Errorf("%s's storage is %+v, want %+v", name, g, w)
+		}
+	}
+
+	if len(f.synced) != 1 {
+		t.Fatalf("the storage-client was synced %d times, want once", len(f.synced))
+	}
+	var names []string
+	for _, m := range f.synced[0] {
+		names = append(names, m.GetContainer())
+		if m.GetNodeId() != keeper.String() || m.GetAddress() != "keeper.test:7443" || !slices.Equal(m.GetPaths(), []string{"/data"}) {
+			t.Errorf("the mount of %s is %+v, want /data on keeper at its address", m.GetContainer(), m)
+		}
+	}
+	if !slices.Equal(names, asked) {
+		t.Errorf("the storage-client was asked for %q, want %q", names, asked)
+	}
+	if calls := engineOf(core).Take(); !slices.Contains(calls, "StartStorageClient") {
+		t.Errorf("the engine's calls are %q, want the storage-client started", calls)
+	}
+}
+
+// A node with no paired storage and no storage-client does nothing for it: it
+// starts no client.
+func TestHoldWithoutPairedStorageDoesNothing(t *testing.T) {
+	core, _ := pairedCore(t, clock.NewFake(start))
+	got, err := core.paired.Hold(t.Context(), []workload.Spec{{Name: "plain"}})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Hold = %+v, %v; want nothing", got, err)
+	}
+	if calls := engineOf(core).Take(); slices.Contains(calls, "StartStorageClient") {
+		t.Errorf("the engine's calls are %q, want no storage-client started", calls)
+	}
+}
+
+// localRecord has core keep the paired storage of the container web, with
+// /data made, and assigns web to node: it returns the record's ID.
+func localRecord(t *testing.T, core *Core, node uuid.UUID) uuid.UUID {
+	t.Helper()
+	writeWorkload(t, core, "web", pairedFile(core.ID(), "/data"))
+	id := uuid.New()
+	writePaired(t, core, id, &pb.PairedRecord{Container: "web", NodeId: core.ID().String(), Created: []string{"/data"}})
+	writeAssignment(t, core, "web", node)
+	return id
+}
+
+// The gate admits no one until the node has learned what its storage-client
+// holds. With no client, it holds nothing; a record the client holds stays
+// this node's, even once its container is assigned to another node.
+func TestSeedSetsLocalHolds(t *testing.T) {
+	t.Run("no storage-client", func(t *testing.T) {
+		core, _ := pairedCore(t, clock.NewFake(start))
+		id := localRecord(t, core, core.ID())
+		if _, ok := core.gate.ClaimLocal(id); ok {
+			t.Fatal("before the seed, the gate let this node's client claim its storage")
+		}
+		if err := core.paired.seed(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if holder, ok := core.gate.ClaimLocal(id); !ok || holder != core.ID() {
+			t.Errorf("after the seed, ClaimLocal = %v, %v; want this node", holder, ok)
+		}
+	})
+	t.Run("a client holding a mount", func(t *testing.T) {
+		core, dir := pairedCore(t, clock.NewFake(start))
+		id := localRecord(t, core, uuid.New()) // assigned elsewhere: only a hold keeps it here
+		serveStorageClient(t, dir, &fakeStorageClient{holds: []*pb.StorageMountStatus{
+			{Container: "web", RecordId: id.String(), State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(start)},
+		}})
+		if err := core.paired.seed(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if holder, ok := core.gate.ClaimLocal(id); !ok || holder != core.ID() {
+			t.Errorf("after the seed, ClaimLocal = %v, %v; want the folder this node's client holds to stay its", holder, ok)
+		}
+	})
+}
+
+// The leader writes the record of each container that keeps paired storage on
+// an approved node and has none: on a node that is not approved, none.
+func TestTendPairedCreatesRecord(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	pending := peerNamed(t, core, "pending", pb.NodeState_NODE_STATE_PENDING)
+	writeWorkload(t, core, "web", pairedFile(keeper, "/data"))
+	writeWorkload(t, core, "db", pairedFile(pending, "/data"))
+	writeWorkload(t, core, "plain", []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"))
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	ps := pairedOf(t, core)
+	if len(ps) != 1 || ps[0].Container != "web" || ps[0].Node != keeper || len(ps[0].Created) != 0 || ps[0].Erase {
+		t.Fatalf("the paired records are %+v, want one of web on keeper, nothing made", ps)
+	}
+}
+
+// A container saved again with the same storage node takes over the record
+// kept for its name there, and so finds its data: no record is written.
+func TestTendPairedReusesKeptRecord(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	kept := uuid.New()
+	writePaired(t, core, kept, &pb.PairedRecord{Container: "web", NodeId: keeper.String(), Created: []string{"/data"}})
+	before := pairedOf(t, core)
+	writeWorkload(t, core, "web", pairedFile(keeper, "/data"))
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	if got := pairedOf(t, core); !reflect.DeepEqual(got, before) {
+		t.Errorf("the paired records are %+v, want the kept one alone, unchanged: %+v", got, before)
+	}
+}
+
+// The records of a node that was removed, or that the cluster no longer
+// knows, are deleted: the cluster forgets a removed node, and its data with
+// it.
+func TestTendPairedDeletesRecordsOfRemovedNodes(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	gone := peerNamed(t, core, "gone", pb.NodeState_NODE_STATE_REMOVED)
+	kept := uuid.New()
+	writePaired(t, core, kept, &pb.PairedRecord{Container: "web", NodeId: keeper.String(), Created: []string{"/data"}})
+	writePaired(t, core, uuid.New(), &pb.PairedRecord{Container: "db", NodeId: gone.String()})
+	writePaired(t, core, uuid.New(), &pb.PairedRecord{Container: "dns", NodeId: uuid.NewString()})
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	ps := pairedOf(t, core)
+	if len(ps) != 1 || ps[0].ID != kept {
+		t.Errorf("the paired records are %+v, want the one on keeper alone", ps)
+	}
+}
+
+// A record whose folders aren't all made is prepared on its node, and records
+// the paths made; once all are, the node isn't asked again.
+func TestTendPairedPreparesAndRecordsCreated(t *testing.T) {
+	core, dir := bootstrapped(t, clock.NewFake(start))
+	writeWorkload(t, core, "web", pairedFile(core.ID(), "/data", "/logs"))
+	id := uuid.New()
+	writePaired(t, core, id, &pb.PairedRecord{Container: "web", NodeId: core.ID().String(), Created: []string{"/logs"}})
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	ps := pairedOf(t, core)
+	if len(ps) != 1 || !slices.Equal(slices.Sorted(slices.Values(ps[0].Created)), []string{"/data", "/logs"}) {
+		t.Fatalf("the paired records are %+v, want web's with /data and /logs made", ps)
+	}
+	folder := nodefiles.PairedFolder(dir, "web", id, "/data")
+	if fi, err := os.Stat(folder); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the folder for /data: %v, %v; want a directory, 0700", fi, err)
+	}
+	if _, err := os.Stat(nodefiles.PairedFolder(dir, "web", id, "/logs")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder for /logs, recorded as made: %v; want it left as it is, missing", err)
+	}
+
+	stamp := ps[0].Stamp
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	if ps := pairedOf(t, core); ps[0].Stamp != stamp {
+		t.Errorf("a record with every folder made was written again: %+v", ps[0])
+	}
+}
+
+// A record marked for erasure has its folders deleted on its node, and is
+// then deleted. One its node refuses to erase, as before its gate is ready,
+// stays, and the refusal is the run's error.
+func TestTendPairedErasesThenDeletes(t *testing.T) {
+	core, dir := pairedCore(t, clock.NewFake(start))
+	id := uuid.New()
+	writePaired(t, core, id, &pb.PairedRecord{Container: "web", NodeId: core.ID().String(), Created: []string{"/data"}, Erase: true})
+	folder := nodefiles.PairedFolder(dir, "web", id, "/data")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := core.tendPaired(t.Context(), core.Store()); err == nil {
+		t.Fatal("tendPaired with the gate not ready = nil, want the refusal")
+	}
+	if ps := pairedOf(t, core); len(ps) != 1 {
+		t.Fatalf("after a refused erasure, the paired records are %+v, want the record kept", ps)
+	}
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatalf("after a refused erasure, the folder: %v", err)
+	}
+
+	if err := core.paired.seed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	if ps := pairedOf(t, core); len(ps) != 0 {
+		t.Errorf("after the erasure, the paired records are %+v, want none", ps)
+	}
+	if _, err := os.Stat(nodefiles.PairedRecordDir(dir, "web", id)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the erasure, the record's folder: %v; want it gone", err)
+	}
+}

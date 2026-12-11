@@ -40,7 +40,14 @@ const (
 	callReload = "reloading the engine"
 	// callPortStart: a failure is taken as the default limit, 1024.
 	callPortStart = "reading the lowest port this node may listen on"
+	// callStorage: a failure stops each container with paired storage, which
+	// waits (noStorageClient).
+	callStorage = "holding paired storage"
 )
+
+// noStorageClient is the detail of a container with paired storage while the
+// node can't hold any (callStorage).
+const noStorageClient = "waiting for its storage: the storage client doesn't answer"
 
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
 const defaultPortStart = 1024
@@ -49,14 +56,16 @@ const defaultPortStart = 1024
 // the state of each (spec §6.4). Its inputs are the containers the node is
 // to run (SetList), the Doctor's checks (SetChecks), and the containers
 // whose files the engine has installed. Run makes the node match them, a
-// pass at a time.
+// pass at a time. A container with paired storage runs only while its
+// Storage holds it.
 //
 // Until SetChecks, it does not know whether the node can run containers:
 // it touches nothing, and reports nothing. Until SetList, the node has no
 // list yet, which is never taken for an empty one (step 1).
 type Reconciler struct {
-	engine Engine
-	clock  clock.Clock
+	engine  Engine
+	storage Storage
+	clock   clock.Clock
 	// nodeFailures logs the failures of the calls for the node as a whole,
 	// by call; containerFailures those of the calls for each container, by
 	// container.
@@ -89,8 +98,8 @@ type Reconciler struct {
 // container is what the reconciler remembers of a container between
 // passes, since the daemon started.
 type container struct {
-	restartDue  bool      // its file changed, and its unit has not been restarted since
-	lastStart   time.Time // the last start given its unit since its file last changed; zero if none
+	restartDue  bool      // Homestead calls for its unit to be restarted (restartNow), and it has not been since
+	lastStart   time.Time // the last start given its unit since restartNow; zero if none
 	startErr    error     // the error of that start, while its unit still needs one
 	seenRunning bool      // whether its unit has been seen to run (observe)
 	restarts    int       // Status.Restarts
@@ -115,12 +124,13 @@ type failure struct {
 	detail     string // Status.Detail for it
 }
 
-// NewReconciler returns the Reconciler of e. It logs the failures of e's
-// calls to log, at Error, once until their error changes, and their ends at
-// Info.
-func NewReconciler(e Engine, c clock.Clock, log *slog.Logger) *Reconciler {
+// NewReconciler returns the Reconciler of e, whose containers' paired storage
+// s holds. It logs the failures of e's calls, and of s's, to log, at Error,
+// once until their error changes, and their ends at Info.
+func NewReconciler(e Engine, s Storage, c clock.Clock, log *slog.Logger) *Reconciler {
 	return &Reconciler{
 		engine:            e,
+		storage:           s,
 		clock:             c,
 		nodeFailures:      failurelog.New[string](log, slog.LevelError, ""),
 		containerFailures: failurelog.New[string](log, slog.LevelError, "container"),
@@ -286,7 +296,7 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 		r.reload(ctx, o) // a failure is the node's, in o
 	}
 	for _, name := range names {
-		o.add(r.runUnit(ctx, name, r.container(name)))
+		o.add(r.runUnit(ctx, name, r.container(name), time.Time{}))
 	}
 	return o
 }
@@ -294,7 +304,10 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 // runList is a pass with a list (steps 3 to 5): it makes the files match
 // list, reloads the engine if any changed, or for a problem elsewhere
 // (reloadForElsewhere), then starts what should run, and reports each
-// container in list.
+// container in list. The containers that left the list are removed before
+// the storage is held, so that their units stop while their paired storage
+// is still there; a container whose paired storage isn't ready is stopped,
+// and its file left as it is, until it is (waitForStorage).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -320,8 +333,12 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		r.reloadDue = true
 	}
 
+	held, holdErr := r.storage.Hold(ctx, list)
+	o.called(callStorage, holdErr)
+
 	start := r.portStart(ctx)
 	written := make([]string, 0, len(list)) // the containers whose files are the list's
+	heldSince := map[string]time.Time{}     // of each one with paired storage
 	for _, s := range list {
 		c := r.container(s.Name)
 		if low := s.lowPorts(start); len(low) > 0 {
@@ -329,13 +346,21 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
 			continue
 		}
+		if s.Paired != nil {
+			st := storageState(s.Name, held, holdErr)
+			if !st.Ready {
+				o.add(r.waitForStorage(ctx, s.Name, c, st.Detail))
+				continue
+			}
+			heldSince[s.Name] = st.Since
+		}
 		changed, err := r.engine.Write(ctx, s)
 		if err != nil {
 			o.add(c.failed(s.Name, err.Error(), time.Time{}), fmt.Errorf("write its file: %w", err))
 			continue
 		}
 		if changed {
-			c.fileChanged()
+			c.restartNow()
 			r.reloadDue = true
 		}
 		written = append(written, s.Name)
@@ -354,9 +379,35 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			o.add(c.failed(name, reloadErr.Error(), time.Time{}), nil)
 			continue
 		}
-		o.add(r.runUnit(ctx, name, c))
+		o.add(r.runUnit(ctx, name, c, heldSince[name]))
 	}
 	return o
+}
+
+// storageState returns the state of the paired storage of the container
+// name, from what Hold returned: held, or err. A container with paired
+// storage that Hold has no state for is a bug in the Storage, and panics.
+func storageState(name string, held map[string]StorageState, err error) StorageState {
+	if err != nil {
+		return StorageState{Detail: noStorageClient}
+	}
+	st, ok := held[name]
+	if !ok {
+		panic("workload: Storage.Hold gave no state for container " + name + ", which has paired storage")
+	}
+	return st
+}
+
+// waitForStorage stops the unit of the container name, whose paired storage
+// isn't ready, and returns its status: blocked, with detail, why. Once its
+// storage is ready, it is started at once, which is no restart of its own
+// (restartNow).
+func (r *Reconciler) waitForStorage(ctx context.Context, name string, c *container, detail string) (Status, error) {
+	if err := r.engine.Stop(ctx, name); err != nil {
+		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while its storage isn't ready: %w", err)
+	}
+	c.restartNow()
+	return Status{Name: name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil
 }
 
 // reload reloads the engine, adding the call to o, and returns its error.
@@ -394,11 +445,16 @@ func (r *Reconciler) reloadForElsewhere() bool {
 
 // runUnit starts the container's unit if it should run (step 4), and
 // returns the container's status (step 5), with the error of its call that
-// failed, if one did.
-func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (Status, error) {
+// failed, if one did. A unit that runs since before heldSince, when its paired
+// storage was last held, is restarted at once: the files it had open are
+// gone. heldSince is zero for a container with no paired storage.
+func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, heldSince time.Time) (Status, error) {
 	u, err := r.read(ctx, name, c)
 	if err != nil || !u.Found {
 		return r.unitStatus(ctx, name, c, u, err)
+	}
+	if isRunning(u.Active) && u.ActiveSince.Before(heldSince) {
+		c.restartNow()
 	}
 	if !c.needsStart(u) {
 		c.startErr = nil // the unit needs no start now: a failed one is over
@@ -568,10 +624,12 @@ func (o *outcome) add(s Status, err error) {
 	}
 }
 
-// fileChanged takes in that the container's file changed: its unit is to
-// be restarted, at once. The reason the old file got no unit ends with the
-// reload the change calls for.
-func (c *container) fileChanged() {
+// restartNow takes in that Homestead itself calls for the container's unit to
+// be restarted, at once: its file changed, its paired storage was held anew,
+// or it was stopped while its paired storage wasn't ready. That restart is no
+// restart of the container's own (started). The reason an old file got no
+// unit ends with the reload a changed file calls for.
+func (c *container) restartNow() {
 	c.restartDue = true
 	c.lastStart = time.Time{}
 }
@@ -590,8 +648,8 @@ func (c *container) mayStart(now time.Time) bool {
 }
 
 // started takes in a start the reconciler gave the container's unit. It is
-// a restart of the container unless it was the first start of a changed
-// file, or the unit was never seen to run.
+// a restart of the container unless Homestead called for it (restartNow), or
+// the unit was never seen to run.
 func (c *container) started(restart bool) {
 	switch {
 	case restart:

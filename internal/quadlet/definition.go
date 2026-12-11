@@ -352,15 +352,28 @@ func WithDefault(file []byte, section, key, value string) []byte {
 // file must parse as a unit file: one that does not is a bug, and WithKey
 // panics.
 func WithKey(file []byte, section, key, value string) []byte {
+	return withLine("WithKey", file, section, key, value, true)
+}
+
+// WithLine returns file with key=value as the last line of section, as
+// WithKey does, but keeps the other lines of section that set key: for a key
+// that may repeat, as Volume= does.
+func WithLine(file []byte, section, key, value string) []byte {
+	return withLine("WithLine", file, section, key, value, false)
+}
+
+// withLine is WithKey, which caller names, if replace is true, and WithLine
+// otherwise.
+func withLine(caller string, file []byte, section, key, value string, replace bool) []byte {
 	lines, problems := parse(file)
 	if len(problems) > 0 {
-		panic(errors.New("quadlet.WithKey: file is not a unit file: " + problems.Error()))
+		panic(errors.New("quadlet." + caller + ": file is not a unit file: " + problems.Error()))
 	}
 	end := -1 // the index in lines of the section's last header or assignment
 	e := newEditor(lines)
 	for i, l := range lines {
 		switch {
-		case l.kind == kindAssignment && l.section == section && l.key == key:
+		case replace && l.kind == kindAssignment && l.section == section && l.key == key:
 			e.remove[i] = true
 			end = i
 		case (l.kind == kindAssignment || l.kind == kindHeader) && l.section == section:

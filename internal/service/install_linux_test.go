@@ -146,6 +146,32 @@ func TestInstallTwice(t *testing.T) {
 	}
 }
 
+// Install lets the account's storage-client mount FUSE for other users, the
+// containers' (user_allow_other in /etc/fuse.conf): it makes the file, 0644,
+// if there is none, adds the line if only a commented one is there, and
+// leaves a file that has it alone.
+func TestInstallAllowsOtherFUSE(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"absent", "", "user_allow_other\n"},
+		{"commented out", "# mount_max = 1000\n#user_allow_other", "# mount_max = 1000\n#user_allow_other\nuser_allow_other\n"},
+		{"present", "mount_max = 1000\nuser_allow_other\n", "mount_max = 1000\nuser_allow_other\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeHost(t, "")
+			if tc.before != "" {
+				f.write(fuseConfPath, tc.before)
+			}
+			f.installed(t)
+			if got := f.read(fuseConfPath); got != tc.after {
+				t.Errorf("/etc/fuse.conf holds %q, want %q", got, tc.after)
+			}
+			if fi, err := os.Stat(f.path(fuseConfPath)); err != nil || fi.Mode().Perm() != 0o644 {
+				t.Errorf("/etc/fuse.conf's mode: %v, %v; want 0644", fi.Mode().Perm(), err)
+			}
+		})
+	}
+}
+
 // The account owns the data directory, so root never acts, by name, on a path
 // in it: a symlink planted there is not followed, and no command names it.
 func TestInstallLeavesAnExistingDataDirectoryAlone(t *testing.T) {

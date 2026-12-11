@@ -13,9 +13,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // browserThrough returns a client that opens core's port as a browser does
@@ -115,4 +121,20 @@ func TestPortCutsACallThatOutlastsTheShutdownLimit(t *testing.T) {
 			t.Fatal("the port's calls did not drain once the call that was cut returned")
 		}
 	})
+}
+
+// The port serves over QUIC too, on UDP at the TCP port's number, behind the
+// same peer checks: a node's call over HTTP/3 is answered, here a heartbeat
+// that carries nothing, which PeerService refuses as invalid.
+func TestPortServesQUIC(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	r.initialized(t)
+	core := r.member(t)
+	client := transport.NodeH3Client(core.nodeCertificate, core.verify)
+	defer client.CloseIdleConnections()
+	peer := pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(client, "https://"+r.cfg.ListenAddr)))
+	_, err := peer.Heartbeat(transport.WithPeer(t.Context(), core.ID()), &pb.HeartbeatRequest{})
+	if e, ok := errors.AsType[*connect.Error](err); !ok || !e.IsRemote() || e.Code() != connect.CodeInvalidArgument {
+		t.Fatalf("a heartbeat over QUIC = %v, want the node's refusal of it as invalid", err)
+	}
 }

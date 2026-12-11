@@ -329,6 +329,19 @@ func TestWithKey(t *testing.T) {
 	}
 }
 
+func TestWithLine(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"keeps the key's other lines", "[Container]\nVolume=/a:/a\nImage=r.io/x\n", "[Container]\nVolume=/a:/a\nImage=r.io/x\nVolume=/m:/data\n"},
+		{"adds the section", "[Unit]\nDescription=x\n", "[Unit]\nDescription=x\n\n[Container]\nVolume=/m:/data\n"},
+		{"keeps CRLF", "[Container]\r\nVolume=/a:/a\r\n[Service]\r\n", "[Container]\r\nVolume=/a:/a\r\nVolume=/m:/data\r\n[Service]\r\n"},
+		{"no final line ending", "[Container]\r\nImage=r.io/x", "[Container]\r\nImage=r.io/x\r\nVolume=/m:/data\r\n"},
+	} {
+		if got := string(WithLine([]byte(tc.in), "Container", "Volume", "/m:/data")); got != tc.want {
+			t.Errorf("%s: WithLine = %q; want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestCheckPairedStorage(t *testing.T) {
 	const node = "PairedStorageNode=" + nodeA + "\n"
 	ok := map[string]Paired{

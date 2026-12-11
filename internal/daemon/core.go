@@ -56,6 +56,9 @@
 //     images, which the placer places them by;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
+//   - paired.go: paired storage: the storage-client that mounts it for this
+//     node's containers, the gate and server of what this node keeps, and
+//     the leader's housekeeping of its records;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -90,6 +93,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload"
@@ -116,11 +120,14 @@ type Config struct {
 	// runtime/debug.ReadBuildInfo.
 	Version string
 
-	// Clock, Dialer, and Listen are the time and the network. The daemon
-	// passes the real ones; tests pass a fake clock and an in-memory network.
-	Clock  clock.Clock
-	Dialer transport.Dialer
-	Listen func(addr string) (net.Listener, error)
+	// Clock, Dialer, Listen and ListenPacket are the time and the network:
+	// the node's port listens with Listen for TCP, and with ListenPacket for
+	// QUIC, at the same address. The daemon passes the real ones; tests pass
+	// a fake clock and an in-memory network.
+	Clock        clock.Clock
+	Dialer       transport.Dialer
+	Listen       func(addr string) (net.Listener, error)
+	ListenPacket func(addr string) (net.PacketConn, error)
 	// Discoverer is the node on the local network: a join with no address
 	// looks for clusters with it (Daemon); a member announces itself with
 	// it, and finds its peers, and the leader claims the cluster's name
@@ -156,6 +163,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Clock", cfg.Clock == nil},
 		{"Dialer", cfg.Dialer == nil},
 		{"Listen", cfg.Listen == nil},
+		{"ListenPacket", cfg.ListenPacket == nil},
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
@@ -249,6 +257,11 @@ type Core struct {
 	client      *http.Client // the node client, transport.NodeClient
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
+	// gate admits one node at a time to each folder of paired storage this
+	// node keeps, and storageServer serves them on the port to the node it
+	// admits (paired.go).
+	gate          *storage.Gate
+	storageServer *storage.Server
 
 	// held is the store this node holds, and what is kept of it: nil on a
 	// worker. Run changes it, and cached, only between runs of the node's
@@ -336,9 +349,10 @@ type Core struct {
 	// itself (handOff), and the role watch's changes of this node's role
 	// with them.
 	handoff sync.Mutex
-	// housekeepingDue wakes housekeeping after a store change to a node
-	// record or a key wrap, which may leave the wraps out of step with the
-	// leader-eligible nodes (wakeHousekeeping).
+	// housekeepingDue wakes housekeeping after a store change to a node,
+	// workload or paired record, or a key wrap, which may leave the wraps
+	// out of step with the leader-eligible nodes, or call for a paired
+	// record to be written, prepared or deleted (wakeHousekeeping).
 	housekeepingDue chan struct{}
 	// placerDue wakes the placer after a store change to a workload, node or
 	// assignment record, which may call for a container to be placed again
@@ -375,6 +389,8 @@ type Core struct {
 	// write a file back.
 	reconciler  *workload.Reconciler
 	reconciling sync.Mutex
+	// paired is the reconciler's paired storage, the storage-client.
+	paired *pairedStorage
 	// listMu serializes the reloads of the reconciler's list from the store
 	// (reloadWorkloads), so that the last is of the store's latest records.
 	listMu sync.Mutex
@@ -428,8 +444,9 @@ func NewCore(cfg Config) (*Core, error) {
 		promotions:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
 		renewals:          failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		placements:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		reconciler:        workload.NewReconciler(cfg.Engine, cfg.Clock, cfg.Log),
 	}
+	c.paired = newPairedStorage(c)
+	c.reconciler = workload.NewReconciler(cfg.Engine, c.paired, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
 		return c, nil
@@ -597,6 +614,8 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
+	c.gate = storage.NewGate(id.ID, c.cfg.Clock)
+	c.storageServer = storage.NewServer(c.cfg.DataDir, c.gate)
 }
 
 // requireMember returns c if it is a member, and panics with a message naming

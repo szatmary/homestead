@@ -2,12 +2,17 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/logtest"
@@ -154,5 +159,36 @@ func TestRemoteSurvivesBlip(t *testing.T) {
 	}
 	if again := r.remote.status(); again.generation == first.generation {
 		t.Errorf("the record wasn't held again after the outage: %+v", again)
+	}
+}
+
+// Each end of a hold has its state, and a few words for the page: the raw
+// error never reaches it. A storage node that refuses the hold because its
+// records lag the assignment reads as waiting, not failed.
+func TestHoldOutcome(t *testing.T) {
+	remote := func(code connect.Code) error {
+		return fmt.Errorf("hold: %w", connect.NewError(code, "storage: raw text").WithRemote())
+	}
+	for _, c := range []struct {
+		name    string
+		err     error
+		wasHeld bool
+		state   pb.StorageMountState
+		detail  string
+	}{
+		{"end of stream", io.EOF, true, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "the storage node ended the hold"},
+		{"no answer", errors.New("dial: connection refused"), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"},
+		{"local error", connect.NewError(connect.CodeUnavailable, "storage: raw text"), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"},
+		{"not ready", remote(connect.CodeUnavailable), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "not ready"},
+		{"not assigned", remote(connect.CodePermissionDenied), false, pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not granted yet"},
+		{"missing", remote(connect.CodeNotFound), false, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone"},
+		{"not made", remote(connect.CodeFailedPrecondition), false, pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not prepared"},
+		{"taken over", remote(connect.CodeFailedPrecondition), true, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node ended the hold"},
+		{"refused", remote(connect.CodeInvalidArgument), false, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node refused it"},
+	} {
+		state, detail := holdOutcome(c.err, c.wasHeld)
+		if state != c.state || detail != c.detail {
+			t.Errorf("%s: holdOutcome = %v, %q; want %v, %q", c.name, state, detail, c.state, c.detail)
+		}
 	}
 }

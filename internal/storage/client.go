@@ -443,8 +443,8 @@ func (m *mount) step() (done, again bool) {
 		if m.mounted[path] != nil {
 			continue
 		}
-		if state, err := m.mountPath(path); err != nil {
-			m.set(state, "", err.Error())
+		if state, detail, err := m.mountPath(path); err != nil {
+			m.failed(state, detail, err)
 			return false, true
 		}
 	}
@@ -458,9 +458,21 @@ func (m *mount) step() (done, again bool) {
 	return false, again
 }
 
+// failed sets the mount's state, with detail, a few words for the page, as
+// a step failed with err, which is logged whenever the state changes.
+func (m *mount) failed(state pb.StorageMountState, detail string, err error) {
+	m.mu.Lock()
+	changed := m.st.State != state || m.st.Detail != detail
+	m.mu.Unlock()
+	if changed {
+		m.c.log.Warn("storage: a mount failed: "+detail, "container", m.container, "state", state, "err", err)
+	}
+	m.set(state, "", detail)
+}
+
 // mountPath mounts the folder of path at its mount point. If it can't, it
-// returns why, and the state that is.
-func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
+// returns why, and the state that is, with a few words for the page.
+func (m *mount) mountPath(path string) (pb.StorageMountState, string, error) {
 	var files fileServer
 	var local *folder
 	if m.remote != nil {
@@ -470,10 +482,10 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		var err error
 		local, err = openFolder(dir, m.c.handles)
 		if errors.Is(err, os.ErrNotExist) {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, fmt.Errorf("storage: the folder for %s is missing: %s", path, dir)
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone", fmt.Errorf("storage: the folder for %s is missing: %s", path, dir)
 		}
 		if err != nil {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, err
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "can't open its folder", err
 		}
 		files = local
 	}
@@ -483,7 +495,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		if local != nil {
 			err = errors.Join(err, local.close())
 		}
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, err
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the FUSE mount failed", err
 	}
 	p := &mountedPath{point: point, server: server, local: local, ended: make(chan struct{})}
 	m.mounted[path] = p
@@ -492,7 +504,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		close(p.ended)
 		m.poke()
 	}()
-	return 0, nil
+	return 0, "", nil
 }
 
 // mountAt makes the mount point, 0700, and mounts files there.

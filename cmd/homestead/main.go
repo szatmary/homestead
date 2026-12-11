@@ -1,8 +1,9 @@
 // Command homestead is the Homestead cluster node and its command-line tool
 // (spec §5). The node's own commands are here: `homestead daemon` runs the
-// node, and `homestead install` and `homestead uninstall` make it this
-// machine's system service, and stop it being one. Every other command line
-// is the tool's, which package cli runs.
+// node, `homestead storage-client` the process that mounts its containers'
+// paired storage, which the daemon starts, and `homestead install` and
+// `homestead uninstall` make it this machine's system service, and stop it
+// being one. Every other command line is the tool's, which package cli runs.
 package main
 
 import (
@@ -35,6 +36,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/service"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/podman"
 )
@@ -48,9 +50,10 @@ func main() {
 // of the node's own commands is the tool's, which cli.Run runs.
 func run(args []string) int {
 	commands := map[string]func([]string) error{
-		"daemon":    runDaemon,
-		"install":   install,
-		"uninstall": uninstall,
+		"daemon":         runDaemon,
+		"storage-client": runStorageClient,
+		"install":        install,
+		"uninstall":      uninstall,
 	}
 	var command func([]string) error
 	if len(args) > 0 {
@@ -182,6 +185,9 @@ func runDaemon(args []string) (err error) {
 		Clock:      clock.Real(),
 		Dialer:     discovery.NewDialer(),
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		ListenPacket: func(addr string) (net.PacketConn, error) {
+			return net.ListenPacket("udp", addr)
+		},
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
 		Engine:     engine,
@@ -194,6 +200,24 @@ func runDaemon(args []string) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return d.Run(ctx)
+}
+
+// runStorageClient is `homestead storage-client`: it runs the storage-client
+// of the node whose data directory --data-dir names until it is interrupted
+// or terminated (storage.RunClient). The daemon starts it, as a systemd user
+// service of its own, and talks to it on its socket.
+func runStorageClient(args []string) error {
+	var dataDir string
+	if err := parse("storage-client", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+		return err
+	}
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return storage.RunClient(ctx, dataDir, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 }
 
 // install is `homestead install`: it sets up the homestead account, and makes

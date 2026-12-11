@@ -88,7 +88,9 @@ func TestSyncLocalMissing(t *testing.T) {
 	s := newServerTest(t)
 	client := runClient(t, s.storage)
 	syncMounts(t, client, s.mountOf("", "/data"))
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING)
+	if st := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING); st.GetDetail() != "a folder is gone" {
+		t.Errorf("the mount's detail is %q, want a few words for the page", st.GetDetail())
+	}
 	if _, err := os.Lstat(nodefiles.PairedMountPoint(s.storage.dir, "db", "/data")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mount point is %v, want nothing mounted", err)
 	}

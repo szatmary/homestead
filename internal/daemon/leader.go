@@ -61,16 +61,26 @@ func (c *Core) LeaderAddr() (leader uuid.UUID, addr string, ok bool) {
 	return leader, addr, true
 }
 
-// LeaderClient returns a node client aimed at the leader: every call made
-// with client names the leader (transport.WithPeer), and baseURL is the
-// leader's address. ok is false when there is no leader, when this node
-// leads, or when the leader's address is not known.
+// LeaderClient returns a node client aimed at the leader (clientTo). ok is
+// false when there is no leader, when this node leads, or when the leader's
+// address is not known.
 func (c *Core) LeaderClient() (client *http.Client, baseURL string, ok bool) {
-	leader, addr, ok := c.LeaderAddr()
-	if !ok || leader == c.id.ID || addr == "" {
+	leader, ok := c.Leader()
+	if !ok {
 		return nil, "", false
 	}
-	return &http.Client{Transport: callsTo{node: leader, next: c.client.Transport}}, "https://" + addr, true
+	return c.clientTo(leader)
+}
+
+// clientTo returns a node client aimed at node id: every call made with
+// client names it (transport.WithPeer), and baseURL is its address. ok is
+// false when id is this node, or when its address is not known.
+func (c *Core) clientTo(id uuid.UUID) (client *http.Client, baseURL string, ok bool) {
+	addr, known := c.addressOf(id)
+	if id == c.id.ID || !known {
+		return nil, "", false
+	}
+	return &http.Client{Transport: callsTo{node: id, next: c.client.Transport}}, "https://" + addr, true
 }
 
 // addressOf returns the address the table knows for node id.

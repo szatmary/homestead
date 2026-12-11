@@ -32,8 +32,9 @@ const macAccount = "_homestead"
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
 
-// fileMode is the mode of the service's unit: root writes it, and every
-// user may read it, as launchd requires.
+// fileMode is the mode of each file install writes, the service's unit and
+// /etc/fuse.conf: root writes it, and every user may read it, as launchd
+// requires of the unit, and FUSE of its configuration.
 const fileMode = 0o644
 
 // writtenBy heads each file Install writes, for whoever opens it.

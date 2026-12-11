@@ -85,6 +85,9 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
+		ListenPacket: func(string) (net.PacketConn, error) {
+			return nil, errNoNetwork
+		},
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(fake),
