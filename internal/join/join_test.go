@@ -126,10 +126,7 @@ func newJoiner(t *testing.T) *joiner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonce, err := joincode.NewNonce()
-	if err != nil {
-		t.Fatal(err)
-	}
+	nonce := joincode.NewNonce()
 	return &joiner{id: id, keys: keys, nonce: nonce, facts: &pb.Facts{Cores: 2, MemBytes: 2 << 30, Battery: true}}
 }
 
@@ -314,11 +311,8 @@ func TestFalseRevealRejected(t *testing.T) {
 	if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
 		t.Fatal(err)
 	}
-	other, err := joincode.NewNonce()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = core.Joins().JoinReveal(t.Context(), &pb.JoinRevealRequest{JoinId: j.id.ID.String(), NodeNonce: other[:]})
+	other := joincode.NewNonce()
+	_, err := core.Joins().JoinReveal(t.Context(), &pb.JoinRevealRequest{JoinId: j.id.ID.String(), NodeNonce: other[:]})
 	wantCode(t, err, connect.CodePermissionDenied, "commit")
 	if r, ok := lookup(t, core, nodeKey(j.id.ID)); ok {
 		t.Fatalf("the false reveal wrote %+v", r)

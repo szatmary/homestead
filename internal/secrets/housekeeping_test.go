@@ -44,7 +44,7 @@ type housekeeping struct {
 // NORMAL, and holding a wrap of the current data key.
 func newHousekeeping(t *testing.T) *housekeeping {
 	t.Helper()
-	hk := &housekeeping{fixture: newFixture(t), leader: mustIdentity(t), dk: mustDataKey(t)}
+	hk := &housekeeping{fixture: newFixture(t), leader: mustIdentity(t), dk: NewDataKey()}
 	hk.setCurrent(t, hk.dk.ID)
 	hk.putNode(t, hk.leader, approved, normal)
 	hk.wrapFor(t, hk.dk, hk.leader)

@@ -54,10 +54,7 @@ func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("the leader holds no record of itself: %v", err)
 		}
-		bad, err := secrets.NewDataKey()
-		if err != nil {
-			t.Fatal(err)
-		}
+		bad := secrets.NewDataKey()
 		to, err := records.WrapPublicKey(own)
 		if err != nil {
 			t.Fatal(err)

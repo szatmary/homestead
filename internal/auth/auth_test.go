@@ -58,10 +58,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := storetest.NewFor(t, id.ID, wall)
-	dk, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	dk := secrets.NewDataKey()
 	wrapKey, wrap, err := secrets.WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)

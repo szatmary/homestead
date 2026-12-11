@@ -232,11 +232,7 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time, log *slo
 	if err := records.Check(store.Record{Key: nodeKey(id), Value: candidate}); err != nil {
 		return nil, invalid("%v", err)
 	}
-	nonce, err := joincode.NewNonce()
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "join: JoinStart: "+err.Error()).WithCause(err)
-	}
-	ex.leaderNonce = nonce
+	ex.leaderNonce = joincode.NewNonce()
 	return ex, nil
 }
 

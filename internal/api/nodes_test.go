@@ -119,10 +119,7 @@ func lockedAuth(t *testing.T, n *fakeNode) *auth.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dk, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	dk := secrets.NewDataKey()
 	const cluster = "home"
 	wrapKey, wrap, err := secrets.WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey())
 	if err != nil {

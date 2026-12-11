@@ -844,10 +844,7 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	bad := secrets.NewDataKey()
 	k, wrap, err := secrets.WrapRecord(bad, core.ClusterFingerprint(), core.ID(), other.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
@@ -864,10 +861,7 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	}
 	// Another key wrap, which refreshes the keyring again: the bad wrap is
 	// not logged again.
-	good, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	good := secrets.NewDataKey()
 	gk, gwrap, err := secrets.WrapRecord(good, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
