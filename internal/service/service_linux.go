@@ -114,20 +114,14 @@ func awaitManager(ctx context.Context, h Host, uid int) error {
 
 // uninstall stops the service, keeps systemd from starting it at boot,
 // removes its unit, has systemd read its units again, and says what it left,
-// by the account's entry in /etc/passwd.
+// by the account's entry in /etc/passwd. With no entry, it still removes the
+// service, and then says it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
-	}
-	entry, found, err := h.lookup()
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("service: %s is not in /etc/passwd", accountName)
 	}
 	if err := h.run(ctx, "systemctl", "disable", "--now", unitName); err != nil {
 		return err
@@ -137,6 +131,13 @@ func uninstall(ctx context.Context, h Host) error {
 	}
 	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
+	}
+	entry, found, err := h.lookup()
+	if err != nil {
+		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %s is not in /etc/passwd", accountName)
 	}
 	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
 	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", entry.home}))

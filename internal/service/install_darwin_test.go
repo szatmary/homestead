@@ -309,6 +309,25 @@ func TestPlistContents(t *testing.T) {
 	}
 }
 
+// With no account, uninstall still unloads the service and removes its
+// plist; it then says it can't tell where the account's data is.
+func TestUninstallOnAMacWithNoAccount(t *testing.T) {
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	f.install(t)
+	delete(f.users, macAccount)
+	err := Uninstall(context.Background(), f.Host)
+	if err == nil || !strings.Contains(err.Error(), "NFSHomeDirectory of _homestead") {
+		t.Errorf("Uninstall = %v, want it to name the account it can't read", err)
+	}
+	if f.loaded {
+		t.Error("the service is still loaded")
+	}
+	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the plist after uninstall: %v, want it gone", err)
+	}
+}
+
 // Uninstall names the account's home, which is the data directory, quoted
 // for the shell.
 func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
@@ -319,7 +338,7 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	if err := Uninstall(context.Background(), f.Host); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"dscl . -read /Users/_homestead NFSHomeDirectory", "launchctl bootout system/org.homestead.daemon"}; !slices.Equal(f.commands, want) {
+	if want := []string{"launchctl bootout system/org.homestead.daemon", "dscl . -read /Users/_homestead NFSHomeDirectory"}; !slices.Equal(f.commands, want) {
 		t.Errorf("the commands were %q, want %q", f.commands, want)
 	}
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {

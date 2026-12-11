@@ -256,16 +256,22 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	}
 }
 
-// With no account, its home is unknown: uninstall says so, and changes
-// nothing.
+// With no account, uninstall still stops the service and removes its unit;
+// it then says the account is missing, so its home is unknown.
 func TestUninstallWithNoAccount(t *testing.T) {
 	f := newFakeHost(t, "")
 	f.installed(t)
 	f.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
 	f.commands = nil
 	err := Uninstall(context.Background(), f.Host)
-	if err == nil || !strings.Contains(err.Error(), "homestead is not in /etc/passwd") || len(f.commands) != 0 {
-		t.Errorf("Uninstall = %v, ran %q; want it to name the missing account, and run nothing", err, f.commands)
+	if err == nil || !strings.Contains(err.Error(), "homestead is not in /etc/passwd") {
+		t.Errorf("Uninstall = %v, want it to name the missing account", err)
+	}
+	if want := []string{"systemctl disable --now homestead.service", "systemctl daemon-reload"}; !slices.Equal(f.commands, want) {
+		t.Errorf("the commands were %q, want %q", f.commands, want)
+	}
+	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unit after uninstall: %v, want it gone", err)
 	}
 }
 
