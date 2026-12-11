@@ -43,14 +43,10 @@ func mustNew(t *testing.T) workload.Engine {
 	return e
 }
 
-// A node that is not Linux has no low-port limit to read, and no system
-// containers to remove.
-func TestOffLinuxPortStartAndSystemContainers(t *testing.T) {
+// A node that is not Linux has no low-port limit to read.
+func TestOffLinuxPortStart(t *testing.T) {
 	if port, err := mustNew(t).PortStart(t.Context()); err != nil || port != 0 {
 		t.Errorf("PortStart = %d, %v; want 0, nil", port, err)
-	}
-	if names, err := RemoveSystemContainers(t.Context()); err != nil || names != nil {
-		t.Errorf("RemoveSystemContainers = %v, %v; want nil, nil", names, err)
 	}
 }
 

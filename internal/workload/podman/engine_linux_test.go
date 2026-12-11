@@ -503,9 +503,9 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	}
 }
 
-// The user scope: the account's quadlet directory, its generator and its
+// The engine's quadlet directory, its generator and its
 // log directory, which Write creates 0700.
-func TestUserScope(t *testing.T) {
+func TestEngineDirectories(t *testing.T) {
 	e, ok := mustNew(t, "/d").(*engine)
 	if !ok {
 		t.Fatal("New does not return the Linux engine")
@@ -558,50 +558,6 @@ func TestStartEmptiesTheRunLog(t *testing.T) {
 		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s after Remove: %v, want it gone", f, err)
 		}
-	}
-}
-
-// RemoveSystemContainers stops each unit Homestead's files in the system
-// scope's directory made, removes the files, reloads, and returns the names.
-func TestRemoveSystemContainers(t *testing.T) {
-	dir := t.TempDir()
-	put(t, dir, "homestead-a.container", Header+"\n")
-	put(t, dir, "homestead-b.container", Header+"\n")
-	put(t, dir, "homestead-c.container", "[Container]\n") // not Homestead's
-	sd := &fakeSystemd{props: map[string]map[string]any{
-		"homestead-a.service": loadedUnit("active", "success"),
-		"homestead-b.service": loadedUnit("inactive", "success"),
-	}}
-	s := systemScope()
-	s.dir = dir
-	s.connect = func(context.Context) (systemd, error) { return sd, nil }
-	got, err := removeSystemContainers(context.Background(), s)
-	if err != nil || !slices.Equal(got, []string{"a", "b"}) {
-		t.Fatalf("removeSystemContainers = %v, %v; want [a b]", got, err)
-	}
-	if want := []string{"stop homestead-a.service replace", "reset-failed homestead-a.service"}; !slices.Equal(sd.calls, want) {
-		t.Errorf("calls = %v, want %v", sd.calls, want)
-	}
-	if sd.reloads != 1 {
-		t.Errorf("reloads = %d, want 1", sd.reloads)
-	}
-	left, _ := installed(dir)
-	if len(left) != 0 {
-		t.Errorf("Homestead's files left: %v", left)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "homestead-c.container")); err != nil {
-		t.Errorf("someone else's file: %v, want it kept", err)
-	}
-}
-
-// With no file of Homestead's there is nothing to stop or reload, and no
-// bus to reach.
-func TestRemoveSystemContainersOfNone(t *testing.T) {
-	s := systemScope()
-	s.dir = t.TempDir()
-	s.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
-	if got, err := removeSystemContainers(context.Background(), s); err != nil || len(got) != 0 {
-		t.Errorf("removeSystemContainers = %v, %v; want none and no error", got, err)
 	}
 }
 

@@ -20,10 +20,6 @@ type engine struct{}
 // quadlet file, so it holds the data directory to no rule: macOS's has a space.
 func New(string) (workload.Engine, error) { return engine{}, nil }
 
-// RemoveSystemContainers returns nil, nil: a node that is not Linux ran no
-// containers as root.
-func RemoveSystemContainers(context.Context) ([]string, error) { return nil, nil }
-
 func (engine) Checks(context.Context) []doctor.Check {
 	return []doctor.Check{{Name: "Linux", Found: runtime.GOOS, Fix: errNotLinux.Error(), Note: true}}
 }

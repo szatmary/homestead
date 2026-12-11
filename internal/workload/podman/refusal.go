@@ -30,9 +30,9 @@ var (
 	loadingPrefix = regexp.MustCompile(`^error loading "[^"]*", `)
 )
 
-// dryRun runs the generator at path with args, which are --dryrun and, in the
-// user scope, --user: it reads every quadlet file of the scope as systemd's
-// run did, and returns its standard error: a
+// dryRun runs the generator at path with args, which are --user --dryrun: it
+// reads every quadlet file of the account as systemd's run did, and returns
+// its standard error: a
 // line for each file it could not use (spec §6.12). The generator exits 0,
 // or 1 when any file has a problem, which is expected. It is an error when
 // the generator cannot be run, exits with any other code, which the error

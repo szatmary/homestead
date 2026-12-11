@@ -34,10 +34,6 @@ const (
 	// dryRunTimeout bounds the generator's dry run.
 	dryRunTimeout = 30 * time.Second
 
-	// systemQuadletDir is where Podman's generator looks for system
-	// containers: where a node that ran Homestead as root has its files.
-	systemQuadletDir = "/etc/containers/systemd"
-
 	// portStartPath says the lowest port a process without root may listen on.
 	portStartPath = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
 
@@ -58,47 +54,18 @@ type systemd interface {
 	Close()
 }
 
-// scope is one systemd manager and the quadlet files it makes units of: the
-// homestead account's, which runs the containers, or the system's, which ran
-// them before Homestead ran without root.
-type scope struct {
-	dir string // where the quadlet files are
-	// connect opens a connection to the scope's manager. A connection is made
-	// for each call that needs one, so a systemd that restarts is no problem.
-	connect       func(ctx context.Context) (systemd, error)
-	generatorPath string   // Podman's quadlet generator for the scope
-	generatorArgs []string // its arguments: --dryrun, and --user for the account's
-	logDir        string   // where the container logs are; "" where there are none
-}
-
-// userScope is the scope of the homestead account, whose home is dataDir. Its
-// manager is reached by the session bus address that its unit sets.
-func userScope(dataDir string) scope {
-	return scope{
-		dir: filepath.Join(dataDir, ".config", "containers", "systemd"),
-		connect: func(ctx context.Context) (systemd, error) {
-			return dbus.NewUserConnectionContext(ctx)
-		},
-		generatorPath: userGeneratorPath,
-		generatorArgs: []string{"--user", "--dryrun"},
-		logDir:        logDir(dataDir),
-	}
-}
-
-// systemScope is the scope of the system manager, for removing the containers
-// a node ran as root.
-func systemScope() scope {
-	return scope{
-		dir: systemQuadletDir,
-		connect: func(ctx context.Context) (systemd, error) {
-			return dbus.NewSystemConnectionContext(ctx)
-		},
-	}
-}
-
-// engine is Podman with systemd on this node, in the user scope.
+// engine is Podman with systemd on this node, in the manager of the homestead
+// account.
 type engine struct {
-	scope
+	dir string // where the quadlet files are: the account's
+	// connect opens a connection to the account's manager, by the session bus
+	// address that its unit sets. A connection is made for each call that
+	// needs one, so a systemd that restarts is no problem.
+	connect       func(ctx context.Context) (systemd, error)
+	generatorPath string   // Podman's quadlet generator for the account's manager
+	generatorArgs []string // its arguments: --user --dryrun
+	logDir        string   // where the container logs are
+
 	dataDir    string // the homestead account's home
 	podmanPath string // the podman command
 
@@ -133,10 +100,16 @@ func New(dataDir string) (workload.Engine, error) {
 
 func newEngine(dataDir string) *engine {
 	return &engine{
-		scope:      userScope(dataDir),
-		dataDir:    dataDir,
-		podmanPath: "podman",
-		euid:       os.Geteuid(),
+		dir: filepath.Join(dataDir, ".config", "containers", "systemd"),
+		connect: func(ctx context.Context) (systemd, error) {
+			return dbus.NewUserConnectionContext(ctx)
+		},
+		generatorPath: userGeneratorPath,
+		generatorArgs: []string{"--user", "--dryrun"},
+		logDir:        logDir(dataDir),
+		dataDir:       dataDir,
+		podmanPath:    "podman",
+		euid:          os.Geteuid(),
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
@@ -144,39 +117,8 @@ func newEngine(dataDir string) *engine {
 	}
 }
 
-// RemoveSystemContainers stops the containers that Homestead ran as root, in
-// the system manager, and removes their files: install's move to the
-// homestead account. It returns their names.
-func RemoveSystemContainers(ctx context.Context) ([]string, error) {
-	return removeSystemContainers(ctx, systemScope())
-}
-
-// removeSystemContainers stops each unit of the files that Homestead wrote in
-// s's directory, removes the files, and reloads, as far as there are any. It
-// goes on past a container it cannot remove, and returns every error, joined,
-// with the names of the containers removed.
-func removeSystemContainers(ctx context.Context, s scope) ([]string, error) {
-	names, err := installed(s.dir)
-	if err != nil || len(names) == 0 {
-		return nil, err
-	}
-	var removed []string
-	var errs []error
-	for _, name := range names {
-		if err := s.remove(ctx, name); err != nil {
-			errs = append(errs, fmt.Errorf("remove container %s: %w", name, err))
-			continue
-		}
-		removed = append(removed, name)
-	}
-	if err := s.Reload(ctx); err != nil {
-		errs = append(errs, err)
-	}
-	return removed, errors.Join(errs...)
-}
-
 // withSystemd runs fn on a connection to systemd, and closes it.
-func (e scope) withSystemd(ctx context.Context, fn func(systemd) error) error {
+func (e *engine) withSystemd(ctx context.Context, fn func(systemd) error) error {
 	c, err := e.connect(ctx)
 	if err != nil {
 		return fmt.Errorf("connect to systemd: %w", err)
@@ -231,7 +173,7 @@ func (e *engine) systemdCheck(ctx context.Context) doctor.Check {
 	return c
 }
 
-func (e scope) Installed(ctx context.Context) ([]string, error) {
+func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
@@ -268,7 +210,7 @@ func (e *engine) Remove(ctx context.Context, name string) error {
 
 // remove stops the container's unit and deletes its file, if Homestead wrote
 // it.
-func (e scope) remove(ctx context.Context, name string) error {
+func (e *engine) remove(ctx context.Context, name string) error {
 	if _, err := ownFile(filepath.Join(e.dir, fileName(name))); err != nil {
 		return err // not Homestead's: its unit is not either
 	}
@@ -281,7 +223,7 @@ func (e scope) remove(ctx context.Context, name string) error {
 // Stop stops the container's unit if it is not inactive, whether or not a
 // file made it: systemd keeps running a unit after the generator refuses a
 // changed file, or after the file is gone.
-func (e scope) Stop(ctx context.Context, name string) error {
+func (e *engine) Stop(ctx context.Context, name string) error {
 	st, err := e.State(ctx, name)
 	if err != nil {
 		return err
@@ -298,7 +240,7 @@ func (e scope) Stop(ctx context.Context, name string) error {
 // as degraded, once its file is gone. A unit that the stop left inactive,
 // and that nothing refers to, as a quadlet's without [Install], systemd
 // unloads at once: it has no failed state to reset.
-func (e scope) stop(ctx context.Context, name string) error {
+func (e *engine) stop(ctx context.Context, name string) error {
 	unit := unitName(name)
 	return e.withSystemd(ctx, func(s systemd) error {
 		ch := make(chan string, 1)
@@ -320,7 +262,7 @@ func (e scope) stop(ctx context.Context, name string) error {
 	})
 }
 
-func (e scope) Reload(ctx context.Context) error {
+func (e *engine) Reload(ctx context.Context) error {
 	return e.withSystemd(ctx, func(s systemd) error {
 		if err := s.ReloadContext(ctx); err != nil {
 			return fmt.Errorf("reload systemd: %w", err)
@@ -355,7 +297,7 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	})
 }
 
-func (e scope) State(ctx context.Context, name string) (workload.UnitState, error) {
+func (e *engine) State(ctx context.Context, name string) (workload.UnitState, error) {
 	var st workload.UnitState
 	err := e.withSystemd(ctx, func(s systemd) (err error) {
 		st, err = unitState(ctx, s, unitName(name))
