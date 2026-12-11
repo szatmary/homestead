@@ -10,7 +10,7 @@ export function problemsOf(node: Pick<Node, "checks">): DoctorCheck[] {
   return node.checks.filter((c) => !c.ok && !c.note);
 }
 
-export interface DoctorTally {
+interface DoctorTally {
   problems: number;
   nodes: number;
 }

@@ -4,7 +4,7 @@
 
 import { WorkloadState } from "../gen/homestead/v1/records_pb";
 import { problemsOf } from "./doctor";
-import { offline, usedPercent } from "./format";
+import { fullestOf, offline } from "./format";
 import { nodeHref, workloadHref } from "./route";
 import type { HeldNode } from "./state.svelte";
 import { runningOn, runningWords } from "./workload";
@@ -12,7 +12,7 @@ import type { HeldWorkload } from "./workloads.svelte";
 
 // One line: the node or container it is about, by name, then what is
 // wrong.
-export interface Attention {
+interface Attention {
   key: string;
   kind: "node" | "container";
   name: string;
@@ -68,7 +68,7 @@ function joined(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-export interface Totals {
+interface Totals {
   online: number;
   approved: number;
   // Across the connected nodes that report usage; null when none does.
@@ -97,11 +97,9 @@ export function totals(approved: readonly HeldNode[]): Totals {
     busyCores += (usage.cpuPercent / 100) * node.facts.cores;
     usedBytes += usage.memUsedBytes;
     totalBytes += node.facts.memTotalBytes;
-    for (const d of usage.disks) {
-      const percent = usedPercent(d);
-      if (percent !== null && (fullestDisk === null || percent > fullestDisk.percent)) {
-        fullestDisk = { node: node.name, mount: d.mount, percent };
-      }
+    const disk = fullestOf(usage.disks);
+    if (disk !== null && (fullestDisk === null || disk.percent > fullestDisk.percent)) {
+      fullestDisk = { node: node.name, ...disk };
     }
     if (usage.gpu.reading.case === "measured") gpus.push({ id: node.id, node: node.name, percent: usage.gpu.reading.value.percent });
   }

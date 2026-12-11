@@ -13,7 +13,7 @@ export interface ClusterView {
   readonly missingDataKeyIds: readonly string[];
 }
 
-export interface Health {
+interface Health {
   healthy: boolean;
   text: string;
 }

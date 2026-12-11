@@ -12,7 +12,6 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { NodeState } from "../gen/homestead/v1/records_pb";
   import {
     bytes,
     CA_ON_PLAIN_DISK_DETAIL,
@@ -69,16 +68,14 @@
     </span>
   </span>
   <span class="store-ca">
-    {#if node.state === NodeState.APPROVED}
-      <StoreCaBox
-        id="{uid}-store-ca"
-        {node}
-        {nodes}
-        describedby={plainCa ? `${uid}-name ${uid}-ca-warning` : `${uid}-name`}
-      />
-      <!-- Beside the box, not around it (StoreCaBox). -->
-      <label class="cell-label" for="{uid}-store-ca">Store CA</label>
-    {/if}
+    <StoreCaBox
+      id="{uid}-store-ca"
+      {node}
+      {nodes}
+      describedby={plainCa ? `${uid}-name ${uid}-ca-warning` : `${uid}-name`}
+    />
+    <!-- Beside the box, not around it (StoreCaBox). -->
+    <label class="cell-label" for="{uid}-store-ca">Store CA</label>
   </span>
   {#if !node.connected}
     {@const since = offline(node.lastHeard)}

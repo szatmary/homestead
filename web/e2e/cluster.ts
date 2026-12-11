@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 // The browsers the test runs in. Firefox is not among them yet: Playwright's
 // Firefox could not start where this test was written (risk check 5).
 export const BROWSERS = ["chromium", "webkit"] as const;
-export type Browser = (typeof BROWSERS)[number];
+type Browser = (typeof BROWSERS)[number];
 
 // The binary that `make build` writes, with this tree's page embedded.
 export const BINARY = resolve(import.meta.dirname, "../../bin/homestead");

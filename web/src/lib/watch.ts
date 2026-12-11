@@ -7,7 +7,7 @@ import { errorText } from "./outcomes";
 export const RECONNECT_DELAY_MS = 2_000;
 
 // What a store gives its WatchLoop.
-export interface WatchSink<R> {
+interface WatchSink<R> {
   // Opens the stream, which ends when signal does.
   open(signal: AbortSignal): AsyncIterable<R>;
   // Takes one message; first says it is the stream's first. Throws for a
