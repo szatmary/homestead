@@ -28,6 +28,11 @@ func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	t.Helper()
 	f := &fakeHost{t: t}
 	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out}
+	// The root's mode, whatever the umask made it (0775 under the Pi's 002),
+	// is a root directory's: Install checks the data directory's parents.
+	if err := os.Chmod(f.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "var/lib"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
@@ -87,6 +92,21 @@ func (f *fakeHost) installed(t *testing.T) {
 	t.Helper()
 	if err := f.install(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Install refuses a data directory with a parent that group or others may
+// write, before it runs anything (checkDataDirParents).
+func TestInstallRefusesADataDirectoryOthersMayReach(t *testing.T) {
+	f := newFakeHost(t, "")
+	if err := os.Chmod(f.path("/var/lib"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.install(); err == nil || !strings.Contains(err.Error(), "directory /var/lib ") {
+		t.Errorf("Install with /var/lib 0777 = %v, want it refused, naming /var/lib", err)
+	}
+	if len(f.commands) != 0 {
+		t.Errorf("the refused Install ran %q, want nothing", f.commands)
 	}
 }
 

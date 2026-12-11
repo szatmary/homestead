@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode"
 )
 
@@ -75,9 +76,10 @@ type Host struct {
 // directory, and the service, which runs the daemon at binaryPath with the
 // data directory dataDir, and restarts the service, so that a node takes a
 // new binary by running Install again (see service_linux.go and
-// service_darwin.go for each system). Both paths must be absolute, and the
+// service_darwin.go for each system). Both paths must be absolute, the
 // binary one that group and others can neither change nor replace
-// (checkBinary). The caller must be root.
+// (checkBinary), and the data directory one whose parents only root may add
+// to (checkDataDirParents). The caller must be root.
 func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := checkPath("the homestead binary", binaryPath); err != nil {
 		return err
@@ -86,6 +88,9 @@ func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	if err := checkBinary(binaryPath); err != nil {
+		return err
+	}
+	if err := h.checkDataDirParents(dataDir, os.Geteuid()); err != nil {
 		return err
 	}
 	return install(ctx, h, binaryPath, dataDir)
@@ -122,8 +127,9 @@ func (h Host) run(ctx context.Context, name string, args ...string) error {
 // and its group, with one install command. One that exists, and everything in
 // it, is left as it is: the account owns it, so root acts on no path in it.
 // The caller must pass dirs whose parents are root's, so that no one else can
-// put anything at a path between the check and the command: makeDirs does
-// not check it.
+// put anything at a path between the check and the command: Install checks
+// the data directory's (checkDataDirParents), and every other dir is a fixed
+// system path.
 func (h Host) makeDirs(ctx context.Context, account string, dirs ...string) error {
 	var missing []string
 	for _, dir := range dirs {
@@ -203,6 +209,32 @@ func checkBinary(path string) error {
 		}
 		if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 && mode&fs.ModeSticky == 0 {
 			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the homestead binary, which homestead install and homestead fix run as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm())
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
+}
+
+// checkDataDirParents refuses dataDir unless each of its parents that exists
+// is a directory that only euid, the user install runs as, root, may add to:
+// owned by it, and writable by neither group nor others, sticky or not. Root
+// makes dataDir if it is missing, and acts on it by name, so no one else may
+// put anything at its path between the check and the command (makeDirs). A
+// missing parent is no risk: install -d makes it, root's.
+func (h Host) checkDataDirParents(dataDir string, euid int) error {
+	for dir := filepath.Dir(dataDir); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(h.path(dir))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("service: a directory on the data directory's path: %w", err)
+		case !info.IsDir():
+			return fmt.Errorf("service: %s, on the data directory's path, is not a directory", dir)
+		case info.Mode().Perm()&groupOrOtherWrite != 0:
+			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the data directory, which homestead install makes as root, lets group or others add to it: run chmod go-w on it, or choose a data directory elsewhere", dir, info.Mode().Perm())
+		case int(info.Sys().(*syscall.Stat_t).Uid) != euid:
+			return fmt.Errorf("service: the directory %s (owner %d), on the path of the data directory, which homestead install makes as root, isn't root's, and its owner may add to it: choose a data directory whose parents are root's", dir, info.Sys().(*syscall.Stat_t).Uid)
 		}
 		if dir == filepath.Dir(dir) {
 			return nil
