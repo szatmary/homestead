@@ -291,9 +291,9 @@ func pairedCore(t *testing.T, c clock.Clock) (*Core, string) {
 }
 
 // Each state of a container's paired storage is shown in a few words, naming
-// its storage node. A container whose storage node was removed, whose record
-// isn't prepared, or whose node's address isn't known, isn't asked of the
-// storage-client.
+// its storage node. A container whose storage node was removed, or isn't
+// known (housekeeping forgets a removed node), whose record isn't prepared,
+// or whose node's address isn't known, isn't asked of the storage-client.
 func TestStorageDetails(t *testing.T) {
 	core, dir := pairedCore(t, clock.NewFake(start))
 	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
@@ -328,6 +328,7 @@ func TestStorageDetails(t *testing.T) {
 	}
 	list = append(list,
 		spec("removed", gone, true),
+		spec("unknown", uuid.New(), true),
 		spec("new", keeper, false),
 		spec("far", far, true),
 		workload.Spec{Name: "plain"},
@@ -346,6 +347,7 @@ func TestStorageDetails(t *testing.T) {
 		"failed":     {Detail: "can't mount its storage: the FUSE mount failed"},
 		"releasing":  {Detail: "waiting for its storage: the old mount is closing"},
 		"removed":    {Detail: "its storage node was removed"},
+		"unknown":    {Detail: "its storage node was removed"},
 		"new":        {Detail: "waiting for its storage on keeper: preparing"},
 		"far":        {Detail: "waiting for its storage on " + farLabel + ": offline"},
 	}

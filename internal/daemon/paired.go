@@ -86,10 +86,10 @@ func newPairedStorage(c *Core) *pairedStorage {
 // of each such container. A node with no paired storage and no storage-client
 // does nothing. Otherwise the client is started, unless it runs, and the gate
 // learns what it holds first, if it hasn't (seed). A container is not asked
-// of the client while its storage node was removed, its record isn't
-// prepared, or, kept on another node, that node's address isn't known; one
-// kept on this node is first claimed from the gate. The gate is then told
-// every record the client holds.
+// of the client while its storage node was removed or isn't known, its
+// record isn't prepared, or, kept on another node, that node's address isn't
+// known; one kept on this node is first claimed from the gate. The gate is
+// then told every record the client holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -152,7 +152,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	c, sp := p.c, s.Paired
 	node := c.nodeLabel(sp.Node)
-	if state, ok := c.view.state(sp.Node); ok && state == pb.NodeState_NODE_STATE_REMOVED {
+	if state, ok := c.view.state(sp.Node); !ok || state == pb.NodeState_NODE_STATE_REMOVED {
+		// A node the view doesn't know was removed: housekeeping forgets a
+		// removed node's record, and its paired records (tendPaired).
 		return nil, "its storage node was removed"
 	}
 	if sp.Record == uuid.Nil || !sp.Prepared {
