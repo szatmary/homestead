@@ -51,6 +51,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.WorkloadsService/Create":         write,
 		"/homestead.v1.WorkloadsService/Update":         write,
 		"/homestead.v1.WorkloadsService/Remove":         write,
+		"/homestead.v1.WorkloadsService/DeleteStorage":  write,
 		"/homestead.v1.WorkloadsService/Move":           write,
 		"/homestead.v1.WorkloadsService/FieldsFromFile": read,
 		"/homestead.v1.WorkloadsService/FileFromFields": read,
@@ -284,5 +285,22 @@ func TestUsageOfReportsAnUnavailableDisk(t *testing.T) {
 	}
 	if !slices.EqualFunc(got.GetDisks(), want, func(a, b *pb.NodeDiskUsage) bool { return proto.Equal(a, b) }) {
 		t.Fatalf("disks = %v, want %v", got.GetDisks(), want)
+	}
+}
+
+// A GPU reading carries its memory figure when the GPU has one, and leaves it
+// absent, never zero, for a GPU that shares the machine's memory.
+func TestGPUOfKeepsAnAbsentMemoryFigure(t *testing.T) {
+	cases := []struct {
+		reading nodeinfo.GPUUsage
+		want    *pb.GpuMeasurement
+	}{
+		{nodeinfo.GPUUsage{Available: true, Percent: 12, MemUsed: new(uint64(1 << 30))}, &pb.GpuMeasurement{Percent: 12, MemUsedBytes: new(uint64(1 << 30))}},
+		{nodeinfo.GPUUsage{Available: true, Percent: 96}, &pb.GpuMeasurement{Percent: 96}},
+	}
+	for _, c := range cases {
+		if got := gpuOf(c.reading).GetMeasured(); !proto.Equal(got, c.want) {
+			t.Fatalf("gpuOf(%+v) = %v, want %v", c.reading, got, c.want)
+		}
 	}
 }

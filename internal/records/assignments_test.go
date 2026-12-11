@@ -70,15 +70,6 @@ func TestAssignmentsSortedAndLive(t *testing.T) {
 	if want := []uuid.UUID{a, b}; len(got[0].Nodes) != 2 || got[0].Nodes[0] != want[0] || got[0].Nodes[1] != want[1] {
 		t.Fatalf("alpha's nodes = %v, want %v, in order", got[0].Nodes, want)
 	}
-	one, ok, err := AssignmentNamed(f.Store, "zeta")
-	if err != nil || !ok || one.Name != "zeta" {
-		t.Fatalf("AssignmentNamed(zeta) = %+v, %v, %v", one, ok, err)
-	}
-	for _, name := range []string{"gone", "missing"} {
-		if _, ok, err := AssignmentNamed(f.Store, name); ok || err != nil {
-			t.Fatalf("AssignmentNamed(%s) = %v, %v, want none", name, ok, err)
-		}
-	}
 }
 
 // AssignmentRecord is a record that passes Check; an assignment that breaks a

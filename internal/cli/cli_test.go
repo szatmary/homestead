@@ -53,7 +53,7 @@ func TestExit(t *testing.T) {
 		{name: "success", err: nil, exit: 0},
 		{name: "help", err: flag.ErrHelp, exit: 0},
 		{name: "reported", err: fmt.Errorf("%w: %w", ErrReported, failure), exit: 1},
-		{name: "usage", err: UsageError{errors.New("status takes no argument")}, exit: 2, stderr: "homestead: status takes no argument\n" + Usage},
+		{name: "usage", err: usageError{errors.New("status takes no argument")}, exit: 2, stderr: "homestead: status takes no argument\n" + Usage},
 		{name: "failure", err: failure, exit: 1, stderr: "homestead: the store is corrupt\n"},
 	} {
 		var stderr strings.Builder
@@ -99,8 +99,8 @@ func TestUnknownCommandExits2(t *testing.T) {
 func TestTokenNameIsTheHostnamesFirstLabel(t *testing.T) {
 	long := strings.Repeat("m", 60)
 	for hostname, want := range map[string]string{
-		"forge":                      "forge",
-		"Matthews-MacBook-Pro.local": "Matthews-MacBook-Pro",
+		"mini":                       "mini",
+		"Someones-MacBook-Pro.local": "Someones-MacBook-Pro",
 		"laptop.example.com.":        "laptop",
 		long + ".local":              long,
 	} {
@@ -467,7 +467,7 @@ func TestNoConfigDirSaysWhy(t *testing.T) {
 
 // nodes lists each node with its state, role and usage.
 func TestNodesListsUsage(t *testing.T) {
-	c := newCluster(t, gpuReading{Available: true, Percent: 42, MemUsed: 1 << 30})
+	c := newCluster(t, gpuReading{Available: true, Percent: 42, MemUsed: new(uint64(1 << 30))})
 	r := c.admin.succeeds(t, "", "nodes")
 	var row string
 	for _, line := range strings.Split(r.stdout, "\n") {

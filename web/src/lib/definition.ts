@@ -16,6 +16,9 @@ export const FIELD = {
   copies: "Copies",
   nodes: "Only on these nodes",
   failover: "If its node goes away",
+  storage: "Storage",
+  keptOn: "Kept on",
+  paths: "Paths in the container",
 } as const;
 
 // What both tabs say for a container on every node, and for an empty node

@@ -72,8 +72,6 @@ const (
 	// pemTypeWrapKey is the PEM block type of the wrapping key, which holds
 	// the key's hpke.PrivateKey.Bytes(). PKCS#8 has no encoding for it.
 	pemTypeWrapKey   = "HOMESTEAD MLKEM768-X25519 PRIVATE KEY"
-	keyFileMode      = 0o600
-	publicFileMode   = 0o644
 	insecureModeMask = 0o077
 )
 
@@ -143,10 +141,10 @@ type Peer struct {
 	Addr string    `json:"addr"`
 }
 
-// ErrInsecure reports a key file readable by someone other than its owner.
-type ErrInsecure struct{ Path string }
+// insecureError reports a key file readable by someone other than its owner.
+type insecureError struct{ Path string }
 
-func (e ErrInsecure) Error() string {
+func (e insecureError) Error() string {
 	return fmt.Sprintf("nodefiles: key file %s is readable by group or others; run chmod 600 on it", e.Path)
 }
 
@@ -289,22 +287,21 @@ func SaveIdentity(dir string, id *Identity) error {
 	if err != nil {
 		return err
 	}
-	err = createFileAtomic(dir, nodeKeyFile, keyPEM, keyFileMode)
+	err = createFileAtomic(dir, nodeKeyFile, keyPEM)
 	if errors.Is(err, os.ErrExist) {
 		return identityExists(dir, err)
 	}
 	if err != nil {
 		return err
 	}
-	return SaveLocal(dir, Local{ID: id.ID, Name: id.Name})
+	return saveLocal(dir, Local{ID: id.ID, Name: id.Name})
 }
 
 // LoadIdentity reads the identity saved by SaveIdentity. It returns
 // ErrNoIdentity if neither node.json nor node.key exists, which is exactly
 // when SaveIdentity would save. It returns an error naming both files if only
-// one exists, ErrInsecure if node.key is readable by anyone other than its
-// owner, and an error naming node.key if it is not a regular file (a symbolic
-// link included).
+// one exists, and an error naming node.key if anyone other than its owner
+// can read it or if it is not a regular file (a symbolic link included).
 func LoadIdentity(dir string) (*Identity, error) {
 	local, err := LoadLocal(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -364,7 +361,7 @@ func readKeyFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("nodefiles: key file %s is not a regular file: its mode is %s", path, info.Mode())
 	}
 	if info.Mode().Perm()&insecureModeMask != 0 {
-		return nil, ErrInsecure{Path: path}
+		return nil, insecureError{Path: path}
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
@@ -373,8 +370,8 @@ func readKeyFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// SaveLocal writes node.json.
-func SaveLocal(dir string, l Local) error {
+// saveLocal writes node.json.
+func saveLocal(dir string, l Local) error {
 	return saveJSON(dir, nodeJSONFile, l)
 }
 
@@ -394,7 +391,7 @@ func SavePriority(dir string, p pb.Priority) error {
 		return err
 	}
 	l.Priority = p
-	return SaveLocal(dir, l)
+	return saveLocal(dir, l)
 }
 
 // Certs are a node's two certificates and the two CA certificates that issued
@@ -422,7 +419,7 @@ func (c *Certs) files() []certFile {
 // some certificates old and some new.
 func SaveCerts(dir string, c Certs) error {
 	for _, f := range c.files() {
-		if err := writeFileAtomic(dir, f.file, *f.pem, publicFileMode); err != nil {
+		if err := writeFileAtomic(dir, f.file, *f.pem); err != nil {
 			return err
 		}
 	}
@@ -501,9 +498,15 @@ func LoadPeers(dir string) ([]Peer, error) {
 // access is the local commands' credential.
 const dirMode = 0o700
 
+// openDirMask is the bits of the data directory's mode that let group or
+// others list it or write in it. Search alone is allowed (spec §7.1): Podman
+// 4.9 sets the account's home, which is the data directory, to 0711 when it
+// starts a container in a user namespace, and every file in it is 0600.
+const openDirMask = 0o066
+
 // PrepareDir makes dir, the data directory, with mode 0700, if it does not
-// exist; its parent must. A directory that group or others may open is
-// refused, naming it.
+// exist; its parent must. A directory that group or others may list or
+// write in is refused, naming it.
 func PrepareDir(dir string) error {
 	if err := os.Mkdir(dir, dirMode); err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("nodefiles: make the data directory: %w", err)
@@ -515,7 +518,7 @@ func PrepareDir(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("nodefiles: the data directory %s is not a directory", dir)
 	}
-	if info.Mode().Perm()&insecureModeMask != 0 {
+	if info.Mode().Perm()&openDirMask != 0 {
 		return fmt.Errorf("nodefiles: the data directory %s is open to group or others (mode %04o): run chmod 700 on it", dir, info.Mode().Perm())
 	}
 	return nil
@@ -756,7 +759,7 @@ func saveJSON(dir string, f dataFile, v any) error {
 	if err != nil {
 		return fmt.Errorf("nodefiles: encode %s: %w", f.in(dir), err)
 	}
-	return writeFileAtomic(dir, f, data, publicFileMode)
+	return writeFileAtomic(dir, f, data)
 }
 
 func loadJSON(dir string, f dataFile, v any) error {
@@ -773,8 +776,8 @@ func loadJSON(dir string, f dataFile, v any) error {
 
 // writeFileAtomic writes f via a temp file in dir, fsync, and rename, so a
 // crash never leaves a half-written file under f. It replaces f if it exists.
-func writeFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) error {
-	tmp, err := writeTemp(dir, f, data, mode)
+func writeFileAtomic(dir string, f dataFile, data []byte) error {
+	tmp, err := writeTemp(dir, f, data)
 	if err != nil {
 		return err
 	}
@@ -788,8 +791,8 @@ func writeFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) erro
 // installs the temp file with a hard link, which fails if anything, even a
 // dangling symbolic link, already has f's name, so f is never replaced. If f
 // exists the error satisfies errors.Is(err, os.ErrExist).
-func createFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) error {
-	tmp, err := writeTemp(dir, f, data, mode)
+func createFileAtomic(dir string, f dataFile, data []byte) error {
+	tmp, err := writeTemp(dir, f, data)
 	if err != nil {
 		return err
 	}
@@ -803,14 +806,16 @@ func createFileAtomic(dir string, f dataFile, data []byte, mode os.FileMode) err
 	return syncDir(dir)
 }
 
-// writeTemp writes data with mode to a new temp file in dir named after f,
-// syncs it, and returns its path.
-func writeTemp(dir string, f dataFile, data []byte, mode os.FileMode) (string, error) {
+// writeTemp writes data to a new temp file in dir named after f, syncs it,
+// and returns its path. os.CreateTemp makes the file 0600: every file in the
+// data directory is its owner's alone, since others may search the directory
+// (spec §7.1).
+func writeTemp(dir string, f dataFile, data []byte) (string, error) {
 	tmp, err := os.CreateTemp(dir, f.tempPrefix()+"*")
 	if err != nil {
 		return "", fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err)
 	}
-	if err := writeAndSync(tmp, data, mode); err != nil {
+	if err := writeAndSync(tmp, data); err != nil {
 		return "", removeTemp(tmp.Name(), fmt.Errorf("nodefiles: write %s: %w", f.in(dir), err))
 	}
 	return tmp.Name(), nil
@@ -825,11 +830,7 @@ func removeTemp(path string, err error) error {
 	return err
 }
 
-func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		return err
-	}
+func writeAndSync(f *os.File, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err

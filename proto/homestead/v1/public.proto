@@ -455,7 +455,10 @@ message GpuUsage {
 // GpuMeasurement is a GPU reading.
 message GpuMeasurement {
   double percent = 1; // how busy the GPU was, 0 to 100
-  uint64 mem_used_bytes = 2; // GPU memory in use
+  // GPU memory in use. Absent for a GPU with no memory of its own to
+  // report: one that shares the machine's memory, which NodeUsage's
+  // mem_used_bytes counts.
+  optional uint64 mem_used_bytes = 2;
 }
 
 message NodesServiceListRequest {}
@@ -652,8 +655,15 @@ service WorkloadsService {
   rpc Update(WorkloadsServiceUpdateRequest) returns (WorkloadsServiceUpdateResponse);
   // Remove removes a container: each node that runs a copy of it stops and
   // removes the copy, and the leader deletes its assignment. Access: write.
-  // NotFound when no container has the name.
+  // NotFound when no container has the name. With delete_data, the storage
+  // it keeps on its node is deleted too; without, it stays, and the view
+  // lists it as kept.
   rpc Remove(WorkloadsServiceRemoveRequest) returns (WorkloadsServiceRemoveResponse);
+  // DeleteStorage asks for kept paired storage to be deleted from its node.
+  // Access: write. NotFound, "no kept storage has the ID X"; FailedPrecondition,
+  // "X still uses it", while a container's file names it. Asking twice is
+  // no error.
+  rpc DeleteStorage(WorkloadsServiceDeleteStorageRequest) returns (WorkloadsServiceDeleteStorageResponse);
   // Move takes the copy of a container with Failover=stay off a node that
   // is disconnected, and places it on another node, as the placement rule
   // picks it; the old node removes its copy when it is back. Access: write.
@@ -714,6 +724,11 @@ message WorkloadFields {
   // response gives the file's Failover=, or MOVE where the file has none, as
   // with all_nodes: the failover a number of copies would have.
   Failover failover = 9;
+  // The container paths kept in a folder on one node, and that node's ID
+  // (paired_node, empty without paths). The container stops while that node
+  // is down.
+  repeated string paired_paths = 10;
+  string paired_node = 11;
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -817,6 +832,16 @@ message WorkloadUnplaced {
 // WorkloadsView is every container, ordered by name.
 message WorkloadsView {
   repeated Workload workloads = 1;
+  repeated KeptStorage kept = 2; // storage no container uses, or that is being deleted
+}
+
+// KeptStorage is paired storage on a node that no container uses: what is
+// left of a removed container, or of a container that dropped its paths.
+message KeptStorage {
+  string id = 1; // for DeleteStorage
+  string container = 2; // the container it belonged to
+  string node_id = 3; // the node that keeps it
+  bool deleting = 4; // its deletion is asked for
 }
 
 message WorkloadsServiceCreateRequest {
@@ -842,9 +867,16 @@ message WorkloadsServiceUpdateResponse {
 
 message WorkloadsServiceRemoveRequest {
   string name = 1;
+  bool delete_data = 2; // also delete the container's paired storage
 }
 
 message WorkloadsServiceRemoveResponse {}
+
+message WorkloadsServiceDeleteStorageRequest {
+  string id = 1; // the KeptStorage ID
+}
+
+message WorkloadsServiceDeleteStorageResponse {}
 
 message WorkloadsServiceMoveRequest {
   string name = 1; // the container's name

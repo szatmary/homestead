@@ -34,7 +34,7 @@ func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.node.Write(k, rec, false); err != nil {
+	if err := s.node.Write(k, rec); err != nil {
 		return nil, err
 	}
 	return &pb.SecretsServiceSetResponse{}, nil

@@ -24,9 +24,11 @@ import { held, type Held } from "../testing/dialog";
 import { Feed } from "../testing/feed";
 import {
   ELIGIBLE_ID,
+  fixtureSnapshot,
   fixtureTransport,
   LEADER_ID,
   REMOVED_ID,
+  snapshotThenHold,
   UNKNOWN_ID,
   WORKER_ID,
   type FixtureOverrides,
@@ -621,6 +623,106 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(unknown);
       expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
+    });
+  });
+
+  describe("storage", () => {
+    const IMAGE = "docker.io/traefik/whoami:v1.10";
+    const HINT =
+      "Paired storage follows the container when it moves. It needs one copy, and the container stops while its node is down.";
+    const GONE_NOTE = "its storage node was removed: it starts empty on the new one";
+
+    function keptOn(): HTMLSelectElement {
+      return screen.getByLabelText("Kept on") as HTMLSelectElement;
+    }
+
+    // The editor of whoami with paired storage on node, whose
+    // FileFromFields the returned mock answers.
+    async function editing(pairedNode: string) {
+      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+      const fields = create(WorkloadFieldsSchema, {
+        image: IMAGE,
+        copies: 1,
+        failover: Failover.MOVE,
+        pairedPaths: ["/data"],
+        pairedNode,
+      });
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), {
+        fileFromFields,
+      });
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      return fileFromFields;
+    }
+
+    it("shows the hint", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      expect(await screen.findByText(HINT)).toBeTruthy();
+    });
+
+    it("adds a path, which the next file carries, with the node chosen", async () => {
+      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+      renderEditor("#/workloads/new", viewOf(), { fileFromFields });
+      await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
+      await fireEvent.input(screen.getByLabelText("Path 1"), { target: { value: "/data" } });
+      await fireEvent.input(screen.getByLabelText("Path 2"), { target: { value: "/gone" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Remove path 2" }));
+      await fireEvent.change(keptOn(), { target: { value: WORKER_ID } });
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ pairedPaths: ["/data"], pairedNode: WORKER_ID });
+    });
+
+    it("lists the approved Linux nodes by name, not a pending node", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      await screen.findByLabelText("Kept on");
+      expect([...keptOn().options].map((o) => o.textContent)).toEqual([
+        "Choose a node",
+        "nuc-office",
+        "pi-attic",
+        "pi-garage",
+      ]);
+    });
+
+    it("leaves out an approved Mac", async () => {
+      const snapshot = fixtureSnapshot();
+      for (const node of snapshot.nodes) if (node.id === ELIGIBLE_ID && node.facts) node.facts.os = "darwin";
+      location.hash = "#/workloads/new";
+      const transport = fixtureTransport(undefined, {
+        nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
+      });
+      render(App, { props: { clients: createClients(transport) } });
+      await screen.findByLabelText("Kept on");
+      expect([...keptOn().options].map((o) => o.textContent)).toEqual(["Choose a node", "nuc-office", "pi-attic"]);
+    });
+
+    it("keeps an existing container's node: Kept on is disabled while the node is approved", async () => {
+      await editing(WORKER_ID);
+      await vi.waitFor(() => expect(keptOn().value).toBe(WORKER_ID));
+      expect(keptOn().disabled).toBe(true);
+      expect(screen.queryByText(GONE_NOTE)).toBeNull();
+    });
+
+    it("lets the user choose again, saying so, once its storage node was removed", async () => {
+      const fileFromFields = await editing(REMOVED_ID);
+      expect(keptOn().disabled).toBe(false);
+      expect(screen.getByText(GONE_NOTE)).toBeTruthy();
+      await fireEvent.change(keptOn(), { target: { value: LEADER_ID } });
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ pairedPaths: ["/data"], pairedNode: LEADER_ID });
+    });
+
+    it("lists the server's refusal of paired storage with more than one copy", async () => {
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING])), {
+        fileFromFields: () => ({ problems: [{ line: 0, message: "PairedStorage= needs Copies=1" }] }),
+      });
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
+      await fireEvent.click(tab("File"));
+      await fireEvent.click(tab("Form"));
+      expect(await screen.findByText("PairedStorage= needs Copies=1")).toBeTruthy();
     });
   });
 

@@ -36,6 +36,13 @@
   } = $props();
 
   const workload = $derived(view?.workloads.find((w) => w.name === name));
+  // The name of the node that keeps the container's paired storage; undefined
+  // for a container with none.
+  const storageNode = $derived(
+    workload === undefined || workload.fields.pairedPaths.length === 0
+      ? undefined
+      : listedNames([workload.fields.pairedNode], store.approved, workload.removedNodes)[0],
+  );
 
   // The clock that "Up for" and "trying again" count against.
   let now = $state.raw(new Date());
@@ -46,9 +53,10 @@
 
   let tab = $state<Tab>("form");
 
-  // The container as it was when the user opened the dialog; the dialog keeps
-  // it until it closes, even once Watch shows the container gone.
-  let removing = $state.raw<HeldWorkload | null>(null);
+  // The container as it was when the user opened the dialog, and the name of
+  // its storage node; the dialog keeps them until it closes, even once Watch
+  // shows the container gone.
+  let removing = $state.raw<{ workload: HeldWorkload; storageNode: string | undefined } | null>(null);
   // The row of the copy to move, as it was when the user opened the dialog.
   let moving = $state.raw<WorkloadOnNode | null>(null);
 </script>
@@ -76,7 +84,7 @@
     </div>
     <div class="buttons">
       <a class="button" href={workloadEditHref(workload.name)}>Edit</a>
-      <button type="button" class="danger" onclick={() => (removing = workload)}>Remove…</button>
+      <button type="button" class="danger" onclick={() => (removing = { workload, storageNode })}>Remove…</button>
     </div>
   </div>
 
@@ -184,6 +192,10 @@
             <dt>{FIELD.failover}</dt>
             <dd>{failoverName(fields.failover)}</dd>
           {/if}
+          {#if storageNode !== undefined}
+            <dt>{FIELD.storage}</dt>
+            <dd><div><bdi>{fields.pairedPaths.join(", ")}</bdi> on <bdi>{storageNode}</bdi></div></dd>
+          {/if}
         </dl>
         {#if workload.fileOnly.length > 0}
           <h3>Settings only in the file</h3>
@@ -206,7 +218,8 @@
 
 {#if removing}
   <RemoveWorkloadDialog
-    workload={removing}
+    workload={removing.workload}
+    storageNode={removing.storageNode}
     {workloads}
     onclose={() => (removing = null)}
     onremoved={() => {

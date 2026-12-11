@@ -36,7 +36,7 @@ func (c *Core) LocalStatus() (*pb.LocalServiceStatusResponse, error) {
 		Peers:            c.statusPeers(),
 		CertError:        c.certError(),
 		MissingDataKey:   missingKey,
-		OwnRecordMissing: !c.view.holdsOwn(),
+		OwnRecordMissing: c.OwnRecordMissing(),
 		SkewedPairs:      skewedPairs(c.table.SkewedPairs()),
 	}
 	if leader, ok := c.Leader(); ok {

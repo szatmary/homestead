@@ -17,9 +17,9 @@ import (
 
 // The local socket (spec §5, "Local commands") is how this machine's own
 // commands call the daemon: LocalService, as plain HTTP, on a Unix socket in
-// the data directory, mode 0600, in a directory of mode 0700, so that only
-// the daemon's account and root reach it. Reaching it is the credential: no
-// call takes a login.
+// the data directory, mode 0600, in a directory others may at most search
+// (nodefiles.PrepareDir), so that only the daemon's account and root reach
+// it. Reaching it is the credential: no call takes a login.
 
 // listenLocal listens on the local socket in dir (nodefiles.ListenSocket).
 func listenLocal(dir string) (net.Listener, error) {

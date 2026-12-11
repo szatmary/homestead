@@ -48,7 +48,7 @@ func (s *Service) ChangePassword(oldPassword, newPassword, addr string) error {
 		return err
 	}
 	var encoded string
-	checked, err := s.check(adminPassword, oldPassword, addr, func() { encoded = HashPassword(newPassword) })
+	checked, err := s.check(adminPassword, oldPassword, addr, func() { encoded = hashPassword(newPassword) })
 	if err != nil {
 		return err
 	}

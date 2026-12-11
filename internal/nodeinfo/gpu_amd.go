@@ -39,7 +39,7 @@ func parseAMD(busy, memUsed []byte) (GPUUsage, error) {
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("mem_info_vram_used %q: %w", strings.TrimSpace(string(memUsed)), err)
 	}
-	return GPUUsage{Available: true, Percent: percent, MemUsed: mem}, nil
+	return GPUUsage{Available: true, Percent: percent, MemUsed: &mem}, nil
 }
 
 // drmModel formats a DRM PCI vendor/device id pair (as read from sysfs, e.g.

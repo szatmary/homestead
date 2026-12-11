@@ -31,7 +31,7 @@ function check(change: MessageInitShape<typeof DoctorCheckSchema>): DoctorCheck 
 function workloads(...states: WorkloadState[]): HeldView {
   const nodes = states.map((state, i) => create(WorkloadOnNodeSchema, { nodeId: `node-${i}`, state }));
   const fields = create(WorkloadFieldsSchema, { image: "busybox", allNodes: true, failover: Failover.MOVE });
-  return { workloads: [{ ...create(WorkloadSchema, { name: "hello", nodes }), fields }] };
+  return { workloads: [{ ...create(WorkloadSchema, { name: "hello", nodes }), fields }], kept: [] };
 }
 
 function view(change: Partial<ClusterView> = {}): ClusterView {

@@ -256,7 +256,7 @@ func unsent(req *http.Request, err error) error {
 
 // PublicClient returns the client that the command-line tool, and a joining
 // node once it knows the cluster CA, use to call the public API of any node,
-// over HTTP/2. It sends ToolServerName, so the node shows its node
+// over HTTP/2. It sends toolServerName, so the node shows its node
 // certificate, and accepts the server only if that certificate passes
 // ca.VerifyServer against caCertPEM, the pinned cluster CA: a node
 // certificate from the cluster CA, with an ML-DSA-65 key and signature,
@@ -278,8 +278,8 @@ func PublicClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Clien
 		return nil, fmt.Errorf("transport: public client: %w", err)
 	}
 	return newClient(newTransport(d, &tls.Config{
-		ServerName: ToolServerName,
-		// Go's own check would demand a certificate for ToolServerName,
+		ServerName: toolServerName,
+		// Go's own check would demand a certificate for toolServerName,
 		// which no certificate carries; VerifyConnection applies
 		// ca.VerifyServer instead, on every handshake.
 		InsecureSkipVerify: true,
@@ -302,12 +302,12 @@ func PublicClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Clien
 // Nothing else may use it. A call whose URL is not https fails before
 // anything is sent.
 //
-// It sends ToolServerName, so a node shows it the node certificate, whatever
+// It sends toolServerName, so a node shows it the node certificate, whatever
 // address it dials. The certificates the server presented come with each
 // response, from the connection that carried it: resp.TLS.PeerCertificates,
 // or with Connect, the TLS state of connecthttp.ClientInfoForContext.
 func BootstrapClient(d Dialer) *http.Client {
-	return newClient(newTransport(d, &tls.Config{ServerName: ToolServerName, InsecureSkipVerify: true}))
+	return newClient(newTransport(d, &tls.Config{ServerName: toolServerName, InsecureSkipVerify: true}))
 }
 
 // newClient returns a client that sends its calls through transport, and

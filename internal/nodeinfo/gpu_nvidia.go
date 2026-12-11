@@ -12,6 +12,10 @@ import (
 // usage.
 const nvidiaSMI = "nvidia-smi"
 
+// nvidiaNotAvailable is what nvidia-smi prints for a figure the GPU does not
+// have, such as the memory used of a GPU that shares the machine's memory.
+const nvidiaNotAvailable = "[N/A]"
+
 // hasNvidiaSMI reports whether nvidia-smi is on PATH.
 func hasNvidiaSMI() bool {
 	_, err := exec.LookPath(nvidiaSMI)
@@ -44,7 +48,8 @@ func parseNvidiaName(out []byte) string {
 }
 
 // parseNvidiaSMI parses `utilization.gpu,memory.used` CSV (percent, MiB) for
-// the first GPU.
+// the first GPU. A GPU that shares the machine's memory reports its memory
+// used as not available: its reading has no memory figure.
 func parseNvidiaSMI(out []byte) (GPUUsage, error) {
 	first, _, _ := strings.Cut(string(out), "\n")
 	fields := strings.Split(first, ",")
@@ -55,9 +60,13 @@ func parseNvidiaSMI(out []byte) (GPUUsage, error) {
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("nvidia-smi utilization %q: %w", fields[0], err)
 	}
-	mib, err := strconv.ParseUint(strings.TrimSpace(fields[1]), 10, 64)
+	mem := strings.TrimSpace(fields[1])
+	if mem == nvidiaNotAvailable {
+		return GPUUsage{Available: true, Percent: percent}, nil
+	}
+	mib, err := strconv.ParseUint(mem, 10, 64)
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("nvidia-smi memory %q: %w", fields[1], err)
 	}
-	return GPUUsage{Available: true, Percent: percent, MemUsed: mib << 20}, nil
+	return GPUUsage{Available: true, Percent: percent, MemUsed: new(mib << 20)}, nil
 }

@@ -2,6 +2,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import { createClients } from "../lib/api";
+import { CA_ON_PLAIN_DISK_WARNING, MISSING_DATA_KEY_WARNING, SKEWED_WARNING } from "../lib/format";
 import { checkedNode } from "../lib/state.svelte";
 import {
   eligibleNode,
@@ -9,12 +10,20 @@ import {
   LEADER_VERSION,
   leaderNode,
   offlineWorkerNode,
-  pendingNode,
   WORKER_LAST_HEARD,
 } from "../testing/fixtures";
 import NodeRow from "./NodeRow.svelte";
 
 const { nodes } = createClients(fixtureTransport());
+
+// The cell whose whole text, its label's included, is the given text: a
+// figure's label is an element of its own.
+function cell(text: string | RegExp): HTMLElement {
+  return screen.getByText((_, el) => {
+    const whole = el?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    return typeof text === "string" ? whole === text : text.test(whole);
+  });
+}
 
 describe("NodeRow", () => {
   it("renders a node's name inside a <bdi>, as text", () => {
@@ -26,15 +35,15 @@ describe("NodeRow", () => {
 
   it("shows an unavailable GPU as a dash", () => {
     render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [], nodes } });
-    expect(screen.getByText("GPU —")).toBeTruthy();
+    expect(cell("GPU: —")).toBeTruthy();
   });
 
-  it("shows a measured GPU as a percent, with CPU, memory and disk", () => {
+  it("shows a measured GPU as a percent, with CPU, memory and disk use, each with its label", () => {
     render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
-    expect(screen.getByText(/^GPU \d+%$/)).toBeTruthy();
-    expect(screen.getByText(/^CPU \d+%$/)).toBeTruthy();
-    expect(screen.getByText("MEM 6.1G/16G")).toBeTruthy();
-    expect(screen.getByText("DISK 41%")).toBeTruthy();
+    expect(cell(/^GPU: \d+%$/)).toBeTruthy();
+    expect(cell(/^CPU: \d+%$/)).toBeTruthy();
+    expect(cell("Memory: 6.1G of 16G")).toBeTruthy();
+    expect(cell("Disk use: 41%")).toBeTruthy();
   });
 
   it("names the role: leader, stores the CA for any other node that may lead, or worker", () => {
@@ -45,7 +54,7 @@ describe("NodeRow", () => {
     expect(screen.getByText("stores the CA")).toBeTruthy();
   });
 
-  it("shows the disk in words, with the reason it can't tell as its title", () => {
+  it("shows the disk encryption in words, with the reason it can't tell as its title", () => {
     const { unmount } = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
     expect(screen.getByText("encrypted").getAttribute("title")).toBeNull();
     unmount();
@@ -61,21 +70,24 @@ describe("NodeRow", () => {
     expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("flags a CA on an unencrypted disk, and only that", () => {
-    const flag = "CA on an unencrypted disk";
+  it("warns of a CA on an unencrypted disk, in a sentence that describes the box, and only that", () => {
+    const flag = CA_ON_PLAIN_DISK_WARNING;
+    expect(flag).toBe("CA key on an unencrypted disk");
     const { unmount } = render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [], nodes } });
-    expect(screen.getByText(flag)).toBeTruthy();
+    expect(cell("Disk encryption: not encrypted")).toBeTruthy();
+    const box = screen.getByRole("checkbox", { name: "Store CA" });
+    const described = (box.getAttribute("aria-describedby") ?? "").split(" ");
+    const texts = described.map((id) => document.getElementById(id)?.textContent?.replace(/\s+/g, " ").trim());
+    expect(texts).toEqual(["pi-garage", `⚠ ${flag}`]);
+    expect(screen.getByText(flag).getAttribute("title")).toBe(
+      "Anyone with physical access to this machine can access your Homestead network.",
+    );
     unmount();
     const encrypted = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
     expect(screen.queryByText(flag)).toBeNull();
     encrypted.unmount();
     render(NodeRow, { props: { node: checkedNode(offlineWorkerNode()), history: [], nodes } });
     expect(screen.queryByText(flag)).toBeNull();
-  });
-
-  it("gives a node waiting for approval no checkbox", () => {
-    render(NodeRow, { props: { node: checkedNode(pendingNode()), history: [], nodes } });
-    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("asks before it changes anything, and does not follow the node's link", async () => {
@@ -107,12 +119,22 @@ describe("NodeRow", () => {
   it("says offline without a time when the answering node has not heard from it", () => {
     const node = checkedNode({ ...offlineWorkerNode(), lastHeard: undefined });
     render(NodeRow, { props: { node, history: [], nodes } });
-    expect(screen.getByText("offline, not heard from since the node serving this page started")).toBeTruthy();
+    expect(screen.getByText("offline, not heard from yet").getAttribute("title")).toBe(
+      "not heard from since the node serving this page started",
+    );
   });
 
-  it("names the problem a node has", () => {
+  it("says what a missing data key means", () => {
     render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [], nodes } });
-    expect(screen.getByText("missing the data key")).toBeTruthy();
+    expect(screen.getByText(MISSING_DATA_KEY_WARNING)).toBeTruthy();
+  });
+
+  it("says what a skewed clock means, and only for a skewed node", () => {
+    const { unmount } = render(NodeRow, { props: { node: checkedNode({ ...leaderNode(), skewed: true }), history: [], nodes } });
+    expect(screen.getByText(SKEWED_WARNING)).toBeTruthy();
+    unmount();
+    render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
+    expect(screen.queryByText(SKEWED_WARNING)).toBeNull();
   });
 
   it("links to the node's page", () => {

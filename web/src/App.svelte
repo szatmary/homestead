@@ -337,6 +337,12 @@
     font-size: 0.875rem;
   }
 
+  /* Text with more in its tooltip: anything with a title that is not a
+     control or inside one, where the control's own cursor says more. */
+  :global([title]:not(a, button, input, select, textarea, label, a *, button *, label *)) {
+    cursor: help;
+  }
+
   :global(.error) {
     color: var(--bad-text);
   }
@@ -358,6 +364,13 @@
 
   :global(.page-section > h2) {
     font-size: 1.125rem;
+  }
+
+  /* A bordered surface: the Overview's boxes and the node page's sections. */
+  :global(.panel) {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
   }
 
   :global(.actions) {

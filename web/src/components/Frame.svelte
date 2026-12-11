@@ -122,12 +122,12 @@
     {#if logoutCall.error}<p class="error" role="alert"><bdi>{logoutCall.error}</bdi></p>{/if}
 
     {#if route.page === "overview"}
-      <Overview {store} nodes={clients.nodes} />
+      <Overview {store} nodes={clients.nodes} view={workloads.view} />
     {:else if route.page === "nodes"}
-      <Nodes {store} nodes={clients.nodes} heading="h1" />
+      <Nodes {store} nodes={clients.nodes} />
     {:else if route.page === "node"}
       {#key route.id}
-        <NodeDetail {store} nodes={clients.nodes} id={route.id} />
+        <NodeDetail {store} nodes={clients.nodes} view={workloads.view} workloads={clients.workloads} id={route.id} />
       {/key}
     {:else if route.page === "workloads"}
       <Workloads view={workloads.view} />

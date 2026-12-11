@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
 )
@@ -16,6 +18,18 @@ const unitPath = "/Library/LaunchDaemons/" + label + ".plist"
 // notLoaded is launchctl bootout's exit status for a service that launchd
 // has not loaded: 3, "No such process".
 const notLoaded = 3
+
+// unknownService is launchctl print's exit status for a service that launchd
+// does not know: 113, "Could not find service".
+const unknownService = 113
+
+// unloadPoll and unloadWait are how often, and for how long, install asks
+// whether launchd has finished removing the daemon it booted out. They are
+// variables so that tests can shorten them.
+var (
+	unloadPoll = 100 * time.Millisecond
+	unloadWait = 10 * time.Second
+)
 
 // exitError is the error of a command that exited with a status, as an
 // *exec.ExitError is.
@@ -36,8 +50,15 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	// A daemon that is not loaded, as at the first install, has nothing to
-	// boot out.
-	if err := h.run(ctx, "launchctl", "bootout", "system/"+label); err != nil {
+	// boot out, and nothing to wait for. One that was loaded is still known
+	// to launchd for a moment after bootout returns, and a bootstrap then
+	// fails with an input/output error.
+	switch err := h.run(ctx, "launchctl", "bootout", "system/"+label); {
+	case err == nil:
+		if err := awaitUnloaded(ctx, h); err != nil {
+			return err
+		}
+	default:
 		if exit, ok := errors.AsType[exitError](err); !ok || exit.ExitCode() != notLoaded {
 			return err
 		}
@@ -46,6 +67,30 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+}
+
+// awaitUnloaded waits until launchd no longer knows the daemon. launchctl
+// print succeeds for a job launchd knows, and exits with unknownService for
+// one it does not; any other failure is an error.
+func awaitUnloaded(ctx context.Context, h Host) error {
+	deadline := time.Now().Add(unloadWait)
+	for {
+		out, err := h.Run(ctx, "launchctl", "print", "system/"+label)
+		if err != nil {
+			if exit, ok := errors.AsType[exitError](err); ok && exit.ExitCode() == unknownService {
+				return nil
+			}
+			return fmt.Errorf("service: launchctl print system/%s: %w: %s", label, err, bytes.TrimSpace(out))
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("service: %s is still loaded after %v: launchd did not finish removing it, so it cannot be loaded again", label, unloadWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(unloadPoll):
+		}
+	}
 }
 
 // uninstall stops the daemon, unloads it from launchd, removes its plist,

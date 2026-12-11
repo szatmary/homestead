@@ -34,13 +34,6 @@ func Assignments(s *store.Store) ([]Assignment, error) {
 	return checkedList(s, store.KindAssignment, CheckedAssignment)
 }
 
-// AssignmentNamed returns the live assignment record stored under name, that
-// of the container of that name; ok is false if there is none. A record that
-// Check refuses is an error naming it.
-func AssignmentNamed(s *store.Store, name string) (Assignment, bool, error) {
-	return checkedGet(s, store.Key{Kind: store.KindAssignment, ID: name}, CheckedAssignment)
-}
-
 // CheckedAssignment decodes r, a live assignment record, and returns it if it
 // passes Check.
 func CheckedAssignment(r store.Record) (Assignment, error) {

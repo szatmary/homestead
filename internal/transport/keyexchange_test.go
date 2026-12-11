@@ -58,7 +58,7 @@ var hybridMLKEM = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.S
 // other programs, and one a browser sends. The key exchange check comes
 // before the server name is looked at, so a daemon refuses a classical client
 // whichever it sends.
-var serverNames = []string{NodeServerName, ToolServerName, ca.ClusterDNSName}
+var serverNames = []string{NodeServerName, toolServerName, ca.ClusterDNSName}
 
 func TestClassicalClientRefused(t *testing.T) {
 	for _, serverName := range serverNames {

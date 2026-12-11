@@ -101,7 +101,7 @@ func sealed(t *testing.T, n *Node, name, value string) (store.Key, []byte) {
 func writeSecret(t *testing.T, n *Node, name, value string) {
 	t.Helper()
 	k, rec := sealed(t, n, name, value)
-	if err := n.Core.Write(k, rec, false); err != nil {
+	if err := n.Core.Write(k, rec); err != nil {
 		t.Fatalf("write %s on %s: %v", name, n.Name, err)
 	}
 }
@@ -113,7 +113,7 @@ func writeSetting(t *testing.T, n *Node, name, value string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Core.Write(store.Key{Kind: store.KindSetting, ID: name}, b, false); err != nil {
+	if err := n.Core.Write(store.Key{Kind: store.KindSetting, ID: name}, b); err != nil {
 		t.Fatalf("write %s on %s: %v", name, n.Name, err)
 	}
 }
@@ -126,7 +126,7 @@ func writeWorkload(t *testing.T, n *Node, name string, file []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Core.Write(store.Key{Kind: store.KindWorkload, ID: name}, b, false); err != nil {
+	if err := n.Core.Write(store.Key{Kind: store.KindWorkload, ID: name}, b); err != nil {
 		t.Fatalf("write %s on %s: %v", name, n.Name, err)
 	}
 }
@@ -463,7 +463,7 @@ func TestWriteWithoutLeaderFails(t *testing.T) {
 		}, "the three nodes do not reconnect")
 		for _, n := range all {
 			k, rec := sealed(t, n, "refused", "v")
-			err := n.Core.Write(k, rec, false)
+			err := n.Core.Write(k, rec)
 			if !errors.Is(err, daemon.ErrNoLeader) || !strings.Contains(err.Error(), "no leader") {
 				t.Errorf("Write on %s = %v, want an error saying there is no leader", n.Name, err)
 			}
@@ -480,7 +480,7 @@ func TestWriteOnFollowerFailsNamingTheLeader(t *testing.T) {
 		c.Eventually(leads(leader, leader, follower), "the first node does not lead")
 
 		k, rec := sealed(t, follower, "refused", "v")
-		err := follower.Core.Write(k, rec, false)
+		err := follower.Core.Write(k, rec)
 		if !errors.Is(err, daemon.ErrNotLeader) || !strings.Contains(err.Error(), "not leader") || !strings.Contains(err.Error(), leader.Core.ID().String()) {
 			t.Fatalf("Write on a follower = %v, want an error saying it is not leader and naming %s", err, leader.Core.ID())
 		}

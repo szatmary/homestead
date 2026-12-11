@@ -207,6 +207,7 @@ function merged(loaded: readonly Usage[], held: readonly Usage[]): readonly Usag
 // The node, checked against what public.proto promises of it.
 export function checkedNode(node: Node): HeldNode {
   const facts = required(node.facts, `the facts of node ${node.id}`);
+  if (facts.cores === 0) throw contractError(`node ${node.id} reports 0 cores; it always has at least 1`);
   // The page links to the address, so only an https URL may pass.
   if (node.address !== "" && !node.address.startsWith("https://")) {
     throw contractError(`the address of node ${node.id} is not an https URL: ${node.address}`);

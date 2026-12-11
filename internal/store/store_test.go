@@ -125,7 +125,7 @@ func TestPutAgainstStickyRecordIsSuperseded(t *testing.T) {
 	c := newClock(clock.NewFake(epoch))
 	k := Key{KindNode, "n"}
 	mustPut(t, s, c, k, "removed", true)
-	if _, err := s.Put(c, k, []byte("back"), false); !errors.Is(err, ErrSuperseded) {
+	if _, err := s.Put(c, k, []byte("back"), false); !errors.Is(err, errSuperseded) {
 		t.Fatalf("Put over sticky record: %v", err)
 	}
 	got, _, _ := s.Get(k)
