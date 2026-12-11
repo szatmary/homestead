@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"reflect"
@@ -26,6 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -66,6 +69,12 @@ func pairedOf(t *testing.T, core *Core) []records.Paired {
 // APPROVED is known at an address of its own.
 func peerNamed(t *testing.T, core *Core, name string, state pb.NodeState) uuid.UUID {
 	t.Helper()
+	return peerIdentity(t, core, name, state).ID
+}
+
+// peerIdentity is peerNamed, returning the node's identity.
+func peerIdentity(t *testing.T, core *Core, name string, state pb.NodeState) *nodefiles.Identity {
+	t.Helper()
 	id, err := nodefiles.NewIdentity(name)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +85,44 @@ func peerNamed(t *testing.T, core *Core, name string, state pb.NodeState) uuid.U
 			t.Fatal(err)
 		}
 	}
-	return id.ID
+	return id
+}
+
+// claimAs has peer, an approved member of core's cluster, claim record of
+// core's storage server, as a storage-client on that node does: a Hold of
+// /data through core's port, with the certificate core issues peer. It
+// returns the stream's first answer, or why it has none.
+func claimAs(t *testing.T, core *Core, peer *nodefiles.Identity, record uuid.UUID) (*pb.StorageServiceHoldResponse, error) {
+	t.Helper()
+	certs, err := core.IssueCerts(peer.ID, "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := nodefiles.KeyPair(certs.Node, peer.CertKey, "node.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, end := context.WithCancel(t.Context())
+	port := core.newPortServer(run, core.handler(nil, core.held.Load()))
+	go port.srv.ServeTLS(ln, "", "")
+	defer func() {
+		end()
+		if err := core.stopPort(port); err != nil {
+			t.Error(err)
+		}
+	}()
+	client := transport.NodeClient(&net.Dialer{}, func() (*tls.Certificate, error) { return cert, nil }, core.verify)
+	defer client.CloseIdleConnections()
+	service := storage.NewServiceClient(client, "https://"+ln.Addr().String())
+	stream, err := service.Hold(transport.WithPeer(run, core.ID()), &pb.StorageServiceHoldRequest{RecordId: record.String(), Paths: []string{"/data"}})
+	if err != nil {
+		return nil, err
+	}
+	return stream.Receive()
 }
 
 // A container whose file keeps paired storage gets it in its spec: the
@@ -425,18 +471,50 @@ func TestSeedSetsLocalHolds(t *testing.T) {
 			t.Errorf("after the seed, ClaimLocal = %v, %v; want this node", holder, ok)
 		}
 	})
+	// The node the container is assigned to claims its folder in vain: before
+	// the seed, the gate isn't ready; after it, this node's client holds the
+	// folder, and the claim waits for this node.
 	t.Run("a client holding a mount", func(t *testing.T) {
 		core, dir := pairedCore(t, clock.NewFake(start))
-		id := localRecord(t, core, uuid.New()) // assigned elsewhere: only a hold keeps it here
+		keeper := peerIdentity(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+		id := localRecord(t, core, keeper.ID) // assigned elsewhere: only a hold keeps it here
+		if err := os.MkdirAll(nodefiles.PairedFolder(dir, "web", id, "/data"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		serveStorageClient(t, dir, &fakeStorageClient{holds: []*pb.StorageMountStatus{
 			{Container: "web", RecordId: id.String(), State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(start)},
 		}})
+		if answer, err := claimAs(t, core, keeper, id); connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Errorf("before the seed, the assigned node's claim = %v, %v; want it refused as unavailable", answer, err)
+		}
 		if err := core.paired.seed(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+		if answer, err := claimAs(t, core, keeper, id); err != nil || answer.GetHeld() || answer.GetWaitingFor() != core.ID().String() {
+			t.Errorf("after the seed, the assigned node's claim = %v, %v; want it waiting for this node", answer, err)
 		}
 		if holder, ok := core.gate.ClaimLocal(id); !ok || holder != core.ID() {
 			t.Errorf("after the seed, ClaimLocal = %v, %v; want the folder this node's client holds to stay its", holder, ok)
 		}
+	})
+}
+
+// A member's run seeds the gate in a task of its own ("paired storage
+// seed"): a node that only keeps paired storage for others has no Hold to do
+// it. Here Hold can't, as the storage-client can't be started.
+func TestRunSeedsTheGate(t *testing.T) {
+	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
+	cfg.Engine.(*workloadtest.Engine).During("StartStorageClient", func(context.Context) error {
+		return errors.New("the test starts no storage-client")
+	})
+	serveStorageClient(t, cfg.DataDir, &fakeStorageClient{})
+	r := startDaemon(t, cfg)
+	r.initialized(t)
+	core := r.member(t)
+	r.await(t, "the gate is seeded", func() bool {
+		core.paired.mu.Lock()
+		defer core.paired.mu.Unlock()
+		return core.paired.seeded
 	})
 }
 
