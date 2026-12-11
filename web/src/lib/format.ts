@@ -146,10 +146,6 @@ export function workloadStateName(state: WorkloadState): string {
   }
 }
 
-// What a container's copy may do when its node goes away, as the form
-// offers it (spec §5.4).
-export const failoverChoices: readonly Failover[] = [Failover.STAY, Failover.MOVE];
-
 // What a container's copy does when its node goes away (spec §5.4).
 export function failoverName(failover: Failover): string {
   switch (failover) {
@@ -162,10 +158,14 @@ export function failoverName(failover: Failover): string {
   }
 }
 
-// An image's platforms, in the order read, as a registry writes each:
-// "linux/amd64, linux/arm64/v8".
-export function platformsText(platforms: readonly WorkloadPlatform[]): string {
-  return platforms.map((p) => [p.os, p.arch, p.variant].filter((part) => part !== "").join("/")).join(", ");
+// One of an image's platforms, as a registry writes it: "linux/arm64/v8".
+export function platformText(p: WorkloadPlatform): string {
+  return [p.os, p.arch, p.variant].filter((part) => part !== "").join("/");
+}
+
+// A node's platform, as an image's platforms name it: "linux/arm64".
+export function nodePlatform(facts: NodeFacts): string {
+  return `${facts.os}/${facts.arch}`;
 }
 
 // The start of a node's ID, for a node the page has no name for: its first 8

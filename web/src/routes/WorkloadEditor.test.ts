@@ -503,8 +503,8 @@ describe("WorkloadEditor", () => {
       return screen.getByLabelText("Number of copies") as HTMLInputElement;
     }
 
-    // A choice of Copies, in the words the read-only tab uses.
-    function radio(name: "a number" | "every node"): HTMLInputElement {
+    // A choice of Copies, or of what a copy does when its node goes away.
+    function radio(name: "A number" | "Every node" | "Move to another node" | "Wait for it"): HTMLInputElement {
       return screen.getByRole("radio", { name }) as HTMLInputElement;
     }
 
@@ -518,41 +518,46 @@ describe("WorkloadEditor", () => {
 
     it("Copies is a number, and If its node goes away says whether a copy waits or moves", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 2));
-      expect(radio("a number").checked).toBe(true);
+      expect(radio("A number").checked).toBe(true);
       expect(copiesBox().value).toBe("2");
-      const failover = screen.getByLabelText("If its node goes away") as HTMLSelectElement;
-      expect([...failover.options].map((o) => o.textContent)).toEqual(["wait for it", "move to another node"]);
-      expect(failover.value).toBe(String(Failover.MOVE));
+      const failover = within(screen.getByRole("group", { name: "If its node goes away" }));
+      expect(failover.getAllByRole("radio")).toHaveLength(2);
+      expect(failover.getByRole("radio", { name: "Move to another node" })).toBeTruthy();
+      expect(failover.getByRole("radio", { name: "Wait for it" })).toBeTruthy();
+      expect(radio("Move to another node").checked).toBe(true);
       await fireEvent.input(copiesBox(), { target: { value: "3" } });
-      await fireEvent.change(failover, { target: { value: String(Failover.STAY) } });
+      await fireEvent.click(radio("Wait for it"));
       expect(await sent(fileFromFields)).toMatchObject({ copies: 3, allNodes: false, failover: Failover.STAY });
     });
 
     it("Copies may be every node instead, which has no number and no If its node goes away", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 2, Failover.STAY));
-      await fireEvent.click(radio("every node"));
-      expect(radio("every node").checked).toBe(true);
+      await fireEvent.click(radio("Every node"));
+      expect(radio("Every node").checked).toBe(true);
       expect(copiesBox().disabled).toBe(true);
-      expect(screen.queryByLabelText("If its node goes away")).toBeNull();
+      expect(screen.queryByRole("group", { name: "If its node goes away" })).toBeNull();
       expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.UNSPECIFIED });
     });
 
     it("a container on every node shows every node chosen, and a number to choose from 1 that moves", async () => {
       const fileFromFields = await editing(create(WorkloadFieldsSchema, { image: IMAGE, allNodes: true, failover: Failover.MOVE }));
-      expect(radio("every node").checked).toBe(true);
-      expect(screen.queryByLabelText("If its node goes away")).toBeNull();
-      await fireEvent.click(radio("a number"));
+      expect(radio("Every node").checked).toBe(true);
+      expect(screen.queryByRole("group", { name: "If its node goes away" })).toBeNull();
+      await fireEvent.click(radio("A number"));
       expect(copiesBox().disabled).toBe(false);
       expect(copiesBox().value).toBe("1");
-      const failover = screen.getByLabelText("If its node goes away") as HTMLSelectElement;
-      expect(failover.value).toBe(String(Failover.MOVE));
+      expect(radio("Move to another node").checked).toBe(true);
       expect(await sent(fileFromFields)).toMatchObject({ copies: 1, allNodes: false, failover: Failover.MOVE });
     });
 
     it("Only on these nodes offers each approved node by name, none pending, and writes the checked ones' IDs", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 1));
       const boxes = within(nodeList()).getAllByRole("checkbox") as HTMLInputElement[];
-      expect(boxes.map((b) => b.labels?.[0]?.textContent?.trim())).toEqual(["nuc-office", "pi-attic", "pi-garage"]);
+      expect(boxes.map((b) => b.labels?.[0]?.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+        "nuc-office linux/amd64",
+        "pi-attic linux/arm64",
+        "pi-garage linux/arm64",
+      ]);
       expect(boxes.some((b) => b.checked)).toBe(false);
       await fireEvent.click(nodeBox("pi-garage"));
       await fireEvent.click(nodeBox("nuc-office"));

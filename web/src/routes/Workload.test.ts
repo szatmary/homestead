@@ -92,39 +92,41 @@ describe("Workload", () => {
     const [, ...rows] = within(table).getAllByRole("row");
     expect(rows.map((r) => within(r).getAllByRole("cell")[0]?.textContent)).toEqual(["node-2", "node-1"]);
     expect(screen.getByText("running 1 of 3 copies")).toBeTruthy();
-    const others = screen.getByRole("list", { name: "Not running on" });
-    expect(within(others).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "node-3: can't run here: the image has no linux/arm64 build",
-      "node-4: offline",
-    ]);
+    expect(screen.getByRole("heading", { name: "Not running on" })).toBeTruthy();
+    expect(screen.getByText("node-3").closest("dt")?.nextElementSibling?.textContent).toBe(
+      "can't run here: the image has no linux/arm64 build",
+    );
+    expect(screen.getByText("node-4").closest("dt")?.nextElementSibling?.textContent).toBe("offline");
     expect(screen.queryByText("reading the image's platforms")).toBeNull();
   });
 
   it("lists no other nodes when the leader gives none a reason", async () => {
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields: copiesOf(IMAGE, 1) })));
     await screen.findByRole("table");
-    expect(screen.queryByRole("list", { name: "Not running on" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Not running on" })).toBeNull();
     expect(screen.queryByText("a node in this container's list was removed")).toBeNull();
   });
 
   it("shows the image's platforms under the image", async () => {
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
-    expect(await screen.findByText("Platforms: linux/amd64, linux/arm64/v8")).toBeTruthy();
+    expect(await screen.findByText("linux/amd64")).toBeTruthy();
+    expect(screen.getByText("linux/arm64/v8")).toBeTruthy();
+    expect(screen.getAllByText(/^linux\//)).toHaveLength(2);
   });
 
   it("says it is reading the image's platforms, not that it can't run, until they are read", async () => {
     renderPage(viewOf(container("whoami", IMAGE, [], { fields: copiesOf(IMAGE, 2), ...NOT_READ })));
     expect(await screen.findByText("running 0 of 2 copies")).toBeTruthy();
     expect(screen.getByText("reading the image's platforms")).toBeTruthy();
-    expect(screen.queryByText(/^Platforms:/)).toBeNull();
-    expect(screen.queryByRole("list", { name: "Not running on" })).toBeNull();
+    expect(screen.queryByText("Platforms")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Not running on" })).toBeNull();
   });
 
   it("shows why the image's platforms could not be read, and when the platforms it is placed by were read", async () => {
     const error = "can't read the image's platforms from docker.io: too many requests";
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields: copiesOf(IMAGE, 1), platformsError: error })));
     expect(await screen.findByText(error)).toBeTruthy();
-    expect(screen.getByText("Platforms: linux/amd64, linux/arm64/v8")).toBeTruthy();
+    expect(screen.getByText("linux/arm64/v8")).toBeTruthy();
     expect(screen.getByText("Placed by the image's platforms as read 2026-12-04 09:05.")).toBeTruthy();
     expect(screen.getByText("running 1 of 1 copy")).toBeTruthy();
   });
@@ -136,7 +138,7 @@ describe("Workload", () => {
     expect(
       screen.getByText("The image's platforms have never been read, so it runs on no node until a read works."),
     ).toBeTruthy();
-    expect(screen.queryByText(/^Platforms:/)).toBeNull();
+    expect(screen.queryByText("Platforms")).toBeNull();
     expect(screen.queryByText("reading the image's platforms")).toBeNull();
   });
 

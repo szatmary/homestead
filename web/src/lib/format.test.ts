@@ -28,7 +28,8 @@ import {
   gpu,
   machine,
   percent,
-  platformsText,
+  nodePlatform,
+  platformText,
   priorityChoices,
   priorityName,
   problemText,
@@ -334,13 +335,18 @@ describe("failoverName", () => {
   });
 });
 
-describe("platformsText", () => {
-  it("writes each platform as os/arch, with its variant if it has one, in the order read", () => {
-    const platforms = [
-      create(WorkloadPlatformSchema, { os: "linux", arch: "amd64" }),
-      create(WorkloadPlatformSchema, { os: "linux", arch: "arm64", variant: "v8" }),
-    ];
-    expect(platformsText(platforms)).toBe("linux/amd64, linux/arm64/v8");
+describe("platformText", () => {
+  it("writes a platform as os/arch, with its variant if it has one", () => {
+    expect(platformText(create(WorkloadPlatformSchema, { os: "linux", arch: "amd64" }))).toBe("linux/amd64");
+    expect(platformText(create(WorkloadPlatformSchema, { os: "linux", arch: "arm64", variant: "v8" }))).toBe(
+      "linux/arm64/v8",
+    );
+  });
+});
+
+describe("nodePlatform", () => {
+  it("writes a node's system and architecture as an image's platforms name them", () => {
+    expect(nodePlatform(create(NodeFactsSchema, { os: "darwin", arch: "amd64" }))).toBe("darwin/amd64");
   });
 });
 

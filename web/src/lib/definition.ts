@@ -12,6 +12,7 @@ export const FIELD = {
   command: "Command",
   ports: "Ports",
   environment: "Environment",
+  runsOn: "Runs on",
   copies: "Copies",
   nodes: "Only on these nodes",
   failover: "If its node goes away",

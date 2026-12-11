@@ -6,9 +6,10 @@
      place, and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
-  import { ANY_NODE, EVERY_NODE, FIELD } from "../lib/definition";
+import { Failover } from "../gen/homestead/v1/records_pb";
+  import { ANY_NODE, FIELD } from "../lib/definition";
   import type { FormFields } from "../lib/draft.svelte";
-  import { failoverChoices, failoverName } from "../lib/format";
+  import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
   import { listedUnnamed, unnamedNode } from "../lib/workload";
 
@@ -66,7 +67,9 @@
 
 <!-- Every input's input event reaches onedit here, a checkbox's and a radio
      button's too, which a click fires before its change. A select's binding
-     takes its value on change, so each select calls onedit then too. -->
+     takes its value on change, so each select calls onedit then too. A radio
+     button or a checkbox is named by its title or node name, not by the
+     description or platform beside it. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
   <label for="{uid}-image">{FIELD.image}</label>
   <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
@@ -115,61 +118,105 @@
     <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
   </fieldset>
 
-  <fieldset>
-    <legend>{FIELD.copies}</legend>
-    <div class="option">
-      <label><input type="radio" name="{uid}-copies" value={false} bind:group={fields.allNodes} /> a number</label>
-      <input
-        class="copies"
-        type="number"
-        min="1"
-        step="1"
-        aria-label="Number of copies"
-        disabled={fields.allNodes}
-        bind:value={fields.copies}
-      />
-    </div>
-    <div class="option">
-      <label>
-        <input type="radio" name="{uid}-copies" value={true} bind:group={fields.allNodes} />
-        {EVERY_NODE}
-      </label>
-    </div>
-  </fieldset>
+  <fieldset class="runs-on">
+    <legend>{FIELD.runsOn}</legend>
 
-  <fieldset>
-    <legend>{FIELD.nodes}</legend>
-    {#each approved as node (node.id)}
-      <div class="option">
-        <label>
+    <fieldset>
+      <legend>{FIELD.copies}</legend>
+      <div class="cards">
+        <label class="choice card">
           <input
-            type="checkbox"
-            checked={fields.nodes.includes(node.id)}
-            onchange={(event) => setListed(node.id, event.currentTarget.checked)}
+            type="radio"
+            name="{uid}-copies"
+            value={false}
+            aria-labelledby="{uid}-copies-number"
+            bind:group={fields.allNodes}
           />
-          <bdi>{node.name}</bdi>
+          <span id="{uid}-copies-number" class="title">A number</span>
+          <span class="description hint">
+            <input
+              class="copies"
+              type="number"
+              min="1"
+              step="1"
+              aria-label="Number of copies"
+              disabled={fields.allNodes}
+              bind:value={fields.copies}
+            />
+            copies, each on a different node
+          </span>
+        </label>
+        <label class="choice card">
+          <input
+            type="radio"
+            name="{uid}-copies"
+            value={true}
+            aria-labelledby="{uid}-copies-every"
+            bind:group={fields.allNodes}
+          />
+          <span id="{uid}-copies-every" class="title">Every node</span>
+          <span class="description hint">One copy on each node it can run on.</span>
         </label>
       </div>
-    {/each}
-    {#each unnamed as id (id)}
-      <div class="option">
-        <label>
-          <input type="checkbox" checked onchange={() => setListed(id, false)} />
-          {unnamedNode(id, removedNodes)}
-        </label>
-      </div>
-    {/each}
-    <p class="hint">With none checked, it may run on {ANY_NODE}.</p>
-  </fieldset>
+    </fieldset>
 
-  {#if !fields.allNodes}
-    <label for="{uid}-failover">{FIELD.failover}</label>
-    <select id="{uid}-failover" bind:value={fields.failover} onchange={onedit}>
-      {#each failoverChoices as choice (choice)}
-        <option value={choice}>{failoverName(choice)}</option>
-      {/each}
-    </select>
-  {/if}
+    <fieldset>
+      <legend>{FIELD.nodes}</legend>
+      <div class="chips">
+        {#each approved as node (node.id)}
+          <label class="choice chip">
+            <input
+              type="checkbox"
+              aria-labelledby="{uid}-node-{node.id}"
+              checked={fields.nodes.includes(node.id)}
+              onchange={(event) => setListed(node.id, event.currentTarget.checked)}
+            />
+            <bdi id="{uid}-node-{node.id}">{node.name}</bdi>
+            <span class="platform">{nodePlatform(node.facts)}</span>
+          </label>
+        {/each}
+        {#each unnamed as id (id)}
+          <label class="choice chip unnamed">
+            <input type="checkbox" checked onchange={() => setListed(id, false)} />
+            {unnamedNode(id, removedNodes)}
+          </label>
+        {/each}
+      </div>
+      <p class="hint">With none checked, it may run on {ANY_NODE}.</p>
+    </fieldset>
+
+    {#if !fields.allNodes}
+      <fieldset>
+        <legend>{FIELD.failover}</legend>
+        <div class="cards">
+          <label class="choice card">
+            <input
+              type="radio"
+              name="{uid}-failover"
+              value={Failover.MOVE}
+              aria-labelledby="{uid}-failover-move"
+              bind:group={fields.failover}
+            />
+            <span id="{uid}-failover-move" class="title">Move to another node</span>
+            <span class="description hint">After 5 minutes away, its copy starts on another node.</span>
+          </label>
+          <label class="choice card">
+            <input
+              type="radio"
+              name="{uid}-failover"
+              value={Failover.STAY}
+              aria-labelledby="{uid}-failover-stay"
+              bind:group={fields.failover}
+            />
+            <span id="{uid}-failover-stay" class="title">Wait for it</span>
+            <span class="description hint">
+              Its copy waits for the node to come back. The container's page offers to move it.
+            </span>
+          </label>
+        </div>
+      </fieldset>
+    {/if}
+  </fieldset>
 </fieldset>
 
 {#if fileOnly.length > 0}
@@ -207,29 +254,106 @@
     max-width: 40rem;
   }
 
-  /* A radio button or a checkbox, with its label beside it. */
-  .option {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.25rem;
+  /* The section for where a container runs, set off from the fields above. */
+  .runs-on {
+    max-width: 40rem;
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
   }
 
-  .option label {
+  .runs-on > legend {
+    margin-bottom: 0;
+    font-size: 1.0625rem;
+  }
+
+  /* A choice: a card or a chip, with a native radio button or checkbox. */
+  .choice {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
     margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
     font-weight: normal;
+    cursor: pointer;
   }
 
-  .option label input {
-    width: auto;
+  .choice:hover:not(:has(input:checked)) {
+    border-color: var(--muted);
+  }
+
+  .choice:has(input:checked) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+
+  .choice:has(input:disabled) {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .choice input[type="radio"],
+  .choice input[type="checkbox"] {
+    margin: 0;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius);
+  }
+
+  .title {
+    font-weight: 600;
+  }
+
+  .description {
+    grid-column: 2;
     margin: 0;
   }
 
   .copies {
-    width: 6rem;
+    width: 5rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .chip {
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 999px;
+  }
+
+  .platform {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+  }
+
+  /* An ID that names no approved node, which can only be taken out. */
+  .chip.unnamed,
+  .chip.unnamed:hover:not(:has(input:checked)),
+  .chip.unnamed:has(input:checked) {
+    border-color: var(--warn);
+    color: var(--warn-text);
+  }
+
+  .chip.unnamed:has(input:checked) {
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
 
   .port,

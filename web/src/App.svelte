@@ -319,7 +319,7 @@
     font-weight: 600;
   }
 
-  :global(input, select) {
+  :global(input:not([type="checkbox"], [type="radio"]), select) {
     box-sizing: border-box;
     width: 100%;
     max-width: 24rem;

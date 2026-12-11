@@ -15,7 +15,7 @@
   import type { WorkloadOnNode, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, EVERY_NODE, FIELD, type Tab } from "../lib/definition";
-  import { dateTime, failoverName, platformsText, secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import { dateTime, failoverName, platformText, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import { workloadEditHref } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
   import { listedNames, runningWords, waitsForItsNode } from "../lib/workload";
@@ -35,7 +35,6 @@
     name: string;
   } = $props();
 
-  const uid = $props.id();
   const workload = $derived(view?.workloads.find((w) => w.name === name));
 
   // The clock that "Up for" and "trying again" count against.
@@ -64,7 +63,14 @@
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
       <p class="image"><bdi>{fields.image}</bdi></p>
-      {#if workload.platformsRead}<p class="image">Platforms: {platformsText(workload.platforms)}</p>{/if}
+      {#if workload.platformsRead}
+        <p class="image platforms">
+          Platforms
+          {#each workload.platforms as p (platformText(p))}
+            <span class="tag">{platformText(p)}</span>
+          {/each}
+        </p>
+      {/if}
       <p>{runningWords(workload)}</p>
     </div>
     <div class="buttons">
@@ -80,7 +86,7 @@
     <tbody>
       {#each workload.nodes as on (on.nodeId)}
         <tr>
-          <td><bdi>{on.nodeName}</bdi></td>
+          <td class="node"><bdi>{on.nodeName}</bdi></td>
           <td>
             {#if on.state === WorkloadState.BLOCKED}
               <a href="#/doctor">{workloadStateName(on.state)}</a>
@@ -122,15 +128,16 @@
     <p class="hint">reading the image's platforms</p>
   {/if}
   {#if workload.unplaced.length > 0 || workload.removedNodes.length > 0}
-    <h2 id="{uid}-unplaced" class="minor">Not running on</h2>
-    <ul class="unplaced" aria-labelledby="{uid}-unplaced">
+    <h2 class="minor">Not running on</h2>
+    <dl class="unplaced">
       {#each workload.unplaced as u (u.nodeId)}
-        <li><bdi>{u.nodeName}</bdi>: <bdi>{u.reason}</bdi></li>
+        <dt><bdi>{u.nodeName}</bdi></dt>
+        <dd><bdi>{u.reason}</bdi></dd>
       {/each}
       {#if workload.removedNodes.length > 0}
-        <li>a node in this container's list was removed</li>
+        <dd class="removed">a node in this container's list was removed</dd>
       {/if}
-    </ul>
+    </dl>
   {/if}
 
   <section class="page-section">
@@ -281,9 +288,33 @@
     color: var(--muted);
   }
 
-  .unplaced {
-    margin: 0;
-    padding-left: 1.25rem;
+  .platforms {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem;
+  }
+
+  .tag {
+    padding: 0 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+  }
+
+  /* A node's name in "Not running on" is the row's label, not a muted term. */
+  .unplaced dt {
+    color: inherit;
+  }
+
+  .node {
+    white-space: nowrap;
+  }
+
+  .removed {
+    grid-column: 1 / -1;
   }
 
   dl {
