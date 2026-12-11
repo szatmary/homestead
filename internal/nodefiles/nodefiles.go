@@ -1,6 +1,7 @@
 // Package nodefiles owns everything a node keeps on disk besides the store:
-// its identity and private keys, its certificates, a cached member list, and
-// the last known address of each peer.
+// its identity and private keys, its certificates, a cached member list, the
+// last known address of each peer, and where its sockets and paired storage
+// go.
 package nodefiles
 
 import (
@@ -10,18 +11,22 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/coreos/go-systemd/v22/unit"
 	"github.com/google/uuid"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
@@ -40,8 +45,16 @@ const (
 	storeFile     dataFile = "store.db"
 	// storeCompactFile is the copy of the store that a compaction of it
 	// makes beside it, and renames over it (store.Compact).
-	storeCompactFile dataFile = "store.db.compact"
-	socketFile       dataFile = "homestead.sock"
+	storeCompactFile  dataFile = "store.db.compact"
+	socketFile        dataFile = "homestead.sock"
+	storageSocketFile dataFile = "storage.sock"
+)
+
+// The folders of paired storage in the data directory: the folders a storage
+// node keeps for containers, and the mount points of the storage-client.
+const (
+	pairedDir = "paired"
+	mountsDir = "mounts"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -165,6 +178,31 @@ func LocalPath(dir string) string { return nodeJSONFile.in(dir) }
 
 // SocketPath is the location of the control socket inside dir.
 func SocketPath(dir string) string { return socketFile.in(dir) }
+
+// StorageSocketPath is the location of the storage-client's socket inside
+// dir, on which the daemon tells it what to mount.
+func StorageSocketPath(dir string) string { return storageSocketFile.in(dir) }
+
+// PairedRecordDir is the folder, in dir, of a paired storage record: the
+// folders a storage node keeps for container's paths. The record's ID names
+// it, so a container of the same name never finds another's data; the name
+// is there for a person looking at the disk.
+func PairedRecordDir(dir, container string, record uuid.UUID) string {
+	return filepath.Join(dir, pairedDir, container+"-"+record.String())
+}
+
+// PairedFolder is the folder, in dir, that keeps path, a path in container,
+// for record. The path is escaped as systemd escapes a path into a unit name,
+// which can be undone, and keeps /data-config and /data/config apart.
+func PairedFolder(dir, container string, record uuid.UUID, path string) string {
+	return filepath.Join(PairedRecordDir(dir, container, record), unit.UnitNamePathEscape(path))
+}
+
+// PairedMountPoint is where the storage-client, in dir, mounts path, a path in
+// container: its name is the path's bytes in hex.
+func PairedMountPoint(dir, container, path string) string {
+	return filepath.Join(dir, mountsDir, container, hex.EncodeToString([]byte(path)))
+}
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {
@@ -449,6 +487,59 @@ func PrepareDir(dir string) error {
 	}
 	if info.Mode().Perm()&insecureModeMask != 0 {
 		return fmt.Errorf("nodefiles: the data directory %s is open to group or others (mode %04o): run chmod 700 on it", dir, info.Mode().Perm())
+	}
+	return nil
+}
+
+// socketMode is the mode of the local sockets in the data directory: their
+// owner's alone, the daemon's account, which root reaches too. Reaching one
+// is the credential of its calls.
+const socketMode = 0o600
+
+// ListenSocket listens on the Unix socket at path, mode 0600. A socket left
+// there by a process that stopped without removing it is replaced; one that
+// a process still serves, or a file that is not a socket, is an error naming
+// it.
+func ListenSocket(path string) (net.Listener, error) {
+	// The kernel's limit, with room for the terminating NUL.
+	if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; len(path) > limit {
+		return nil, fmt.Errorf("nodefiles: the socket's path, %s, is %d bytes long, and a Unix socket's may be at most %d: choose a shorter data directory", path, len(path), limit)
+	}
+	if err := removeStaleSocket(path); err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: listen on %s: %w", path, err)
+	}
+	if err := os.Chmod(path, socketMode); err != nil {
+		return nil, errors.Join(fmt.Errorf("nodefiles: the socket %s: %w", path, err), ln.Close())
+	}
+	return ln, nil
+}
+
+// removeStaleSocket removes the socket at path if no process serves it: one
+// left by a process that stopped without removing it. Nothing at path is no
+// error.
+func removeStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("nodefiles: the socket %s: %w", path, err)
+	case info.Mode().Type() != os.ModeSocket:
+		return fmt.Errorf("nodefiles: %s, where a socket goes, is not a socket: move it away", path)
+	}
+	conn, err := net.Dial("unix", path)
+	switch {
+	case err == nil:
+		return errors.Join(fmt.Errorf("nodefiles: another homestead process serves %s: stop it first", path), conn.Close())
+	case !errors.Is(err, syscall.ECONNREFUSED):
+		return fmt.Errorf("nodefiles: check whether another homestead process serves %s: %w", path, err)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("nodefiles: remove the socket that a stopped process left: %w", err)
 	}
 	return nil
 }

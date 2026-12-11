@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -979,5 +980,89 @@ func TestPeersRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(PeersPath(dir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("peers.json after WipeCluster: %v, want it gone", err)
+	}
+}
+
+func TestPairedPaths(t *testing.T) {
+	id := uuid.MustParse("6f1c0e2a-8a8e-4d0b-9a57-1f0a5f3c2b10")
+	for _, tc := range []struct{ got, want string }{
+		{StorageSocketPath("/d"), "/d/storage.sock"},
+		{PairedRecordDir("/d", "db", id), "/d/paired/db-" + id.String()},
+		{PairedFolder("/d", "db", id, "/data/config"), "/d/paired/db-" + id.String() + "/data-config"},
+		// A dash in the path is escaped, so the two can't collide.
+		{PairedFolder("/d", "db", id, "/data-config"), "/d/paired/db-" + id.String() + `/data\x2dconfig`},
+		{PairedMountPoint("/d", "db", "/data"), "/d/mounts/db/2f64617461"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+// socketDir returns a new directory whose socket paths are short enough for
+// a Unix socket: a test's own temporary directory may not be.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+func TestListenSocketRefusesALiveOne(t *testing.T) {
+	path := StorageSocketPath(socketDir(t))
+	ln, err := ListenSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if second, err := ListenSocket(path); err == nil || !strings.Contains(err.Error(), "another homestead process serves "+path) {
+		if second != nil {
+			second.Close()
+		}
+		t.Fatalf("ListenSocket on a socket that a process serves = %v, want it refused, naming the socket", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the refused listen removed the live socket: %v", err)
+	}
+}
+
+func TestListenSocketRemovesAStaleOne(t *testing.T) {
+	path := StorageSocketPath(socketDir(t))
+	left, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left.(*net.UnixListener).SetUnlinkOnClose(false)
+	if err := left.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := ListenSocket(path)
+	if err != nil {
+		t.Fatalf("ListenSocket on a socket that a stopped process left = %v, want it replaced", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Type() != os.ModeSocket || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the socket is %v, want a socket of mode 0600", info.Mode())
+	}
+}
+
+func TestListenSocketRefusesAFile(t *testing.T) {
+	path := StorageSocketPath(socketDir(t))
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListenSocket(path); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("ListenSocket where a file is = %v, want it refused, naming the file", err)
 	}
 }

@@ -1042,7 +1042,7 @@ func TestMemberStartsAgainAsAMember(t *testing.T) {
 func TestOneDaemonServesADirectory(t *testing.T) {
 	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
 	r := startDaemon(t, cfg)
-	if err := runOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "another homestead daemon") {
+	if err := runOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "another homestead process") {
 		t.Errorf("a second daemon on the directory = %v, want it refused", err)
 	}
 	if !exists(t, nodefiles.SocketPath(cfg.DataDir)) {

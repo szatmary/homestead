@@ -1,0 +1,242 @@
+syntax = "proto3";
+
+package homestead.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// StorageService serves paired storage: the folders a node keeps for
+// one-copy containers, whichever node runs them. It is served behind
+// transport.RequireNode, over QUIC (HTTP/3) and over HTTP/2 on TCP, and
+// names the calling node from its certificate.
+//
+// Each paired storage record is one container's folders on this node, one
+// folder per path in the container. A record is served to one node at a
+// time: the node the container's assignment names, once its Hold is
+// granted. When the assignment moves, the old holder keeps the record until
+// its Hold ends, or for 30 seconds after this node first saw the move,
+// whichever comes first.
+service StorageService {
+  // Hold claims a record for the caller, and keeps it while the stream
+  // lasts. The first message comes at once: waiting_for, the node that holds
+  // the record now, or held. A waiting stream sends held once the record is
+  // granted, and a held stream stays open, sending nothing more. The end of
+  // the stream ends the hold, and closes every file the caller opened in
+  // the record's folders.
+  //
+  //   Refusal                                                Code
+  //   the caller isn't the node the assignment names, or     PermissionDenied
+  //     this node keeps no such record
+  //   this node hasn't yet learned what its own storage      Unavailable
+  //     client holds
+  //   a path's folder hasn't been made (Prepare)             FailedPrecondition
+  //   a path's folder was made, and is gone                  NotFound
+  //   the container moved to another node (ends a held       FailedPrecondition
+  //     stream)
+  //   the record left this node's records (ends a held       FailedPrecondition
+  //     stream)
+  rpc Hold(StorageServiceHoldRequest) returns (stream StorageServiceHoldResponse);
+  // Call runs one file operation in one of a held record's folders. A file
+  // error is the response's errno; a Connect error means the operation
+  // didn't run: PermissionDenied for a caller that doesn't hold the record,
+  // FailedPrecondition for a path whose folder hasn't been made, NotFound for
+  // one whose folder is gone.
+  rpc Call(StorageServiceCallRequest) returns (StorageServiceCallResponse);
+  // Prepare makes, mode 0700, the folder of each of paths that created
+  // doesn't name, and answers the paths whose folders are made now. It never
+  // makes the folder of a path that created names: a folder that was made
+  // and is gone stays gone. It takes the request as given, whatever this
+  // node's records say; a container name, record ID or path that isn't valid
+  // is refused with InvalidArgument.
+  rpc Prepare(StorageServicePrepareRequest) returns (StorageServicePrepareResponse);
+  // Erase deletes a record's folders, once this node's records mark it for
+  // deletion and no node holds it; otherwise FailedPrecondition.
+  rpc Erase(StorageServiceEraseRequest) returns (StorageServiceEraseResponse);
+}
+
+message StorageServiceHoldRequest {
+  string record_id = 1; // canonical UUID text
+  repeated string paths = 2; // the paths in the container whose folders must be there
+}
+
+message StorageServiceHoldResponse {
+  string waiting_for = 1; // canonical UUID text of the node that holds the record now; empty once held
+  bool held = 2;
+}
+
+// StorageOp is a file operation of StorageService.Call. Each names the
+// request fields it reads and the response fields it sets.
+enum StorageOp {
+  STORAGE_OP_UNSPECIFIED = 0;
+  STORAGE_OP_LSTAT = 1; // path; attr
+  STORAGE_OP_FSTAT = 2; // handle; attr
+  STORAGE_OP_SETATTR = 3; // path, handle (0 for none), setattr; attr
+  STORAGE_OP_READDIR = 4; // path; entries
+  STORAGE_OP_OPEN = 5; // path, flags; handle
+  STORAGE_OP_CREATE = 6; // path, flags, mode; handle, attr
+  STORAGE_OP_READ = 7; // handle, offset, size; data
+  STORAGE_OP_WRITE = 8; // handle, offset, data; written
+  STORAGE_OP_FSYNC = 9; // handle
+  STORAGE_OP_FSYNCDIR = 10; // path
+  STORAGE_OP_RELEASE = 11; // handle
+  STORAGE_OP_MKDIR = 12; // path, mode; attr
+  STORAGE_OP_REMOVE = 13; // path: a file, link or empty folder
+  STORAGE_OP_RENAME = 14; // path, new_path
+  STORAGE_OP_LINK = 15; // path, the existing file; new_path, the new name; attr
+  STORAGE_OP_SYMLINK = 16; // path, target; attr
+  STORAGE_OP_READLINK = 17; // path; target
+  STORAGE_OP_STATFS = 18; // statfs
+}
+
+message StorageServiceCallRequest {
+  string record_id = 1; // canonical UUID text
+  string folder = 2; // the path in the container whose folder the operation is in
+  StorageOp op = 3;
+  string path = 4; // relative to the folder; "." is the folder itself
+  string new_path = 5; // relative to the folder
+  string target = 6; // a symbolic link's text, as given
+  uint64 handle = 7; // an open file, as OPEN or CREATE answered it
+  StorageOpenFlags flags = 8;
+  uint32 mode = 9; // the mode bits asked for, setuid, setgid and sticky included
+  int64 offset = 10;
+  uint32 size = 11; // the most bytes to read
+  bytes data = 12;
+  StorageSetattr setattr = 13;
+}
+
+// StorageOpenFlags are the open flags the storage node applies. Linux numbers
+// some open flags differently on each architecture, so each is a field. A
+// file opened to write is opened to read too: the client's write-back cache
+// reads around partial writes. The storage node never appends: the client
+// keeps the file's size.
+message StorageOpenFlags {
+  bool write = 1;
+  bool truncate = 2; // O_TRUNC
+  bool exclusive = 3; // O_EXCL, with CREATE
+  bool sync = 4; // O_SYNC
+  bool dsync = 5; // O_DSYNC
+}
+
+// StorageSetattr changes a file's attributes; each field that is set is
+// changed. A file's owner is never changed.
+message StorageSetattr {
+  optional uint32 mode = 1; // the mode bits, setuid, setgid and sticky included
+  optional uint64 size = 2;
+  optional int64 atime_unix_nano = 3;
+  optional int64 mtime_unix_nano = 4;
+}
+
+message StorageServiceCallResponse {
+  uint32 errno = 1; // the operation's error, as Linux numbers it; 0 for none
+  StorageAttr attr = 2;
+  uint64 handle = 3;
+  uint32 written = 4; // the bytes written
+  bytes data = 5;
+  repeated StorageDirEntry entries = 6;
+  string target = 7;
+  StorageStatfs statfs = 8;
+}
+
+// StorageAttr is a file's attributes, without an owner: every file is shown
+// as owned by the user and group of the process asking.
+message StorageAttr {
+  uint64 ino = 1;
+  uint64 size = 2;
+  uint64 blocks = 3; // 512-byte blocks
+  uint32 mode = 4; // the file type and mode bits
+  uint32 nlink = 5;
+  int64 atime_unix_nano = 6;
+  int64 mtime_unix_nano = 7;
+  int64 ctime_unix_nano = 8;
+}
+
+message StorageDirEntry {
+  string name = 1;
+  uint32 mode = 2; // the file type bits alone
+}
+
+message StorageStatfs {
+  uint64 blocks = 1;
+  uint64 bfree = 2;
+  uint64 bavail = 3;
+  uint64 files = 4;
+  uint64 ffree = 5;
+  uint32 bsize = 6;
+  uint32 name_len = 7;
+  uint32 frsize = 8;
+}
+
+message StorageServicePrepareRequest {
+  string record_id = 1; // canonical UUID text
+  string container = 2; // the container's name
+  repeated string paths = 3; // the paths in the container whose folders it needs
+  repeated string created = 4; // the paths whose folders were made before, as its record says
+}
+
+message StorageServicePrepareResponse {
+  repeated string created = 1; // the paths whose folders are made now: created, then those of paths made by this call
+}
+
+message StorageServiceEraseRequest {
+  string record_id = 1; // canonical UUID text
+}
+
+message StorageServiceEraseResponse {}
+
+// StorageClientService is the storage-client's local socket, storage.sock in
+// the data directory, mode 0600: how the daemon tells it which paired storage
+// to mount, and learns what it holds. The storage-client mounts each path of
+// each mount with FUSE, and holds the mount's record while it does.
+service StorageClientService {
+  // Sync sets the mounts wanted. It answers at once, with the status of
+  // every mount the client has: mounting and releasing go on in the
+  // background, a path at a time. A mount left out is unmounted at once, and
+  // is RELEASING until the kernel has let go of every path; only then is its
+  // record released, so that cached writes reach the storage node.
+  rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
+  // Held answers the status of every mount the client has, as Sync does,
+  // and changes nothing.
+  rpc Held(StorageClientServiceHeldRequest) returns (StorageClientServiceHeldResponse);
+}
+
+message StorageClientServiceSyncRequest {
+  repeated StorageMount mounts = 1;
+}
+
+message StorageClientServiceSyncResponse {
+  repeated StorageMountStatus mounts = 1;
+}
+
+message StorageClientServiceHeldRequest {}
+
+message StorageClientServiceHeldResponse {
+  repeated StorageMountStatus mounts = 1;
+}
+
+// StorageMount is one container's paired storage, as a node mounts it.
+message StorageMount {
+  string container = 1;
+  string record_id = 2; // canonical UUID text
+  string node_id = 3; // the storage node, canonical UUID text
+  string address = 4; // the storage node's host:port; empty when it is this node
+  repeated string paths = 5; // the paths in the container
+}
+
+enum StorageMountState {
+  STORAGE_MOUNT_STATE_UNSPECIFIED = 0;
+  STORAGE_MOUNT_STATE_READY = 1; // every path is mounted, and the record held
+  STORAGE_MOUNT_STATE_OFFLINE = 2; // the storage node doesn't answer, or isn't ready
+  STORAGE_MOUNT_STATE_WAITING = 3; // another node holds the record: holder
+  STORAGE_MOUNT_STATE_MISSING = 4; // a path's folder was made, and is gone
+  STORAGE_MOUNT_STATE_UNPREPARED = 5; // a path's folder hasn't been made
+  STORAGE_MOUNT_STATE_FAILED = 6; // detail says why
+  STORAGE_MOUNT_STATE_RELEASING = 7; // left out, and not yet let go
+}
+
+message StorageMountStatus {
+  string container = 1;
+  string record_id = 2;
+  StorageMountState state = 3;
+  string holder = 4; // WAITING: the node that holds the record, canonical UUID text
+  string detail = 5; // why, in a few words
+  google.protobuf.Timestamp held_since = 6; // when it last became READY; unset until then
+}

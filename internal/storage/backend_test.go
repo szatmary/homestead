@@ -1,0 +1,198 @@
+package storage
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+)
+
+// testFolder opens a new folder, inside a directory of its own, with handles
+// of epoch.
+func testFolder(t *testing.T, epoch uint32) (f *folder, dir string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "folder")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return openTestFolder(t, dir, epoch), dir
+}
+
+func openTestFolder(t *testing.T, dir string, epoch uint32) *folder {
+	t.Helper()
+	f, err := openFolder(dir, &handleSource{epoch: epoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f
+}
+
+var writable = &pb.StorageOpenFlags{Write: true}
+
+// A path that leads out of the folder, by .. or by a symbolic link, reaches
+// nothing outside it.
+func TestBackendConfined(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	outside := filepath.Dir(dir)
+	if err := os.Symlink("/etc", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mkdir("a", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"lstat ../x":           second(f.lstat("../x")),
+		"create a/../../x":     third(f.create("a/../../x", writable, 0o644)),
+		"lstat link/passwd":    second(f.lstat("link/passwd")),
+		"open link/passwd":     second(f.open("link/passwd", &pb.StorageOpenFlags{})),
+		"readdir link":         second(f.readdir("link")),
+		"mkdir ../made":        second(f.mkdir("../made", 0o755)),
+		"rename a to ../moved": f.rename("a", "../moved"),
+		"symlink ../x":         second(f.symlink("target", "../x")),
+		"link a/../../linked":  second(f.link("a", "a/../../linked")),
+		"remove ../folder":     f.remove("../folder"),
+	} {
+		if err == nil {
+			t.Errorf("%s succeeded, want it refused", name)
+		}
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "folder" {
+		t.Errorf("outside the folder: %v, want only the folder", entries)
+	}
+}
+
+func second[T any](_ T, err error) error { return err }
+
+func third[T, U any](_ T, _ U, err error) error { return err }
+
+// The modes the container asks for are kept, special bits included, whatever
+// the process's umask.
+func TestCreateKeepsAskedMode(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	f, dir := testFolder(t, 1)
+
+	if _, err := f.mkdir("d", 0o1755); err != nil {
+		t.Fatal(err)
+	}
+	fh, attr, err := f.create("file", writable, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.release(fh); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"d": os.ModeDir | os.ModeSticky | 0o755, "file": 0o644} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != want {
+			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
+		}
+	}
+	if attr.GetMode()&0o7777 != 0o644 {
+		t.Errorf("create answered mode %o, want 644", attr.GetMode()&0o7777)
+	}
+}
+
+// A handle from another epoch, as from before a restart, fails with EIO and
+// never reaches a file opened since; so does a released one.
+func TestStaleHandleFails(t *testing.T) {
+	before, dir := testFolder(t, 1)
+	stale, _, err := before.create("old", writable, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := openTestFolder(t, dir, 2)
+	fresh, _, err := after.create("new", writable, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uint32(stale) != uint32(fresh) {
+		t.Fatalf("the two handles count %d and %d, want the same count in two epochs", uint32(stale), uint32(fresh))
+	}
+	if _, err := after.write(stale, 0, []byte("lost")); !errors.Is(err, syscall.EIO) {
+		t.Errorf("a write with another epoch's handle = %v, want EIO", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "new")); err != nil || len(data) != 0 {
+		t.Errorf("the file opened since holds %q (%v), want it untouched", data, err)
+	}
+	if err := before.release(stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := before.read(stale, 0, 10); !errors.Is(err, syscall.EIO) {
+		t.Errorf("a read with a released handle = %v, want EIO", err)
+	}
+	if resp := after.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: stale}); resp.GetErrno() != uint32(syscall.EIO) {
+		t.Errorf("an fstat call with another epoch's handle answered errno %d, want EIO", resp.GetErrno())
+	}
+}
+
+// A file opened to write can be read too: the client's write-back cache reads
+// around partial writes.
+func TestWriteOnlyOpensReadWrite(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fh, err := f.open("file", writable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.write(fh, 0, []byte("J")); err != nil || n != 1 {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	if data, err := f.read(fh, 0, 10); err != nil || string(data) != "Jello" {
+		t.Fatalf("read = %q, %v; want Jello", data, err)
+	}
+}
+
+func TestTruncateBySetattr(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	three, one := uint64(3), uint64(1)
+	if attr, err := f.setattr("file", 0, &pb.StorageSetattr{Size: &three}); err != nil || attr.GetSize() != 3 {
+		t.Fatalf("setattr by path to 3 bytes = %v, %v", attr, err)
+	}
+	fh, err := f.open("file", writable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attr, err := f.setattr("file", fh, &pb.StorageSetattr{Size: &one}); err != nil || attr.GetSize() != 1 {
+		t.Fatalf("setattr by handle to 1 byte = %v, %v", attr, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "h" {
+		t.Fatalf("the file holds %q (%v), want h", data, err)
+	}
+}
+
+func TestFsyncdir(t *testing.T) {
+	f, _ := testFolder(t, 1)
+	if _, err := f.mkdir("sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{".", "sub"} {
+		if resp := f.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: path}); resp.GetErrno() != 0 {
+			t.Errorf("fsyncdir %s answered errno %d", path, resp.GetErrno())
+		}
+	}
+	if err := f.fsyncdir("missing"); !errors.Is(err, syscall.ENOENT) {
+		t.Errorf("fsyncdir of a missing folder = %v, want ENOENT", err)
+	}
+}

@@ -3,12 +3,9 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"syscall"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -24,56 +21,9 @@ import (
 // the daemon's account and root reach it. Reaching it is the credential: no
 // call takes a login.
 
-// socketMode is the local socket's mode: its owner's alone, the daemon's
-// account, which root reaches too.
-const socketMode = 0o600
-
-// listenLocal listens on the local socket in dir. A socket left there by a
-// daemon that stopped without removing it is replaced; one that a daemon
-// still serves, or a file that is not a socket, is an error naming it.
+// listenLocal listens on the local socket in dir (nodefiles.ListenSocket).
 func listenLocal(dir string) (net.Listener, error) {
-	path := nodefiles.SocketPath(dir)
-	// The kernel's limit, with room for the terminating NUL.
-	if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; len(path) > limit {
-		return nil, fmt.Errorf("daemon: the local socket's path, %s, is %d bytes long, and a Unix socket's may be at most %d: choose a shorter data directory", path, len(path), limit)
-	}
-	if err := removeStaleSocket(path); err != nil {
-		return nil, err
-	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, fmt.Errorf("daemon: listen on the local socket: %w", err)
-	}
-	if err := os.Chmod(path, socketMode); err != nil {
-		return nil, errors.Join(fmt.Errorf("daemon: the local socket: %w", err), ln.Close())
-	}
-	return ln, nil
-}
-
-// removeStaleSocket removes the socket at path if no daemon serves it: one
-// left by a daemon that stopped without removing it. Nothing at path is no
-// error.
-func removeStaleSocket(path string) error {
-	info, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil
-	case err != nil:
-		return fmt.Errorf("daemon: the local socket: %w", err)
-	case info.Mode().Type() != os.ModeSocket:
-		return fmt.Errorf("daemon: %s, where the local socket goes, is not a socket: move it away", path)
-	}
-	conn, err := net.Dial("unix", path)
-	switch {
-	case err == nil:
-		return errors.Join(fmt.Errorf("daemon: another homestead daemon serves %s: stop it first", path), conn.Close())
-	case !errors.Is(err, syscall.ECONNREFUSED):
-		return fmt.Errorf("daemon: check whether another homestead daemon serves %s: %w", path, err)
-	}
-	if err := os.Remove(path); err != nil {
-		return fmt.Errorf("daemon: remove the socket that a stopped daemon left: %w", err)
-	}
-	return nil
+	return nodefiles.ListenSocket(nodefiles.SocketPath(dir))
 }
 
 // localServer returns the local socket's server, whose calls end when ctx
