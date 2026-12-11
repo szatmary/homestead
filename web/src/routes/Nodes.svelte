@@ -1,21 +1,16 @@
-<!-- The nodes overview (spec §7.5): every APPROVED node, by name, with its
-     role, disk and Store CA box. A node's name opens its page. The Nodes page
-     shows it alone; the Overview shows it under its banners. -->
+<!-- The Nodes page (spec §7.5): every APPROVED node, by name, with its
+     role, disk and Store CA box. A node's name opens its page. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import NodeRow from "../components/NodeRow.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import type { ClusterStore } from "../lib/state.svelte";
 
-  let {
-    store,
-    nodes,
-    heading,
-  }: { store: ClusterStore; nodes: Client<typeof NodesService>; heading: "h1" | "h2" } = $props();
+  let { store, nodes }: { store: ClusterStore; nodes: Client<typeof NodesService> } = $props();
 </script>
 
 <section>
-  <svelte:element this={heading} class="title">Nodes</svelte:element>
+  <h1 class="title">Nodes</h1>
   <ul>
     <li class="head" aria-hidden="true">
       <span></span>
