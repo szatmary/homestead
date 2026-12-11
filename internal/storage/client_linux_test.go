@@ -1,0 +1,133 @@
+//go:build linux
+
+package storage
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+)
+
+// syncMounts sets the mounts client wants, and returns its answer.
+func syncMounts(t *testing.T, client pbconnect.StorageClientServiceClient, mounts ...*pb.StorageMount) []*pb.StorageMountStatus {
+	t.Helper()
+	resp, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: mounts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.GetMounts()
+}
+
+// waitState waits until client reports its one mount in state, and returns
+// its status.
+func waitState(t *testing.T, client pbconnect.StorageClientServiceClient, state pb.StorageMountState) *pb.StorageMountStatus {
+	t.Helper()
+	eventually(t, "the mount is "+state.String(), func() bool { return heldState(t, client).GetState() == state })
+	return heldState(t, client)
+}
+
+// writeThrough writes a file into the mount of /data on node n, and returns
+// the file's path in the mount.
+func writeThrough(t *testing.T, n *testNode) string {
+	t.Helper()
+	file := filepath.Join(nodefiles.PairedMountPoint(n.dir, "db", "/data"), "file")
+	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// wantKept fails the test unless the storage node's folder for /data holds
+// the file writeThrough wrote.
+func (s *serverTest) wantKept(t *testing.T) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(s.folder("/data"), "file")); err != nil || string(data) != "kept" {
+		t.Errorf("the storage node's folder holds %q (%v), want the file written through the mount", data, err)
+	}
+}
+
+// The storage node's own client mounts its folder directly.
+func TestSyncMountsLocal(t *testing.T) {
+	needFUSE(t)
+	s := newServerTest(t)
+	s.made(t, "/data")
+	client := runClient(t, s.storage)
+	syncMounts(t, client, s.mountOf("", "/data"))
+	if got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY); got.GetHeldSince() == nil {
+		t.Errorf("the mount is READY with no held_since: %v", got)
+	}
+	writeThrough(t, s.storage)
+	s.wantKept(t)
+}
+
+func TestSyncMountsRemote(t *testing.T) {
+	needFUSE(t)
+	s := newServerTestOver(t, true)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	client := runClient(t, s.a)
+	syncMounts(t, client, s.mountOf(s.port.addr, "/data"))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+	file := writeThrough(t, s.a)
+	f, err := os.OpenFile(file, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s.wantKept(t)
+}
+
+func TestSyncLocalMissing(t *testing.T) {
+	s := newServerTest(t)
+	client := runClient(t, s.storage)
+	syncMounts(t, client, s.mountOf("", "/data"))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING)
+	if _, err := os.Lstat(nodefiles.PairedMountPoint(s.storage.dir, "db", "/data")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the mount point is %v, want nothing mounted", err)
+	}
+}
+
+// A mount left out is RELEASING while anything still uses it, then gone, with
+// its mount point.
+func TestSyncReleasesAfterUnmount(t *testing.T) {
+	needFUSE(t)
+	s := newServerTest(t)
+	s.made(t, "/data")
+	client := runClient(t, s.storage)
+	syncMounts(t, client, s.mountOf("", "/data"))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+	open, err := os.Open(writeThrough(t, s.storage))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := status(t, syncMounts(t, client)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING {
+		t.Fatalf("Sync without the mount reported %v, want it RELEASING", got)
+	}
+	point := nodefiles.PairedMountPoint(s.storage.dir, "db", "/data")
+	eventually(t, "the mount point is unmounted", func() bool {
+		_, err := os.Lstat(filepath.Join(point, "file"))
+		return errors.Is(err, os.ErrNotExist)
+	})
+	if got := heldState(t, client); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING {
+		t.Errorf("with a file still open, the mount is %v, want it RELEASING", got)
+	}
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the mount is gone", func() bool {
+		resp, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{})
+		return err == nil && len(resp.GetMounts()) == 0
+	})
+	if _, err := os.Lstat(point); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the release, the mount point is %v; want it removed", err)
+	}
+	s.wantKept(t)
+}

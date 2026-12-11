@@ -848,7 +848,7 @@ export enum StorageMountState {
   READY = 1,
 
   /**
-   * the storage node doesn't answer, or isn't ready
+   * not mounted yet, or the storage node doesn't answer, or isn't ready
    *
    * @generated from enum value: STORAGE_MOUNT_STATE_OFFLINE = 2;
    */
@@ -992,11 +992,20 @@ export const StorageService: GenService<{
  */
 export const StorageClientService: GenService<{
   /**
-   * Sync sets the mounts wanted. It answers at once, with the status of
-   * every mount the client has: mounting and releasing go on in the
-   * background, a path at a time. A mount left out is unmounted at once, and
-   * is RELEASING until the kernel has let go of every path; only then is its
-   * record released, so that cached writes reach the storage node.
+   * Sync sets the mounts wanted, one for each container. It answers at once,
+   * with the status of every mount the client has: mounting and releasing go
+   * on in the background, a path at a time. A mount left out is unmounted at
+   * once, and is RELEASING until the kernel has let go of every path; only
+   * then is its record released, so that cached writes reach the storage
+   * node. A container given another record gets it from a Sync after the
+   * old one is released. A record held again, as after its storage node
+   * restarts, is READY with a new held_since: the files open before are gone.
+   *
+   *   Refusal                                                Code
+   *   a container name, ID, address or path isn't valid,     InvalidArgument
+   *     a mount names no path or one twice, or a container
+   *     has two mounts
+   *   the client is stopping                                 Unavailable
    *
    * @generated from rpc homestead.v1.StorageClientService.Sync
    */

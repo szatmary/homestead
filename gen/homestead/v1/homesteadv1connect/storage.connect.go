@@ -322,11 +322,20 @@ var (
 
 // StorageClientServiceClient is a client for the homestead.v1.StorageClientService service.
 type StorageClientServiceClient interface {
-	// Sync sets the mounts wanted. It answers at once, with the status of
-	// every mount the client has: mounting and releasing go on in the
-	// background, a path at a time. A mount left out is unmounted at once, and
-	// is RELEASING until the kernel has let go of every path; only then is its
-	// record released, so that cached writes reach the storage node.
+	// Sync sets the mounts wanted, one for each container. It answers at once,
+	// with the status of every mount the client has: mounting and releasing go
+	// on in the background, a path at a time. A mount left out is unmounted at
+	// once, and is RELEASING until the kernel has let go of every path; only
+	// then is its record released, so that cached writes reach the storage
+	// node. A container given another record gets it from a Sync after the
+	// old one is released. A record held again, as after its storage node
+	// restarts, is READY with a new held_since: the files open before are gone.
+	//
+	//   Refusal                                                Code
+	//   a container name, ID, address or path isn't valid,     InvalidArgument
+	//     a mount names no path or one twice, or a container
+	//     has two mounts
+	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 	// Held answers the status of every mount the client has, as Sync does,
 	// and changes nothing.
@@ -342,11 +351,20 @@ func NewStorageClientServiceClient(client *connect.Client) StorageClientServiceC
 // StorageClientServiceHandler is an implementation of the homestead.v1.StorageClientService
 // service.
 type StorageClientServiceHandler interface {
-	// Sync sets the mounts wanted. It answers at once, with the status of
-	// every mount the client has: mounting and releasing go on in the
-	// background, a path at a time. A mount left out is unmounted at once, and
-	// is RELEASING until the kernel has let go of every path; only then is its
-	// record released, so that cached writes reach the storage node.
+	// Sync sets the mounts wanted, one for each container. It answers at once,
+	// with the status of every mount the client has: mounting and releasing go
+	// on in the background, a path at a time. A mount left out is unmounted at
+	// once, and is RELEASING until the kernel has let go of every path; only
+	// then is its record released, so that cached writes reach the storage
+	// node. A container given another record gets it from a Sync after the
+	// old one is released. A record held again, as after its storage node
+	// restarts, is READY with a new held_since: the files open before are gone.
+	//
+	//   Refusal                                                Code
+	//   a container name, ID, address or path isn't valid,     InvalidArgument
+	//     a mount names no path or one twice, or a container
+	//     has two mounts
+	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 	// Held answers the status of every mount the client has, as Sync does,
 	// and changes nothing.

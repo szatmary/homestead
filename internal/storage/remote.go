@@ -1,0 +1,512 @@
+package storage
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"sync"
+	"syscall"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// A file operation in a folder on another node (the paired storage design,
+// 5.6) is tried again while its storage node doesn't answer, or the hold is
+// lost, for RetryFor in all, each attempt for at most AttemptTimeout: a brief
+// blip does no harm. Then the operation fails with EIO.
+const (
+	RetryFor       = 30 * time.Second
+	AttemptTimeout = 10 * time.Second
+)
+
+const (
+	// quicWait is how long a Hold over QUIC may take to answer before the
+	// hold goes over TCP instead.
+	quicWait = 5 * time.Second
+	// retryPause is the pause before a hold, or a file operation, that
+	// failed is tried again.
+	retryPause = time.Second
+)
+
+// credentials are the TLS credentials the storage-client calls other nodes
+// with, read from the node's data directory: its node certificate, read
+// again whenever node.crt changes, as after a renewal, with the cluster CA
+// beside it.
+type credentials struct {
+	dir string
+
+	mu         sync.Mutex
+	modTime    time.Time // node.crt's, when read
+	cert       *tls.Certificate
+	current    func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
+	expiredToo func(rawCerts [][]byte) error // the same, expiry excused
+}
+
+// refresh reads the credentials again if node.crt has changed since they
+// were read.
+func (c *credentials) refresh() error {
+	info, err := os.Stat(nodefiles.NodeCertPath(c.dir))
+	if err != nil {
+		return fmt.Errorf("storage: the node certificate: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cert != nil && info.ModTime().Equal(c.modTime) {
+		return nil
+	}
+	id, err := nodefiles.LoadIdentity(c.dir)
+	if err != nil {
+		return err
+	}
+	certs, err := nodefiles.LoadCerts(c.dir)
+	if err != nil {
+		return err
+	}
+	cert, err := nodefiles.KeyPair(certs.Node, id.CertKey, "node.crt")
+	if err != nil {
+		return err
+	}
+	chain, err := ca.VerifyChain(certs.CA, time.Now)
+	if err != nil {
+		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
+	}
+	current, err := ca.VerifyServer(certs.CA, time.Now)
+	if err != nil {
+		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
+	}
+	c.modTime, c.cert, c.current = info.ModTime(), cert, current
+	c.expiredToo = func(rawCerts [][]byte) error {
+		_, _, err := chain(rawCerts)
+		return err
+	}
+	return nil
+}
+
+// certificate is the transport.CertSource of the node certificate.
+func (c *credentials) certificate() (*tls.Certificate, error) {
+	if err := c.refresh(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cert, nil
+}
+
+// verifier is the transport.PeerVerifier of the storage-client, which has no
+// member list: a node certificate from the cluster CA passes.
+func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error {
+	return func(rawCerts [][]byte) error {
+		if err := c.refresh(); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		check := c.current
+		if allowExpired {
+			check = c.expiredToo
+		}
+		c.mu.Unlock()
+		return check(rawCerts)
+	}
+}
+
+// nodeClients are the storage-client's clients of other nodes, over QUIC and
+// over HTTP/2 on TCP, which every remote shares.
+type nodeClients struct{ quic, tcp *http.Client }
+
+func newNodeClients(cert transport.CertSource, verify transport.PeerVerifier) *nodeClients {
+	return &nodeClients{quic: transport.NodeH3Client(cert, verify), tcp: transport.NodeClient(&net.Dialer{}, cert, verify)}
+}
+
+// storageService is the StorageService at address, called with h, without
+// compression: on a Pi, the CPU is what's short.
+func storageService(h *http.Client, address string) pbconnect.StorageServiceClient {
+	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, "https://"+address, connecthttp.WithCompressors())))
+}
+
+// holdStatus is how a remote's hold on its record stands.
+type holdStatus struct {
+	state  pb.StorageMountState // READY while held
+	holder string               // while WAITING, the node that holds the record
+	detail string               // why it isn't held, if it isn't
+	// generation counts the holds granted. Each is new: the files opened
+	// under the one before are closed.
+	generation uint64
+	overTCP    bool // the hold goes over TCP: UDP doesn't get through
+}
+
+// remote is a node's hold on a record that another node keeps, and the file
+// operations in its folders, which go over that hold.
+type remote struct {
+	clients   *nodeClients
+	log       *slog.Logger
+	container string
+	record    uuid.UUID
+	node      uuid.UUID // the storage node
+
+	mu      sync.Mutex
+	address string
+	paths   []string
+	again   context.CancelFunc // ends the current attempt, to hold the record again
+	st      holdStatus
+	service pbconnect.StorageServiceClient // the hold's, while held
+	stopped bool                           // run has returned
+	changed chan struct{}                  // closed, and replaced, at every change
+}
+
+func newRemote(clients *nodeClients, log *slog.Logger, container string, record, node uuid.UUID, address string, paths []string) *remote {
+	return &remote{
+		clients: clients, log: log, container: container, record: record, node: node,
+		address: address, paths: paths,
+		st:      holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, detail: "no answer yet"},
+		changed: make(chan struct{}),
+	}
+}
+
+func (r *remote) status() holdStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.st
+}
+
+// changes returns a channel that closes at the next change of the status.
+func (r *remote) changes() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.changed
+}
+
+// signal closes changed and replaces it. Called with r.mu held.
+func (r *remote) signal() {
+	close(r.changed)
+	r.changed = make(chan struct{})
+}
+
+// retarget sets where the storage node is, and which paths to hold. Other
+// paths end the hold, and the record is held again with them; the next hold
+// goes to the address.
+func (r *remote) retarget(address string, paths []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.address = address
+	if slices.Equal(paths, r.paths) {
+		return
+	}
+	r.paths = paths
+	r.st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, detail: "holding it again for other paths", generation: r.st.generation, overTCP: r.st.overTCP}
+	r.service = nil
+	r.signal()
+	if r.again != nil {
+		r.again()
+	}
+}
+
+// run holds the record until ctx ends. A hold that ends, or fails, is tried
+// again after retryPause; one ended by retarget at once.
+func (r *remote) run(ctx context.Context) {
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.stopped, r.service = true, nil
+		r.signal()
+	}()
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithCancel(ctx)
+		r.mu.Lock()
+		r.again = cancel
+		address, paths := r.address, r.paths
+		r.mu.Unlock()
+		r.hold(attempt, address, paths)
+		retargeted := attempt.Err() != nil
+		cancel()
+		if !retargeted {
+			select {
+			case <-ctx.Done():
+			case <-time.After(retryPause):
+			}
+		}
+	}
+}
+
+// hold holds the record at address, with paths, until the hold ends, or ctx
+// does.
+func (r *remote) hold(ctx context.Context, address string, paths []string) {
+	ctx = transport.WithPeer(ctx, r.node)
+	req := &pb.StorageServiceHoldRequest{RecordId: r.record.String(), Paths: paths}
+	stream, resp, service, err := r.open(ctx, address, req)
+	if err != nil {
+		r.ended(ctx, err, false)
+		return
+	}
+	defer r.close(stream)
+	held := false
+	for {
+		switch {
+		case resp.GetHeld():
+			held = true
+			r.update(ctx, func(st *holdStatus) {
+				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, generation: st.generation + 1, overTCP: st.overTCP}
+				r.service = service
+			})
+		case resp.GetWaitingFor() != "":
+			r.update(ctx, func(st *holdStatus) {
+				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING, holder: resp.GetWaitingFor(), generation: st.generation, overTCP: st.overTCP}
+			})
+		default:
+			r.ended(ctx, errors.New("storage: the storage node answered Hold with neither held nor waiting_for"), held)
+			return
+		}
+		if resp, err = stream.Receive(); err != nil {
+			r.ended(ctx, err, held)
+			return
+		}
+	}
+}
+
+// open opens a Hold stream to address: over QUIC if it answers within
+// quicWait, otherwise over TCP. It returns the stream, its first answer, and
+// the service it is on. The stream lasts until ctx ends.
+func (r *remote) open(ctx context.Context, address string, req *pb.StorageServiceHoldRequest) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, pbconnect.StorageServiceClient, error) {
+	overQUIC, stopQUIC := context.WithCancelCause(ctx)
+	slow := time.AfterFunc(quicWait, func() { stopQUIC(fmt.Errorf("storage: no answer over QUIC within %v", quicWait)) })
+	service := storageService(r.clients.quic, address)
+	stream, first, quicErr := r.openHold(overQUIC, service, req)
+	inTime := slow.Stop()
+	if inTime && answered(quicErr) {
+		r.update(ctx, func(st *holdStatus) { st.overTCP = false })
+		return stream, first, service, quicErr
+	}
+	stopQUIC(nil)
+	if ctx.Err() != nil {
+		// The attempt was ended, by retarget or by run's end.
+		if quicErr == nil {
+			r.close(stream)
+		}
+		return stream, nil, nil, context.Cause(ctx)
+	}
+	if !inTime {
+		if quicErr == nil {
+			// It answered just as quicWait passed: too late.
+			r.close(stream)
+		}
+		quicErr = context.Cause(overQUIC)
+	}
+	// HTTP/3 shares a dial among the calls to a node, and lets it run on
+	// after the call that began it gives up, keeping its failure for the
+	// next call. Drop it, so the next Hold tries QUIC afresh.
+	r.clients.quic.CloseIdleConnections()
+	service = storageService(r.clients.tcp, address)
+	stream, first, err := r.openHold(ctx, service, req)
+	if answered(err) {
+		r.useTCP(ctx, address, quicErr)
+	}
+	return stream, first, service, err
+}
+
+// openHold opens a Hold stream over service, and returns it with its first
+// answer. A stream that gives none is closed.
+func (r *remote) openHold(ctx context.Context, service pbconnect.StorageServiceClient, req *pb.StorageServiceHoldRequest) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, error) {
+	stream, err := service.Hold(ctx, req)
+	if err != nil {
+		return stream, nil, err
+	}
+	first, err := stream.Receive()
+	if err != nil {
+		r.close(stream)
+		return stream, nil, err
+	}
+	return stream, first, nil
+}
+
+// close closes stream, whose outcome stands whatever closing it does.
+func (r *remote) close(stream pbconnect.StorageServiceHoldClientStream) {
+	if err := stream.Close(); err != nil {
+		r.log.Debug("storage: a Hold stream did not close; its outcome stands", "container", r.container, "err", err)
+	}
+}
+
+// answered reports whether a call that returned err reached its node: it
+// succeeded, or the node refused it.
+func answered(err error) bool {
+	if err == nil {
+		return true
+	}
+	e, ok := errors.AsType[*connect.Error](err)
+	return ok && e.IsRemote()
+}
+
+// useTCP records that the hold goes over TCP, because QUIC failed with
+// quicErr, and says so when it starts to.
+func (r *remote) useTCP(ctx context.Context, address string, quicErr error) {
+	switched := false
+	r.update(ctx, func(st *holdStatus) {
+		switched = !st.overTCP
+		st.overTCP = true
+	})
+	if !switched {
+		return
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		panic("storage: the address " + address + ", which Sync accepted, names no port: " + err.Error())
+	}
+	r.log.Warn("storage traffic to "+address+" uses TCP: UDP "+port+" doesn't get through", "container", r.container, "err", quicErr)
+}
+
+// update changes the status with change, unless ctx, the attempt's, has
+// ended: a status from an attempt retarget ended is stale.
+func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	change(&r.st)
+	r.signal()
+}
+
+// ended records the end of an attempt with err, after the record was held if
+// wasHeld.
+func (r *remote) ended(ctx context.Context, err error, wasHeld bool) {
+	state, detail := holdOutcome(err, wasHeld)
+	r.update(ctx, func(st *holdStatus) {
+		*st = holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
+		r.service = nil
+	})
+}
+
+// holdOutcome is the state, and its detail, of a hold that ended with err.
+func holdOutcome(err error, wasHeld bool) (pb.StorageMountState, string) {
+	if errors.Is(err, io.EOF) {
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "the storage node ended the hold"
+	}
+	e, ok := errors.AsType[*connect.Error](err)
+	if !ok || !e.IsRemote() {
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, err.Error()
+	}
+	switch e.Code() {
+	case connect.CodeUnavailable:
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, e.Message()
+	case connect.CodeNotFound:
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, e.Message()
+	case connect.CodeFailedPrecondition:
+		if !wasHeld {
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, e.Message()
+		}
+	}
+	return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, e.Message()
+}
+
+// errStopped is why a file operation fails at once once the remote has
+// stopped holding its record.
+var errStopped = errors.New("storage: the mount has let its storage go")
+
+// awaitHold returns the service of the hold, once the record is held, or an
+// error if ctx ends, giveUp passes, or the remote stops first.
+func (r *remote) awaitHold(ctx context.Context, giveUp time.Time) (pbconnect.StorageServiceClient, error) {
+	for {
+		r.mu.Lock()
+		service, stopped, changed := r.service, r.stopped, r.changed
+		r.mu.Unlock()
+		switch {
+		case stopped:
+			return nil, errStopped
+		case service != nil:
+			return service, nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Until(giveUp)):
+			return nil, fmt.Errorf("storage: not held within %v", RetryFor)
+		}
+	}
+}
+
+// retryable reports whether a call that failed with err may succeed if
+// tried again: its node didn't answer, wasn't ready, or doesn't see this
+// node's hold, which is held again.
+func retryable(err error) bool {
+	e, ok := errors.AsType[*connect.Error](err)
+	if !ok || !e.IsRemote() {
+		return true
+	}
+	switch e.Code() {
+	case connect.CodeUnavailable, connect.CodeDeadlineExceeded, connect.CodePermissionDenied:
+		return true
+	}
+	return false
+}
+
+// call runs req, a file operation, in the record's folder over the hold. It
+// waits for the hold, and tries again after a failure that retryable allows,
+// for RetryFor in all; then, or after any other failure, the operation fails
+// with EIO. An operation the kernel interrupts fails with EINTR.
+func (r *remote) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+	giveUp := time.Now().Add(RetryFor)
+	for {
+		service, err := r.awaitHold(ctx, giveUp)
+		if err == nil {
+			attempt, cancel := context.WithTimeout(transport.WithPeer(ctx, r.node), min(AttemptTimeout, time.Until(giveUp)))
+			var resp *pb.StorageServiceCallResponse
+			resp, err = service.Call(attempt, req)
+			cancel()
+			if err == nil {
+				return resp
+			}
+			if !retryable(err) {
+				r.log.Warn("storage: a file operation failed", "container", r.container, "folder", req.GetFolder(), "op", req.GetOp(), "err", err)
+				return errnoResponse(syscall.EIO)
+			}
+		}
+		switch {
+		case ctx.Err() != nil:
+			return errnoResponse(syscall.EINTR)
+		case errors.Is(err, errStopped):
+			return errnoResponse(syscall.EIO)
+		}
+		select {
+		case <-ctx.Done():
+			return errnoResponse(syscall.EINTR)
+		case <-time.After(min(retryPause, time.Until(giveUp))):
+		}
+		if !time.Now().Before(giveUp) {
+			r.log.Debug("storage: a file operation failed for "+RetryFor.String(), "container", r.container, "folder", req.GetFolder(), "op", req.GetOp(), "err", err)
+			return errnoResponse(syscall.EIO)
+		}
+	}
+}
+
+func errnoResponse(errno syscall.Errno) *pb.StorageServiceCallResponse {
+	return &pb.StorageServiceCallResponse{Errno: uint32(errno)}
+}
+
+// folder is the fileServer of the record's folder for path.
+func (r *remote) folder(path string) fileServer { return remoteFolder{r: r, path: path} }
+
+// remoteFolder is a record's folder on another node.
+type remoteFolder struct {
+	r    *remote
+	path string
+}
+
+func (f remoteFolder) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+	req.RecordId, req.Folder = f.r.record.String(), f.path
+	return f.r.call(ctx, req)
+}

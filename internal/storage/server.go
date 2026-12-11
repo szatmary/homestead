@@ -46,7 +46,7 @@ func (s *Server) Hold(ctx context.Context, req *pb.StorageServiceHoldRequest, st
 	if err != nil {
 		return err
 	}
-	id, err := parseRecord(req.GetRecordId())
+	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return err
 	}
@@ -165,7 +165,7 @@ func (s *Server) Call(ctx context.Context, req *pb.StorageServiceCallRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseRecord(req.GetRecordId())
+	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (s *Server) Prepare(ctx context.Context, req *pb.StorageServicePrepareReque
 	if _, err := caller(ctx); err != nil {
 		return nil, err
 	}
-	id, err := parseRecord(req.GetRecordId())
+	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +239,7 @@ func (s *Server) Erase(ctx context.Context, req *pb.StorageServiceEraseRequest) 
 	if _, err := caller(ctx); err != nil {
 		return nil, err
 	}
-	id, err := parseRecord(req.GetRecordId())
+	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err
 	}
@@ -264,11 +264,12 @@ func caller(ctx context.Context) (uuid.UUID, error) {
 	return id, nil
 }
 
-// parseRecord parses a record ID, which must be a UUID's canonical text.
-func parseRecord(text string) (uuid.UUID, error) {
+// parseID parses text, the ID of what, which must be a UUID's canonical text,
+// and not the nil UUID.
+func parseID(what, text string) (uuid.UUID, error) {
 	id, err := uuid.Parse(text)
-	if err != nil || id.String() != text {
-		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "storage: record ID %q isn't a canonical UUID", text)
+	if err != nil || id.String() != text || id == uuid.Nil {
+		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %s %q isn't a canonical UUID other than the nil one", what, text)
 	}
 	return id, nil
 }

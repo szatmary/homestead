@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -150,6 +151,17 @@ func (c *testCluster) node(t *testing.T) *testNode {
 type testPort struct {
 	addr string
 	stop func()
+
+	mu     sync.Mutex
+	protos map[string]int // the requests served, by protocol
+}
+
+// served returns how many requests the port has served, by protocol, such as
+// HTTP/3.0.
+func (p *testPort) served() map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.protos)
 }
 
 // serve runs server as node n's StorageService, behind ServerTLS and
@@ -166,7 +178,14 @@ func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *Se
 	pbconnect.RegisterStorageServiceHandler(rpc, server)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
-	handler := transport.RequireNode(c.verify, false, mux)
+	port := &testPort{protos: map[string]int{}}
+	nodesOnly := transport.RequireNode(c.verify, false, mux)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		port.mu.Lock()
+		port.protos[r.Proto]++
+		port.mu.Unlock()
+		nodesOnly.ServeHTTP(w, r)
+	})
 	config := transport.ServerTLS(n.source, func() (*tls.Certificate, error) {
 		return nil, errors.New("storage tests: no web certificate")
 	}, c.chain, slog.New(slog.DiscardHandler), clock.Real())
@@ -193,7 +212,7 @@ func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *Se
 		}
 	}
 	var once sync.Once
-	stop := func() {
+	port.stop = func() {
 		once.Do(func() {
 			_ = tcp.Close()
 			if stopQUIC != nil {
@@ -202,8 +221,9 @@ func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *Se
 			serving.Wait()
 		})
 	}
-	t.Cleanup(stop)
-	return &testPort{addr: ln.Addr().String(), stop: stop}
+	t.Cleanup(port.stop)
+	port.addr = ln.Addr().String()
+	return port
 }
 
 func portOf(t *testing.T, addr string) string {

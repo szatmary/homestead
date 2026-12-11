@@ -187,11 +187,20 @@ message StorageServiceEraseResponse {}
 // to mount, and learns what it holds. The storage-client mounts each path of
 // each mount with FUSE, and holds the mount's record while it does.
 service StorageClientService {
-  // Sync sets the mounts wanted. It answers at once, with the status of
-  // every mount the client has: mounting and releasing go on in the
-  // background, a path at a time. A mount left out is unmounted at once, and
-  // is RELEASING until the kernel has let go of every path; only then is its
-  // record released, so that cached writes reach the storage node.
+  // Sync sets the mounts wanted, one for each container. It answers at once,
+  // with the status of every mount the client has: mounting and releasing go
+  // on in the background, a path at a time. A mount left out is unmounted at
+  // once, and is RELEASING until the kernel has let go of every path; only
+  // then is its record released, so that cached writes reach the storage
+  // node. A container given another record gets it from a Sync after the
+  // old one is released. A record held again, as after its storage node
+  // restarts, is READY with a new held_since: the files open before are gone.
+  //
+  //   Refusal                                                Code
+  //   a container name, ID, address or path isn't valid,     InvalidArgument
+  //     a mount names no path or one twice, or a container
+  //     has two mounts
+  //   the client is stopping                                 Unavailable
   rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
   // Held answers the status of every mount the client has, as Sync does,
   // and changes nothing.
@@ -224,7 +233,7 @@ message StorageMount {
 enum StorageMountState {
   STORAGE_MOUNT_STATE_UNSPECIFIED = 0;
   STORAGE_MOUNT_STATE_READY = 1; // every path is mounted, and the record held
-  STORAGE_MOUNT_STATE_OFFLINE = 2; // the storage node doesn't answer, or isn't ready
+  STORAGE_MOUNT_STATE_OFFLINE = 2; // not mounted yet, or the storage node doesn't answer, or isn't ready
   STORAGE_MOUNT_STATE_WAITING = 3; // another node holds the record: holder
   STORAGE_MOUNT_STATE_MISSING = 4; // a path's folder was made, and is gone
   STORAGE_MOUNT_STATE_UNPREPARED = 5; // a path's folder hasn't been made

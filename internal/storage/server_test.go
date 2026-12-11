@@ -29,6 +29,7 @@ type serverTest struct {
 	a, b       *testNode
 	gate       *Gate
 	clock      *clock.Fake
+	server     *Server
 	port       *testPort
 	record     uuid.UUID
 	created    []string
@@ -37,11 +38,18 @@ type serverTest struct {
 
 func newServerTest(t *testing.T) *serverTest {
 	t.Helper()
+	return newServerTestOver(t, false)
+}
+
+// newServerTestOver is newServerTest, its port serving HTTP/3 too if withQUIC.
+func newServerTestOver(t *testing.T, withQUIC bool) *serverTest {
+	t.Helper()
 	c := newTestCluster(t)
 	s := &serverTest{cluster: c, storage: c.node(t), a: c.node(t), b: c.node(t), clock: clock.NewFake(time.Now()), record: uuid.New()}
 	s.gate = NewGate(s.storage.id, s.clock)
 	s.gate.SetLocal(nil)
-	s.port = c.serve(t, s.storage, NewServer(s.storage.dir, s.gate), false)
+	s.server = NewServer(s.storage.dir, s.gate)
+	s.port = c.serve(t, s.storage, s.server, withQUIC)
 	return s
 }
 

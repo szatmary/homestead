@@ -630,10 +630,10 @@ func TestIssueCertsSignsTheRecordedKeys(t *testing.T) {
 	if err := verify([][]byte{der(t, certs.Node)}); err != nil {
 		t.Errorf("the issued node certificate does not pass the peer checks: %v", err)
 	}
-	if _, err := keyPair(certs.Node, peer.CertKey, "node.crt"); err != nil {
+	if _, err := nodefiles.KeyPair(certs.Node, peer.CertKey, "node.crt"); err != nil {
 		t.Error(err)
 	}
-	if _, err := keyPair(certs.Web, peer.WebKey, "web.crt"); err != nil {
+	if _, err := nodefiles.KeyPair(certs.Web, peer.WebKey, "web.crt"); err != nil {
 		t.Error(err)
 	}
 	web, err := x509.ParseCertificate(der(t, certs.Web))

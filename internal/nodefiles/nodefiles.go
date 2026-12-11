@@ -5,11 +5,13 @@
 package nodefiles
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hpke"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -176,6 +178,9 @@ func PeersPath(dir string) string { return peersFile.in(dir) }
 // LocalPath is the path of node.json, which holds Local, in dir.
 func LocalPath(dir string) string { return nodeJSONFile.in(dir) }
 
+// NodeCertPath is the path of node.crt, the node certificate, in dir.
+func NodeCertPath(dir string) string { return nodeCertFile.in(dir) }
+
 // SocketPath is the location of the control socket inside dir.
 func SocketPath(dir string) string { return socketFile.in(dir) }
 
@@ -198,10 +203,14 @@ func PairedFolder(dir, container string, record uuid.UUID, path string) string {
 	return filepath.Join(PairedRecordDir(dir, container, record), unit.UnitNamePathEscape(path))
 }
 
+// PairedMountsDir is the folder, in dir, of the storage-client's mount
+// points: a folder for each container, holding one for each path.
+func PairedMountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
+
 // PairedMountPoint is where the storage-client, in dir, mounts path, a path in
 // container: its name is the path's bytes in hex.
 func PairedMountPoint(dir, container, path string) string {
-	return filepath.Join(dir, mountsDir, container, hex.EncodeToString([]byte(path)))
+	return filepath.Join(PairedMountsDir(dir), container, hex.EncodeToString([]byte(path)))
 }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
@@ -432,6 +441,27 @@ func LoadCerts(dir string) (Certs, error) {
 		*f.pem = data
 	}
 	return c, nil
+}
+
+// KeyPair returns the TLS certificate of certPEM, read from file, and key. As
+// tls.X509KeyPair does, it refuses a certificate that does not carry key's
+// public key, and the error names the file: certificates are saved one file
+// at a time (SaveCerts), so a crash can leave one that belongs to another
+// key.
+func KeyPair(certPEM []byte, key crypto.Signer, file string) (*tls.Certificate, error) {
+	block, _ := pem.Decode(certPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("nodefiles: %s holds no PEM certificate", file)
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("nodefiles: parse the certificate in %s: %w", file, err)
+	}
+	pub, ok := leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !pub.Equal(key.Public()) {
+		return nil, fmt.Errorf("nodefiles: the certificate in %s does not carry this node's key for it", file)
+	}
+	return &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}, nil
 }
 
 // SaveMembers writes the cached member list, atomically.

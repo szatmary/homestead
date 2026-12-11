@@ -126,7 +126,7 @@ type StorageMountState int32
 const (
 	StorageMountState_STORAGE_MOUNT_STATE_UNSPECIFIED StorageMountState = 0
 	StorageMountState_STORAGE_MOUNT_STATE_READY       StorageMountState = 1 // every path is mounted, and the record held
-	StorageMountState_STORAGE_MOUNT_STATE_OFFLINE     StorageMountState = 2 // the storage node doesn't answer, or isn't ready
+	StorageMountState_STORAGE_MOUNT_STATE_OFFLINE     StorageMountState = 2 // not mounted yet, or the storage node doesn't answer, or isn't ready
 	StorageMountState_STORAGE_MOUNT_STATE_WAITING     StorageMountState = 3 // another node holds the record: holder
 	StorageMountState_STORAGE_MOUNT_STATE_MISSING     StorageMountState = 4 // a path's folder was made, and is gone
 	StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED  StorageMountState = 5 // a path's folder hasn't been made
