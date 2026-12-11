@@ -134,7 +134,7 @@ const tokenIDBytes = 8
 // is what RevokeToken takes. A name or scope that records.Check refuses is
 // an error, and no token is issued.
 func (s *Service) CreateToken(name string, scope Scope) (plain string, rec *pb.TokenRecord, err error) {
-	plain, sum := NewOpaque()
+	plain, sum := newOpaque()
 	var id [tokenIDBytes]byte
 	rand.Read(id[:]) // never fails: a failing system random source crashes the program
 	rec = &pb.TokenRecord{

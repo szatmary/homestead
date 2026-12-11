@@ -21,7 +21,7 @@ type credential struct {
 }
 
 // check checks given, from a caller at addr, against c's hash, through the
-// Limiter and the hashGate, and if it matches runs then, unless then is nil,
+// limiter and the hashGate, and if it matches runs then, unless then is nil,
 // in the same hold of the gate: the hashing that a match leads to. It returns
 // the hash it checked against, for whileUnchanged. The hash is read once, so
 // one deleted concurrently is either checked or missing. With no hash stored
@@ -43,7 +43,7 @@ func (s *Service) check(c credential, given, addr string, then func()) ([]byte, 
 	var match bool
 	err = s.gate.run(func() error {
 		var err error
-		if match, err = VerifyPassword(string(stored), given); match && then != nil {
+		if match, err = verifyPassword(string(stored), given); match && then != nil {
 			then()
 		}
 		return err
@@ -61,7 +61,7 @@ func (s *Service) check(c credential, given, addr string, then func()) ([]byte, 
 	return stored, nil
 }
 
-// tooManyAttempts is the error of an attempt from addr that the Limiter
+// tooManyAttempts is the error of an attempt from addr that the limiter
 // refuses.
 func tooManyAttempts(addr string) error {
 	return fmt.Errorf("%w: %s failed too recently or has another attempt in progress, or too many attempts were made in the last second; try again later", ErrRateLimited, addr)
@@ -81,7 +81,7 @@ func (s *Service) afterCheck() {
 // on a credential that another write replaced or spent while it was checked.
 // Every hash has a fresh salt, so a hash replaced by one of the same password
 // or code still differs. A refusal here is not a failed attempt for the
-// Limiter: what the caller gave matched when it was checked.
+// limiter: what the caller gave matched when it was checked.
 func (s *Service) whileUnchanged(c credential, checked []byte, write func() error) error {
 	s.passwordMu.Lock()
 	defer s.passwordMu.Unlock()

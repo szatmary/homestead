@@ -31,7 +31,7 @@ var browserSignatureSchemes = []tls.SignatureScheme{
 var mldsaSignatureSchemes = append([]tls.SignatureScheme{tls.MLDSA65}, browserSignatureSchemes...)
 
 // otherServerNames are server names other than NodeServerName and
-// ToolServerName: the cluster's name, a node's name, none (a client that
+// toolServerName: the cluster's name, a node's name, none (a client that
 // dials an IP address sends none), and one that neither certificate carries.
 var otherServerNames = []string{ca.ClusterDNSName, "kitchen.local", "", "kitchen.example"}
 
@@ -113,7 +113,7 @@ func TestServerChoosesCertificateByServerNameAlone(t *testing.T) {
 	c := newCluster(t)
 	n := c.join(t, c.now)
 	config := c.serverTLS(t, n)
-	want := map[string]*tls.Certificate{NodeServerName: n.cert.Load(), ToolServerName: n.cert.Load()}
+	want := map[string]*tls.Certificate{NodeServerName: n.cert.Load(), toolServerName: n.cert.Load()}
 	for _, serverName := range otherServerNames {
 		want[serverName] = n.webCert.Load()
 	}
@@ -142,8 +142,8 @@ func TestToolNameServesNodeCertificate(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET /public = %d %q, want 200", resp.StatusCode, body)
 			}
-			if resp.TLS.ServerName != ToolServerName {
-				t.Errorf("the client sent server name %q, want %q", resp.TLS.ServerName, ToolServerName)
+			if resp.TLS.ServerName != toolServerName {
+				t.Errorf("the client sent server name %q, want %q", resp.TLS.ServerName, toolServerName)
 			}
 			wantNodeCertificate(t, resp.TLS.PeerCertificates[0], n)
 		})
@@ -218,7 +218,7 @@ func TestNodeNameNeverServesWebCert(t *testing.T) {
 // handshakes that would show its certificate.
 func TestServerWithoutACertificateFailsOnlyTheNamesThatShowIt(t *testing.T) {
 	c := newCluster(t)
-	nodeNames := []string{NodeServerName, ToolServerName}
+	nodeNames := []string{NodeServerName, toolServerName}
 	for _, tc := range []struct {
 		missing        string
 		remove         func(n *node)
@@ -308,7 +308,7 @@ func TestPublicClientChecksEveryHandshake(t *testing.T) {
 func TestServerTLSConfigsArePostQuantum(t *testing.T) {
 	c := newCluster(t)
 	config := c.serverTLS(t, c.join(t, c.now))
-	for _, serverName := range append([]string{NodeServerName, ToolServerName}, otherServerNames...) {
+	for _, serverName := range append([]string{NodeServerName, toolServerName}, otherServerNames...) {
 		forClient := configFor(t, config, helloFrom(serverName, mldsaSignatureSchemes))
 		if forClient.MinVersion != tls.VersionTLS13 || !slices.Equal(forClient.CurvePreferences, hybridMLKEM) {
 			t.Errorf("server name %q: config with MinVersion %#x and key exchanges %v, want TLS 1.3 and exactly %v", serverName, forClient.MinVersion, forClient.CurvePreferences, hybridMLKEM)

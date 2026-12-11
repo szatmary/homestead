@@ -323,9 +323,9 @@ func TestLoadRefusesInsecureKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := LoadIdentity(dir)
-		var insecure ErrInsecure
+		var insecure insecureError
 		if !errors.As(err, &insecure) {
-			t.Fatalf("mode %o: err = %v, want ErrInsecure", mode, err)
+			t.Fatalf("mode %o: err = %v, want insecureError", mode, err)
 		}
 		if insecure.Path != keyPath {
 			t.Fatalf("mode %o: path = %q, want %q", mode, insecure.Path, keyPath)
@@ -656,7 +656,7 @@ func TestNewIdentityIsUnique(t *testing.T) {
 func TestLocalRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := Local{ID: uuid.New(), Name: "attic", Priority: pb.Priority_PRIORITY_PREFER}
-	if err := SaveLocal(dir, want); err != nil {
+	if err := saveLocal(dir, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadLocal(dir)

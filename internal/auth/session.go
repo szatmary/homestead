@@ -48,7 +48,7 @@ func (s *Service) authenticateSession(plain string) (Principal, error) {
 // beginSession writes the record of a new session, which expires
 // SessionLifetime from now, and returns the cookie that carries its ID.
 func (s *Service) beginSession() (*http.Cookie, error) {
-	plain, sum := NewOpaque()
+	plain, sum := newOpaque()
 	expires := s.clock.Now().Add(SessionLifetime)
 	value, err := proto.Marshal(&pb.SessionRecord{Sha256: sum[:], Expires: timestamppb.New(expires)})
 	if err != nil {

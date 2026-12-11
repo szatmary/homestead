@@ -139,7 +139,7 @@ func (c *invocation) setNode(args []string) error {
 		return err
 	}
 	if !named && !priority.set {
-		return UsageError{errors.New("node set needs --name, --priority, or both")}
+		return usageError{errors.New("node set needs --name, --priority, or both")}
 	}
 	req := &pb.NodesServiceUpdateRequest{Id: id}
 	if named {
