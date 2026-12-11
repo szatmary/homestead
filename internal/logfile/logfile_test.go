@@ -111,6 +111,19 @@ func TestWritesALineLongerThanTheLimit(t *testing.T) {
 	holds(t, path, "after\n")
 }
 
+// A new log file, and the one a rotation starts, is readable by its owner
+// alone.
+func TestANewLogIsMode0600(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "homestead.log")
+	f, _ := open(t, path, 5)
+	write(t, f, "line\n", "line\n")
+	for _, p := range []string{path, path + ".1"} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v; want mode 0600", p, info, err)
+		}
+	}
+}
+
 // A log the daemon wrote before it started again is appended to, and counts
 // toward the limit; one that is at its limit already is rotated as it is
 // opened.

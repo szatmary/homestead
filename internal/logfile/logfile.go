@@ -110,10 +110,10 @@ func (l *File) rotate() error {
 }
 
 // openFile opens the log at path to append to it, and creates it if it is
-// missing, mode 0644: every user may read it, as the other logs in
-// /Library/Logs.
+// missing, mode 0600: the log holds what the daemon logs, and only the
+// daemon's account, which owns it, may read it.
 func openFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("logfile: open the log: %w", err)
 	}

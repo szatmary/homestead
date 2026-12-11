@@ -44,10 +44,13 @@ const Usage = `usage:
   homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
                                        or to FILE, which it rotates at 10 MiB
-  homestead install [--data-dir DIR]   run it as the system service (as root)
-  homestead uninstall                  stop running it as the system service (as root)
+  sudo homestead install [--data-dir DIR]
+                                       make the homestead account, and run the node as
+                                       the system service, as that account
+  sudo homestead uninstall [--data-dir DIR]
+                                       stop running it as the system service
 
-Local commands call this machine's daemon, as root. Each takes
+Local commands call this machine's daemon, with sudo. Each takes
 [--data-dir DIR], the daemon's data directory.
   homestead init                       make a new cluster, with this node its first
                                        member

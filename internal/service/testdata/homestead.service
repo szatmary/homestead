@@ -2,10 +2,15 @@
 [Unit]
 Description=Homestead cluster node
 Wants=network-online.target
-After=network-online.target
+After=network-online.target user@999.service
+Requires=user@999.service
 
 [Service]
-User=root
+User=homestead
+Group=homestead
+Environment=XDG_RUNTIME_DIR=/run/user/999
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/999/bus
+UMask=0077
 ExecStart=/usr/local/bin/homestead daemon --data-dir /var/lib/homestead
 Restart=always
 RestartSec=5s

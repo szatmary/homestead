@@ -1,8 +1,9 @@
 // Package service makes `homestead daemon` this machine's system service
 // (spec §5, `homestead install` and `homestead uninstall`): a systemd unit
-// on Linux, and a launchd daemon on macOS. The service runs the daemon as
-// root, from boot, once the network is up, and starts it again whenever it
-// stops.
+// on Linux, and a launchd daemon on macOS. The service runs the daemon as the
+// account that Install sets up, homestead on Linux and _homestead on macOS,
+// from boot, once the network is up, and starts it again whenever it stops.
+// Install and Uninstall are the only code of Homestead that runs as root.
 //
 // The files split it by system: this one holds what both share, and the
 // text of the files each system's service needs, which every system's tests
@@ -12,24 +13,24 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
 
-// fileMode is the mode of the files Install writes: root writes them, and
-// every user may read them, as launchd requires.
+// fileMode is the mode of the service's unit: root writes it, and every
+// user may read it, as launchd requires.
 const fileMode = 0o644
 
 // writtenBy heads each file Install writes, for whoever opens it.
@@ -50,13 +51,26 @@ const logPath = "/Library/Logs/homestead.log"
 // rotation fails.
 const crashLogPath = "/Library/Logs/homestead.crash.log"
 
-// Install writes the service's unit, which runs the daemon at binaryPath
-// with the data directory dataDir, and starts the service. It makes dataDir
-// first, mode 0700 (nodefiles.PrepareDir). Both paths must be absolute, and
-// the binary one that group and others can neither change nor replace
-// (checkBinary). It must run as root, and is refused where the service is
-// installed already: Uninstall it first.
-func Install(binaryPath, dataDir string) error {
+// Host is the machine Install and Uninstall change.
+type Host struct {
+	// Root is the prefix of every system path they read and write: "" on a
+	// machine, a temporary directory in a test.
+	Root string
+	// Run runs the system's command name with args, and returns what it
+	// printed, stdout and stderr, and its error.
+	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Out is where they say what they did and what they left.
+	Out io.Writer
+}
+
+// Install sets up the account that runs the daemon, the daemon's data
+// directory, and the service, which runs the daemon at binaryPath with the
+// data directory dataDir, and restarts the service, so that a node takes a
+// new binary by running Install again (see service_linux.go and
+// service_darwin.go for each system). Both paths must be absolute, and the
+// binary one that group and others can neither change nor replace
+// (checkBinary). The caller must be root.
+func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := checkPath("the homestead binary", binaryPath); err != nil {
 		return err
 	}
@@ -66,42 +80,45 @@ func Install(binaryPath, dataDir string) error {
 	if err := checkBinary(binaryPath); err != nil {
 		return err
 	}
-	if err := checkRoot("install"); err != nil {
-		return err
-	}
-	switch _, err := os.Stat(unitPath); {
-	case err == nil:
-		return fmt.Errorf("service: the service is installed already, at %s: run homestead uninstall first", unitPath)
-	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("service: check for an installed service: %w", err)
-	}
-	if err := nodefiles.PrepareDir(dataDir); err != nil {
-		return err
-	}
-	return install(unitFile(binaryPath, dataDir))
+	return install(ctx, h, binaryPath, dataDir)
 }
 
-// Uninstall stops the service, and removes its unit. It leaves the data
-// directory, and everything in it. It must run as root.
-func Uninstall() error {
-	if err := checkRoot("uninstall"); err != nil {
+// Uninstall stops the service, and removes its unit. It leaves the account,
+// the data directory and everything in it, and says how to remove them. The
+// caller must be root.
+func Uninstall(ctx context.Context, h Host, dataDir string) error {
+	if err := checkPath("the data directory", dataDir); err != nil {
 		return err
 	}
-	switch _, err := os.Stat(unitPath); {
-	case errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
-	case err != nil:
-		return fmt.Errorf("service: check for an installed service: %w", err)
-	}
-	return uninstall()
+	return uninstall(ctx, h, dataDir)
 }
 
-// writeFile writes text, the service's file at path.
-func writeFile(path, text string) error {
-	if err := os.WriteFile(path, []byte(text), fileMode); err != nil {
-		return fmt.Errorf("service: write %s: %w", path, err)
+// path is the system path p under the host's root.
+func (h Host) path(p string) string { return filepath.Join(h.Root, p) }
+
+// run runs the system's command name with args, and returns an error that
+// names it, with what it printed, if it fails.
+func (h Host) run(ctx context.Context, name string, args ...string) error {
+	out, err := h.Run(ctx, name, args...)
+	if err != nil {
+		return fmt.Errorf("service: %s: %w: %s", strings.Join(append([]string{name}, args...), " "), err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+// writeIfChanged writes text to the file path, with mode, unless the file
+// holds text already, and says whether it wrote.
+func writeIfChanged(path, text string, mode os.FileMode) (bool, error) {
+	switch old, err := os.ReadFile(path); {
+	case err == nil && string(old) == text:
+		return false, nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false, fmt.Errorf("service: read %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		return false, fmt.Errorf("service: write %s: %w", path, err)
+	}
+	return true, nil
 }
 
 // removeFile removes the service's file at path.
@@ -128,8 +145,8 @@ func checkPath(what, path string) error {
 // or add, rename and remove a directory's entries.
 const groupOrOtherWrite = 0o022
 
-// checkBinary refuses the homestead binary at path, which the service runs
-// as root, unless it is a file that only its owner may write, and no
+// checkBinary refuses the homestead binary at path, which homestead install
+// and homestead fix run as root, unless it is a file that only its owner may write, and no
 // directory on its path lets group or others put another file in its place
 // (writable by them, and not sticky: in a sticky directory, as /tmp, they
 // cannot rename or remove what they do not own). Each refusal names the
@@ -143,7 +160,7 @@ func checkBinary(path string) error {
 		return fmt.Errorf("service: the homestead binary, %s, is not a file", path)
 	}
 	if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 {
-		return fmt.Errorf("service: the homestead binary %s, which the service runs as root, may be written by group or others (mode %04o): run chmod go-w on it", path, mode.Perm())
+		return fmt.Errorf("service: the homestead binary %s, which homestead install and homestead fix run as root, may be written by group or others (mode %04o): run chmod go-w on it", path, mode.Perm())
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(dir)
@@ -151,7 +168,7 @@ func checkBinary(path string) error {
 			return fmt.Errorf("service: a directory on the homestead binary's path: %w", err)
 		}
 		if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 && mode&fs.ModeSticky == 0 {
-			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the homestead binary, which the service runs as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm())
+			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the homestead binary, which homestead install and homestead fix run as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm())
 		}
 		if dir == filepath.Dir(dir) {
 			return nil
@@ -159,39 +176,29 @@ func checkBinary(path string) error {
 	}
 }
 
-// checkRoot refuses command unless it runs as root, which alone may change
-// the machine's services.
-func checkRoot(command string) error {
-	if os.Geteuid() != 0 {
-		return fmt.Errorf("service: homestead %s changes the machine's services, and must run as root: run it with sudo", command)
-	}
-	return nil
-}
-
-// run runs the system's command name with args, and returns an error that
-// names it, with what it printed, if it fails.
-func run(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("service: %s %s: %w: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(out))
-	}
-	return nil
-}
-
 // systemdUnit is the systemd unit that runs `homestead daemon --data-dir
-// dataDir`, with the binary at binaryPath, as root, from boot, after the
-// network is up, and again five seconds after it stops, however it stopped.
-// The pause keeps a daemon that fails as it starts from reaching systemd's
-// start limit, after which systemd would stop restarting it.
-func systemdUnit(binaryPath, dataDir string) string {
+// dataDir`, with the binary at binaryPath, as the homestead account, whose
+// user ID is uid, from boot, after the network is up, and again five seconds
+// after it stops, however it stopped. The pause keeps a daemon that fails as
+// it starts from reaching systemd's start limit, after which systemd would
+// stop restarting it. The daemon talks to the account's systemd user manager,
+// which its containers run in, so the unit names that manager's runtime
+// directory and bus, and waits for it.
+func systemdUnit(binaryPath, dataDir string, uid int) string {
+	user := strconv.Itoa(uid)
 	return "# " + writtenBy + `
 [Unit]
 Description=Homestead cluster node
 Wants=network-online.target
-After=network-online.target
+After=network-online.target user@` + user + `.service
+Requires=user@` + user + `.service
 
 [Service]
-User=root
+User=homestead
+Group=homestead
+Environment=XDG_RUNTIME_DIR=/run/user/` + user + `
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/` + user + `/bus
+UMask=0077
 ExecStart=` + systemdWord(binaryPath) + " daemon --data-dir " + systemdWord(dataDir) + `
 Restart=always
 RestartSec=5s

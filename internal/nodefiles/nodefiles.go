@@ -428,9 +428,9 @@ func LoadPeers(dir string) ([]Peer, error) {
 	return p, nil
 }
 
-// dirMode is the data directory's mode (spec §6): root's alone. It holds the
-// node's keys, and the local socket, whose access is the local commands'
-// credential.
+// dirMode is the data directory's mode (spec §6): its owner's alone, the
+// daemon's account. It holds the node's keys, and the local socket, whose
+// access is the local commands' credential.
 const dirMode = 0o700
 
 // PrepareDir makes dir, the data directory, with mode 0700, if it does not

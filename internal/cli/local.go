@@ -22,7 +22,7 @@ import (
 )
 
 // The local commands (spec §5) call this machine's daemon, LocalService, on
-// its local socket, which only root can open. Each branches on the Connect
+// its local socket, which only the daemon's account and root can open. Each branches on the Connect
 // codes that local.proto gives its call, never on a message's text.
 
 // daemonClient calls this machine's daemon, for the local commands.
@@ -64,7 +64,7 @@ func (d *daemonClient) close() { d.client.CloseIdleConnections() }
 func (d *daemonClient) fail(err error) error {
 	a, ok := answer(err)
 	if !ok {
-		return fmt.Errorf("no answer from this machine's daemon on its socket %s: is the daemon running, and are you root? %w", d.socket, err)
+		return fmt.Errorf("no answer from this machine's daemon on its socket %s: is the daemon running, and did you run it with sudo? %w", d.socket, err)
 	}
 	return errors.New(a.Message())
 }

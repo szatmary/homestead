@@ -194,11 +194,15 @@ func runDaemon(args []string) (err error) {
 	return d.Run(ctx)
 }
 
-// install is `homestead install`: it makes this binary's daemon the system
-// service, with the data directory that --data-dir names.
+// install is `homestead install`: it sets up the homestead account, and makes
+// this binary's daemon the system service, run as that account, with the data
+// directory that --data-dir names.
 func install(args []string) error {
 	var dataDir string
 	if err := parse("install", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+		return err
+	}
+	if err := checkRoot("install"); err != nil {
 		return err
 	}
 	dataDir, err := filepath.Abs(dataDir)
@@ -212,14 +216,42 @@ func install(args []string) error {
 	if binary, err = filepath.EvalSymlinks(binary); err != nil {
 		return fmt.Errorf("find this binary: %w", err)
 	}
-	return service.Install(binary, dataDir)
+	return service.Install(context.Background(), systemHost(), binary, dataDir)
 }
 
 // uninstall is `homestead uninstall`: it removes the system service, and
-// leaves the data directory.
+// leaves the account and the data directory, and says how to remove them.
 func uninstall(args []string) error {
-	if err := parse("uninstall", args, func(*flag.FlagSet) {}); err != nil {
+	var dataDir string
+	if err := parse("uninstall", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
 		return err
 	}
-	return service.Uninstall()
+	if err := checkRoot("uninstall"); err != nil {
+		return err
+	}
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	return service.Uninstall(context.Background(), systemHost(), dataDir)
+}
+
+// checkRoot refuses command unless it runs as root, which alone may change
+// the machine's accounts and services.
+func checkRoot(command string) error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("homestead %s changes the machine's accounts and services, and must run as root: run it with sudo", command)
+	}
+	return nil
+}
+
+// systemHost is this machine, as service changes it: its own paths, its
+// commands, and this process's standard output.
+func systemHost() service.Host {
+	return service.Host{
+		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		},
+		Out: os.Stdout,
+	}
 }
