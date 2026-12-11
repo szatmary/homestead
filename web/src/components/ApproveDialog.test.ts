@@ -27,7 +27,7 @@ describe("ApproveDialog", () => {
   it("shows the disk's state", () => {
     const { nodes } = createClients(fixtureTransport());
     render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
-    expect(screen.getByText("Disk: encrypted")).toBeTruthy();
+    expect(screen.getByText("Disk encryption: encrypted")).toBeTruthy();
   });
 
   it("says what Store CA keeps while it is on, and warns after it for a disk that isn't encrypted, or that it can't tell", async () => {

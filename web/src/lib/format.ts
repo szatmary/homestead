@@ -257,6 +257,16 @@ export function diskWords(enc: DiskEncryption): "encrypted" | "not encrypted" | 
   }
 }
 
+// A node's disk encryption in words, with why it can't tell as the tooltip
+// (public.proto, Node.disk_encryption_reason), for where there is no room for
+// the reason itself.
+export function encryption(node: Node): { text: string; title: string | undefined } {
+  return {
+    text: diskWords(node.diskEncryption),
+    title: node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason,
+  };
+}
+
 // An approved node that stores the CA on a disk not known to be encrypted:
 // the case the page warns of (spec §7.5). A disk it can't tell counts as not
 // encrypted (spec §7.4).

@@ -337,6 +337,11 @@
     font-size: 0.875rem;
   }
 
+  /* Text with more in its tooltip (its title). */
+  :global(.tip) {
+    cursor: help;
+  }
+
   :global(.error) {
     color: var(--bad-text);
   }

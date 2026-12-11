@@ -22,6 +22,7 @@ import {
   dateTime,
   diskUsage,
   diskWords,
+  encryption,
   failoverName,
   offline,
   fullestDisk,
@@ -226,6 +227,20 @@ describe("diskWords", () => {
 
   it("throws for a value the page does not know, never giving undefined", () => {
     expect(() => diskWords(99 as DiskEncryption)).toThrow(/diskWords: 99/);
+  });
+});
+
+describe("encryption", () => {
+  it("says the disk encryption, with why it can't tell as the tooltip, and no tooltip without a reason", () => {
+    expect(encryption(create(NodeSchema, { diskEncryption: DiskEncryption.ENCRYPTED }))).toEqual({
+      text: "encrypted",
+      title: undefined,
+    });
+    const unknown = create(NodeSchema, {
+      diskEncryption: DiskEncryption.UNKNOWN,
+      diskEncryptionReason: "its Homestead doesn't report it",
+    });
+    expect(encryption(unknown)).toEqual({ text: "can't tell", title: "its Homestead doesn't report it" });
   });
 });
 

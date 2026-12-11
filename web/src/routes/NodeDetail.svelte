@@ -33,6 +33,19 @@
 
   const node = $derived(store.nodes.get(id));
   const samples = $derived(store.samplesOf(id));
+  const cpuLine = $derived(samples.map((s) => s.cpuPercent));
+  const memLine = $derived(samples.map((s) => Number(s.memUsedBytes)));
+  // The GPU's line draws the samples that read it.
+  const gpuLine = $derived(
+    samples.flatMap((s) => (s.gpu.reading.case === "measured" ? [s.gpu.reading.value.percent] : [])),
+  );
+
+  // A line's label for a screen reader: what it draws, then its lowest and
+  // highest values, which the line shows only by its shape.
+  function lineLabel(what: string, values: readonly number[], text: (n: number) => string): string {
+    if (values.length === 0) return what;
+    return `${what}, ${text(Math.min(...values))} to ${text(Math.max(...values))}`;
+  }
 
   // The node as it was when the user opened a dialog. The dialog keeps it
   // until it closes, even once Watch shows the node changed or gone, so that
@@ -56,10 +69,10 @@
         <li>{role(node)}</li>
         {#if node.inProbation}<li>in probation</li>{/if}
         {#if node.connected}
-          <li class="online">online</li>
+          <li class="online" class:troubled={node.missingDataKey || node.skewed}>online</li>
         {:else}
           {@const since = offline(node.lastHeard)}
-          <li class="offline" title={since.title}>{since.text}</li>
+          <li class="offline tip" title={since.title}>{since.text}</li>
         {/if}
       {/if}
     </ul>
@@ -79,55 +92,70 @@
     {/if}
 
     {#if node.state === NodeState.APPROVED}
-      <section class="page-section panel" aria-labelledby="usage-title">
-        <div class="panel-head">
-          <h2 id="usage-title">Usage</h2>
-          {#if node.usage}<span class="hint">Last hour</span>{/if}
-        </div>
+      <section class="page-section panel usage-panel" aria-labelledby="usage-title">
+        <h2 id="usage-title">Usage</h2>
         {#if node.usage}
           {@const usage = node.usage}
-          {#if !node.connected}<p class="hint">Last reported {clockTime(usage.at)}</p>{/if}
-          <dl class="usage">
-            <div>
-              <dt>CPU</dt>
-              <dd>{percent(usage.cpuPercent)}</dd>
-              <dd class="line">
-                <Sparkline values={samples.map((s) => s.cpuPercent)} height={28} label="CPU over the last hour" />
-              </dd>
-            </div>
-            <div>
-              <dt>Memory</dt>
-              <dd>{bytes(usage.memUsedBytes)} of {bytes(node.facts.memTotalBytes)}</dd>
-              <dd class="line">
-                {#if node.facts.memTotalBytes > 0n}
-                  <Sparkline
-                    values={samples.map((s) => Number(s.memUsedBytes))}
-                    max={Number(node.facts.memTotalBytes)}
-                    height={28}
-                    label="Memory in use over the last hour"
-                  />
-                {:else}
-                  <span class="hint">no total</span>
-                {/if}
-              </dd>
-            </div>
-            {#each usage.disks as disk (disk.mount)}
+          {@const hour = node.connected ? "the last hour" : `the hour to ${clockTime(usage.at)}`}
+          {#if !node.connected}
+            <p class="hint tip" title="last reported {dateTime(usage.at)}">Last reported {clockTime(usage.at)}</p>
+          {/if}
+          <div class="usage">
+            <!-- Heads the lines; each line's label says it for a screen reader. -->
+            <span class="hint line-head" aria-hidden="true">
+              {node.connected ? "Last hour" : `Hour to ${clockTime(usage.at)}`}
+            </span>
+            <dl>
               <div>
-                <dt>Disk <bdi>{disk.mount}</bdi></dt>
-                <dd>{diskUsage(disk)}</dd>
+                <dt>CPU</dt>
+                <dd>{percent(usage.cpuPercent)}</dd>
+                <dd class="line">
+                  <Sparkline values={cpuLine} height={28} label={lineLabel(`CPU over ${hour}`, cpuLine, percent)} />
+                </dd>
               </div>
-            {/each}
-            <div>
-              <dt>GPU</dt>
-              <dd>
-                {gpu(usage.gpu)}{#if usage.gpu.reading.case === "measured"}, {bytes(
-                    usage.gpu.reading.value.memUsedBytes,
-                  )} memory used{/if}
-              </dd>
-            </div>
-          </dl>
+              <div>
+                <dt>Memory</dt>
+                {#if node.facts.memTotalBytes > 0n}
+                  <dd>{bytes(usage.memUsedBytes)} of {bytes(node.facts.memTotalBytes)}</dd>
+                  <dd class="line">
+                    <Sparkline
+                      values={memLine}
+                      max={Number(node.facts.memTotalBytes)}
+                      height={28}
+                      label={lineLabel(`Memory in use over ${hour}`, memLine, (n) => bytes(BigInt(n)))}
+                    />
+                  </dd>
+                {:else}
+                  <dd class="wide">{bytes(usage.memUsedBytes)} <span class="hint">no total</span></dd>
+                {/if}
+              </div>
+              <div>
+                <dt>GPU</dt>
+                {#if usage.gpu.reading.case === "measured"}
+                  <dd>{gpu(usage.gpu)}</dd>
+                  <dd class="line">
+                    <Sparkline values={gpuLine} height={28} label={lineLabel(`GPU over ${hour}`, gpuLine, percent)} />
+                  </dd>
+                {:else}
+                  <dd class="wide">{gpu(usage.gpu)}</dd>
+                {/if}
+              </div>
+              {#if usage.gpu.reading.case === "measured"}
+                <div>
+                  <dt>GPU memory</dt>
+                  <dd class="wide">{bytes(usage.gpu.reading.value.memUsedBytes)}</dd>
+                </div>
+              {/if}
+              {#each usage.disks as disk (disk.mount)}
+                <div>
+                  <dt>Disk <code><bdi>{disk.mount}</bdi></code></dt>
+                  <dd class="wide">{diskUsage(disk)}</dd>
+                </div>
+              {/each}
+            </dl>
+          </div>
         {:else}
-          <p class="hint">No usage yet</p>
+          <p class="hint tip" title="none reported since the node serving this page started">No usage reported yet</p>
         {/if}
       </section>
     {/if}
@@ -146,7 +174,7 @@
         {#if node.state === NodeState.APPROVED}
           {@const built = version(node.version)}
           <dt>Software</dt>
-          <dd title={built.title}>Homestead {built.text}</dd>
+          <dd class:tip={built.title !== undefined} title={built.title}>Homestead {built.text}</dd>
         {/if}
         <dt>Hostname</dt>
         <dd><bdi>{node.hostname}</bdi></dd>
@@ -167,13 +195,13 @@
           {/each}
         </dd>
         <dt>Disk encryption</dt>
-        <!-- Why it can't tell, as the Nodes list has it: a tooltip. -->
+        <!-- The page for detail: why it can't tell is under the words, where
+             the Nodes list has room only for a tooltip. -->
         <dd>
-          <span
-            class:detail={node.diskEncryptionReason !== ""}
-            title={node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason}
-            >{diskWords(node.diskEncryption)}</span
-          >
+          {diskWords(node.diskEncryption)}
+          {#if node.diskEncryptionReason !== ""}
+            <span class="hint reason"><bdi>{node.diskEncryptionReason}</bdi></span>
+          {/if}
         </dd>
         <dt>Battery</dt>
         <dd>{node.facts.battery ? "yes" : "no"}</dd>
@@ -247,7 +275,8 @@
     font-size: 0.875rem;
   }
 
-  /* The Nodes list's dots: filled online, hollow offline. */
+  /* The Nodes list's dots: filled online, amber when the node needs the
+     owner, hollow offline. */
   .standing .online::before,
   .standing .offline::before {
     content: "";
@@ -263,6 +292,10 @@
     background: var(--ok);
   }
 
+  .standing .online.troubled::before {
+    background: var(--warn);
+  }
+
   .standing .offline::before {
     border: 2px solid var(--muted);
   }
@@ -272,11 +305,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem 0.75rem;
-  }
-
-  /* A value with more in its tooltip. */
-  .detail {
-    cursor: help;
   }
 
   .code {
@@ -290,18 +318,15 @@
 
   .panel h2 {
     margin: 0 0 0.75rem;
-    font-size: 1.125rem;
-  }
-
-  .panel-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 1rem;
   }
 
   .panel p {
     margin: 0 0 0.75rem;
+  }
+
+  /* The panel's padding ends it, not its last part's margin. */
+  .panel > :global(:last-child) {
+    margin-bottom: 0;
   }
 
   .facts {
@@ -311,26 +336,74 @@
     margin: 0;
   }
 
-  /* A figure, then its last hour beside it. */
+  .reason {
+    display: block;
+    margin: 0;
+  }
+
+  /* The panel's width decides whether each line sits beside its figure or
+     under it. */
+  .usage-panel {
+    container-type: inline-size;
+  }
+
+  /* A figure, then its last hour beside it, under the lines' head. A figure
+     with no line (a disk, GPU memory) runs on under the line column, so that
+     only the figures with a line set the figure column's width. The list is
+     a subgrid, so the head lines up with the lines. */
   .usage {
     display: grid;
-    grid-template-columns: max-content max-content 1fr;
+    grid-template-columns: fit-content(12rem) max-content minmax(4rem, 1fr);
     align-items: center;
     gap: 0.35rem 1.5rem;
-    margin: 0;
     font-variant-numeric: tabular-nums;
   }
 
-  .usage > div {
+  .line-head {
+    grid-column: 3;
+    margin: 0;
+  }
+
+  .usage dl {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: 0.35rem;
+    margin: 0;
+  }
+
+  .usage dl > div {
     display: contents;
   }
 
   .usage dt {
     grid-column: 1;
+    overflow-wrap: anywhere;
   }
 
+  .usage .wide {
+    grid-column: 2 / -1;
+  }
+
+  /* The line's zero, so that a flat line reads as a chart, not a rule. */
   .line {
-    min-width: 6rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  @container (max-width: 26rem) {
+    .usage {
+      grid-template-columns: fit-content(10rem) 1fr;
+    }
+
+    .line-head {
+      grid-column: 1 / -1;
+      justify-self: end;
+    }
+
+    .line {
+      grid-column: 1 / -1;
+    }
   }
 
   dt {
