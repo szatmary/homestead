@@ -33,6 +33,9 @@ var otherKeys = map[string]map[string]bool{
 // the image from, instead of a registry.
 var imageTransports = setOf("dir", "oci", "oci-archive", "docker-archive", "docker-daemon", "containers-storage", "docker")
 
+// idMapKeys are the keys that conflict with the UserNS=auto Homestead sets.
+var idMapKeys = setOf("UIDMap", "GIDMap", "SubUIDMap", "SubGIDMap")
+
 // networkModes are the only values of Network=.
 var networkModes = setOf("host", "none", "private", "pasta", "slirp4netns")
 
@@ -83,6 +86,9 @@ func refuseKey(l line, dataDirs []string) string {
 		return ""
 	case "Container":
 		if !containerKeys[l.key] {
+			if idMapKeys[l.key] {
+				return fmt.Sprintf("%s= is not allowed: it conflicts with UserNS=auto, which Homestead sets", l.key)
+			}
 			return fmt.Sprintf("%s= is not allowed: Homestead does not let a container use it without root", l.key)
 		}
 		if reason := refuseValue(l.key, l.value, dataDirs); reason != "" {
@@ -109,6 +115,15 @@ func sortedKeys(m map[string]bool) []string {
 // refuseValue returns why value is not allowed for key of [Container], or
 // "" if it is.
 func refuseValue(key, value string, dataDirs []string) string {
+	switch key {
+	case "Label", "Mount", "Volume":
+		// Quadlet splits these on white space and unquotes and unescapes
+		// them before podman reads them, so what is checked here would not be
+		// what podman gets.
+		if strings.ContainsAny(value, " \t\"'\\") {
+			return "it may not hold white space, quotes or backslashes"
+		}
+	}
 	switch key {
 	case "Image":
 		return refuseImage(value)
@@ -143,11 +158,10 @@ func refuseImage(image string) string {
 	switch {
 	case !hasColon:
 		return ""
+	case imageTransports[host]:
+		return "an image must come from a registry, not " + host + ":"
 	case !hasSlash:
 		// name:tag
-		if imageTransports[host] {
-			return "an image must come from a registry, not " + host + ":"
-		}
 	case port == "" || strings.Trim(port, "0123456789") != "":
 		return "an image must come from a registry, not " + host + ":"
 	}
@@ -172,12 +186,15 @@ func refuseVolume(value string, dataDirs []string) string {
 // refuseMount returns why value, the value of Mount=, is not allowed, or "".
 func refuseMount(value string, dataDirs []string) string {
 	var typ, source string
-	hasSource := false
+	hasSource, hasType := false, false
 	for _, opt := range strings.Split(value, ",") {
 		k, v, _ := strings.Cut(opt, "=")
 		switch k {
 		case "type":
-			typ = v
+			if hasType {
+				return "type= is given twice"
+			}
+			typ, hasType = v, true
 		case "source", "src":
 			source, hasSource = v, true
 		case "U", "chown":

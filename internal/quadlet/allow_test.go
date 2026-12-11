@@ -143,3 +143,33 @@ func TestAllowListsEveryProblem(t *testing.T) {
 		t.Errorf("Allow = %v, want problems at lines 3, 4 and 5", got)
 	}
 }
+
+// Quadlet splits, unquotes and unescapes some values before podman sees
+// them, so a value that holds a quote, a backslash or a space is refused.
+func TestAllowRefusesValuesQuadletRewrites(t *testing.T) {
+	for _, v := range []string{
+		`Mount=type=bind,source=/var/lib/home"stead",destination=/m1,"U=true"`,
+		`Mount=type=tmpfs,destination=/t type=bind,source=/var/lib/homestead,destination=/m2`,
+		`Mount=type=bind,source=/var/lib/home\x73tead,destination=/m3`,
+		`Mount=type=tmpfs,type=bind,source=/var/lib/homestead,destination=/m4`,
+		`Label=a=b io.containers.autoupdate=registry`,
+		`Label="PODMAN_SYSTEMD_UNIT=other.service"`,
+		`Volume=/var/lib/home"stead":/x`,
+		`Volume=/srv/a b:/x`,
+		`Volume=/var/lib/home\x73tead:/x`,
+	} {
+		wantRefused(t, v, containerWith(v), 3, v, dataDir)
+	}
+}
+
+func TestAllowImageTransportWithPortLookalike(t *testing.T) {
+	for _, image := range []string{"oci:5000/x", "dir:5000/../../../srv/x"} {
+		wantRefused(t, image, []byte("[Container]\nImage="+image+"\n"), 2, "Image="+image)
+	}
+}
+
+func TestAllowIDMapKeysSayTheyConflictWithUserNS(t *testing.T) {
+	for _, key := range []string{"UIDMap", "GIDMap", "SubUIDMap", "SubGIDMap"} {
+		wantRefused(t, key, containerWith(key+"=0:1:1"), 3, "UserNS=auto")
+	}
+}
