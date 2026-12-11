@@ -22,7 +22,7 @@ const (
 	Uidmap         // newuidmap and newgidmap
 )
 
-// minPodman is, by OS ID, the first release of the OS whose own Podman is 4.4
+// minPodman is, by OS ID, the first release of the OS whose own Podman is 4.9
 // or later, as "major.minor" of its VERSION_ID.
 var minPodman = map[string][2]int{
 	"debian":   {13, 0},
@@ -33,7 +33,7 @@ var minPodman = map[string][2]int{
 
 // InstallCommands returns the commands that install p on the OS that osRelease
 // (the content of /etc/os-release) describes. It returns false for an OS it
-// does not know, and for Podman where the OS's own Podman is older than 4.4:
+// does not know, and for Podman where the OS's own Podman is older than 4.9:
 // by its ID and VERSION_ID alone, since a system known only through ID_LIKE has
 // a version number of its own. The other packages are known by ID_LIKE too.
 func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
@@ -76,7 +76,7 @@ func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
 }
 
 // newEnough says whether the OS with this ID and VERSION_ID has a Podman of
-// 4.4 or later of its own.
+// 4.9 or later of its own.
 func newEnough(id, versionID string) bool {
 	min, ok := minPodman[id]
 	if !ok {

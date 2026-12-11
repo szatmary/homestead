@@ -217,11 +217,15 @@ func removeFile(dir, name string) error {
 	return nil
 }
 
-// minMajor and minMinor are the first Podman with quadlets.
+// minMajor and minMinor are the oldest Podman that Homestead runs: Quadlet
+// has UserNS= and LogDriver= from 4.5, and 4.9 is the oldest tested.
 const (
 	minMajor = 4
-	minMinor = 4
+	minMinor = 9
 )
+
+// installPodman is the fix for a node with no Podman that Homestead runs.
+var installPodman = fmt.Sprintf("install Podman %d.%d or later", minMajor, minMinor)
 
 // parsePodmanVersion reads the output of `podman --version`:
 // "podman version 4.9.3".
@@ -243,7 +247,7 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	if runErr != nil {
 		if errors.Is(runErr, exec.ErrNotFound) {
 			c.Found = "not installed"
-			c.Fix = "install Podman 4.4 or later"
+			c.Fix = installPodman
 			if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
 				c.Fix = "sudo homestead fix"
 			}
@@ -256,12 +260,12 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	major, minor, patch, err := parsePodmanVersion(out)
 	if err != nil {
 		c.Found = err.Error()
-		c.Fix = "install Podman 4.4 or later"
+		c.Fix = installPodman
 		return c
 	}
 	c.Found = fmt.Sprintf("%d.%d.%d", major, minor, patch)
 	if major < minMajor || (major == minMajor && minor < minMinor) {
-		c.Fix = "quadlets need Podman 4.4 or later; this node has " + c.Found
+		c.Fix = fmt.Sprintf("quadlets need Podman %d.%d or later; this node has %s", minMajor, minMinor, c.Found)
 		return c
 	}
 	c.OK = true

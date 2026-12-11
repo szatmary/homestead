@@ -167,7 +167,7 @@ func TestUserNamespacesCheck(t *testing.T) {
 				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
 			}
 			e.podmanPath = "homestead-no-such-podman"
-		}, "needs Podman", "install Podman 4.4 or later"},
+		}, "needs Podman", "install Podman 4.9 or later"},
 		{"runs as root", func(e *engine) {
 			e.euid = 0
 			e.lookPath = hasUidmap

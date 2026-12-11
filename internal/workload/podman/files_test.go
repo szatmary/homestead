@@ -278,8 +278,8 @@ func TestPodmanCheck(t *testing.T) {
 		wantOK bool
 	}{
 		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
-		{"too old", "podman version 4.3.1\n", nil, doctor.Check{Name: "Podman", Found: "4.3.1", Fix: "quadlets need Podman 4.4 or later; this node has 4.3.1"}, false},
-		{"minimum", "podman version 4.4.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.4.0"}, true},
+		{"too old", "podman version 4.8.4\n", nil, doctor.Check{Name: "Podman", Found: "4.8.4", Fix: "quadlets need Podman 4.9 or later; this node has 4.8.4"}, false},
+		{"minimum", "podman version 4.9.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.9.0"}, true},
 		{"newer", "podman version 5.4.2\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "5.4.2"}, true},
 	} {
 		if got := podmanCheck(tc.out, tc.err, []byte(debianRelease)); !got.Equal(tc.want) {
@@ -293,7 +293,7 @@ func TestPodmanCheck(t *testing.T) {
 	if got := podmanCheck("hello", nil, []byte(debianRelease)); got.OK || got.Found == "" || got.Fix == "" {
 		t.Errorf("unreadable version = %+v, want a failed check", got)
 	}
-	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.4 or later" {
+	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.9 or later" {
 		t.Errorf("missing on an unknown OS = %+v, want the general fix", got)
 	}
 }
