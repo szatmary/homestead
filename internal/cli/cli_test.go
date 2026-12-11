@@ -99,8 +99,8 @@ func TestUnknownCommandExits2(t *testing.T) {
 func TestTokenNameIsTheHostnamesFirstLabel(t *testing.T) {
 	long := strings.Repeat("m", 60)
 	for hostname, want := range map[string]string{
-		"forge":                      "forge",
-		"Matthews-MacBook-Pro.local": "Matthews-MacBook-Pro",
+		"mini":                       "mini",
+		"Someones-MacBook-Pro.local": "Someones-MacBook-Pro",
 		"laptop.example.com.":        "laptop",
 		long + ".local":              long,
 	} {
