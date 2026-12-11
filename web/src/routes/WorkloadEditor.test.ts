@@ -624,6 +624,19 @@ describe("WorkloadEditor", () => {
     });
   });
 
+  it("notes the ignored lines of the container it opens", async () => {
+    renderEditor(
+      "#/workloads/whoami/edit",
+      viewOf(
+        container("whoami", "traefik/whoami", [RUNNING], {
+          ignored: [{ line: 3, message: "[Install] is ignored" }],
+        }),
+      ),
+    );
+    expect(await screen.findByText("Homestead ignores these lines:")).toBeTruthy();
+    expect(screen.getByText("line 3: [Install] is ignored")).toBeTruthy();
+  });
+
   it("lists the settings only in the file, to edit on the File tab", async () => {
     renderEditor("#/workloads/new", viewOf(), {
       fieldsFromFile: () => ({

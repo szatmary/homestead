@@ -3,6 +3,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   WorkloadFieldsSchema,
+  WorkloadProblemSchema,
   type WorkloadsServiceFieldsFromFileRequest,
   type WorkloadsServiceFieldsFromFileResponseSchema,
   type WorkloadsServiceFileFromFieldsRequest,
@@ -158,7 +159,7 @@ describe("WorkloadDraft", () => {
   it("edits the file it holds, so its other settings stay", async () => {
     const h = harness();
     const file = "[Homestead]\nCopies=all\n[Container]\nImage=nginx\nNetwork=host\n";
-    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
+    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), [], []);
     h.draft.form.image = "nginx:1";
     h.draft.formEdited();
     h.draft.show("file");
@@ -167,7 +168,7 @@ describe("WorkloadDraft", () => {
 
   it("keeps the file and says why while the fields have problems", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), [], []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -228,7 +229,7 @@ describe("WorkloadDraft", () => {
 
   it("saves from the tab showing when Save was pressed, whichever shows once the form's file answers", async () => {
     const h = harness();
-    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
+    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), [], []);
     h.draft.form.image = "";
     h.draft.formEdited();
     const saved = h.draft.fileToSave();
@@ -239,7 +240,7 @@ describe("WorkloadDraft", () => {
 
   it("forgets the form's problems once the file is read again, problems or not", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), [], []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -250,6 +251,22 @@ describe("WorkloadDraft", () => {
     (await asked(h.fileCalls, 0)).answer.resolve({ problems: [{ line: 1, message: "not a section" }] });
     await vi.waitFor(() => expect(h.draft.fileProblems).toHaveLength(1));
     expect(h.draft.formProblems).toEqual([]);
+  });
+
+  it("shows the ignored lines of a loaded container, and of the file its form makes", async () => {
+    const h = harness();
+    const stored = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
+    h.draft.load("the file", stored, [], [create(WorkloadProblemSchema, { line: 3, message: "[Install] is ignored" })]);
+    expect(h.draft.ignored.map((p) => p.message)).toEqual(["[Install] is ignored"]);
+    h.draft.form.image = "nginx:2";
+    h.draft.formEdited();
+    h.draft.show("file");
+    (await asked(h.formCalls, 0)).answer.resolve({
+      file: "the new file",
+      ignored: [{ line: 4, message: "[Install] is ignored" }],
+    });
+    await vi.waitFor(() => expect(h.draft.file).toBe("the new file"));
+    expect(h.draft.ignored.map((p) => p.line)).toEqual([4]);
   });
 
   it("keeps the lines the file's answer says are ignored, which are no problems", async () => {
@@ -280,7 +297,7 @@ describe("WorkloadDraft", () => {
     expect(h.draft.dirty).toBe(false);
     h.draft.formEdited();
     expect(h.draft.dirty).toBe(true);
-    h.draft.load("the file", stored, []);
+    h.draft.load("the file", stored, [], []);
     expect(h.draft.dirty).toBe(false);
     h.draft.show("file");
     h.draft.editFile("typed");

@@ -874,6 +874,9 @@ message Workload {
   // IDs in the container's node list that name removed nodes: node UUIDs,
   // canonical text. The node is gone; there is no name.
   repeated string removed_nodes = 12;
+  // The lines of the file that Homestead ignores, with the note for each, in
+  // line order.
+  repeated WorkloadProblem ignored = 13;
 }
 
 // WorkloadPlatform is one build of an image.
@@ -950,6 +953,7 @@ message WorkloadsServiceFileFromFieldsRequest {
 message WorkloadsServiceFileFromFieldsResponse {
   string file = 1; // empty when there are problems
   repeated WorkloadProblem problems = 2; // empty when the file is made
+  repeated WorkloadProblem ignored = 3; // the lines of file that Homestead ignores, with the note for each, in line order
 }
 
 message WorkloadsServiceListRequest {}

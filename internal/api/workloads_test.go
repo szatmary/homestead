@@ -1397,3 +1397,27 @@ func TestFieldsFromFileReportsIgnoredLines(t *testing.T) {
 	}
 	wantIgnored(t, "FieldsFromFile", resp.GetIgnored())
 }
+
+func TestListCarriesTheIgnoredLinesOfAStoredFile(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	create(t, s, "hello", startOrderFile)
+	got := list(t, s).GetWorkloads()
+	if len(got) != 1 {
+		t.Fatalf("List = %v, want one container", got)
+	}
+	wantIgnored(t, "List", got[0].GetIgnored())
+}
+
+func TestFileFromFieldsReportsIgnoredLines(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	resp, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: helloFields, CurrentFile: startOrderFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetProblems()) != 0 {
+		t.Fatalf("FileFromFields problems = %v", resp.GetProblems())
+	}
+	if len(resp.GetIgnored()) != 2 || resp.GetIgnored()[0].GetMessage() != "After= is ignored: Homestead decides when containers start" || resp.GetIgnored()[1].GetMessage() != "[Install] is ignored: Homestead decides when containers start" {
+		t.Errorf("FileFromFields ignored = %v, want the After= and [Install] notes", resp.GetIgnored())
+	}
+}

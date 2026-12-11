@@ -77,7 +77,7 @@
   let dropError = $state<string | null>(null);
 
   function open(w: HeldWorkload): void {
-    draft.load(w.file, w.fields, w.fileOnly);
+    draft.load(w.file, w.fields, w.fileOnly, w.ignored);
     version = w.version;
     changed = false;
   }

@@ -204,7 +204,7 @@ func (workloadsService) FileFromFields(_ context.Context, req *pb.WorkloadsServi
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFileFromFieldsResponse{File: string(file)}, nil
+	return &pb.WorkloadsServiceFileFromFieldsResponse{File: string(file), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // List returns the containers as this node sees them.
@@ -375,6 +375,7 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
 		OpenPorts: openPortsOf(f.Ports),
+		Ignored:   problemMessages(quadlet.Ignored(w.Rec.GetFile())),
 	}, nil
 }
 

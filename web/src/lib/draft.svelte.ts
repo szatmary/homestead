@@ -153,8 +153,8 @@ export class WorkloadDraft {
   // first.
   fileProblems = $state.raw<readonly WorkloadProblem[]>([]);
   // The lines of the file that Homestead ignores, with a note for each, as the
-  // file was last read. Not problems: they never stop a save. Emptied when the
-  // fields are written to the file, which may move its lines.
+  // file was last read, or as the API gave them for the stored container or the
+  // file the fields made. Not problems: they never stop a save.
   ignored = $state.raw<readonly WorkloadProblem[]>([]);
   // What is wrong with the fields, as they were last written to a file.
   // While there is anything, the file is the last one written from fields
@@ -229,12 +229,19 @@ export class WorkloadDraft {
   }
 
   // Starts again from a stored container: its file, and the fields and the
-  // settings only in the file that the API read from it.
-  load(file: string, fields: WorkloadFields, fileOnly: readonly WorkloadSetting[]): void {
+  // settings only in the file and the lines Homestead ignores, that the API
+  // read from it.
+  load(
+    file: string,
+    fields: WorkloadFields,
+    fileOnly: readonly WorkloadSetting[],
+    ignored: readonly WorkloadProblem[],
+  ): void {
     this.#replaced();
     this.file = file;
     this.form = formOf(fields);
     this.fileOnly = fileOnly;
+    this.ignored = ignored;
     this.dirty = false;
   }
 
@@ -363,7 +370,7 @@ export class WorkloadDraft {
     this.formProblems = answer.problems;
     if (answer.problems.length === 0) {
       this.file = answer.file;
-      this.ignored = [];
+      this.ignored = answer.ignored;
     }
     this.edited = null;
   }
