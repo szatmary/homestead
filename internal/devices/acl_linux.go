@@ -2,7 +2,6 @@ package devices
 
 import (
 	"errors"
-	"fmt"
 
 	"golang.org/x/sys/unix"
 )
@@ -11,7 +10,8 @@ import (
 const aclAttribute = "system.posix_acl_access"
 
 // ReadACL returns the access ACL of the file at path, as the kernel encodes
-// it in its system.posix_acl_access attribute; nil when it has none.
+// it in its system.posix_acl_access attribute; nil when it has none. Its
+// error is the system call's, which the caller puts with the path.
 func ReadACL(path string) ([]byte, error) {
 	for {
 		size, err := unix.Getxattr(path, aclAttribute, nil)
@@ -19,7 +19,7 @@ func ReadACL(path string) ([]byte, error) {
 			return nil, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("getxattr %s: %w", aclAttribute, err)
+			return nil, err
 		}
 		acl := make([]byte, size)
 		n, err := unix.Getxattr(path, aclAttribute, acl)
@@ -29,7 +29,7 @@ func ReadACL(path string) ([]byte, error) {
 		case errors.Is(err, unix.ENODATA):
 			return nil, nil
 		case err != nil:
-			return nil, fmt.Errorf("getxattr %s: %w", aclAttribute, err)
+			return nil, err
 		}
 		return acl[:n], nil
 	}

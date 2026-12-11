@@ -46,17 +46,21 @@ func ShareToProto(s Share) *pb.DeviceRecord {
 	}
 }
 
-// ShareFromProto returns the share r records; an error unless its node is a
-// UUID in canonical form and the share passes Check.
+// ShareFromProto returns the share r records; an error, as Check's, unless
+// its node is a UUID in canonical form and the share passes Check.
 func ShareFromProto(r *pb.DeviceRecord) (Share, error) {
-	node, err := uuid.Parse(r.GetNodeId())
-	if err != nil || node.String() != r.GetNodeId() {
-		return Share{}, fmt.Errorf("devices: share %q names a node that isn't a canonical UUID", r.GetName())
-	}
 	s := Share{
-		Name: r.GetName(), Node: node, Vendor: r.GetVendor(), Product: r.GetProduct(),
+		Name: r.GetName(), Vendor: r.GetVendor(), Product: r.GetProduct(),
 		Serial: r.GetSerial(), Port: r.GetPort(), Path: r.GetPath(), Many: r.GetMany(),
 	}
+	if err := s.checkName(); err != nil {
+		return Share{}, err
+	}
+	node, err := uuid.Parse(r.GetNodeId())
+	if err != nil || node.String() != r.GetNodeId() {
+		return Share{}, s.fail("a bad node ID")
+	}
+	s.Node = node
 	if err := s.Check(); err != nil {
 		return Share{}, err
 	}

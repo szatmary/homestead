@@ -69,24 +69,30 @@ func TestShareCheck(t *testing.T) {
 		change(&s)
 		return s
 	}
-	for name, s := range map[string]Share{
-		`a serial with "`:          with(bySerial, func(s *Share) { s.Serial = `0001"` }),
-		"a serial with ,":          with(bySerial, func(s *Share) { s.Serial = "0001," }),
-		"a serial with *":          with(bySerial, func(s *Share) { s.Serial = "0001*" }),
-		"a serial with a newline":  with(bySerial, func(s *Share) { s.Serial = "0001\n" }),
-		"the port 1-1-3":           with(byPort, func(s *Share) { s.Port = "1-1-3" }),
-		"a path with ..":           with(byPath, func(s *Share) { s.Path = "pci0000:00/../../etc" }),
-		"a path with $":            with(byPath, func(s *Share) { s.Path = "pci0000:00/$devnode" }),
-		"the vendor 0BDA":          with(bySerial, func(s *Share) { s.Vendor = "0BDA" }),
-		"a serial and a port":      with(bySerial, func(s *Share) { s.Port = "1-1.3" }),
-		"a path and IDs":           with(byPath, func(s *Share) { s.Vendor, s.Product = "0bda", "2838" }),
-		"no identity":              {Name: "sdr", Node: nodeA},
-		"an empty name":            with(bySerial, func(s *Share) { s.Name = "" }),
-		"no node":                  with(bySerial, func(s *Share) { s.Node = uuid.Nil }),
-		"a vendor without product": with(byPort, func(s *Share) { s.Product = "" }),
+	// Each error is a few words, and never holds the value that fails.
+	for _, tc := range []struct {
+		name  string
+		share Share
+		want  string
+	}{
+		{`a serial with "`, with(bySerial, func(s *Share) { s.Serial = `0001"` }), "sdr: a bad serial number"},
+		{"a serial with ,", with(bySerial, func(s *Share) { s.Serial = "0001," }), "sdr: a bad serial number"},
+		{"a serial with *", with(bySerial, func(s *Share) { s.Serial = "0001*" }), "sdr: a bad serial number"},
+		{"a serial with a newline", with(bySerial, func(s *Share) { s.Serial = "0001\n" }), "sdr: a bad serial number"},
+		{"the port 1-1-3", with(byPort, func(s *Share) { s.Port = "1-1-3" }), "sdr: a bad port"},
+		{"a path with ..", with(byPath, func(s *Share) { s.Path = "pci0000:00/../../etc" }), "heap: a bad path"},
+		{"a path with $", with(byPath, func(s *Share) { s.Path = "pci0000:00/$devnode" }), "heap: a bad path"},
+		{"the vendor 0BDA", with(bySerial, func(s *Share) { s.Vendor = "0BDA" }), "sdr: a bad USB ID"},
+		{"a vendor without product", with(byPort, func(s *Share) { s.Product = "" }), "sdr: a bad USB ID"},
+		{"a serial and a port", with(bySerial, func(s *Share) { s.Port = "1-1.3" }), "sdr: two kinds of identity"},
+		{"a path and IDs", with(byPath, func(s *Share) { s.Vendor, s.Product = "0bda", "2838" }), "heap: two kinds of identity"},
+		{"no identity", Share{Name: "sdr", Node: nodeA}, "sdr: no identity"},
+		{"an empty name", with(bySerial, func(s *Share) { s.Name = "" }), "a bad name"},
+		{"a name with a newline", with(bySerial, func(s *Share) { s.Name = "sdr\n" }), "a bad name"},
+		{"no node", with(bySerial, func(s *Share) { s.Node = uuid.Nil }), "sdr: no node"},
 	} {
-		if err := s.Check(); err == nil {
-			t.Errorf("Check passed %s", name)
+		if err := tc.share.Check(); err == nil || err.Error() != tc.want {
+			t.Errorf("for %s, Check = %v, want %q", tc.name, err, tc.want)
 		}
 	}
 }

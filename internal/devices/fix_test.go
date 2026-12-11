@@ -3,6 +3,7 @@ package devices
 import (
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -111,7 +112,7 @@ func TestPlanFixRefusesRefusedDevice(t *testing.T) {
 	if f.Rules != nil || f.Trigger != nil {
 		t.Errorf("a refused device got rules %q, triggers %q", f.Rules, f.Trigger)
 	}
-	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse", bad.Check().Error()}; !slices.Equal(f.Lines, want) {
+	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse", "sdr: a bad serial number"}; !slices.Equal(f.Lines, want) {
 		t.Errorf("Lines = %q, want %q", f.Lines, want)
 	}
 }
@@ -198,6 +199,27 @@ func TestPlanFixCDIOnlyGPU(t *testing.T) {
 	f := PlanFix([]Share{{Name: "nv", Node: nodeA, Path: nvidia.Path, Many: true}}, []Device{nvidia}, h, nil)
 	if want := []string{"nv: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"}; f.Rules != nil || f.Trigger != nil || f.CDI != nil || !slices.Equal(f.Lines, want) {
 		t.Errorf("PlanFix = %+v, want no rule, nothing to do, and the line %q", f, want)
+	}
+}
+
+// A node whose ACL can't be read gets a line that names it, with no package
+// prefix, whether its device is shared or not.
+func TestPlanFixUnreadableACL(t *testing.T) {
+	h := noACLs()
+	h.acl = func(node string) ([]byte, error) {
+		if node == "/dev/gpiochip0" || node == "/dev/dri/renderD128" {
+			return nil, syscall.EACCES
+		}
+		return nil, nil
+	}
+	f := PlanFix([]Share{{Name: "gpu", Node: nodeA, Path: intelGPU.Path, Many: true}}, []Device{gpiochip, intelGPU}, h, nil)
+	want := []string{
+		"gpu: give Homestead's containers the Intel GPU (pci0000:00/0000:00:02.0)",
+		"can't read /dev/dri/renderD128's ACL: permission denied",
+		"can't read /dev/gpiochip0's ACL: permission denied",
+	}
+	if !slices.Equal(f.Lines, want) {
+		t.Errorf("Lines = %q, want %q", f.Lines, want)
 	}
 }
 

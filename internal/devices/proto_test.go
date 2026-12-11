@@ -52,17 +52,22 @@ func TestShareFromProtoChecks(t *testing.T) {
 			t.Errorf("%+v came back as %+v, %v", s, got, err)
 		}
 	}
-	for name, r := range map[string]*pb.DeviceRecord{
-		`a serial with "`:       {Name: "sdr", NodeId: nodeA.String(), Vendor: "0bda", Product: "2838", Serial: `0001"`},
-		"a name that isn't one": {Name: "Bad Name", NodeId: nodeA.String(), Path: "pci0000:00/0000:00:02.0"},
-		"a node that isn't one": {Name: "gpu", NodeId: "node-a", Path: "pci0000:00/0000:00:02.0"},
-		"a node not canonical":  {Name: "gpu", NodeId: "{" + nodeA.String() + "}", Path: "pci0000:00/0000:00:02.0"},
-		"the nil node":          {Name: "gpu", NodeId: "00000000-0000-0000-0000-000000000000", Path: "pci0000:00/0000:00:02.0"},
-		"no identity":           {Name: "gpu", NodeId: nodeA.String()},
-		"a path out of sysfs":   {Name: "gpu", NodeId: nodeA.String(), Path: "../../etc"},
+	for _, tc := range []struct {
+		name   string
+		record *pb.DeviceRecord
+		want   string
+	}{
+		{`a serial with "`, &pb.DeviceRecord{Name: "sdr", NodeId: nodeA.String(), Vendor: "0bda", Product: "2838", Serial: `0001"`}, "sdr: a bad serial number"},
+		{"a name that isn't one", &pb.DeviceRecord{Name: "Bad Name", NodeId: nodeA.String(), Path: "pci0000:00/0000:00:02.0"}, "a bad name"},
+		{"a bad name and node", &pb.DeviceRecord{Name: "Bad Name", NodeId: "node-a", Path: "pci0000:00/0000:00:02.0"}, "a bad name"},
+		{"a node that isn't one", &pb.DeviceRecord{Name: "gpu", NodeId: "node-a", Path: "pci0000:00/0000:00:02.0"}, "gpu: a bad node ID"},
+		{"a node not canonical", &pb.DeviceRecord{Name: "gpu", NodeId: "{" + nodeA.String() + "}", Path: "pci0000:00/0000:00:02.0"}, "gpu: a bad node ID"},
+		{"the nil node", &pb.DeviceRecord{Name: "gpu", NodeId: "00000000-0000-0000-0000-000000000000", Path: "pci0000:00/0000:00:02.0"}, "gpu: no node"},
+		{"no identity", &pb.DeviceRecord{Name: "gpu", NodeId: nodeA.String()}, "gpu: no identity"},
+		{"a path out of sysfs", &pb.DeviceRecord{Name: "gpu", NodeId: nodeA.String(), Path: "../../etc"}, "gpu: a bad path"},
 	} {
-		if s, err := ShareFromProto(r); err == nil {
-			t.Errorf("ShareFromProto took %s: %+v", name, s)
+		if s, err := ShareFromProto(tc.record); err == nil || err.Error() != tc.want {
+			t.Errorf("for %s, ShareFromProto = %+v, %v; want %q", tc.name, s, err, tc.want)
 		}
 	}
 }

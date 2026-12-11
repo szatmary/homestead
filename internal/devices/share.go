@@ -55,37 +55,58 @@ func (s Share) Matches(d Device) bool {
 
 // Check returns an error unless s is a share that a udev rule can safely
 // match: a container name, a node, and exactly one identity, whose values
-// hold only the characters their patterns allow. Its error never holds a
-// value that fails, so that it shows safely in a terminal.
+// hold only the characters their patterns allow. Its error is a few words,
+// and never holds a value that fails, so that it shows safely in a
+// terminal: it names the share only once its name passes.
 func (s Share) Check() error {
-	if quadlet.CheckName(s.Name) != nil {
-		return errors.New("devices: a share's name isn't a container name")
+	if err := s.checkName(); err != nil {
+		return err
 	}
 	if s.Node == uuid.Nil {
-		return fmt.Errorf("devices: share %s names no node", s.Name)
+		return s.fail("no node")
 	}
-	usb := s.Vendor != "" || s.Product != ""
+	forms := 0
+	for _, v := range []string{s.Serial, s.Port, s.Path} {
+		if v != "" {
+			forms++
+		}
+	}
 	switch {
-	case s.Serial != "" && s.Port == "" && s.Path == "":
-		if !serialPattern.MatchString(s.Serial) {
-			return fmt.Errorf("devices: share %s: a serial number holds only letters, digits, '.', '_' and '-'", s.Name)
-		}
-	case s.Port != "" && s.Serial == "" && s.Path == "":
-		if !portPattern.MatchString(s.Port) {
-			return fmt.Errorf("devices: share %s: a port is a USB port's kernel name, such as 1-1.3", s.Name)
-		}
-	case s.Path != "" && !usb && s.Serial == "" && s.Port == "":
+	case forms == 0:
+		return s.fail("no identity")
+	case forms > 1 || s.Path != "" && (s.Vendor != "" || s.Product != ""):
+		return s.fail("two kinds of identity")
+	case s.Path != "":
 		if !pathPattern.MatchString(s.Path) || slices.Contains(strings.Split(s.Path, "/"), "..") {
-			return fmt.Errorf("devices: share %s: a path holds only letters, digits, '/', ':', '.', ',', '_', '@', '+' and '-', and no '..'", s.Name)
+			return s.fail("a bad path")
 		}
 		return nil
-	default:
-		return fmt.Errorf("devices: share %s needs one identity: a serial number, a port or a path", s.Name)
-	}
-	if !idPattern.MatchString(s.Vendor) || !idPattern.MatchString(s.Product) {
-		return fmt.Errorf("devices: share %s: a vendor and a product are four lower-case hex digits", s.Name)
+	case s.Serial != "" && !serialPattern.MatchString(s.Serial):
+		return s.fail("a bad serial number")
+	case s.Port != "" && !portPattern.MatchString(s.Port):
+		return s.fail("a bad port")
+	case !idPattern.MatchString(s.Vendor) || !idPattern.MatchString(s.Product):
+		return s.fail("a bad USB ID")
 	}
 	return nil
+}
+
+// errBadName is Check's error for a share whose name isn't a container name:
+// it names no share, as the name is what fails.
+var errBadName = errors.New("a bad name")
+
+// checkName returns errBadName unless s's name is a container name.
+func (s Share) checkName() error {
+	if quadlet.CheckName(s.Name) != nil {
+		return errBadName
+	}
+	return nil
+}
+
+// fail returns Check's error for s, whose name passes: the name, then what
+// fails.
+func (s Share) fail(what string) error {
+	return fmt.Errorf("%s: %s", s.Name, what)
 }
 
 // Listing is a node's devices, as its latest report gives them.

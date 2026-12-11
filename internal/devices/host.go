@@ -121,20 +121,21 @@ const (
 
 // Granted says whether node gives Group read and write through its ACL: an
 // entry for Group, and the mask, if there is one, both allow them. A host
-// with no such group grants nothing.
+// with no such group grants nothing. Its error, a line of the fix, names the
+// node.
 func (h Host) Granted(node string) (bool, error) {
 	if h.Group == 0 {
 		return false, nil
 	}
 	acl, err := h.acl(node)
 	if err != nil {
-		return false, fmt.Errorf("devices: read the ACL of %s: %w", node, err)
+		return false, fmt.Errorf("can't read %s's ACL: %w", node, err)
 	}
 	if acl == nil {
 		return false, nil
 	}
 	if len(acl) < 4 || (len(acl)-4)%aclEntrySize != 0 || binary.LittleEndian.Uint32(acl) != aclVersion {
-		return false, fmt.Errorf("devices: the ACL of %s is not one of version %d", node, aclVersion)
+		return false, fmt.Errorf("can't read %s's ACL: malformed", node)
 	}
 	group, mask := false, true
 	for e := acl[4:]; len(e) > 0; e = e[aclEntrySize:] {

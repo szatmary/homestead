@@ -95,7 +95,7 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		}
 		lack, err := h.Lacks(d)
 		if err != nil {
-			f.Lines = append(f.Lines, fmt.Sprintf("%s: %v", s.Name, err))
+			f.Lines = append(f.Lines, err.Error())
 			continue
 		}
 		for _, t := range triggers(d, lack.Nodes) {
