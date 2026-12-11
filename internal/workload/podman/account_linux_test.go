@@ -68,6 +68,9 @@ func TestAccountCheck(t *testing.T) {
 		{"a line of its own that is not a range", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subgid", "homestead:100000:lots\n")
 		}, false, `/etc/subgid line 1 has the count "lots", not a number`, "correct /etc/subgid"},
+		{"another account's line that is not a range", func(e *engine) {
+			writeRoot(t, e.root, "/etc/subuid", "other:1:2:3\nhomestead:100000:4194304\n")
+		}, true, "homestead", ""},
 		{"two lines add up", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subuid", "homestead:100000:2097152\n# a comment\n\nhomestead:3000000:2097152\nother:9:9\n")
 		}, true, "homestead", ""},

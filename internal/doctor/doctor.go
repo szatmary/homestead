@@ -77,7 +77,7 @@ func Problems(checks []Check) int {
 // check blocks.
 func Blocking(checks []Check) (c Check, ok bool) {
 	for _, c := range checks {
-		if !c.OK && c.Containers == nil {
+		if !c.OK && len(c.Containers) == 0 {
 			return c, true
 		}
 	}

@@ -37,6 +37,11 @@ const installSection = "Install"
 
 var ignoredUnitKeys = setOf("After", "Before", "Wants")
 
+// ignoredUnitKey says whether l sets one of ignoredUnitKeys in [Unit].
+func ignoredUnitKey(l line) bool {
+	return l.kind == kindAssignment && l.section == "Unit" && ignoredUnitKeys[l.key]
+}
+
 // imageTransports are the prefixes of an Image= that name where podman reads
 // the image from, instead of a registry.
 var imageTransports = setOf("dir", "oci", "oci-archive", "docker-archive", "docker-daemon", "containers-storage", "docker")
@@ -97,7 +102,7 @@ func Ignored(file []byte) Problems {
 		switch {
 		case l.kind == kindHeader && l.section == installSection:
 			ignored = append(ignored, Problem{l.number, "[Install] is ignored: Homestead decides when containers start"})
-		case l.kind == kindAssignment && l.section == "Unit" && ignoredUnitKeys[l.key]:
+		case ignoredUnitKey(l):
 			ignored = append(ignored, Problem{l.number, l.key + "= is ignored: Homestead decides when containers start"})
 		}
 	}
@@ -111,7 +116,7 @@ func WithoutIgnored(file []byte) []byte {
 	lines, _ := parse(file)
 	var out []byte
 	for _, l := range lines {
-		if l.section == installSection || (l.kind == kindAssignment && l.section == "Unit" && ignoredUnitKeys[l.key]) {
+		if l.section == installSection || ignoredUnitKey(l) {
 			continue
 		}
 		out = append(out, l.raw...)
@@ -139,7 +144,7 @@ func refuseKey(l line, dataDirs []string) string {
 		}
 	default:
 		// Sections that are not allowed are refused at their header.
-		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] && !(l.section == "Unit" && ignoredUnitKeys[l.key]) {
+		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] && !ignoredUnitKey(l) {
 			return fmt.Sprintf("%s= is not allowed: only %s may be set in [%s]", l.key, strings.Join(sortedKeys(keys), ", "), l.section)
 		}
 	}

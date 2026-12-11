@@ -11,8 +11,9 @@ private report instead: on this repository's **Security** tab, choose
 **Report a vulnerability**.
 
 Tell us what you found, how to reproduce it, and which version you ran
-(the Nodes page shows each machine's version). We'll answer as soon as we can, and credit you in the
-fix unless you'd rather we didn't. There is no bug bounty.
+(the Nodes page shows each machine's version). We'll answer as soon as we
+can, and credit you in the fix unless you'd rather we didn't. There is no
+bug bounty.
 
 ## Set the admin password first
 
@@ -51,9 +52,8 @@ banner until you do.
 - **The admin**, with the admin password. The cluster keeps only an
   Argon2id hash of it. A browser login lasts 30 days.
 - **Scripts**, with API tokens, each either read-only or read-write. The
-  cluster keeps
-  only a hash of each token and of each login session, never the token or
-  session itself.
+  cluster keeps only a hash of each token and of each login session, never
+  the token or session itself.
 - **Someone at the machine**, through a local socket that only the
   `homestead` account and root can open: the local commands are run with
   `sudo homestead ...`.
@@ -72,8 +72,7 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
   - Machines start without anyone typing a passphrase, so each one's copy
     of the data key is opened by a key on the same disk.
   - So anyone with root on such a machine, or with its disk in hand,
-    controls the cluster. So does anyone who takes over the daemon, which
-    runs as the `homestead` account that owns the key. Encrypting the store doesn't change that for a
+    controls the cluster. Encrypting the store doesn't change that for a
     disk that isn't encrypted: the key that opens the store is on it too.
     That is why the page warns about such a machine.
 - **Machines with Store CA off** keep no store and no data key, and can't
@@ -178,10 +177,10 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   if it is a whole number from 1 to 1023. Running it after a daemon was
   taken over is the one way up to root that the attacker doesn't have by
   themselves.
-- **A container that asks for a port below 1024 waits.** It waits until a
-  person runs `sudo homestead fix` at that machine, which lowers the
-  limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The machine's
-  other containers keep running.
+- **A container that asks for a port below the machine's limit waits.** It
+  waits until a person runs `sudo homestead fix` at that machine, which
+  lowers the limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The
+  machine's other containers keep running.
 - **Finding machines on the network is open.** Homestead announces itself
   on your local network, so anyone there can see that it runs.
 
@@ -192,5 +191,6 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 - Turn Store CA off for machines that could be stolen, or that you trust
   less.
 - Encrypt the disks of the machines with Store CA on, where you can.
-- Treat the admin password like the password of the `homestead` account on
-  every machine in the cluster: whoever has it can run software there.
+- Guard the admin password as you would a login to every machine in the
+  cluster: whoever has it can run software on each, as the `homestead`
+  account.

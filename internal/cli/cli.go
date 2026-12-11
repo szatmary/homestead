@@ -47,7 +47,7 @@ const Usage = `usage:
   sudo homestead install [--data-dir DIR]
                                        make the homestead account, and run the node as
                                        the system service, as that account
-  sudo homestead uninstall [--data-dir DIR]
+  sudo homestead uninstall
                                        stop running it as the system service
 
 Local commands call this machine's daemon, with sudo. Each takes
@@ -112,6 +112,9 @@ type Env struct {
 	// IsTerminal says that standard input is a terminal: a password or a
 	// secret's value is then read from it with echo off.
 	IsTerminal bool
+	// Linux says that this machine runs Linux, the one system homestead fix
+	// has anything to fix on.
+	Linux bool
 	// Root says that the tool runs as root, which homestead fix needs.
 	Root bool
 	// Run runs a command, an argument list, writing its output to out, and

@@ -576,7 +576,7 @@ func TestFileFromFields(t *testing.T) {
 	edited, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{
 		Fields: &pb.WorkloadFields{Image: "r.io/x", AllNodes: true}, CurrentFile: whoami})
 	if err != nil || !strings.Contains(edited.GetFile(), "Timezone=local") || !strings.Contains(edited.GetFile(), "Image=r.io/x") {
-		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Memory", edited, err)
+		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Timezone", edited, err)
 	}
 
 	// One answer lists every problem: the port's, and the missing image.

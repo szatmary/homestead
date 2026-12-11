@@ -159,8 +159,7 @@ func TestInstallLeavesAnExistingDataDirectoryAlone(t *testing.T) {
 // be a person's, with a login.
 func TestInstallRefusesAnAccountItDidntMake(t *testing.T) {
 	for name, passwd := range map[string]string{
-		"an ordinary user":     "homestead:x:1001:1001::/home/homestead:/bin/bash\n",
-		"another home":         "homestead:x:998:998::/home/homestead:/usr/sbin/nologin\n",
+		"an ordinary user":     "homestead:x:1001:1001::/var/lib/homestead:/bin/bash\n",
 		"a shell that logs in": "homestead:x:998:998::/var/lib/homestead:/bin/sh\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -176,6 +175,19 @@ func TestInstallRefusesAnAccountItDidntMake(t *testing.T) {
 	}
 }
 
+// An account that Install made with another data directory is not used for
+// this one: the refusal names both.
+func TestInstallRefusesAnAccountWithAnotherHome(t *testing.T) {
+	f := newFakeHost(t, "homestead:x:998:998::/home/homestead:/usr/sbin/nologin\n")
+	err := f.install()
+	if err == nil || !strings.Contains(err.Error(), "the homestead account's home is /home/homestead, not the data directory /var/lib/homestead") {
+		t.Errorf("Install = %v, want the refusal naming both", err)
+	}
+	if len(f.commands) != 0 {
+		t.Errorf("ran %q, want nothing", f.commands)
+	}
+}
+
 func TestInstallNamesAManagerThatDoesNotStart(t *testing.T) {
 	f := newFakeHost(t, "")
 	f.notYet = 1 << 30
@@ -187,11 +199,15 @@ func TestInstallNamesAManagerThatDoesNotStart(t *testing.T) {
 	}
 }
 
+// Uninstall names the account's home, which is the data directory install
+// was given.
 func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	f := newFakeHost(t, "")
-	f.installed(t)
+	if err := Install(context.Background(), f.Host, binaryIn(t), "/srv/homestead"); err != nil {
+		t.Fatal(err)
+	}
 	f.commands = nil
-	if err := Uninstall(context.Background(), f.Host, dataDir); err != nil {
+	if err := Uninstall(context.Background(), f.Host); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"systemctl disable --now homestead.service", "systemctl daemon-reload"}
@@ -204,7 +220,7 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	for _, line := range []string{
 		"sudo loginctl disable-linger homestead\n",
 		"sudo userdel homestead\n",
-		"sudo rm -rf /var/lib/homestead\n",
+		"sudo rm -rf /srv/homestead\n",
 		"/dev/shm/libpod_rootless_lock_999",
 		"/var/tmp/intermediate-mountpoint-999.0",
 	} {
@@ -214,9 +230,22 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	}
 }
 
+// With no account, its home is unknown: uninstall says so, and changes
+// nothing.
+func TestUninstallWithNoAccount(t *testing.T) {
+	f := newFakeHost(t, "")
+	f.installed(t)
+	f.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
+	f.commands = nil
+	err := Uninstall(context.Background(), f.Host)
+	if err == nil || !strings.Contains(err.Error(), "homestead is not in /etc/passwd") || len(f.commands) != 0 {
+		t.Errorf("Uninstall = %v, ran %q; want it to name the missing account, and run nothing", err, f.commands)
+	}
+}
+
 func TestUninstallOfWhatIsNotInstalled(t *testing.T) {
 	f := newFakeHost(t, "")
-	err := Uninstall(context.Background(), f.Host, dataDir)
+	err := Uninstall(context.Background(), f.Host)
 	if err == nil || !strings.Contains(err.Error(), "not installed") || len(f.commands) != 0 {
 		t.Errorf("Uninstall = %v, ran %q; want it to say the service is not installed, and run nothing", err, f.commands)
 	}

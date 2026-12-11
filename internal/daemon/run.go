@@ -28,16 +28,16 @@ import (
 // heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads). A member
-// that holds a store also keeps it in step with its peers' (replicator),
-// runs the leader's housekeeping, places the cluster's containers, reads the
-// platforms of their images, and claims the cluster's name, while it leads
-// (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
-// holds in memory in step with its store, watches its own role (watchRole),
-// and seals its store once it holds the data key (sealStore); a worker
-// follows the member list instead (followMembers). Run returns nil once ctx
-// has ended and everything it started has stopped, the calls it was serving
-// included; its containers run on (spec §6.4, "Leaving").
+// runWorkloads). A member that holds a store also keeps it in step with its
+// peers' (replicator), runs the leader's housekeeping, places the cluster's
+// containers, reads the platforms of their images, and claims the cluster's
+// name, while it leads (housekeep, runPlacer, runPlatformReader,
+// holdClusterName), keeps what it holds in memory in step with its store,
+// watches its own role (watchRole), and seals its store once it holds the
+// data key (sealStore); a worker follows the member list instead
+// (followMembers). Run returns nil once ctx has ended and everything it
+// started has stopped, the calls it was serving included; its containers run
+// on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name

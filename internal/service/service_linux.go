@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/szatmary/homestead/internal/doctor"
 )
 
 // unitName is the systemd unit's name, and unitPath where systemd reads it.
@@ -79,13 +81,21 @@ func awaitManager(ctx context.Context, h Host, uid int) error {
 }
 
 // uninstall stops the service, keeps systemd from starting it at boot,
-// removes its unit, has systemd read its units again, and says what it left.
-func uninstall(ctx context.Context, h Host, dataDir string) error {
+// removes its unit, has systemd read its units again, and says what it left,
+// by the account's entry in /etc/passwd.
+func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
+	}
+	entry, found, err := h.lookup()
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("service: %s is not in /etc/passwd", accountName)
 	}
 	if err := h.run(ctx, "systemctl", "disable", "--now", unitName); err != nil {
 		return err
@@ -97,11 +107,7 @@ func uninstall(ctx context.Context, h Host, dataDir string) error {
 		return err
 	}
 	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
-	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  sudo rm -rf %s\n", accountName, accountName, dataDir)
-	if entry, found, err := h.lookup(); err != nil {
-		return err
-	} else if found {
-		fmt.Fprintf(h.Out, "Podman may also leave /dev/shm/libpod_rootless_lock_%d and /var/tmp/intermediate-mountpoint-%d.0.\n", entry.uid, entry.uid)
-	}
+	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", entry.home}))
+	fmt.Fprintf(h.Out, "Podman may also leave /dev/shm/libpod_rootless_lock_%d and /var/tmp/intermediate-mountpoint-%d.0.\n", entry.uid, entry.uid)
 	return nil
 }

@@ -22,8 +22,9 @@ import (
 )
 
 // The local commands (spec §5) call this machine's daemon, LocalService, on
-// its local socket, which only the daemon's account and root can open. Each branches on the Connect
-// codes that local.proto gives its call, never on a message's text.
+// its local socket, which only the daemon's account and root can open. Each
+// branches on the Connect codes that local.proto gives its call, never on a
+// message's text.
 
 // daemonClient calls this machine's daemon, for the local commands.
 type daemonClient struct {

@@ -227,8 +227,9 @@ func (r *Reconciler) Statuses() []Status {
 }
 
 // pass runs spec §6.4's steps 1 to 5 once. A container that publishes a port
-// below the node's lowest unprivileged port is blocked alone (runList). A pass cut short because ctx
-// ended reports and logs nothing: the node stops, and no call failed.
+// below the node's lowest unprivileged port is blocked alone (runList). A
+// pass cut short because ctx ended reports and logs nothing: the node stops,
+// and no call failed.
 func (r *Reconciler) pass(ctx context.Context) {
 	select {
 	case <-r.due: // this pass covers the call for it

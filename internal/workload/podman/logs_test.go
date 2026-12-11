@@ -103,11 +103,11 @@ func TestFailedRun(t *testing.T) {
 			t.Fatalf("failedRun = %q, %v; want %q", got, err, want)
 		}
 	})
-	t.Run("a missing file is an error that names it", func(t *testing.T) {
+	t.Run("a missing file is an error that names it once", func(t *testing.T) {
 		dir := t.TempDir()
 		for status, file := range map[int]string{125: "a.podman.log", 3: "a.log"} {
-			if _, err := failedRun(dir, "a", status); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, file)) {
-				t.Errorf("status %d: failedRun = %v, want an error naming %s", status, err, file)
+			if _, err := failedRun(dir, "a", status); err == nil || strings.Count(err.Error(), filepath.Join(dir, file)) != 1 {
+				t.Errorf("status %d: failedRun = %v, want an error naming %s once", status, err, file)
 			}
 		}
 	})

@@ -15,16 +15,26 @@ import (
 const macDataDir = "/Library/Application Support/Homestead"
 
 // fakeMac is a Mac that Install runs on: a temporary root, and a Run that
-// records each command and answers dscl from a table of accounts.
+// records each command, answers dscl from a table of accounts, and answers
+// launchctl as launchd does.
 type fakeMac struct {
 	Host
-	t        *testing.T
-	commands []string
-	out      bytes.Buffer
-	binary   string
-	users    map[string]string // name to "id shell"; the groups' IDs are the users'
-	groups   map[string]int
+	t          *testing.T
+	commands   []string
+	out        bytes.Buffer
+	binary     string
+	users      map[string]string // name to "id shell [home]"; the groups' IDs are the users'
+	groups     map[string]int
+	loaded     bool  // whether launchd has the daemon loaded
+	bootoutErr error // what a bootout fails with, if not that the daemon is not loaded
 }
+
+// exitStatus is the error of a command that exited with a status, as an
+// *exec.ExitError is.
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }
 
 func newFakeMac(t *testing.T) *fakeMac {
 	t.Helper()
@@ -56,12 +66,23 @@ func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, e
 	case name == "dscl" && args[1] == "-read":
 		v, ok := f.users[filepath.Base(args[2])]
 		if !ok {
-			return []byte("<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)\n"), errors.New("exit status 56")
+			return []byte("<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)\n"), exitStatus(56)
 		}
-		if args[3] == "UserShell" {
-			return []byte("UserShell: " + strings.Fields(v)[1] + "\n"), nil
+		value := strings.SplitN(v, " ", 3)[map[string]int{"UniqueID": 0, "UserShell": 1, "NFSHomeDirectory": 2}[args[3]]]
+		if strings.Contains(value, " ") {
+			return []byte(args[3] + ":\n " + value + "\n"), nil // as dscl prints a value with a space
 		}
-		return []byte("UniqueID: " + strings.Fields(v)[0] + "\n"), nil
+		return []byte(args[3] + ": " + value + "\n"), nil
+	case name == "launchctl" && args[0] == "bootout":
+		switch {
+		case f.bootoutErr != nil:
+			return []byte("Boot-out failed: 1: Operation not permitted\n"), f.bootoutErr
+		case !f.loaded:
+			return []byte("Boot-out failed: 3: No such process\n"), exitStatus(3)
+		}
+		f.loaded = false
+	case name == "launchctl" && args[0] == "bootstrap":
+		f.loaded = true
 	case name == "install" && args[0] == "-d":
 		for _, dir := range args[6:] {
 			if err := os.MkdirAll(f.path(dir), 0o700); err != nil {
@@ -109,20 +130,46 @@ func TestInstallCreatesTheMacAccount(t *testing.T) {
 	}
 }
 
+// macAccountLine is the _homestead account as Install makes it.
+const macAccountLine = "250 /usr/bin/false " + macDataDir
+
 func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 	f := newFakeMac(t)
-	f.users[macAccount] = "250 /usr/bin/false"
+	f.users[macAccount] = macAccountLine
 	f.install(t)
 	for _, c := range f.commands {
 		if strings.HasPrefix(c, "dscl . -create") {
 			t.Errorf("ran %q, want no account made", c)
 		}
 	}
-	// A second install restarts the daemon, and loads nothing again.
+	// A second install boots the daemon out and loads it again, which
+	// restarts it.
 	f.commands = nil
 	f.install(t)
-	if want := []string{"dscl . -read /Users/_homestead UniqueID", "dscl . -read /Users/_homestead UserShell", "launchctl kickstart -k system/org.homestead.daemon"}; !slices.Equal(f.commands, want) {
+	want := []string{
+		"dscl . -read /Users/_homestead UniqueID",
+		"dscl . -read /Users/_homestead UserShell",
+		"dscl . -read /Users/_homestead NFSHomeDirectory",
+		"launchctl bootout system/org.homestead.daemon",
+		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
+	}
+	if !slices.Equal(f.commands, want) || !f.loaded {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A bootout that fails for any reason but that the daemon is not loaded
+// stops install, before it loads anything.
+func TestInstallOnAMacStopsAtABootoutThatFails(t *testing.T) {
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	f.bootoutErr = exitStatus(1)
+	err := Install(context.Background(), f.Host, f.binary, macDataDir)
+	if err == nil || !strings.Contains(err.Error(), "launchctl bootout system/org.homestead.daemon: exit status 1") {
+		t.Errorf("Install = %v, want the bootout's error", err)
+	}
+	if last := f.commands[len(f.commands)-1]; last != "launchctl bootout system/org.homestead.daemon" {
+		t.Errorf("ran %q after the bootout", last)
 	}
 }
 
@@ -130,7 +177,7 @@ func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 // in it: a symlink planted there is not followed, and no command names it.
 func TestInstallOnAMacLeavesAnExistingDataDirectoryAlone(t *testing.T) {
 	f := newFakeMac(t)
-	f.users[macAccount] = "250 /usr/bin/false"
+	f.users[macAccount] = macAccountLine
 	trap := setSymlinkTrap(t, f.Host, macDataDir)
 	f.install(t)
 	trap.check(t, f.Host, f.commands)
@@ -138,10 +185,26 @@ func TestInstallOnAMacLeavesAnExistingDataDirectoryAlone(t *testing.T) {
 
 func TestInstallRefusesAMacAccountWithAShell(t *testing.T) {
 	f := newFakeMac(t)
-	f.users[macAccount] = "250 /bin/zsh"
+	f.users[macAccount] = "250 /bin/zsh " + macDataDir
 	err := Install(context.Background(), f.Host, f.binary, macDataDir)
 	if err == nil || !strings.Contains(err.Error(), "an account named _homestead exists that homestead install didn't make (shell /bin/zsh): remove or rename it") {
 		t.Errorf("Install = %v, want the refusal", err)
+	}
+	for _, c := range f.commands {
+		if !strings.HasPrefix(c, "dscl . -read") {
+			t.Errorf("ran %q after the refusal", c)
+		}
+	}
+}
+
+// An account that Install made with another data directory is not used for
+// this one, as on Linux.
+func TestInstallRefusesAMacAccountWithAnotherHome(t *testing.T) {
+	f := newFakeMac(t)
+	f.users[macAccount] = "250 /usr/bin/false /Users/Shared/Homestead"
+	err := Install(context.Background(), f.Host, f.binary, macDataDir)
+	if err == nil || !strings.Contains(err.Error(), "the _homestead account's home is /Users/Shared/Homestead, not the data directory /Library/Application Support/Homestead") {
+		t.Errorf("Install = %v, want the refusal naming both", err)
 	}
 	for _, c := range f.commands {
 		if !strings.HasPrefix(c, "dscl . -read") {
@@ -164,21 +227,24 @@ func TestPlistContents(t *testing.T) {
 	if err != nil || string(got) != wantPlist {
 		t.Errorf("the plist is\n%s\n(%v), want\n%s", got, err, wantPlist)
 	}
-	for _, line := range []string{"<key>UserName</key>\n\t<string>_homestead</string>", "<key>GroupName</key>\n\t<string>_homestead</string>", "/Library/Logs/Homestead/homestead.log", "/Library/Logs/Homestead/homestead.crash.log"} {
+	for _, line := range []string{"<key>UserName</key>\n\t<string>_homestead</string>", "<key>GroupName</key>\n\t<string>_homestead</string>", "<key>Umask</key>\n\t<integer>63</integer>", "/Library/Logs/Homestead/homestead.log", "/Library/Logs/Homestead/homestead.crash.log"} {
 		if !strings.Contains(string(got), line) {
 			t.Errorf("the plist lacks %q", line)
 		}
 	}
 }
 
+// Uninstall names the account's home, which is the data directory, quoted
+// for the shell.
 func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
 	f.install(t)
 	f.commands = nil
-	if err := Uninstall(context.Background(), f.Host, macDataDir); err != nil {
+	if err := Uninstall(context.Background(), f.Host); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"launchctl bootout system/org.homestead.daemon"}; !slices.Equal(f.commands, want) {
+	if want := []string{"dscl . -read /Users/_homestead NFSHomeDirectory", "launchctl bootout system/org.homestead.daemon"}; !slices.Equal(f.commands, want) {
 		t.Errorf("the commands were %q, want %q", f.commands, want)
 	}
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
@@ -187,7 +253,7 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	for _, line := range []string{
 		"sudo dscl . -delete /Users/_homestead\n",
 		"sudo dscl . -delete /Groups/_homestead\n",
-		"sudo rm -rf /Library/Application Support/Homestead /Library/Logs/Homestead\n",
+		"sudo rm -rf '/Library/Application Support/Homestead' /Library/Logs/Homestead\n",
 	} {
 		if !strings.Contains(f.out.String(), line) {
 			t.Errorf("uninstall printed %q, want it to say %q", f.out.String(), line)

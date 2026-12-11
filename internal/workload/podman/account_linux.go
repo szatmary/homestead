@@ -90,12 +90,14 @@ func (e *engine) subIDs(file string) (uint64, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		// Another account's line is not this check's to judge, however it
+		// is written.
 		f := strings.Split(line, ":")
-		if len(f) != 3 {
-			return 0, fmt.Errorf("%s line %d is not name:first:count", file, n)
-		}
 		if f[0] != e.account && f[0] != e.accountUID {
 			continue
+		}
+		if len(f) != 3 {
+			return 0, fmt.Errorf("%s line %d is not name:first:count", file, n)
 		}
 		count, err := strconv.ParseUint(f[2], 10, 32)
 		if err != nil {

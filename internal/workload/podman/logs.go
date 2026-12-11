@@ -105,26 +105,26 @@ func lastLines(path string, keep func(line string) (text string, ok bool, err er
 }
 
 // readEnd reads the last readWindow bytes of the file at path; partial says
-// the file is longer, so that the first line is not whole.
+// the file is longer, so that the first line is not whole. Its errors are the
+// file's, which name the path.
 func readEnd(path string) (data []byte, partial bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
+		return nil, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
+		return nil, false, err
 	}
 	if info.Size() > readWindow {
 		partial = true
 		if _, err := f.Seek(-readWindow, io.SeekEnd); err != nil {
-			return nil, false, fmt.Errorf("read %s: %w", path, err)
+			return nil, false, err
 		}
 	}
-	data, err = io.ReadAll(f)
-	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
+	if data, err = io.ReadAll(f); err != nil {
+		return nil, false, err
 	}
 	return bytes.TrimRight(data, "\n"), partial, nil
 }

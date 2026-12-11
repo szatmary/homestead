@@ -91,13 +91,17 @@ func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 }
 
 // Uninstall stops the service, and removes its unit. It leaves the account,
-// the data directory and everything in it, and says how to remove them. The
-// caller must be root.
-func Uninstall(ctx context.Context, h Host, dataDir string) error {
-	if err := checkPath("the data directory", dataDir); err != nil {
-		return err
+// its home, the data directory, and everything in it, and says how to remove
+// them. The caller must be root.
+func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
+
+// checkHome refuses an existing account whose home is not dataDir: Install
+// made it for another data directory (spec §7.2).
+func checkHome(account, home, dataDir string) error {
+	if home != dataDir {
+		return fmt.Errorf("service: the %s account's home is %s, not the data directory %s", account, home, dataDir)
 	}
-	return uninstall(ctx, h, dataDir)
+	return nil
 }
 
 // path is the system path p under the host's root.
@@ -174,11 +178,11 @@ func checkPath(what, path string) error {
 const groupOrOtherWrite = 0o022
 
 // checkBinary refuses the homestead binary at path, which homestead install
-// and homestead fix run as root, unless it is a file that only its owner may write, and no
-// directory on its path lets group or others put another file in its place
-// (writable by them, and not sticky: in a sticky directory, as /tmp, they
-// cannot rename or remove what they do not own). Each refusal names the
-// path, as key files others may read are refused.
+// and homestead fix run as root, unless it is a file that only its owner may
+// write, and no directory on its path lets group or others put another file
+// in its place (writable by them, and not sticky: in a sticky directory, as
+// /tmp, they cannot rename or remove what they do not own). Each refusal
+// names the path, as key files others may read are refused.
 func checkBinary(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -249,9 +253,10 @@ func systemdWord(s string) string {
 
 // launchdPlist is the launchd daemon that runs `homestead daemon --data-dir
 // dataDir --log-file logPath`, with the binary at binaryPath, as the
-// _homestead account, from boot, and again whenever it stops. Its stderr goes
-// to crashLogPath: launchd discards a daemon's output unless it is told where to write it.
-// The daemon writes nothing to stdout, so launchd is given no file for it.
+// _homestead account, with the umask 63 (077, as the Linux unit's), from
+// boot, and again whenever it stops. Its stderr goes to crashLogPath: launchd
+// discards a daemon's output unless it is told where to write it. The daemon
+// writes nothing to stdout, so launchd is given no file for it.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -273,6 +278,8 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<string>` + macAccount + `</string>
 	<key>GroupName</key>
 	<string>` + macAccount + `</string>
+	<key>Umask</key>
+	<integer>63</integer>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

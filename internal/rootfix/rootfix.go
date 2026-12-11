@@ -8,10 +8,12 @@ import (
 )
 
 // Fix is one thing wrong that root can set right: the check it belongs to, what
-// was found, and the commands, each an argument list, that put it right.
+// was found, and the commands, each an argument list, that put it right; with
+// none, ByHand says what a person does instead.
 type Fix struct {
 	Check, Found string
 	Commands     [][]string
+	ByHand       string
 }
 
 // Package is a package that Homestead needs installed.
@@ -90,12 +92,16 @@ func newEnough(id, versionID string) bool {
 	return major > min[0] || (major == min[0] && minor >= min[1])
 }
 
+// LastPrivilegedPort is the highest port that PortCommands lowers the limit
+// to.
+const LastPrivilegedPort = 1023
+
 // PortCommands returns the commands that lower the first port that a process
 // without root may listen on to port, and keep it so across a reboot. It
-// refuses a port that is not from 1 to 1023.
+// refuses a port that is not from 1 to LastPrivilegedPort.
 func PortCommands(port uint16) ([][]string, error) {
-	if port == 0 || port > 1023 {
-		return nil, fmt.Errorf("port %d is not a privileged port, from 1 to 1023", port)
+	if port == 0 || port > LastPrivilegedPort {
+		return nil, fmt.Errorf("port %d is not a privileged port, from 1 to %d", port, LastPrivilegedPort)
 	}
 	return [][]string{
 		{"sh", "-c", fmt.Sprintf("printf 'net.ipv4.ip_unprivileged_port_start = %d\\n' > /etc/sysctl.d/60-homestead.conf", port)},

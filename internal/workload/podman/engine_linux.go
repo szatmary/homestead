@@ -307,10 +307,11 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 }
 
 // unitState reads a unit. LoadState, ActiveState, ActiveEnterTimestamp and
-// InvocationID are of systemd's Unit interface; Result, NRestarts and ExecMainStatus are of its Service
-// interface. A unit that systemd has none of is inactive. A unit with no
-// file, as after the generator refused a changed one, may still run: only
-// its ActiveState is read, since it has no Service interface.
+// InvocationID are of systemd's Unit interface; Result, NRestarts and
+// ExecMainStatus are of its Service interface. A unit that systemd has none
+// of is inactive. A unit with no file, as after the generator refused a
+// changed one, may still run: only its ActiveState is read, since it has no
+// Service interface.
 func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState, error) {
 	var st workload.UnitState
 	load, err := property[string](ctx, s, unit, "Unit", "LoadState")

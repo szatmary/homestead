@@ -61,6 +61,13 @@ func TestBlockingSkipsAContainersCheck(t *testing.T) {
 	if got, ok := Blocking([]Check{lowPorts, systemdDown}); !ok || !got.Equal(systemdDown) {
 		t.Errorf("Blocking = %v, %t, want %v, true", got, ok, systemdDown)
 	}
+	// A failure that names no containers blocks the node, however it holds
+	// none.
+	none := systemdDown
+	none.Containers = []string{}
+	if got, ok := Blocking([]Check{podmanOK, none}); !ok || !got.Equal(none) {
+		t.Errorf("Blocking = %v, %t, want %v, true", got, ok, none)
+	}
 	if n := Problems([]Check{lowPorts}); n != 1 {
 		t.Errorf("Problems = %d, want 1: the check is a problem on the page", n)
 	}

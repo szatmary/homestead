@@ -55,19 +55,19 @@ func (h Host) lookup() (passwdEntry, bool, error) {
 
 // ensureAccount makes the homestead account, with its home in dataDir, unless
 // it exists, and returns its user ID. An account of that name that Install
-// did not make, which has an ordinary user ID, a login shell or another home,
-// is refused. Install does not check the account's sub-IDs: the Doctor's
-// Account check reports a short range.
+// did not make, which has an ordinary user ID or a login shell, is refused,
+// and so is one with another home. Install does not check the account's
+// sub-IDs: the Doctor's Account check reports a short range.
 func ensureAccount(ctx context.Context, h Host, dataDir string) (int, error) {
 	entry, found, err := h.lookup()
 	if err != nil {
 		return 0, err
 	}
 	if found {
-		if base := path.Base(entry.shell); entry.uid >= systemUIDLimit || (base != "nologin" && base != "false") || entry.home != dataDir {
-			return 0, fmt.Errorf("service: an account named %s exists that homestead install didn't make (UID %d, shell %s, home %s): remove or rename it", accountName, entry.uid, entry.shell, entry.home)
+		if base := path.Base(entry.shell); entry.uid >= systemUIDLimit || (base != "nologin" && base != "false") {
+			return 0, fmt.Errorf("service: an account named %s exists that homestead install didn't make (UID %d, shell %s): remove or rename it", accountName, entry.uid, entry.shell)
 		}
-		return entry.uid, nil
+		return entry.uid, checkHome(accountName, entry.home, dataDir)
 	}
 	nologin := ""
 	for _, p := range nologins {

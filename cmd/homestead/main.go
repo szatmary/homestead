@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 	"time"
@@ -65,13 +66,14 @@ func run(args []string) int {
 // data directory, the user's config directory, which the tool asks
 // os.UserConfigDir for when a command needs it (cli.Env), the network, on
 // which a .local name is resolved by mDNS (discovery.Dialer), whether
-// standard input is a terminal, whether this is root, and how homestead fix
-// runs commands and looks at the machine.
+// standard input is a terminal, whether this is Linux, whether this is root,
+// and how homestead fix runs commands and looks at the machine.
 func toolEnv() cli.Env {
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
 		Dialer:     discovery.NewDialer(),
 		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
+		Linux:      runtime.GOOS == "linux",
 		Root:       os.Geteuid() == 0,
 		Run:        runCommand,
 		ReadFile:   os.ReadFile,
@@ -169,7 +171,7 @@ func runDaemon(args []string) (err error) {
 	}
 	engine, err := podman.New(dataDir)
 	if err != nil {
-		return fmt.Errorf("the data directory %s cannot hold containers: %w", dataDir, err)
+		return fmt.Errorf("set up the container engine: %w", err)
 	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
@@ -220,20 +222,16 @@ func install(args []string) error {
 }
 
 // uninstall is `homestead uninstall`: it removes the system service, and
-// leaves the account and the data directory, and says how to remove them.
+// leaves the account and the data directory, its home, and says how to
+// remove them.
 func uninstall(args []string) error {
-	var dataDir string
-	if err := parse("uninstall", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+	if err := parse("uninstall", args, func(*flag.FlagSet) {}); err != nil {
 		return err
 	}
 	if err := checkRoot("uninstall"); err != nil {
 		return err
 	}
-	dataDir, err := filepath.Abs(dataDir)
-	if err != nil {
-		return err
-	}
-	return service.Uninstall(context.Background(), systemHost(), dataDir)
+	return service.Uninstall(context.Background(), systemHost())
 }
 
 // checkRoot refuses command unless it runs as root, which alone may change

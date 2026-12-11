@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"connectrpc.com/connect/v2"
 )
 
 const (
@@ -24,7 +26,7 @@ type machine struct {
 }
 
 func (m *machine) setUp(u *user, root, terminal bool) {
-	u.env.Root, u.env.IsTerminal = root, terminal
+	u.env.Linux, u.env.Root, u.env.IsTerminal = true, root, terminal
 	u.env.ReadFile = func(path string) ([]byte, error) {
 		text, ok := m.files[path]
 		if !ok {
@@ -79,6 +81,29 @@ func TestFixNeedsRoot(t *testing.T) {
 	}
 }
 
+// On a system that is not Linux, nothing that fix knows of can be wrong: it
+// looks at nothing.
+func TestFixOnASystemThatIsNotLinux(t *testing.T) {
+	m := &machine{} // nothing installed, no os-release
+	u := fixUser(t, m, []uint32{80}, true, true)
+	u.env.Linux = false
+	r := u.run("y\n", "fix")
+	if r.code != 0 || r.stdout != "Nothing to fix on this machine.\n" || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0, only that nothing is to fix", r, m.ran)
+	}
+}
+
+// A Linux with no /etc/os-release is a system fix has no command for, as in
+// the Doctor.
+func TestFixOnAnUnknownLinux(t *testing.T) {
+	m := &machine{files: map[string]string{portStart: "1024\n"}, programs: []string{"newuidmap"}}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	want := "Podman: podman is not installed\n  no command for this system: install it yourself\n"
+	if r.code != 1 || r.stdout != want || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 1 printing %q", r, m.ran, want)
+	}
+}
+
 func TestFixWithNothingToFix(t *testing.T) {
 	m := everythingHere()
 	r := fixUser(t, m, []uint32{8088}, true, true).run("", "fix")
@@ -126,7 +151,18 @@ func TestFixLowersTheLowestLowPort(t *testing.T) {
 	if r.code != 0 || strings.Join(m.ran, "|") != strings.Join(lowerPort80, "|") {
 		t.Errorf("homestead fix = %v, ran %q; want the two commands for port 80", r, m.ran)
 	}
-	wantIn(t, "the output", r.stdout, "Low ports: port 80 is below 1024")
+	wantIn(t, "the output", r.stdout, "Low ports: port 80 is below 1024, the lowest a process without root may listen on; the change applies to every account\n")
+}
+
+// A limit someone raised above 1024 leaves ports that fix may not lower it to:
+// it says so, and runs the other fixes.
+func TestFixSkipsAPortAbove1023(t *testing.T) {
+	m := &machine{files: map[string]string{osRelease: debian13, portStart: "2000\n"}, programs: []string{"newuidmap"}}
+	r := fixUser(t, m, []uint32{1500, 8088}, true, true).run("y\n", "fix")
+	if r.code != 0 || strings.Join(m.ran, "|") != strings.Join(installPodman, "|") {
+		t.Errorf("homestead fix = %v, ran %q; want the Podman fix run", r, m.ran)
+	}
+	wantIn(t, "the output", r.stdout, "Low ports: port 1500 is below 2000, the lowest a process without root may listen on; the change applies to every account\n  above 1023: lower the limit yourself\n")
 }
 
 func TestFixLeavesPortsAboveTheStartAlone(t *testing.T) {
@@ -153,9 +189,22 @@ func TestFixGoesOnWhenTheDaemonDoesNotAnswer(t *testing.T) {
 	u := userOn(t, shortDir(t)) // no daemon
 	m.setUp(u, true, true)
 	r := u.run("y\n", "fix")
-	wantIn(t, "the output", r.stdout, "This machine's daemon didn't answer (", "), so its containers' ports aren't checked.\n", "apt-get install -y podman")
+	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (unavailable: dial unix ", "), so they aren't checked.\n", "apt-get install -y podman")
 	if r.code != 0 || strings.Join(m.ran, "|") != strings.Join(installPodman, "|") {
 		t.Errorf("homestead fix = %v, ran %q; want the package fix run", r, m.ran)
+	}
+}
+
+// A daemon's answer that is an error shows as its code alone: its text is not
+// for root's terminal.
+func TestFixShowsOnlyTheCodeOfTheDaemonsError(t *testing.T) {
+	m := &machine{files: map[string]string{osRelease: debian13}, programs: []string{"newuidmap"}}
+	u := userOn(t, stubDaemon(t, stubLocal{portsErr: connect.NewError(connect.CodeInternal, "\x1b]0;owned\x07 text")}))
+	m.setUp(u, true, true)
+	r := u.run("y\n", "fix")
+	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (internal), so they aren't checked.\n")
+	if strings.Contains(r.stdout, "owned") || r.code != 0 {
+		t.Errorf("homestead fix = %v; want the code alone, and the package fix run", r)
 	}
 }
 

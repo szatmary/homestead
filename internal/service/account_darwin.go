@@ -24,19 +24,34 @@ func (h Host) dscl(ctx context.Context, args ...string) (string, error) {
 	return string(out), err
 }
 
+// readAccount returns the value of the account's attribute attr, which dscl
+// prints after "attr:", on the same line, or on the next for a value with a
+// space.
+func (h Host) readAccount(ctx context.Context, attr string) (string, error) {
+	out, err := h.dscl(ctx, "-read", "/Users/"+macAccount, attr)
+	if err != nil {
+		return "", fmt.Errorf("service: read the %s of %s: %w: %s", attr, macAccount, err, strings.TrimSpace(out))
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), attr+":")), nil
+}
+
 // ensureAccount makes the _homestead account and its group, with its home in
 // dataDir, unless it exists. An account of that name with a login shell is
-// not Install's, and is refused.
+// not Install's, and is refused; so is one with another home, as on Linux.
 func ensureAccount(ctx context.Context, h Host, dataDir string) error {
 	if _, err := h.dscl(ctx, "-read", "/Users/"+macAccount, "UniqueID"); err == nil {
-		out, err := h.dscl(ctx, "-read", "/Users/"+macAccount, "UserShell")
+		shell, err := h.readAccount(ctx, "UserShell")
 		if err != nil {
-			return fmt.Errorf("service: read the shell of %s: %w: %s", macAccount, err, strings.TrimSpace(out))
+			return err
 		}
-		if shell := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "UserShell:")); shell != macShell {
+		if shell != macShell {
 			return fmt.Errorf("service: an account named %s exists that homestead install didn't make (shell %s): remove or rename it", macAccount, shell)
 		}
-		return nil
+		home, err := h.readAccount(ctx, "NFSHomeDirectory")
+		if err != nil {
+			return err
+		}
+		return checkHome(macAccount, home, dataDir)
 	}
 	id, err := freeID(ctx, h)
 	if err != nil {

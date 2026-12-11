@@ -7,10 +7,11 @@ import "homestead/v1/join.proto";
 import "homestead/v1/public.proto";
 
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
-// calls that `homestead init`, `join`, `leave`, `status` and `reset-password`
-// make to the daemon on the same machine. The daemon serves it as plain HTTP
-// on a Unix socket, mode 0600, that only the daemon's account and root can
-// open. Opening the socket is the credential, so no call takes a login.
+// calls that `homestead init`, `join`, `leave`, `status`, `reset-password`
+// and `fix` make to the daemon on the same machine. The daemon serves it as
+// plain HTTP on a Unix socket, mode 0600, that only the daemon's account and
+// root can open. Opening the socket is the credential, so no call takes a
+// login.
 //
 // Errors are Connect error codes. A call that the daemon's state does not
 // allow is refused with FailedPrecondition, and the message names the state.

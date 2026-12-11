@@ -18,6 +18,8 @@
 	<string>_homestead</string>
 	<key>GroupName</key>
 	<string>_homestead</string>
+	<key>Umask</key>
+	<integer>63</integer>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
