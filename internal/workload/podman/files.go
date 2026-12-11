@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/workload"
@@ -43,6 +44,28 @@ const (
 )
 
 func fileName(name string) string { return filePrefix + name + fileSuffix }
+
+// storageUnitName is the storage-client's unit in the account's manager: its
+// "_" keeps it apart from every container's, homestead-<name>.service.
+const storageUnitName = "homestead_storage.service"
+
+// storageUnit is the content of the storage-client's unit: binary, the
+// homestead program, holding the paired storage of the node whose data
+// directory is dataDir, both of which checkUnitPath passed. systemd starts it
+// again 2 seconds after it ends, however it ends, and it makes its files
+// readable by the account alone. It has no [Install]: the engine starts it
+// (StartStorageClient), as the first container with paired storage needs it.
+func storageUnit(binary, dataDir string) []byte {
+	return []byte(Header + "\n" +
+		"[Unit]\n" +
+		"Description=Homestead paired storage\n" +
+		"\n" +
+		"[Service]\n" +
+		"ExecStart=" + binary + " storage-client --data-dir " + dataDir + "\n" +
+		"Restart=always\n" +
+		"RestartSec=2s\n" +
+		"UMask=0077\n")
+}
 
 // foreignFileError is a file that Homestead did not write, in the way of the
 // operation; it is a workload.ErrForeignFile.
@@ -85,12 +108,17 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // stored quadlet, without the lines that decide when it starts
 // (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
 // own user namespace, and logs that the account can read, in dataDir, the
-// container's own capped at a mebibyte (Podman reads max-size=1mb as
-// 1,048,576 bytes). It has TimeoutStartSec=900 in its [Service] section
+// container's own capped at a megabyte (Podman reads max-size=1mb as
+// 1,000,000 bytes). It has TimeoutStartSec=900 in its [Service] section
 // unless q sets one there (quadlet.WithDefault). q must pass quadlet.Allow.
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
-func render(q []byte, name, dataDir string) []byte {
+//
+// Each of paired, the container's paired storage, is bound from its mount
+// point, which the storage-client mounts (nodefiles.PairedMountPoint). A
+// container with any is bound to the storage-client's unit, and starts after
+// it: a client that stops stops the container first.
+func render(q []byte, name, dataDir string, paired []string) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
@@ -102,7 +130,35 @@ func render(q []byte, name, dataDir string) []byte {
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb")
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
+	for _, p := range paired {
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.PairedMountPoint(dataDir, name, p)+":"+p)
+	}
+	if len(paired) > 0 {
+		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
+		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
+	}
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
+}
+
+// bindsStorage says whether the file of the container name in dir binds it to
+// the storage-client's unit, as render does for a container with paired
+// storage. A missing file binds nothing; one Homestead did not write is a
+// foreignFileError, and not read.
+func bindsStorage(dir, name string) (bool, error) {
+	path := filepath.Join(dir, fileName(name))
+	exists, err := ownFile(path)
+	if err != nil || !exists {
+		return false, err
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	binds, err := quadlet.HasLine(file, "Unit", "BindsTo", storageUnitName)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return binds, nil
 }
 
 // installed returns the names of the containers whose files in dir Homestead
@@ -159,12 +215,17 @@ func ownFile(path string) (exists bool, err error) {
 	return true, nil
 }
 
-// writeFile writes homestead-<name>.container in dir, creating dir if it is
-// missing, 0700, atomically and readable by its owner alone: environment values
-// may be private. changed is false if the file held content already. A file
-// that Homestead did not write is not touched.
+// writeFile writes homestead-<name>.container in dir (writeFileAt).
 func writeFile(dir, name string, content []byte) (changed bool, err error) {
-	path := filepath.Join(dir, fileName(name))
+	return writeFileAt(filepath.Join(dir, fileName(name)), content)
+}
+
+// writeFileAt writes the file at path, creating its directory if it is
+// missing, 0700, atomically and readable by its owner alone: environment
+// values may be private. changed is false if the file held content already. A
+// file that Homestead did not write is not touched.
+func writeFileAt(path string, content []byte) (changed bool, err error) {
+	dir, file := filepath.Dir(path), filepath.Base(path)
 	exists, err := ownFile(path)
 	if err != nil {
 		return false, err
@@ -172,7 +233,7 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 	if exists {
 		have, err := os.ReadFile(path)
 		if err != nil {
-			return false, fmt.Errorf("read %s: %w", fileName(name), err)
+			return false, fmt.Errorf("read %s: %w", file, err)
 		}
 		if string(have) == string(content) {
 			return false, nil
@@ -183,7 +244,7 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 	}
 	tmp, err := os.CreateTemp(dir, ".homestead-*.tmp") // mode 0600
 	if err != nil {
-		return false, fmt.Errorf("write %s: %w", fileName(name), err)
+		return false, fmt.Errorf("write %s: %w", file, err)
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
 	_, werr := tmp.Write(content)
@@ -194,10 +255,10 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 		werr = cerr
 	}
 	if werr != nil {
-		return false, fmt.Errorf("write %s: %w", fileName(name), werr)
+		return false, fmt.Errorf("write %s: %w", file, werr)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return false, fmt.Errorf("write %s: %w", fileName(name), err)
+		return false, fmt.Errorf("write %s: %w", file, err)
 	}
 	return true, nil
 }

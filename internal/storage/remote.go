@@ -133,10 +133,11 @@ func newNodeClients(cert transport.CertSource, verify transport.PeerVerifier) *n
 	return &nodeClients{quic: transport.NodeH3Client(cert, verify), tcp: transport.NodeClient(&net.Dialer{}, cert, verify)}
 }
 
-// storageService is the StorageService at address, called with h, without
+// NewServiceClient returns a client of the StorageService at baseURL, called
+// with h. Every StorageService client is made here, so that none uses
 // compression: on a Pi, the CPU is what's short.
-func storageService(h *http.Client, address string) pbconnect.StorageServiceClient {
-	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, "https://"+address, connecthttp.WithCompressors())))
+func NewServiceClient(h *http.Client, baseURL string) pbconnect.StorageServiceClient {
+	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, baseURL, connecthttp.WithCompressors())))
 }
 
 // holdStatus is how a remote's hold on its record stands.
@@ -284,7 +285,7 @@ func (r *remote) hold(ctx context.Context, address string, paths []string) {
 func (r *remote) open(ctx context.Context, address string, req *pb.StorageServiceHoldRequest) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, pbconnect.StorageServiceClient, error) {
 	overQUIC, stopQUIC := context.WithCancelCause(ctx)
 	slow := time.AfterFunc(quicWait, func() { stopQUIC(fmt.Errorf("storage: no answer over QUIC within %v", quicWait)) })
-	service := storageService(r.clients.quic, address)
+	service := NewServiceClient(r.clients.quic, "https://"+address)
 	stream, first, quicErr := r.openHold(overQUIC, service, req)
 	inTime := slow.Stop()
 	if inTime && answered(quicErr) {
@@ -310,7 +311,7 @@ func (r *remote) open(ctx context.Context, address string, req *pb.StorageServic
 	// after the call that began it gives up, keeping its failure for the
 	// next call. Drop it, so the next Hold tries QUIC afresh.
 	r.clients.quic.CloseIdleConnections()
-	service = storageService(r.clients.tcp, address)
+	service = NewServiceClient(r.clients.tcp, "https://"+address)
 	stream, first, err := r.openHold(ctx, service, req)
 	if answered(err) {
 		r.useTCP(ctx, address, quicErr)
@@ -381,35 +382,48 @@ func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
 }
 
 // ended records the end of an attempt with err, after the record was held if
-// wasHeld.
+// wasHeld. The status says it in a few words (holdOutcome); err itself is
+// logged as the hold starts to fail, which, unlike a storage node that is
+// away or not ready, nothing but a fix ends.
 func (r *remote) ended(ctx context.Context, err error, wasHeld bool) {
 	state, detail := holdOutcome(err, wasHeld)
+	failing := false
 	r.update(ctx, func(st *holdStatus) {
+		failing = state == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && (st.state != state || st.detail != detail)
 		*st = holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
 		r.service = nil
 	})
+	if failing {
+		r.log.Warn("storage: a hold failed: "+detail, "container", r.container, "err", err)
+	}
 }
 
-// holdOutcome is the state, and its detail, of a hold that ended with err.
+// holdOutcome is the state of a hold that ended with err, and its detail, a
+// few words for the page. A storage node that refuses the hold as not
+// assigned has records that lag the assignment, or the record's: the hold
+// waits, as for one unprepared.
 func holdOutcome(err error, wasHeld bool) (pb.StorageMountState, string) {
 	if errors.Is(err, io.EOF) {
 		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "the storage node ended the hold"
 	}
 	e, ok := errors.AsType[*connect.Error](err)
 	if !ok || !e.IsRemote() {
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, err.Error()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"
 	}
 	switch e.Code() {
 	case connect.CodeUnavailable:
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, e.Message()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "not ready"
+	case connect.CodePermissionDenied:
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not granted yet"
 	case connect.CodeNotFound:
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, e.Message()
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone"
 	case connect.CodeFailedPrecondition:
 		if !wasHeld {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, e.Message()
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not prepared"
 		}
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node ended the hold"
 	}
-	return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, e.Message()
+	return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node refused it"
 }
 
 // errStopped is why a file operation fails at once once the remote has

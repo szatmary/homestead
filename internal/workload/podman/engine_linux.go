@@ -67,6 +67,7 @@ type engine struct {
 
 	dataDir    string // the homestead account's home
 	podmanPath string // the podman command
+	binary     string // this program, symlinks resolved, which the storage-client runs
 
 	// root is the prefix of the system files the checks read: "" on a node, a
 	// temporary directory in a test.
@@ -84,7 +85,8 @@ type engine struct {
 // New returns the engine for this OS: Podman with systemd, in the manager of
 // the homestead account whose home is dataDir, which connects to its bus on
 // each call that needs it. It is an error if dataDir is not an absolute,
-// clean path of letters, digits, "/", ".", "_" and "-".
+// clean path of letters, digits, "/", ".", "_" and "-", or if this program
+// can't be found, which the storage-client runs.
 func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
 		return nil, err
@@ -93,8 +95,15 @@ func New(dataDir string) (workload.Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the user this process runs as: %w", err)
 	}
+	binary, err := os.Executable()
+	if err == nil {
+		binary, err = filepath.EvalSymlinks(binary)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find this program: %w", err)
+	}
 	e := newEngine(dataDir)
-	e.account, e.accountUID = u.Username, u.Uid
+	e.account, e.accountUID, e.binary = u.Username, u.Uid, binary
 	return e, nil
 }
 
@@ -180,6 +189,10 @@ func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
+func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
+	return bindsStorage(e.dir, name)
+}
+
 // Write writes the container's file, with the engine's keys (render), once
 // the definition passes the allowlist. One that does not is refused: the
 // container's earlier file is removed, as Remove does, so that it does not go
@@ -195,7 +208,11 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir))
+	var paired []string
+	if s.Paired != nil {
+		paired = s.Paired.Paths
+	}
+	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired))
 }
 
 // Remove stops the container's unit, deletes its file and its two log files.
@@ -298,6 +315,68 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 		}
 		return nil
 	})
+}
+
+// StartStorageClient writes the storage-client's unit (storageUnit) in the
+// account's unit directory, and reloads systemd if it changed. It starts the
+// unit if it isn't loaded, or is inactive or failed, and restarts it if its
+// main process runs another program than this one, as after an update: the
+// program it ran is then gone, and /proc names it "(deleted)". A unit in
+// another state, such as activating, is left to it.
+func (e *engine) StartStorageClient(ctx context.Context) error {
+	if err := checkUnitPath("the homestead program", e.binary); err != nil {
+		return fmt.Errorf("start the storage-client: %w", err)
+	}
+	changed, err := writeFileAt(filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName), storageUnit(e.binary, e.dataDir))
+	if err != nil {
+		return fmt.Errorf("start the storage-client: %w", err)
+	}
+	return e.withSystemd(ctx, func(s systemd) error {
+		if changed {
+			if err := s.ReloadContext(ctx); err != nil {
+				return fmt.Errorf("reload systemd: %w", err)
+			}
+		}
+		active, err := property[string](ctx, s, storageUnitName, "Unit", "ActiveState")
+		switch {
+		case isNoSuchUnit(err):
+			active = "inactive"
+		case err != nil:
+			return err
+		}
+		switch active {
+		case "inactive", "failed":
+			if _, err := s.StartUnitContext(ctx, storageUnitName, jobMode, nil); err != nil {
+				return fmt.Errorf("start %s: %w", storageUnitName, err)
+			}
+		case "active":
+			current, err := e.runsThisProgram(ctx, s)
+			if err != nil || current {
+				return err
+			}
+			if _, err := s.RestartUnitContext(ctx, storageUnitName, jobMode, nil); err != nil {
+				return fmt.Errorf("restart %s: %w", storageUnitName, err)
+			}
+		}
+		return nil
+	})
+}
+
+// runsThisProgram reports whether the storage-client's main process runs this
+// program, by its /proc/<pid>/exe.
+func (e *engine) runsThisProgram(ctx context.Context, s systemd) (bool, error) {
+	pid, err := property[uint32](ctx, s, storageUnitName, "Service", "MainPID")
+	if err != nil {
+		return false, err
+	}
+	if pid == 0 {
+		return false, fmt.Errorf("systemd says %s is active, with no main process", storageUnitName)
+	}
+	exe, err := os.Readlink(e.rootPath(fmt.Sprintf("/proc/%d/exe", pid)))
+	if err != nil {
+		return false, fmt.Errorf("read the program %s runs: %w", storageUnitName, err)
+	}
+	return exe == e.binary, nil
 }
 
 func (e *engine) State(ctx context.Context, name string) (workload.UnitState, error) {

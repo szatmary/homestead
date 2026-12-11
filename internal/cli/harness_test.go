@@ -104,6 +104,9 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		ListenPacket: func(addr string) (net.PacketConn, error) {
+			return net.ListenPacket("udp", addr)
+		},
 		Discoverer: &discoverytest.LAN{},
 		GPU:        gpu,
 		Engine:     workloadtest.New(c),

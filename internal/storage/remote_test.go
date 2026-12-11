@@ -2,12 +2,19 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/logtest"
@@ -53,6 +60,36 @@ func (r *remoteTest) waitHeld(t *testing.T) holdStatus {
 // lstat is an LSTAT of the /data folder itself, as its mount makes one.
 func (r *remoteTest) lstat(ctx context.Context) *pb.StorageServiceCallResponse {
 	return r.remote.folder("/data").call(ctx, &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: "."})
+}
+
+// A StorageService client asks for no compression, on a unary call or a
+// stream: on a Pi, the CPU is what's short.
+func TestServiceClientAsksForNoCompression(t *testing.T) {
+	headers := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Clone()
+		http.Error(w, "the test answers nothing", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	service := NewServiceClient(srv.Client(), srv.URL)
+	if _, err := service.Prepare(t.Context(), &pb.StorageServicePrepareRequest{}); err == nil {
+		t.Fatal("Prepare = nil, want the test server's refusal")
+	}
+	stream, err := service.Hold(t.Context(), &pb.StorageServiceHoldRequest{})
+	if err == nil {
+		_, err = stream.Receive()
+	}
+	if err == nil {
+		t.Fatal("Hold = nil, want the test server's refusal")
+	}
+	for range 2 {
+		h := <-headers
+		for _, key := range []string{"Accept-Encoding", "Connect-Accept-Encoding", "Grpc-Accept-Encoding", "Content-Encoding", "Connect-Content-Encoding"} {
+			if v := h.Get(key); strings.Contains(v, "gzip") {
+				t.Errorf("a call has %s: %s, want no compression", key, v)
+			}
+		}
+	}
 }
 
 func TestHoldUsesQUIC(t *testing.T) {
@@ -154,5 +191,36 @@ func TestRemoteSurvivesBlip(t *testing.T) {
 	}
 	if again := r.remote.status(); again.generation == first.generation {
 		t.Errorf("the record wasn't held again after the outage: %+v", again)
+	}
+}
+
+// Each end of a hold has its state, and a few words for the page: the raw
+// error never reaches it. A storage node that refuses the hold because its
+// records lag the assignment reads as waiting, not failed.
+func TestHoldOutcome(t *testing.T) {
+	remote := func(code connect.Code) error {
+		return fmt.Errorf("hold: %w", connect.NewError(code, "storage: raw text").WithRemote())
+	}
+	for _, c := range []struct {
+		name    string
+		err     error
+		wasHeld bool
+		state   pb.StorageMountState
+		detail  string
+	}{
+		{"end of stream", io.EOF, true, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "the storage node ended the hold"},
+		{"no answer", errors.New("dial: connection refused"), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"},
+		{"local error", connect.NewError(connect.CodeUnavailable, "storage: raw text"), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "no answer"},
+		{"not ready", remote(connect.CodeUnavailable), false, pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "not ready"},
+		{"not assigned", remote(connect.CodePermissionDenied), false, pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not granted yet"},
+		{"missing", remote(connect.CodeNotFound), false, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone"},
+		{"not made", remote(connect.CodeFailedPrecondition), false, pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED, "not prepared"},
+		{"taken over", remote(connect.CodeFailedPrecondition), true, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node ended the hold"},
+		{"refused", remote(connect.CodeInvalidArgument), false, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the storage node refused it"},
+	} {
+		state, detail := holdOutcome(c.err, c.wasHeld)
+		if state != c.state || detail != c.detail {
+			t.Errorf("%s: holdOutcome = %v, %q; want %v, %q", c.name, state, detail, c.state, c.detail)
+		}
 	}
 }

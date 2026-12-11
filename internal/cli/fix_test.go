@@ -189,7 +189,7 @@ func TestFixGoesOnWhenTheDaemonDoesNotAnswer(t *testing.T) {
 	u := userOn(t, shortDir(t)) // no daemon
 	m.setUp(u, true, true)
 	r := u.run("y\n", "fix")
-	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (unavailable: dial unix ", "), so they aren't checked.\n", "apt-get install -y podman")
+	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (\"unavailable: dial unix ", "\"), so they aren't checked.\n", "apt-get install -y podman")
 	if r.code != 0 || strings.Join(m.ran, "|") != strings.Join(installPodman, "|") {
 		t.Errorf("homestead fix = %v, ran %q; want the package fix run", r, m.ran)
 	}

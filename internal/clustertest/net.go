@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // network is an in-memory network of nodes, each listening on its node
@@ -257,3 +259,92 @@ type nodeAddr string
 
 func (a nodeAddr) Network() string { return "clustertest" }
 func (a nodeAddr) String() string  { return string(a) }
+
+// listenPacket is a node's Config.ListenPacket: a UDP socket at addr that
+// carries no datagram. The network simulates no QUIC, which only paired
+// storage's own process calls over.
+func listenPacket(addr string) (net.PacketConn, error) {
+	return &packetConn{addr: nodeAddr(addr), closed: make(chan struct{}), deadlineSet: make(chan struct{})}, nil
+}
+
+// packetConn is a UDP socket that sends nothing and receives nothing: a read
+// waits until the socket is closed, or its read deadline passes.
+type packetConn struct {
+	addr      nodeAddr
+	closeOnce sync.Once
+	closed    chan struct{}
+
+	mu           sync.Mutex
+	readDeadline time.Time
+	deadlineSet  chan struct{} // closed, and replaced, as the read deadline changes
+}
+
+func (p *packetConn) ReadFrom([]byte) (int, net.Addr, error) {
+	for {
+		p.mu.Lock()
+		deadline, set := p.readDeadline, p.deadlineSet
+		p.mu.Unlock()
+		if err := p.await(deadline, set); err != nil {
+			return 0, nil, err
+		}
+	}
+}
+
+// await waits until the socket is closed, deadline passes, or the deadline
+// is set again (set closes): it returns the error a read then returns, or
+// nil for a new deadline.
+func (p *packetConn) await(deadline time.Time, set <-chan struct{}) error {
+	var passed <-chan time.Time
+	if !deadline.IsZero() {
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			return os.ErrDeadlineExceeded
+		}
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		passed = timer.C
+	}
+	select {
+	case <-p.closed:
+		return net.ErrClosed
+	case <-passed:
+		return os.ErrDeadlineExceeded
+	case <-set:
+		return nil
+	}
+}
+
+// WriteTo drops b, as a network that loses every datagram does.
+func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
+	select {
+	case <-p.closed:
+		return 0, net.ErrClosed
+	default:
+		return len(b), nil
+	}
+}
+
+func (p *packetConn) Close() error {
+	p.closeOnce.Do(func() { close(p.closed) })
+	return nil
+}
+
+func (p *packetConn) LocalAddr() net.Addr { return p.addr }
+
+func (p *packetConn) SetDeadline(t time.Time) error { return p.SetReadDeadline(t) }
+
+func (p *packetConn) SetReadDeadline(t time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.readDeadline = t
+	close(p.deadlineSet)
+	p.deadlineSet = make(chan struct{})
+	return nil
+}
+
+func (p *packetConn) SetWriteDeadline(time.Time) error { return nil }
+
+// SetReadBuffer and SetWriteBuffer do nothing: with them, QUIC takes the
+// socket's buffers as large enough, and logs no warning.
+func (p *packetConn) SetReadBuffer(int) error  { return nil }
+func (p *packetConn) SetWriteBuffer(int) error { return nil }

@@ -47,12 +47,13 @@ func (c *invocation) fix(args []string) error {
 		ports = resp.GetPorts()
 	} else {
 		// Of the daemon's answer, only its code: its text is not for root's
-		// terminal.
-		var why any = err
+		// terminal. Any other error is quoted, as it may carry text from the
+		// other end of the socket.
+		why := strconv.Quote(err.Error())
 		if a, ok := answer(err); ok {
-			why = a.Code()
+			why = a.Code().String()
 		}
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%v), so they aren't checked.\n", why)
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%s), so they aren't checked.\n", why)
 	}
 	fixes, err := c.fixes(ports)
 	if err != nil {

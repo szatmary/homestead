@@ -18,6 +18,12 @@ const (
 	unitPath = "/etc/systemd/system/" + unitName
 )
 
+// fuseConfPath is FUSE's configuration, which lets a user who is not root
+// mount for other users only with a line user_allow_other: the account's
+// storage-client mounts the containers' paired storage, which their own
+// users reach.
+const fuseConfPath = "/etc/fuse.conf"
+
 const (
 	// managerPoll and managerWait are how often, and for how long, install
 	// asks whether the account's systemd user manager runs.
@@ -26,7 +32,8 @@ const (
 )
 
 // install sets up the homestead account, its data directory and its linger,
-// writes the unit, and restarts the service, as the steps of Install on Linux.
+// lets the account mount FUSE for other users, writes the unit, and restarts
+// the service, as the steps of Install on Linux.
 func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	uid, err := ensureAccount(ctx, h, dataDir)
 	if err != nil {
@@ -39,6 +46,9 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	if err := awaitManager(ctx, h, uid); err != nil {
+		return err
+	}
+	if err := allowOtherFUSE(h); err != nil {
 		return err
 	}
 	changed, err := writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode)
@@ -54,6 +64,28 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	return h.run(ctx, "systemctl", "restart", unitName)
+}
+
+// allowOtherFUSE adds the line user_allow_other to /etc/fuse.conf, unless
+// one is there, not commented out; with no file, it makes one, 0644, of that
+// line. Uninstall leaves it: another program may rely on it.
+func allowOtherFUSE(h Host) error {
+	path := h.path(fuseConfPath)
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("service: read %s: %w", fuseConfPath, err)
+	}
+	text := string(old)
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) == "user_allow_other" {
+			return nil
+		}
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	_, err = writeIfChanged(path, text+"user_allow_other\n", fileMode)
+	return err
 }
 
 // awaitManager waits until the account's systemd user manager runs, which
@@ -82,20 +114,14 @@ func awaitManager(ctx context.Context, h Host, uid int) error {
 
 // uninstall stops the service, keeps systemd from starting it at boot,
 // removes its unit, has systemd read its units again, and says what it left,
-// by the account's entry in /etc/passwd.
+// by the account's entry in /etc/passwd. With no entry, it still removes the
+// service, and then says it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
-	}
-	entry, found, err := h.lookup()
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("service: %s is not in /etc/passwd", accountName)
 	}
 	if err := h.run(ctx, "systemctl", "disable", "--now", unitName); err != nil {
 		return err
@@ -105,6 +131,13 @@ func uninstall(ctx context.Context, h Host) error {
 	}
 	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
+	}
+	entry, found, err := h.lookup()
+	if err != nil {
+		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %s is not in /etc/passwd", accountName)
 	}
 	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
 	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", entry.home}))

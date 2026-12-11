@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -78,6 +80,34 @@ type Spec struct {
 	Quadlet []byte
 	Ports   []quadlet.HostPort // the host ports its file publishes
 	Devices []devices.Share    // the shares its file names in Device=
+	Paired  *Paired            // its paired storage; nil if it has none
+}
+
+// Paired is a container's paired storage: the folders of Paths, kept on the
+// storage node Node, under the paired record Record.
+type Paired struct {
+	Node   uuid.UUID
+	Paths  []string  // the paths in the container
+	Record uuid.UUID // the nil UUID until the leader writes the record
+	// Prepared says the record holds every path's folder as made: until it
+	// does, the storage node is not asked for it.
+	Prepared bool
+}
+
+// StorageState is how a container's paired storage stands on this node.
+type StorageState struct {
+	Ready  bool      // every path is mounted, and the record held
+	Detail string    // why it isn't ready, as the page shows it
+	Since  time.Time // when it was last held: a container started before is restarted
+}
+
+// Storage holds the paired storage of this node's containers.
+type Storage interface {
+	// Hold has this node hold the paired storage of each container in list
+	// that has one, and lets go of any other, and returns the state of each
+	// such container, by name, and of no other. Its error is the node's:
+	// none of the containers' states is known.
+	Hold(ctx context.Context, list []Spec) (map[string]StorageState, error)
 }
 
 // lowPorts returns the ports of s below start, ascending, without repeats.
@@ -161,6 +191,10 @@ type Engine interface {
 	// Installed returns the names of the containers whose files Homestead
 	// wrote.
 	Installed(ctx context.Context) ([]string, error)
+	// Paired says whether the container's file, as installed, binds paired
+	// storage: what a pass with no list yet knows of it (Reconciler). A
+	// missing file binds none.
+	Paired(ctx context.Context, name string) (bool, error)
 	// Write writes the file of s, unless it holds that already: changed
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.
@@ -191,6 +225,12 @@ type Engine interface {
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)
+	// StartStorageClient makes the storage-client run as a unit of its own,
+	// which holds the mounts of paired storage (Storage): it writes the
+	// unit, reloading if it changed, starts it if it isn't running, and
+	// restarts it if it runs another program than this one, as after an
+	// update.
+	StartStorageClient(ctx context.Context) error
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which
 	// reads them all (spec §6.12). Its answer gives a reason for any

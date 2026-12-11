@@ -1,6 +1,7 @@
 // Package workloadtest gives tests a workload.Engine in memory, which runs
-// nothing on the machine: for the tests of the reconciler, of the daemon,
-// and of what runs daemons. Only tests import it.
+// nothing on the machine, for the tests of the reconciler, of the daemon, and
+// of what runs daemons; and a workload.Storage in memory, for the
+// reconciler's. Only tests import it.
 package workloadtest
 
 import (
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -37,6 +39,7 @@ type Engine struct {
 	mu        sync.Mutex
 	checks    []doctor.Check
 	files     map[string][]byte             // by container
+	paired    map[string]bool               // the containers whose files bind paired storage
 	units     map[string]workload.UnitState // by container
 	foreign   map[string]bool               // the containers whose files Homestead did not write
 	noUnit    map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
@@ -44,7 +47,7 @@ type Engine struct {
 	failures  map[string]failedRun          // by container
 	portStart uint16
 	portErr   error    // what PortStart returns besides
-	calls     []string // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
+	calls     []string // since the last Take: "Checks", "Installed", "Paired a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
 	during    map[string]func(ctx context.Context) error
 	devices   []devices.Device // what Devices returns
 }
@@ -66,6 +69,7 @@ func New(c clock.Clock) *Engine {
 		clock:    c,
 		checks:   CanRun,
 		files:    map[string][]byte{},
+		paired:   map[string]bool{},
 		units:    map[string]workload.UnitState{},
 		foreign:  map[string]bool{},
 		noUnit:   map[string]workload.Refusal{},
@@ -106,6 +110,17 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
+// Paired says whether the file of the container name binds paired storage:
+// whether the spec it was written or installed from has some.
+func (e *Engine) Paired(ctx context.Context, name string) (bool, error) {
+	if err := e.call(ctx, "Paired "+name); err != nil {
+		return false, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.paired[name], nil
+}
+
 // Write writes s's file, unless a file Homestead did not write has its name
 // (SetForeign): that is workload.ErrForeignFile.
 func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
@@ -117,10 +132,10 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if e.foreign[s.Name] {
 		return false, workload.ErrForeignFile
 	}
-	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) {
+	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && e.paired[s.Name] == (s.Paired != nil) {
 		return false, nil
 	}
-	e.files[s.Name] = slices.Clone(s.Quadlet)
+	e.files[s.Name], e.paired[s.Name] = slices.Clone(s.Quadlet), s.Paired != nil
 	return true, nil
 }
 
@@ -131,6 +146,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.files, name)
+	delete(e.paired, name)
 	delete(e.units, name)
 	return nil
 }
@@ -252,6 +268,12 @@ func (e *Engine) Devices(ctx context.Context) ([]devices.Device, error) {
 	return slices.Clone(e.devices), nil
 }
 
+// StartStorageClient does nothing but its call: the fake runs no
+// storage-client.
+func (e *Engine) StartStorageClient(ctx context.Context) error {
+	return e.call(ctx, "StartStorageClient")
+}
+
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
 // set it when Refusals ran. Asking its answer for a container that SetNoUnit
 // did not set panics: the test met a unit not found that it did not expect.
@@ -286,7 +308,7 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.files[s.Name] = slices.Clone(s.Quadlet)
+	e.files[s.Name], e.paired[s.Name] = slices.Clone(s.Quadlet), s.Paired != nil
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
 	}
@@ -413,5 +435,93 @@ func (e *Engine) Take() []string {
 	defer e.mu.Unlock()
 	calls := e.calls
 	e.calls = nil
+	return calls
+}
+
+// Storage is a workload.Storage in memory: the state of each container's
+// paired storage, as Set sets it, which Hold returns for each container of
+// its list that has paired storage, or the error SetErr sets. It records each
+// Hold: "Hold" and the names of its containers with paired storage, as
+// "Hold a b". During may make a Hold do something more. It is safe to use
+// from several goroutines at once.
+type Storage struct {
+	mu     sync.Mutex
+	states map[string]workload.StorageState // by container
+	err    error
+	calls  []string
+	during func(ctx context.Context) error
+}
+
+var _ workload.Storage = (*Storage)(nil)
+
+// NewStorage returns a Storage that has no state set for any container.
+func NewStorage() *Storage {
+	return &Storage{states: map[string]workload.StorageState{}}
+}
+
+// Hold returns the state Set set for each container in list with paired
+// storage, once what During set has run; or SetErr's error. A container with
+// paired storage that Set did not set panics: the test met storage it did not
+// expect.
+func (s *Storage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
+	var names []string
+	for _, spec := range list {
+		if spec.Paired != nil {
+			names = append(names, spec.Name)
+		}
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, strings.Join(append([]string{"Hold"}, names...), " "))
+	during := s.during
+	s.mu.Unlock()
+	if during != nil {
+		if err := during(ctx); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, s.err
+	}
+	states := make(map[string]workload.StorageState, len(names))
+	for _, name := range names {
+		st, ok := s.states[name]
+		if !ok {
+			panic("workloadtest: Hold was given container " + name + ", whose storage Set did not set")
+		}
+		states[name] = st
+	}
+	return states, nil
+}
+
+// Set makes Hold return st for the container name from now on.
+func (s *Storage) Set(name string, st workload.StorageState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.states[name] = st
+}
+
+// SetErr makes Hold fail with err from now on; nil ends it.
+func (s *Storage) SetErr(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
+// During makes f run as Hold runs, from now on, with its context: f's error
+// is Hold's. A nil f runs nothing again.
+func (s *Storage) During(f func(ctx context.Context) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.during = f
+}
+
+// Take returns the Holds made since the last Take, in order.
+func (s *Storage) Take() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	calls := s.calls
+	s.calls = nil
 	return calls
 }

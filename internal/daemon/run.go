@@ -28,14 +28,14 @@ import (
 // heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads). A member that holds a store also keeps it in step with its
-// peers' (replicator), runs the leader's housekeeping, places the cluster's
-// containers, reads the platforms of their images, and claims the cluster's
-// name, while it leads (housekeep, runPlacer, runPlatformReader,
-// holdClusterName), keeps what it holds in memory in step with its store,
-// watches its own role (watchRole), and seals its store once it holds the
-// data key (sealStore); a worker follows the member list instead
-// (followMembers). Run returns nil once ctx has ended and everything it
+// runWorkloads), with the paired storage they keep (seedPaired). A member
+// that holds a store also keeps it in step with its peers' (replicator), runs
+// the leader's housekeeping, places the cluster's containers, reads the
+// platforms of their images, and claims the cluster's name, while it leads
+// (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
+// holds in memory in step with its store, watches its own role (watchRole),
+// and seals its store once it holds the data key (sealStore); a worker
+// follows the member list instead (followMembers). Run returns nil once ctx has ended and everything it
 // started has stopped, the calls it was serving included; its containers run
 // on (spec §6.4, "Leaving").
 //
@@ -110,6 +110,12 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
+	// QUIC listens on UDP at the address and port the TCP listener is at,
+	// which ListenAddr may leave to the system.
+	pc, err := c.cfg.ListenPacket(ln.Addr().String())
+	if err != nil {
+		return errors.Join(fmt.Errorf("daemon: run: listen for QUIC on %s: %w", ln.Addr(), err), ln.Close())
+	}
 	c.listening.happened()
 
 	// The port serves from as soon as it listens, and waits for nothing
@@ -124,6 +130,12 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("the server", func() error {
 		if err := port.srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("daemon: serve on %s: %w", c.cfg.ListenAddr, err)
+		}
+		return nil
+	})
+	tasks.start("the QUIC server", func() error {
+		if err := port.quic.Serve(pc); !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("daemon: serve QUIC on %s: %w", c.cfg.ListenAddr, err)
 		}
 		return nil
 	})
@@ -144,6 +156,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
+	tasks.start("paired storage seed", func() error { return c.seedPaired(ctx) })
 	tasks.start("leaving", func() error {
 		select {
 		case <-ctx.Done():
@@ -169,11 +182,14 @@ func (c *Core) runRole(ctx context.Context) error {
 
 	<-ctx.Done()
 	stopErr := c.stopPort(port)
-	err = tasks.wait() // the server's task among them: no connection opens from here
+	err = tasks.wait() // the servers' tasks among them: no connection opens from here
 	port.served.closeAndWait()
 	c.client.CloseIdleConnections()
 	if stopErr != nil {
 		err = errors.Join(err, fmt.Errorf("daemon: stop the server: %w", stopErr))
+	}
+	if closeErr := pc.Close(); closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("daemon: close the QUIC socket: %w", closeErr))
 	}
 	return err
 }
@@ -210,10 +226,11 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // handler is the handler of this node's port, which routes each request by
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
-//     checks (transport.RequireNode): PeerService, and then the public
-//     services, which a member reaches the leader's through, to relay a
-//     joining node's calls (join.Server), and to forward a public API call
-//     (api.Forwarder).
+//     checks (transport.RequireNode): PeerService, StorageService, which
+//     serves the paired storage this node keeps (paired.go), and then the
+//     public services, which a member reaches the leader's through, to
+//     relay a joining node's calls (join.Server), and to forward a public
+//     API call (api.Forwarder).
 //   - Any other goes to the public services alone: JoinService, the public
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
@@ -239,6 +256,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
+	pbconnect.RegisterStorageServiceHandler(node, c.storageServer)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node)
 	services.Handle("/", publicMux)
@@ -462,10 +480,11 @@ func (c *Core) selfStatus() membership.Status {
 }
 
 // watchStore takes in every record stored while the node runs (applied),
-// until ctx ends. It wakes housekeeping after each change to a node record or
-// a key wrap, and the placer after each change to a workload, node or
-// assignment record. A record it cannot take in is an error: the node's
-// member view, keyring, or probation period would no longer match its store.
+// until ctx ends. It wakes housekeeping after each change to a node,
+// workload or paired record, or a key wrap, and the placer after each change
+// to a workload, node or assignment record. A record it cannot take in is an
+// error: the node's member view, keyring, or probation period would no longer
+// match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
 		select {
@@ -482,9 +501,12 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindNode:
 				c.wakeHousekeeping()
 				c.wakePlacer()
-			case store.KindKeyWrap:
+			case store.KindKeyWrap, store.KindPaired:
 				c.wakeHousekeeping()
-			case store.KindWorkload, store.KindAssignment:
+			case store.KindWorkload:
+				c.wakeHousekeeping()
+				c.wakePlacer()
+			case store.KindAssignment:
 				c.wakePlacer()
 			}
 		}

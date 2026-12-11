@@ -4,14 +4,81 @@ package storage
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
+
+// As it starts, the storage-client removes each mount point an earlier one
+// left that isn't mounted, as after a power loss: a unit started outside the
+// reconciler would bind it, and what the unit wrote there would be hidden
+// under the mount later. A point that is mounted, or holds anything, stays,
+// and is logged.
+func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
+	needFUSE(t)
+	dir := t.TempDir()
+	point := func(container, name string) string {
+		t.Helper()
+		p := filepath.Join(nodefiles.PairedMountsDir(dir), container, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	left, written, mounted := point("web", "left"), point("web", "written"), point("db", "mounted")
+	if err := os.WriteFile(filepath.Join(written, "data"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := openFolder(t.TempDir(), newHandleSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := mountFUSE(mounted, folder, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := errors.Join(server.Unmount(), folder.close()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	lines := &logtest.Lines{}
+	if err := clearDeadMounts(dir, slog.New(lines)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the mount point left unmounted: %v; want it removed", err)
+	}
+	if _, err := os.Stat(filepath.Join(written, "data")); err != nil {
+		t.Errorf("the file in the mount point a unit wrote to: %v; want it kept", err)
+	}
+	if mountedDev, parentDev := deviceOf(t, mounted), deviceOf(t, filepath.Dir(mounted)); mountedDev == parentDev {
+		t.Errorf("the mount point still mounted is on its parent's device: want it left mounted")
+	}
+	got := lines.Take()
+	if len(got) != 2 || !strings.Contains(strings.Join(got, "\n"), "mount_point="+written) || !strings.Contains(strings.Join(got, "\n"), "mount_point="+mounted) {
+		t.Errorf("logged %q, want a line for each mount point kept", got)
+	}
+}
+
+// deviceOf returns the device of the file system path is on.
+func deviceOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint64(info.Sys().(*syscall.Stat_t).Dev)
+}
 
 // syncMounts sets the mounts client wants, and returns its answer.
 func syncMounts(t *testing.T, client pbconnect.StorageClientServiceClient, mounts ...*pb.StorageMount) []*pb.StorageMountStatus {
@@ -88,7 +155,9 @@ func TestSyncLocalMissing(t *testing.T) {
 	s := newServerTest(t)
 	client := runClient(t, s.storage)
 	syncMounts(t, client, s.mountOf("", "/data"))
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING)
+	if st := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING); st.GetDetail() != "a folder is gone" {
+		t.Errorf("the mount's detail is %q, want a few words for the page", st.GetDetail())
+	}
 	if _, err := os.Lstat(nodefiles.PairedMountPoint(s.storage.dir, "db", "/data")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mount point is %v, want nothing mounted", err)
 	}

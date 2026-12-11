@@ -329,6 +329,42 @@ func TestWithKey(t *testing.T) {
 	}
 }
 
+func TestWithLine(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"keeps the key's other lines", "[Container]\nVolume=/a:/a\nImage=r.io/x\n", "[Container]\nVolume=/a:/a\nImage=r.io/x\nVolume=/m:/data\n"},
+		{"adds the section", "[Unit]\nDescription=x\n", "[Unit]\nDescription=x\n\n[Container]\nVolume=/m:/data\n"},
+		{"keeps CRLF", "[Container]\r\nVolume=/a:/a\r\n[Service]\r\n", "[Container]\r\nVolume=/a:/a\r\nVolume=/m:/data\r\n[Service]\r\n"},
+		{"no final line ending", "[Container]\r\nImage=r.io/x", "[Container]\r\nImage=r.io/x\r\nVolume=/m:/data\r\n"},
+	} {
+		if got := string(WithLine([]byte(tc.in), "Container", "Volume", "/m:/data")); got != tc.want {
+			t.Errorf("%s: WithLine = %q; want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestHasLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{"has it", "# a comment\n[Unit]\nBindsTo=b.service\n[Container]\nImage=r.io/x\n", true},
+		{"has it with CRLF", "[Unit]\r\nBindsTo=b.service\r\n", true},
+		{"has it continued", "[Unit]\nBindsTo=\\\nb.service\n", true},
+		{"a longer value", "[Unit]\nBindsTo=b.service \\\nc.service\n", false},
+		{"in another section", "[Service]\nBindsTo=b.service\n", false},
+		{"another value", "[Unit]\nBindsTo=c.service\n", false},
+		{"commented out", "[Unit]\n#BindsTo=b.service\n", false},
+	} {
+		got, err := HasLine([]byte(tc.in), "Unit", "BindsTo", "b.service")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: HasLine = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := HasLine([]byte("Image=r.io/x\n"), "Unit", "BindsTo", "b.service"); err == nil {
+		t.Error("HasLine of a file that is no unit file gave no error")
+	}
+}
+
 func TestCheckPairedStorage(t *testing.T) {
 	const node = "PairedStorageNode=" + nodeA + "\n"
 	ok := map[string]Paired{
@@ -357,6 +393,9 @@ func TestCheckPairedStorage(t *testing.T) {
 		{"[Homestead]\nPairedStorage=/data/\n" + node, 2, "PairedStorage=/data/ is not a clean path: write /data"},
 		{"[Homestead]\nPairedStorage=/data/../x\n" + node, 2, "PairedStorage=/data/../x is not a clean path: write /x"},
 		{"[Homestead]\nPairedStorage=/\n" + node, 2, "PairedStorage= can't be /"},
+		{"[Homestead]\nPairedStorage=/data:x\n" + node, 2, "PairedStorage=/data:x has a colon, which Volume= would split"},
+		{"[Homestead]\nPairedStorage=/data/%h\n" + node, 2, "PairedStorage=/data/%h has a % or $, which systemd would expand"},
+		{"[Homestead]\nPairedStorage=/data/${HOME}\n" + node, 2, "PairedStorage=/data/${HOME} has a % or $, which systemd would expand"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorage=/data\n" + node, 3, "PairedStorage=/data is set twice"},
 		{"[Homestead]\nPairedStorage=/data\n" + node + node, 4, "PairedStorageNode= is set twice"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorageNode=abc\n", 3, `PairedStorageNode= has "abc", which is not a node ID`},

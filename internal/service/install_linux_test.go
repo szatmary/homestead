@@ -28,6 +28,11 @@ func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	t.Helper()
 	f := &fakeHost{t: t}
 	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out}
+	// The root's mode, whatever the umask made it (0775 under the Pi's 002),
+	// is a root directory's: Install checks the data directory's parents.
+	if err := os.Chmod(f.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "var/lib"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
@@ -90,6 +95,21 @@ func (f *fakeHost) installed(t *testing.T) {
 	}
 }
 
+// Install refuses a data directory with a parent that group or others may
+// write, before it runs anything (checkDataDirParents).
+func TestInstallRefusesADataDirectoryOthersMayReach(t *testing.T) {
+	f := newFakeHost(t, "")
+	if err := os.Chmod(f.path("/var/lib"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.install(); err == nil || !strings.Contains(err.Error(), "directory /var/lib ") {
+		t.Errorf("Install with /var/lib 0777 = %v, want it refused, naming /var/lib", err)
+	}
+	if len(f.commands) != 0 {
+		t.Errorf("the refused Install ran %q, want nothing", f.commands)
+	}
+}
+
 const useradd = "useradd --system --add-subids-for-system -K SUB_UID_COUNT=4194304 -K SUB_GID_COUNT=4194304 --user-group --no-create-home --home-dir /var/lib/homestead --shell /usr/sbin/nologin homestead"
 
 func TestInstallOnAFreshMachine(t *testing.T) {
@@ -143,6 +163,32 @@ func TestInstallTwice(t *testing.T) {
 	}
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Install lets the account's storage-client mount FUSE for other users, the
+// containers' (user_allow_other in /etc/fuse.conf): it makes the file, 0644,
+// if there is none, adds the line if only a commented one is there, and
+// leaves a file that has it alone.
+func TestInstallAllowsOtherFUSE(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"absent", "", "user_allow_other\n"},
+		{"commented out", "# mount_max = 1000\n#user_allow_other", "# mount_max = 1000\n#user_allow_other\nuser_allow_other\n"},
+		{"present", "mount_max = 1000\nuser_allow_other\n", "mount_max = 1000\nuser_allow_other\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeHost(t, "")
+			if tc.before != "" {
+				f.write(fuseConfPath, tc.before)
+			}
+			f.installed(t)
+			if got := f.read(fuseConfPath); got != tc.after {
+				t.Errorf("/etc/fuse.conf holds %q, want %q", got, tc.after)
+			}
+			if fi, err := os.Stat(f.path(fuseConfPath)); err != nil || fi.Mode().Perm() != 0o644 {
+				t.Errorf("/etc/fuse.conf's mode: %v, %v; want 0644", fi.Mode().Perm(), err)
+			}
+		})
 	}
 }
 
@@ -230,16 +276,22 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	}
 }
 
-// With no account, its home is unknown: uninstall says so, and changes
-// nothing.
+// With no account, uninstall still stops the service and removes its unit;
+// it then says the account is missing, so its home is unknown.
 func TestUninstallWithNoAccount(t *testing.T) {
 	f := newFakeHost(t, "")
 	f.installed(t)
 	f.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
 	f.commands = nil
 	err := Uninstall(context.Background(), f.Host)
-	if err == nil || !strings.Contains(err.Error(), "homestead is not in /etc/passwd") || len(f.commands) != 0 {
-		t.Errorf("Uninstall = %v, ran %q; want it to name the missing account, and run nothing", err, f.commands)
+	if err == nil || !strings.Contains(err.Error(), "homestead is not in /etc/passwd") {
+		t.Errorf("Uninstall = %v, want it to name the missing account", err)
+	}
+	if want := []string{"systemctl disable --now homestead.service", "systemctl daemon-reload"}; !slices.Equal(f.commands, want) {
+		t.Errorf("the commands were %q, want %q", f.commands, want)
+	}
+	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unit after uninstall: %v, want it gone", err)
 	}
 }
 

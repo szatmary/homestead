@@ -1,9 +1,9 @@
 // Package cli is Homestead's command-line tool (spec §5): every command of
-// the homestead binary but the node's own, `homestead daemon`, `install` and
-// `uninstall`, which cmd/homestead runs. It also holds what every command of
-// the binary shares, the node's own too: the usage, the parser of a command
-// line, --data-dir, the usage error, and the exit status of an error. Its
-// files:
+// the homestead binary but the node's own, `homestead daemon`,
+// `storage-client`, `install` and `uninstall`, which cmd/homestead runs. It
+// also holds what every command of the binary shares, the node's own too:
+// the usage, the parser of a command line, --data-dir, the usage error, and
+// the exit status of an error. Its files:
 //   - cli.go: Run, the commands' table, the usage, how a command line is
 //     parsed, and how a command's error makes the exit status;
 //   - input.go: what a command reads from standard input;
@@ -44,6 +44,9 @@ const Usage = `usage:
   homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
                                        or to FILE, which it rotates at 10 MiB
+  homestead storage-client [--data-dir DIR]
+                                       mount the paired storage of the node's
+                                       containers; the daemon starts it
   sudo homestead install [--data-dir DIR]
                                        make the homestead account, and run the node as
                                        the system service, as that account

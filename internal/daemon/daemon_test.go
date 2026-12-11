@@ -94,6 +94,9 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		ListenPacket: func(addr string) (net.PacketConn, error) {
+			return net.ListenPacket("udp", addr)
+		},
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(c),

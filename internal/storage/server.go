@@ -21,7 +21,9 @@ import (
 
 // Server is StorageService: it serves the paired storage this node keeps,
 // in its data directory, to the node its gate admits. It must be served
-// behind transport.RequireNode, which names the calling node.
+// behind transport.RequireNode, which names the calling node to Hold and
+// Call. Prepare and Erase ask for no calling node: the leader's daemon calls
+// them in process when it is the storage node.
 type Server struct {
 	dir     string
 	gate    *Gate
@@ -206,10 +208,7 @@ func (s *Server) folder(g grant, path string) (*folder, error) {
 	return f, nil
 }
 
-func (s *Server) Prepare(ctx context.Context, req *pb.StorageServicePrepareRequest) (*pb.StorageServicePrepareResponse, error) {
-	if _, err := caller(ctx); err != nil {
-		return nil, err
-	}
+func (s *Server) Prepare(_ context.Context, req *pb.StorageServicePrepareRequest) (*pb.StorageServicePrepareResponse, error) {
 	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err
@@ -235,10 +234,7 @@ func (s *Server) Prepare(ctx context.Context, req *pb.StorageServicePrepareReque
 	return &pb.StorageServicePrepareResponse{Created: created}, nil
 }
 
-func (s *Server) Erase(ctx context.Context, req *pb.StorageServiceEraseRequest) (*pb.StorageServiceEraseResponse, error) {
-	if _, err := caller(ctx); err != nil {
-		return nil, err
-	}
+func (s *Server) Erase(_ context.Context, req *pb.StorageServiceEraseRequest) (*pb.StorageServiceEraseResponse, error) {
 	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err

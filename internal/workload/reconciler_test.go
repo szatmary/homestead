@@ -64,11 +64,12 @@ func failWith(err error) func(context.Context) error {
 // harness is a Reconciler over an engine in memory and a fake clock, in a
 // synctest bubble: each step waits until the reconciler is idle again.
 type harness struct {
-	t      *testing.T
-	clock  *clock.Fake
-	engine *workloadtest.Engine
-	lines  *logtest.Lines
-	r      *workload.Reconciler
+	t       *testing.T
+	clock   *clock.Fake
+	engine  *workloadtest.Engine
+	storage *workloadtest.Storage
+	lines   *logtest.Lines
+	r       *workload.Reconciler
 
 	cancel context.CancelFunc // ends Run
 	done   chan error         // Run's return
@@ -80,7 +81,8 @@ func reconcile(t *testing.T, test func(x *harness)) {
 		c := clock.NewFake(t0)
 		lines := &logtest.Lines{}
 		e := workloadtest.New(c)
-		x := &harness{t: t, clock: c, engine: e, lines: lines, r: workload.NewReconciler(e, c, slog.New(lines))}
+		s := workloadtest.NewStorage()
+		x := &harness{t: t, clock: c, engine: e, storage: s, lines: lines, r: workload.NewReconciler(e, s, c, slog.New(lines))}
 		test(x)
 		if x.cancel == nil {
 			t.Fatal("the test never started the reconciler")
@@ -118,12 +120,12 @@ func (x *harness) wantCalls(want ...string) {
 	}
 }
 
-// wantActions is wantCalls, but for the calls that only read: Installed and
-// State.
+// wantActions is wantCalls, but for the calls that only read: Installed,
+// Paired and State.
 func (x *harness) wantActions(want ...string) {
 	x.t.Helper()
 	got := slices.DeleteFunc(x.engine.Take(), func(call string) bool {
-		return call == "Installed" || strings.HasPrefix(call, "State ")
+		return call == "Installed" || strings.HasPrefix(call, "Paired ") || strings.HasPrefix(call, "State ")
 	})
 	if !slices.Equal(got, want) {
 		x.t.Errorf("the engine's actions are %q, want %q", got, want)
@@ -155,7 +157,7 @@ func TestNoListYetStartsInstalledWritesNothing(t *testing.T) {
 		x.engine.Install(spec("b", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantCalls("Installed", "State a", "Start a", "State a", "State b")
+		x.wantCalls("Installed", "Paired a", "State a", "Start a", "State a", "Paired b", "State b")
 		x.wantStatuses(running("a", t0, 0), running("b", before, 0))
 
 		x.after(workload.PassInterval)
@@ -1190,7 +1192,7 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 // containers name it.
 func TestReconcilerShares(t *testing.T) {
 	c := clock.NewFake(t0)
-	r := workload.NewReconciler(workloadtest.New(c), c, slog.New(&logtest.Lines{}))
+	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
 	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
@@ -1218,6 +1220,182 @@ func TestAPortStartErrorIsTakenAs1024(t *testing.T) {
 		)
 		if got := x.r.LowPortsCheck(t.Context()); got.Found != "ports below 1024: web 80" {
 			t.Errorf("LowPortsCheck found %q, want the limit taken as 1024", got.Found)
+		}
+	})
+}
+
+// pairedSpec is the container name, at version 1, whose /data is paired
+// storage, its record written and its folder made.
+func pairedSpec(name string) workload.Spec {
+	s := spec(name, 1)
+	s.Paired = &workload.Paired{Node: uuid.MustParse("6f1c2a3e-4b5d-4c6e-8f70-112233445566"), Paths: []string{"/data"}, Record: uuid.MustParse("0a1b2c3d-4e5f-4a6b-8c7d-8e9fa0b1c2d3"), Prepared: true}
+	return s
+}
+
+// waiting is the detail of a container whose storage node doesn't answer.
+const waiting = "waiting for its storage on keeper: offline"
+
+// A container whose paired storage isn't ready is stopped, its file left as
+// it was, and blocked with the storage's detail; the others run as ever.
+func TestPairedNotReadyStopsAndBlocks(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.storage.Set("a", workload.StorageState{Detail: waiting})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{pairedSpec("a"), spec("b", 1)})
+		x.start()
+		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waiting}, running("b", t0, 0))
+		if got := x.engine.Unit("a").Active; got != "inactive" {
+			x.t.Errorf("a's unit is %s, want inactive", got)
+		}
+		if got := x.storage.Take(); !slices.Equal(got, []string{"Hold a"}) {
+			x.t.Errorf("the storage's calls are %q, want one Hold of a", got)
+		}
+	})
+}
+
+// After a daemon restart, with no list yet, a container whose file binds
+// paired storage isn't started: its storage can be held only once the list
+// says what it is. A stopped one waits; one that runs is left to run, as the
+// storage-client keeps its mounts while the daemon restarts. Once the list
+// comes, it starts when Hold says its storage is ready, and not before.
+func TestPairedWaitsForTheListAfterARestart(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "inactive"})
+		x.engine.Install(pairedSpec("b"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantActions()
+		const noList = "waiting for its storage: no list yet"
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: noList}, running("b", before, 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions()
+		if got := x.engine.Unit("a").Active; got != "inactive" {
+			x.t.Errorf("with no list yet, a's unit is %s, want it left inactive", got)
+		}
+		if got := x.storage.Take(); len(got) != 0 {
+			x.t.Errorf("with no list yet, the storage's calls are %q, want none", got)
+		}
+
+		x.storage.Set("a", workload.StorageState{Detail: waiting})
+		x.storage.Set("b", workload.StorageState{Ready: true, Since: before})
+		x.r.SetList([]workload.Spec{pairedSpec("a"), pairedSpec("b")})
+		x.settle()
+		x.wantActions("Stop a", "Write b", "Reload") // the first list's reload, which a restart leaves due
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waiting}, running("b", before, 0))
+
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0.Add(workload.PassInterval)})
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 0), running("b", before, 0))
+	})
+}
+
+// With no list yet, a container whose file can't be read for paired storage
+// isn't started: it fails, saying why.
+func TestNoListYetUnreadableFileFails(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
+		x.engine.During("Paired a", failWith(errors.New("permission denied")))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantCalls("Installed", "Paired a")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "permission denied"})
+	})
+}
+
+// A container whose paired storage is ready is written and started as any
+// other.
+func TestPairedReadyRuns(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{pairedSpec("a")})
+		x.start()
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0, 0))
+
+		// Its storage stops being ready: it stops, until it is again, and
+		// then starts at once, which is no restart of its own.
+		x.storage.Set("a", workload.StorageState{Detail: waiting})
+		x.after(workload.PassInterval)
+		x.wantActions("Stop a")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waiting})
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0.Add(workload.PassInterval)})
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 0))
+	})
+}
+
+// A running container whose storage was held anew since it started, as after
+// the storage-client restarted, is restarted: the files it had open are gone.
+// Storage held as it started is no reason.
+func TestPairedHeldAnewRestarts(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{pairedSpec("a")})
+		x.start()
+		x.wantActions("Write a", "Reload", "Restart a")
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a") // held since the moment it started: no restart
+
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0.Add(time.Second)})
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Restart a")
+		x.wantStatuses(running("a", t0.Add(2*workload.PassInterval), 0))
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+	})
+}
+
+// A Hold that fails is the node's failure, logged once: each container with
+// paired storage stops and waits, and the others run on.
+func TestStorageErrorBlocksPairedOnly(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.storage.SetErr(errors.New("dial unix storage.sock: connection refused"))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{pairedSpec("a"), spec("b", 1)})
+		x.start()
+		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
+		const noClient = "waiting for its storage: the storage client doesn't answer"
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: noClient}, running("b", t0, 0))
+		x.lines.Want(x.t, "ERROR holding paired storage failed err=dial unix storage.sock: connection refused")
+
+		x.storage.SetErr(nil)
+		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0})
+		x.after(workload.PassInterval)
+		x.lines.Want(x.t, "INFO holding paired storage works again")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0), running("b", t0, 0))
+	})
+}
+
+// A container that left the list is removed before its storage is let go:
+// its unit stops while its files are still there.
+func TestRemovesBeforeReleasingStorage(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(pairedSpec("old"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.engine.Take()
+		var beforeHold []string
+		x.storage.During(func(context.Context) error {
+			beforeHold = x.engine.Take()
+			return nil
+		})
+		x.r.SetList(nil)
+		x.settle()
+		if !slices.Equal(beforeHold, []string{"Installed", "Remove old"}) {
+			x.t.Errorf("before Hold, the engine's calls are %q, want the removal of old", beforeHold)
+		}
+		if got := x.storage.Take(); !slices.Equal(got, []string{"Hold"}) {
+			x.t.Errorf("the storage's calls are %q, want one Hold of nothing", got)
 		}
 	})
 }

@@ -211,6 +211,42 @@ func TestInstallRefusesAWritableBinary(t *testing.T) {
 	}
 }
 
+// Install makes the data directory as root, and acts on it by name, so it
+// refuses one with a parent that anyone but root may add to: they could put
+// something at its path between the check and the command. A sticky parent
+// is no better, as anyone may add to it; a missing one install makes, root's.
+func TestDataDirParentsMustBeRoots(t *testing.T) {
+	h := Host{Root: t.TempDir()}
+	if err := os.Chmod(h.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.path("/srv/data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := os.Geteuid() // what install runs as: in a test, the owner of every directory
+	for _, dataDir := range []string{"/srv/data/homestead", "/srv/missing/homestead"} {
+		if err := h.checkDataDirParents(dataDir, root); err != nil {
+			t.Errorf("the data directory %s, whose parents only their owner may change, is refused: %v", dataDir, err)
+		}
+	}
+	for _, mode := range []os.FileMode{0o775, 0o757, 0o777 | os.ModeSticky} {
+		for _, dir := range []string{"/srv/data", "/srv", "/"} {
+			if err := os.Chmod(h.path(dir), mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.checkDataDirParents("/srv/data/homestead", root); err == nil || !strings.Contains(err.Error(), "directory "+dir+" ") {
+				t.Errorf("the data directory in %s, of mode %v, = %v; want it refused, naming the directory", dir, mode, err)
+			}
+			if err := os.Chmod(h.path(dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := h.checkDataDirParents("/srv/data/homestead", root+1); err == nil || !strings.Contains(err.Error(), "directory /srv/data ") {
+		t.Errorf("a data directory whose parent another user owns = %v; want it refused, naming the directory", err)
+	}
+}
+
 // Every directory on the binary's path counts: whoever may rename one may
 // put another tree, and another binary, in its place. A sticky directory,
 // as /tmp, lets nobody rename or remove what they do not own, and passes.

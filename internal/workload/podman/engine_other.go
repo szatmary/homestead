@@ -32,6 +32,7 @@ func (engine) Installed(context.Context) ([]string, error) { return nil, nil }
 // Reload returns nil: with no files written, there is no unit to make of them.
 func (engine) Reload(context.Context) error { return nil }
 
+func (engine) Paired(context.Context, string) (bool, error)       { return false, errNotLinux }
 func (engine) Write(context.Context, workload.Spec) (bool, error) { return false, errNotLinux }
 func (engine) Remove(context.Context, string) error               { return errNotLinux }
 func (engine) Stop(context.Context, string) error                 { return errNotLinux }
@@ -43,6 +44,7 @@ func (engine) FailedRun(context.Context, string, int) ([]string, error) {
 func (engine) PortStart(context.Context) (uint16, error)           { return 0, nil }
 func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }
 func (engine) Start(context.Context, string, bool) error           { return errNotLinux }
+func (engine) StartStorageClient(context.Context) error            { return errNotLinux }
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }

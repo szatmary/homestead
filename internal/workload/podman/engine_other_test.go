@@ -34,6 +34,22 @@ func TestFailedRunOffLinuxRefuses(t *testing.T) {
 	}
 }
 
+// No storage-client runs off Linux: paired storage is mounted on Linux nodes
+// alone.
+func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
+	if err := mustNew(t).StartStorageClient(t.Context()); !errors.Is(err, errNotLinux) {
+		t.Fatalf("StartStorageClient = %v, want %v", err, errNotLinux)
+	}
+}
+
+// Reading whether a container's file binds paired storage refuses off Linux,
+// where no file is written.
+func TestPairedOffLinuxRefuses(t *testing.T) {
+	if _, err := mustNew(t).Paired(t.Context(), "web"); !errors.Is(err, errNotLinux) {
+		t.Fatalf("Paired = %v, want %v", err, errNotLinux)
+	}
+}
+
 func mustNew(t *testing.T) workload.Engine {
 	t.Helper()
 	e, err := New("/var/lib/homestead")

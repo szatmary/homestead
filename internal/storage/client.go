@@ -39,8 +39,8 @@ import (
 
 // RunClient runs the storage-client of the node whose data directory is
 // dataDir until ctx ends. Then it unmounts everything, and lets each record
-// go once nothing uses its mounts. A mount left by an earlier client that
-// ended without unmounting is cleared as it starts.
+// go once nothing uses its mounts. The mounts and mount points an earlier
+// client left are cleared as it starts (clearDeadMounts).
 func RunClient(ctx context.Context, dataDir string, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
@@ -83,9 +83,13 @@ func NewLocalClient(dataDir string) pbconnect.StorageClientServiceClient {
 	return pbconnect.NewStorageClientServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
 }
 
-// clearDeadMounts unmounts each mount point in dir that an earlier
-// storage-client left mounted as it ended, and removes it: with no server, it
-// answers every call with ENOTCONN.
+// clearDeadMounts clears the mount points in dir that an earlier
+// storage-client left. It unmounts each one left mounted as it ended: with no
+// server, it answers every call with ENOTCONN. It then removes each point
+// that isn't mounted, as one left by a power loss, or one it failed to
+// remove: a unit started outside the reconciler would bind it, and what it
+// wrote there would be hidden under the mount later. Only an empty directory
+// is removed (rmdir), never one mounted: a point that stays is logged.
 func clearDeadMounts(dir string, log *slog.Logger) error {
 	mounts := nodefiles.PairedMountsDir(dir)
 	containers, err := os.ReadDir(mounts)
@@ -102,15 +106,14 @@ func clearDeadMounts(dir string, log *slog.Logger) error {
 		}
 		for _, p := range points {
 			point := filepath.Join(mounts, container.Name(), p.Name())
-			if _, err := os.Lstat(point); !errors.Is(err, syscall.ENOTCONN) {
-				continue
+			if _, err := os.Lstat(point); errors.Is(err, syscall.ENOTCONN) {
+				if err := unmountLazily(point); err != nil {
+					return err
+				}
+				log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
 			}
-			if err := unmountLazily(point); err != nil {
-				return err
-			}
-			log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
-			if err := os.Remove(point); err != nil {
-				log.Warn("storage: a cleared mount point wasn't removed", "mount_point", point, "err", err)
+			if err := syscall.Rmdir(point); err != nil {
+				log.Warn("storage: a mount point an earlier storage-client left wasn't removed", "mount_point", point, "err", err)
 			}
 		}
 	}
@@ -443,8 +446,8 @@ func (m *mount) step() (done, again bool) {
 		if m.mounted[path] != nil {
 			continue
 		}
-		if state, err := m.mountPath(path); err != nil {
-			m.set(state, "", err.Error())
+		if state, detail, err := m.mountPath(path); err != nil {
+			m.failed(state, detail, err)
 			return false, true
 		}
 	}
@@ -458,9 +461,21 @@ func (m *mount) step() (done, again bool) {
 	return false, again
 }
 
+// failed sets the mount's state, with detail, a few words for the page, as
+// a step failed with err, which is logged whenever the state changes.
+func (m *mount) failed(state pb.StorageMountState, detail string, err error) {
+	m.mu.Lock()
+	changed := m.st.State != state || m.st.Detail != detail
+	m.mu.Unlock()
+	if changed {
+		m.c.log.Warn("storage: a mount failed: "+detail, "container", m.container, "state", state, "err", err)
+	}
+	m.set(state, "", detail)
+}
+
 // mountPath mounts the folder of path at its mount point. If it can't, it
-// returns why, and the state that is.
-func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
+// returns why, and the state that is, with a few words for the page.
+func (m *mount) mountPath(path string) (pb.StorageMountState, string, error) {
 	var files fileServer
 	var local *folder
 	if m.remote != nil {
@@ -470,10 +485,10 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		var err error
 		local, err = openFolder(dir, m.c.handles)
 		if errors.Is(err, os.ErrNotExist) {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, fmt.Errorf("storage: the folder for %s is missing: %s", path, dir)
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING, "a folder is gone", fmt.Errorf("storage: the folder for %s is missing: %s", path, dir)
 		}
 		if err != nil {
-			return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, err
+			return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "can't open its folder", err
 		}
 		files = local
 	}
@@ -483,7 +498,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		if local != nil {
 			err = errors.Join(err, local.close())
 		}
-		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, err
+		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the FUSE mount failed", err
 	}
 	p := &mountedPath{point: point, server: server, local: local, ended: make(chan struct{})}
 	m.mounted[path] = p
@@ -492,7 +507,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, error) {
 		close(p.ended)
 		m.poke()
 	}()
-	return 0, nil
+	return 0, "", nil
 }
 
 // mountAt makes the mount point, 0700, and mounts files there.
