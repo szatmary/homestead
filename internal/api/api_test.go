@@ -45,8 +45,6 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.NodesService/Reject":             write,
 		"/homestead.v1.NodesService/Remove":             write,
 		"/homestead.v1.NodesService/Update":             write,
-		"/homestead.v1.NodesService/RunFix":             {Access: AccessSession},
-		"/homestead.v1.NodesService/FixRun":             {Access: AccessSession},
 		"/homestead.v1.SecretsService/Set":              write,
 		"/homestead.v1.SecretsService/Delete":           write,
 		"/homestead.v1.SecretsService/ListNames":        read,

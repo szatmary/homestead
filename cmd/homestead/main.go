@@ -15,9 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
-	"os/user"
 	"path/filepath"
 	"runtime/debug"
 	"syscall"
@@ -30,7 +28,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery"
-	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -156,10 +153,6 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	account, err := fixAccount()
-	if err != nil {
-		return err
-	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
 		ListenAddr: listen,
@@ -173,7 +166,6 @@ func runDaemon(args []string) (err error) {
 		GPU:        nodeinfo.DetectGPU(),
 		Engine:     podman.New(),
 		Registry:   &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
-		FixAccount: account,
 		Log:        log,
 	})
 	if err != nil {
@@ -182,23 +174,6 @@ func runDaemon(args []string) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return d.Run(ctx)
-}
-
-// fixAccount returns the account this daemon runs as, which says how a
-// Doctor fix's commands run (daemon.Config.FixAccount): whether it is root,
-// its name, and the path of the machine's sudo, "" if it has none.
-func fixAccount() (fixrun.Account, error) {
-	u, err := user.Current()
-	if err != nil {
-		return fixrun.Account{}, fmt.Errorf("find the account this daemon runs as: %w", err)
-	}
-	sudo, err := exec.LookPath("sudo")
-	if errors.Is(err, exec.ErrNotFound) {
-		sudo = ""
-	} else if err != nil {
-		return fixrun.Account{}, fmt.Errorf("look for sudo: %w", err)
-	}
-	return fixrun.Account{Root: os.Geteuid() == 0, Name: u.Username, Sudo: sudo}, nil
 }
 
 // install is `homestead install`: it makes this binary's daemon the system

@@ -51,22 +51,15 @@ func TestBlockingIncludesNotes(t *testing.T) {
 	}
 }
 
-// Equal compares every field, the commands of Run included; no Run and an
-// empty one are the same.
 func TestCheckEqual(t *testing.T) {
-	withRun := podmanMissing
-	withRun.Run = [][]string{{"apt-get", "update"}, {"apt-get", "install", "-y", "podman"}}
 	for _, tc := range []struct {
 		name string
 		a, b Check
 		want bool
 	}{
-		{"the same", withRun, withRun, true},
-		{"no Run and an empty one", podmanMissing, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{}}, true},
+		{"the same", podmanMissing, podmanMissing, true},
 		{"another field", podmanOK, podmanMissing, false},
-		{"a Run and none", withRun, podmanMissing, false},
-		{"another command", withRun, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}, {"apt-get", "install", "podman"}}}, false},
-		{"one command fewer", withRun, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}}}, false},
+		{"another fix", podmanMissing, Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.a.Equal(tc.b); got != tc.want {

@@ -16,7 +16,6 @@ import {
   ClusterSnapshotSchema,
   DiskMeasurementSchema,
   DoctorCheckSchema,
-  FixOutcome,
   GpuMeasurementSchema,
   GpuUsageSchema,
   NodeDiskSchema,
@@ -158,12 +157,6 @@ function passingChecks(): DoctorCheck[] {
   ];
 }
 
-// The commands of a Debian node's fix for a missing Podman (DoctorCheck.run).
-export const PODMAN_INSTALL = [
-  "apt-get update",
-  "env DEBIAN_FRONTEND=noninteractive apt-get install -y podman",
-];
-
 export const LEADER_VERSION = "v0.0.0-20261205205953-1e615bf69afa";
 
 export function leaderNode(): Node {
@@ -227,7 +220,6 @@ export function eligibleNode(): Node {
         ok: false,
         found: "not installed",
         fix: "sudo apt install podman",
-        run: PODMAN_INSTALL,
       }),
       create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
     ],
@@ -477,14 +469,6 @@ export function fixtureTransport(
       update: () => {
         session();
         return { confirmed: true };
-      },
-      runFix: () => {
-        session();
-        return { outcome: FixOutcome.STARTED };
-      },
-      fixRun: () => {
-        session();
-        return {};
       },
       ...overrides.nodes,
     });

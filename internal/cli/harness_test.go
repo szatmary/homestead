@@ -32,7 +32,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
-	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
@@ -109,7 +108,6 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		GPU:        gpu,
 		Engine:     workloadtest.New(c),
 		Registry:   noRegistry{},
-		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }

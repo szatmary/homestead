@@ -168,11 +168,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
 	for _, c := range hb.Checks {
-		cm := &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note}
-		for _, args := range c.Run {
-			cm.Run = append(cm.Run, &pb.HeartbeatCommand{Args: args})
-		}
-		m.Checks = append(m.Checks, cm)
+		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note})
 	}
 	for i, w := range hb.Workloads {
 		wm, err := encodeWorkload(w)
@@ -336,28 +332,12 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 }
 
 // decodeCheck returns the Doctor check that m carries, which the heartbeat
-// field named field holds. Only a failed check that is not a note has
-// commands that run its fix, and none of them is empty.
+// field named field holds.
 func decodeCheck(m *pb.HeartbeatCheck, field string) (doctor.Check, error) {
 	if m.GetName() == "" {
 		return doctor.Check{}, fieldError(field+".name", errors.New("empty"))
 	}
-	c := doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote()}
-	if len(m.GetRun()) > 0 {
-		switch {
-		case c.OK:
-			return doctor.Check{}, fieldError(field+".run", errors.New("a check that passes has no fix to run"))
-		case c.Note:
-			return doctor.Check{}, fieldError(field+".run", errors.New("a note has no fix to run"))
-		}
-	}
-	for i, cmd := range m.GetRun() {
-		if len(cmd.GetArgs()) == 0 {
-			return doctor.Check{}, fieldError(fmt.Sprintf("%s.run[%d].args", field, i), errors.New("empty"))
-		}
-		c.Run = append(c.Run, cmd.GetArgs())
-	}
-	return c, nil
+	return doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote()}, nil
 }
 
 // decodeWorkload returns the status that m carries, which the heartbeat

@@ -9,16 +9,11 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 )
 
-// checksOf returns checks, a node's Doctor checks, as the API reports them:
-// each command of a fix as one line, shell-quoted (doctor.CommandLine).
+// checksOf returns checks, a node's Doctor checks, as the API reports them.
 func checksOf(checks []doctor.Check) []*pb.DoctorCheck {
 	var out []*pb.DoctorCheck
 	for _, c := range checks {
-		dc := &pb.DoctorCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note}
-		for _, args := range c.Run {
-			dc.Run = append(dc.Run, doctor.CommandLine(args))
-		}
-		out = append(out, dc)
+		out = append(out, &pb.DoctorCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note})
 	}
 	return out
 }

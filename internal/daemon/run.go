@@ -28,7 +28,7 @@ import (
 // heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads), and the Doctor's fixes it is asked for (fix.go). A member
+// runWorkloads). A member
 // that holds a store also keeps it in step with its peers' (replicator),
 // runs the leader's housekeeping, places the cluster's containers, reads the
 // platforms of their images, and claims the cluster's name, while it leads
@@ -37,8 +37,7 @@ import (
 // and seals its store once it holds the data key (sealStore); a worker
 // follows the member list instead (followMembers). Run returns nil once ctx
 // has ended and everything it started has stopped, the calls it was serving
-// included, but for a fix's run, which it ends and does not wait for
-// (newFixRunner); its containers run on (spec §6.4, "Leaving").
+// included; its containers run on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -61,10 +60,6 @@ func (c *Core) Run(ctx context.Context) error {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
-	// The runs of fixes end with Run, as the daemon stops (newFixRunner).
-	fixes, stopFixes := context.WithCancel(ctx)
-	defer stopFixes()
-	c.fixes.Store(c.newFixRunner(fixes))
 	if c.listensOnLoopback() {
 		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}
@@ -282,13 +277,12 @@ func (c *Core) afterFirstSample(next http.Handler) http.Handler {
 // (storePeerService).
 func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
 	if h == nil {
-		return workerPeerService{fixService: fixService{c}, id: c.id.ID, runner: runner, joins: c.joins}
+		return workerPeerService{id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
-		Server:     replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
-		fixService: fixService{c},
-		runner:     runner,
-		joins:      c.joins,
+		Server: replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner: runner,
+		joins:  c.joins,
 	}
 }
 
@@ -394,11 +388,9 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, Leave, and IssueSetupCode, and the calls about this node's fixes
-// (fixService).
+// Members, Leave, and IssueSetupCode.
 type storePeerService struct {
 	*replication.Server
-	fixService
 	runner *membership.Runner
 	joins  *join.Server
 }
