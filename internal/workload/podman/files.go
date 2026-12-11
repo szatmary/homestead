@@ -108,8 +108,8 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // stored quadlet, without the lines that decide when it starts
 // (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
 // own user namespace, and logs that the account can read, in dataDir, the
-// container's own capped at a mebibyte (Podman reads max-size=1mb as
-// 1,048,576 bytes). It has TimeoutStartSec=900 in its [Service] section
+// container's own capped at a megabyte (Podman reads max-size=1mb as
+// 1,000,000 bytes). It has TimeoutStartSec=900 in its [Service] section
 // unless q sets one there (quadlet.WithDefault). q must pass quadlet.Allow.
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
