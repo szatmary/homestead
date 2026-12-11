@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -41,6 +43,10 @@ const (
 	// platformsRetry is how long after a read that failed an image is read
 	// again (spec §5.3).
 	platformsRetry = 10 * time.Minute
+	// maxPlatformsError is the most bytes of an assignment record's
+	// platforms_error: a registry's answer, which the error may hold, can be
+	// any length, and the record at most 64 KiB.
+	maxPlatformsError = 1 << 10
 )
 
 // platformsRead is a finished read of an image's platforms.
@@ -237,8 +243,26 @@ func nextPlatforms(image string, current *pb.AssignmentRecord, read *platformsRe
 	if current.GetPlatformsImage() == image {
 		rec.Platforms, rec.PlatformsRead = current.GetPlatforms(), current.GetPlatformsRead()
 	}
-	rec.PlatformsError = fmt.Sprintf("can't read the image's platforms from %s: %v", registry.Host(image), read.err)
+	rec.PlatformsError = platformsError(image, read.err)
 	return rec
+}
+
+// platformsError returns the platforms_error of a read of image that failed
+// with err. A registry's answer, which err may hold, can be anything, so it
+// is made valid UTF-8, which a protobuf string must be, each bad sequence
+// replaced by U+FFFD, and cut to at most maxPlatformsError bytes, at the
+// start of a character: a record that did not marshal, or was too large,
+// would stop every pass at its container.
+func platformsError(image string, err error) string {
+	msg := strings.ToValidUTF8(fmt.Sprintf("can't read the image's platforms from %s: %v", registry.Host(image), err), "\uFFFD")
+	if len(msg) <= maxPlatformsError {
+		return msg
+	}
+	cut := maxPlatformsError
+	for !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut]
 }
 
 // platformsFrom returns the platforms of an assignment record as Place takes

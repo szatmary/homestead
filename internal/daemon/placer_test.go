@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -516,6 +517,51 @@ func TestPlatformsFailureKeepsList(t *testing.T) {
 	}
 	if got := never.Rec.GetPlatformsError(); got != says {
 		t.Errorf("a container whose platforms were never read has the error %q, want %q", got, says)
+	}
+}
+
+// A registry's error goes into the assignment record as valid UTF-8, which a
+// protobuf string must be, and cut to at most 1 KiB, at a character's start:
+// an error that is neither still gives a record that marshals and passes
+// records.Check, so the pass places the container, and every other.
+func TestPlatformsErrorIsValidAndShort(t *testing.T) {
+	const prefix = "can't read the image's platforms from docker.io: "
+	for name, tc := range map[string]struct {
+		err  string
+		want string // the record's platforms_error, or "" for any of 1 KiB
+	}{
+		"not UTF-8": {err: "bad \xff\xfe answer", want: prefix + "bad \uFFFD answer"},
+		"too long":  {err: strings.Repeat("é", 64<<10)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, _ := bootstrapped(t, clock.NewFake(start))
+			registryOf(core).fail(errors.New(tc.err))
+			writeWorkload(t, core, "web", containerFile(busybox, "Copies=1"))
+			writeWorkload(t, core, "worker", containerFile("docker.io/library/nginx:1.27", "Copies=1"))
+			placeNow(t, core)
+
+			a := assignmentOf(t, core, "web")
+			got := a.Rec.GetPlatformsError()
+			if !utf8.ValidString(got) || len(got) > 1024 || !strings.HasPrefix(got, prefix) {
+				t.Errorf("platforms_error is %d bytes, valid UTF-8: %v, starting %.60q; want valid UTF-8 of at most 1024 bytes, starting %q", len(got), utf8.ValidString(got), got, prefix)
+			}
+			if tc.want != "" && got != tc.want {
+				t.Errorf("platforms_error = %q, want %q", got, tc.want)
+			}
+			if tc.want == "" && len(got) < 1024-utf8.UTFMax {
+				t.Errorf("platforms_error is %d bytes, want it cut just short of 1024", len(got))
+			}
+			r, err := records.AssignmentRecord("web", a.Rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := records.Check(r); err != nil {
+				t.Errorf("the record fails records.Check: %v", err)
+			}
+			if w := assignmentOf(t, core, "worker"); w.Rec.GetPlatformsError() == "" {
+				t.Errorf("the other container's record holds no read error, want the pass to have written it too")
+			}
+		})
 	}
 }
 
