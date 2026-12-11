@@ -81,7 +81,7 @@ func (f *fakeMac) install(t *testing.T) {
 
 func TestInstallCreatesTheMacAccount(t *testing.T) {
 	f := newFakeMac(t)
-	f.users["root"], f.users["daemon"], f.users["_amavisd"], f.users["matt"] = "0 /bin/sh", "1 /usr/bin/false", "200 /usr/bin/false", "501 /bin/zsh"
+	f.users["root"], f.users["daemon"], f.users["_amavisd"], f.users["person"] = "0 /bin/sh", "1 /usr/bin/false", "200 /usr/bin/false", "501 /bin/zsh"
 	f.groups["wheel"], f.groups["_lp"], f.groups["staff"] = 0, 201, 20
 	f.users["_other"] = "202 /usr/bin/false"
 	f.install(t)
