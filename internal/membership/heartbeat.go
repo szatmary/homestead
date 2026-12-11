@@ -168,7 +168,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
 	for _, c := range hb.Checks {
-		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note})
+		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note, Containers: c.Containers})
 	}
 	for i, w := range hb.Workloads {
 		wm, err := encodeWorkload(w)
@@ -337,7 +337,7 @@ func decodeCheck(m *pb.HeartbeatCheck, field string) (doctor.Check, error) {
 	if m.GetName() == "" {
 		return doctor.Check{}, fieldError(field+".name", errors.New("empty"))
 	}
-	return doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote()}, nil
+	return doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote(), Containers: m.GetContainers()}, nil
 }
 
 // decodeWorkload returns the status that m carries, which the heartbeat

@@ -8,10 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 )
 
 // LinuxOnly says why a node that is not Linux runs no containers: its
@@ -70,6 +75,50 @@ type Status struct {
 type Spec struct {
 	Name    string
 	Quadlet []byte
+	Ports   []quadlet.HostPort // the host ports its file publishes
+}
+
+// lowPorts returns the ports of s below start, ascending, without repeats.
+func (s Spec) lowPorts(start uint16) []uint16 {
+	var low []uint16
+	for _, p := range s.Ports {
+		if p.Port < start {
+			low = append(low, p.Port)
+		}
+	}
+	slices.Sort(low)
+	return slices.Compact(low)
+}
+
+// LowPorts is the Doctor's check of the host ports specs publish against
+// start, the lowest port a process without root may listen on: it fails,
+// naming the containers that publish one below it, which cannot start until
+// sudo homestead fix lowers the limit.
+func LowPorts(specs []Spec, start uint16) doctor.Check {
+	low := map[string][]uint16{} // by container
+	for _, s := range specs {
+		if ports := s.lowPorts(start); len(ports) > 0 {
+			low[s.Name] = ports
+		}
+	}
+	if len(low) == 0 {
+		return doctor.Check{Name: "Low ports", OK: true, Found: strconv.Itoa(int(start))}
+	}
+	names := slices.Sorted(maps.Keys(low))
+	parts := make([]string, len(names))
+	for i, name := range names {
+		words := []string{name}
+		for _, p := range low[name] {
+			words = append(words, strconv.Itoa(int(p)))
+		}
+		parts[i] = strings.Join(words, " ")
+	}
+	return doctor.Check{
+		Name:       "Low ports",
+		Found:      fmt.Sprintf("ports below %d: %s", start, strings.Join(parts, ", ")),
+		Fix:        "sudo homestead fix",
+		Containers: names,
+	}
 }
 
 // UnitState is what systemd says of a container's unit.

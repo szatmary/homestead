@@ -386,6 +386,7 @@ message DoctorCheck {
   bool note = 5; // information the user cannot act on, such as a node that is not Linux; never a problem
   reserved 6;
   reserved "run";
+  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec

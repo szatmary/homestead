@@ -27,8 +27,8 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // found again, as it was left. A start leaves a unit active from the clock's
 // time, as though its job ran at once, with systemd's count of its restarts
 // begun again from zero, as systemd's own start does. Its Checks are CanRun
-// until SetChecks. It records each call, which During may make do something
-// more, and is safe to use from several goroutines at once.
+// until SetChecks. It records each call but PortStart, which only reads. During may make
+// a call do something more. It is safe to use from several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
@@ -41,6 +41,7 @@ type Engine struct {
 	startsTo  map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
 	failures  map[string]failedRun          // by container
 	portStart uint16
+	portErr   error    // what PortStart returns besides
 	calls     []string // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
 	during    map[string]func(ctx context.Context) error
 }
@@ -232,11 +233,12 @@ func (e *Engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]
 	return slices.Clone(f.lines), f.err
 }
 
-// PortStart returns what SetPortStart set; 0 until then.
+// PortStart returns what SetPortStart set; 0 until then. It is the one call
+// not recorded: it only reads, and the reconciler makes it on every pass.
 func (e *Engine) PortStart(ctx context.Context) (uint16, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.portStart, nil
+	return e.portStart, e.portErr
 }
 
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
@@ -335,6 +337,13 @@ func (e *Engine) FailedRunExitStatus(name string) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.failures[name].status
+}
+
+// SetPortStartError makes PortStart fail with err from now on; nil ends it.
+func (e *Engine) SetPortStartError(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.portErr = err
 }
 
 // SetPortStart makes PortStart return port from now on.

@@ -13,7 +13,7 @@ import (
 func checksOf(checks []doctor.Check) []*pb.DoctorCheck {
 	var out []*pb.DoctorCheck
 	for _, c := range checks {
-		out = append(out, &pb.DoctorCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note})
+		out = append(out, &pb.DoctorCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note, Containers: c.Containers})
 	}
 	return out
 }

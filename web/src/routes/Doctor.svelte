@@ -67,6 +67,9 @@
             {#if check.note}
               <bdi class="says">{check.fix}</bdi>
             {:else if !check.ok}
+              {#if check.containers.length > 0}
+                <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
+              {/if}
               <code class="fix">{check.fix}</code>
               {#if check.fix.startsWith(TYPED_AT_NODE)}
                 {@const key = `${node.id}/${i}`}
@@ -154,6 +157,10 @@
   }
 
   .says {
+    grid-column: 3;
+  }
+
+  .affects {
     grid-column: 3;
   }
 

@@ -297,8 +297,8 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		core.setUsage(nodeinfo.Usage{At: start, CPUPercent: 7})
 
 		hb := core.heartbeatStatus()
-		if !reflect.DeepEqual(hb.Checks, workloadtest.CanRun) {
-			t.Errorf("the heartbeat carries the checks %+v, want %+v", hb.Checks, workloadtest.CanRun)
+		if want := slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(hb.Checks, want) {
+			t.Errorf("the heartbeat carries the checks %+v, want %+v", hb.Checks, want)
 		}
 		running := []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: start}}
 		if !reflect.DeepEqual(hb.Workloads, running) {
@@ -313,8 +313,8 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		fake.Advance(DoctorInterval)
 		synctest.Wait()
 		hb = core.heartbeatStatus()
-		if !reflect.DeepEqual(hb.Checks, noPodman) {
-			t.Errorf("after the Doctor's next run, the heartbeat carries the checks %+v, want %+v", hb.Checks, noPodman)
+		if want := slices.Concat(noPodman, noLowPorts); !reflect.DeepEqual(hb.Checks, want) {
+			t.Errorf("after the Doctor's next run, the heartbeat carries the checks %+v, want %+v", hb.Checks, want)
 		}
 		blocked := []workload.Status{{Name: "hello", State: workload.StateBlocked, Detail: "Podman: not installed"}}
 		if !reflect.DeepEqual(hb.Workloads, blocked) {
@@ -322,6 +322,10 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		}
 	})
 }
+
+// noLowPorts is the Doctor's own check of the ports, on an engine with no
+// limit on them.
+var noLowPorts = []doctor.Check{{Name: "Low ports", OK: true, Found: "0"}}
 
 // The Doctor runs its checks as it starts, and every DoctorInterval.
 func TestDoctorRunsAtStartAndEveryInterval(t *testing.T) {
@@ -334,8 +338,8 @@ func TestDoctorRunsAtStartAndEveryInterval(t *testing.T) {
 		if calls := e.Take(); !slices.Equal(calls, []string{"Checks"}) {
 			t.Errorf("as the Doctor starts, the engine is called %q, want its checks", calls)
 		}
-		if got := core.latestChecks(); !reflect.DeepEqual(got, workloadtest.CanRun) {
-			t.Errorf("the Doctor's latest checks are %+v, want %+v", got, workloadtest.CanRun)
+		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
+			t.Errorf("the Doctor's latest checks are %+v, want %+v", got, want)
 		}
 		fake.Advance(DoctorInterval - time.Nanosecond)
 		synctest.Wait()
@@ -497,6 +501,30 @@ func TestAssignedTo(t *testing.T) {
 	}
 	if got := assignedTo(uuid.New(), ws, as); len(got) != 0 {
 		t.Errorf("a node in no list runs %v, want nothing", names(got))
+	}
+}
+
+// A container's spec carries the host ports its workload's file publishes.
+func TestAssignedToCarriesPorts(t *testing.T) {
+	me := uuid.New()
+	ports := []quadlet.HostPort{{Port: 80, Proto: "tcp"}, {Port: 53, Proto: "udp"}}
+	ws := []records.Workload{{Name: "web", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Ports: ports}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}})
+	if len(got) != 1 || !slices.Equal(got[0].Ports, ports) {
+		t.Errorf("assignedTo = %+v, want one spec with ports %v", got, ports)
+	}
+}
+
+// A failed check that names containers blocks those containers on its node,
+// not the node: the placer does not take the node as blocked for it.
+func TestPlacerIgnoresAContainersCheck(t *testing.T) {
+	low := doctor.Check{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}}
+	if got := blockedBy([]doctor.Check{low}); got != "" {
+		t.Errorf("blockedBy = %q, want none", got)
+	}
+	down := doctor.Check{Name: "systemd", Found: "not running", Fix: "start it"}
+	if got, want := blockedBy([]doctor.Check{low, down}), "systemd: not running"; got != want {
+		t.Errorf("blockedBy = %q, want %q", got, want)
 	}
 }
 

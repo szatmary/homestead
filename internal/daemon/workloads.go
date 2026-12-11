@@ -53,7 +53,7 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		case <-tick.C():
 		default:
 		}
-		checks := c.cfg.Engine.Checks(ctx)
+		checks := append(c.cfg.Engine.Checks(ctx), c.reconciler.LowPortsCheck(ctx))
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -156,7 +156,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if mine[w.Name] {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile())})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports})
 		}
 	}
 	return specs

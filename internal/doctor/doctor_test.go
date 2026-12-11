@@ -51,6 +51,21 @@ func TestBlockingIncludesNotes(t *testing.T) {
 	}
 }
 
+// A failed check that names containers blocks those containers, not the
+// node: Blocking passes it by.
+func TestBlockingSkipsAContainersCheck(t *testing.T) {
+	lowPorts := Check{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}}
+	if got, ok := Blocking([]Check{podmanOK, lowPorts}); ok {
+		t.Errorf("Blocking = %v, true, want none", got)
+	}
+	if got, ok := Blocking([]Check{lowPorts, systemdDown}); !ok || !got.Equal(systemdDown) {
+		t.Errorf("Blocking = %v, %t, want %v, true", got, ok, systemdDown)
+	}
+	if n := Problems([]Check{lowPorts}); n != 1 {
+		t.Errorf("Problems = %d, want 1: the check is a problem on the page", n)
+	}
+}
+
 func TestCheckEqual(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -59,6 +74,8 @@ func TestCheckEqual(t *testing.T) {
 	}{
 		{"the same", podmanMissing, podmanMissing, true},
 		{"another field", podmanOK, podmanMissing, false},
+		{"the same containers", Check{Name: "L", Containers: []string{"a"}}, Check{Name: "L", Containers: []string{"a"}}, true},
+		{"other containers", Check{Name: "L", Containers: []string{"a"}}, Check{Name: "L", Containers: []string{"b"}}, false},
 		{"another fix", podmanMissing, Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

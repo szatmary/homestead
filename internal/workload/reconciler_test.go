@@ -16,6 +16,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -41,6 +42,15 @@ var (
 // file.
 func spec(name string, version int) workload.Spec {
 	return workload.Spec{Name: name, Quadlet: fmt.Appendf(nil, "[Container]\nImage=%s:%d\n", name, version)}
+}
+
+// portSpec is the container name, which publishes the host ports.
+func portSpec(name string, ports ...uint16) workload.Spec {
+	s := spec(name, 1)
+	for _, p := range ports {
+		s.Ports = append(s.Ports, quadlet.HostPort{Port: p, Proto: "tcp"})
+	}
+	return s
 }
 
 // failWith is what During runs to fail its call with err.
@@ -1148,4 +1158,44 @@ func TestFailedJournalUnreadable(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A container that publishes a port below the node's limit waits, alone, for
+// the limit to be lowered; the others run. Ports gives every port the list
+// publishes, sorted, once.
+func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetPortStart(1024)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{portSpec("web", 8080, 80, 443), portSpec("api", 8080)})
+		x.start()
+		x.wantStatuses(
+			running("api", t0, 0),
+			workload.Status{Name: "web", State: workload.StateBlocked, Detail: "port 80 below 1024: sudo homestead fix"},
+		)
+		if got, want := x.r.Ports(), []uint16{80, 443, 8080}; !slices.Equal(got, want) {
+			t.Errorf("Ports = %v, want %v", got, want)
+		}
+
+		x.engine.SetPortStart(80)
+		x.after(workload.PassInterval)
+		x.wantStatuses(running("api", t0, 0), running("web", t0.Add(workload.PassInterval), 0))
+	})
+}
+
+// A port limit the node cannot read is taken as 1024, and logged.
+func TestAPortStartErrorIsTakenAs1024(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.SetPortStartError(errors.New("no such file"))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{portSpec("web", 80), portSpec("api", 1024)})
+		x.start()
+		x.wantStatuses(
+			running("api", t0, 0),
+			workload.Status{Name: "web", State: workload.StateBlocked, Detail: "port 80 below 1024: sudo homestead fix"},
+		)
+		if got := x.r.LowPortsCheck(t.Context()); got.Found != "ports below 1024: web 80" {
+			t.Errorf("LowPortsCheck found %q, want the limit taken as 1024", got.Found)
+		}
+	})
 }

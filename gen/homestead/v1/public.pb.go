@@ -1228,8 +1228,9 @@ type DoctorCheck struct {
 	Found string                 `protobuf:"bytes,3,opt,name=found,proto3" json:"found,omitempty"` // what was found: "5.4.2", "not installed"
 	// For a failure, a one-line fix. For a note, what the note says, such as
 	// "containers run on Linux nodes only, for now". Empty when ok.
-	Fix           string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
-	Note          bool   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"` // information the user cannot act on, such as a node that is not Linux; never a problem
+	Fix           string   `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
+	Note          bool     `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"`            // information the user cannot act on, such as a node that is not Linux; never a problem
+	Containers    []string `protobuf:"bytes,7,rep,name=containers,proto3" json:"containers,omitempty"` // the containers a failure affects alone; none if it affects the node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1297,6 +1298,13 @@ func (x *DoctorCheck) GetNote() bool {
 		return x.Note
 	}
 	return false
+}
+
+func (x *DoctorCheck) GetContainers() []string {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec
@@ -4901,13 +4909,16 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x06checks\x18\x14 \x03(\v2\x19.homestead.v1.DoctorCheckR\x06checks\x12\x18\n" +
 	"\aversion\x18\x15 \x01(\tR\aversion\x12E\n" +
 	"\x0fdisk_encryption\x18\x16 \x01(\x0e2\x1c.homestead.v1.DiskEncryptionR\x0ediskEncryption\x124\n" +
-	"\x16disk_encryption_reason\x18\x17 \x01(\tR\x14diskEncryptionReason\"x\n" +
+	"\x16disk_encryption_reason\x18\x17 \x01(\tR\x14diskEncryptionReason\"\x98\x01\n" +
 	"\vDoctorCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05found\x18\x03 \x01(\tR\x05found\x12\x10\n" +
 	"\x03fix\x18\x04 \x01(\tR\x03fix\x12\x12\n" +
-	"\x04note\x18\x05 \x01(\bR\x04noteJ\x04\b\x06\x10\aR\x03run\"\xa4\x02\n" +
+	"\x04note\x18\x05 \x01(\bR\x04note\x12\x1e\n" +
+	"\n" +
+	"containers\x18\a \x03(\tR\n" +
+	"containersJ\x04\b\x06\x10\aR\x03run\"\xa4\x02\n" +
 	"\tNodeFacts\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x1d\n" +
 	"\n" +

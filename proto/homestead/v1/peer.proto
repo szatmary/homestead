@@ -218,6 +218,7 @@ message HeartbeatCheck {
   bool note = 5; // information the user cannot act on, never a problem
   reserved 6;
   reserved "run";
+  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node
 }
 
 // HeartbeatWorkload is the sender's report of one of its containers.

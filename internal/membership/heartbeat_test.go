@@ -28,6 +28,7 @@ func doctored() Report {
 		{Name: "Podman", OK: true, Found: "5.4.2"},
 		{Name: "systemd", Found: "not running", Fix: "start systemd"},
 		{Name: "Linux", Found: "darwin", Note: true},
+		{Name: "Low ports", Found: "ports below 1024: dns 53, web 80 443", Fix: "sudo homestead fix", Containers: []string{"dns", "web"}},
 	}
 	r.Workloads = []workload.Status{
 		{Name: "web", State: workload.StateRunning, RunningSince: start.Add(-time.Hour), Restarts: 2},

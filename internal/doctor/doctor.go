@@ -4,7 +4,10 @@
 // reconciler and the page read them.
 package doctor
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Check is the result of one of the Doctor's checks on a node.
 type Check struct {
@@ -13,11 +16,15 @@ type Check struct {
 	Found string // what was found: "5.4.2", "not installed"
 	Fix   string // for a failure, a one-line fix; for a note, what the note says; empty when OK
 	Note  bool   // information the user cannot act on, such as a node that is not Linux; never a problem
+	// Containers names the containers a failure affects, when it affects
+	// only those: the node runs the rest.
+	Containers []string
 }
 
 // Equal reports whether c and d are the same result.
 func (c Check) Equal(d Check) bool {
-	return c == d
+	return c.Name == d.Name && c.OK == d.OK && c.Found == d.Found && c.Fix == d.Fix && c.Note == d.Note &&
+		slices.Equal(c.Containers, d.Containers)
 }
 
 // CommandLine returns args as one line a POSIX shell reads back as args:
@@ -57,12 +64,13 @@ func Problems(checks []Check) int {
 	return n
 }
 
-// Blocking returns the first check that failed, notes included: the reason
-// the node cannot run containers (spec §6.4, step 2). ok is false if every
-// check passed.
+// Blocking returns the first check that failed, notes included, and names no
+// containers: the reason the node cannot run containers (spec §6.4, step 2).
+// A failure that names containers holds those back alone. ok is false if no
+// check blocks.
 func Blocking(checks []Check) (c Check, ok bool) {
 	for _, c := range checks {
-		if !c.OK {
+		if !c.OK && c.Containers == nil {
 			return c, true
 		}
 	}

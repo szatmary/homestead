@@ -122,6 +122,21 @@ describe("Doctor", () => {
 });
 
 describe("Doctor, a fix to type at the node", () => {
+  it("names the containers a check affects", async () => {
+    const lowPorts = create(DoctorCheckSchema, {
+      name: "Low ports",
+      ok: false,
+      found: "ports below 1024: web 80",
+      fix: "sudo homestead fix",
+      containers: ["web"],
+    });
+    const podman = create(DoctorCheckSchema, { name: "Podman", ok: true, found: "5.4.2" });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [lowPorts, podman])));
+    await screen.findByRole("heading", { name: "Doctor" });
+    expect(within(garage()).getByText("Affects: web")).toBeTruthy();
+    expect(within(garage()).getAllByText(/^Affects:/)).toHaveLength(1);
+  });
+
   it("offers to copy a fix to type at the node", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
