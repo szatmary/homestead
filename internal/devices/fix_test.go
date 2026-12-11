@@ -69,6 +69,9 @@ ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb"
 	if !slices.Equal(f.Lines, wantLines) {
 		t.Errorf("Lines = %q, want %q", f.Lines, wantLines)
 	}
+	if f.Given != 4 {
+		t.Errorf("Given = %d, want 4", f.Given)
+	}
 
 	// A path share gives its device's own subsystems.
 	f = PlanFix([]Share{{Name: "gpio", Node: nodeA, Path: gpiochip.Path, Many: true}}, list, noACLs(), nil)
@@ -109,8 +112,8 @@ func TestPlanFixRefusesRefusedDevice(t *testing.T) {
 		bad,
 	}
 	f := PlanFix(shares, []Device{disk, keyboard, quoted}, noACLs(), nil)
-	if f.Rules != nil || f.Trigger != nil {
-		t.Errorf("a refused device got rules %q, triggers %q", f.Rules, f.Trigger)
+	if f.Rules != nil || f.Trigger != nil || f.Given != 0 {
+		t.Errorf("a refused device got rules %q, triggers %q, and counts as given %d times", f.Rules, f.Trigger, f.Given)
 	}
 	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse", "sdr: a bad serial number"}; !slices.Equal(f.Lines, want) {
 		t.Errorf("Lines = %q, want %q", f.Lines, want)

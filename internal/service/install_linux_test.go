@@ -40,7 +40,18 @@ func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	}
 	f.write("/usr/sbin/nologin", "")
 	f.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n"+passwd)
+	f.write("/etc/group", "root:x:0:\n")
 	return f
+}
+
+// add appends text to the file at path, which may not exist yet.
+func (f *fakeHost) add(path, text string) {
+	f.t.Helper()
+	old, err := os.ReadFile(f.path(path))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		f.t.Fatal(err)
+	}
+	f.write(path, string(old)+text)
 }
 
 func (f *fakeHost) write(path, text string) {
@@ -59,14 +70,24 @@ func (f *fakeHost) read(path string) string {
 	return string(text)
 }
 
-// run is the fake Run: useradd adds the account to /etc/passwd, install -d
-// makes the directories, and systemctl answers is-active.
+// run is the fake Run: useradd adds the account to /etc/passwd, groupadd
+// the group to /etc/group, with the ID 990, usermod --add-subgids the
+// account's line to /etc/subgid, install -d makes the directories, and
+// systemctl answers is-active.
 func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
 	switch {
 	case name == "useradd":
 		shell, home := args[slices.Index(args, "--shell")+1], args[slices.Index(args, "--home-dir")+1]
 		f.write("/etc/passwd", f.read("/etc/passwd")+fmt.Sprintf("homestead:x:999:999::%s:%s\n", home, shell))
+	case name == "groupadd":
+		f.add("/etc/group", args[len(args)-1]+":x:990:\n")
+	case name == "usermod" && args[0] == "--add-subgids":
+		first, last, _ := strings.Cut(args[1], "-")
+		if first != last {
+			return nil, fmt.Errorf("the fake usermod adds one ID, not %s", args[1])
+		}
+		f.add("/etc/subgid", args[2]+":"+first+":1\n")
 	case name == "install" && args[0] == "-d":
 		for _, dir := range args[6:] {
 			if err := os.MkdirAll(f.path(dir), 0o700); err != nil {
@@ -121,6 +142,8 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 	}
 	want := []string{
 		useradd,
+		"groupadd --system homestead-devices",
+		"usermod --add-subgids 990-990 homestead",
 		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead",
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
@@ -163,6 +186,40 @@ func TestInstallTwice(t *testing.T) {
 	}
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Install makes the device group unless /etc/group has it, and gives the
+// account the group's ID in /etc/subgid unless a line there does, by the
+// account's name or its UID. The account joins no group.
+func TestInstallAddsDeviceGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name, group, subgid string
+		want                []string
+	}{
+		{"neither present", "", "", []string{"groupadd --system homestead-devices", "usermod --add-subgids 990-990 homestead"}},
+		{"both present", "homestead-devices:x:990:\n", "homestead:100000:4194304\nhomestead:990:1\n", nil},
+		{"a UID line counts", "homestead-devices:x:990:\n", "999:100000:4194304\n999:990:1\n", nil},
+		{"a group without its line", "homestead-devices:x:990:\n", "homestead:100000:4194304\nhomestead:990:2\n", []string{"usermod --add-subgids 990-990 homestead"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeHost(t, "homestead:x:999:999::/var/lib/homestead:/usr/sbin/nologin\n")
+			f.add("/etc/group", tc.group)
+			f.add("/etc/subgid", tc.subgid)
+			f.installed(t)
+			var got []string
+			for _, c := range f.commands {
+				if strings.HasPrefix(c, "groupadd ") || strings.HasPrefix(c, "usermod ") {
+					got = append(got, c)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("Install ran %q, want %q", got, tc.want)
+			}
+			if !strings.Contains(f.read("/etc/group"), "\nhomestead-devices:x:990:\n") {
+				t.Errorf("/etc/group holds %q, want the device group", f.read("/etc/group"))
+			}
+		})
 	}
 }
 

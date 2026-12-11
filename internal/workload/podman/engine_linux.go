@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
@@ -71,8 +72,13 @@ type engine struct {
 
 	// root is the prefix of the system files the checks read: "" on a node, a
 	// temporary directory in a test.
-	root       string
-	sys        fs.FS  // the files under root, which Devices reads
+	root string
+	sys  fs.FS // the files under root, which the devices are read from
+	// acl reads a device node's access ACL, as devices.ReadACL does.
+	acl func(path string) ([]byte, error)
+	// h is the device group's ID in the account's namespace, as the User
+	// namespaces check last found it; 0 when the namespace doesn't map it.
+	h          atomic.Uint32
 	euid       int    // the effective user ID of this process
 	account    string // the user name of this process: the homestead account
 	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
@@ -119,6 +125,7 @@ func newEngine(dataDir string) *engine {
 		dataDir:       dataDir,
 		podmanPath:    "podman",
 		sys:           os.DirFS("/"),
+		acl:           devices.ReadACL,
 		euid:          os.Geteuid(),
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
@@ -194,16 +201,24 @@ func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
 }
 
 // Write writes the container's file, with the engine's keys (render), once
-// the definition passes the allowlist. One that does not is refused: the
-// container's earlier file is removed, as Remove does, so that it does not go
-// on running a definition the node would now refuse.
+// the definition passes the allowlist, and its devices are here for it
+// (deviceLines). One that does not is refused: the container's earlier file
+// is removed, as Remove does, so that it does not go on running a definition
+// the node would now refuse, or with a device that isn't there.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := quadlet.Allow(s.Quadlet, e.dataDir); err != nil {
-		refused := fmt.Errorf("refused on this node: %w", err)
-		if rerr := e.Remove(ctx, s.Name); rerr != nil {
-			return false, errors.Join(refused, rerr)
+		return false, e.refuse(ctx, s.Name, fmt.Errorf("refused on this node: %w", err))
+	}
+	h := e.h.Load()
+	var devs []string
+	if len(s.Devices) > 0 {
+		var refusal, err error
+		if devs, refusal, err = e.deviceLines(s.Devices, h); err != nil {
+			return false, err
 		}
-		return false, refused
+		if refusal != nil {
+			return false, e.refuse(ctx, s.Name, refusal)
+		}
 	}
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
@@ -212,7 +227,61 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if s.Paired != nil {
 		paired = s.Paired.Paths
 	}
-	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired))
+	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired, devs, h))
+}
+
+// refuse removes the container's file, as Remove does, and returns why it is
+// refused, refusal, with Remove's error if it fails.
+func (e *engine) refuse(ctx context.Context, name string, refusal error) error {
+	if err := e.Remove(ctx, name); err != nil {
+		return errors.Join(refusal, err)
+	}
+	return refusal
+}
+
+// deviceLines returns the AddDevice= values that give a container the devices
+// of shares, as they are on this host now, where the account's namespace maps
+// the device group at h. refusal is why the node refuses the container
+// instead: the namespace doesn't map the group, or a share's device isn't
+// here, matches twice, can't be shared, or doesn't let the group open it. err
+// is a failure to read the host.
+func (e *engine) deviceLines(shares []devices.Share, h uint32) (lines []string, refusal, err error) {
+	if h == 0 {
+		return nil, errors.New("no device group here: sudo homestead install"), nil
+	}
+	list, err := devices.Read(e.sys)
+	if err != nil {
+		return nil, nil, err
+	}
+	host, err := devices.ReadHost(e.sys, e.acl)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range shares {
+		var found []devices.Device
+		for _, d := range list {
+			if s.Matches(d) {
+				found = append(found, d)
+			}
+		}
+		switch {
+		case len(found) == 0:
+			return nil, fmt.Errorf("waiting for the device %s", s.Name), nil
+		case len(found) > 1:
+			return nil, fmt.Errorf("%s matches %d devices here", s.Name, len(found)), nil
+		case found[0].Refused != "":
+			return nil, fmt.Errorf("%s: can't be shared: %s", s.Name, found[0].Refused), nil
+		}
+		lack, err := host.Lacks(found[0])
+		if err != nil {
+			return nil, nil, err
+		}
+		if !lack.None() {
+			return nil, fmt.Errorf("can't open %s: sudo homestead fix", s.Name), nil
+		}
+		lines = append(lines, devices.Lines(s, found[0])...)
+	}
+	return lines, nil, nil
 }
 
 // Remove stops the container's unit, deletes its file and its two log files.

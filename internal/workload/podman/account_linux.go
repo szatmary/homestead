@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/rootfix"
 )
@@ -149,37 +150,75 @@ func (e *engine) lingerCheck() doctor.Check {
 }
 
 // userNamespacesCheck is the Doctor's check that Podman can make a user
-// namespace for a container, by making one for a command that does nothing.
-// When it cannot, the fix is by the cause: no Podman and a process of root's
-// are other checks' failures, and are named so.
+// namespace for a container, by making one for a command that prints its
+// group map. When it cannot, the fix is by the cause: no Podman and a process
+// of root's are other checks' failures, and are named so. From the map it
+// keeps h, the device group's ID in the account's namespace, and where the
+// namespace maps the group, it has the placeholder hold it (ensureHold): one
+// it can't have fails the check, which blocks the node, as any container
+// started could be given the ID and refused.
 func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	c := doctor.Check{Name: "User namespaces"}
 	ctx, cancel := context.WithTimeout(ctx, namespacesTimeout)
 	defer cancel()
-	out, err := e.run(ctx, e.podmanPath, "unshare", "true")
-	if err == nil {
-		c.OK, c.Found = true, "allowed"
+	out, err := e.run(ctx, e.podmanPath, "unshare", "cat", "/proc/self/gid_map")
+	if err != nil {
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
+		case e.euid == 0:
+			c.Found, c.Fix = "runs as root", doctor.InstallCommand
+		default:
+			c.Found, c.Fix = lastLine(out, err), e.namespacesFix()
+		}
 		return c
 	}
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
-	case e.euid == 0:
-		c.Found, c.Fix = "runs as root", doctor.InstallCommand
-	default:
-		c.Found, c.Fix = lastLine(out, err), e.namespacesFix()
+	h, err := e.deviceGroupID(out)
+	if err != nil {
+		c.Found, c.Fix = err.Error(), "correct /etc/group"
+		return c
 	}
+	e.h.Store(h)
+	if h != 0 {
+		if err := e.ensureHold(ctx, h); err != nil {
+			c.Found, c.Fix = "can't keep "+devices.Hold+": "+err.Error(), "check the account's Podman"
+			return c
+		}
+	}
+	c.OK, c.Found = true, "allowed"
 	return c
+}
+
+// deviceGroupID returns the device group's ID in the account's namespace,
+// whose gid_map is gidMap: 0 when the host has no such group, or the map
+// doesn't hold it.
+func (e *engine) deviceGroupID(gidMap []byte) (uint32, error) {
+	groups, err := fs.ReadFile(e.sys, "etc/group")
+	if err != nil {
+		return 0, fmt.Errorf("read /etc/group: %w", err)
+	}
+	gid, err := devices.GroupID(groups)
+	if err != nil || gid == 0 {
+		return 0, err
+	}
+	h, _ := devices.NamespaceID(gidMap, gid)
+	return h, nil
 }
 
 // lastLine is the last line of out that is not empty, where Podman ends with
 // its error after any warnings; with none, the error.
 func lastLine(out []byte, err error) string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+	if last := finalLine(out); last != "" {
 		return last
 	}
 	return err.Error()
+}
+
+// finalLine is the last line of out that is not empty, where Podman writes
+// what it answers after any warnings; "" when there is none.
+func finalLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // namespacesFix is the fix for a user namespace that Podman cannot make, by

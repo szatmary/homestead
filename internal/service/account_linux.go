@@ -9,6 +9,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/szatmary/homestead/internal/devices"
 )
 
 const (
@@ -90,4 +92,45 @@ func ensureAccount(ctx context.Context, h Host, dataDir string) (int, error) {
 		return 0, errors.Join(fmt.Errorf("service: useradd made no account named %s", accountName), err)
 	}
 	return entry.uid, nil
+}
+
+// ensureDeviceGroup makes the group that shared devices give access to,
+// devices.Group, unless it exists, and gives the account, whose user ID is
+// uid, the group's one ID in /etc/subgid, unless a line there does, by the
+// account's name or its UID: a container's namespace can then map the group.
+// The account joins no group, so the daemon itself can open no device.
+func ensureDeviceGroup(ctx context.Context, h Host, uid int) error {
+	gid, err := h.deviceGroup()
+	if err != nil {
+		return err
+	}
+	if gid == 0 {
+		if err := h.run(ctx, "groupadd", "--system", devices.Group); err != nil {
+			return err
+		}
+		if gid, err = h.deviceGroup(); err != nil || gid == 0 {
+			return errors.Join(fmt.Errorf("service: groupadd made no group named %s", devices.Group), err)
+		}
+	}
+	subgid, err := os.ReadFile(h.path("/etc/subgid"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("service: read /etc/subgid: %w", err)
+	}
+	id := strconv.FormatUint(uint64(gid), 10)
+	for line := range strings.Lines(string(subgid)) {
+		if l := strings.TrimSpace(line); l == accountName+":"+id+":1" || l == strconv.Itoa(uid)+":"+id+":1" {
+			return nil
+		}
+	}
+	return h.run(ctx, "usermod", "--add-subgids", id+"-"+id, accountName)
+}
+
+// deviceGroup reads devices.Group's ID from /etc/group under the host's
+// root: 0 if there is none.
+func (h Host) deviceGroup() (uint32, error) {
+	groups, err := os.ReadFile(h.path("/etc/group"))
+	if err != nil {
+		return 0, fmt.Errorf("service: read /etc/group: %w", err)
+	}
+	return devices.GroupID(groups)
 }

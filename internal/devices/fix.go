@@ -36,6 +36,8 @@ type Fix struct {
 	CDI []string
 	// Booleans holds the SELinux booleans to turn on, sorted.
 	Booleans []string
+	// Given is how many of the host's devices the shares give.
+	Given int
 }
 
 // PlanFix plans what sudo homestead fix does for shares, those that this
@@ -133,6 +135,7 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		f.Booleans = append(f.Booleans, b)
 	}
 	slices.Sort(f.Booleans)
+	f.Given = len(given)
 	// With no rule to write, a machine with no file needs none.
 	if want := rulesHeader + rules.String(); (rules.Len() > 0 || len(current) > 0) && want != string(current) {
 		f.Rules = []byte(want)

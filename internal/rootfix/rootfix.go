@@ -1,19 +1,30 @@
-// Package rootfix builds the commands that need root, which the daemon never
-// runs: homestead fix runs them when a person types it with sudo.
+// Package rootfix builds the commands that need root, and the files they
+// need written, which the daemon never runs or writes: homestead fix does,
+// when a person types it with sudo.
 package rootfix
 
 import (
 	"fmt"
+	"io/fs"
 	"strings"
 )
 
 // Fix is one thing wrong that root can set right: the check it belongs to, what
-// was found, and the commands, each an argument list, that put it right; with
-// none, ByHand says what a person does instead.
+// was found, and the files to write and then the commands, each an argument
+// list, that put it right; with neither, ByHand says what a person does
+// instead, or, with no ByHand either, Found is all there is to say.
 type Fix struct {
 	Check, Found string
+	Files        []File
 	Commands     [][]string
 	ByHand       string
+}
+
+// File is a file that a fix writes whole.
+type File struct {
+	Path string
+	Text []byte
+	Mode fs.FileMode
 }
 
 // Package is a package that Homestead needs installed.
@@ -22,6 +33,7 @@ type Package int
 const (
 	Podman Package = iota
 	Uidmap         // newuidmap and newgidmap
+	Acl            // setfacl
 )
 
 // minPodman is, by OS ID, the first release of the OS whose own Podman is 4.9
@@ -61,7 +73,7 @@ func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
 	for _, id := range ids {
 		switch id {
 		case "debian", "ubuntu", "raspbian":
-			pkg := map[Package]string{Podman: "podman", Uidmap: "uidmap"}[p]
+			pkg := map[Package]string{Podman: "podman", Uidmap: "uidmap", Acl: "acl"}[p]
 			return [][]string{
 				{"apt-get", "update"},
 				{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", pkg},
@@ -70,7 +82,7 @@ func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
 	}
 	for _, id := range ids {
 		if id == "fedora" {
-			pkg := map[Package]string{Podman: "podman", Uidmap: "shadow-utils"}[p]
+			pkg := map[Package]string{Podman: "podman", Uidmap: "shadow-utils", Acl: "acl"}[p]
 			return [][]string{{"dnf", "install", "-y", pkg}}, true
 		}
 	}

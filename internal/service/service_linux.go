@@ -31,12 +31,16 @@ const (
 	managerWait = 30 * time.Second
 )
 
-// install sets up the homestead account, its data directory and its linger,
-// lets the account mount FUSE for other users, writes the unit, and restarts
-// the service, as the steps of Install on Linux.
+// install sets up the homestead account, the device group, the account's
+// data directory and its linger, lets the account mount FUSE for other users,
+// writes the unit, and restarts the service, as the steps of Install on
+// Linux.
 func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	uid, err := ensureAccount(ctx, h, dataDir)
 	if err != nil {
+		return err
+	}
+	if err := ensureDeviceGroup(ctx, h, uid); err != nil {
 		return err
 	}
 	if err := h.makeDirs(ctx, accountName, dataDir); err != nil {
