@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
+import { CA_ON_PLAIN_DISK_WARNING, MISSING_DATA_KEY_WARNING, SKEWED_WARNING } from "../lib/format";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
 import {
@@ -28,6 +29,11 @@ async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise
   await screen.findByRole("banner");
 }
 
+// The Machine list's Disk encryption value.
+function encryption(): string | undefined {
+  return screen.getByText("Disk encryption").nextElementSibling?.textContent?.trim();
+}
+
 afterEach(() => {
   location.hash = "";
 });
@@ -43,7 +49,7 @@ describe("NodeDetail", () => {
     expect(screen.getByText("linux Debian 13, amd64, 8 cores, 16G memory")).toBeTruthy();
     expect(screen.getByText("leader")).toBeTruthy();
     expect(screen.getByText("online")).toBeTruthy();
-    expect(screen.getByText(`Homestead ${LEADER_VERSION}`)).toBeTruthy();
+    expect(screen.getByText("Homestead 1e615bf").getAttribute("title")).toBe(LEADER_VERSION);
     expect(screen.getByText("210G of 512G")).toBeTruthy();
   });
 
@@ -123,22 +129,37 @@ describe("NodeDetail", () => {
     expect(clicks).not.toHaveBeenCalled();
   });
 
-  it("states the disk, and warns under Machine when the CA is on a disk that isn't encrypted", async () => {
-    const warning =
-      "This node stores the cluster's CA key and secrets on a disk that isn't encrypted. Anyone who takes the disk can read them.";
+  it("states the disk encryption under Machine, and warns right under the Store CA box when the CA is on a disk that isn't encrypted", async () => {
     await renderNode(LEADER_ID);
-    expect(screen.getByText("Disk: encrypted")).toBeTruthy();
-    expect(screen.queryByText(warning)).toBeNull();
+    expect(encryption()).toBe("encrypted");
+    expect(screen.queryByText(CA_ON_PLAIN_DISK_WARNING)).toBeNull();
     cleanup();
     await renderNode(ELIGIBLE_ID);
-    expect(screen.getByText("Disk: not encrypted")).toBeTruthy();
-    expect(screen.getByText(warning)).toBeTruthy();
+    expect(encryption()).toBe("not encrypted");
+    // The warning describes the box, and comes right after it.
+    const box = screen.getByRole("checkbox", { name: "Store CA" });
+    const warning = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    expect(warning?.textContent?.trim()).toBe(`⚠ ${CA_ON_PLAIN_DISK_WARNING}`);
+    expect(warning?.previousElementSibling?.contains(box)).toBe(true);
   });
 
-  it("does not warn for a worker, whose disk the CA is not on", async () => {
+  it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell", async () => {
     await renderNode(WORKER_ID);
-    expect(screen.getByText("Disk: can't tell")).toBeTruthy();
-    expect(screen.queryByText(/stores the cluster's CA key/)).toBeNull();
+    expect(encryption()).toBe("can't tell: its Homestead doesn't report it");
+    expect(screen.queryByText(CA_ON_PLAIN_DISK_WARNING)).toBeNull();
+  });
+
+  it("says what a missing data key and a skewed clock mean, under the title", async () => {
+    await renderNode(ELIGIBLE_ID);
+    expect(screen.getByText(MISSING_DATA_KEY_WARNING)).toBeTruthy();
+    expect(screen.queryByText(SKEWED_WARNING)).toBeNull();
+    cleanup();
+
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) if (node.id === LEADER_ID) node.skewed = true;
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    expect(screen.getByText(SKEWED_WARNING)).toBeTruthy();
+    expect(screen.queryByText(MISSING_DATA_KEY_WARNING)).toBeNull();
   });
 
   it("says a node is in probation, though it already stores the CA", async () => {

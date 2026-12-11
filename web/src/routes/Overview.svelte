@@ -10,7 +10,7 @@
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
   import { doctorTally } from "../lib/doctor";
-  import { bytes, percent } from "../lib/format";
+  import { bytes, percent, SKEW_LIMIT } from "../lib/format";
   import { attention, totals } from "../lib/overview";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
@@ -54,7 +54,7 @@
       {#each store.skewedPairs as pair (`${pair.nodeAId} ${pair.nodeBId}`)}
         <p>
           The clocks of <bdi>{store.named(pair.nodeAId).name}</bdi> and <bdi>{store.named(pair.nodeBId).name}</bdi> are
-          more than 10 minutes apart, so the two share no records until they agree.
+          more than {SKEW_LIMIT} apart, so the two share no records until they agree.
         </p>
       {/each}
     </div>

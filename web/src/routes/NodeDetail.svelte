@@ -1,6 +1,8 @@
 <!-- One node's page (spec §16): its own address, fixed facts, usage and its
      history, its name and priority, and removal. A PENDING node shows its
-     facts and the Approve dialog instead. -->
+     facts and the Approve dialog instead. What needs the owner is said in a
+     sentence: a missing data key or a skewed clock under the title, the CA
+     on a disk that isn't encrypted under the Store CA box. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import ApproveDialog from "../components/ApproveDialog.svelte";
@@ -8,7 +10,20 @@
   import Sparkline from "../components/Sparkline.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
-  import { bytes, caOnPlainDisk, dateTime, diskUsage, diskWords, gpu, machine, offline, percent, role } from "../lib/format";
+  import {
+    bytes,
+    dateTime,
+    diskUsage,
+    diskWords,
+    gpu,
+    machine,
+    MISSING_DATA_KEY_WARNING,
+    offline,
+    percent,
+    role,
+    SKEWED_WARNING,
+    version,
+  } from "../lib/format";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
   import NameAndPriority from "./node/NameAndPriority.svelte";
 
@@ -43,10 +58,15 @@
         {@const since = offline(node.lastHeard)}
         <li title={since.title}>{since.text}</li>
       {/if}
-      {#if node.missingDataKey}<li class="flag">missing the data key</li>{/if}
-      {#if node.skewed}<li class="flag">clock skewed</li>{/if}
     {/if}
   </ul>
+
+  {#if node.missingDataKey}
+    <div class="banner"><span aria-hidden="true">⚠</span><p>{MISSING_DATA_KEY_WARNING}</p></div>
+  {/if}
+  {#if node.skewed}
+    <div class="banner"><span aria-hidden="true">⚠</span><p>{SKEWED_WARNING}</p></div>
+  {/if}
 
   {#if node.state === NodeState.PENDING}
     <p>
@@ -67,8 +87,9 @@
         {/if}
       </dd>
       {#if node.state === NodeState.APPROVED}
+        {@const built = version(node.version)}
         <dt>Software</dt>
-        <dd>Homestead {node.version === "" ? "version unknown" : node.version}</dd>
+        <dd title={built.title}>Homestead {built.text}</dd>
       {/if}
       <dt>Hostname</dt>
       <dd><bdi>{node.hostname}</bdi></dd>
@@ -88,6 +109,10 @@
           none reported
         {/each}
       </dd>
+      <dt>Disk encryption</dt>
+      <dd>
+        {diskWords(node.diskEncryption)}{#if node.diskEncryptionReason !== ""}: <bdi>{node.diskEncryptionReason}</bdi>{/if}
+      </dd>
       <dt>Battery</dt>
       <dd>{node.facts.battery ? "yes" : "no"}</dd>
       <dt>Network</dt>
@@ -97,15 +122,6 @@
         <dd>{dateTime(node.reportedTime)}</dd>
       {/if}
     </dl>
-    <p title={node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason}>
-      Disk: {diskWords(node.diskEncryption)}
-    </p>
-    {#if caOnPlainDisk(node)}
-      <p class="flag">
-        This node stores the cluster's CA key and secrets on a disk that isn't encrypted. Anyone who takes the disk can
-        read them.
-      </p>
-    {/if}
   </section>
 
   {#if node.state === NodeState.APPROVED}
@@ -191,10 +207,6 @@
     padding: 0;
     list-style: none;
     color: var(--muted);
-  }
-
-  .flag {
-    color: var(--warn-text);
   }
 
   .code {

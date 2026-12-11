@@ -59,9 +59,9 @@ test("a new cluster is managed through the open page, then given a password, and
     await area("Nodes").click();
     const row = nodeRow(leader.id);
     await expect(row).toContainText("leader");
-    await expect(row).toContainText(/CPU \d+%/, { timeout: USAGE_LIMIT_MS });
-    await expect(row).toContainText(/MEM \d+(\.\d)?[BKMGTPE]\/\d+(\.\d)?[BKMGTPE]/);
-    await expect(row).toContainText(/DISK \d+%/);
+    await expect(row).toContainText(/CPU: \d+%/, { timeout: USAGE_LIMIT_MS });
+    await expect(row).toContainText(/Memory: \d+(\.\d)?[BKMGTPE] of \d+(\.\d)?[BKMGTPE]/);
+    await expect(row).toContainText(/Disk use: \d+%/);
   });
 
   // By address: a join with none would find the owner's cluster on the LAN
