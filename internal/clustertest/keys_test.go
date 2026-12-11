@@ -63,7 +63,7 @@ func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := leader.Core.Write(k, wrap, false); err != nil {
+		if err := leader.Core.Write(k, wrap); err != nil {
 			t.Fatal(err)
 		}
 		c.Eventually(holds(t, member, k), "the wrap does not reach the member")

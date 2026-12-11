@@ -342,7 +342,7 @@ func TestPlacerTimesUnheardNodesFromItsStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := core.Write(r.Key, r.Value, false); err != nil {
+		if err := core.Write(r.Key, r.Value); err != nil {
 			t.Fatal(err)
 		}
 		hear(core, fake, heard)

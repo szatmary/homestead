@@ -65,7 +65,7 @@ type Node interface {
 	WithStore(use func(*store.Store, *secrets.Keyring) error) error
 	// Write stores a record, and Delete a deletion marker, only if the record
 	// passes records.Check and the node leads.
-	Write(k store.Key, value []byte, sticky bool) error
+	Write(k store.Key, value []byte) error
 	Delete(k store.Key) error
 }
 

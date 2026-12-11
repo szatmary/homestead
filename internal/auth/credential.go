@@ -122,5 +122,5 @@ func (s *Service) putSecret(name string, value []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.node.Write(k, rec, false)
+	return s.node.Write(k, rec)
 }

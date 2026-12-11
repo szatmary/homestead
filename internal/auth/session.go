@@ -54,7 +54,7 @@ func (s *Service) beginSession() (*http.Cookie, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth: encode a session record: %w", err)
 	}
-	if err := s.node.Write(sessionKey(sum[:]), value, false); err != nil {
+	if err := s.node.Write(sessionKey(sum[:]), value); err != nil {
 		return nil, err
 	}
 	c := sessionCookie(plain)

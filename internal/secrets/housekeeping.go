@@ -24,7 +24,7 @@ type Housekeeper struct {
 	Cluster string
 	// Write and Delete are the leader's write path, which takes only records
 	// that records.Check accepts, and only while the node leads.
-	Write  func(k store.Key, value []byte, sticky bool) error
+	Write  func(k store.Key, value []byte) error
 	Delete func(k store.Key) error
 }
 
@@ -110,7 +110,7 @@ func (h *Housekeeper) wrapMissing(ctx context.Context, dk DataKey, eligible []el
 		if err != nil {
 			return err
 		}
-		if err := h.Write(k, value, false); err != nil {
+		if err := h.Write(k, value); err != nil {
 			return fmt.Errorf("secrets: write the wrap of data key %s for node %s: %w", dk.ID, n.id, err)
 		}
 	}

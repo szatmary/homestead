@@ -388,7 +388,7 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 		if err != nil {
 			return nil, err
 		}
-		if err := c.Write(r.Key, r.Value, false); err != nil {
+		if err := c.Write(r.Key, r.Value); err != nil {
 			return nil, fmt.Errorf("daemon: write the assignment of %s: %w", w.Name, err)
 		}
 	}

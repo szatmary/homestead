@@ -28,8 +28,8 @@ var (
 // once the record is on this node's disk. The record must pass records.Check;
 // one that does not is an error, and nothing is written. A node record is
 // refused (errNodeRecord): UpdateNode writes those.
-func (c *Core) Write(k store.Key, value []byte, sticky bool) error {
-	_, err := c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value, Sticky: sticky}, nil)
+func (c *Core) Write(k store.Key, value []byte) error {
+	_, err := c.requireMember("Write").writeRecord(store.Record{Key: k, Value: value}, nil)
 	return err
 }
 

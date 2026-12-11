@@ -101,7 +101,7 @@ func (l *leader) WithStore(use func(*store.Store, *secrets.Keyring) error) error
 	return use(l.f.Store, l.keyring)
 }
 
-func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
+func (l *leader) Write(k store.Key, value []byte) error {
 	if l.released {
 		return errNoStore
 	}
@@ -110,10 +110,10 @@ func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
 			return err
 		}
 	}
-	if err := records.Check(store.Record{Key: k, Value: value, Sticky: sticky}); err != nil {
+	if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
 		return err
 	}
-	_, err := l.f.Store.Put(l.f.Clock, k, value, sticky)
+	_, err := l.f.Store.Put(l.f.Clock, k, value, false)
 	return err
 }
 
