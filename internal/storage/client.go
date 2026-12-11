@@ -39,8 +39,8 @@ import (
 
 // RunClient runs the storage-client of the node whose data directory is
 // dataDir until ctx ends. Then it unmounts everything, and lets each record
-// go once nothing uses its mounts. A mount left by an earlier client that
-// ended without unmounting is cleared as it starts.
+// go once nothing uses its mounts. The mounts and mount points an earlier
+// client left are cleared as it starts (clearDeadMounts).
 func RunClient(ctx context.Context, dataDir string, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
@@ -83,9 +83,13 @@ func NewLocalClient(dataDir string) pbconnect.StorageClientServiceClient {
 	return pbconnect.NewStorageClientServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
 }
 
-// clearDeadMounts unmounts each mount point in dir that an earlier
-// storage-client left mounted as it ended, and removes it: with no server, it
-// answers every call with ENOTCONN.
+// clearDeadMounts clears the mount points in dir that an earlier
+// storage-client left. It unmounts each one left mounted as it ended: with no
+// server, it answers every call with ENOTCONN. It then removes each point
+// that isn't mounted, as one left by a power loss, or one it failed to
+// remove: a unit started outside the reconciler would bind it, and what it
+// wrote there would be hidden under the mount later. Only an empty directory
+// is removed (rmdir), never one mounted: a point that stays is logged.
 func clearDeadMounts(dir string, log *slog.Logger) error {
 	mounts := nodefiles.PairedMountsDir(dir)
 	containers, err := os.ReadDir(mounts)
@@ -102,15 +106,14 @@ func clearDeadMounts(dir string, log *slog.Logger) error {
 		}
 		for _, p := range points {
 			point := filepath.Join(mounts, container.Name(), p.Name())
-			if _, err := os.Lstat(point); !errors.Is(err, syscall.ENOTCONN) {
-				continue
+			if _, err := os.Lstat(point); errors.Is(err, syscall.ENOTCONN) {
+				if err := unmountLazily(point); err != nil {
+					return err
+				}
+				log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
 			}
-			if err := unmountLazily(point); err != nil {
-				return err
-			}
-			log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
-			if err := os.Remove(point); err != nil {
-				log.Warn("storage: a cleared mount point wasn't removed", "mount_point", point, "err", err)
+			if err := syscall.Rmdir(point); err != nil {
+				log.Warn("storage: a mount point an earlier storage-client left wasn't removed", "mount_point", point, "err", err)
 			}
 		}
 	}
