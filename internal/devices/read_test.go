@@ -3,7 +3,9 @@ package devices
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -121,11 +123,42 @@ func usbDevice(dir, bus, num, vendor, product, serial, name, class string, inter
 // read is Read of the tree of entries, which must not fail.
 func read(t *testing.T, entries ...[]string) []Device {
 	t.Helper()
-	got, err := Read(tree(t, slices.Concat(entries...)...))
+	fsys := tree(t, slices.Concat(entries...)...)
+	got, err := Read(fsys)
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
+	onDisk, err := Read(written(t, fsys))
+	if err != nil {
+		t.Fatalf("Read, through os.DirFS: %v", err)
+	}
+	if !reflect.DeepEqual(onDisk, got) {
+		t.Fatalf("Read gave\n%+v\nin memory, and\n%+v\nthrough os.DirFS", got, onDisk)
+	}
 	return got
+}
+
+// written writes fsys to a temporary directory, its links as symlinks, and
+// returns the directory through os.DirFS, as a node reads its own root.
+func written(t *testing.T, fsys fstest.MapFS) fs.FS {
+	t.Helper()
+	root := t.TempDir()
+	for name, f := range fsys {
+		file := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if f.Mode&fs.ModeSymlink != 0 {
+			err = os.Symlink(string(f.Data), file)
+		} else {
+			err = os.WriteFile(file, f.Data, 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return os.DirFS(root)
 }
 
 // wantDevices fails t unless got is want.
@@ -405,6 +438,17 @@ func TestReadSkipsVanished(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "gpiochip0" {
 		t.Errorf("Read = %+v, want gpiochip0 alone", got)
 	}
+}
+
+// A file where sysfs has a link, as a device link or a driver link, is no
+// link: the node is listed, on any file system.
+func TestReadNotALink(t *testing.T) {
+	const chip = "platform/soc/3f200000.gpio/gpiochip0"
+	got := read(t,
+		char(chip, "gpiochip0", "gpio", ""),
+		[]string{attr(chip, "device", "not a link"), attr(chip, "driver", "not a link")},
+	)
+	wantDevices(t, got, []Device{{Kind: KindGPIO, Name: "gpiochip0", Path: chip, Nodes: []Node{{"/dev/gpiochip0", "gpio"}}}})
 }
 
 // A machine with no sys/dev/char has no devices to list.

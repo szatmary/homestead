@@ -608,8 +608,20 @@ func (r *reader) exists(name string) (bool, error) {
 // resolve returns where the link name leads, as a path from the root. ok is
 // false when there is no link: it is gone, or name is no link.
 func (r *reader) resolve(name string) (target string, ok bool, err error) {
+	// Which error ReadLink gives for a file that is no link depends on the
+	// file system, so the file's mode says.
+	info, err := fs.Lstat(r.sys, name)
+	if gone(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("devices: look at /%s: %w", name, err)
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return "", false, nil
+	}
 	target, err = fs.ReadLink(r.sys, name)
-	if gone(err) || errors.Is(err, fs.ErrInvalid) {
+	if gone(err) {
 		return "", false, nil
 	}
 	if err != nil {
