@@ -10,5 +10,5 @@ Description=Homestead hello world
 
 [Container]
 Image=docker.io/library/busybox:1.37
-Network=host
+PublishPort=8088:8088
 Exec=sh -c "echo hello from %H > /tmp/index.html && exec httpd -f -p 8088 -h /tmp"

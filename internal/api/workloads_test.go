@@ -923,7 +923,7 @@ func TestViewOpenPorts(t *testing.T) {
 	for _, w := range list(t, s).GetWorkloads() {
 		got[w.GetName()] = w.GetOpenPorts()
 	}
-	want := map[string][]uint32{"hello": nil, "whoami": {8089}, "ports": {80, 8090}}
+	want := map[string][]uint32{"hello": {8088}, "whoami": {8089}, "ports": {80, 8090}}
 	for name, ports := range want {
 		if !slices.Equal(got[name], ports) {
 			t.Errorf("the open ports of %s = %v, want %v", name, got[name], ports)

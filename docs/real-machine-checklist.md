@@ -36,27 +36,31 @@ a real machine, network or user.
   `bin/homestead-linux-arm64`, `bin/homestead-linux-amd64`,
   `bin/homestead-darwin-arm64`. Copy the one for each machine to it, and
   name it `homestead`.
-- **Root.** Every local command (`install`, `uninstall`, `init`, `join`,
-  `leave`, `status`, `reset-password`) runs as root: prefix it with `sudo`.
-  The remote commands (`login`, `nodes`, `node ...`) run as you.
+- **Root.** `install`, `uninstall` and `fix` run as root: prefix them with
+  `sudo`. The other local commands (`init`, `join`, `leave`, `status`,
+  `reset-password`) reach the daemon through its local socket, which only
+  the `homestead` account and root can open: prefix them with `sudo` too.
+  The remote commands (`login`, `nodes`, `node ...`) run as you. The daemon
+  itself never runs as root.
 - **Port.** The daemon listens on TCP 7443. Nothing else may hold it.
 
 ## What `homestead install` changes, and what `uninstall` leaves
 
 Read from `internal/service` and `internal/nodefiles`.
 
-`sudo homestead install [--data-dir DIR]` refuses to run unless it is root,
-the binary is a regular file only its owner may write, and no directory on
-its path lets group or others put another file in its place (`/tmp` is
-sticky, so it passes). It refuses if the service is installed already. The
-service runs the binary at the path it was run from, symlinks resolved, so
-put the binary where it will stay, for example `/usr/local/bin/homestead`.
+`sudo homestead install [--data-dir DIR]` creates the `homestead` account
+(`_homestead` on macOS). It refuses to run unless it is root, the binary
+is a regular file only its owner may write, and no directory on its path
+lets group or others put another file in its place (`/tmp` is sticky, so
+it passes). It refuses if the service is installed already. The service
+runs the binary at the path it was run from, symlinks resolved, so put the
+binary where it will stay, for example `/usr/local/bin/homestead`.
 
 | | Linux | macOS |
 |---|---|---|
 | Service file | `/etc/systemd/system/homestead.service`, mode 0644 | `/Library/LaunchDaemons/org.homestead.daemon.plist`, mode 0644 |
 | What it runs | `<binary> daemon --data-dir <DIR>` | `<binary> daemon --data-dir <DIR> --log-file /Library/Logs/homestead.log` |
-| Runs as | root (`User=root`) | root (`UserName` root) |
+| Runs as | the `homestead` account (`User=homestead`) | the `_homestead` account (`UserName` `_homestead`) |
 | Starts | at boot (`WantedBy=multi-user.target`, after `network-online.target`), and now (`systemctl enable --now`) | at boot and now (`RunAtLoad`; loaded with `launchctl bootstrap system`) |
 | Restarts | always, 5 s after it stops | always (`KeepAlive`) |
 | Data directory | `/var/lib/homestead`, made mode 0700 | `/Library/Application Support/Homestead`, made mode 0700 |
@@ -100,7 +104,8 @@ To remove a node for good, run `homestead leave` (step 23) before
    `Browsers known to work with the web page's post-quantum TLS: ...`.
 4. **The data directory.** Linux: `sudo stat -c '%a %U' /var/lib/homestead`.
    macOS: `sudo stat -f '%Lp %Su' "/Library/Application Support/Homestead"`.
-   Passed when it prints `700` and `root`.
+   Passed when it prints `700` and the account's name: `homestead` on
+   Linux, `_homestead` on macOS.
 5. **The logs.** Linux: `journalctl -u homestead.service -n 20 --no-pager`.
    macOS: `sudo tail -n 20 /Library/Logs/homestead.log`. Passed when the
    daemon's start-up lines show and none is an error.

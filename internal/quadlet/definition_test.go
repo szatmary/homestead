@@ -45,6 +45,19 @@ func TestCheckHelloExample(t *testing.T) {
 	}
 }
 
+func TestHelloPublishesItsPort(t *testing.T) {
+	def, err := Check("hello", examples.Hello())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if want := []HostPort{{8088, "tcp"}}; !slices.Equal(def.Ports, want) {
+		t.Errorf("the hello world takes the ports %v, want %v", def.Ports, want)
+	}
+	if strings.Contains(string(examples.Hello()), "Network=") {
+		t.Error("the hello world has a Network= line; it should publish its port instead")
+	}
+}
+
 func TestCheckRefusesName(t *testing.T) {
 	if _, err := Check("New", []byte(valid)); err == nil {
 		t.Fatal("Check accepted an invalid name")
