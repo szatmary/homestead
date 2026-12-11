@@ -44,7 +44,7 @@ type housekeeping struct {
 // NORMAL, and holding a wrap of the current data key.
 func newHousekeeping(t *testing.T) *housekeeping {
 	t.Helper()
-	hk := &housekeeping{fixture: newFixture(t), leader: mustIdentity(t), dk: mustDataKey(t)}
+	hk := &housekeeping{fixture: newFixture(t), leader: mustIdentity(t), dk: NewDataKey()}
 	hk.setCurrent(t, hk.dk.ID)
 	hk.putNode(t, hk.leader, approved, normal)
 	hk.wrapFor(t, hk.dk, hk.leader)
@@ -52,8 +52,8 @@ func newHousekeeping(t *testing.T) *housekeeping {
 	mustRefresh(t, keyring, hk.Store)
 	hk.h = &Housekeeper{
 		Store: hk.Store, Keyring: keyring, Cluster: cluster,
-		Write: func(k store.Key, value []byte, sticky bool) error {
-			return hk.store(t, store.Record{Key: k, Value: value, Sticky: sticky}, &hk.written)
+		Write: func(k store.Key, value []byte) error {
+			return hk.store(t, store.Record{Key: k, Value: value}, &hk.written)
 		},
 		Delete: func(k store.Key) error {
 			return hk.store(t, store.Record{Key: k, Deleted: true}, &hk.deleted)
@@ -260,7 +260,7 @@ func TestRunReturnsTheErrorOfAFailedWrite(t *testing.T) {
 	t.Run("write", func(t *testing.T) {
 		hk := newHousekeeping(t)
 		node := hk.addNode(t, approved, normal)
-		hk.h.Write = func(store.Key, []byte, bool) error { return notLeader }
+		hk.h.Write = func(store.Key, []byte) error { return notLeader }
 		if err := hk.h.Run(t.Context()); !errors.Is(err, notLeader) || !strings.Contains(err.Error(), node.ID.String()) {
 			t.Fatalf("Run = %v, want the write's error, naming node %s", err, node.ID)
 		}

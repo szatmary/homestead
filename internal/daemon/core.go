@@ -754,9 +754,10 @@ func (c *Core) Joins() *join.Server { return c.requireMember("Joins").joins }
 
 // OwnRecordMissing reports whether this node's own node record is missing
 // from its store. Such a node runs outside the cluster, a non-member that
-// neither replicates nor leads, until the record is back (spec §11). It logs
-// that at Error when it finds the record missing, and at Info when the
-// record is back.
+// neither replicates nor leads, until the record is back (spec §11). The
+// node logs that when it reloads its members (reloadMembers), at Error when
+// it finds the record missing and at Info when the record is back; asking
+// logs nothing.
 func (c *Core) OwnRecordMissing() bool { return !c.requireMember("OwnRecordMissing").view.holdsOwn() }
 
 // Close closes the store of a member, which must not be running. It releases

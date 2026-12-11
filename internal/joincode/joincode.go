@@ -24,13 +24,13 @@ const (
 // Nonce is a random value one side contributes to the exchange.
 type Nonce [32]byte
 
-// NewNonce returns a fresh random nonce. The error is always nil:
-// crypto/rand.Read never returns one (a failing system random source crashes
-// the program instead).
-func NewNonce() (Nonce, error) {
+// NewNonce returns a fresh random nonce. It cannot fail: crypto/rand.Read
+// never returns an error (a failing system random source crashes the program
+// instead).
+func NewNonce() Nonce {
 	var n Nonce
 	rand.Read(n[:])
-	return n, nil
+	return n
 }
 
 // Commit returns the commitment to n: SHA-256 of the commit label then n.

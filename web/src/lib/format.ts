@@ -45,14 +45,27 @@ export function percent(n: number): string {
 // for, and the one that explains a problem. A dash when no disk the sample
 // read has a size.
 export function fullestDisk(disks: readonly NodeDiskUsage[]): string {
-  let fullest: number | null = null;
+  const fullest = fullestOf(disks);
+  return fullest === null ? "—" : percent(fullest.percent);
+}
+
+// The fullest of disks, and how full it is, 0 to 100; null when the sample
+// read a size for none of them.
+export function fullestOf(disks: readonly NodeDiskUsage[]): { mount: string; percent: number } | null {
+  let fullest: { mount: string; percent: number } | null = null;
   for (const d of disks) {
-    const m = diskReading(d);
-    if (m === null || m.totalBytes === 0n) continue;
-    const used = (Number(m.usedBytes) / Number(m.totalBytes)) * 100;
-    if (fullest === null || used > fullest) fullest = used;
+    const used = usedPercent(d);
+    if (used !== null && (fullest === null || used > fullest.percent)) fullest = { mount: d.mount, percent: used };
   }
-  return fullest === null ? "—" : percent(fullest);
+  return fullest;
+}
+
+// How full one disk is, 0 to 100; null when the sample could not read it,
+// or read no size.
+function usedPercent(u: NodeDiskUsage): number | null {
+  const m = diskReading(u);
+  if (m === null || m.totalBytes === 0n) return null;
+  return (Number(m.usedBytes) / Number(m.totalBytes)) * 100;
 }
 
 // The space in use on one disk, of its size; a dash when the sample could
@@ -193,10 +206,11 @@ export function problemText(problem: WorkloadProblem): string {
 
 // How the page says a node is offline: since when the node serving the page
 // last heard from it, with the full date as a tooltip, or that it has not
-// heard from it since it started (public.proto, Node.last_heard).
-export function offline(lastHeard: Timestamp | undefined): { text: string; title: string | undefined } {
+// heard from it since it started (public.proto, Node.last_heard), with that
+// as the tooltip.
+export function offline(lastHeard: Timestamp | undefined): { text: string; title: string } {
   if (lastHeard === undefined) {
-    return { text: "offline, not heard from since the node serving this page started", title: undefined };
+    return { text: "offline, not heard from yet", title: "not heard from since the node serving this page started" };
   }
   return { text: `offline since ${clockTime(lastHeard)}`, title: `last heard ${dateTime(lastHeard)}` };
 }
@@ -250,6 +264,16 @@ export function diskWords(enc: DiskEncryption): "encrypted" | "not encrypted" | 
   }
 }
 
+// A node's disk encryption in words, with why it can't tell as the tooltip
+// (public.proto, Node.disk_encryption_reason), for where there is no room for
+// the reason itself.
+export function encryption(node: Node): { text: string; title: string | undefined } {
+  return {
+    text: diskWords(node.diskEncryption),
+    title: node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason,
+  };
+}
+
 // An approved node that stores the CA on a disk not known to be encrypted:
 // the case the page warns of (spec §7.5). A disk it can't tell counts as not
 // encrypted (spec §7.4).
@@ -258,6 +282,24 @@ export function caOnPlainDisk(node: Node): boolean {
     node.state === NodeState.APPROVED && node.priority !== Priority.NEVER && node.diskEncryption !== DiskEncryption.ENCRYPTED
   );
 }
+
+// The page's warnings, a few words each: each sits by what it is about.
+// A node caOnPlainDisk is true for, under its Store CA box or its disk
+// encryption.
+export const CA_ON_PLAIN_DISK_WARNING = "CA key on an unencrypted disk";
+
+// Why it matters, as that warning's tooltip.
+export const CA_ON_PLAIN_DISK_DETAIL = "Anyone with physical access to this machine can access your Homestead network.";
+
+// A node missing the data key (public.proto, Node.missing_data_key).
+export const MISSING_DATA_KEY_WARNING = "No data key: can't open secrets or lead";
+
+// How far apart two nodes' clocks may be before they share no records
+// (membership.SkewLimit), in words.
+export const SKEW_LIMIT = "10 minutes";
+
+// A node in a skewed pair (public.proto, Node.skewed).
+export const SKEWED_WARNING = `Clock off by more than ${SKEW_LIMIT}`;
 
 // The priorities a user can choose for a node that stores the CA, in rank
 // order (spec §7.1). Never is the Store CA box off, not a choice here.

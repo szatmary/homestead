@@ -70,16 +70,16 @@ func newCipher(dk DataKey) (cipher.AEAD, error) {
 }
 
 // NewDataKey generates a data key with a random ID of
-// records.DataKeyIDBytes bytes, hex-encoded. The error is always nil:
-// crypto/rand.Read never returns one (a failing system random source crashes
-// the program instead).
-func NewDataKey() (DataKey, error) {
+// records.DataKeyIDBytes bytes, hex-encoded. It cannot fail: crypto/rand.Read
+// never returns an error (a failing system random source crashes the program
+// instead).
+func NewDataKey() DataKey {
 	var dk DataKey
 	var id [records.DataKeyIDBytes]byte
 	rand.Read(id[:])
 	rand.Read(dk.Key[:])
 	dk.ID = hex.EncodeToString(id[:])
-	return dk, nil
+	return dk
 }
 
 // Seal encrypts plaintext under dk, bound to name and dk.ID so the result

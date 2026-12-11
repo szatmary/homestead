@@ -131,10 +131,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 	if err != nil {
 		return nil, err
 	}
-	dk, err := secrets.NewDataKey()
-	if err != nil {
-		return nil, err
-	}
+	dk := secrets.NewDataKey()
 	wrapKey, wrap, err := secrets.WrapRecord(dk, fingerprint, id.ID, id.WrapKey.PublicKey())
 	if err != nil {
 		return nil, err

@@ -455,7 +455,10 @@ message GpuUsage {
 // GpuMeasurement is a GPU reading.
 message GpuMeasurement {
   double percent = 1; // how busy the GPU was, 0 to 100
-  uint64 mem_used_bytes = 2; // GPU memory in use
+  // GPU memory in use. Absent for a GPU with no memory of its own to
+  // report: one that shares the machine's memory, which NodeUsage's
+  // mem_used_bytes counts.
+  optional uint64 mem_used_bytes = 2;
 }
 
 message NodesServiceListRequest {}

@@ -1,10 +1,18 @@
 import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
+import {
+  CA_ON_PLAIN_DISK_DETAIL,
+  CA_ON_PLAIN_DISK_WARNING,
+  dateTime,
+  MISSING_DATA_KEY_WARNING,
+  SKEWED_WARNING,
+} from "../lib/format";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
 import {
@@ -28,6 +36,11 @@ async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise
   await screen.findByRole("banner");
 }
 
+// The Machine list's Disk encryption value.
+function encryption(): string | undefined {
+  return screen.getByText("Disk encryption").nextElementSibling?.textContent?.trim();
+}
+
 afterEach(() => {
   location.hash = "";
 });
@@ -43,7 +56,7 @@ describe("NodeDetail", () => {
     expect(screen.getByText("linux Debian 13, amd64, 8 cores, 16G memory")).toBeTruthy();
     expect(screen.getByText("leader")).toBeTruthy();
     expect(screen.getByText("online")).toBeTruthy();
-    expect(screen.getByText(`Homestead ${LEADER_VERSION}`)).toBeTruthy();
+    expect(screen.getByText("Homestead 1e615bf").getAttribute("title")).toBe(LEADER_VERSION);
     expect(screen.getByText("210G of 512G")).toBeTruthy();
   });
 
@@ -123,22 +136,38 @@ describe("NodeDetail", () => {
     expect(clicks).not.toHaveBeenCalled();
   });
 
-  it("states the disk, and warns under Machine when the CA is on a disk that isn't encrypted", async () => {
-    const warning =
-      "This node stores the cluster's CA key and secrets on a disk that isn't encrypted. Anyone who takes the disk can read them.";
+  it("states the disk encryption under Machine, and warns right under the Store CA box when the CA is on a disk that isn't encrypted", async () => {
     await renderNode(LEADER_ID);
-    expect(screen.getByText("Disk: encrypted")).toBeTruthy();
-    expect(screen.queryByText(warning)).toBeNull();
+    expect(encryption()).toBe("encrypted");
+    expect(screen.queryByText(CA_ON_PLAIN_DISK_WARNING)).toBeNull();
     cleanup();
     await renderNode(ELIGIBLE_ID);
-    expect(screen.getByText("Disk: not encrypted")).toBeTruthy();
-    expect(screen.getByText(warning)).toBeTruthy();
+    expect(encryption()).toBe("not encrypted");
+    // The warning describes the box, and comes right after it.
+    const box = screen.getByRole("checkbox", { name: "Store CA" });
+    const warning = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    expect(warning?.textContent?.trim()).toBe(`⚠ ${CA_ON_PLAIN_DISK_WARNING}`);
+    expect(warning?.previousElementSibling?.contains(box)).toBe(true);
+    expect(warning?.getAttribute("title")).toBe(CA_ON_PLAIN_DISK_DETAIL);
   });
 
-  it("does not warn for a worker, whose disk the CA is not on", async () => {
+  it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell under the words", async () => {
     await renderNode(WORKER_ID);
-    expect(screen.getByText("Disk: can't tell")).toBeTruthy();
-    expect(screen.queryByText(/stores the cluster's CA key/)).toBeNull();
+    expect(encryption()).toBe("can't tell its Homestead doesn't report it");
+    expect(screen.queryByText(CA_ON_PLAIN_DISK_WARNING)).toBeNull();
+  });
+
+  it("says what a missing data key and a skewed clock mean, under the title", async () => {
+    await renderNode(ELIGIBLE_ID);
+    expect(screen.getByText(MISSING_DATA_KEY_WARNING)).toBeTruthy();
+    expect(screen.queryByText(SKEWED_WARNING)).toBeNull();
+    cleanup();
+
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) if (node.id === LEADER_ID) node.skewed = true;
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    expect(screen.getByText(SKEWED_WARNING)).toBeTruthy();
+    expect(screen.queryByText(MISSING_DATA_KEY_WARNING)).toBeNull();
   });
 
   it("says a node is in probation, though it already stores the CA", async () => {
@@ -184,6 +213,7 @@ describe("NodeDetail", () => {
   it("shows a pending node's join code, and reviews it", async () => {
     await renderNode(PENDING_ID);
     expect(screen.getByText("waiting for approval")).toBeTruthy();
+    expect(screen.getByText("482913")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByRole("dialog", { name: "Approve mac-studio?" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull();
@@ -191,7 +221,7 @@ describe("NodeDetail", () => {
 
   it("draws memory against the total, and says so when the node reports no total", async () => {
     await renderNode(LEADER_ID);
-    expect(screen.getByRole("img", { name: "Memory in use over the last hour" })).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "Memory in use over the last hour, 6.1G to 6.1G" })).toBeTruthy();
     cleanup();
 
     const snapshot = fixtureSnapshot();
@@ -199,8 +229,72 @@ describe("NodeDetail", () => {
       if (node.id === LEADER_ID && node.facts) node.facts.memTotalBytes = 0n;
     }
     await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
-    expect(screen.queryByRole("img", { name: "Memory in use over the last hour" })).toBeNull();
-    expect(screen.getByText("It reports no total memory, so its memory use cannot be drawn.")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /^Memory/ })).toBeNull();
+    expect(screen.getByText("no total").closest("dd")?.textContent).toBe("6.1G no total");
+  });
+
+  it("puts each figure's last hour beside it, in the Usage panel, with its range for a screen reader", async () => {
+    await renderNode(LEADER_ID);
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    const lines = [
+      ["CPU", /^CPU over the last hour, \d+% to \d+%$/],
+      ["Memory", /^Memory in use over the last hour, /],
+      ["GPU", /^GPU over the last hour, \d+% to \d+%$/],
+    ] as const;
+    for (const [figure, name] of lines) {
+      const row = (await usage.findByRole("img", { name })).closest("div");
+      expect(row?.querySelector("dt")?.textContent).toBe(figure);
+    }
+    expect(usage.getByText("Last hour")).toBeTruthy();
+    expect(usage.getByText("GPU memory").nextElementSibling?.textContent).toBe("900M");
+    expect(usage.queryByText(/^Last reported/)).toBeNull();
+  });
+
+  it("draws the hour of a GPU that shares the machine's memory, with no GPU memory of its own", async () => {
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) {
+      const reading = node.id === LEADER_ID ? node.usage?.gpu?.reading : undefined;
+      if (reading?.case === "measured") reading.value.memUsedBytes = undefined;
+    }
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    expect(await usage.findByRole("img", { name: /^GPU over the last hour, \d+% to \d+%$/ })).toBeTruthy();
+    expect(usage.queryByText("GPU memory")).toBeNull();
+  });
+
+  it("says when an offline node last reported its usage, and that its lines end then", async () => {
+    const at = new Date(2026, 11, 4, 9, 12);
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) if (node.id === WORKER_ID && node.usage) node.usage.at = timestampFromDate(at);
+    await renderNode(WORKER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    expect(usage.getByText("Last reported 09:12").getAttribute("title")).toBe(
+      `last reported ${dateTime(timestampFromDate(at))}`,
+    );
+    expect(usage.getByText("Hour to 09:12")).toBeTruthy();
+    expect(await usage.findByRole("img", { name: /^CPU over the hour to 09:12, / })).toBeTruthy();
+    expect(usage.queryByText("Last hour")).toBeNull();
+  });
+
+  it("says when an approved node has reported no usage yet", async () => {
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) if (node.id === LEADER_ID) node.usage = undefined;
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    expect(usage.getByText("No usage reported yet").getAttribute("title")).toBe(
+      "none reported since the node serving this page started",
+    );
+    expect(usage.queryByRole("img")).toBeNull();
+  });
+
+  it("shows Usage, Machine, Settings and Remove, in that order, for an approved node, and Machine alone for a pending one", async () => {
+    const panels = () =>
+      screen.getAllByRole("region").map((r) => within(r).getByRole("heading", { level: 2 }).textContent);
+    await renderNode(LEADER_ID);
+    expect(panels()).toEqual(["Usage", "Machine", "Settings", "Remove"]);
+    cleanup();
+    await renderNode(PENDING_ID);
+    expect(panels()).toEqual(["Machine"]);
   });
 
   it("says when no node has the id", async () => {

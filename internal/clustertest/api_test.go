@@ -537,7 +537,7 @@ func TestSetupAndPasswordCallsAnswerTheirCodes(t *testing.T) {
 			wrong[0] = '2'
 		}
 		// Each call comes from an address of its own, so that the limit on
-		// failed attempts (auth.Limiter) answers none in its place.
+		// failed attempts (auth's limiter) answers none in its place.
 		calls := 0
 		next := func() publicAPI {
 			calls++
@@ -1067,7 +1067,7 @@ func TestWatchReportsUnavailableGPUDistinctly(t *testing.T) {
 		c := New(t)
 		first := c.Init() // no GPU
 		withGPU := c.newNode(2)
-		withGPU.gpu = gpuReading{Available: true, Percent: 42, MemUsed: 1 << 30}
+		withGPU.gpu = gpuReading{Available: true, Percent: 42, MemUsed: new(uint64(1 << 30))}
 		c.admit(withGPU, pb.Priority_PRIORITY_AVOID)
 		c.Advance(oneRound)
 		public := c.publicAPI(t, browserAddr, first)

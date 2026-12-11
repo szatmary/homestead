@@ -1,9 +1,10 @@
-import { create } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MissingDataKeyChangeSchema,
+  NodeFactsSchema,
   NodeSchema,
   NodesServiceHistoryResponseSchema,
   NodesServiceWatchResponseSchema,
@@ -398,6 +399,20 @@ describe("the contract", () => {
         { case: "node", value: create(NodeSchema, { ...leaderNode(), address: "javascript:alert(1)" }) },
       ],
       `the address of node ${LEADER_ID} is not an https URL: javascript:alert(1)`,
+    );
+  });
+
+  it("is broken by a node with no cores, which public.proto says is at least 1", async () => {
+    const leader = leaderNode();
+    if (leader.facts === undefined) throw new Error("the fixture leader has facts");
+    const facts = clone(NodeFactsSchema, leader.facts);
+    facts.cores = 0;
+    await broken(
+      [
+        { case: "snapshot", value: fixtureSnapshot() },
+        { case: "node", value: create(NodeSchema, { ...leader, facts }) },
+      ],
+      `node ${LEADER_ID} reports 0 cores; it always has at least 1`,
     );
   });
 

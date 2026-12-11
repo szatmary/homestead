@@ -128,10 +128,10 @@ type Peer struct {
 	Addr string    `json:"addr"`
 }
 
-// ErrInsecure reports a key file readable by someone other than its owner.
-type ErrInsecure struct{ Path string }
+// insecureError reports a key file readable by someone other than its owner.
+type insecureError struct{ Path string }
 
-func (e ErrInsecure) Error() string {
+func (e insecureError) Error() string {
 	return fmt.Sprintf("nodefiles: key file %s is readable by group or others; run chmod 600 on it", e.Path)
 }
 
@@ -249,15 +249,14 @@ func SaveIdentity(dir string, id *Identity) error {
 	if err != nil {
 		return err
 	}
-	return SaveLocal(dir, Local{ID: id.ID, Name: id.Name})
+	return saveLocal(dir, Local{ID: id.ID, Name: id.Name})
 }
 
 // LoadIdentity reads the identity saved by SaveIdentity. It returns
 // ErrNoIdentity if neither node.json nor node.key exists, which is exactly
 // when SaveIdentity would save. It returns an error naming both files if only
-// one exists, ErrInsecure if node.key is readable by anyone other than its
-// owner, and an error naming node.key if it is not a regular file (a symbolic
-// link included).
+// one exists, and an error naming node.key if anyone other than its owner
+// can read it or if it is not a regular file (a symbolic link included).
 func LoadIdentity(dir string) (*Identity, error) {
 	local, err := LoadLocal(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -317,7 +316,7 @@ func readKeyFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("nodefiles: key file %s is not a regular file: its mode is %s", path, info.Mode())
 	}
 	if info.Mode().Perm()&insecureModeMask != 0 {
-		return nil, ErrInsecure{Path: path}
+		return nil, insecureError{Path: path}
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
@@ -326,8 +325,8 @@ func readKeyFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// SaveLocal writes node.json.
-func SaveLocal(dir string, l Local) error {
+// saveLocal writes node.json.
+func saveLocal(dir string, l Local) error {
 	return saveJSON(dir, nodeJSONFile, l)
 }
 
@@ -347,7 +346,7 @@ func SavePriority(dir string, p pb.Priority) error {
 		return err
 	}
 	l.Priority = p
-	return SaveLocal(dir, l)
+	return saveLocal(dir, l)
 }
 
 // Certs are a node's two certificates and the two CA certificates that issued

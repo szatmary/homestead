@@ -405,7 +405,7 @@ func TestUnheldWritesAreThoseSinceTheLastMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	setting := store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}
-	if err := core.Write(setting, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "120"}), false); err != nil {
+	if err := core.Write(setting, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "120"})); err != nil {
 		t.Fatal(err)
 	}
 	if got := unheldKeys(t, core); !slices.Equal(got, []store.Key{setting}) {

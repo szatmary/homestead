@@ -30,15 +30,6 @@ import (
 // cluster stands in for the CA certificate fingerprint wraps are bound to.
 const cluster = "home"
 
-func mustDataKey(t *testing.T) DataKey {
-	t.Helper()
-	dk, err := NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dk
-}
-
 func mustIdentity(t *testing.T) *nodefiles.Identity {
 	t.Helper()
 	id, err := nodefiles.NewIdentity("node")
@@ -57,9 +48,9 @@ func mustSeal(t *testing.T, dk DataKey, name, plaintext string) []byte {
 	return sealed
 }
 
-func mustWrap(t *testing.T, dk DataKey, to hpke.PublicKey, wc WrapContext) []byte {
+func mustWrap(t *testing.T, dk DataKey, to hpke.PublicKey, wc wrapContext) []byte {
 	t.Helper()
-	wrapped, err := Wrap(dk, to, wc)
+	wrapped, err := wrap(dk, to, wc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +58,7 @@ func mustWrap(t *testing.T, dk DataKey, to hpke.PublicKey, wc WrapContext) []byt
 }
 
 func TestNewDataKeyIDIsHexOf16Bytes(t *testing.T) {
-	a, b := mustDataKey(t), mustDataKey(t)
+	a, b := NewDataKey(), NewDataKey()
 	raw, err := hex.DecodeString(a.ID)
 	if err != nil || len(raw) != 16 {
 		t.Fatalf("ID %q is not 16 hex-encoded bytes: %v", a.ID, err)
@@ -120,7 +111,7 @@ func assertNoKeyBytes(t *testing.T, desc, out string, keys ...DataKey) {
 }
 
 func TestDataKeyFormatsAsItsIDOnly(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	for _, verb := range formatVerbs {
 		for name, value := range map[string]any{"value": dk, "pointer": &dk} {
 			got := fmt.Sprintf(verb, value)
@@ -160,7 +151,7 @@ func TestKeyringFormatsAsHeldKeyIDsOnly(t *testing.T) {
 }
 
 func TestDataKeyMarshalsAsItsIDOnly(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	quotedID := strconv.Quote(dk.ID)
 	for name, tc := range map[string]struct {
 		value any
@@ -184,7 +175,7 @@ func heldKeyring(t *testing.T) (k *Keyring, a, b DataKey) {
 	t.Helper()
 	f := newFixture(t)
 	me := mustIdentity(t)
-	a, b = mustDataKey(t), mustDataKey(t)
+	a, b = NewDataKey(), NewDataKey()
 	f.wrapFor(t, a, me)
 	f.wrapFor(t, b, me)
 	k = NewKeyring(me, cluster)
@@ -232,7 +223,7 @@ func TestSlogHandlersShowKeyIDsOnly(t *testing.T) {
 }
 
 func TestSealOpenRoundTrip(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	got, err := Open(dk, "system/x", mustSeal(t, dk, "system/x", "hunter2"))
 	if err != nil || string(got) != "hunter2" {
 		t.Fatalf("Open = %q, %v", got, err)
@@ -246,7 +237,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 // records.ErrInvalidName, which the public API reports as an invalid
 // argument. Seal, Open and SealRecord all refuse it.
 func TestSealRefusesAMalformedName(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	sealed := mustSeal(t, dk, "a", "x")
 	for _, name := range []string{"a\x00b", "", "Bad", "a//b", "/a"} {
 		if _, err := Seal(dk, name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
@@ -267,21 +258,21 @@ func TestSealRefusesAMalformedName(t *testing.T) {
 }
 
 func TestOpenFailsUnderOtherName(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	if _, err := Open(dk, "b", mustSeal(t, dk, "a", "x")); err == nil {
 		t.Fatal("Open succeeded under another name")
 	}
 }
 
 func TestOpenFailsUnderOtherKey(t *testing.T) {
-	sealed := mustSeal(t, mustDataKey(t), "a", "x")
-	if _, err := Open(mustDataKey(t), "a", sealed); err == nil {
+	sealed := mustSeal(t, NewDataKey(), "a", "x")
+	if _, err := Open(NewDataKey(), "a", sealed); err == nil {
 		t.Fatal("Open succeeded under another data key")
 	}
 }
 
 func TestOpenFailsOnFlippedByte(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	sealed := mustSeal(t, dk, "a", "x")
 	for i := range sealed {
 		bad := bytes.Clone(sealed)
@@ -293,13 +284,13 @@ func TestOpenFailsOnFlippedByte(t *testing.T) {
 }
 
 func TestOpenFailsOnTruncated(t *testing.T) {
-	if _, err := Open(mustDataKey(t), "a", []byte("short")); err == nil {
+	if _, err := Open(NewDataKey(), "a", []byte("short")); err == nil {
 		t.Fatal("Open accepted input shorter than a nonce")
 	}
 }
 
 func TestSealUsesFreshNonce(t *testing.T) {
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	if bytes.Equal(mustSeal(t, dk, "a", "x"), mustSeal(t, dk, "a", "x")) {
 		t.Fatal("two seals of the same input are identical")
 	}
@@ -307,45 +298,45 @@ func TestSealUsesFreshNonce(t *testing.T) {
 
 func TestWrapUnwrapRoundTrip(t *testing.T) {
 	id := mustIdentity(t)
-	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
-	got, err := Unwrap(mustWrap(t, dk, id.WrapKey.PublicKey(), wc), id.WrapKey, wc)
+	dk := NewDataKey()
+	wc := wrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
+	got, err := unwrap(mustWrap(t, dk, id.WrapKey.PublicKey(), wc), id.WrapKey, wc)
 	if err != nil || got != dk {
-		t.Fatalf("Unwrap = %v, %v; want %v", got, err, dk)
+		t.Fatalf("unwrap = %v, %v; want %v", got, err, dk)
 	}
 }
 
 // wrappedForNode wraps a fresh data key for a fresh node, returning the wrap,
 // the node, and the context it was made for.
-func wrappedForNode(t *testing.T) ([]byte, *nodefiles.Identity, WrapContext) {
+func wrappedForNode(t *testing.T) ([]byte, *nodefiles.Identity, wrapContext) {
 	t.Helper()
 	id := mustIdentity(t)
-	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
+	dk := NewDataKey()
+	wc := wrapContext{Cluster: cluster, KeyID: dk.ID, Node: id.ID}
 	return mustWrap(t, dk, id.WrapKey.PublicKey(), wc), id, wc
 }
 
 func TestUnwrapFailsForOtherNode(t *testing.T) {
 	wrapped, id, wc := wrappedForNode(t)
 	wc.Node = uuid.New()
-	if _, err := Unwrap(wrapped, id.WrapKey, wc); err == nil {
-		t.Fatal("Unwrap succeeded for another node")
+	if _, err := unwrap(wrapped, id.WrapKey, wc); err == nil {
+		t.Fatal("unwrap succeeded for another node")
 	}
 }
 
 func TestUnwrapFailsForOtherKeyID(t *testing.T) {
 	wrapped, id, wc := wrappedForNode(t)
 	wc.KeyID = "k2"
-	if _, err := Unwrap(wrapped, id.WrapKey, wc); err == nil {
-		t.Fatal("Unwrap succeeded for another key ID")
+	if _, err := unwrap(wrapped, id.WrapKey, wc); err == nil {
+		t.Fatal("unwrap succeeded for another key ID")
 	}
 }
 
 func TestUnwrapFailsForOtherCluster(t *testing.T) {
 	wrapped, id, wc := wrappedForNode(t)
 	wc.Cluster = "away"
-	if _, err := Unwrap(wrapped, id.WrapKey, wc); err == nil {
-		t.Fatal("Unwrap succeeded for another cluster")
+	if _, err := unwrap(wrapped, id.WrapKey, wc); err == nil {
+		t.Fatal("unwrap succeeded for another cluster")
 	}
 }
 
@@ -353,16 +344,16 @@ func TestUnwrapFailsForOtherCluster(t *testing.T) {
 func TestUnwrapFailsForShiftedFieldBoundary(t *testing.T) {
 	wrapped, id, wc := wrappedForNode(t)
 	wc.Cluster, wc.KeyID = wc.Cluster+wc.KeyID[:1], wc.KeyID[1:]
-	if _, err := Unwrap(wrapped, id.WrapKey, wc); err == nil {
-		t.Fatal("Unwrap succeeded with a byte moved between Cluster and KeyID")
+	if _, err := unwrap(wrapped, id.WrapKey, wc); err == nil {
+		t.Fatal("unwrap succeeded with a byte moved between Cluster and KeyID")
 	}
 }
 
 // A wrap made for one node's public key is useless to every other node.
 func TestUnwrapFailsForOtherPrivateKey(t *testing.T) {
 	wrapped, _, wc := wrappedForNode(t)
-	if _, err := Unwrap(wrapped, mustIdentity(t).WrapKey, wc); err == nil {
-		t.Fatal("Unwrap succeeded with another node's key")
+	if _, err := unwrap(wrapped, mustIdentity(t).WrapKey, wc); err == nil {
+		t.Fatal("unwrap succeeded with another node's key")
 	}
 }
 
@@ -387,16 +378,16 @@ func wantKEMRefused(t *testing.T, err error, kem hpke.KEM) {
 }
 
 func TestWrapRejectsClassicalKey(t *testing.T) {
-	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
+	dk := NewDataKey()
+	wc := wrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
 	key := mustClassicalKey(t)
-	_, err := Wrap(dk, key.PublicKey(), wc)
+	_, err := wrap(dk, key.PublicKey(), wc)
 	wantKEMRefused(t, err, key.KEM())
 }
 
 func TestUnwrapRejectsClassicalKey(t *testing.T) {
-	dk := mustDataKey(t)
-	wc := WrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
+	dk := NewDataKey()
+	wc := wrapContext{Cluster: cluster, KeyID: dk.ID, Node: uuid.New()}
 	key := mustClassicalKey(t)
 	// A well-formed wrap to that key, made directly with HPKE.
 	wrapped, err := hpke.Seal(key.PublicKey(), hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), wc.info(), dk.Key[:])
@@ -404,7 +395,7 @@ func TestUnwrapRejectsClassicalKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Unwrap(wrapped, key, wc)
+	_, err = unwrap(wrapped, key, wc)
 	wantKEMRefused(t, err, key.KEM())
 }
 
@@ -455,7 +446,7 @@ func mustRefresh(t *testing.T, k *Keyring, s *store.Store) {
 func TestKeyringRefreshFindsOwnWrapsOnly(t *testing.T) {
 	f := newFixture(t)
 	me, other := mustIdentity(t), mustIdentity(t)
-	mine, theirs := mustDataKey(t), mustDataKey(t)
+	mine, theirs := NewDataKey(), NewDataKey()
 	f.wrapFor(t, mine, me)
 	f.wrapFor(t, theirs, other)
 
@@ -474,7 +465,7 @@ func TestKeyringRefreshFindsOwnWrapsOnly(t *testing.T) {
 // be, for all that me can tell.
 func (f fixture) putUnusableWrap(t *testing.T, dk DataKey, me *nodefiles.Identity) {
 	t.Helper()
-	wrapped := mustWrap(t, dk, mustIdentity(t).WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
+	wrapped := mustWrap(t, dk, mustIdentity(t).WrapKey.PublicKey(), wrapContext{cluster, dk.ID, me.ID})
 	f.putWrap(t, records.KeyWrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: me.ID.String(), Wrapped: wrapped})
 }
 
@@ -483,7 +474,7 @@ func (f fixture) putUnusableWrap(t *testing.T, dk DataKey, me *nodefiles.Identit
 func TestKeyringRefreshReportsAWrapThatDoesNotUnwrap(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	held, bad, added := mustDataKey(t), mustDataKey(t), mustDataKey(t)
+	held, bad, added := NewDataKey(), NewDataKey(), NewDataKey()
 	f.wrapFor(t, held, me)
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
@@ -511,8 +502,8 @@ func TestKeyringRefreshReportsAWrapThatDoesNotUnwrap(t *testing.T) {
 func TestKeyringRefreshComparesNodeIDsAsUUIDs(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
-	wrapped := mustWrap(t, dk, me.WrapKey.PublicKey(), WrapContext{cluster, dk.ID, me.ID})
+	dk := NewDataKey()
+	wrapped := mustWrap(t, dk, me.WrapKey.PublicKey(), wrapContext{cluster, dk.ID, me.ID})
 	upper := strings.ToUpper(me.ID.String())
 	f.putWrap(t, records.KeyWrapID(dk.ID, me.ID), &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: upper, Wrapped: wrapped})
 
@@ -525,7 +516,7 @@ func TestKeyringRefreshComparesNodeIDsAsUUIDs(t *testing.T) {
 
 func TestKeyringRefreshFailsOnMalformedNodeID(t *testing.T) {
 	f := newFixture(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.putWrap(t, dk.ID+"/not-a-uuid", &pb.KeyWrapRecord{DataKeyId: dk.ID, NodeId: "not-a-uuid", Wrapped: []byte("w")})
 
 	_, err := NewKeyring(mustIdentity(t), cluster).Refresh(f.Store)
@@ -537,7 +528,7 @@ func TestKeyringRefreshFailsOnMalformedNodeID(t *testing.T) {
 func TestKeyringRefreshDropsKeyWhoseWrapWasDeleted(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
@@ -557,7 +548,7 @@ func TestKeyringRefreshDropsKeyWhoseWrapWasDeleted(t *testing.T) {
 func TestKeyringFailedRefreshKeepsPreviousKeys(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	held, bad := mustDataKey(t), mustDataKey(t)
+	held, bad := NewDataKey(), NewDataKey()
 	f.wrapFor(t, held, me)
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
@@ -575,7 +566,7 @@ func TestKeyringFailedRefreshKeepsPreviousKeys(t *testing.T) {
 func TestKeyringConcurrentRefreshAndGet(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	k := NewKeyring(me, cluster)
 
@@ -606,7 +597,7 @@ func TestKeyringGetUnknownKey(t *testing.T) {
 func TestKeyringCurrent(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	k := NewKeyring(me, cluster)
 
 	if _, err := k.Current(f.Store); err == nil || errors.Is(err, ErrNoKey) {
@@ -629,7 +620,7 @@ func TestKeyringCurrent(t *testing.T) {
 func TestKeyringHeldCurrent(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	k := NewKeyring(me, cluster)
 	held := func(want bool, when string) {
 		t.Helper()
@@ -688,7 +679,7 @@ func TestSystemSecretNames(t *testing.T) {
 func TestKeyringOpenSecret(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	old, cur := mustDataKey(t), mustDataKey(t)
+	old, cur := NewDataKey(), NewDataKey()
 	f.wrapFor(t, old, me)
 	f.wrapFor(t, cur, me)
 	f.putSecret(t, old, SecretCAKey, "ca")
@@ -711,10 +702,10 @@ func TestKeyringOpenSecret(t *testing.T) {
 func TestKeyringLookupSecret(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	f.putSecret(t, dk, SecretAdminPassword, "pw")
-	f.putSecret(t, mustDataKey(t), "unheld", "v")
+	f.putSecret(t, NewDataKey(), "unheld", "v")
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
 
@@ -732,7 +723,7 @@ func TestKeyringLookupSecret(t *testing.T) {
 func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	k, value, err := WrapRecord(dk, cluster, me.ID, me.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
@@ -759,7 +750,7 @@ func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
 func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	for name, system := range map[string]bool{SecretCAKey: true, "app/password": false} {
 		k, value, err := SealRecord(dk, name, []byte("value of "+name))
@@ -790,7 +781,7 @@ func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
 
 func TestKeyringOpenSecretWithUnheldKey(t *testing.T) {
 	f := newFixture(t)
-	f.putSecret(t, mustDataKey(t), "s", "v")
+	f.putSecret(t, NewDataKey(), "s", "v")
 	if _, err := NewKeyring(mustIdentity(t), cluster).OpenSecret(f.Store, "s"); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("OpenSecret = %v, want ErrNoKey", err)
 	}

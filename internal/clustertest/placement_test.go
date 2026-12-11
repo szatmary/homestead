@@ -18,11 +18,16 @@ import (
 // none if it holds no assignment record of it.
 func assignedTo(t *testing.T, n *Node, name string) []uuid.UUID {
 	t.Helper()
-	a, _, err := records.AssignmentNamed(n.Core.Store(), name)
+	all, err := records.Assignments(n.Core.Store())
 	if err != nil {
-		t.Fatalf("%s's assignment record of %s: %v", n.Name, name, err)
+		t.Fatalf("%s's assignment records: %v", n.Name, err)
 	}
-	return a.Nodes
+	for _, a := range all {
+		if a.Name == name {
+			return a.Nodes
+		}
+	}
+	return nil
 }
 
 // A copy with Failover=move on a member that stops is placed on another node

@@ -280,14 +280,11 @@ type trusted struct {
 // exchange revealed before, sent, can have written, returns sent,
 // unconfirmed.
 func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client, sent *trusted) (*trusted, bool, error) {
-	nonce, err := joincode.NewNonce()
-	if err != nil {
-		return nil, false, err
-	}
+	nonce := joincode.NewNonce()
 	commit := joincode.Commit(nonce)
 	start := pbconnect.NewJoinServiceClient(connect.NewClient(connecthttp.NewTransport(bootstrap, "https://"+j.addr)))
 	var resp *pb.JoinStartResponse
-	err = j.retry(ctx, func() (err error) {
+	err := j.retry(ctx, func() (err error) {
 		resp, err = start.JoinStart(ctx, &pb.JoinStartRequest{
 			JoinId:        j.id.ID.String(),
 			CertPublicKey: j.keys.Cert,
