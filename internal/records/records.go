@@ -319,9 +319,10 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     hex of it (SessionID); and its expires time is set, and valid.
 //   - workload: its value is at most quadlet.MaxFileBytes plus 1 KiB
 //     encoded and decodes; it is stored under its name, which follows
-//     quadlet.CheckName; its kind is container; its file passes
-//     quadlet.Check under that name; and its placement is the one the file
-//     names.
+//     quadlet.CheckName; its kind is container; it carries the time it was
+//     created; and its file passes quadlet.Check under that name. Where the
+//     container runs is the file's to say, in its [Homestead] section: the
+//     record holds nothing of it apart from the file.
 //   - assignment: its value is at most 64 KiB (maxAssignmentRecordBytes) and
 //     decodes; it is stored under its name, which follows quadlet.CheckName;
 //     its nodes, its unplaced nodes and its removed nodes are each a UUID,

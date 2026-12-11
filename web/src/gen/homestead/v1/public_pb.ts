@@ -3101,26 +3101,34 @@ export const SecretsService: GenService<{
 
 /**
  * WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
- * container is a Podman container, stored as a Quadlet file, and runs on
- * every node that has Podman. Its name is a DNS label: lowercase letters,
- * digits and "-", 1 to 63 characters, starting and ending with a letter or
- * digit, and not "new". A definition is a file of at most 64 KiB, or the
- * fields of the form, from which the file is made; what is stored is always
- * a file. A definition that breaks a rule, or a name that does, is
- * InvalidArgument, and its message lists each problem as "line N: ..." (a
- * problem of the file as a whole has no line). Create, Update and Remove
- * write to the cluster, and need write access, whatever the credential:
- * while the cluster is open (see above), they are allowed with no
- * credential, and so is anyone on the network who can reach a node to run
- * any container as root on every node with Podman.
+ * container is a Podman container, stored as a Quadlet file whose
+ * [Homestead] section says where it runs: its copies, a number or one on
+ * every node that can run it (Copies=); the nodes it may run on, any node
+ * if none are listed (Nodes=); and whether a copy whose node goes away
+ * waits for it or moves (Failover=). The leader places each container: it
+ * chooses the nodes that run its copies, and stores them in the
+ * container's assignment, which each node runs its copies by. Its name is
+ * a DNS label: lowercase letters, digits and "-", 1 to 63 characters,
+ * starting and ending with a letter or digit, and not "new". A definition
+ * is a file of at most 64 KiB, or the fields of the form, from which the
+ * file is made; what is stored is always a file. A definition that breaks
+ * a rule, or a name that does, is InvalidArgument, and its message lists
+ * each problem as "line N: ..." (a problem of the file as a whole has no
+ * line). Create, Update, Remove and Move write to the cluster, and need
+ * write access, whatever the credential: while the cluster is open (see
+ * above), they are allowed with no credential, and so is anyone on the
+ * network who can reach a node to run any container as root on every node
+ * that can run one.
  *
  * @generated from service homestead.v1.WorkloadsService
  */
 export const WorkloadsService: GenService<{
   /**
-   * Create stores a new container, which every node with Podman then runs.
-   * Access: write. AlreadyExists, "a container called X exists", when the
-   * name is in use. Returns the version of what it stored.
+   * Create stores a new container, which the leader then places: the nodes
+   * its assignment names run its copies. Access: write. AlreadyExists, "a
+   * container called X exists", when the name is in use; InvalidArgument,
+   * "no approved node has the ID X", when Nodes= names a node that is no
+   * approved member. Returns the version of what it stored.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Create
    */
@@ -3145,8 +3153,9 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceUpdateResponseSchema;
   },
   /**
-   * Remove removes a container, which every node then stops and removes.
-   * Access: write. NotFound when no container has the name.
+   * Remove removes a container: each node that runs a copy of it stops and
+   * removes the copy, and the leader deletes its assignment. Access: write.
+   * NotFound when no container has the name.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Remove
    */

@@ -1416,9 +1416,11 @@ var (
 
 // WorkloadsServiceClient is a client for the homestead.v1.WorkloadsService service.
 type WorkloadsServiceClient interface {
-	// Create stores a new container, which every node with Podman then runs.
-	// Access: write. AlreadyExists, "a container called X exists", when the
-	// name is in use. Returns the version of what it stored.
+	// Create stores a new container, which the leader then places: the nodes
+	// its assignment names run its copies. Access: write. AlreadyExists, "a
+	// container called X exists", when the name is in use; InvalidArgument,
+	// "no approved node has the ID X", when Nodes= names a node that is no
+	// approved member. Returns the version of what it stored.
 	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
 	// Update replaces a container's definition, the fields it shows or the
 	// whole file. A container given as fields keeps every line of its file
@@ -1427,8 +1429,9 @@ type WorkloadsServiceClient interface {
 	// version is not the stored one, so that two people editing one container
 	// cannot silently undo each other. Returns the new version.
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
-	// Remove removes a container, which every node then stops and removes.
-	// Access: write. NotFound when no container has the name.
+	// Remove removes a container: each node that runs a copy of it stops and
+	// removes the copy, and the leader deletes its assignment. Access: write.
+	// NotFound when no container has the name.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
@@ -1486,9 +1489,11 @@ func (s WorkloadsServiceWatchClientStream) Close() error {
 
 // WorkloadsServiceHandler is an implementation of the homestead.v1.WorkloadsService service.
 type WorkloadsServiceHandler interface {
-	// Create stores a new container, which every node with Podman then runs.
-	// Access: write. AlreadyExists, "a container called X exists", when the
-	// name is in use. Returns the version of what it stored.
+	// Create stores a new container, which the leader then places: the nodes
+	// its assignment names run its copies. Access: write. AlreadyExists, "a
+	// container called X exists", when the name is in use; InvalidArgument,
+	// "no approved node has the ID X", when Nodes= names a node that is no
+	// approved member. Returns the version of what it stored.
 	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
 	// Update replaces a container's definition, the fields it shows or the
 	// whole file. A container given as fields keeps every line of its file
@@ -1497,8 +1502,9 @@ type WorkloadsServiceHandler interface {
 	// version is not the stored one, so that two people editing one container
 	// cannot silently undo each other. Returns the new version.
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
-	// Remove removes a container, which every node then stops and removes.
-	// Access: write. NotFound when no container has the name.
+	// Remove removes a container: each node that runs a copy of it stops and
+	// removes the copy, and the leader deletes its assignment. Access: write.
+	// NotFound when no container has the name.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule

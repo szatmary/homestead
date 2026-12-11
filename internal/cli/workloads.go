@@ -121,8 +121,8 @@ func counted(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// removeWorkload is `homestead workload remove NAME`: every node stops and
-// removes the container.
+// removeWorkload is `homestead workload remove NAME`: each node that runs a
+// copy of the container stops and removes it.
 func (c *invocation) removeWorkload(args []string) error {
 	name, err := c.parse("workload remove", args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {

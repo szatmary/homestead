@@ -141,10 +141,12 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 
 // RemoveNode records node id, an APPROVED member, as REMOVED, if this node
 // leads (spec §12, "Leaving and removal"). Its record is trimmed
-// (trimRemoved), and sticky: no later change of it wins (records.Check).
-// Every peer then refuses the node as removed, the node deletes its cluster
-// files as it finds out (removed), and the leader's housekeeping deletes its
-// wrap.
+// (trimRemoved), and sticky, as records.Check requires of every REMOVED
+// record and of no other: it wins against every version that is not REMOVED,
+// whatever its stamp (store.Wins), so only a later REMOVED version replaces
+// it, as trimOldRemoved's does. Every peer then refuses the node as removed,
+// the node deletes its cluster files as it finds out (removed), and the
+// leader's housekeeping deletes its wrap.
 //
 // It is under both rules of spec §12, as UpdateMember's NEVER is. A node that
 // is not an APPROVED member is refused with ErrNotApproved, as UpdateMember
@@ -199,8 +201,10 @@ func trimRemoved(rec *pb.NodeRecord, at time.Time) *pb.NodeRecord {
 // RemoveNode now does (trimRemoved), with removed_at the wall time of the
 // record's stamp, when its removal was written. The leader's housekeeping
 // runs it; a record trimmed already is left as it is, so a run that finds
-// none writes nothing. It tries every one, and returns the errors of those it
-// could not trim.
+// none writes nothing. It tries every one, and returns the errors of the
+// writes that failed. A node record that records.Check refuses, which no
+// write stores, ends it at once, with that error, before the records after
+// it are tried.
 func (c *Core) trimOldRemoved(s *store.Store) error {
 	recs, err := s.List(store.KindNode)
 	if err != nil {

@@ -77,7 +77,12 @@ type JoinServiceClient interface {
 	// caller then asks JoinAwait whether the leader holds its PENDING record,
 	// and starts again with JoinStart only if it does not. Refused with
 	// PermissionDenied when the nonce does not match the commitment, which ends
-	// the exchange.
+	// the exchange. The checks of JoinStart's store are made again as the
+	// record is written, since the store may have changed since: refused with
+	// AlreadyExists when the store holds, or held, a record for join_id, or a
+	// removed node's record holds one of the three public keys, saying "this
+	// machine's key belongs to a removed node"; and with ResourceExhausted when
+	// the store holds 16 PENDING records.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream
@@ -141,7 +146,12 @@ type JoinServiceHandler interface {
 	// caller then asks JoinAwait whether the leader holds its PENDING record,
 	// and starts again with JoinStart only if it does not. Refused with
 	// PermissionDenied when the nonce does not match the commitment, which ends
-	// the exchange.
+	// the exchange. The checks of JoinStart's store are made again as the
+	// record is written, since the store may have changed since: refused with
+	// AlreadyExists when the store holds, or held, a record for join_id, or a
+	// removed node's record holds one of the three public keys, saying "this
+	// machine's key belongs to a removed node"; and with ResourceExhausted when
+	// the store holds 16 PENDING records.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream
