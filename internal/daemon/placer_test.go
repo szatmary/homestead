@@ -550,6 +550,64 @@ func TestPlatformReaderReadsNothingOnceDeposed(t *testing.T) {
 	}
 }
 
+// A platform reader that stops, as its node loses its lead during a read, with
+// another image still wanted, reads that image once a pass finds the node
+// leading again, though no pass saw the lead lost.
+func TestPlatformReaderReadsAfterALeadLostAndRegained(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		peer := withPeer(t, core, fake)
+		if err := core.UpdateNode(peer, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+			rec.Facts = &pb.Facts{Os: "linux", Arch: "arm64"}
+			return rec, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		const other = "docker.io/library/nginx:1.27" // read after busybox: the reader takes images in order
+		writeWorkload(t, core, "first", containerFile(busybox, "Copies=1"))
+		writeWorkload(t, core, "second", containerFile(other, "Copies=1"))
+		reg := registryOf(core)
+		var deposed error
+		reg.during(func(string) {
+			reg.during(nil)
+			deposed = core.UpdateNode(peer, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+				rec.Priority = pb.Priority_PRIORITY_PREFER
+				return rec, nil
+			})
+		})
+		if err := core.place(); err != nil { // asks for both images' reads
+			t.Fatal(err)
+		}
+		startTask(t, "runPlatformReader", core.runPlatformReader) // reads at once
+		if deposed != nil || core.IsLeader() {
+			t.Fatalf("during the first read, the peer was made PREFER (%v), and the node leads: %v; want it deposed", deposed, core.IsLeader())
+		}
+		if n := reg.readsOf(other); n != 0 {
+			t.Fatalf("the deposed node read %s %d times, want none", other, n)
+		}
+
+		// The peer says it may not lead, so the lead comes back to the node.
+		core.Table().Observe(membership.Heartbeat{From: peer, Report: membership.Report{Tier: 3, Eligible: false}, Wall: fake.Now()})
+		if !core.IsLeader() {
+			t.Fatal("the node does not lead once its peer may not")
+		}
+		if err := core.place(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if n := reg.readsOf(other); n != 1 {
+			t.Fatalf("once the node leads again, %s has been read %d times, want once", other, n)
+		}
+		if err := core.place(); err != nil {
+			t.Fatal(err)
+		}
+		if a := assignmentOf(t, core, "second"); a.Rec.GetPlatformsRead() == nil || len(a.Nodes) != 1 {
+			t.Errorf("second is assigned to %v, with platforms read at %v; want one node, by a list read", a.Nodes, a.Rec.GetPlatformsRead())
+		}
+	})
+}
+
 // Deleting a container deletes its assignment record.
 func TestDeletedContainerLosesAssignment(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))

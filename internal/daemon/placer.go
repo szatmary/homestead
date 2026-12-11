@@ -353,6 +353,9 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			containers[i].Exclude = move.from
 		}
 	}
+	// The reader is woken while any image is wanted, not only as one is first
+	// asked for: a reader that stopped with images wanted, as it does when
+	// this node loses the lead for a moment, reads them at the next pass.
 	if c.platformReads.want(due) {
 		c.wakePlatformReader()
 	}

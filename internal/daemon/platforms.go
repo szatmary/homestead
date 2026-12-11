@@ -62,11 +62,11 @@ type platformReads struct {
 }
 
 // want asks for a read of each of images that is not wanted, being read, or
-// read already, and reports whether it asked for any.
+// read already, and reports whether any image is wanted now, by this call or
+// an earlier one: whether the reader has a read to make.
 func (r *platformReads) want(images []string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	asked := false
 	for _, image := range images {
 		_, read := r.read[image]
 		if r.wanted[image] || r.reading == image || read {
@@ -75,9 +75,9 @@ func (r *platformReads) want(images []string) bool {
 		if r.wanted == nil {
 			r.wanted = map[string]bool{}
 		}
-		r.wanted[image], asked = true, true
+		r.wanted[image] = true
 	}
-	return asked
+	return len(r.wanted) > 0
 }
 
 // next takes the first wanted image, in order, as the one being read, and is
@@ -157,8 +157,11 @@ func (c *Core) runPlatformReader(ctx context.Context) error {
 
 // readWantedPlatforms reads each image whose platforms a pass wants read, one
 // at a time, while this node leads, and hands each read to the next pass
-// (wakePlacer). It stops, with the rest left for the next pass to drop, once
-// this node does not lead. A read that ctx ends is no answer from the
+// (wakePlacer). It stops once this node does not lead, with the rest left
+// wanted: a pass that finds this node not leading drops them
+// (forgetLeading), and one that finds it leading, as after a loss of the lead
+// that no pass saw, wakes the reader for them, since each pass wakes it while
+// any image is wanted (placeAll). A read that ctx ends is no answer from the
 // registry, and is handed to no pass.
 func (c *Core) readWantedPlatforms(ctx context.Context) {
 	for ctx.Err() == nil && c.checkLeading() == nil {
