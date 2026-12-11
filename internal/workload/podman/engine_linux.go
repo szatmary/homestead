@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ const (
 	// portStartPath says the lowest port a process without root may listen on.
 	portStartPath = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
 
-	systemdFix = "containers need the homestead account's systemd manager, on its own D-Bus: run sudo homestead install (on Debian and Ubuntu it also needs the dbus-user-session package)"
+	systemdFix = "sudo homestead install; Debian and Ubuntu also need dbus-user-session"
 )
 
 // systemd is the part of go-systemd's *dbus.Conn that the engine uses, so
@@ -98,9 +99,19 @@ func systemScope() scope {
 // engine is Podman with systemd on this node, in the user scope.
 type engine struct {
 	scope
-	dataDir       string // the homestead account's home
-	podmanPath    string // the podman command
-	osReleasePath string // the file that says which OS this is
+	dataDir    string // the homestead account's home
+	podmanPath string // the podman command
+
+	// root is the prefix of the system files the checks read: "" on a node, a
+	// temporary directory in a test.
+	root       string
+	euid       int    // the effective user ID of this process
+	account    string // the user name of this process: the homestead account
+	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
+	// run runs a command and returns what it wrote to stdout and stderr.
+	run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// lookPath finds a command on the path, as exec.LookPath.
+	lookPath func(file string) (string, error)
 }
 
 // New returns the engine for this OS: Podman with systemd, in the manager of
@@ -111,15 +122,25 @@ func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
 		return nil, err
 	}
-	return newEngine(dataDir), nil
+	u, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("find the user this process runs as: %w", err)
+	}
+	e := newEngine(dataDir)
+	e.account, e.accountUID = u.Username, u.Uid
+	return e, nil
 }
 
 func newEngine(dataDir string) *engine {
 	return &engine{
-		scope:         userScope(dataDir),
-		dataDir:       dataDir,
-		podmanPath:    "podman",
-		osReleasePath: "/etc/os-release",
+		scope:      userScope(dataDir),
+		dataDir:    dataDir,
+		podmanPath: "podman",
+		euid:       os.Geteuid(),
+		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		},
+		lookPath: exec.LookPath,
 	}
 }
 
@@ -167,7 +188,13 @@ func (e scope) withSystemd(ctx context.Context, fn func(systemd) error) error {
 func unitName(name string) string { return filePrefix + name + ".service" }
 
 func (e *engine) Checks(ctx context.Context) []doctor.Check {
-	return []doctor.Check{e.podmanCheck(ctx), e.systemdCheck(ctx)}
+	return []doctor.Check{
+		e.accountCheck(),
+		e.lingerCheck(),
+		e.podmanCheck(ctx),
+		e.systemdCheck(ctx),
+		e.userNamespacesCheck(ctx),
+	}
 }
 
 func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
@@ -176,7 +203,7 @@ func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
 	out, runErr := exec.CommandContext(ctx, e.podmanPath, "--version").Output()
 	// A node without an os-release is "elsewhere", which gets the general
 	// fix; one whose os-release cannot be read says why.
-	osRelease, err := os.ReadFile(e.osReleasePath)
+	osRelease, err := os.ReadFile(e.rootPath("/etc/os-release"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		c := podmanCheck(string(out), runErr, nil)
 		if !c.OK && c.Found == "not installed" {

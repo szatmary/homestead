@@ -103,6 +103,7 @@ func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
 	dataDir := t.TempDir()
 	e := newEngine(dataDir)
 	e.dir = dir
+	e.root = t.TempDir()
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	return e
 }
@@ -387,34 +388,51 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
 	e.podmanPath = "homestead-no-such-podman"
+	e.euid = 0 // so that the account check fails too
+	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }
 	checks := e.Checks(context.Background())
-	if len(checks) != 2 {
-		t.Fatalf("checks = %+v, want 2", checks)
-	}
+	var names []string
 	for _, c := range checks {
+		names = append(names, c.Name)
 		if c.OK || c.Found == "" || c.Fix == "" {
 			t.Errorf("check = %+v, want a failure that says what and how to fix", c)
 		}
 	}
-	if checks[1].Name != "systemd" || checks[1].Fix != "containers need the homestead account's systemd manager, on its own D-Bus: run sudo homestead install (on Debian and Ubuntu it also needs the dbus-user-session package)" {
-		t.Errorf("systemd check = %+v", checks[1])
+	if want := []string{"Account", "Linger", "Podman", "systemd", "User namespaces"}; !slices.Equal(names, want) {
+		t.Fatalf("checks = %v, want %v", names, want)
+	}
+	if checks[3].Fix != "sudo homestead install; Debian and Ubuntu also need dbus-user-session" {
+		t.Errorf("systemd check = %+v", checks[3])
 	}
 }
 
 func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
-	e.osReleasePath = filepath.Join(t.TempDir(), "os-release")
 	c := e.podmanCheck(context.Background())
 	if c.OK || c.Found != "not installed" || c.Fix != "install Podman 4.4 or later" {
 		t.Errorf("check = %+v, want not installed with the general fix", c)
 	}
 }
 
+func TestPodmanCheckMissingOnDebianIsFixedByHomesteadFix(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	e.podmanPath = "homestead-no-such-podman"
+	writeRoot(t, e.root, "/etc/os-release", "ID=debian\n")
+	c := e.podmanCheck(context.Background())
+	if c.OK || c.Found != "not installed" || c.Fix != "sudo homestead fix" {
+		t.Errorf("check = %+v, want not installed, fixed by sudo homestead fix", c)
+	}
+}
+
 func TestPodmanCheckOSReleaseUnreadableIsSaid(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
-	e.osReleasePath = t.TempDir() // a directory: reading it fails, not with "does not exist"
+	// A directory: reading it fails, not with "does not exist".
+	if err := os.MkdirAll(e.rootPath("/etc/os-release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c := e.podmanCheck(context.Background())
 	if c.OK || c.Found != "not installed" {
 		t.Fatalf("check = %+v, want not installed", c)

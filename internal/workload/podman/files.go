@@ -20,6 +20,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -240,7 +241,10 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	if runErr != nil {
 		if errors.Is(runErr, exec.ErrNotFound) {
 			c.Found = "not installed"
-			c.Fix = installFix(osRelease)
+			c.Fix = "install Podman 4.4 or later"
+			if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
+				c.Fix = "sudo homestead fix"
+			}
 			return c
 		}
 		c.Found = "podman --version failed: " + runErr.Error()
@@ -260,28 +264,4 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	}
 	c.OK = true
 	return c
-}
-
-// installFix is the fix for a node without Podman, by the family of its OS,
-// read from the ID and ID_LIKE of its /etc/os-release: the one-line fix.
-func installFix(osRelease []byte) string {
-	var ids []string
-	for _, line := range strings.Split(string(osRelease), "\n") {
-		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && (key == "ID" || key == "ID_LIKE") {
-			ids = append(ids, strings.Fields(strings.Trim(val, `"'`))...)
-		}
-	}
-	for _, id := range ids {
-		switch id {
-		case "debian", "ubuntu", "raspbian":
-			return "sudo apt install podman"
-		}
-	}
-	for _, id := range ids {
-		if id == "fedora" {
-			return "sudo dnf install podman"
-		}
-	}
-	return "install Podman 4.4 or later"
 }

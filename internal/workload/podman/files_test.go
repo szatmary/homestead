@@ -277,7 +277,7 @@ func TestPodmanCheck(t *testing.T) {
 		want   doctor.Check
 		wantOK bool
 	}{
-		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, false},
+		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
 		{"too old", "podman version 4.3.1\n", nil, doctor.Check{Name: "Podman", Found: "4.3.1", Fix: "quadlets need Podman 4.4 or later; this node has 4.3.1"}, false},
 		{"minimum", "podman version 4.4.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.4.0"}, true},
 		{"newer", "podman version 5.4.2\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "5.4.2"}, true},
@@ -295,21 +295,5 @@ func TestPodmanCheck(t *testing.T) {
 	}
 	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.4 or later" {
 		t.Errorf("missing on an unknown OS = %+v, want the general fix", got)
-	}
-}
-
-func TestInstallFix(t *testing.T) {
-	for _, tc := range []struct{ name, release, fix string }{
-		{"Raspberry Pi OS", "ID=debian\nVERSION_ID=12\n", "sudo apt install podman"},
-		{"Ubuntu", "ID=ubuntu\nID_LIKE=debian\n", "sudo apt install podman"},
-		{"Raspbian", "ID=raspbian\nID_LIKE=\"debian\"\n", "sudo apt install podman"},
-		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", "sudo apt install podman"},
-		{"Fedora", "ID=fedora\n", "sudo dnf install podman"},
-		{"Arch", "ID=arch\n", "install Podman 4.4 or later"},
-		{"no os-release", "", "install Podman 4.4 or later"},
-	} {
-		if fix := installFix([]byte(tc.release)); fix != tc.fix {
-			t.Errorf("%s: installFix = %q, want %q", tc.name, fix, tc.fix)
-		}
 	}
 }
