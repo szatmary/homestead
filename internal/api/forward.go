@@ -149,7 +149,7 @@ func withCaller(ctx context.Context, caller string) context.Context {
 }
 
 // callerAddr returns the address of the caller of the call whose context ctx
-// is, as the attempts to log in are counted by (auth.Limiter): its IP address
+// is, as auth counts the attempts to log in by: its IP address
 // without a port, IPv4 as it is, and IPv6 as the /64 it is in, which a
 // household's devices share. A caller that is not an IP address is an error,
 // as is a call that Forwarder did not serve.

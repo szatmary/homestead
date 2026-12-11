@@ -3,7 +3,7 @@
 // is, and which of the node's certificates it is shown (spec §10):
 //   - NodeServerName means a cluster node. It must present a certificate from
 //     the cluster CA, and is shown the node's ML-DSA node certificate.
-//   - ToolServerName means one of Homestead's own programs that is not acting
+//   - toolServerName means one of Homestead's own programs that is not acting
 //     as a node, such as the command-line tool. It presents no certificate,
 //     and is shown the node certificate.
 //   - Any other name, or none, gets ordinary HTTPS with no certificate
@@ -31,11 +31,11 @@ import (
 // to each other.
 const NodeServerName = "node.homestead.internal"
 
-// ToolServerName is the TLS server name that Homestead's own programs use
+// toolServerName is the TLS server name that Homestead's own programs use
 // when they are not acting as a node: the command-line tool, and a machine
 // running the join exchange. For this name a daemon shows its ML-DSA node
 // certificate and asks for no client certificate.
-const ToolServerName = "tool.homestead.internal"
+const toolServerName = "tool.homestead.internal"
 
 // DefaultPort is the one TCP port a daemon listens on.
 const DefaultPort = 7443
@@ -129,7 +129,7 @@ var nextProtos = []string{"h2", "http/1.1"}
 // session would carry the certificate from the first handshake without
 // checking it again.
 //
-// A client that sends ToolServerName is shown the node certificate, and is
+// A client that sends toolServerName is shown the node certificate, and is
 // asked for no certificate.
 //
 // Any other server name, or none, gets ordinary HTTPS with no certificate
@@ -178,7 +178,7 @@ func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c cl
 			switch hello.ServerName {
 			case NodeServerName:
 				return nodeConfig, nil
-			case ToolServerName:
+			case toolServerName:
 				return toolConfig, nil
 			}
 			return webConfig, nil

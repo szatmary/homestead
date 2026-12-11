@@ -10,15 +10,6 @@ import (
 
 var sixDigits = regexp.MustCompile(`^[0-9]{6}$`)
 
-func mustNonce(t *testing.T) Nonce {
-	t.Helper()
-	n, err := NewNonce()
-	if err != nil {
-		t.Fatalf("NewNonce: %v", err)
-	}
-	return n
-}
-
 func randomBytes(t *testing.T, size int) []byte {
 	t.Helper()
 	b := make([]byte, size)
@@ -63,7 +54,7 @@ func randomInputs(t *testing.T) inputs {
 	return inputs{
 		certPub: randomBytes(t, 1974), wrapPub: randomBytes(t, 1216), webPub: randomBytes(t, 91),
 		caFingerprint: string(randomBytes(t, 16)), webCAFingerprint: string(randomBytes(t, 16)),
-		nodeNonce: mustNonce(t), leaderNonce: mustNonce(t),
+		nodeNonce: NewNonce(), leaderNonce: NewNonce(),
 	}
 }
 
@@ -107,8 +98,8 @@ func TestCodeChangesWithEachInput(t *testing.T) {
 		"nodeWebPub":       func(in *inputs) { in.webPub = randomBytes(t, len(in.webPub)) },
 		"caFingerprint":    func(in *inputs) { in.caFingerprint = string(randomBytes(t, 16)) },
 		"webCAFingerprint": func(in *inputs) { in.webCAFingerprint = string(randomBytes(t, 16)) },
-		"nodeNonce":        func(in *inputs) { in.nodeNonce = mustNonce(t) },
-		"leaderNonce":      func(in *inputs) { in.leaderNonce = mustNonce(t) },
+		"nodeNonce":        func(in *inputs) { in.nodeNonce = NewNonce() },
+		"leaderNonce":      func(in *inputs) { in.leaderNonce = NewNonce() },
 	}
 	for name, vary := range variations {
 		t.Run(name, func(t *testing.T) {
@@ -156,14 +147,14 @@ func TestCodeLengthPrefixesPreventBoundaryShifts(t *testing.T) {
 }
 
 func TestVerifyRevealAcceptsMatchingNonce(t *testing.T) {
-	n := mustNonce(t)
+	n := NewNonce()
 	if !VerifyReveal(Commit(n), n) {
 		t.Fatal("VerifyReveal rejected the nonce that produced the commitment")
 	}
 }
 
 func TestVerifyRevealRejectsOtherNonce(t *testing.T) {
-	n, other := mustNonce(t), mustNonce(t)
+	n, other := NewNonce(), NewNonce()
 	if VerifyReveal(Commit(n), other) {
 		t.Fatal("VerifyReveal accepted a nonce that did not produce the commitment")
 	}

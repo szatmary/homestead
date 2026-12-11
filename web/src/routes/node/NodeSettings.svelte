@@ -69,7 +69,7 @@
     <label for="{uid}-store-ca">Store CA</label>
   </div>
   {#if caOnPlainDisk(node)}
-    <div class="banner tip" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+    <div class="banner" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
       <span aria-hidden="true">⚠</span>
       <p>{CA_ON_PLAIN_DISK_WARNING}</p>
     </div>

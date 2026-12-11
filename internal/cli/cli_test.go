@@ -53,7 +53,7 @@ func TestExit(t *testing.T) {
 		{name: "success", err: nil, exit: 0},
 		{name: "help", err: flag.ErrHelp, exit: 0},
 		{name: "reported", err: fmt.Errorf("%w: %w", ErrReported, failure), exit: 1},
-		{name: "usage", err: UsageError{errors.New("status takes no argument")}, exit: 2, stderr: "homestead: status takes no argument\n" + Usage},
+		{name: "usage", err: usageError{errors.New("status takes no argument")}, exit: 2, stderr: "homestead: status takes no argument\n" + Usage},
 		{name: "failure", err: failure, exit: 1, stderr: "homestead: the store is corrupt\n"},
 	} {
 		var stderr strings.Builder

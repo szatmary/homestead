@@ -67,7 +67,7 @@ type Node interface {
 	Table() *membership.Table
 	// Write and Delete write a record of any kind but a node record, only if
 	// it passes records.Check and this node leads.
-	Write(k store.Key, value []byte, sticky bool) error
+	Write(k store.Key, value []byte) error
 	Delete(k store.Key) error
 	// WriteIf writes as Write does, only if cond returns nil for the live
 	// record at k (ok false: none): cond runs under the node's write lock, so

@@ -91,7 +91,7 @@ func (k *Keyring) Refresh(s *store.Store) ([]UnusableWrap, error) {
 		if uuid.MustParse(w.GetNodeId()) != k.id.ID {
 			continue
 		}
-		dk, err := Unwrap(w.GetWrapped(), k.id.WrapKey, WrapContext{Cluster: k.cluster, KeyID: w.GetDataKeyId(), Node: k.id.ID})
+		dk, err := unwrap(w.GetWrapped(), k.id.WrapKey, wrapContext{Cluster: k.cluster, KeyID: w.GetDataKeyId(), Node: k.id.ID})
 		if err != nil {
 			unusable = append(unusable, UnusableWrap{KeyID: w.GetDataKeyId(), Err: err})
 			continue

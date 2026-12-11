@@ -33,7 +33,7 @@ var probationKey = store.Key{Kind: store.KindSetting, ID: records.SettingProbati
 // writeProbation has core, which leads, set the probation period to seconds.
 func writeProbation(t *testing.T, core *Core, seconds string) {
 	t.Helper()
-	if err := core.Write(probationKey, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: seconds}), false); err != nil {
+	if err := core.Write(probationKey, encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: seconds})); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -300,7 +300,7 @@ func TestSealedStoreNoKeyFailsToLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(k, wrap, false); err != nil {
+	if err := first.Write(k, wrap); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Close(); err != nil {

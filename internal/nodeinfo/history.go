@@ -7,10 +7,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// HistoryLen is how many samples are kept per node.
-const HistoryLen = 720
+// historyLen is how many samples are kept per node.
+const historyLen = 720
 
-// History keeps the most recent HistoryLen samples for each node. Each node's
+// History keeps the most recent historyLen samples for each node. Each node's
 // buffer is allocated once at full size, so adding a sample never reallocates.
 type History struct {
 	mu      sync.Mutex
@@ -36,10 +36,10 @@ func (h *History) Add(node uuid.UUID, u Usage) {
 	}
 	switch len(s) {
 	case 0:
-		s = make([]Usage, 0, HistoryLen)
-	case HistoryLen:
+		s = make([]Usage, 0, historyLen)
+	case historyLen:
 		copy(s, s[1:])
-		s = s[:HistoryLen-1]
+		s = s[:historyLen-1]
 	}
 	h.samples[node] = append(s, u)
 }

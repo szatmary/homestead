@@ -218,18 +218,18 @@ func TestHistoryCapsAt720(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	for i := range HistoryLen + 5 {
+	for i := range historyLen + 5 {
 		h.Add(id, Usage{At: base.Add(time.Duration(i) * SampleInterval)})
 	}
 	got := h.Get(id)
-	if len(got) != HistoryLen {
-		t.Fatalf("len = %d, want %d", len(got), HistoryLen)
+	if len(got) != historyLen {
+		t.Fatalf("len = %d, want %d", len(got), historyLen)
 	}
 	if !got[0].At.Equal(base.Add(5 * SampleInterval)) {
 		t.Fatalf("oldest = %v, want sample 5", got[0].At)
 	}
-	if !got[HistoryLen-1].At.Equal(base.Add((HistoryLen + 4) * SampleInterval)) {
-		t.Fatalf("newest = %v", got[HistoryLen-1].At)
+	if !got[historyLen-1].At.Equal(base.Add((historyLen + 4) * SampleInterval)) {
+		t.Fatalf("newest = %v", got[historyLen-1].At)
 	}
 }
 
@@ -271,15 +271,15 @@ func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
 		h.Add(id, Usage{At: base.Add(time.Duration(next) * SampleInterval)})
 		next++
 	}
-	for range HistoryLen {
+	for range historyLen {
 		add()
 	}
 
 	if allocs := testing.AllocsPerRun(100, add); allocs != 0 {
 		t.Fatalf("Add at capacity allocates %v times per call, want 0", allocs)
 	}
-	if got := h.Get(id); len(got) != HistoryLen || !got[HistoryLen-1].At.Equal(base.Add(time.Duration(next-1)*SampleInterval)) {
-		t.Fatalf("history has %d samples ending at %v, want %d ending with the last added", len(got), got[len(got)-1].At, HistoryLen)
+	if got := h.Get(id); len(got) != historyLen || !got[historyLen-1].At.Equal(base.Add(time.Duration(next-1)*SampleInterval)) {
+		t.Fatalf("history has %d samples ending at %v, want %d ending with the last added", len(got), got[len(got)-1].At, historyLen)
 	}
 }
 

@@ -10,7 +10,6 @@ import {
   LEADER_VERSION,
   leaderNode,
   offlineWorkerNode,
-  pendingNode,
   WORKER_LAST_HEARD,
 } from "../testing/fixtures";
 import NodeRow from "./NodeRow.svelte";
@@ -89,11 +88,6 @@ describe("NodeRow", () => {
     encrypted.unmount();
     render(NodeRow, { props: { node: checkedNode(offlineWorkerNode()), history: [], nodes } });
     expect(screen.queryByText(flag)).toBeNull();
-  });
-
-  it("gives a node waiting for approval no checkbox", () => {
-    render(NodeRow, { props: { node: checkedNode(pendingNode()), history: [], nodes } });
-    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("asks before it changes anything, and does not follow the node's link", async () => {

@@ -45,17 +45,24 @@ export function percent(n: number): string {
 // for, and the one that explains a problem. A dash when no disk the sample
 // read has a size.
 export function fullestDisk(disks: readonly NodeDiskUsage[]): string {
-  let fullest: number | null = null;
+  const fullest = fullestOf(disks);
+  return fullest === null ? "—" : percent(fullest.percent);
+}
+
+// The fullest of disks, and how full it is, 0 to 100; null when the sample
+// read a size for none of them.
+export function fullestOf(disks: readonly NodeDiskUsage[]): { mount: string; percent: number } | null {
+  let fullest: { mount: string; percent: number } | null = null;
   for (const d of disks) {
     const used = usedPercent(d);
-    if (used !== null && (fullest === null || used > fullest)) fullest = used;
+    if (used !== null && (fullest === null || used > fullest.percent)) fullest = { mount: d.mount, percent: used };
   }
-  return fullest === null ? "—" : percent(fullest);
+  return fullest;
 }
 
 // How full one disk is, 0 to 100; null when the sample could not read it,
 // or read no size.
-export function usedPercent(u: NodeDiskUsage): number | null {
+function usedPercent(u: NodeDiskUsage): number | null {
   const m = diskReading(u);
   if (m === null || m.totalBytes === 0n) return null;
   return (Number(m.usedBytes) / Number(m.totalBytes)) * 100;

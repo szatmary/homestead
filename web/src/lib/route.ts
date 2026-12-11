@@ -1,7 +1,7 @@
 // The Frame's pages, addressed by location.hash, so the server serves
 // index.html at "/" and needs no fallback for deep links.
 
-export type Route =
+type Route =
   | { page: "overview" }
   | { page: "nodes" }
   | { page: "node"; id: string }

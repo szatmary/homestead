@@ -36,9 +36,9 @@ const (
 
 var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment}
 
-// ErrSuperseded is returned by Put and Delete when the stored record wins
+// errSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.
-var ErrSuperseded = errors.New("store: existing record wins")
+var errSuperseded = errors.New("store: existing record wins")
 
 // ErrClosed is returned by every read and write of a store that has been
 // closed.
@@ -231,8 +231,8 @@ func (s *Store) List(kind Kind) ([]Record, error) {
 	return out, err
 }
 
-// Put writes value at k with a fresh stamp from c. It returns ErrSuperseded
-// if the stored record wins, for instance because it is sticky.
+// Put writes value at k with a fresh stamp from c. It is an error if the
+// stored record wins, for instance because it is sticky.
 func (s *Store) Put(c *hlc.Clock, k Key, value []byte, sticky bool) (Record, error) {
 	return s.writeLocal(Record{Key: k, Value: value, Stamp: c.Now(), Sticky: sticky})
 }
@@ -248,7 +248,7 @@ func (s *Store) writeLocal(r Record) (Record, error) {
 		return Record{}, err
 	}
 	if len(stored) == 0 {
-		return Record{}, fmt.Errorf("%w: %s/%s", ErrSuperseded, r.Key.Kind, r.Key.ID)
+		return Record{}, fmt.Errorf("%w: %s/%s", errSuperseded, r.Key.Kind, r.Key.ID)
 	}
 	return r, nil
 }
