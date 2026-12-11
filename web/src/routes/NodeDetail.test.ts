@@ -18,6 +18,7 @@ import { held } from "../testing/dialog";
 import { keptView } from "../testing/workloads";
 import {
   ELIGIBLE_ID,
+  fixtureDevices,
   fixtureSnapshot,
   fixtureTransport,
   LEADER_ID,
@@ -365,6 +366,28 @@ describe("NodeDetail", () => {
     cleanup();
     await renderNode(PENDING_ID);
     expect(panels()).toEqual(["Machine"]);
+  });
+
+  describe("devices", () => {
+    // The fixture cluster with the leader listing devices.
+    function withDevices(): FixtureOverrides {
+      const snapshot = fixtureSnapshot();
+      for (const node of snapshot.nodes) if (node.id === LEADER_ID) node.devices = fixtureDevices();
+      return { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } };
+    }
+
+    it("is its own panel, right after Usage", async () => {
+      await renderNode(LEADER_ID, withDevices());
+      const panel = within(await screen.findByRole("region", { name: "Devices" }));
+      expect(panel.getByRole("button", { name: "Unshare… gpu" })).toBeTruthy();
+      expect(panels()).toEqual(["Usage", "Devices", "Machine", "Settings", "Remove"]);
+    });
+
+    it("has no panel on a node that lists none", async () => {
+      await renderNode(ELIGIBLE_ID, withDevices());
+      await screen.findByRole("heading", { name: "Usage" });
+      expect(screen.queryByRole("heading", { name: "Devices" })).toBeNull();
+    });
   });
 
   it("says when no node has the id", async () => {

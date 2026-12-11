@@ -1,5 +1,5 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles, priorities, containers' states, failover, images' platforms
+// times, roles, priorities, devices' kinds, containers' states, failover, images' platforms
 // and problems, and nodes the page has no name for.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
@@ -13,7 +13,7 @@ import {
   type WorkloadPlatform,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -168,6 +168,42 @@ export function failoverName(failover: Failover): string {
       return "move to another node";
     case Failover.UNSPECIFIED:
       throw new Error("failoverName: UNSPECIFIED; the page holds STAY or MOVE");
+  }
+}
+
+// What kind of device a node lists, in plain words.
+export function deviceKindName(kind: DeviceKind): string {
+  switch (kind) {
+    case DeviceKind.USB:
+      return "USB";
+    case DeviceKind.SERIAL:
+      return "serial port";
+    case DeviceKind.GPIO:
+      return "GPIO";
+    case DeviceKind.I2C:
+      return "I2C bus";
+    case DeviceKind.SPI:
+      return "SPI";
+    case DeviceKind.VIDEO:
+      return "video";
+    case DeviceKind.SOUND:
+      return "sound";
+    case DeviceKind.GPU:
+      return "GPU";
+    case DeviceKind.ACCELERATOR:
+      return "accelerator";
+    case DeviceKind.TV_TUNER:
+      return "TV tuner";
+    case DeviceKind.OPTICAL:
+      return "optical drive";
+    case DeviceKind.KVM:
+      return "KVM";
+    case DeviceKind.DMA_HEAP:
+      return "DMA heap";
+    case DeviceKind.OTHER:
+      return "other";
+    case DeviceKind.UNSPECIFIED:
+      throw new Error("deviceKindName: UNSPECIFIED; the API always sets a kind");
   }
 }
 

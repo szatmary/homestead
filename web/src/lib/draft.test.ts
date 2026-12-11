@@ -407,7 +407,20 @@ describe("the form's fields", () => {
       failover: Failover.MOVE,
       pairedPaths: [],
       pairedNode: "",
+      devices: [],
     });
+  });
+
+  it("round-trip the shared devices it uses", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "nginx",
+      copies: 1,
+      failover: Failover.MOVE,
+      devices: ["gpu", "zigbee"],
+    });
+    const form = formOf(fields);
+    expect(form.devices).toEqual(["gpu", "zigbee"]);
+    expect(fieldsOf(form)).toEqual(fields);
   });
 
   it("round-trip paired storage: its paths and its node", () => {

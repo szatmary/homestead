@@ -18,6 +18,7 @@ import {
   DoctorCheckSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
+  NodeDeviceSchema,
   NodeDiskSchema,
   NodeDiskUsageSchema,
   NodeFactsSchema,
@@ -36,13 +37,14 @@ import {
   type DoctorCheck,
   type GpuUsage,
   type Node,
+  type NodeDevice,
   type NodesServiceWatchResponse,
   type NodeUsage,
   type Token,
   type WorkloadsView,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, NodeState, Priority } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, NodeState, Priority } from "../gen/homestead/v1/records_pb";
 
 export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
 export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
@@ -189,6 +191,54 @@ export function leaderNode(): Node {
     checks: passingChecks(),
     version: LEADER_VERSION,
   });
+}
+
+// A node's device rows: a GPU shared as gpu and used by jellyfin, a radio
+// that can be shared but stays on its port, a watchdog that can't be, and
+// a share whose device is unplugged.
+export function fixtureDevices(): NodeDevice[] {
+  return [
+    create(NodeDeviceSchema, {
+      device: {
+        kind: DeviceKind.GPU,
+        name: "Intel",
+        path: "pci0000:00/0000:00:02.0",
+        vendor: "8086",
+        product: "3e9b",
+        driver: "i915",
+        nodes: [
+          { path: "/dev/dri/card0", subsystem: "drm" },
+          { path: "/dev/dri/renderD128", subsystem: "drm" },
+        ],
+      },
+      share: "gpu",
+      usedBy: ["jellyfin", "plex"],
+    }),
+    create(NodeDeviceSchema, {
+      device: {
+        kind: DeviceKind.USB,
+        name: "Zigbee radio",
+        path: "pci0000:00/0000:00:14.0/usb1/1-2",
+        vendor: "10c4",
+        product: "ea60",
+        serial: "0001",
+        port: "1-2",
+        driver: "cp210x",
+        nodes: [{ path: "/dev/ttyUSB0", subsystem: "tty" }],
+      },
+      note: "stays on port 1-2: no serial number of its own",
+    }),
+    create(NodeDeviceSchema, {
+      device: {
+        kind: DeviceKind.OTHER,
+        name: "watchdog0",
+        path: "virtual/watchdog/watchdog0",
+        refused: "it can restart this machine",
+      },
+      note: "can't be shared: it can restart this machine",
+    }),
+    create(NodeDeviceSchema, { share: "tuner", usedBy: ["tv"], note: "waiting for the device" }),
+  ];
 }
 
 export function eligibleNode(): Node {

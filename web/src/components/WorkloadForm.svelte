@@ -1,6 +1,6 @@
 <!-- The editor's Form tab (spec §6.2, §6.8, §5.10): a container's image,
      command, ports and environment variables, with add and remove buttons for
-     each port and variable; where it runs: its copies, the nodes it may run
+     each port and variable; the shared devices it uses; where it runs: its copies, the nodes it may run
      on, and, for a number of copies, what a copy does when its node goes
      away; its paired storage: the paths kept on one Linux node; and,
      read-only, the settings only in its file. It edits fields in place, and
@@ -51,6 +51,22 @@
   const keptOn = $derived(storageNodes.some((n) => n.id === fields.pairedNode) ? fields.pairedNode : "");
   const storageStays = $derived(storedNode !== "" && approved.some((n) => n.id === storedNode));
   const storageNodeGone = $derived(storedNode !== "" && !storageStays);
+
+  // The names a container may give in Device=: every name a node shares, and
+  // every one the container uses, which no node may share now.
+  const deviceNames = $derived(
+    [...new Set([...approved.flatMap((n) => n.devices.map((d) => d.share)), ...fields.devices])]
+      .filter((name) => name !== "")
+      .sort(),
+  );
+  // Their images run as the user in PGID, which the device's group is not.
+  const LINUXSERVER = ["lscr.io/linuxserver/", "ghcr.io/linuxserver/", "docker.io/linuxserver/"];
+  const needsPgid = $derived(fields.devices.length > 0 && LINUXSERVER.some((p) => fields.image.startsWith(p)));
+
+  function setUsed(name: string, used: boolean): void {
+    if (used) fields.devices.push(name);
+    else fields.devices = fields.devices.filter((d) => d !== name);
+  }
 
   // Puts the node in the list, at its end, or takes it out.
   function setListed(id: string, listed: boolean): void {
@@ -140,6 +156,28 @@
     {/each}
     <button type="button" onclick={addVariable}>Add a variable</button>
     <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>{FIELD.devices}</legend>
+    <div class="chips">
+      {#each deviceNames as name (name)}
+        <label class="choice chip">
+          <input
+            type="checkbox"
+            checked={fields.devices.includes(name)}
+            onchange={(event) => setUsed(name, event.currentTarget.checked)}
+          />
+          <bdi>{name}</bdi>
+        </label>
+      {/each}
+    </div>
+    {#if deviceNames.length === 0}
+      <p class="hint">no shared devices: share one on its node's page</p>
+    {:else}
+      <p class="hint">group 1023 in the container</p>
+    {/if}
+    {#if needsPgid}<p class="hint">linuxserver.io images: set PGID=1023</p>{/if}
   </fieldset>
 
   <fieldset class="runs-on">
