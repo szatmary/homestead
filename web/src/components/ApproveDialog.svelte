@@ -7,7 +7,7 @@
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { Priority } from "../gen/homestead/v1/records_pb";
   import { Call } from "../lib/call.svelte";
-  import { diskWords, machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
+  import { encryption, machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
   import { APPROVE_OR_REJECT } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
@@ -21,6 +21,7 @@
 
   const uid = $props.id();
   const call = new Call(APPROVE_OR_REJECT);
+  const disk = $derived(encryption(node));
   let frame: ReturnType<typeof CallDialog>;
   // The dialog offers the server's default first (spec §7.2): Store CA is off
   // when it is never, and a node turned on from there starts at normal.
@@ -48,9 +49,7 @@
     <bdi>{node.hostname}</bdi>: <bdi>{machine(node.facts)}</bdi>
   </p>
 
-  <p title={node.diskEncryptionReason === "" ? undefined : node.diskEncryptionReason}>
-    Disk: {diskWords(node.diskEncryption)}
-  </p>
+  <p class:tip={disk.title !== undefined} title={disk.title}>Disk encryption: {disk.text}</p>
   <label>
     <input type="checkbox" aria-label="Store CA" bind:checked={stores} disabled={call.running} />
     Store CA

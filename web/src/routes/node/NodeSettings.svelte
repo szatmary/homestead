@@ -1,9 +1,9 @@
-<!-- The form that renames an APPROVED node and sets its priority
-     (NodesService.Update), and its Store CA box. The box asks first and
-     changes at once; the form shows the node's own values until the user
-     changes one, and sends only what changed. A node that does not store the
-     CA has no priority to choose. A node that stores it on a disk that isn't
-     encrypted has the warning right under the box. -->
+<!-- The node page's Settings: the form that renames an APPROVED node and
+     sets its priority (NodesService.Update), and its Store CA box. The box
+     asks first and changes at once; the form shows the node's own values
+     until the user changes one, and sends only what changed. A node that does
+     not store the CA has no priority to choose. A node that stores it on a
+     disk that isn't encrypted has the warning right under the box. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../../gen/homestead/v1/public_pb";
@@ -69,7 +69,7 @@
     <label for="{uid}-store-ca">Store CA</label>
   </div>
   {#if caOnPlainDisk(node)}
-    <div class="banner detail" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+    <div class="banner tip" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
       <span aria-hidden="true">⚠</span>
       <p>{CA_ON_PLAIN_DISK_WARNING}</p>
     </div>
@@ -105,10 +105,5 @@
 
   .store-ca label {
     display: inline;
-  }
-
-  /* A warning with more in its tooltip. */
-  .detail {
-    cursor: help;
   }
 </style>

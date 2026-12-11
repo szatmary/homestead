@@ -29,11 +29,11 @@
   <section class="node" aria-labelledby={`doctor-${node.id}`}>
     <header>
       <h2 id={`doctor-${node.id}`}><a href={nodeHref(node.id)}><bdi>{node.name}</bdi></a></h2>
-      <span class="version" title={built.title}>{built.text}</span>
+      <span class="version" class:tip={built.title !== undefined} title={built.title}>{built.text}</span>
     </header>
     {#if !node.connected}
       {@const since = offline(node.lastHeard)}
-      <p class="hint" title={since.title}>{since.text}</p>
+      <p class="hint tip" title={since.title}>{since.text}</p>
     {:else if node.checks.length === 0}
       <p class="hint">No results yet.</p>
     {:else}

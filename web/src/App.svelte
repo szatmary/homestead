@@ -337,6 +337,11 @@
     font-size: 0.875rem;
   }
 
+  /* Text with more in its tooltip (its title). */
+  :global(.tip) {
+    cursor: help;
+  }
+
   :global(.error) {
     color: var(--bad-text);
   }
@@ -358,6 +363,13 @@
 
   :global(.page-section > h2) {
     font-size: 1.125rem;
+  }
+
+  /* A bordered surface: the Overview's boxes and the node page's sections. */
+  :global(.panel) {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
   }
 
   :global(.actions) {

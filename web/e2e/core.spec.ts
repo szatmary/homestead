@@ -1,6 +1,7 @@
 // The page end to end, against two real daemons (spec §16). A new cluster is
 // open until an admin password is set, so the page needs no login at first:
-// the Nodes page's row for the cluster's first node; a second node's join,
+// the Nodes page's row for the cluster's first node, and its page at a
+// phone's width; a second node's join,
 // pending on the Overview with the code that homestead join printed, then
 // approved; and Settings' cluster CA fingerprint. Then the red banner sets the first password, which leads to
 // Login; logged in, Settings makes an API token, as an open cluster makes
@@ -62,6 +63,21 @@ test("a new cluster is managed through the open page, then given a password, and
     await expect(row).toContainText(/CPU: \d+%/, { timeout: USAGE_LIMIT_MS });
     await expect(row).toContainText(/Memory: \d+(\.\d)?[BKMGTPE] of \d+(\.\d)?[BKMGTPE]/);
     await expect(row).toContainText(/Disk use: \d+%/);
+  });
+
+  // This node's own disks and GPU, not the fixtures': a Mac's long mounts
+  // must not widen the page.
+  await test.step("the leader's page fits a phone, with its last hour under each figure", async () => {
+    const wide = page.viewportSize();
+    if (wide === null) throw new Error("the page has no viewport size to return to");
+    await nodeRow(leader.id).getByRole("link").click();
+    await page.setViewportSize({ width: 360, height: 800 });
+    const usage = page.getByRole("region", { name: "Usage" });
+    await expect(usage.getByRole("img", { name: /^CPU over the last hour, \d+% to \d+%$/ })).toBeVisible();
+    // Run in the page, whose DOM the e2e types leave out.
+    const overflow = await page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");
+    expect(overflow).toBe(0);
+    await page.setViewportSize(wide);
   });
 
   // By address: a join with none would find the owner's cluster on the LAN

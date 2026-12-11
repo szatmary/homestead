@@ -68,7 +68,7 @@
          attention. -->
     <p class="calm">{view === undefined ? "Loading the containers…" : "Nothing needs attention."}</p>
   {:else}
-    <ul class="box lines">
+    <ul class="panel lines">
       {#each lines as line (line.key)}
         <li>
           <a href={line.href}><bdi class="name">{line.name}</bdi> {line.says}</a>
@@ -82,13 +82,13 @@
   <h2 id="cluster-title">Cluster</h2>
   <ul class="figures">
     <li>
-      <a class="box" href="#/nodes">
+      <a class="panel" href="#/nodes">
         <span class="label">Nodes</span>
         <span class="value">{figures.online} of {figures.approved} online</span>
       </a>
     </li>
     <li>
-      <a class="box" href="#/workloads">
+      <a class="panel" href="#/workloads">
         <span class="label">Containers</span>
         {#if view === undefined}
           <span class="value">Loading…</span>
@@ -102,19 +102,19 @@
     </li>
     <li>
       {#if store.leaderId === ""}
-        <div class="box">
+        <div class="panel">
           <span class="label">Leader</span>
           <span class="value">none</span>
         </div>
       {:else}
-        <a class="box" href={nodeHref(store.leaderId)}>
+        <a class="panel" href={nodeHref(store.leaderId)}>
           <span class="label">Leader</span>
           <span class="value"><bdi>{store.named(store.leaderId).name}</bdi></span>
         </a>
       {/if}
     </li>
     <li>
-      <a class="box" href="#/doctor">
+      <a class="panel" href="#/doctor">
         <span class="label">Doctor</span>
         <span class="value">
           {#if doctor.problems === 0}
@@ -129,7 +129,7 @@
   </ul>
 
   {#if figures.cpu !== null && figures.memory !== null}
-    <dl class="box usage">
+    <dl class="panel usage">
       <div>
         <dt>CPU</dt>
         <dd>{percent(figures.cpu.percent)} of {figures.cpu.cores} {figures.cpu.cores === 1 ? "core" : "cores"}</dd>
@@ -175,12 +175,6 @@
     color: var(--muted);
   }
 
-  .box {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-
   .calm {
     margin: 0;
     color: var(--muted);
@@ -218,7 +212,7 @@
     gap: 0.75rem;
   }
 
-  .figures .box {
+  .figures .panel {
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
@@ -229,7 +223,7 @@
     text-decoration: none;
   }
 
-  .figures a.box:hover {
+  .figures a.panel:hover {
     background: var(--hover);
   }
 
