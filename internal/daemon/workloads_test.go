@@ -49,7 +49,7 @@ func workloadValue(t *testing.T, file []byte) []byte {
 // under name.
 func writeWorkload(t *testing.T, core *Core, name string, file []byte) {
 	t.Helper()
-	if err := core.Write(store.Key{Kind: store.KindWorkload, ID: name}, workloadValue(t, file), false); err != nil {
+	if err := core.Write(store.Key{Kind: store.KindWorkload, ID: name}, workloadValue(t, file)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -66,7 +66,7 @@ func writeAssignment(t *testing.T, core *Core, name string, nodes ...uuid.UUID) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(r.Key, r.Value, false); err != nil {
+	if err := core.Write(r.Key, r.Value); err != nil {
 		t.Fatal(err)
 	}
 }

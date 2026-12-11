@@ -58,10 +58,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := storetest.NewFor(t, id.ID, wall)
-	dk, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	dk := secrets.NewDataKey()
 	wrapKey, wrap, err := secrets.WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +101,7 @@ func (l *leader) WithStore(use func(*store.Store, *secrets.Keyring) error) error
 	return use(l.f.Store, l.keyring)
 }
 
-func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
+func (l *leader) Write(k store.Key, value []byte) error {
 	if l.released {
 		return errNoStore
 	}
@@ -113,10 +110,10 @@ func (l *leader) Write(k store.Key, value []byte, sticky bool) error {
 			return err
 		}
 	}
-	if err := records.Check(store.Record{Key: k, Value: value, Sticky: sticky}); err != nil {
+	if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
 		return err
 	}
-	_, err := l.f.Store.Put(l.f.Clock, k, value, sticky)
+	_, err := l.f.Store.Put(l.f.Clock, k, value, false)
 	return err
 }
 
@@ -153,7 +150,7 @@ func failAdminPasswordWrites(k store.Key, deleting bool) error {
 }
 
 // cheapHash returns a hash of password made with Argon2id parameters far
-// below HashPassword's, which VerifyPassword reads from the encoding. Tests
+// below hashPassword's, which verifyPassword reads from the encoding. Tests
 // that need a stored password, but not the cost of a real hash, store one.
 func cheapHash(password string) string {
 	salt := make([]byte, hashSaltBytes)
@@ -396,7 +393,7 @@ func TestNewSetupCode(t *testing.T) {
 	seen := map[rune]bool{}
 	codes := map[string]bool{}
 	for range 400 {
-		code := NewSetupCode()
+		code := newSetupCode()
 		if !format.MatchString(code) {
 			t.Fatalf("code %q is not 8 characters of %s", code, alphabet)
 		}
@@ -427,8 +424,8 @@ func TestIssueSetupCodeStoresAnArgon2idHash(t *testing.T) {
 	if !argon2idFormat.Match(stored) {
 		t.Fatalf("the setup code's secret = %q, want %v", stored, argon2idFormat)
 	}
-	if ok, err := VerifyPassword(string(stored), code); !ok || err != nil {
-		t.Fatalf("VerifyPassword(the stored hash, the code) = %v, %v; want true", ok, err)
+	if ok, err := verifyPassword(string(stored), code); !ok || err != nil {
+		t.Fatalf("verifyPassword(the stored hash, the code) = %v, %v; want true", ok, err)
 	}
 }
 
@@ -1057,16 +1054,16 @@ func wantSessionEndedTokenKept(t *testing.T, f *fixture, cookie *http.Cookie, to
 var argon2idFormat = regexp.MustCompile(`^\$argon2id\$v=19\$m=65536,t=2,p=2\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`)
 
 func TestHashPassword(t *testing.T) {
-	encoded := HashPassword("correct horse")
+	encoded := hashPassword("correct horse")
 	if !argon2idFormat.MatchString(encoded) {
-		t.Fatalf("HashPassword = %q, want %v", encoded, argon2idFormat)
+		t.Fatalf("hashPassword = %q, want %v", encoded, argon2idFormat)
 	}
 	for password, want := range map[string]bool{"correct horse": true, "correct horse ": false, "": false} {
-		if got, err := VerifyPassword(encoded, password); err != nil || got != want {
-			t.Errorf("VerifyPassword(%q) = %v, %v; want %v", password, got, err, want)
+		if got, err := verifyPassword(encoded, password); err != nil || got != want {
+			t.Errorf("verifyPassword(%q) = %v, %v; want %v", password, got, err, want)
 		}
 	}
-	if again := HashPassword("correct horse"); again == encoded {
+	if again := hashPassword("correct horse"); again == encoded {
 		t.Fatalf("a second hash of the same password = %q; want another salt", again)
 	}
 }
@@ -1088,7 +1085,7 @@ func TestCheckPasswordLength(t *testing.T) {
 	}
 }
 
-// VerifyPassword reads the parameters from the hash, so a hash made with
+// verifyPassword reads the parameters from the hash, so a hash made with
 // other parameters still verifies.
 func TestVerifyPasswordReadsParametersFromTheHash(t *testing.T) {
 	encoded := cheapHash("correct horse")
@@ -1096,8 +1093,8 @@ func TestVerifyPasswordReadsParametersFromTheHash(t *testing.T) {
 		t.Fatalf("cheapHash = %q", encoded)
 	}
 	for password, want := range map[string]bool{"correct horse": true, "battery staple": false} {
-		if got, err := VerifyPassword(encoded, password); err != nil || got != want {
-			t.Errorf("VerifyPassword(%q) = %v, %v; want %v", password, got, err, want)
+		if got, err := verifyPassword(encoded, password); err != nil || got != want {
+			t.Errorf("verifyPassword(%q) = %v, %v; want %v", password, got, err, want)
 		}
 	}
 }
@@ -1127,16 +1124,16 @@ func TestVerifyPasswordRefusesAMalformedHash(t *testing.T) {
 		"an extra field":             valid + "$x",
 	} {
 		t.Run(name, func(t *testing.T) {
-			ok, err := VerifyPassword(encoded, "pw")
+			ok, err := verifyPassword(encoded, "pw")
 			if err == nil || ok {
-				t.Fatalf("VerifyPassword(%q) = %v, %v; want an error", encoded, ok, err)
+				t.Fatalf("verifyPassword(%q) = %v, %v; want an error", encoded, ok, err)
 			}
 			// The hash is part of a system secret, and its salt and key are
 			// derived from the password: the error names a field and its
 			// length, never what the field holds (controller's ruling).
 			for i, field := range strings.Split(encoded, "$") {
 				if i >= 2 && len(field) >= 4 && strings.Contains(err.Error(), field) {
-					t.Fatalf("VerifyPassword's error %q quotes the field %q of the hash", err, field)
+					t.Fatalf("verifyPassword's error %q quotes the field %q of the hash", err, field)
 				}
 			}
 		})
@@ -1144,22 +1141,22 @@ func TestVerifyPasswordRefusesAMalformedHash(t *testing.T) {
 }
 
 func TestNewOpaque(t *testing.T) {
-	plain, sum := NewOpaque()
+	plain, sum := newOpaque()
 	raw, err := base64.RawURLEncoding.DecodeString(plain)
 	if err != nil || len(raw) != 32 {
-		t.Fatalf("NewOpaque = %q: %d bytes, %v; want 32 bytes in unpadded base64url", plain, len(raw), err)
+		t.Fatalf("newOpaque = %q: %d bytes, %v; want 32 bytes in unpadded base64url", plain, len(raw), err)
 	}
 	if sum != sha256.Sum256([]byte(plain)) {
-		t.Fatalf("NewOpaque's sum is not the SHA-256 of %q", plain)
+		t.Fatalf("newOpaque's sum is not the SHA-256 of %q", plain)
 	}
-	if other, _ := NewOpaque(); other == plain {
+	if other, _ := newOpaque(); other == plain {
 		t.Fatalf("two opaque credentials are both %q", plain)
 	}
 }
 
 func TestLimiterBacksOffPerAddress(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 	for range 3 {
 		l.Fail(addrA)
 	}
@@ -1182,7 +1179,7 @@ func TestLimiterBacksOffPerAddress(t *testing.T) {
 
 func TestLimiterDelayDoublesToFiveMinutes(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 	for _, delay := range []time.Duration{1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300} {
 		delay *= time.Second
 		l.Fail(addrA)
@@ -1199,7 +1196,7 @@ func TestLimiterDelayDoublesToFiveMinutes(t *testing.T) {
 
 func TestLimiterSucceedForgetsFailures(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 	for range 3 {
 		l.Fail(addrA)
 	}
@@ -1216,7 +1213,7 @@ func TestLimiterSucceedForgetsFailures(t *testing.T) {
 // and the limiter no longer holds it.
 func TestLimiterForgetsOldFailures(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 	for range 3 {
 		l.Fail(addrA)
 	}
@@ -1237,7 +1234,7 @@ func TestLimiterForgetsOldFailures(t *testing.T) {
 // after a failure holds even for attempts made at once.
 func TestLimiterOneAttemptInFlightPerAddress(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 
 	var allowed atomic.Int32
 	var wg sync.WaitGroup
@@ -1282,7 +1279,7 @@ func TestLimiterOneAttemptInFlightPerAddress(t *testing.T) {
 
 func TestLimiterGlobalCap(t *testing.T) {
 	c := clock.NewFake(start)
-	l := NewLimiter(c)
+	l := newLimiter(c)
 	l.Fail(addrA)
 	if l.Allow(addrA) { // refused by its delay: it uses none of the five
 		t.Fatal("Allow during a delay = true")
@@ -1328,7 +1325,7 @@ func TestOnePasswordHashAtATime(t *testing.T) {
 }
 
 // SetFirstPassword, which anyone may call with no credential and which no
-// Limiter guards, runs no hash once a password is set: it is ErrPasswordSet
+// limiter guards, runs no hash once a password is set: it is ErrPasswordSet
 // at once. So it never takes the hashGate's one slot, and a flood of such
 // calls cannot keep the admin's logins refused as rate limited. While
 // another hash holds the slot it is still ErrPasswordSet: it never asked for
@@ -1444,7 +1441,7 @@ func wantBusy(t *testing.T, what string, err error) {
 // with ErrRateLimited.
 func TestConcurrentLoginsCannotBothHash(t *testing.T) {
 	f := newFixture(t)
-	encoded := HashPassword("correct horse") // as slow to verify as a real one
+	encoded := hashPassword("correct horse") // as slow to verify as a real one
 	if err := f.svc.putSecret(secrets.SecretAdminPassword, []byte(encoded)); err != nil {
 		t.Fatal(err)
 	}

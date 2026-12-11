@@ -47,7 +47,7 @@ var (
 	// ErrRateLimited means an attempt to log in, complete setup or change the
 	// password was refused before anything was checked: its address failed
 	// too recently or has another attempt in progress, or it would exceed the
-	// attempts allowed in a second (Limiter), or another hash runs
+	// attempts allowed in a second (limiter), or another hash runs
 	// (hashGate).
 	ErrRateLimited = errors.New("auth: too many attempts")
 	// ErrUnknownToken means no token has the ID given.
@@ -65,7 +65,7 @@ type Node interface {
 	WithStore(use func(*store.Store, *secrets.Keyring) error) error
 	// Write stores a record, and Delete a deletion marker, only if the record
 	// passes records.Check and the node leads.
-	Write(k store.Key, value []byte, sticky bool) error
+	Write(k store.Key, value []byte) error
 	Delete(k store.Key) error
 }
 
@@ -76,7 +76,7 @@ type Node interface {
 type Service struct {
 	node    Node
 	clock   clock.Clock
-	limiter *Limiter
+	limiter *limiter
 	gate    hashGate
 
 	// passwordMu orders the writes of the admin password, the setup code and
@@ -98,7 +98,7 @@ type Service struct {
 // Service for its whole run, through every change of its role: it counts the
 // node's attempts to log in, and runs its password hashes one at a time.
 func NewService(n Node, c clock.Clock) *Service {
-	return &Service{node: n, clock: c, limiter: NewLimiter(c), gate: newHashGate()}
+	return &Service{node: n, clock: c, limiter: newLimiter(c), gate: newHashGate()}
 }
 
 // Principal is who made a request: the admin, by a session, or the holder of

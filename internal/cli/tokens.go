@@ -24,7 +24,7 @@ func (c *invocation) createToken(args []string) error {
 		return err
 	}
 	if !scope.set {
-		return UsageError{errors.New("token create needs --scope")}
+		return usageError{errors.New("token create needs --scope")}
 	}
 	r, err := c.connect()
 	if err != nil {

@@ -112,7 +112,7 @@ func TestHousekeepingStartsWhenTheNodeBeginsLeading(t *testing.T) {
 		fake := clock.NewFake(start)
 		first, dir := bootstrapped(t, fake)
 		setting := encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: fmt.Sprint(int(probation.Seconds()))})
-		if err := first.Write(store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}, setting, false); err != nil {
+		if err := first.Write(store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}, setting); err != nil {
 			t.Fatal(err)
 		}
 		peer := approve(t, first, pb.NodeState_NODE_STATE_APPROVED) // with nothing running to wrap for it
@@ -253,7 +253,7 @@ func putSession(t *testing.T, core *Core, expires time.Time) store.Key {
 	rand.Read(id[:])
 	sum := sha256.Sum256(id[:])
 	k := store.Key{Kind: store.KindSession, ID: records.SessionID(sum[:])}
-	if err := core.Write(k, encode(t, &pb.SessionRecord{Sha256: sum[:], Expires: timestamppb.New(expires)}), false); err != nil {
+	if err := core.Write(k, encode(t, &pb.SessionRecord{Sha256: sum[:], Expires: timestamppb.New(expires)})); err != nil {
 		t.Fatal(err)
 	}
 	return k

@@ -10,6 +10,6 @@ export type LeaveGuard = () => boolean;
 
 // Sets the guard of the page showing. Returns a function that takes it away,
 // which the page calls as it goes.
-export type GuardLeaving = (guard: LeaveGuard) => () => void;
+type GuardLeaving = (guard: LeaveGuard) => () => void;
 
 export const [getGuardLeaving, setGuardLeaving] = createContext<GuardLeaving>();

@@ -107,7 +107,7 @@ func (n *fakeNode) HoldsStore() bool          { return true }
 func (n *fakeNode) IsLeader() bool            { return true }
 func (n *fakeNode) Leader() (uuid.UUID, bool) { return n.id, true }
 func (n *fakeNode) Eligible() bool            { return true }
-func (n *fakeNode) Write(k store.Key, v []byte, sticky bool) error {
+func (n *fakeNode) Write(k store.Key, v []byte) error {
 	_, err := n.WriteIf(k, v, nil)
 	return err
 }

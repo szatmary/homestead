@@ -170,7 +170,7 @@ func TestPublicConnectionSendsNoCertificateRequest(t *testing.T) {
 	srv := c.daemon(t, c.join(t, c.now))
 	member := c.join(t, c.now)
 	for serverName, want := range map[string]bool{
-		ToolServerName:    false,
+		toolServerName:    false,
 		ca.ClusterDNSName: false,
 		"kitchen.local":   false,
 		"":                false, // a client that dials an IP address sends no server name
@@ -774,8 +774,8 @@ func TestPublicClientAcceptsPinnedCA(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body != "none" {
 		t.Fatalf("GET /public = %d %q, want 200 and no node", resp.StatusCode, body)
 	}
-	if resp.TLS.ServerName != ToolServerName {
-		t.Errorf("server name %q, want %q", resp.TLS.ServerName, ToolServerName)
+	if resp.TLS.ServerName != toolServerName {
+		t.Errorf("server name %q, want %q", resp.TLS.ServerName, toolServerName)
 	}
 }
 

@@ -390,7 +390,7 @@ func TestRestartedNodeServesProbation(t *testing.T) {
 	}
 	restarted := newCore(t, dir, fake)
 	probation := encode(t, &pb.SettingRecord{Name: records.SettingProbationSeconds, Value: "90"})
-	if err := restarted.Write(store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}, probation, false); !errors.Is(err, ErrNoLeader) {
+	if err := restarted.Write(store.Key{Kind: store.KindSetting, ID: records.SettingProbationSeconds}, probation); !errors.Is(err, ErrNoLeader) {
 		t.Fatalf("Write during probation = %v, want ErrNoLeader", err)
 	}
 	fake.Advance(59 * time.Second)
@@ -410,7 +410,7 @@ func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 	id := core.ID()
 	setting := func(name, value string) []byte { return encode(t, &pb.SettingRecord{Name: name, Value: value}) }
 	write := func(k store.Key, value []byte) func() error {
-		return func() error { return core.Write(k, value, false) }
+		return func() error { return core.Write(k, value) }
 	}
 	ownChanged := func(edit func(n *pb.NodeRecord)) func() error {
 		return func() error {
@@ -843,35 +843,29 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	bad := secrets.NewDataKey()
 	k, wrap, err := secrets.WrapRecord(bad, core.ClusterFingerprint(), core.ID(), other.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(k, wrap, false); err != nil {
+	if err := core.Write(k, wrap); err != nil {
 		t.Fatalf("Write of a wrap this node cannot unwrap = %v, want it stored and reported", err)
 	}
 	sk, sv, err := secrets.SealRecord(bad, "app/x", []byte("v"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(sk, sv, false); err != nil {
+	if err := core.Write(sk, sv); err != nil {
 		t.Fatal(err)
 	}
 	// Another key wrap, which refreshes the keyring again: the bad wrap is
 	// not logged again.
-	good, err := secrets.NewDataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	good := secrets.NewDataKey()
 	gk, gwrap, err := secrets.WrapRecord(good, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(gk, gwrap, false); err != nil {
+	if err := core.Write(gk, gwrap); err != nil {
 		t.Fatal(err)
 	}
 

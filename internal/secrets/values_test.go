@@ -18,7 +18,7 @@ func valueSealer(t *testing.T) (*ValueSealer, DataKey) {
 	t.Helper()
 	f := newFixture(t)
 	me := mustIdentity(t)
-	dk := mustDataKey(t)
+	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)

@@ -46,7 +46,7 @@ func (n *fakeNode) writePaired(t *testing.T, container string, node uuid.UUID, e
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value, false); err != nil {
+	if err := n.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value); err != nil {
 		t.Fatal(err)
 	}
 	return id

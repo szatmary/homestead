@@ -142,7 +142,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int 
 //     printed already;
 //   - 1 for an error marked ErrReported, which its command reported already,
 //     and which Exit does not print;
-//   - 2 for a UsageError, printed with the usage;
+//   - 2 for a command line that its command does not take, printed with
+//     the usage;
 //   - 1 for any other error, printed.
 func Exit(err error, stderr io.Writer) int {
 	switch {
@@ -150,7 +151,7 @@ func Exit(err error, stderr io.Writer) int {
 		return 0
 	case errors.Is(err, ErrReported):
 		return 1
-	case errors.As(err, new(UsageError)):
+	case errors.As(err, new(usageError)):
 		fmt.Fprintf(stderr, "homestead: %v\n%s", err, Usage)
 		return 2
 	}
@@ -182,14 +183,14 @@ func (c *invocation) run(args []string) error {
 	}
 	switch {
 	case len(args) == 0:
-		return UsageError{errors.New("name a command")}
+		return usageError{errors.New("name a command")}
 	case args[0] == "-h", args[0] == "-help", args[0] == "--help":
 		fmt.Fprint(c.out, Usage)
 		return flag.ErrHelp
 	case len(args) > 1 && isGroup(commands, args[0]):
-		return UsageError{fmt.Errorf("no command %q", args[0]+" "+args[1])}
+		return usageError{fmt.Errorf("no command %q", args[0]+" "+args[1])}
 	}
-	return UsageError{fmt.Errorf("no command %q", args[0])}
+	return usageError{fmt.Errorf("no command %q", args[0])}
 }
 
 // commands are the tool's commands, by the one or two words that name them.
@@ -230,11 +231,11 @@ func isGroup(commands map[string]func([]string) error, word string) bool {
 	return false
 }
 
-// UsageError is a command line that its command does not take.
-type UsageError struct{ Err error }
+// usageError is a command line that its command does not take.
+type usageError struct{ Err error }
 
-func (e UsageError) Error() string { return e.Err.Error() }
-func (e UsageError) Unwrap() error { return e.Err }
+func (e usageError) Error() string { return e.Err.Error() }
+func (e usageError) Unwrap() error { return e.Err }
 
 // Operand is the one argument besides its flags that a command takes, if
 // any.
@@ -252,7 +253,7 @@ var NoOperand = Operand{}
 // Parse parses args, the arguments of command, into the flags that define
 // sets, and returns the operand, the one argument that is not a flag, which
 // may stand before, among or after the flags; "" when an optional operand is
-// not given. It returns a UsageError, which names command, for a flag that
+// not given. It returns a usage error, which names command, for a flag that
 // define does not define, and unless args hold the operand that command
 // takes. -h or --help prints the usage on stdout, and returns flag.ErrHelp.
 func Parse(stdout io.Writer, command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
@@ -266,7 +267,7 @@ func Parse(stdout io.Writer, command string, args []string, want Operand, define
 				fmt.Fprint(stdout, Usage)
 				return "", err
 			}
-			return "", UsageError{fmt.Errorf("%s: %w", command, err)}
+			return "", usageError{fmt.Errorf("%s: %w", command, err)}
 		}
 		if flags.NArg() == 0 {
 			break
@@ -276,13 +277,13 @@ func Parse(stdout io.Writer, command string, args []string, want Operand, define
 	}
 	switch {
 	case want.Name == "" && len(operands) > 0:
-		return "", UsageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
+		return "", usageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
 	case len(operands) > 1:
-		return "", UsageError{fmt.Errorf("%s takes one %s, and was given %q too", command, want.Name, operands[1])}
+		return "", usageError{fmt.Errorf("%s takes one %s, and was given %q too", command, want.Name, operands[1])}
 	case len(operands) == 1:
 		return operands[0], nil
 	case want.Name != "" && !want.Optional:
-		return "", UsageError{fmt.Errorf("%s needs its %s", command, want.Name)}
+		return "", usageError{fmt.Errorf("%s needs its %s", command, want.Name)}
 	}
 	return "", nil
 }

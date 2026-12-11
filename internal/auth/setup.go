@@ -22,9 +22,9 @@ const (
 	unbiasedBytes = 256 - 256%len(setupCodeAlphabet)
 )
 
-// NewSetupCode returns a new random setup code. IssueSetupCode stores its
+// newSetupCode returns a new random setup code. IssueSetupCode stores its
 // hash.
-func NewSetupCode() string {
+func newSetupCode() string {
 	chars := make([]byte, setupCodeLength)
 	for i := range chars {
 		chars[i] = setupCodeAlphabet[randomAlphabetIndex()]
@@ -82,9 +82,9 @@ func (s *Service) SetupNeeded() (needed bool, err error) {
 // cannot change between a CompleteSetup's last look at it and its deletion
 // of it.
 func (s *Service) IssueSetupCode(ctx context.Context) (string, error) {
-	code := NewSetupCode()
+	code := newSetupCode()
 	var encoded string
-	if err := s.gate.wait(ctx, func() error { encoded = HashPassword(code); return nil }); err != nil {
+	if err := s.gate.wait(ctx, func() error { encoded = hashPassword(code); return nil }); err != nil {
 		return "", err
 	}
 	s.passwordMu.Lock()
@@ -111,7 +111,7 @@ func (s *Service) PasswordSet() (set bool, err error) {
 // can do anything, so a code would guard nothing. A password outside the
 // bounds of one is ErrPasswordLength. A cluster that has one already is
 // ErrPasswordSet, before any hash runs: anyone may make this call, and no
-// Limiter guards it, so it must not take the hashGate's slot from the
+// limiter guards it, so it must not take the hashGate's slot from the
 // admin's logins once it can set nothing (controller's ruling). That is
 // checked again under passwordMu, after the hash, so two callers cannot
 // both set the first one. The hash runs through the hashGate.
@@ -123,7 +123,7 @@ func (s *Service) SetFirstPassword(password string) error {
 		return err
 	}
 	var encoded string
-	if err := s.gate.run(func() error { encoded = HashPassword(password); return nil }); err != nil {
+	if err := s.gate.run(func() error { encoded = hashPassword(password); return nil }); err != nil {
 		return err
 	}
 	s.passwordMu.Lock()
@@ -164,7 +164,7 @@ func (s *Service) CompleteSetup(code, password, addr string) error {
 	// The alphabet is upper case, and has no letters that case could
 	// confuse, so a code typed in lower case is the same code.
 	var encoded string
-	checked, err := s.check(setupCode, strings.ToUpper(code), addr, func() { encoded = HashPassword(password) })
+	checked, err := s.check(setupCode, strings.ToUpper(code), addr, func() { encoded = hashPassword(password) })
 	if err != nil {
 		return err
 	}

@@ -1,15 +1,23 @@
-<!-- The form that renames an APPROVED node and sets its priority
-     (NodesService.Update), and its Store CA box. The box asks first and
-     changes at once; the form shows the node's own values until the user
-     changes one, and sends only what changed. A node that does not store the
-     CA has no priority to choose. -->
+<!-- The node page's Settings: the form that renames an APPROVED node and
+     sets its priority (NodesService.Update), and its Store CA box. The box
+     asks first and changes at once; the form shows the node's own values
+     until the user changes one, and sends only what changed. A node that does
+     not store the CA has no priority to choose. A node that stores it on a
+     disk that isn't encrypted has the warning right under the box. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../../gen/homestead/v1/public_pb";
   import { Priority } from "../../gen/homestead/v1/records_pb";
   import StoreCaBox from "../../components/StoreCaBox.svelte";
   import { Call } from "../../lib/call.svelte";
-  import { priorityChoices, priorityMeaning, priorityName } from "../../lib/format";
+  import {
+    CA_ON_PLAIN_DISK_DETAIL,
+    CA_ON_PLAIN_DISK_WARNING,
+    caOnPlainDisk,
+    priorityChoices,
+    priorityMeaning,
+    priorityName,
+  } from "../../lib/format";
   import { unconfirmed, UPDATE } from "../../lib/outcomes";
   import type { HeldNode } from "../../lib/state.svelte";
 
@@ -51,9 +59,21 @@
   <!-- The label is beside the box, not around it: the box's dialog must sit
        outside any label (StoreCaBox). A click on it clicks the box. -->
   <div class="store-ca">
-    <StoreCaBox id="{uid}-store-ca" {node} {nodes} disabled={call.running} />
+    <StoreCaBox
+      id="{uid}-store-ca"
+      {node}
+      {nodes}
+      describedby={caOnPlainDisk(node) ? `${uid}-ca-warning` : undefined}
+      disabled={call.running}
+    />
     <label for="{uid}-store-ca">Store CA</label>
   </div>
+  {#if caOnPlainDisk(node)}
+    <div class="banner" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+      <span aria-hidden="true">⚠</span>
+      <p>{CA_ON_PLAIN_DISK_WARNING}</p>
+    </div>
+  {/if}
   {#if stores}
     <label for="{uid}-priority">Priority</label>
     <select

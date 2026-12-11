@@ -232,7 +232,7 @@ func writeWorkload(t *testing.T, core *daemon.Core, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(workloadKey(name), value, false); err != nil {
+	if err := core.Write(workloadKey(name), value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -395,7 +395,7 @@ func writeAssignment(t *testing.T, core *daemon.Core, name string, nodes ...uuid
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(r.Key, r.Value, false); err != nil {
+	if err := core.Write(r.Key, r.Value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -488,7 +488,7 @@ func writePaired(t *testing.T, core *daemon.Core, name string, node uuid.UUID) u
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value, false); err != nil {
+	if err := core.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value); err != nil {
 		t.Fatal(err)
 	}
 	return id

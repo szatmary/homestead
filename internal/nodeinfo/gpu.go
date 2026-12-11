@@ -8,10 +8,13 @@ import (
 
 // GPUUsage is one GPU reading. Available == false is the only representation
 // of "no reading"; Percent and MemUsed are meaningful only when it is true.
+// MemUsed is nil for a GPU with no memory of its own to report: one that
+// shares the machine's memory, as NVIDIA's GB10 does, whose use the
+// machine's own memory figure counts.
 type GPUUsage struct {
 	Available bool
 	Percent   float64
-	MemUsed   uint64
+	MemUsed   *uint64
 }
 
 // GPUSource reads the current GPU usage.

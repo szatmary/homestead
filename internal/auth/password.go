@@ -129,25 +129,25 @@ func parseArgonParams(field string) (argonParams, error) {
 	return p, nil
 }
 
-// HashPassword returns an Argon2id hash of password, with a fresh random
+// hashPassword returns an Argon2id hash of password, with a fresh random
 // salt, encoded with its parameters (passwordHash.encode). The store keeps
 // the admin password and an outstanding setup code as such hashes. It applies
 // no rule of length: CompleteSetup and ChangePassword apply a new password's
 // (checkPasswordLength) before any hash runs. It takes 64 MiB while it runs: a
 // Service lets one hash run at a time (hashGate).
-func HashPassword(password string) string {
+func hashPassword(password string) string {
 	params := argonParams{memoryKiB: hashMemoryKiB, passes: hashPasses, lanes: hashLanes}
 	salt := make([]byte, hashSaltBytes)
 	rand.Read(salt) // never fails: a failing system random source crashes the program
 	return passwordHash{params: params, salt: salt, key: params.key(password, salt, hashKeyBytes)}.encode()
 }
 
-// VerifyPassword reports whether password, or a setup code, is what encoded,
-// a hash from HashPassword, hashes. It reads the parameters from encoded, so
+// verifyPassword reports whether password, or a setup code, is what encoded,
+// a hash from hashPassword, hashes. It reads the parameters from encoded, so
 // a hash made with other parameters still verifies. A hash that does not
 // parse is an error, saying which field is wrong. It compares in constant
 // time.
-func VerifyPassword(encoded, password string) (bool, error) {
+func verifyPassword(encoded, password string) (bool, error) {
 	h, err := parsePasswordHash(encoded)
 	if err != nil {
 		return false, err
