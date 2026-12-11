@@ -467,7 +467,7 @@ func TestNoConfigDirSaysWhy(t *testing.T) {
 
 // nodes lists each node with its state, role and usage.
 func TestNodesListsUsage(t *testing.T) {
-	c := newCluster(t, gpuReading{Available: true, Percent: 42, MemUsed: 1 << 30})
+	c := newCluster(t, gpuReading{Available: true, Percent: 42, MemUsed: new(uint64(1 << 30))})
 	r := c.admin.succeeds(t, "", "nodes")
 	var row string
 	for _, line := range strings.Split(r.stdout, "\n") {

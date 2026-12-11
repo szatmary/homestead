@@ -296,5 +296,7 @@ message DiskUsage {
 message GPUUsage {
   bool available = 1;
   double percent = 2;
-  uint64 mem_used = 3;
+  // Absent for a GPU with no memory of its own to report: one that shares
+  // the machine's memory.
+  optional uint64 mem_used = 3;
 }

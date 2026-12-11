@@ -318,3 +318,21 @@ func TestDecodeRefusesMalformedHeartbeat(t *testing.T) {
 		})
 	}
 }
+
+// A GPU that shares the machine's memory has no memory figure of its own:
+// the heartbeat keeps the figure absent, never a reading of zero.
+func TestHeartbeatKeepsAGPUWithNoMemoryFigure(t *testing.T) {
+	r := report(3, false)
+	r.Usage.GPU = nodeinfo.GPUUsage{Available: true, Percent: 96}
+	hb := heartbeat(a, r, start)
+	if wire(hb).GetUsage().GetGpu().MemUsed != nil {
+		t.Fatal("the heartbeat carried a memory figure for a GPU that has none")
+	}
+	got, _, err := decodeHeartbeat(wire(hb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, hb) {
+		t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+	}
+}

@@ -1067,7 +1067,7 @@ func TestWatchReportsUnavailableGPUDistinctly(t *testing.T) {
 		c := New(t)
 		first := c.Init() // no GPU
 		withGPU := c.newNode(2)
-		withGPU.gpu = gpuReading{Available: true, Percent: 42, MemUsed: 1 << 30}
+		withGPU.gpu = gpuReading{Available: true, Percent: 42, MemUsed: new(uint64(1 << 30))}
 		c.admit(withGPU, pb.Priority_PRIORITY_AVOID)
 		c.Advance(oneRound)
 		public := c.publicAPI(t, browserAddr, first)

@@ -1851,9 +1851,12 @@ func (*GpuUsage_Measured) isGpuUsage_Reading() {}
 
 // GpuMeasurement is a GPU reading.
 type GpuMeasurement struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Percent       float64                `protobuf:"fixed64,1,opt,name=percent,proto3" json:"percent,omitempty"`                                // how busy the GPU was, 0 to 100
-	MemUsedBytes  uint64                 `protobuf:"varint,2,opt,name=mem_used_bytes,json=memUsedBytes,proto3" json:"mem_used_bytes,omitempty"` // GPU memory in use
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Percent float64                `protobuf:"fixed64,1,opt,name=percent,proto3" json:"percent,omitempty"` // how busy the GPU was, 0 to 100
+	// GPU memory in use. Absent for a GPU with no memory of its own to
+	// report: one that shares the machine's memory, which NodeUsage's
+	// mem_used_bytes counts.
+	MemUsedBytes  *uint64 `protobuf:"varint,2,opt,name=mem_used_bytes,json=memUsedBytes,proto3,oneof" json:"mem_used_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1896,8 +1899,8 @@ func (x *GpuMeasurement) GetPercent() float64 {
 }
 
 func (x *GpuMeasurement) GetMemUsedBytes() uint64 {
-	if x != nil {
-		return x.MemUsedBytes
+	if x != nil && x.MemUsedBytes != nil {
+		return *x.MemUsedBytes
 	}
 	return 0
 }
@@ -5283,10 +5286,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\bGpuUsage\x12:\n" +
 	"\vunavailable\x18\x01 \x01(\v2\x16.google.protobuf.EmptyH\x00R\vunavailable\x12:\n" +
 	"\bmeasured\x18\x02 \x01(\v2\x1c.homestead.v1.GpuMeasurementH\x00R\bmeasuredB\t\n" +
-	"\areading\"P\n" +
+	"\areading\"h\n" +
 	"\x0eGpuMeasurement\x12\x18\n" +
-	"\apercent\x18\x01 \x01(\x01R\apercent\x12$\n" +
-	"\x0emem_used_bytes\x18\x02 \x01(\x04R\fmemUsedBytes\"\x19\n" +
+	"\apercent\x18\x01 \x01(\x01R\apercent\x12)\n" +
+	"\x0emem_used_bytes\x18\x02 \x01(\x04H\x00R\fmemUsedBytes\x88\x01\x01B\x11\n" +
+	"\x0f_mem_used_bytes\"\x19\n" +
 	"\x17NodesServiceListRequest\"D\n" +
 	"\x18NodesServiceListResponse\x12(\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x12.homestead.v1.NodeR\x05nodes\"(\n" +
@@ -5785,6 +5789,7 @@ func file_homestead_v1_public_proto_init() {
 		(*GpuUsage_Unavailable)(nil),
 		(*GpuUsage_Measured)(nil),
 	}
+	file_homestead_v1_public_proto_msgTypes[27].OneofWrappers = []any{}
 	file_homestead_v1_public_proto_msgTypes[33].OneofWrappers = []any{
 		(*NodesServiceWatchResponse_Snapshot)(nil),
 		(*NodesServiceWatchResponse_Node)(nil),
