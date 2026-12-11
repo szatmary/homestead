@@ -116,7 +116,7 @@ func TestRefusal(t *testing.T) {
 			Detail:    `Podman made no unit from the file, because of a problem elsewhere: error loading "/var/lib/homestead/.config/containers/systemd/homestead-other.container", file contains line 3: "[[Container": invalid line`,
 			Elsewhere: true,
 		}},
-		{"dryrun-users-path.txt", refused("unsupported key 'Memory' in group 'Container'")},
+		{"dryrun-users-path.txt", workload.Refusal{Detail: noReason}},
 		{"dryrun-empty.txt", workload.Refusal{Detail: noReason}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {

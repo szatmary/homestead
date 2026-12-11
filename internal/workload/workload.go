@@ -132,9 +132,10 @@ type Engine interface {
 	State(ctx context.Context, name string) (UnitState, error)
 	// FailedRun says why the container's unit failed, by the exit status
 	// of its main process: the last lines, at most 10 and 2 KiB in all,
-	// that Podman wrote (status 125), or "exit status N" and the last lines
-	// of the container's own output (spec §5.11). It is an error if the
-	// log cannot be read.
+	// that Podman wrote (status 125, 126 or 127, which are its own), or
+	// "exit status N" and the last lines of the container's own output
+	// (spec §5.11); "exit status N" alone if the log has no line. It is an
+	// error if the log cannot be read.
 	FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error)
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.

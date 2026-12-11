@@ -313,14 +313,3 @@ func TestInstallFix(t *testing.T) {
 		}
 	}
 }
-
-func TestNewRefusesAnOddDataDir(t *testing.T) {
-	for _, dir := range []string{"relative", "/var/lib/home stead", "/var/%h", "/var/lib/../homestead", "/var/lib/homestead/", ""} {
-		if _, err := New(dir); err == nil {
-			t.Errorf("New(%q) = no error, want one", dir)
-		}
-	}
-	if _, err := New("/var/lib/homestead"); err != nil {
-		t.Errorf("New(/var/lib/homestead) = %v", err)
-	}
-}

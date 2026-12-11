@@ -16,14 +16,9 @@ var errNotLinux = errors.New(workload.LinuxOnly)
 // engine is what a node that is not Linux has: it runs nothing.
 type engine struct{}
 
-// New returns the engine for this OS, which runs no containers, once it has
-// refused a data directory that the engine on Linux would.
-func New(dataDir string) (workload.Engine, error) {
-	if err := validateDataDir(dataDir); err != nil {
-		return nil, err
-	}
-	return engine{}, nil
-}
+// New returns the engine for this OS, which runs no containers. It writes no
+// quadlet file, so it holds the data directory to no rule: macOS's has a space.
+func New(string) (workload.Engine, error) { return engine{}, nil }
 
 // RemoveSystemContainers returns nil, nil: a node that is not Linux ran no
 // containers as root.

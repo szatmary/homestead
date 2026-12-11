@@ -302,14 +302,17 @@ func (e scope) Reload(ctx context.Context) error {
 	})
 }
 
-// Start empties the container's run log, so that what it holds is of this
-// run alone, then starts the unit, or restarts it if restart is true.
+// Start empties the container's two logs, so that what they hold is of this
+// run alone (conmon appends to the container's log), then starts the unit, or
+// restarts it if restart is true.
 func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	if err := os.WriteFile(runLogPath(e.logDir, name), nil, 0o600); err != nil {
-		return fmt.Errorf("empty the run log of %s: %w", unitName(name), err)
+	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return fmt.Errorf("empty %s: %w", filepath.Base(path), err)
+		}
 	}
 	return e.withSystemd(ctx, func(s systemd) error {
 		verb, job := "start", s.StartUnitContext

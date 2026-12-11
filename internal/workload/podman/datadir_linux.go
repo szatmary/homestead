@@ -11,7 +11,8 @@ import (
 // word and a % as the start of a specifier.
 var dataDirChars = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
-// validateDataDir refuses a data directory that is not absolute and clean, or
+// validateDataDir, which only the engine that writes quadlet files needs,
+// refuses a data directory that is not absolute and clean, or
 // that holds anything but letters, digits, "/", ".", "_" and "-".
 func validateDataDir(dataDir string) error {
 	switch {

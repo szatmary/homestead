@@ -19,9 +19,13 @@ const (
 	// in it, and a log that its writer caps at a megabyte is read whole.
 	readWindow = 1 << 20
 
-	// podmanFailed is the exit status of a unit whose podman itself failed,
-	// as in a pull or a bad option: the reason is in the run log.
-	podmanFailed = 125
+	// The exit statuses podman gives for its own failures (podman-run(1)):
+	// 125 podman itself failed, as in a pull or a bad option; 126 the command
+	// in the container could not be run; 127 it was not found. The reason is
+	// in the run log.
+	podmanFailed   = 125
+	cannotRun      = 126
+	commandMissing = 127
 )
 
 // containerID is a line that is only a container ID, which podman prints on a
@@ -29,18 +33,24 @@ const (
 var containerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // failedRun says why the run of the container name that ended with exitStatus
-// failed, by what the logs in dir hold (spec §5.11): for status 125, the last
-// lines of the run log, which holds what podman wrote; for any other,
-// "exit status N" and the last lines of the container's own k8s-file log. At
-// most failedLines lines and failedBytes bytes of them, the oldest dropped
-// first.
+// failed, by what the logs in dir hold (spec §5.11): for status 125, 126 and
+// 127, which podman gives for its own failures, the last lines of the run log,
+// which holds what podman wrote; for any other, "exit status N" and the last
+// lines of the container's own k8s-file log. At most failedLines lines and
+// failedBytes bytes of them, the oldest dropped first. A log with no line
+// left gives "exit status N" alone; one that cannot be read is an error.
 func failedRun(dir, name string, exitStatus int) ([]string, error) {
-	if exitStatus == podmanFailed {
+	status := fmt.Sprintf("exit status %d", exitStatus)
+	switch exitStatus {
+	case podmanFailed, cannotRun, commandMissing:
 		lines, err := lastLines(runLogPath(dir, name), func(line string) (string, bool, error) {
 			return line, !containerID.MatchString(line), nil
 		})
-		if err != nil {
+		switch {
+		case err != nil:
 			return nil, err
+		case len(lines) == 0:
+			return []string{status}, nil
 		}
 		return limit(lines), nil
 	}
@@ -48,7 +58,7 @@ func failedRun(dir, name string, exitStatus int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{fmt.Sprintf("exit status %d", exitStatus)}, limit(lines)...), nil
+	return append([]string{status}, limit(lines)...), nil
 }
 
 // k8sText is the text of a line of a k8s-file log: "<time> <stream> <F|P>
@@ -64,7 +74,7 @@ func k8sText(line string) (string, bool, error) {
 // lastLines reads the end of the file at path, and returns the last
 // failedLines lines that keep accepts, as it gives them, never an empty one.
 // It is an error if keep fails on a line, which the error names by its number
-// in what was read, or if there is no such line.
+// in what was read. No such line is no error: the result is empty.
 func lastLines(path string, keep func(line string) (text string, ok bool, err error)) ([]string, error) {
 	data, partial, err := readEnd(path)
 	if err != nil {
@@ -90,9 +100,6 @@ func lastLines(path string, keep func(line string) (text string, ok bool, err er
 		if text = strings.ToValidUTF8(text, "\uFFFD"); ok && text != "" {
 			lines = append(lines, text)
 		}
-	}
-	if len(lines) == 0 {
-		return nil, fmt.Errorf("%s has no lines to say why the run failed", path)
 	}
 	return lines[max(0, len(lines)-failedLines):], nil
 }

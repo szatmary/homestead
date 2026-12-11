@@ -511,7 +511,7 @@ func TestUserScope(t *testing.T) {
 	}
 }
 
-// Start empties the run log, so that a failure's lines are this run's;
+// Start empties both logs, so that a failure's lines are this run's;
 // Remove deletes both log files.
 func TestStartEmptiesTheRunLog(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
@@ -527,8 +527,10 @@ func TestStartEmptiesTheRunLog(t *testing.T) {
 	if err := e.Start(context.Background(), "a", false); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(run); err != nil || len(got) != 0 {
-		t.Errorf("the run log after Start = %q, %v; want it empty", got, err)
+	for _, f := range []string{run, ctr} {
+		if got, err := os.ReadFile(f); err != nil || len(got) != 0 {
+			t.Errorf("%s after Start = %q, %v; want it empty", filepath.Base(f), got, err)
+		}
 	}
 	put(t, e.dir, "homestead-a.container", Header+"\n")
 	if err := e.Remove(context.Background(), "a"); err != nil {
@@ -592,4 +594,15 @@ func mustNew(t *testing.T, dataDir string) workload.Engine {
 		t.Fatal(err)
 	}
 	return e
+}
+
+func TestNewRefusesAnOddDataDir(t *testing.T) {
+	for _, dir := range []string{"relative", "/var/lib/home stead", "/var/%h", "/var/lib/../homestead", "/var/lib/homestead/", ""} {
+		if _, err := New(dir); err == nil {
+			t.Errorf("New(%q) = no error, want one", dir)
+		}
+	}
+	if _, err := New("/var/lib/homestead"); err != nil {
+		t.Errorf("New(/var/lib/homestead) = %v", err)
+	}
 }

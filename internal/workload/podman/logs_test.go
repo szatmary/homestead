@@ -117,11 +117,21 @@ func TestFailedRun(t *testing.T) {
 			t.Errorf("failedRun = %v, want an error naming line 2", err)
 		}
 	})
-	t.Run("an empty log is an error", func(t *testing.T) {
-		dir := t.TempDir()
-		put(t, dir, "a.podman.log", "\n"+hexID+"\n")
-		if _, err := failedRun(dir, "a", 125); err == nil || !strings.Contains(err.Error(), "a.podman.log") {
-			t.Errorf("failedRun = %v, want an error naming a.podman.log", err)
+	t.Run("a log with no lines left gives the exit status alone", func(t *testing.T) {
+		dir := logsIn(t, "\n"+hexID+"\n", "\n")
+		for status, want := range map[int]string{125: "exit status 125", 3: "exit status 3"} {
+			if got, err := failedRun(dir, "a", status); err != nil || !slices.Equal(got, []string{want}) {
+				t.Errorf("status %d: failedRun = %q, %v; want [%q]", status, got, err, want)
+			}
+		}
+	})
+	t.Run("126 and 127 are podman's own and read the run log", func(t *testing.T) {
+		dir := logsIn(t, "Error: crun: executable file not found\n", k8s("the container's own line"))
+		for _, status := range []int{126, 127} {
+			got, err := failedRun(dir, "a", status)
+			if want := []string{"Error: crun: executable file not found"}; err != nil || !slices.Equal(got, want) {
+				t.Errorf("status %d: failedRun = %q, %v; want %q", status, got, err, want)
+			}
 		}
 	})
 }

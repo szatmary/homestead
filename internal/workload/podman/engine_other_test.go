@@ -53,3 +53,11 @@ func TestOffLinuxPortStartAndSystemContainers(t *testing.T) {
 		t.Errorf("RemoveSystemContainers = %v, %v; want nil, nil", names, err)
 	}
 }
+
+// The data directory of macOS has a space in it: the rule that guards the
+// quadlet files, which this engine writes none of, does not apply.
+func TestNewAcceptsTheMacOSDataDir(t *testing.T) {
+	if _, err := New("/Library/Application Support/Homestead"); err != nil {
+		t.Errorf("New = %v, want no error", err)
+	}
+}
