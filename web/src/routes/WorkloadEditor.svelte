@@ -198,6 +198,20 @@
   {/if}
 {/snippet}
 
+<!-- A note, not an error: the file saves as it is. -->
+{#snippet ignoredList(ignored: readonly WorkloadProblem[])}
+  {#if ignored.length > 0}
+    <div class="ignored" role="status">
+      <p class="hint">Homestead ignores these lines:</p>
+      <ul>
+        {#each ignored as note}
+          <li><bdi>{problemText(note)}</bdi></li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+{/snippet}
+
 {#if name === null}
   <p class="back"><a href="#/workloads">← All containers</a></p>
 {:else}
@@ -235,6 +249,7 @@
           {@render problemList(draft.fileProblems)}
         {:else}
           {@render problemList(draft.formProblems)}
+          {@render ignoredList(draft.ignored)}
           <WorkloadForm
             bind:fields={draft.form}
             approved={store.approved}
@@ -264,6 +279,7 @@
         <div id="{uid}-file-problems" aria-live="polite">
           {@render problemList(draft.fileProblems)}
         </div>
+        {@render ignoredList(draft.ignored)}
         {#if dropError}<p class="error" role="alert"><bdi>{dropError}</bdi></p>{/if}
         <p class="hint">Drop a .container file here to load it.</p>
       {/if}
@@ -312,6 +328,11 @@
     margin: 0.25rem 0 0.75rem;
     padding-left: 1.25rem;
     color: var(--bad-text);
+  }
+
+  .ignored ul {
+    margin: 0.25rem 0 0.75rem;
+    padding-left: 1.25rem;
   }
 
   textarea {

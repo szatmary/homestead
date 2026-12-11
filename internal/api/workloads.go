@@ -59,7 +59,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp)}, nil
+	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // Update replaces the container's definition, only if the container is
@@ -102,7 +102,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp)}, nil
+	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // valueOf returns the value of the record of the container name, created at
@@ -180,7 +180,7 @@ func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMove
 }
 
 // FieldsFromFile reads the fields out of the file; problems with it are
-// part of the answer.
+// part of the answer, and so are the lines Homestead ignores.
 func (s workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
 	f, settings, err := quadlet.FieldsFromFile([]byte(req.GetFile()))
 	if err == nil {
@@ -191,7 +191,7 @@ func (s workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsSer
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings)}, nil
+	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings), Ignored: problemMessages(quadlet.Ignored([]byte(req.GetFile())))}, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one
@@ -487,10 +487,16 @@ func problemsOf(err error) (problems []*pb.WorkloadProblem, ok bool) {
 	if !ok {
 		return nil, false
 	}
+	return problemMessages(ps), true
+}
+
+// problemMessages returns ps as the API reports them.
+func problemMessages(ps quadlet.Problems) []*pb.WorkloadProblem {
+	var messages []*pb.WorkloadProblem
 	for _, p := range ps {
-		problems = append(problems, &pb.WorkloadProblem{Line: uint32(p.Line), Message: p.Message})
+		messages = append(messages, &pb.WorkloadProblem{Line: uint32(p.Line), Message: p.Message})
 	}
-	return problems, true
+	return messages
 }
 
 // settingsOf returns settings, the lines only in a file, as the API reports

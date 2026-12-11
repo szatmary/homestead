@@ -141,6 +141,25 @@ describe("WorkloadEditor", () => {
     expect(screen.getByText("line 2: Image= is empty")).toBeTruthy();
   });
 
+  it("notes the lines Homestead ignores", async () => {
+    const note =
+      "After= is ignored: Homestead decides when containers start";
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => ({
+        fields: { image: "nginx:1.27", allNodes: true, failover: Failover.MOVE },
+        ignored: [{ line: 2, message: note }],
+      }),
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile("[Unit]\nAfter=x.service\n[Container]\nImage=nginx:1.27\n");
+    expect(await screen.findByText(`line 2: ${note}`)).toBeTruthy();
+    expect(screen.getByText("Homestead ignores these lines:")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveButton().disabled).toBe(false);
+    await fireEvent.click(tab("Form"));
+    expect(screen.getByText(`line 2: ${note}`)).toBeTruthy();
+  });
+
   it("ties the file's problems to the File box, in a region that announces them", async () => {
     renderEditor("#/workloads/new", viewOf(), {
       fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }] }),

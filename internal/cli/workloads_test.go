@@ -21,6 +21,8 @@ type stubWorkloads struct {
 	calls  *calls
 	listed []*pb.Workload
 	err    error // what Update answers, when not nil
+	// ignored are the lines Create and Update report as ignored.
+	ignored []*pb.WorkloadProblem
 }
 
 func (s stubWorkloads) List(context.Context, *pb.WorkloadsServiceListRequest) (*pb.WorkloadsServiceListResponse, error) {
@@ -30,7 +32,7 @@ func (s stubWorkloads) List(context.Context, *pb.WorkloadsServiceListRequest) (*
 
 func (s stubWorkloads) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	s.calls.add(fmt.Sprintf("Create %s %q", req.GetName(), req.GetSource().GetFile()))
-	return &pb.WorkloadsServiceCreateResponse{Version: "v1"}, nil
+	return &pb.WorkloadsServiceCreateResponse{Version: "v1", Ignored: s.ignored}, nil
 }
 
 func (s stubWorkloads) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
@@ -38,7 +40,7 @@ func (s stubWorkloads) Update(_ context.Context, req *pb.WorkloadsServiceUpdateR
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &pb.WorkloadsServiceUpdateResponse{Version: "v2"}, nil
+	return &pb.WorkloadsServiceUpdateResponse{Version: "v2", Ignored: s.ignored}, nil
 }
 
 func (s stubWorkloads) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
@@ -80,6 +82,25 @@ func TestWorkloadAddCreates(t *testing.T) {
 	}
 	if want := fmt.Sprintf("List, Create hello %q", whoami); calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestWorkloadAddPrintsTheIgnoredLines(t *testing.T) {
+	ignored := []*pb.WorkloadProblem{
+		{Line: 2, Message: "After= is ignored: Homestead decides when containers start"},
+		{Line: 5, Message: "[Install] is ignored: Homestead decides when containers start"},
+	}
+	want := "line 2: After= is ignored: Homestead decides when containers start\n" +
+		"line 5: [Install] is ignored: Homestead decides when containers start\n"
+	u, _ := workloadUser(t, stubWorkloads{ignored: ignored})
+	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	if r.stdout != "Added container hello.\n"+want {
+		t.Errorf("workload add = %v, want the added line and the notes", r)
+	}
+	u, _ = workloadUser(t, stubWorkloads{ignored: ignored, listed: []*pb.Workload{{Name: "hello", Version: "v7"}}})
+	r = u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	if r.stdout != "Replaced container hello.\n"+want {
+		t.Errorf("workload add of an existing container = %v, want the replaced line and the notes", r)
 	}
 }
 

@@ -252,6 +252,21 @@ describe("WorkloadDraft", () => {
     expect(h.draft.formProblems).toEqual([]);
   });
 
+  it("keeps the lines the file's answer says are ignored, which are no problems", async () => {
+    const h = harness();
+    h.draft.editFile("[Unit]\nAfter=x\n");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve({
+      fields: { image: "nginx", allNodes: true, failover: Failover.MOVE },
+      ignored: [{ line: 2, message: "After= is ignored" }],
+    });
+    await vi.waitFor(() => expect(h.draft.ignored).toHaveLength(1));
+    expect(h.draft.ignored.map((p) => p.message)).toEqual(["After= is ignored"]);
+    expect(h.draft.problems).toEqual([]);
+    h.draft.blank();
+    expect(h.draft.ignored).toEqual([]);
+  });
+
   it("saves the File tab's text as it is", async () => {
     const h = harness();
     h.draft.show("file");

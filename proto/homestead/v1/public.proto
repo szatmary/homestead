@@ -902,6 +902,7 @@ message WorkloadsServiceCreateRequest {
 
 message WorkloadsServiceCreateResponse {
   string version = 1; // of the container as stored
+  repeated WorkloadProblem ignored = 2; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
 }
 
 message WorkloadsServiceUpdateRequest {
@@ -912,6 +913,7 @@ message WorkloadsServiceUpdateRequest {
 
 message WorkloadsServiceUpdateResponse {
   string version = 1; // of the container as stored
+  repeated WorkloadProblem ignored = 2; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
 }
 
 message WorkloadsServiceRemoveRequest {
@@ -935,6 +937,7 @@ message WorkloadsServiceFieldsFromFileResponse {
   WorkloadFields fields = 1; // unset when there are problems
   repeated WorkloadSetting file_only = 2;
   repeated WorkloadProblem problems = 3; // in line order, the whole file's last; empty when the file is read
+  repeated WorkloadProblem ignored = 4; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
 }
 
 message WorkloadsServiceFileFromFieldsRequest {

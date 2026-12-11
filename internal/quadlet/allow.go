@@ -1,6 +1,7 @@
 package quadlet
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,13 @@ var otherKeys = map[string]map[string]bool{
 	"Unit":    setOf("Description"),
 	"Service": setOf("Restart", "RestartSec", "TimeoutStartSec"),
 }
+
+// installSection and ignoredUnitKeys are what Homestead ignores, with a note,
+// instead of refusing: it decides when containers start (Ignored,
+// WithoutIgnored).
+const installSection = "Install"
+
+var ignoredUnitKeys = setOf("After", "Before", "Wants")
 
 // imageTransports are the prefixes of an Image= that name where podman reads
 // the image from, instead of a registry.
@@ -61,7 +69,7 @@ func Allow(file []byte, dataDirs ...string) error {
 	for _, l := range lines {
 		switch l.kind {
 		case kindHeader:
-			if l.section == homesteadSection || l.section == "Container" || otherKeys[l.section] != nil || refusedSection[l.section] {
+			if l.section == homesteadSection || l.section == "Container" || l.section == installSection || otherKeys[l.section] != nil || refusedSection[l.section] {
 				continue
 			}
 			refusedSection[l.section] = true
@@ -77,6 +85,41 @@ func Allow(file []byte, dataDirs ...string) error {
 	}
 	slices.SortStableFunc(refused, func(a, b Problem) int { return a.Line - b.Line })
 	return refused
+}
+
+// Ignored returns a Problem for each line of file that Homestead ignores,
+// in line order, or nil: an [Install] section, at its header, and each
+// After=, Before= or Wants= of a [Unit] section. Allow accepts these lines.
+func Ignored(file []byte) Problems {
+	lines, _ := parse(file)
+	var ignored Problems
+	for _, l := range lines {
+		switch {
+		case l.kind == kindHeader && l.section == installSection:
+			ignored = append(ignored, Problem{l.number, "[Install] is ignored: Homestead decides when containers start"})
+		case l.kind == kindAssignment && l.section == "Unit" && ignoredUnitKeys[l.key]:
+			ignored = append(ignored, Problem{l.number, l.key + "= is ignored: Homestead decides when containers start"})
+		}
+	}
+	return ignored
+}
+
+// WithoutIgnored returns file without the lines Ignored reports: every
+// [Install] section, up to the next section, and each ignored [Unit] key,
+// with the lines it continues onto. Every other byte stays.
+func WithoutIgnored(file []byte) []byte {
+	lines, _ := parse(file)
+	var out []byte
+	for _, l := range lines {
+		if l.section == installSection || (l.kind == kindAssignment && l.section == "Unit" && ignoredUnitKeys[l.key]) {
+			continue
+		}
+		out = append(out, l.raw...)
+	}
+	if bytes.HasPrefix(file, bom) && !bytes.HasPrefix(out, bom) {
+		out = append(bom[:len(bom):len(bom)], out...)
+	}
+	return out
 }
 
 // refuseKey returns the message for the assignment l, or "" if it is allowed.
@@ -96,7 +139,7 @@ func refuseKey(l line, dataDirs []string) string {
 		}
 	default:
 		// Sections that are not allowed are refused at their header.
-		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] {
+		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] && !(l.section == "Unit" && ignoredUnitKeys[l.key]) {
 			return fmt.Sprintf("%s= is not allowed: only %s may be set in [%s]", l.key, strings.Join(sortedKeys(keys), ", "), l.section)
 		}
 	}

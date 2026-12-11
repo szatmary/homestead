@@ -64,11 +64,17 @@ func TestAllowRefusesEachKey(t *testing.T) {
 }
 
 func TestAllowRefusesSections(t *testing.T) {
-	for _, section := range []string{"Install", "Quadlet", "X-Other"} {
+	for _, section := range []string{"Quadlet", "X-Other"} {
 		file := []byte("[Container]\nImage=r.io/x\n\n[" + section + "]\nWantedBy=default.target\n")
 		wantRefused(t, section, file, 4, "["+section+"]")
 	}
-	wantRefused(t, "After=", []byte("[Unit]\nAfter=x.service\n[Container]\nImage=r.io/x\n"), 2, "After=")
+	for _, key := range []string{"Requires", "OnFailure"} {
+		wantRefused(t, key, []byte("[Unit]\n"+key+"=x.service\n[Container]\nImage=r.io/x\n"), 2, key+"=")
+	}
+	wantAllowed(t, "[Install]", []byte("[Container]\nImage=r.io/x\n\n[Install]\nWantedBy=default.target\n"))
+	for _, key := range []string{"After", "Before", "Wants"} {
+		wantAllowed(t, key, []byte("[Unit]\n"+key+"=x.service\n[Container]\nImage=r.io/x\n"))
+	}
 	wantRefused(t, "ExecStartPre=", []byte("[Service]\nExecStartPre=/bin/true\n[Container]\nImage=r.io/x\n"), 2, "ExecStartPre=")
 	wantAllowed(t, "Description=", []byte("[Unit]\nDescription=x\n[Container]\nImage=r.io/x\n"))
 	wantAllowed(t, "Restart=", []byte("[Service]\nRestart=always\n[Container]\nImage=r.io/x\n"))
@@ -133,7 +139,7 @@ func TestAllowNetworkAndLabelsAndHealth(t *testing.T) {
 }
 
 func TestAllowListsEveryProblem(t *testing.T) {
-	file := []byte("[Container]\nImage=r.io/x\nPod=p\nUserNS=host\n[Install]\nWantedBy=x\n")
+	file := []byte("[Container]\nImage=r.io/x\nPod=p\nUserNS=host\n[Quadlet]\nX=x\n")
 	got := problemsOfAllow(t, file)
 	var lines []string
 	for _, p := range got {
@@ -171,5 +177,42 @@ func TestAllowImageTransportWithPortLookalike(t *testing.T) {
 func TestAllowIDMapKeysSayTheyConflictWithUserNS(t *testing.T) {
 	for _, key := range []string{"UIDMap", "GIDMap", "SubUIDMap", "SubGIDMap"} {
 		wantRefused(t, key, containerWith(key+"=0:1:1"), 3, "UserNS=auto")
+	}
+}
+
+const withStartOrder = "\xEF\xBB\xBF[Unit]\r\nDescription=x\r\nAfter=network-online.target\r\nWants=network-online.target\r\n\r\n[Container]\r\nImage=r.io/x\r\n\r\n[Install]\r\nWantedBy=default.target\r\n"
+
+func TestIgnored(t *testing.T) {
+	const message = " is ignored: Homestead decides when containers start"
+	want := Problems{{3, "After=" + message}, {4, "Wants=" + message}, {9, "[Install]" + message}}
+	got := Ignored([]byte(withStartOrder))
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Ignored = %v, want %v", got, want)
+	}
+	if got := Ignored(containerWith("Environment=A=B")); got != nil {
+		t.Errorf("Ignored of a file with none = %v, want nil", got)
+	}
+}
+
+func TestIgnoredCountsEveryInstallSectionAndContinuations(t *testing.T) {
+	file := []byte("[Install]\nA=1\n[Unit]\nAfter=a \\\n  b\n[Install]\n[Container]\nImage=r.io/x\n")
+	got := Ignored(file)
+	if len(got) != 3 || got[0].Line != 1 || got[1].Line != 4 || got[2].Line != 6 {
+		t.Errorf("Ignored = %v, want problems at lines 1, 4 and 6", got)
+	}
+	want := "[Unit]\n[Container]\nImage=r.io/x\n"
+	if out := string(WithoutIgnored(file)); out != want {
+		t.Errorf("WithoutIgnored = %q, want %q", out, want)
+	}
+}
+
+func TestWithoutIgnored(t *testing.T) {
+	want := "\xEF\xBB\xBF[Unit]\r\nDescription=x\r\n\r\n[Container]\r\nImage=r.io/x\r\n\r\n"
+	if got := string(WithoutIgnored([]byte(withStartOrder))); got != want {
+		t.Errorf("WithoutIgnored = %q, want %q", got, want)
+	}
+	file := containerWith("# a comment", "Environment=A=B")
+	if got := WithoutIgnored(file); string(got) != string(file) {
+		t.Errorf("WithoutIgnored of a file with none = %q, want it unchanged", got)
 	}
 }

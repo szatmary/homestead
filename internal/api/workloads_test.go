@@ -1330,7 +1330,7 @@ func TestFieldsFromFileRefusesADisallowedKey(t *testing.T) {
 func TestListShowsAStoredRefusedDefinition(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
-	file := "[Container]\nImage=r.io/x\n\n[Install]\nWantedBy=default.target\n"
+	file := "[Container]\nImage=r.io/x\n\n[Quadlet]\nX=y\n"
 	value, err := records.WorkloadValue("old", []byte(file), n.clk.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -1342,4 +1342,58 @@ func TestListShowsAStoredRefusedDefinition(t *testing.T) {
 	if len(got) != 1 || got[0].GetName() != "old" || got[0].GetFile() != file {
 		t.Errorf("List = %v, want the stored container with its file", got)
 	}
+}
+
+const startOrderFile = "[Unit]\nDescription=x\nAfter=network-online.target\n\n[Container]\nImage=r.io/x\n\n[Install]\nWantedBy=default.target\n"
+
+// wantIgnored checks that ignored names the After= line and the [Install]
+// header of startOrderFile, with their notes.
+func wantIgnored(t *testing.T, what string, ignored []*pb.WorkloadProblem) {
+	t.Helper()
+	if len(ignored) != 2 ||
+		ignored[0].GetLine() != 3 || ignored[0].GetMessage() != "After= is ignored: Homestead decides when containers start" ||
+		ignored[1].GetLine() != 8 || ignored[1].GetMessage() != "[Install] is ignored: Homestead decides when containers start" {
+		t.Errorf("%s: ignored = %v, want the After= line 3 and the [Install] line 8", what, ignored)
+	}
+}
+
+func wantStoredAsWritten(t *testing.T, n *fakeNode, name string) {
+	t.Helper()
+	stored, ok, err := records.WorkloadNamed(n.Store(), name)
+	if err != nil || !ok || string(stored.Rec.GetFile()) != startOrderFile {
+		t.Errorf("the stored file = %q (%v, %v), want the file as written", stored.Rec.GetFile(), ok, err)
+	}
+}
+
+func TestCreateReportsIgnoredLines(t *testing.T) {
+	n := newFakeNode(t)
+	resp, err := n.service(t).Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(startOrderFile)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIgnored(t, "Create", resp.GetIgnored())
+	wantStoredAsWritten(t, n, "hello")
+}
+
+func TestUpdateReportsIgnoredLines(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	resp, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(startOrderFile)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIgnored(t, "Update", resp.GetIgnored())
+	wantStoredAsWritten(t, n, "hello")
+}
+
+func TestFieldsFromFileReportsIgnoredLines(t *testing.T) {
+	resp, err := newFakeNode(t).service(t).FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: startOrderFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetProblems()) != 0 || resp.GetFields() == nil {
+		t.Errorf("FieldsFromFile = %v, want fields and no problems", resp)
+	}
+	wantIgnored(t, "FieldsFromFile", resp.GetIgnored())
 }
