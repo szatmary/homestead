@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const invocation = "0123456789abcdef0123456789abcdef"
@@ -176,8 +177,24 @@ func TestJournalMessageBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"hi\xff"}; !slices.Equal(got, want) {
+	if want := []string{"hi\uFFFD"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The lines become a protobuf string, so they are valid UTF-8, also when a cut
+// at 2 KiB falls inside a character.
+func TestJournalLinesAreValidUTF8(t *testing.T) {
+	for _, char := range []string{"é", "日本", "😀"} {
+		f := &fakeRun{out: records("first\n", strings.Repeat(char, 2048))}
+		got, err := failedRun(t.Context(), f.run, invocation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(got, "\n")
+		if !utf8.ValidString(joined) || len(joined) > 2048 || len(joined) < 2048-utf8.UTFMax {
+			t.Errorf("%q: %d bytes, valid = %v, want valid and just under 2048", char, len(joined), utf8.ValidString(joined))
+		}
 	}
 }
 

@@ -88,6 +88,10 @@ func failedRun(ctx context.Context, run runner, invocation string) ([]string, er
 		if err != nil {
 			return nil, fmt.Errorf("read journalctl output for invocation %s: line %d: %w", invocation, n+1, err)
 		}
+		// The detail is a protobuf string, which must be valid UTF-8; a
+		// message that is not (journalctl gives those as byte arrays) has each
+		// bad sequence replaced by U+FFFD.
+		msg = strings.ToValidUTF8(msg, "\uFFFD")
 		if msg = strings.TrimRight(msg, "\n"); msg != "" {
 			lines = append(lines, strings.Split(msg, "\n")...)
 		}
