@@ -394,6 +394,8 @@ func TestCheckPairedStorage(t *testing.T) {
 		{"[Homestead]\nPairedStorage=/data/../x\n" + node, 2, "PairedStorage=/data/../x is not a clean path: write /x"},
 		{"[Homestead]\nPairedStorage=/\n" + node, 2, "PairedStorage= can't be /"},
 		{"[Homestead]\nPairedStorage=/data:x\n" + node, 2, "PairedStorage=/data:x has a colon, which Volume= would split"},
+		{"[Homestead]\nPairedStorage=/data/%h\n" + node, 2, "PairedStorage=/data/%h has a % or $, which systemd would expand"},
+		{"[Homestead]\nPairedStorage=/data/${HOME}\n" + node, 2, "PairedStorage=/data/${HOME} has a % or $, which systemd would expand"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorage=/data\n" + node, 3, "PairedStorage=/data is set twice"},
 		{"[Homestead]\nPairedStorage=/data\n" + node + node, 4, "PairedStorageNode= is set twice"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorageNode=abc\n", 3, `PairedStorageNode= has "abc", which is not a node ID`},

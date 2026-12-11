@@ -30,7 +30,8 @@ type mount struct {
 
 // checkPairedPath returns why value, a PairedStorage= path, is no path to
 // keep, or "". The path ends up in the Volume= line that binds its mount
-// point, whose fields ':' separates.
+// point, whose fields ':' separates, and in whose value systemd expands '%'
+// and '$' (%h, ${HOME}).
 func checkPairedPath(value string) string {
 	switch {
 	case !path.IsAbs(value):
@@ -41,6 +42,8 @@ func checkPairedPath(value string) string {
 		return fmt.Sprintf("PairedStorage=%s is not a clean path: write %s", value, path.Clean(value))
 	case strings.Contains(value, ":"):
 		return fmt.Sprintf("PairedStorage=%s has a colon, which Volume= would split", value)
+	case strings.ContainsAny(value, "%$"):
+		return fmt.Sprintf("PairedStorage=%s has a %% or $, which systemd would expand", value)
 	}
 	return ""
 }
