@@ -535,6 +535,9 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(radio("Every node"));
       expect(radio("Every node").checked).toBe(true);
       expect(copiesBox().disabled).toBe(true);
+      // Only the number is disabled: the card stays a live choice. (jsdom does
+      // not evaluate the CSS that would dim a disabled form's cards.)
+      expect(radio("A number").disabled).toBe(false);
       expect(screen.queryByRole("group", { name: "If its node goes away" })).toBeNull();
       expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.UNSPECIFIED });
     });

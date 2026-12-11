@@ -133,7 +133,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
             bind:group={fields.allNodes}
           />
           <span id="{uid}-copies-number" class="title">A number</span>
-          <span class="description hint">
+          <span class="description with-number hint">
             <input
               class="copies"
               type="number"
@@ -143,7 +143,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
               disabled={fields.allNodes}
               bind:value={fields.copies}
             />
-            copies, each on a different node
+            <span>copies, each on a different node</span>
           </span>
         </label>
         <label class="choice card">
@@ -258,7 +258,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
   .runs-on {
     max-width: 40rem;
     margin-top: 1.5rem;
-    padding-top: 1rem;
+    padding-top: 0;
     border-top: 1px solid var(--border);
   }
 
@@ -277,7 +277,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
     cursor: pointer;
   }
 
-  .choice:hover:not(:has(input:checked)) {
+  .fields:not(:disabled) .choice:hover:not(:has(input:checked)) {
     border-color: var(--muted);
   }
 
@@ -287,7 +287,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
     background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   }
 
-  .choice:has(input:disabled) {
+  .fields:disabled .choice {
     opacity: 0.6;
     cursor: default;
   }
@@ -295,6 +295,11 @@ import { Failover } from "../gen/homestead/v1/records_pb";
   .choice input[type="radio"],
   .choice input[type="checkbox"] {
     margin: 0;
+  }
+
+  /* On a card the radio button sits on the title's line. */
+  .card input[type="radio"] {
+    margin-top: 0.2rem;
   }
 
   .cards {
@@ -306,7 +311,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
   .card {
     display: grid;
     grid-template-columns: auto 1fr;
-    align-items: center;
+    align-items: start;
     gap: 0.25rem 0.5rem;
     padding: 0.75rem 0.9rem;
     border-radius: var(--radius);
@@ -321,7 +326,16 @@ import { Failover } from "../gen/homestead/v1/records_pb";
     margin: 0;
   }
 
+  /* The number input and its words stay side by side, the words wrapping
+     to the input's right. */
+  .with-number {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
   .copies {
+    flex: none;
     width: 5rem;
   }
 

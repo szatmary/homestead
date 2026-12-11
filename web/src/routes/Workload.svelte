@@ -66,7 +66,8 @@
       {#if workload.platformsRead}
         <p class="image platforms">
           Platforms
-          {#each workload.platforms as p (platformText(p))}
+          <!-- Unkeyed: an image may list one platform twice. -->
+          {#each workload.platforms as p}
             <span class="tag">{platformText(p)}</span>
           {/each}
         </p>
