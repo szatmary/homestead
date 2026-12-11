@@ -937,7 +937,7 @@ func TestPrepareDirMakesTheDirectory0700(t *testing.T) {
 // it: it holds the node's keys, and the local socket, whose access is the
 // local commands' credential.
 func TestPrepareDirRefusesAnOpenDirectory(t *testing.T) {
-	for _, mode := range []os.FileMode{0o755, 0o750, 0o703, 0o730} {
+	for _, mode := range []os.FileMode{0o755, 0o750, 0o703, 0o730, 0o770, 0o707} {
 		dir := filepath.Join(t.TempDir(), "data")
 		if err := os.Mkdir(dir, mode); err != nil {
 			t.Fatal(err)
@@ -956,22 +956,24 @@ func TestPrepareDirRefusesAnOpenDirectory(t *testing.T) {
 // (spec §7.1): Podman 4.9 sets the account's home, which is the data
 // directory, to 0711 when it starts a container in a user namespace.
 func TestPrepareDirKeepsASearchableDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(dir, 0o711); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o711); err != nil { // whatever the umask
-		t.Fatal(err)
-	}
-	if err := PrepareDir(dir); err != nil {
-		t.Fatalf("PrepareDir of a directory of mode 0711 = %v, want nil", err)
-	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o711 {
-		t.Fatalf("the data directory's mode is %04o, want 0711 kept", info.Mode().Perm())
+	for _, mode := range []os.FileMode{0o711, 0o701, 0o710} {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := os.Mkdir(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil { // whatever the umask
+			t.Fatal(err)
+		}
+		if err := PrepareDir(dir); err != nil {
+			t.Fatalf("PrepareDir of a directory of mode %04o = %v, want nil", mode, err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != mode {
+			t.Fatalf("the data directory's mode is %04o, want %04o kept", info.Mode().Perm(), mode)
+		}
 	}
 }
 
