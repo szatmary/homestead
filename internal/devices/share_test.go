@@ -56,7 +56,11 @@ func TestShareCheck(t *testing.T) {
 	bySerial := Share{Name: "sdr", Node: nodeA, Vendor: "0bda", Product: "2838", Serial: "00000001"}
 	byPort := Share{Name: "sdr", Node: nodeA, Vendor: "0bda", Product: "2838", Port: "1-1.3"}
 	byPath := Share{Name: "heap", Node: nodeA, Path: "virtual/dma_heap/linux,cma", Many: true}
-	for _, s := range []Share{bySerial, byPort, byPath} {
+	// Device-tree boards name a platform device after its node, with its unit
+	// address after '@'; a node's name may hold '+'.
+	unitAddress := Share{Name: "gpio", Node: nodeA, Path: "platform/soc@107c000000/107d508200.gpio", Many: true}
+	plus := Share{Name: "leds", Node: nodeA, Path: "platform/soc@0/leds+keys"}
+	for _, s := range []Share{bySerial, byPort, byPath, unitAddress, plus} {
 		if err := s.Check(); err != nil {
 			t.Errorf("Check(%+v) = %v, want nil", s, err)
 		}

@@ -18,7 +18,7 @@ var (
 	idPattern     = regexp.MustCompile(`^[0-9a-f]{4}$`)
 	portPattern   = regexp.MustCompile(`^\d+-\d+(\.\d+)*$`)
 	serialPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	pathPattern   = regexp.MustCompile(`^[A-Za-z0-9/:.,_-]+$`)
+	pathPattern   = regexp.MustCompile(`^[A-Za-z0-9/:.,_@+-]+$`)
 )
 
 // Share is a device shared with containers under a name, which they give in
@@ -76,7 +76,7 @@ func (s Share) Check() error {
 		}
 	case s.Path != "" && !usb && s.Serial == "" && s.Port == "":
 		if !pathPattern.MatchString(s.Path) || slices.Contains(strings.Split(s.Path, "/"), "..") {
-			return fmt.Errorf("devices: share %s: a path holds only letters, digits, '/', ':', '.', ',', '_' and '-', and no '..'", s.Name)
+			return fmt.Errorf("devices: share %s: a path holds only letters, digits, '/', ':', '.', ',', '_', '@', '+' and '-', and no '..'", s.Name)
 		}
 		return nil
 	default:
