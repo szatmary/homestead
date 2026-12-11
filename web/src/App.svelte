@@ -337,8 +337,9 @@
     font-size: 0.875rem;
   }
 
-  /* Text with more in its tooltip (its title). */
-  :global(.tip) {
+  /* Text with more in its tooltip: anything with a title that is not a
+     control or inside one, where the control's own cursor says more. */
+  :global([title]:not(a, button, input, select, textarea, label, a *, button *, label *)) {
     cursor: help;
   }
 

@@ -49,7 +49,7 @@
     <bdi>{node.hostname}</bdi>: <bdi>{machine(node.facts)}</bdi>
   </p>
 
-  <p class:tip={disk.title !== undefined} title={disk.title}>Disk encryption: {disk.text}</p>
+  <p title={disk.title}>Disk encryption: {disk.text}</p>
   <label>
     <input type="checkbox" aria-label="Store CA" bind:checked={stores} disabled={call.running} />
     Store CA

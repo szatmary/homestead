@@ -72,7 +72,7 @@
           <li class="online" class:troubled={node.missingDataKey || node.skewed}>online</li>
         {:else}
           {@const since = offline(node.lastHeard)}
-          <li class="offline tip" title={since.title}>{since.text}</li>
+          <li class="offline" title={since.title}>{since.text}</li>
         {/if}
       {/if}
     </ul>
@@ -98,7 +98,7 @@
           {@const usage = node.usage}
           {@const hour = node.connected ? "the last hour" : `the hour to ${clockTime(usage.at)}`}
           {#if !node.connected}
-            <p class="hint tip" title="last reported {dateTime(usage.at)}">Last reported {clockTime(usage.at)}</p>
+            <p class="hint" title="last reported {dateTime(usage.at)}">Last reported {clockTime(usage.at)}</p>
           {/if}
           <div class="usage">
             <!-- Heads the lines; each line's label says it for a screen reader. -->
@@ -155,7 +155,7 @@
             </dl>
           </div>
         {:else}
-          <p class="hint tip" title="none reported since the node serving this page started">No usage reported yet</p>
+          <p class="hint" title="none reported since the node serving this page started">No usage reported yet</p>
         {/if}
       </section>
     {/if}
@@ -174,7 +174,7 @@
         {#if node.state === NodeState.APPROVED}
           {@const built = version(node.version)}
           <dt>Software</dt>
-          <dd class:tip={built.title !== undefined} title={built.title}>Homestead {built.text}</dd>
+          <dd title={built.title}>Homestead {built.text}</dd>
         {/if}
         <dt>Hostname</dt>
         <dd><bdi>{node.hostname}</bdi></dd>

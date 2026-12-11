@@ -61,10 +61,10 @@
   <a class="name" id="{uid}-name" href={nodeHref(node.id)}><bdi>{node.name}</bdi></a>
   <span class="facts">
     <span class="role">{role(node)}</span>
-    <span class="version"><span class="cell-label">Homestead</span> <span class:tip={built.title !== undefined} title={built.title}>{built.text}</span></span>
+    <span class="version"><span class="cell-label">Homestead</span> <span title={built.title}>{built.text}</span></span>
     <span class="encryption" class:warn={plainCa}>
       <span class="cell-label">Disk encryption:</span>
-      <span class="value" class:tip={disk.title !== undefined} title={disk.title}>{disk.text}</span>
+      <span class="value" title={disk.title}>{disk.text}</span>
     </span>
   </span>
   <span class="store-ca">
@@ -79,7 +79,7 @@
   </span>
   {#if !node.connected}
     {@const since = offline(node.lastHeard)}
-    <span class="instead tip" title={since.title}>{since.text}</span>
+    <span class="instead" title={since.title}>{since.text}</span>
   {:else if node.usage}
     <span class="usage">
       <span><span class="cell-label">CPU:</span> {percent(node.usage.cpuPercent)}</span>
@@ -87,14 +87,14 @@
       <span>
         <span class="cell-label">Memory:</span> {bytes(node.usage.memUsedBytes)} of {bytes(node.facts.memTotalBytes)}
       </span>
-      <span class="tip" title="the fullest of its disks"><span class="cell-label">Disk use:</span> {fullestDisk(node.usage.disks)}</span>
+      <span title="the fullest of its disks"><span class="cell-label">Disk use:</span> {fullestDisk(node.usage.disks)}</span>
       <span><span class="cell-label">GPU:</span> {gpu(node.usage.gpu)}</span>
     </span>
   {:else}
     <span class="instead">no usage reported yet</span>
   {/if}
   {#if plainCa}
-    <p class="warning tip" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+    <p class="warning" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
       <span aria-hidden="true">⚠</span>
       {CA_ON_PLAIN_DISK_WARNING}
     </p>
