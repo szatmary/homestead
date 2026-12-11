@@ -49,42 +49,49 @@ a real machine, network or user.
 Read from `internal/service` and `internal/nodefiles`.
 
 `sudo homestead install [--data-dir DIR]` creates the `homestead` account
-(`_homestead` on macOS). It refuses to run unless it is root, the binary
-is a regular file only its owner may write, and no directory on its path
-lets group or others put another file in its place (`/tmp` is sticky, so
-it passes). It refuses if the service is installed already. The service
-runs the binary at the path it was run from, symlinks resolved, so put the
-binary where it will stay, for example `/usr/local/bin/homestead`.
+(`_homestead` on macOS), whose home is the data directory, or uses the one
+it made before. It refuses an account of that name with another home, or
+one that can log in. It refuses to run unless it is root, the binary is a
+regular file only its owner may write, and no directory on its path lets
+group or others put another file in its place (`/tmp` is sticky, so it
+passes). Run again, it restarts the service: that is how a node takes a
+new binary. The service runs the binary at the path it was run from,
+symlinks resolved, so put the binary where it will stay, for example
+`/usr/local/bin/homestead`.
 
 | | Linux | macOS |
 |---|---|---|
 | Service file | `/etc/systemd/system/homestead.service`, mode 0644 | `/Library/LaunchDaemons/org.homestead.daemon.plist`, mode 0644 |
-| What it runs | `<binary> daemon --data-dir <DIR>` | `<binary> daemon --data-dir <DIR> --log-file /Library/Logs/homestead.log` |
+| What it runs | `<binary> daemon --data-dir <DIR>` | `<binary> daemon --data-dir <DIR> --log-file /Library/Logs/Homestead/homestead.log` |
 | Runs as | the `homestead` account (`User=homestead`) | the `_homestead` account (`UserName` `_homestead`) |
-| Starts | at boot (`WantedBy=multi-user.target`, after `network-online.target`), and now (`systemctl enable --now`) | at boot and now (`RunAtLoad`; loaded with `launchctl bootstrap system`) |
+| Starts | at boot (`WantedBy=multi-user.target`, after `network-online.target`), and now (`systemctl enable`, then `systemctl restart`) | at boot and now (`RunAtLoad`; loaded with `launchctl bootstrap system`) |
 | Restarts | always, 5 s after it stops | always (`KeepAlive`) |
-| Data directory | `/var/lib/homestead`, made mode 0700 | `/Library/Application Support/Homestead`, made mode 0700 |
-| Logs | the journal: `journalctl -u homestead.service` | `/Library/Logs/homestead.log`, which the daemon rotates at 10 MiB; `/Library/Logs/homestead.crash.log` (launchd's capture of stderr), which nothing rotates |
+| Data directory | `/var/lib/homestead`, made mode 0700 if missing | `/Library/Application Support/Homestead`, made mode 0700 if missing |
+| Logs | the journal: `journalctl -u homestead.service` | in `/Library/Logs/Homestead`, made mode 0700 if missing: `homestead.log`, which the daemon rotates at 10 MiB, and `homestead.crash.log` (launchd's capture of stderr), which nothing rotates |
 
-`--data-dir DIR` replaces the default data directory in both. Install also
-runs `systemctl daemon-reload` on Linux.
+`--data-dir DIR` replaces the default data directory in both. On Linux,
+install also turns on the account's linger (`loginctl enable-linger
+homestead`), and runs `systemctl daemon-reload` when the unit changed.
 
 `sudo homestead uninstall` stops the service, keeps it from starting at
 boot, removes the service file, and (Linux) has systemd read its units
 again. It leaves behind:
 
+- **The account**, `homestead` (`_homestead` on macOS), and on Linux its
+  linger. Uninstall prints the commands that remove them and the data
+  directory.
 - **The data directory and everything in it**: the node's identity and
   private keys, its certificates, `peers.json`, the member list, and the
   store. A node that was a member is still a member of its cluster when the
   service is installed again with the same data directory.
 - **The binary**, where it was.
-- **macOS: both log files** in `/Library/Logs`.
+- **macOS: both log files**, in `/Library/Logs/Homestead`.
 - **Linux: the journal's entries**, which journald keeps and expires on its
   own.
 - **Any login saved by `homestead login`**, in the user's config directory.
 
 To remove a node for good, run `homestead leave` (step 23) before
-`uninstall`, and delete the data directory by hand if you want it gone.
+`uninstall`, then the commands `uninstall` prints.
 
 ## The checklist
 
@@ -104,14 +111,17 @@ To remove a node for good, run `homestead leave` (step 23) before
    `Browsers known to work with the web page's post-quantum TLS: ...`.
 4. **The data directory.** Linux: `sudo stat -c '%a %U' /var/lib/homestead`.
    macOS: `sudo stat -f '%Lp %Su' "/Library/Application Support/Homestead"`.
-   Passed when it prints `700` and the account's name: `homestead` on
-   Linux, `_homestead` on macOS.
+   Passed when it prints `700`, or `711` (Podman 4.9 opens the home to
+   0711), and the account's name: `homestead` on Linux, `_homestead` on
+   macOS.
 5. **The logs.** Linux: `journalctl -u homestead.service -n 20 --no-pager`.
-   macOS: `sudo tail -n 20 /Library/Logs/homestead.log`. Passed when the
-   daemon's start-up lines show and none is an error.
-6. **A second install is refused.** `sudo homestead install`. Passed when it
-   exits non-zero with `the service is installed already` and the service
-   file's path.
+   macOS: `sudo tail -n 20 /Library/Logs/Homestead/homestead.log`. Passed
+   when the daemon's start-up lines show and none is an error.
+6. **A second install restarts the service.** Write down the daemon's
+   process ID: Linux, `systemctl show -p MainPID homestead.service`; macOS,
+   the `pid` of `sudo launchctl print system/org.homestead.daemon`. Then
+   `sudo homestead install`. Passed when it exits 0, and the daemon runs
+   with another process ID.
 
 ### Make the cluster
 
@@ -281,7 +291,8 @@ To remove a node for good, run `homestead leave` (step 23) before
       `unknown`), `/etc/systemd/system/homestead.service` does not exist;
     - macOS: `sudo launchctl print system/org.homestead.daemon` fails, and
       `/Library/LaunchDaemons/org.homestead.daemon.plist` does not exist;
-    - the data directory still exists, as the section above says, along
+    - it printed the commands that remove the account and the data
+      directory, and both still exist, as the section above says, along
       with the binary (and on macOS the two logs);
     - `sudo homestead uninstall` again exits non-zero with `the service is
       not installed`.
