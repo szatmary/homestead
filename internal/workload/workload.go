@@ -189,6 +189,10 @@ type Engine interface {
 	// Installed returns the names of the containers whose files Homestead
 	// wrote.
 	Installed(ctx context.Context) ([]string, error)
+	// Paired says whether the container's file, as installed, binds paired
+	// storage: what a pass with no list yet knows of it (Reconciler). A
+	// missing file binds none.
+	Paired(ctx context.Context, name string) (bool, error)
 	// Write writes the file of s, unless it holds that already: changed
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.

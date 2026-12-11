@@ -390,3 +390,19 @@ func withLine(caller string, file []byte, section, key, value string, replace bo
 	}
 	return e.assemble(true)
 }
+
+// HasLine says whether file sets key to value in section, as WithLine adds
+// it: a value continued onto more lines counts once joined. It is an error,
+// the Problems, if file is not a unit file.
+func HasLine(file []byte, section, key, value string) (bool, error) {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		return false, problems
+	}
+	for _, l := range lines {
+		if l.kind == kindAssignment && l.section == section && l.key == key && l.value == value {
+			return true, nil
+		}
+	}
+	return false, nil
+}

@@ -267,6 +267,31 @@ func TestSymlinkIsForeign(t *testing.T) {
 	}
 }
 
+// A container's file says whether it has paired storage, by the line that
+// binds it to the storage-client's unit (render). A missing file binds
+// nothing; one Homestead did not write isn't read.
+func TestBindsStorage(t *testing.T) {
+	dir := t.TempDir()
+	q := []byte("[Container]\nImage=x\n")
+	for _, w := range []struct {
+		name   string
+		paired []string
+	}{{"web", []string{"/data"}}, {"hello", nil}} {
+		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.paired)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, dir, "homestead-x.container", "[Unit]\nBindsTo=homestead_storage.service\n")
+	for name, want := range map[string]bool{"web": true, "hello": false, "gone": false} {
+		if got, err := bindsStorage(dir, name); err != nil || got != want {
+			t.Errorf("bindsStorage(%s) = %v, %v; want %v", name, got, err, want)
+		}
+	}
+	if _, err := bindsStorage(dir, "x"); !errors.Is(err, workload.ErrForeignFile) {
+		t.Errorf("bindsStorage of a file Homestead did not write = %v, want ErrForeignFile", err)
+	}
+}
+
 func TestRemoveFileRefusesForeign(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-b.container", "[Container]\n")

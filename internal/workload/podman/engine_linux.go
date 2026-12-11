@@ -186,6 +186,10 @@ func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
+func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
+	return bindsStorage(e.dir, name)
+}
+
 // Write writes the container's file, with the engine's keys (render), once
 // the definition passes the allowlist. One that does not is refused: the
 // container's earlier file is removed, as Remove does, so that it does not go

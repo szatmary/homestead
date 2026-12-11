@@ -37,6 +37,7 @@ type Engine struct {
 	mu        sync.Mutex
 	checks    []doctor.Check
 	files     map[string][]byte             // by container
+	paired    map[string]bool               // the containers whose files bind paired storage
 	units     map[string]workload.UnitState // by container
 	foreign   map[string]bool               // the containers whose files Homestead did not write
 	noUnit    map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
@@ -44,7 +45,7 @@ type Engine struct {
 	failures  map[string]failedRun          // by container
 	portStart uint16
 	portErr   error    // what PortStart returns besides
-	calls     []string // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
+	calls     []string // since the last Take: "Checks", "Installed", "Paired a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
 	during    map[string]func(ctx context.Context) error
 }
 
@@ -65,6 +66,7 @@ func New(c clock.Clock) *Engine {
 		clock:    c,
 		checks:   CanRun,
 		files:    map[string][]byte{},
+		paired:   map[string]bool{},
 		units:    map[string]workload.UnitState{},
 		foreign:  map[string]bool{},
 		noUnit:   map[string]workload.Refusal{},
@@ -105,6 +107,17 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
+// Paired says whether the file of the container name binds paired storage:
+// whether the spec it was written or installed from has some.
+func (e *Engine) Paired(ctx context.Context, name string) (bool, error) {
+	if err := e.call(ctx, "Paired "+name); err != nil {
+		return false, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.paired[name], nil
+}
+
 // Write writes s's file, unless a file Homestead did not write has its name
 // (SetForeign): that is workload.ErrForeignFile.
 func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
@@ -116,10 +129,10 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if e.foreign[s.Name] {
 		return false, workload.ErrForeignFile
 	}
-	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) {
+	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && e.paired[s.Name] == (s.Paired != nil) {
 		return false, nil
 	}
-	e.files[s.Name] = slices.Clone(s.Quadlet)
+	e.files[s.Name], e.paired[s.Name] = slices.Clone(s.Quadlet), s.Paired != nil
 	return true, nil
 }
 
@@ -130,6 +143,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.files, name)
+	delete(e.paired, name)
 	delete(e.units, name)
 	return nil
 }
@@ -283,7 +297,7 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.files[s.Name] = slices.Clone(s.Quadlet)
+	e.files[s.Name], e.paired[s.Name] = slices.Clone(s.Quadlet), s.Paired != nil
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
 	}

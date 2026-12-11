@@ -42,6 +42,14 @@ func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
 	}
 }
 
+// Reading whether a container's file binds paired storage refuses off Linux,
+// where no file is written.
+func TestPairedOffLinuxRefuses(t *testing.T) {
+	if _, err := mustNew(t).Paired(t.Context(), "web"); !errors.Is(err, errNotLinux) {
+		t.Fatalf("Paired = %v, want %v", err, errNotLinux)
+	}
+}
+
 func mustNew(t *testing.T) workload.Engine {
 	t.Helper()
 	e, err := New("/var/lib/homestead")

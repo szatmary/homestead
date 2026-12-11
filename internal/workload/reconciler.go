@@ -49,6 +49,11 @@ const (
 // node can't hold any (callStorage).
 const noStorageClient = "waiting for its storage: the storage client doesn't answer"
 
+// noListYet is the detail of a stopped container with paired storage while
+// the node has no list yet, which alone says what storage to hold
+// (waitForList).
+const noListYet = "waiting for its storage: no list yet"
+
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
 const defaultPortStart = 1024
 
@@ -56,8 +61,9 @@ const defaultPortStart = 1024
 // the state of each (spec §6.4). Its inputs are the containers the node is
 // to run (SetList), the Doctor's checks (SetChecks), and the containers
 // whose files the engine has installed. Run makes the node match them, a
-// pass at a time. A container with paired storage runs only while its
-// Storage holds it.
+// pass at a time. A container with paired storage is started only once its
+// Storage holds it, which needs the list, and is stopped when it no longer
+// does.
 //
 // Until SetChecks, it does not know whether the node can run containers:
 // it touches nothing, and reports nothing. Until SetList, the node has no
@@ -287,7 +293,9 @@ func (r *Reconciler) blocked(list []Spec, check doctor.Check) []Status {
 // runInstalled is a pass with no list yet (step 1): the node runs what its
 // files say, starting each container installed by step 4's rules, and
 // reports those. It writes and removes nothing, and reloads the engine only
-// for a problem elsewhere (reloadForElsewhere).
+// for a problem elsewhere (reloadForElsewhere). It holds no paired storage,
+// since only the list says what to hold, so a container whose file binds
+// some is never started (waitForList).
 func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	o := newOutcome()
 	names, err := r.engine.Installed(ctx)
@@ -296,9 +304,36 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 		r.reload(ctx, o) // a failure is the node's, in o
 	}
 	for _, name := range names {
-		o.add(r.runUnit(ctx, name, r.container(name), time.Time{}))
+		c := r.container(name)
+		paired, err := r.engine.Paired(ctx, name)
+		switch {
+		case err != nil:
+			o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its file: %w", err))
+		case paired:
+			o.add(r.waitForList(ctx, name, c))
+		default:
+			o.add(r.runUnit(ctx, name, c, time.Time{}))
+		}
 	}
 	return o
+}
+
+// waitForList returns the status of the container name, whose file binds
+// paired storage, in a pass with no list yet. Its unit is never started: its
+// storage may not be mounted, and it would write to the node's own disk. One
+// that needs a start is blocked until the list comes (noListYet). One that
+// runs is left to run: the storage-client, a process of its own, keeps its
+// mounts while the daemon restarts, and the first list's Hold says whether
+// they are ready.
+func (r *Reconciler) waitForList(ctx context.Context, name string, c *container) (Status, error) {
+	u, err := r.read(ctx, name, c)
+	if err != nil || !u.Found {
+		return r.unitStatus(ctx, name, c, u, err)
+	}
+	if c.needsStart(u) {
+		return Status{Name: name, State: StateBlocked, Detail: noListYet, Restarts: c.restarts}, nil
+	}
+	return r.status(ctx, name, c, u, nil)
 }
 
 // runList is a pass with a list (steps 3 to 5): it makes the files match

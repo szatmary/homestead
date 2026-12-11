@@ -342,6 +342,29 @@ func TestWithLine(t *testing.T) {
 	}
 }
 
+func TestHasLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{"has it", "# a comment\n[Unit]\nBindsTo=b.service\n[Container]\nImage=r.io/x\n", true},
+		{"has it with CRLF", "[Unit]\r\nBindsTo=b.service\r\n", true},
+		{"has it continued", "[Unit]\nBindsTo=\\\nb.service\n", true},
+		{"a longer value", "[Unit]\nBindsTo=b.service \\\nc.service\n", false},
+		{"in another section", "[Service]\nBindsTo=b.service\n", false},
+		{"another value", "[Unit]\nBindsTo=c.service\n", false},
+		{"commented out", "[Unit]\n#BindsTo=b.service\n", false},
+	} {
+		got, err := HasLine([]byte(tc.in), "Unit", "BindsTo", "b.service")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: HasLine = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := HasLine([]byte("Image=r.io/x\n"), "Unit", "BindsTo", "b.service"); err == nil {
+		t.Error("HasLine of a file that is no unit file gave no error")
+	}
+}
+
 func TestCheckPairedStorage(t *testing.T) {
 	const node = "PairedStorageNode=" + nodeA + "\n"
 	ok := map[string]Paired{

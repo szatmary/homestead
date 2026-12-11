@@ -388,6 +388,24 @@ func TestWriteRendersAndReload(t *testing.T) {
 	}
 }
 
+// The file Write makes for a container with paired storage reads as paired;
+// one without, as not.
+func TestPairedReadsTheWrittenFile(t *testing.T) {
+	e := testEngine(t, t.TempDir(), &fakeSystemd{})
+	q := []byte("[Container]\nImage=x\n")
+	for _, s := range []workload.Spec{
+		{Name: "web", Quadlet: q, Paired: &workload.Paired{Paths: []string{"/data"}}},
+		{Name: "hello", Quadlet: q},
+	} {
+		if _, err := e.Write(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.Paired(t.Context(), s.Name); err != nil || got != (s.Paired != nil) {
+			t.Errorf("Paired(%s) = %v, %v; want %v", s.Name, got, err, s.Paired != nil)
+		}
+	}
+}
+
 func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }

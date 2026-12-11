@@ -140,6 +140,27 @@ func render(q []byte, name, dataDir string, paired []string) []byte {
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
 }
 
+// bindsStorage says whether the file of the container name in dir binds it to
+// the storage-client's unit, as render does for a container with paired
+// storage. A missing file binds nothing; one Homestead did not write is a
+// foreignFileError, and not read.
+func bindsStorage(dir, name string) (bool, error) {
+	path := filepath.Join(dir, fileName(name))
+	exists, err := ownFile(path)
+	if err != nil || !exists {
+		return false, err
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	binds, err := quadlet.HasLine(file, "Unit", "BindsTo", storageUnitName)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return binds, nil
+}
+
 // installed returns the names of the containers whose files in dir Homestead
 // wrote, sorted. A dir that does not exist yet holds none.
 func installed(dir string) ([]string, error) {
