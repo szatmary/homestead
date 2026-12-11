@@ -10,47 +10,85 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/szatmary/homestead/examples"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
-func TestRenderAddsHeaderAndTimeout(t *testing.T) {
-	got := string(render([]byte("[Container]\nImage=x\n")))
-	want := Header + "\n[Container]\nImage=x\n\n[Service]\nTimeoutStartSec=900\n"
-	if got != want {
-		t.Errorf("render = %q, want %q", got, want)
+const testDataDir = "/var/lib/homestead"
+
+// count returns how many lines of file are exactly line, ignoring a CR.
+func count(file []byte, line string) int {
+	n := 0
+	for l := range strings.SplitSeq(string(file), "\n") {
+		if strings.TrimSuffix(l, "\r") == line {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRenderLeavesOutStartOrderLines(t *testing.T) {
+	in := "[Unit]\nDescription=x\nAfter=network-online.target\n[Container]\nImage=x\n[Install]\nWantedBy=default.target\n"
+	got := string(render([]byte(in), "a", testDataDir))
+	for _, gone := range []string{"After=", "[Install]", "WantedBy="} {
+		if strings.Contains(got, gone) {
+			t.Errorf("render holds %s: %q", gone, got)
+		}
+	}
+	if !strings.Contains(got, "Description=x\n") {
+		t.Errorf("render dropped the description: %q", got)
+	}
+}
+
+func TestRenderAddsTheEnginesKeys(t *testing.T) {
+	got := render(examples.Hello(), "hello", testDataDir)
+	if !bytes.HasPrefix(got, []byte(Header+"\n")) {
+		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
+	}
+	for _, line := range []string{
+		"UserNS=auto",
+		"LogDriver=k8s-file",
+		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/hello.log",
+		"StandardOutput=append:/var/lib/homestead/logs/hello.podman.log",
+		"StandardError=append:/var/lib/homestead/logs/hello.podman.log",
+		"TimeoutStartSec=900",
+	} {
+		if n := count(got, line); n != 1 {
+			t.Errorf("render has %d lines %q, want 1:\n%s", n, line, got)
+		}
 	}
 }
 
 func TestRenderAddsTimeoutToExistingService(t *testing.T) {
-	got := string(render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n[Install]\nWantedBy=x\n")))
-	want := Header + "\n[Container]\nImage=x\n[Service]\nTimeoutStartSec=900\nRestart=always\n[Install]\nWantedBy=x\n"
-	if got != want {
-		t.Errorf("render = %q, want %q", got, want)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n"), "a", testDataDir)
+	if count(got, "TimeoutStartSec=900") != 1 || count(got, "Restart=always") != 1 || count(got, "[Service]") != 1 {
+		t.Errorf("render = %q, want one [Service] with Restart and the timeout", got)
 	}
 }
 
 func TestRenderKeepsFilesTimeout(t *testing.T) {
-	in := "[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"
-	got := string(render([]byte(in)))
-	if want := Header + "\n" + in; got != want {
-		t.Errorf("render = %q, want %q", got, want)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"), "a", testDataDir)
+	if count(got, "TimeoutStartSec=30") != 1 || count(got, "TimeoutStartSec=900") != 0 {
+		t.Errorf("render = %q, want the file's timeout alone", got)
 	}
 }
 
 func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
-	got := string(render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n")))
-	if !strings.HasSuffix(got, "[Service]\nTimeoutStartSec=900\n") {
-		t.Errorf("render = %q, want a [Service] section with the timeout", got)
+	got := render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n"), "a", testDataDir)
+	if count(got, "TimeoutStartSec=900") != 1 {
+		t.Errorf("render = %q, want the timeout in a [Service] section", got)
 	}
 }
 
 func TestRenderKeepsCRLF(t *testing.T) {
-	got := string(render([]byte("[Container]\r\nImage=x")))
-	want := Header + "\r\n[Container]\r\nImage=x\r\n\r\n[Service]\r\nTimeoutStartSec=900\r\n"
-	if got != want {
-		t.Errorf("render = %q, want %q", got, want)
+	got := string(render([]byte("[Container]\r\nImage=x"), "a", testDataDir))
+	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
+		t.Errorf("render has a bare LF: %q", got)
+	}
+	if !strings.HasPrefix(got, Header+"\r\n[Container]\r\nImage=x\r\n") || !strings.Contains(got, "TimeoutStartSec=900\r\n") {
+		t.Errorf("render = %q", got)
 	}
 }
 
@@ -65,7 +103,7 @@ func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
 	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
 		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
 	}
-	if got := render(quadlet.Quadlet(file)); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+	if got := render(quadlet.Quadlet(file), "a", testDataDir); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
 		t.Errorf("render holds a BOM: %q", got)
 	}
 }
@@ -110,8 +148,8 @@ func TestWriteFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if di.Mode().Perm() != 0o755 {
-		t.Errorf("dir mode = %v, want 0755", di.Mode().Perm())
+	if di.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode = %v, want 0700", di.Mode().Perm())
 	}
 	path := filepath.Join(dir, "homestead-a.container")
 	fi, err := os.Stat(path)
@@ -273,5 +311,16 @@ func TestInstallFix(t *testing.T) {
 		if fix := installFix([]byte(tc.release)); fix != tc.fix {
 			t.Errorf("%s: installFix = %q, want %q", tc.name, fix, tc.fix)
 		}
+	}
+}
+
+func TestNewRefusesAnOddDataDir(t *testing.T) {
+	for _, dir := range []string{"relative", "/var/lib/home stead", "/var/%h", "/var/lib/../homestead", "/var/lib/homestead/", ""} {
+		if _, err := New(dir); err == nil {
+			t.Errorf("New(%q) = no error, want one", dir)
+		}
+	}
+	if _, err := New("/var/lib/homestead"); err != nil {
+		t.Errorf("New(/var/lib/homestead) = %v", err)
 	}
 }

@@ -98,13 +98,13 @@ type container struct {
 	// the unit too, so finding it ends the container's, and a later refusal
 	// is read afresh (spec §6.12).
 	refusal *Refusal
-	// failure is the journal of the failed run last read, so that each run is
+	// failure is the log of the failed run last read, so that each run is
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
 }
 
-// failure is the journal of one run of a container's unit that failed.
+// failure is the log of one run of a container's unit that failed.
 type failure struct {
 	invocation string // the run's invocation ID
 	detail     string // Status.Detail for it
@@ -407,7 +407,7 @@ func (r *Reconciler) refused(ctx context.Context, name string, c *container, u U
 	return c.failed(name, c.refusal.Detail, time.Time{}), nil
 }
 
-// status is the container's status (container.status), with the journal of
+// status is the container's status (container.status), with the log of
 // a failed unit's run as its detail (spec §5.11).
 func (r *Reconciler) status(ctx context.Context, name string, c *container, u UnitState, err error) (Status, error) {
 	s, err := c.status(name, u, err)
@@ -418,10 +418,10 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 }
 
 // failedDetail says why the container's unit, u, which failed, did: "failed: "
-// and the last lines its run wrote to the journal. The journal is read once
-// per run, which the invocation ID tells apart. A journal that cannot be
-// read, or a unit with no run, is said, with systemd's result beside it, and
-// is tried again on the next pass.
+// and the last lines its run wrote to its logs. The logs are read once per
+// run, which the invocation ID tells apart. A log that cannot be read, or a
+// unit with no run, is said, with systemd's result beside it, and is tried
+// again on the next pass.
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
@@ -429,7 +429,7 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 	if c.failure != nil && c.failure.invocation == u.InvocationID {
 		return c.failure.detail
 	}
-	lines, err := r.engine.FailedRun(ctx, name, u.InvocationID)
+	lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
 	if err != nil {
 		return unreadable(err, u)
 	}
@@ -437,10 +437,10 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 	return c.failure.detail
 }
 
-// unreadable is the detail of a failed unit whose run's journal cannot be
+// unreadable is the detail of a failed unit whose run's log cannot be
 // read, for the reason err.
 func unreadable(err error, u UnitState) string {
-	return fmt.Sprintf("failed; can't read its journal: %v (systemd's result: %s)", err, u.Result)
+	return fmt.Sprintf("failed; can't read its log: %v (systemd's result: %s)", err, u.Result)
 }
 
 // read reads the container's unit, and takes in what it says. A unit found

@@ -153,6 +153,10 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	engine, err := podman.New(dataDir)
+	if err != nil {
+		return fmt.Errorf("the data directory %s cannot hold containers: %w", dataDir, err)
+	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
 		ListenAddr: listen,
@@ -164,7 +168,7 @@ func runDaemon(args []string) (err error) {
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
-		Engine:     podman.New(),
+		Engine:     engine,
 		Registry:   &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		Log:        log,
 	})

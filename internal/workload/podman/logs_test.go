@@ -1,0 +1,143 @@
+package podman
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// logsIn writes the two log files of container a into a new directory,
+// as the run's podman.log and the k8s-file log, and returns the directory.
+func logsIn(t *testing.T, podmanLog, k8sLog string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if podmanLog != "" {
+		put(t, dir, "a.podman.log", podmanLog)
+	}
+	if k8sLog != "" {
+		put(t, dir, "a.log", k8sLog)
+	}
+	return dir
+}
+
+// k8s is k8s-file log lines: "<time> <stream> <F|P> <text>".
+func k8s(texts ...string) string {
+	var b strings.Builder
+	for i, text := range texts {
+		stream := "stdout"
+		if i%2 == 1 {
+			stream = "stderr"
+		}
+		fmt.Fprintf(&b, "2026-12-10T20:30:%02d.428833518-08:00 %s F %s\n", i%60, stream, text)
+	}
+	return b.String()
+}
+
+func numbered(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("line %02d", i+1)
+	}
+	return out
+}
+
+const hexID = "c3efe35f0a1b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6"
+
+// Exit status 125 is podman's own failure: the last lines of the run log,
+// without the container ID podman prints.
+func TestFailedRun(t *testing.T) {
+	t.Run("125 reads the run log", func(t *testing.T) {
+		dir := logsIn(t, "Error: pulling image\n"+hexID+"\nAnd more\n", "")
+		got, err := failedRun(dir, "a", 125)
+		if want := []string{"Error: pulling image", "And more"}; err != nil || !slices.Equal(got, want) {
+			t.Fatalf("failedRun = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("125 keeps the last 10 lines", func(t *testing.T) {
+		dir := logsIn(t, strings.Join(numbered(15), "\n")+"\n", "")
+		got, err := failedRun(dir, "a", 125)
+		if want := numbered(15)[5:]; err != nil || !slices.Equal(got, want) {
+			t.Fatalf("failedRun = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("125 keeps at most 2048 bytes", func(t *testing.T) {
+		var in []string
+		for i := range 6 {
+			in = append(in, strings.Repeat(string(rune('a'+i)), 512))
+		}
+		dir := logsIn(t, strings.Join(in, "\n")+"\n", "")
+		got, err := failedRun(dir, "a", 125)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size := len(strings.Join(got, "\n")); size > 2048 || !slices.Equal(got, in[3:]) {
+			t.Errorf("kept %d lines of %d bytes, want the newest 3 whole", len(got), size)
+		}
+	})
+	t.Run("a cut at 2 KiB keeps valid UTF-8", func(t *testing.T) {
+		dir := logsIn(t, "first\n"+strings.Repeat("😀", 2048)+"\n", "")
+		got, err := failedRun(dir, "a", 125)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if joined := strings.Join(got, "\n"); !utf8.ValidString(joined) || len(joined) > 2048 {
+			t.Errorf("%d bytes, valid = %v", len(joined), utf8.ValidString(joined))
+		}
+	})
+	t.Run("another status reads the container's log", func(t *testing.T) {
+		dir := logsIn(t, hexID+"\n", k8s("starting up", "fatal: /config/app.yaml not found"))
+		got, err := failedRun(dir, "a", 3)
+		want := []string{"exit status 3", "starting up", "fatal: /config/app.yaml not found"}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("failedRun = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("another status keeps the last 10 lines", func(t *testing.T) {
+		dir := logsIn(t, "", k8s(numbered(15)...))
+		got, err := failedRun(dir, "a", 1)
+		if want := append([]string{"exit status 1"}, numbered(15)[5:]...); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("failedRun = %q, %v; want %q", got, err, want)
+		}
+	})
+	t.Run("a missing file is an error that names it", func(t *testing.T) {
+		dir := t.TempDir()
+		for status, file := range map[int]string{125: "a.podman.log", 3: "a.log"} {
+			if _, err := failedRun(dir, "a", status); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, file)) {
+				t.Errorf("status %d: failedRun = %v, want an error naming %s", status, err, file)
+			}
+		}
+	})
+	t.Run("a line that is no record is an error that names its line", func(t *testing.T) {
+		dir := logsIn(t, "", k8s("fine")+"not a record\n")
+		if _, err := failedRun(dir, "a", 3); err == nil || !strings.Contains(err.Error(), "line 2") {
+			t.Errorf("failedRun = %v, want an error naming line 2", err)
+		}
+	})
+	t.Run("an empty log is an error", func(t *testing.T) {
+		dir := t.TempDir()
+		put(t, dir, "a.podman.log", "\n"+hexID+"\n")
+		if _, err := failedRun(dir, "a", 125); err == nil || !strings.Contains(err.Error(), "a.podman.log") {
+			t.Errorf("failedRun = %v, want an error naming a.podman.log", err)
+		}
+	})
+}
+
+// Only the end of a large log is read.
+func TestFailedRunOfALargeLog(t *testing.T) {
+	var b strings.Builder
+	for i := range 200000 {
+		fmt.Fprintf(&b, "2026-12-10T20:30:00.0-08:00 stdout F bulk line %d\n", i)
+	}
+	dir := logsIn(t, "", b.String())
+	got, err := failedRun(dir, "a", 2)
+	if err != nil || len(got) != 11 || got[10] != "bulk line 199999" {
+		t.Fatalf("failedRun = %q, %v; want the last 10 lines", got, err)
+	}
+	if info, _ := os.Stat(filepath.Join(dir, "a.log")); info.Size() < 4<<20 {
+		t.Fatalf("the test log is only %d bytes", info.Size())
+	}
+}

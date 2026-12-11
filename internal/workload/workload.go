@@ -79,6 +79,7 @@ type UnitState struct {
 	Result          string    // systemd's Result: "exit-code", for one
 	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
+	ExitStatus      int       // systemd's ExecMainStatus: the exit status of the unit's main process; 125 is Podman's own failure
 	// InvocationID is systemd's InvocationID of the unit's last run, 32
 	// lowercase hex digits: all zeros, or "", if the unit never ran.
 	InvocationID string
@@ -129,11 +130,15 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
-	// FailedRun reads what the run of the container's unit with the
-	// invocation ID wrote to the journal: its last lines, at most 10 and
-	// 2 KiB in all, message text only (spec §5.11). It is an error if the
-	// journal cannot be read, or has no line of that run.
-	FailedRun(ctx context.Context, name string, invocation string) ([]string, error)
+	// FailedRun says why the container's unit failed, by the exit status
+	// of its main process: the last lines, at most 10 and 2 KiB in all,
+	// that Podman wrote (status 125), or "exit status N" and the last lines
+	// of the container's own output (spec §5.11). It is an error if the
+	// log cannot be read.
+	FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error)
+	// PortStart is the lowest port that a process without root may listen
+	// on; 0 where there is no such limit.
+	PortStart(ctx context.Context) (uint16, error)
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which
 	// reads them all (spec §6.12). Its answer gives a reason for any

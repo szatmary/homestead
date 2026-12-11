@@ -12,7 +12,7 @@ import (
 // A node that is not Linux leaves its cluster with nothing to remove: it
 // wrote no files, so RemoveAll returns nil.
 func TestRemoveAllOffLinuxIsNil(t *testing.T) {
-	e := New()
+	e := mustNew(t)
 	if err := workload.RemoveAll(t.Context(), e); err != nil {
 		t.Fatalf("RemoveAll = %v, want nil: a node that is not Linux has no file to remove", err)
 	}
@@ -20,7 +20,7 @@ func TestRemoveAllOffLinuxIsNil(t *testing.T) {
 
 // Writing a container still refuses off Linux, as the node runs none.
 func TestWriteOffLinuxStillRefuses(t *testing.T) {
-	e := New()
+	e := mustNew(t)
 	if _, err := e.Write(t.Context(), workload.Spec{Name: "web"}); !errors.Is(err, errNotLinux) {
 		t.Fatalf("Write = %v, want %v", err, errNotLinux)
 	}
@@ -28,8 +28,28 @@ func TestWriteOffLinuxStillRefuses(t *testing.T) {
 
 // Reading why a copy failed refuses off Linux too.
 func TestFailedRunOffLinuxRefuses(t *testing.T) {
-	e := New()
-	if _, err := e.FailedRun(t.Context(), "web", "0123456789abcdef0123456789abcdef"); !errors.Is(err, errNotLinux) {
+	e := mustNew(t)
+	if _, err := e.FailedRun(t.Context(), "web", 125); !errors.Is(err, errNotLinux) {
 		t.Fatalf("FailedRun = %v, want %v", err, errNotLinux)
+	}
+}
+
+func mustNew(t *testing.T) workload.Engine {
+	t.Helper()
+	e, err := New("/var/lib/homestead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// A node that is not Linux has no low-port limit to read, and no system
+// containers to remove.
+func TestOffLinuxPortStartAndSystemContainers(t *testing.T) {
+	if port, err := mustNew(t).PortStart(t.Context()); err != nil || port != 0 {
+		t.Errorf("PortStart = %d, %v; want 0, nil", port, err)
+	}
+	if names, err := RemoveSystemContainers(t.Context()); err != nil || names != nil {
+		t.Errorf("RemoveSystemContainers = %v, %v; want nil, nil", names, err)
 	}
 }

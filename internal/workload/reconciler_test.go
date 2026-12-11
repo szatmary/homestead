@@ -279,7 +279,7 @@ func TestStartLimit(t *testing.T) {
 				return workload.Status{Name: "a", State: workload.StateFailed, Detail: "failed: boom", NextStart: next}
 			}
 			x.engine.Install(spec("a", 1), failedUnit(run1))
-			x.engine.SetJournal(run1, "boom")
+			x.engine.SetFailedRun("a", []string{"boom"})
 			x.engine.SetStartsTo("a", "failed")
 			x.r.SetChecks(workloadtest.CanRun)
 			x.r.SetList([]workload.Spec{spec("a", 1)})
@@ -358,7 +358,7 @@ func TestStateMapping(t *testing.T) {
 				if !tc.unit.Found {
 					x.engine.SetNoUnit("a", refused)
 				}
-				x.engine.SetJournal(run1, "boom")
+				x.engine.SetFailedRun("a", []string{"boom"})
 				if tc.startsTo != "" {
 					x.engine.SetStartsTo("a", tc.startsTo)
 				}
@@ -476,7 +476,7 @@ func TestRestarts(t *testing.T) {
 	t.Run("a unit that never became active does not count", func(t *testing.T) {
 		reconcile(t, func(x *harness) {
 			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code", ActiveSince: before, InvocationID: run1})
-			x.engine.SetJournal(run1, "boom")
+			x.engine.SetFailedRun("a", []string{"boom"})
 			x.engine.SetStartsTo("a", "failed")
 			x.r.SetChecks(workloadtest.CanRun)
 			x.r.SetList([]workload.Spec{spec("a", 1)})
@@ -1034,11 +1034,11 @@ func failedUnit(invocation string) workload.UnitState {
 }
 
 // A failed unit's detail is "failed: " and the last lines its run wrote to
-// the journal (spec §5.11).
+// its log (spec §5.11).
 func TestFailedDetailFromJournal(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.engine.Install(spec("a", 1), failedUnit(run1))
-		x.engine.SetJournal(run1, "listening on :80", "bind: address already in use")
+		x.engine.SetFailedRun("a", []string{"listening on :80", "bind: address already in use"})
 		x.engine.SetStartsTo("a", "failed")
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
@@ -1050,13 +1050,12 @@ func TestFailedDetailFromJournal(t *testing.T) {
 	})
 }
 
-// The journal is read once per run: again only for a new invocation ID, and
+// The log is read once per run: again only for a new invocation ID, and
 // no more once the container is gone.
 func TestFailedReadOncePerRun(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.engine.Install(spec("a", 1), failedUnit(run1))
-		x.engine.SetJournal(run1, "first run")
-		x.engine.SetJournal(run2, "second run")
+		x.engine.SetFailedRun("a", []string{"first run"})
 		x.engine.SetStartsTo("a", "failed")
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{spec("a", 1)})
@@ -1074,6 +1073,7 @@ func TestFailedReadOncePerRun(t *testing.T) {
 		x.wantActions("Write a")
 		wantDetail("failed: first run")
 
+		x.engine.SetFailedRun("a", []string{"second run"})
 		x.engine.Update("a", func(u *workload.UnitState) { u.InvocationID = run2 })
 		x.after(workload.PassInterval)
 		x.wantActions("Write a", "FailedRun a")
@@ -1093,25 +1093,45 @@ func TestFailedReadOncePerRun(t *testing.T) {
 	})
 }
 
-// A journal that cannot be read, or a unit with no run to read, is said, with
+// The unit's exit status goes to FailedRun, which says why by it.
+func TestFailedDetailPassesTheExitStatus(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		u := failedUnit(run1)
+		u.ExitStatus = 125
+		x.engine.Install(spec("a", 1), u)
+		x.engine.SetFailedRun("a", []string{"Error: pulling image"})
+		x.engine.SetStartsTo("a", "failed")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		if got := x.r.Statuses()[0].Detail; got != "failed: Error: pulling image" {
+			t.Errorf("detail = %q", got)
+		}
+		if got := x.engine.FailedRunExitStatus("a"); got != 125 {
+			t.Errorf("FailedRun was given exit status %d, want 125", got)
+		}
+	})
+}
+
+// A log that cannot be read, or a unit with no run to read, is said, with
 // systemd's result beside it.
 func TestFailedJournalUnreadable(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		unit   workload.UnitState
-		cause  error  // what the journal read fails with, if it is read
+		cause  error  // what the log read fails with, if it is read
 		detail string // what the detail starts with
-		reads  bool   // whether the journal is read
+		reads  bool   // whether the log is read
 	}{
-		{"the read fails", failedUnit(run1), errors.New("run journalctl for invocation " + run1 + ": exit status 1"), "failed; can't read its journal: run journalctl for invocation " + run1 + ": exit status 1", true},
-		{"no invocation ID", failedUnit(""), nil, "failed; can't read its journal: the unit has no invocation ID", false},
-		{"an all-zero invocation ID", failedUnit("00000000000000000000000000000000"), nil, "failed; can't read its journal: the unit has no invocation ID", false},
+		{"the read fails", failedUnit(run1), errors.New("read a.podman.log: no such file"), "failed; can't read its log: read a.podman.log: no such file", true},
+		{"no invocation ID", failedUnit(""), nil, "failed; can't read its log: the unit has no invocation ID", false},
+		{"an all-zero invocation ID", failedUnit("00000000000000000000000000000000"), nil, "failed; can't read its log: the unit has no invocation ID", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reconcile(t, func(x *harness) {
 				x.engine.Install(spec("a", 1), tc.unit)
 				if tc.cause != nil {
-					x.engine.SetJournalError(run1, tc.cause)
+					x.engine.SetFailedRunError("a", tc.cause)
 				}
 				x.engine.SetStartsTo("a", "failed")
 				x.r.SetChecks(workloadtest.CanRun)
@@ -1123,7 +1143,7 @@ func TestFailedJournalUnreadable(t *testing.T) {
 				}
 				read := slices.Contains(x.engine.Take(), "FailedRun a")
 				if read != tc.reads {
-					x.t.Errorf("journal read = %v, want %v", read, tc.reads)
+					x.t.Errorf("log read = %v, want %v", read, tc.reads)
 				}
 			})
 		})

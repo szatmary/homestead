@@ -1,0 +1,3 @@
+Error occurred resolving path "/etc/containers/systemd/users/1001": lstat /etc/containers/systemd/users: no such file or directory
+Loading source unit file /var/lib/homestead/.config/containers/systemd/homestead-whoami.container
+converting "homestead-whoami.container": unsupported key 'Memory' in group 'Container' in /var/lib/homestead/.config/containers/systemd/homestead-whoami.container

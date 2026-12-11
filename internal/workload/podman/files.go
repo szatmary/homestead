@@ -1,6 +1,7 @@
 // Package podman is the workload engine of Podman with systemd (spec §6.4):
-// a container is a quadlet file in /etc/containers/systemd, which Podman's
-// generator makes a systemd unit of, and systemd is driven over D-Bus.
+// a container is a quadlet file in the homestead account's own quadlet
+// directory, which Podman's generator makes a unit of in the account's
+// systemd manager, driven over D-Bus.
 //
 // This file is the part that compiles on every OS: the files, and the
 // parsing of what the Doctor reads.
@@ -21,9 +22,6 @@ import (
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
-
-// Dir is where Podman's quadlet generator looks for system containers.
-const Dir = "/etc/containers/systemd"
 
 // Header is the first line of every file Homestead writes. It is how
 // Homestead knows its own files from anyone else's.
@@ -73,16 +71,35 @@ func startsWithHeader(path string) (bool, error) {
 	return string(bytes.TrimSuffix(line, []byte("\r"))) == Header, nil
 }
 
+// logDir is where the account's container logs are, in dataDir.
+func logDir(dataDir string) string { return filepath.Join(dataDir, "logs") }
+
+// runLogPath is the file that systemd appends what Podman wrote in a run of
+// the container to, and containerLogPath the k8s-file log of what the
+// container wrote, both in logDir.
+func runLogPath(logDir, name string) string       { return filepath.Join(logDir, name+".podman.log") }
+func containerLogPath(logDir, name string) string { return filepath.Join(logDir, name+".log") }
+
 // render is the content of a container's file: the Header, then q, the
-// stored quadlet, with TimeoutStartSec=900 in its [Service] section unless q
-// sets one there (quadlet.WithDefault). The Header ends with q's own line
-// ending, as the lines WithDefault adds do: CRLF if q's first line ends so.
-func render(q []byte) []byte {
+// stored quadlet, without the lines that decide when it starts
+// (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
+// own user namespace, and logs that the account can read, in dataDir. It has
+// TimeoutStartSec=900 in its [Service] section unless q sets one there
+// (quadlet.WithDefault). q must pass quadlet.Allow. The Header ends with q's
+// own line ending, as the lines added do: CRLF if q's first line ends so.
+func render(q []byte, name, dataDir string) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
 	}
-	return append([]byte(Header+eol), quadlet.WithDefault(q, "Service", "TimeoutStartSec", startTimeout)...)
+	dir := logDir(dataDir)
+	file := quadlet.WithoutIgnored(q)
+	file = quadlet.WithKey(file, "Container", "UserNS", "auto")
+	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
+	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name))
+	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
+	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
+	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
 }
 
 // installed returns the names of the containers whose files in dir Homestead
@@ -140,7 +157,7 @@ func ownFile(path string) (exists bool, err error) {
 }
 
 // writeFile writes homestead-<name>.container in dir, creating dir if it is
-// missing, atomically and readable by its owner alone: environment values
+// missing, 0700, atomically and readable by its owner alone: environment values
 // may be private. changed is false if the file held content already. A file
 // that Homestead did not write is not touched.
 func writeFile(dir, name string, content []byte) (changed bool, err error) {
@@ -158,7 +175,7 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 			return false, nil
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, ".homestead-*.tmp") // mode 0600

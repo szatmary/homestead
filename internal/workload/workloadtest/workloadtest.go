@@ -32,23 +32,26 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 type Engine struct {
 	clock clock.Clock
 
-	mu       sync.Mutex
-	checks   []doctor.Check
-	files    map[string][]byte             // by container
-	units    map[string]workload.UnitState // by container
-	foreign  map[string]bool               // the containers whose files Homestead did not write
-	noUnit   map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
-	startsTo map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
-	journals map[string]journal            // by invocation ID
-	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
-	during   map[string]func(ctx context.Context) error
+	mu        sync.Mutex
+	checks    []doctor.Check
+	files     map[string][]byte             // by container
+	units     map[string]workload.UnitState // by container
+	foreign   map[string]bool               // the containers whose files Homestead did not write
+	noUnit    map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
+	startsTo  map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
+	failures  map[string]failedRun          // by container
+	portStart uint16
+	calls     []string // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
+	during    map[string]func(ctx context.Context) error
 }
 
-// journal is what the journal holds of one run: its lines, or why they
-// cannot be read.
-type journal struct {
-	lines []string
-	err   error
+// failedRun is what a container's logs hold of its last failed run: its
+// lines, or why they cannot be read, and the exit status FailedRun was last
+// given.
+type failedRun struct {
+	lines  []string
+	err    error
+	status int
 }
 
 var _ workload.Engine = (*Engine)(nil)
@@ -63,7 +66,7 @@ func New(c clock.Clock) *Engine {
 		foreign:  map[string]bool{},
 		noUnit:   map[string]workload.Refusal{},
 		startsTo: map[string]string{},
-		journals: map[string]journal{},
+		failures: map[string]failedRun{},
 		during:   map[string]func(context.Context) error{},
 	}
 }
@@ -210,20 +213,30 @@ func (e *Engine) State(ctx context.Context, name string) (workload.UnitState, er
 	return u, nil
 }
 
-// FailedRun returns the lines SetJournal set for the invocation, or its
-// error, SetJournalError. A run that neither set is an error: the test met
-// a read it did not expect.
-func (e *Engine) FailedRun(ctx context.Context, name, invocation string) ([]string, error) {
+// FailedRun returns the lines SetFailedRun set for the container, or its
+// error, SetFailedRunError, and notes the exit status it was given. A
+// container that neither set is an error: the test met a read it did not
+// expect.
+func (e *Engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error) {
 	if err := e.call(ctx, "FailedRun "+name); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	j, ok := e.journals[invocation]
+	f, ok := e.failures[name]
 	if !ok {
-		return nil, fmt.Errorf("workloadtest: no journal set for invocation %s", invocation)
+		return nil, fmt.Errorf("workloadtest: no failed run set for container %s", name)
 	}
-	return slices.Clone(j.lines), j.err
+	f.status = exitStatus
+	e.failures[name] = f
+	return slices.Clone(f.lines), f.err
+}
+
+// PortStart returns what SetPortStart set; 0 until then.
+func (e *Engine) PortStart(ctx context.Context) (uint16, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.portStart, nil
 }
 
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
@@ -302,19 +315,33 @@ func (e *Engine) ClearNoUnit(name string) {
 	delete(e.noUnit, name)
 }
 
-// SetJournal makes FailedRun return lines for the run with the invocation ID.
-func (e *Engine) SetJournal(invocation string, lines ...string) {
+// SetFailedRun makes FailedRun return lines for the container name.
+func (e *Engine) SetFailedRun(name string, lines []string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.journals[invocation] = journal{lines: slices.Clone(lines)}
+	e.failures[name] = failedRun{lines: slices.Clone(lines)}
 }
 
-// SetJournalError makes FailedRun fail with err for the run with the
-// invocation ID.
-func (e *Engine) SetJournalError(invocation string, err error) {
+// SetFailedRunError makes FailedRun fail with err for the container name.
+func (e *Engine) SetFailedRunError(name string, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.journals[invocation] = journal{err: err}
+	e.failures[name] = failedRun{err: err}
+}
+
+// FailedRunExitStatus returns the exit status FailedRun was last given for
+// the container name.
+func (e *Engine) FailedRunExitStatus(name string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.failures[name].status
+}
+
+// SetPortStart makes PortStart return port from now on.
+func (e *Engine) SetPortStart(port uint16) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.portStart = port
 }
 
 // SetStartsTo makes a start leave the unit of the container name in the
