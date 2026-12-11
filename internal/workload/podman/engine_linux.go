@@ -36,8 +36,6 @@ const (
 
 	// portStartPath says the lowest port a process without root may listen on.
 	portStartPath = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
-
-	systemdFix = "sudo homestead install; Debian and Ubuntu also need dbus-user-session"
 )
 
 // systemd is the part of go-systemd's *dbus.Conn that the engine uses, so
@@ -164,8 +162,10 @@ func (e *engine) systemdCheck(ctx context.Context) doctor.Check {
 		return err
 	})
 	if err != nil {
-		c.Found = err.Error()
-		c.Fix = systemdFix
+		// Install sets up the account's manager; its bus comes from a
+		// package, which install does not add.
+		c.Found = err.Error() + "; Debian and Ubuntu need dbus-user-session"
+		c.Fix = doctor.InstallCommand
 		return c
 	}
 	c.OK = true

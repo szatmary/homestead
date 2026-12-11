@@ -38,7 +38,8 @@ func accountEngine(t *testing.T) *engine {
 }
 
 func TestAccountCheck(t *testing.T) {
-	const fix = "sudo homestead install"
+	const addSubIDs = "add 4,194,304 to /etc/subuid and /etc/subgid"
+	// DATA in wantFound and wantFix is the engine's data directory.
 	for _, tc := range []struct {
 		name      string
 		setup     func(e *engine)
@@ -48,22 +49,25 @@ func TestAccountCheck(t *testing.T) {
 	}{
 		{"set up", func(*engine) {}, true, "homestead", ""},
 		{"root", func(e *engine) { e.euid = 0 }, false,
-			"runs as root", fix},
+			"runs as root", "sudo homestead install"},
 		{"65,536 sub-IDs", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subuid", "homestead:100000:65536\n")
-		}, false, "65,536 sub-IDs, needs 4,194,304", fix},
+		}, false, "65,536 sub-IDs, needs 4,194,304", addSubIDs},
 		{"the smaller file says", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subuid", "homestead:100000:100000\n")
 			writeRoot(t, e.root, "/etc/subgid", "homestead:100000:1000\n")
-		}, false, "1,000 sub-IDs, needs 4,194,304", fix},
+		}, false, "1,000 sub-IDs, needs 4,194,304", addSubIDs},
 		{"no sub-IDs", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subuid", "other:100000:4194304\n")
-		}, false, "no sub-IDs", fix},
+		}, false, "no sub-IDs", addSubIDs},
 		{"no sub-ID file", func(e *engine) {
 			if err := os.Remove(filepath.Join(e.root, "/etc/subgid")); err != nil {
 				t.Fatal(err)
 			}
-		}, false, "no sub-IDs", fix},
+		}, false, "no sub-IDs", addSubIDs},
+		{"a line of its own that is not a range", func(e *engine) {
+			writeRoot(t, e.root, "/etc/subgid", "homestead:100000:lots\n")
+		}, false, `/etc/subgid line 1 has the count "lots", not a number`, "correct /etc/subgid"},
 		{"two lines add up", func(e *engine) {
 			writeRoot(t, e.root, "/etc/subuid", "homestead:100000:2097152\n# a comment\n\nhomestead:3000000:2097152\nother:9:9\n")
 		}, true, "homestead", ""},
@@ -72,18 +76,18 @@ func TestAccountCheck(t *testing.T) {
 		}, true, "homestead", ""},
 		{"home is elsewhere", func(e *engine) {
 			writeRoot(t, e.root, "/etc/passwd", "homestead:x:998:998::/home/homestead:/usr/sbin/nologin\n")
-		}, false, "home is /home/homestead, not ", fix},
+		}, false, "home is /home/homestead, not DATA", "change the home from /home/homestead to DATA"},
+		{"not in /etc/passwd", func(e *engine) {
+			writeRoot(t, e.root, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
+		}, false, "homestead is not in /etc/passwd", "correct /etc/passwd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := accountEngine(t)
 			tc.setup(e)
 			c := e.accountCheck()
-			wantFound := tc.wantFound
-			if tc.name == "home is elsewhere" {
-				wantFound += e.dataDir
-			}
-			if c.Name != "Account" || c.OK != tc.wantOK || c.Found != wantFound || c.Fix != tc.wantFix {
-				t.Errorf("accountCheck = %+v, want OK %v, Found %q, Fix %q", c, tc.wantOK, wantFound, tc.wantFix)
+			wantFound, wantFix := strings.ReplaceAll(tc.wantFound, "DATA", e.dataDir), strings.ReplaceAll(tc.wantFix, "DATA", e.dataDir)
+			if c.Name != "Account" || c.OK != tc.wantOK || c.Found != wantFound || c.Fix != wantFix {
+				t.Errorf("accountCheck = %+v, want OK %v, Found %q, Fix %q", c, tc.wantOK, wantFound, wantFix)
 			}
 		})
 	}

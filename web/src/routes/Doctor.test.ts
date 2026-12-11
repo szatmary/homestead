@@ -137,7 +137,9 @@ describe("Doctor, a fix to type at the node", () => {
     expect(within(garage()).getAllByText(/^Affects:/)).toHaveLength(1);
   });
 
-  it("offers to copy a fix to type at the node", async () => {
+  // The page copies its own text of the two commands, and only for a fix that
+  // is exactly one of them: never other text a node sent.
+  it("offers to copy a fix to type at the node, and says it copied", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const podman = create(DoctorCheckSchema, {
@@ -146,12 +148,47 @@ describe("Doctor, a fix to type at the node", () => {
       found: "not installed",
       fix: "sudo homestead fix",
     });
-    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman])));
+    const linger = create(DoctorCheckSchema, { name: "Linger", ok: false, found: "off", fix: "sudo homestead install" });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman, linger])));
     await screen.findByRole("heading", { name: "Doctor" });
     expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
-    expect(within(garage()).getByText("on pi-garage")).toBeTruthy();
+    const on = within(garage()).getAllByText((_, el) => el?.tagName === "SPAN" && el.textContent === "on pi-garage");
+    expect(on).toHaveLength(2);
+    expect(on[0]?.querySelector("bdi")?.textContent).toBe("pi-garage");
     expect(within(garage()).queryByRole("button", { name: /^Run on/ })).toBeNull();
-    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy" }));
-    expect(writeText).toHaveBeenCalledWith("sudo homestead fix");
+    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Podman fix for pi-garage" }));
+    expect(writeText).toHaveBeenLastCalledWith("sudo homestead fix");
+    expect((await within(garage()).findByRole("status")).textContent).toBe("Copied.");
+    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Linger fix for pi-garage" }));
+    expect(writeText).toHaveBeenLastCalledWith("sudo homestead install");
+  });
+
+  it("says when it could not copy", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("not allowed"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const podman = create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "sudo homestead fix" });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman])));
+    await screen.findByRole("heading", { name: "Doctor" });
+    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Podman fix for pi-garage" }));
+    expect((await within(garage()).findByRole("status")).textContent).toBe("Could not copy: not allowed");
+  });
+
+  it("offers no copy of a fix that is not exactly one of its two commands", async () => {
+    const systemd = create(DoctorCheckSchema, {
+      name: "systemd",
+      ok: false,
+      found: "no bus",
+      fix: "sudo homestead install; Debian and Ubuntu also need dbus-user-session",
+    });
+    const account = create(DoctorCheckSchema, {
+      name: "Account",
+      ok: false,
+      found: "no sub-IDs",
+      fix: "add 4,194,304 to /etc/subuid and /etc/subgid",
+    });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [systemd, account])));
+    await screen.findByRole("heading", { name: "Doctor" });
+    expect(within(garage()).getByText("add 4,194,304 to /etc/subuid and /etc/subgid")).toBeTruthy();
+    expect(within(garage()).queryByRole("button")).toBeNull();
   });
 });

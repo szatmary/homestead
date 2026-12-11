@@ -249,7 +249,7 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 			c.Found = "not installed"
 			c.Fix = installPodman
 			if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
-				c.Fix = "sudo homestead fix"
+				c.Fix = doctor.FixCommand
 			}
 			return c
 		}

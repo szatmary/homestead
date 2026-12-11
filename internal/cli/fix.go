@@ -31,7 +31,7 @@ func (c *invocation) fix(args []string) error {
 	}
 	defer d.close()
 	if !c.env.Root {
-		return errors.New("homestead fix needs root: run sudo homestead fix")
+		return errors.New("homestead fix needs root: run " + doctor.FixCommand)
 	}
 	var ports []uint32
 	resp, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})

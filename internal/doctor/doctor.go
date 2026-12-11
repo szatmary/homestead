@@ -1,7 +1,7 @@
 // Package doctor holds the Doctor's checks: whether a node has the software
 // it needs to run containers, with what was found and, for a failure, a
-// one-line fix (spec §6.5, §6.13). The engine runs the checks (workload.Engine); the
-// reconciler and the page read them.
+// one-line fix (spec §6.5, §6.13). The engine runs the checks
+// (workload.Engine); the reconciler and the page read them.
 package doctor
 
 import (
@@ -9,12 +9,19 @@ import (
 	"strings"
 )
 
+// The two commands a fix may be, which a person types at the node, and the
+// page offers to copy. Any other fix is text, not a command.
+const (
+	FixCommand     = "sudo homestead fix"
+	InstallCommand = "sudo homestead install"
+)
+
 // Check is the result of one of the Doctor's checks on a node.
 type Check struct {
 	Name  string // what was checked: "Podman", "systemd", "Linux"
 	OK    bool   // whether it passed
 	Found string // what was found: "5.4.2", "not installed"
-	Fix   string // for a failure, a one-line fix; for a note, what the note says; empty when OK
+	Fix   string // for a failure, a one-line fix: FixCommand, InstallCommand, or text; for a note, what the note says; empty when OK
 	Note  bool   // information the user cannot act on, such as a node that is not Linux; never a problem
 	// Containers names the containers a failure affects, when it affects
 	// only those: the node runs the rest.

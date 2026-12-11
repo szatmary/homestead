@@ -23,9 +23,6 @@ const (
 	// the account needs for its containers' user namespaces.
 	subIDCount = 4194304
 
-	installFix = "sudo homestead install"
-	fixFix     = "sudo homestead fix"
-
 	namespacesTimeout = 30 * time.Second
 )
 
@@ -35,18 +32,19 @@ func (e *engine) rootPath(path string) string { return filepath.Join(e.root, pat
 // accountCheck is the Doctor's check that this process runs as the homestead
 // account, and that the account is set up: sub-IDs for its containers' user
 // namespaces, and its home in the data directory. It reports the first thing
-// wrong.
+// wrong, with what sets it right: install gives the account neither sub-IDs
+// nor another home (spec §7.2).
 func (e *engine) accountCheck() doctor.Check {
-	c := doctor.Check{Name: "Account", Fix: installFix}
+	c := doctor.Check{Name: "Account"}
 	if e.euid == 0 {
-		c.Found = "runs as root"
+		c.Found, c.Fix = "runs as root", doctor.InstallCommand
 		return c
 	}
 	least := uint64(subIDCount)
 	for _, file := range []string{"/etc/subuid", "/etc/subgid"} {
 		total, err := e.subIDs(file)
 		if err != nil {
-			c.Found = err.Error()
+			c.Found, c.Fix = err.Error(), "correct "+file
 			return c
 		}
 		least = min(least, total)
@@ -57,18 +55,20 @@ func (e *engine) accountCheck() doctor.Check {
 		} else {
 			c.Found = thousands(least) + " sub-IDs, needs " + thousands(subIDCount)
 		}
+		c.Fix = "add " + thousands(subIDCount) + " to /etc/subuid and /etc/subgid"
 		return c
 	}
 	home, err := e.home()
 	if err != nil {
-		c.Found = err.Error()
+		c.Found, c.Fix = err.Error(), "correct /etc/passwd"
 		return c
 	}
 	if home != e.dataDir {
 		c.Found = fmt.Sprintf("home is %s, not %s", home, e.dataDir)
+		c.Fix = fmt.Sprintf("change the home from %s to %s", home, e.dataDir)
 		return c
 	}
-	c.OK, c.Fix, c.Found = true, "", e.account
+	c.OK, c.Found = true, e.account
 	return c
 }
 
@@ -133,7 +133,7 @@ func thousands(n uint64) string {
 // lingerCheck is the Doctor's check that systemd keeps the account's manager
 // running without a login: it has a file in /var/lib/systemd/linger.
 func (e *engine) lingerCheck() doctor.Check {
-	c := doctor.Check{Name: "Linger", Fix: installFix}
+	c := doctor.Check{Name: "Linger", Fix: doctor.InstallCommand}
 	_, err := os.Stat(e.rootPath("/var/lib/systemd/linger/" + e.account))
 	switch {
 	case err == nil:
@@ -163,7 +163,7 @@ func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	case errors.Is(err, exec.ErrNotFound):
 		c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
 	case e.euid == 0:
-		c.Found, c.Fix = "runs as root", installFix
+		c.Found, c.Fix = "runs as root", doctor.InstallCommand
 	default:
 		c.Found, c.Fix = lastLine(out, err), e.namespacesFix()
 	}
@@ -190,7 +190,7 @@ func (e *engine) namespacesFix() string {
 			return "install newuidmap; the node's OS is unknown, as " + err.Error()
 		}
 		if _, ok := rootfix.InstallCommands(osRelease, rootfix.Uidmap); ok {
-			return fixFix
+			return doctor.FixCommand
 		}
 		return "install newuidmap"
 	}

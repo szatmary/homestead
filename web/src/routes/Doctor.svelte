@@ -1,8 +1,9 @@
 <!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
      needs to run containers. Nodes with a failed check come first. A failure
-     shows its fix as text to copy, and a fix typed at the node says on which
-     node; a note shows what it says as plain text. An offline node shows
-     only that it is offline: its last results are stale. -->
+     shows its fix, and a fix typed at the node says on which node, with a
+     button that copies it; a note shows what it says as plain text. An
+     offline node shows only that it is offline: its last results are
+     stale. -->
 <script lang="ts">
   import { problemsOf } from "../lib/doctor";
   import { offline, version } from "../lib/format";
@@ -12,8 +13,10 @@
 
   let { store }: { store: ClusterStore } = $props();
 
-  // A fix that starts with this is typed at the node, by a person with sudo.
-  const TYPED_AT_NODE = "sudo homestead ";
+  // The two fixes typed at the node, by a person with sudo (doctor.FixCommand
+  // and doctor.InstallCommand). The page copies its own text of one, and only
+  // for a fix that is exactly it: never other text a node sent.
+  const TYPED_AT_NODE = ["sudo homestead fix", "sudo homestead install"];
 
   // What the last Copy said, by the node and check it was for.
   let copyNote = $state<{ key: string; text: string } | null>(null);
@@ -71,11 +74,16 @@
                 <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
               {/if}
               <code class="fix">{check.fix}</code>
-              {#if check.fix.startsWith(TYPED_AT_NODE)}
+              {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
+              {#if command}
                 {@const key = `${node.id}/${i}`}
                 <div class="copy">
-                  <span>on {node.name}</span>
-                  <button type="button" onclick={() => copy(key, check.fix)}>Copy</button>
+                  <span>on <bdi>{node.name}</bdi></span>
+                  <button
+                    type="button"
+                    aria-label={`Copy the ${check.name} fix for ${node.name}`}
+                    onclick={() => copy(key, command)}>Copy</button
+                  >
                   {#if copyNote?.key === key}<span role="status">{copyNote.text}</span>{/if}
                 </div>
               {/if}

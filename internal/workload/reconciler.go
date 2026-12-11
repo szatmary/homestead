@@ -324,7 +324,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	for _, s := range list {
 		c := r.container(s.Name)
 		if low := s.lowPorts(start); len(low) > 0 {
-			detail := fmt.Sprintf("port %d below %d: sudo homestead fix", low[0], start)
+			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
 			continue
 		}

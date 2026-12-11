@@ -116,7 +116,7 @@ func LowPorts(specs []Spec, start uint16) doctor.Check {
 	return doctor.Check{
 		Name:       "Low ports",
 		Found:      fmt.Sprintf("ports below %d: %s", start, strings.Join(parts, ", ")),
-		Fix:        "sudo homestead fix",
+		Fix:        doctor.FixCommand,
 		Containers: names,
 	}
 }

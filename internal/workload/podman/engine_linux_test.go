@@ -402,8 +402,9 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	if want := []string{"Account", "Linger", "Podman", "systemd", "User namespaces"}; !slices.Equal(names, want) {
 		t.Fatalf("checks = %v, want %v", names, want)
 	}
-	if checks[3].Fix != "sudo homestead install; Debian and Ubuntu also need dbus-user-session" {
-		t.Errorf("systemd check = %+v", checks[3])
+	// The fix is a command alone; the other cause is said in what was found.
+	if c := checks[3]; c.Fix != "sudo homestead install" || c.Found != "connect to systemd: no bus; Debian and Ubuntu need dbus-user-session" {
+		t.Errorf("systemd check = %+v", c)
 	}
 }
 
