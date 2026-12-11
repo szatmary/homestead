@@ -23,18 +23,19 @@ const (
 	reasonInput    = "a keyboard or mouse"
 	reasonWatchdog = "it can restart this machine"
 	reasonRTC      = "it sets the clock"
-	reasonTPM      = "it holds this machine's keys"
+	reasonKeys     = "it holds this machine's keys"
 	reasonPower    = "it controls this machine's power"
-	reasonMTD      = "a write can stop this machine booting"
+	reasonBoot     = "a write can stop this machine booting"
 	reasonVFIO     = "it hands over a whole PCI device"
 	reasonConsole  = "this machine's console"
 	reasonNoRender = "no render node"
 )
 
-// refusedSubsystems are the subsystems whose every node is refused, with
-// why. The disks of block and scsi_generic, the console, and the misc
-// watchdog are refused by name (refusal).
-var refusedSubsystems = map[string]string{
+// refusedNodes are the nodes refused, with why: every node of a subsystem,
+// as "rtc", or one node of a subsystem by its name, as "misc/vcio". The disks
+// of block and scsi_generic, the console, and the misc watchdogs are refused
+// by what their names start with (refusal).
+var refusedNodes = map[string]string{
 	"nvme":         reasonDisk,
 	"nvme-generic": reasonDisk,
 	"input":        reasonInput,
@@ -42,13 +43,18 @@ var refusedSubsystems = map[string]string{
 	"usbmisc":      reasonInput,
 	"watchdog":     reasonWatchdog,
 	"rtc":          reasonRTC,
-	"tpm":          reasonTPM,
-	"tpmrm":        reasonTPM,
+	"tpm":          reasonKeys,
+	"tpmrm":        reasonKeys,
 	"mei":          reasonPower,
 	"ipmi":         reasonPower,
-	"mtd":          reasonMTD,
+	"mtd":          reasonBoot,
 	"vfio":         reasonVFIO,
 	"vfio-dev":     reasonVFIO,
+	// A Raspberry Pi's firmware mailbox, which can program its one-time
+	// memory, boot mode included, and its key services in that memory.
+	"misc/vcio":              reasonBoot,
+	"misc/vcio_crypto":       reasonKeys,
+	"misc/vcio_provisioning": reasonKeys,
 }
 
 // usbSubsystems are the subsystems of a USB device's nodes that a share
@@ -241,7 +247,10 @@ func (r *reader) refusal(n node) (string, error) {
 			return reasonConsole, nil
 		}
 	}
-	return refusedSubsystems[n.Subsystem], nil
+	if reason, ok := refusedNodes[n.Subsystem+"/"+name]; ok {
+		return reason, nil
+	}
+	return refusedNodes[n.Subsystem], nil
 }
 
 // groupOf returns the directory of the device that n belongs to: the USB

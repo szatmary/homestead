@@ -402,6 +402,15 @@ func TestReadAccelAndOther(t *testing.T) {
 // Each device that amounts to control of the host is listed, can't be
 // shared, and gives a container no node.
 func TestReadRefused(t *testing.T) {
+	// A Raspberry Pi's firmware mailbox, and its key services.
+	const vcio = "platform/soc/soc:firmware/soc:firmware:vcio"
+	firmware := func(names ...string) []string {
+		var e []string
+		for _, name := range names {
+			e = append(e, char(vcio+"/misc/"+name, name, "misc", vcio)...)
+		}
+		return e
+	}
 	for _, tc := range []struct {
 		name    string
 		entries []string
@@ -419,6 +428,10 @@ func TestReadRefused(t *testing.T) {
 		{"a vfio device", char("pci0000:00/0000:00:1f.3/vfio-dev/vfio0", "vfio/devices/vfio0", "vfio-dev", "pci0000:00/0000:00:1f.3"), "it hands over a whole PCI device"},
 		{"nvme0", char("pci0000:00/0000:00:1d.0/0000:01:00.0/nvme/nvme0", "nvme0", "nvme", "pci0000:00/0000:00:1d.0/0000:01:00.0"), "a disk"},
 		{"input/event3", char("platform/i8042/serio0/input/input3/event3", "input/event3", "input", "platform/i8042/serio0/input/input3"), "a keyboard or mouse"},
+		{"vcio", firmware("vcio"), "a write can stop this machine booting"},
+		{"vcio_crypto", firmware("vcio_crypto"), "it holds this machine's keys"},
+		{"vcio_provisioning", firmware("vcio_provisioning"), "it holds this machine's keys"},
+		{"the firmware's nodes", firmware("vcio", "vcio_ab", "vcio_crypto", "vcio_gencmd", "vcio_provisioning"), "a write can stop this machine booting"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := read(t, tc.entries)
