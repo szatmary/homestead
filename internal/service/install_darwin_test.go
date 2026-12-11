@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const macDataDir = "/Library/Application Support/Homestead"
@@ -27,6 +28,7 @@ type fakeMac struct {
 	groups     map[string]int
 	loaded     bool  // whether launchd has the daemon loaded
 	bootoutErr error // what a bootout fails with, if not that the daemon is not loaded
+	known      int   // how many launchctl prints after a bootout still find the daemon
 }
 
 // exitStatus is the error of a command that exited with a status, as an
@@ -81,6 +83,12 @@ func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, e
 			return []byte("Boot-out failed: 3: No such process\n"), exitStatus(3)
 		}
 		f.loaded = false
+	case name == "launchctl" && args[0] == "print":
+		if f.known > 0 {
+			f.known--
+			return []byte("system/org.homestead.daemon = {\n}\n"), nil
+		}
+		return []byte("Could not find service \"org.homestead.daemon\" in domain for system\n"), exitStatus(113)
 	case name == "launchctl" && args[0] == "bootstrap":
 		f.loaded = true
 	case name == "install" && args[0] == "-d":
@@ -151,11 +159,78 @@ func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 		"dscl . -read /Users/_homestead UserShell",
 		"dscl . -read /Users/_homestead NFSHomeDirectory",
 		"launchctl bootout system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
 		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
 	}
 	if !slices.Equal(f.commands, want) || !f.loaded {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+// launchd removes a job some time after bootout returns: install waits until
+// it does not know the job, and only then bootstraps.
+func TestInstallOnAMacWaitsForLaunchdToUnloadTheDaemon(t *testing.T) {
+	shortenUnloadWait(t, time.Millisecond, time.Minute)
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	f.loaded, f.known = true, 3
+	f.install(t)
+	want := []string{
+		"launchctl bootout system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
+	}
+	var got []string
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "launchctl") {
+			got = append(got, c)
+		}
+	}
+	if !slices.Equal(got, want) || !f.loaded {
+		t.Errorf("the launchctl commands were\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A job that launchd never lets go is an error that names the label and the
+// wait, and nothing is bootstrapped.
+func TestInstallOnAMacFailsWhenLaunchdKeepsTheDaemon(t *testing.T) {
+	shortenUnloadWait(t, time.Millisecond, 20*time.Millisecond)
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	f.loaded, f.known = true, 1<<30
+	err := Install(context.Background(), f.Host, f.binary, macDataDir)
+	if err == nil || !strings.Contains(err.Error(), "org.homestead.daemon is still loaded after 20ms") {
+		t.Errorf("Install = %v, want the error naming the label and the wait", err)
+	}
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "launchctl bootstrap") {
+			t.Errorf("ran %q after launchd kept the daemon", c)
+		}
+	}
+}
+
+// The first install has nothing to wait for.
+func TestInstallOnAMacThatHasNoDaemonLoadedDoesNotWait(t *testing.T) {
+	f := newFakeMac(t)
+	f.install(t)
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "launchctl print") {
+			t.Errorf("ran %q, want no wait", c)
+		}
+	}
+	if last := f.commands[len(f.commands)-1]; !strings.HasPrefix(last, "launchctl bootstrap") {
+		t.Errorf("the last command was %q, want the bootstrap", last)
+	}
+}
+
+func shortenUnloadWait(t *testing.T, poll, wait time.Duration) {
+	t.Helper()
+	oldPoll, oldWait := unloadPoll, unloadWait
+	unloadPoll, unloadWait = poll, wait
+	t.Cleanup(func() { unloadPoll, unloadWait = oldPoll, oldWait })
 }
 
 // A bootout that fails for any reason but that the daemon is not loaded
