@@ -43,7 +43,7 @@ func TestParseNvidiaSMI(t *testing.T) {
 	}
 }
 
-// A GPU that shares the machine's memory (NVIDIA's GB10, on spark) reports
+// A GPU that shares the machine's memory (NVIDIA's GB10, for one) reports
 // its memory used as [N/A]: its reading keeps its use, with no memory figure.
 func TestParseNvidiaSMISharedMemory(t *testing.T) {
 	got, err := parseNvidiaSMI([]byte("96, [N/A]\n"))
