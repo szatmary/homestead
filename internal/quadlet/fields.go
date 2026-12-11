@@ -272,6 +272,9 @@ func checkFields(f Fields) error {
 	}
 	oneLine("the image", f.Image)
 	oneLine("the command", f.Command)
+	for _, p := range f.PairedPaths {
+		oneLine("a paired path", p)
+	}
 	checkPairedFields(f, add)
 	for _, p := range f.Ports {
 		if p.Host == 0 || p.Container == 0 {
@@ -297,8 +300,6 @@ func checkFields(f Fields) error {
 func checkPairedFields(f Fields, add func(format string, args ...any)) {
 	for i, p := range f.PairedPaths {
 		switch {
-		case strings.ContainsAny(p, "\r\n"):
-			add("a paired path contains a newline")
 		case checkPairedPath(p) != "":
 			add("%s", checkPairedPath(p))
 		case slices.Contains(f.PairedPaths[:i], p):

@@ -586,14 +586,17 @@ func TestFieldsPairedRoundTrip(t *testing.T) {
 func TestCheckFieldsPaired(t *testing.T) {
 	base := Fields{Image: "r.io/x", Copies: 1}
 	for name, f := range map[string]Fields{
-		"relative":     {PairedPaths: []string{"data"}, PairedNode: nodeA},
-		"unclean":      {PairedPaths: []string{"/data/"}, PairedNode: nodeA},
-		"root":         {PairedPaths: []string{"/"}, PairedNode: nodeA},
-		"twice":        {PairedPaths: []string{"/data", "/data"}, PairedNode: nodeA},
-		"no node":      {PairedPaths: []string{"/data"}},
-		"bad node":     {PairedPaths: []string{"/data"}, PairedNode: "abc"},
-		"node no path": {PairedNode: nodeA},
-		"newline":      {PairedPaths: []string{"/a\n/b"}, PairedNode: nodeA},
+		"relative":       {PairedPaths: []string{"data"}, PairedNode: nodeA},
+		"unclean":        {PairedPaths: []string{"/data/"}, PairedNode: nodeA},
+		"root":           {PairedPaths: []string{"/"}, PairedNode: nodeA},
+		"twice":          {PairedPaths: []string{"/data", "/data"}, PairedNode: nodeA},
+		"no node":        {PairedPaths: []string{"/data"}},
+		"bad node":       {PairedPaths: []string{"/data"}, PairedNode: "abc"},
+		"node no path":   {PairedNode: nodeA},
+		"newline":        {PairedPaths: []string{"/a\n/b"}, PairedNode: nodeA},
+		"backslash":      {PairedPaths: []string{"/data\\"}, PairedNode: nodeA},
+		"leading space":  {PairedPaths: []string{" /data"}, PairedNode: nodeA},
+		"trailing space": {PairedPaths: []string{"/data "}, PairedNode: nodeA},
 	} {
 		f.Image, f.Copies = base.Image, base.Copies
 		if _, err := FileFromFields(f, nil); err == nil {
