@@ -29,7 +29,8 @@ type mount struct {
 }
 
 // checkPairedPath returns why value, a PairedStorage= path, is no path to
-// keep, or "".
+// keep, or "". The path ends up in the Volume= line that binds its mount
+// point, whose fields ':' separates.
 func checkPairedPath(value string) string {
 	switch {
 	case !path.IsAbs(value):
@@ -38,6 +39,8 @@ func checkPairedPath(value string) string {
 		return "PairedStorage= can't be /"
 	case path.Clean(value) != value:
 		return fmt.Sprintf("PairedStorage=%s is not a clean path: write %s", value, path.Clean(value))
+	case strings.Contains(value, ":"):
+		return fmt.Sprintf("PairedStorage=%s has a colon, which Volume= would split", value)
 	}
 	return ""
 }
