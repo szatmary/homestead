@@ -63,9 +63,15 @@ func (c *Client) Platforms(ctx context.Context, image string) ([]Platform, error
 func (c *Client) read(ctx context.Context, ref reference) ([]Platform, error) {
 	base := fmt.Sprintf("%s://%s/v2/%s", c.Scheme, ref.apiHost, ref.repository)
 	s := &session{client: c}
-	body, mediaType, err := s.get(ctx, base+"/manifests/"+ref.tagOrDigest, accept)
+	manifestURL := base + "/manifests/" + ref.tagOrDigest
+	body, contentType, err := s.get(ctx, manifestURL, accept)
 	if err != nil {
 		return nil, err
+	}
+	// The manifest's media type says what it is: an index, or one manifest.
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return nil, fmt.Errorf("%s has an unreadable Content-Type: %w", manifestURL, err)
 	}
 	switch mediaType {
 	case ociIndex, dockerManifestList:
@@ -124,6 +130,7 @@ func (c *Client) manifestPlatform(ctx context.Context, s *session, base string, 
 	if err := checkDigest(m.Config.Digest); err != nil {
 		return nil, fmt.Errorf("the manifest's configuration blob: %w", err)
 	}
+	// The blob's Content-Type is not read: the manifest says what the blob is.
 	body, _, err := s.get(ctx, base+"/blobs/"+m.Config.Digest, "*/*")
 	if err != nil {
 		return nil, fmt.Errorf("reading the configuration blob: %w", err)
@@ -149,9 +156,9 @@ type session struct {
 	token  string
 }
 
-// get fetches rawURL and returns the body and its media type. When the
-// registry answers 401 with a bearer challenge, it fetches a token and
-// retries once.
+// get fetches rawURL and returns the body and its Content-Type, as the
+// registry wrote it. When the registry answers 401 with a bearer challenge,
+// it fetches a token and retries once.
 func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, string, error) {
 	resp, err := s.do(ctx, rawURL, accept)
 	if err != nil {
@@ -175,11 +182,7 @@ func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, strin
 	if err != nil {
 		return nil, "", err
 	}
-	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, "", fmt.Errorf("%s has an unreadable Content-Type: %w", rawURL, err)
-	}
-	return body, mediaType, nil
+	return body, resp.Header.Get("Content-Type"), nil
 }
 
 // do sends one GET, with the bearer token when there is one.

@@ -87,6 +87,35 @@ func TestPlatformsSingleManifest(t *testing.T) {
 	}
 }
 
+// The configuration blob's media type is not used, so a blob served with no
+// Content-Type is read; a manifest's says what it is, so one with no
+// Content-Type is refused.
+func TestPlatformsContentType(t *testing.T) {
+	noContentType := func(w http.ResponseWriter, v any) {
+		w.Header()["Content-Type"] = nil // no Content-Type, not even one sniffed
+		json.NewEncoder(w).Encode(v)
+	}
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/app/manifests/1":
+			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+		case "/v2/app/blobs/sha256:abc123":
+			noContentType(w, map[string]any{"os": "linux", "architecture": "arm64"})
+		case "/v2/bare/manifests/1":
+			noContentType(w, indexOf([3]string{"linux", "amd64", ""}))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := c.Platforms(context.Background(), "example.test/app:1")
+	if want := []Platform{{"linux", "arm64", ""}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a blob with no Content-Type: got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := c.Platforms(context.Background(), "example.test/bare:1"); err == nil || !strings.Contains(err.Error(), "Content-Type") {
+		t.Errorf("a manifest with no Content-Type: err = %v, want one naming its Content-Type", err)
+	}
+}
+
 func TestPlatformsTokenChallenge(t *testing.T) {
 	var sawToken bool
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
