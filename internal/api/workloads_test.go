@@ -688,8 +688,8 @@ func unplaced(id uuid.UUID, reason string) *pb.Unplaced {
 
 const stayFile = "[Homestead]\nCopies=1\nFailover=stay\n\n[Container]\nImage=r.io/x\n"
 
-// A container has a row for each node it is assigned to, in the assignment's
-// order, and none for the other approved nodes.
+// A container has a row for each node it is assigned to, and none for the
+// other approved nodes.
 func TestViewAssignedRowsOnly(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
@@ -712,11 +712,48 @@ func TestViewAssignedRowsOnly(t *testing.T) {
 	if !w.GetPlatformsRead().AsTime().Equal(start) || w.GetPlatformsError() != "" {
 		t.Errorf("platforms read at %v with error %q, want %v and none", w.GetPlatformsRead().AsTime(), w.GetPlatformsError(), start)
 	}
+}
 
-	n.assign(t, "hello", assigned(b, a))
-	rows := list(t, s).GetWorkloads()[0].GetNodes()
-	if len(rows) != 2 || rows[0].GetNodeName() != "b-node" || rows[1].GetNodeName() != "a-node" {
-		t.Fatalf("rows = %v, want b-node, a-node: the assignment's order", rows)
+// twins returns two node IDs in ID order, for two nodes of one name.
+func twins() (uuid.UUID, uuid.UUID) {
+	x, y := uuid.New(), uuid.New()
+	if y.String() < x.String() {
+		x, y = y, x
+	}
+	return x, y
+}
+
+// A container's rows, and its reasons for the nodes it does not run on, are
+// ordered as the Nodes list is: by node name, then by node ID; not in the
+// assignment's order.
+func TestViewOrdersNodesByName(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	a, b := uuid.New(), uuid.New()
+	twin1, twin2 := twins()
+	c, d := uuid.New(), uuid.New()
+	twin3, twin4 := twins()
+	for id, name := range map[uuid.UUID]string{a: "a-node", b: "b-node", twin1: "twin", twin2: "twin", c: "c-node", d: "d-node", twin3: "other-twin", twin4: "other-twin"} {
+		n.addNode(t, id, name, pb.NodeState_NODE_STATE_APPROVED)
+	}
+	create(t, s, "hello", stayFile)
+	rec := assigned(twin2, b, twin1, a)
+	rec.Unplaced = []*pb.Unplaced{unplaced(twin4, "offline"), unplaced(d, "offline"), unplaced(twin3, "offline"), unplaced(c, "offline")}
+	n.assign(t, "hello", rec)
+
+	w := list(t, s).GetWorkloads()[0]
+	var rows, reasons []string
+	for _, on := range w.GetNodes() {
+		rows = append(rows, on.GetNodeName()+" "+on.GetNodeId())
+	}
+	for _, u := range w.GetUnplaced() {
+		reasons = append(reasons, u.GetNodeName()+" "+u.GetNodeId())
+	}
+	if want := []string{"a-node " + a.String(), "b-node " + b.String(), "twin " + twin1.String(), "twin " + twin2.String()}; !slices.Equal(rows, want) {
+		t.Errorf("rows = %q, want %q", rows, want)
+	}
+	if want := []string{"c-node " + c.String(), "d-node " + d.String(), "other-twin " + twin3.String(), "other-twin " + twin4.String()}; !slices.Equal(reasons, want) {
+		t.Errorf("reasons = %q, want %q", reasons, want)
 	}
 }
 
@@ -737,8 +774,8 @@ func TestViewUnplacedReasons(t *testing.T) {
 		got = append(got, u.GetNodeName()+" "+u.GetNodeId()+": "+u.GetReason())
 	}
 	want := []string{
-		"b-node " + b.String() + ": offline",
 		"a-node " + a.String() + ": can't run here: containers run on Linux nodes only, for now",
+		"b-node " + b.String() + ": offline",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("unplaced = %q, want %q", got, want)
@@ -746,7 +783,7 @@ func TestViewUnplacedReasons(t *testing.T) {
 
 	// A node is renamed: the view shows the name it has now.
 	n.addNode(t, b, "renamed", pb.NodeState_NODE_STATE_APPROVED)
-	if got := list(t, s).GetWorkloads()[0].GetUnplaced()[0].GetNodeName(); got != "renamed" {
+	if got := list(t, s).GetWorkloads()[0].GetUnplaced()[1].GetNodeName(); got != "renamed" {
 		t.Errorf("unplaced node name = %q, want renamed", got)
 	}
 }

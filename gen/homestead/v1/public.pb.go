@@ -4112,10 +4112,11 @@ type Workload struct {
 	// show, as one bound to an address, is a file-only setting, and is not
 	// here.
 	OpenPorts []uint32 `protobuf:"varint,6,rep,packed,name=open_ports,json=openPorts,proto3" json:"open_ports,omitempty"`
-	// One row for each node the container is assigned to, in the order of the
-	// assignment. An assigned node that is no longer APPROVED is left out: the
-	// leader drops it from the assignment moments later. The copies wanted,
-	// all_nodes and the failover setting are in fields.
+	// One row for each node the container is assigned to, ordered by node
+	// name, then node id, as the nodes of a ClusterSnapshot are. An assigned
+	// node that is no longer APPROVED is left out: the leader drops it from the
+	// assignment moments later. The copies wanted, all_nodes and the failover
+	// setting are in fields.
 	Nodes []*WorkloadOnNode `protobuf:"bytes,7,rep,name=nodes,proto3" json:"nodes,omitempty"`
 	// The image's platforms, as last read. Where the image's platforms have not
 	// been read yet (the leader has not made its first pass over the container,
@@ -4129,8 +4130,8 @@ type Workload struct {
 	// When the list in use was read; unset if none has been.
 	PlatformsRead *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=platforms_read,json=platformsRead,proto3" json:"platforms_read,omitempty"`
 	// The nodes the container does not run on, each with the leader's reason,
-	// as the leader stored them, in its order. The node's name is its current
-	// one.
+	// ordered by node name, then node id, as nodes is. The node's name is its
+	// current one.
 	Unplaced []*WorkloadUnplaced `protobuf:"bytes,11,rep,name=unplaced,proto3" json:"unplaced,omitempty"`
 	// IDs in the container's node list that name removed nodes: node UUIDs,
 	// canonical text. The node is gone; there is no name.

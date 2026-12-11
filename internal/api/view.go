@@ -43,9 +43,7 @@ func (s nodesService) view() (clusterView, error) {
 	recs = slices.DeleteFunc(recs, func(rec *pb.NodeRecord) bool {
 		return rec.GetState() != pb.NodeState_NODE_STATE_PENDING && rec.GetState() != pb.NodeState_NODE_STATE_APPROVED
 	})
-	slices.SortFunc(recs, func(a, b *pb.NodeRecord) int {
-		return cmp.Or(cmp.Compare(a.GetName(), b.GetName()), cmp.Compare(a.GetId(), b.GetId()))
-	})
+	slices.SortFunc(recs, func(a, b *pb.NodeRecord) int { return nodeOrder(a.GetName(), a.GetId(), b.GetName(), b.GetId()) })
 	sight := sight{
 		self:       s.node.ID(),
 		selfReport: s.node.SelfReport(),
@@ -95,6 +93,12 @@ func (s nodesService) view() (clusterView, error) {
 	}
 	slices.Sort(v.missing)
 	return v, nil
+}
+
+// nodeOrder orders two nodes, each given by its name and its ID, as every
+// list of nodes the API gives is ordered: by name, then by ID.
+func nodeOrder(aName, aID, bName, bID string) int {
+	return cmp.Or(cmp.Compare(aName, bName), cmp.Compare(aID, bID))
 }
 
 // sight is what one view finds out once, of every node at the same moment.

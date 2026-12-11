@@ -2135,10 +2135,11 @@ export type Workload = Message<"homestead.v1.Workload"> & {
   openPorts: number[];
 
   /**
-   * One row for each node the container is assigned to, in the order of the
-   * assignment. An assigned node that is no longer APPROVED is left out: the
-   * leader drops it from the assignment moments later. The copies wanted,
-   * all_nodes and the failover setting are in fields.
+   * One row for each node the container is assigned to, ordered by node
+   * name, then node id, as the nodes of a ClusterSnapshot are. An assigned
+   * node that is no longer APPROVED is left out: the leader drops it from the
+   * assignment moments later. The copies wanted, all_nodes and the failover
+   * setting are in fields.
    *
    * @generated from field: repeated homestead.v1.WorkloadOnNode nodes = 7;
    */
@@ -2172,8 +2173,8 @@ export type Workload = Message<"homestead.v1.Workload"> & {
 
   /**
    * The nodes the container does not run on, each with the leader's reason,
-   * as the leader stored them, in its order. The node's name is its current
-   * one.
+   * ordered by node name, then node id, as nodes is. The node's name is its
+   * current one.
    *
    * @generated from field: repeated homestead.v1.WorkloadUnplaced unplaced = 11;
    */

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -107,11 +108,17 @@ func nodesLine(ids ...uuid.UUID) string {
 func addWorker(t *testing.T, core *Core, name string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
+	addWorkerWithID(t, core, id, name)
+	return id
+}
+
+// addWorkerWithID is addWorker, for a worker whose ID is id.
+func addWorkerWithID(t *testing.T, core *Core, id uuid.UUID, name string) {
+	t.Helper()
 	rec := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
 	rec.Name = name
 	rec.Facts = &pb.Facts{Os: "linux", Arch: "arm64"}
 	putNode(t, core, rec)
-	return id
 }
 
 // hear has core's table hear a heartbeat from node now, which connects it for
@@ -742,4 +749,31 @@ func TestMoveCopy(t *testing.T) {
 	if got, want := assignmentOf(t, core, "web").Nodes, []uuid.UUID{to}; !slices.Equal(got, want) {
 		t.Errorf("a pass after Move assigns the container to %v, want %v, where Move put it", got, want)
 	}
+}
+
+// Move's refusal gives the other nodes' reasons in the order of the Nodes
+// list, by node name, as the container's page does; not in node-ID order.
+func TestMoveRefusalOrdersNodesByName(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	from := addWorker(t, core, "from")
+	hear(core, fake, from)
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(from)))
+	placeNow(t, core)
+
+	zed, amy := uuid.New(), uuid.New()
+	if bytes.Compare(amy[:], zed[:]) < 0 {
+		zed, amy = amy, zed // zed's ID comes first
+	}
+	addWorkerWithID(t, core, zed, "zed")
+	addWorkerWithID(t, core, amy, "amy")
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(from, zed, amy)))
+	placeNow(t, core)
+	if got, want := assignmentOf(t, core, "web").Nodes, []uuid.UUID{from}; !slices.Equal(got, want) {
+		t.Fatalf("the container is assigned to %v, want %v", got, want)
+	}
+
+	fake.Advance(membership.DownAfter + time.Second)
+	wantFailedPrecondition(t, "Move of a copy no other node can take", core.MoveCopy(t.Context(), "web", from),
+		"no other node can take web's copy from from: amy: offline; first: not in this container's node list; zed: offline")
 }

@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -83,9 +81,7 @@ func (c *Core) statusPeers() []*pb.StatusPeer {
 		connected[p.From] = true
 	}
 	members := c.view.approvedPeers()
-	slices.SortFunc(members, func(a, b namedMember) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), bytes.Compare(a.id[:], b.id[:]))
-	})
+	slices.SortFunc(members, byName)
 	peers := make([]*pb.StatusPeer, 0, len(members))
 	for _, m := range members {
 		peer := &pb.StatusPeer{Id: m.id.String(), Name: m.name, Connected: connected[m.id]}

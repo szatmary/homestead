@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
 	"sync"
 
@@ -158,6 +160,11 @@ func (v *memberView) name(id uuid.UUID) (name string, ok bool) {
 type namedMember struct {
 	id   uuid.UUID
 	name string
+}
+
+// byName orders members as the page's Nodes list does: by name, then by ID.
+func byName(a, b namedMember) int {
+	return cmp.Or(cmp.Compare(a.name, b.name), bytes.Compare(a.id[:], b.id[:]))
 }
 
 // approvedPeers returns every APPROVED member but this node, in no order.

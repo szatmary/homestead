@@ -164,12 +164,18 @@ func (c *Core) checkMove(in placementInput, name string, from uuid.UUID) error {
 }
 
 // cannotMove says that no node but from can take the copy of the container
-// name, with the reason unplaced gives for each other node, in node-ID order.
+// name, with the reason unplaced gives for each other node, ordered by name,
+// then ID, as the container's page orders them.
 func (c *Core) cannotMove(name string, from uuid.UUID, unplaced map[uuid.UUID]string) string {
 	msg := fmt.Sprintf("no other node can take %s's copy from %s", name, c.nodeLabel(from))
+	others := make([]namedMember, 0, len(unplaced))
+	for id := range unplaced {
+		others = append(others, namedMember{id: id, name: c.nameOf(id)})
+	}
+	slices.SortFunc(others, byName)
 	var reasons []string
-	for _, id := range sortedIDs(unplaced) {
-		reasons = append(reasons, c.nodeLabel(id)+": "+unplaced[id])
+	for _, m := range others {
+		reasons = append(reasons, c.nodeLabel(m.id)+": "+unplaced[m.id])
 	}
 	if len(reasons) > 0 {
 		msg += ": " + strings.Join(reasons, "; ")

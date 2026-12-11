@@ -293,7 +293,8 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 
 // showAssignment adds to out, the container as the API reports it, what the
 // leader's assignment a says: the rows of its assigned nodes, the reasons for
-// the others, and the image's platforms. nodes holds every node record by id.
+// the others, each ordered as the Nodes list is (nodeOrder), and the image's
+// platforms. nodes holds every node record by id.
 //
 // A node that is no longer APPROVED is left out of the rows and the reasons.
 // That is expected: a removal is stored at once, and the leader drops the node
@@ -334,6 +335,12 @@ func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb
 			out.Unplaced = append(out.Unplaced, &pb.WorkloadUnplaced{NodeId: u.GetNodeId(), NodeName: rec.GetName(), Reason: u.GetReason()})
 		}
 	}
+	slices.SortFunc(out.Nodes, func(x, y *pb.WorkloadOnNode) int {
+		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+	})
+	slices.SortFunc(out.Unplaced, func(x, y *pb.WorkloadUnplaced) int {
+		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+	})
 	for _, p := range a.Rec.GetPlatforms() {
 		out.Platforms = append(out.Platforms, &pb.WorkloadPlatform{Os: p.GetOs(), Arch: p.GetArch(), Variant: p.GetVariant()})
 	}
