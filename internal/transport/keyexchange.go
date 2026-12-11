@@ -58,17 +58,21 @@ func checkKeyExchange(hello *tls.ClientHelloInfo) error {
 }
 
 // clientIP returns the IP address, without the port, of the client at the
-// other end of conn, which ServerTLS refused. A daemon listens only on TCP.
-// The package's tests also serve ServerTLS over net.Pipe, whose addresses are
-// not TCP, but no client there sends a hello that ServerTLS refuses, and
-// clientIP is called only for one it refuses. So a refused connection from any
-// other kind of address is a programming error, and clientIP panics.
+// other end of conn, which ServerTLS refused. A daemon listens on TCP, and on
+// UDP for QUIC, whose handshake passes a connection with the client's UDP
+// address. The package's tests also serve ServerTLS over net.Pipe, whose
+// addresses are neither, but no client there sends a hello that ServerTLS
+// refuses, and clientIP is called only for one it refuses. So a refused
+// connection from any other kind of address is a programming error, and
+// clientIP panics.
 func clientIP(conn net.Conn) netip.Addr {
-	tcp, ok := conn.RemoteAddr().(*net.TCPAddr)
-	if !ok {
-		panic(fmt.Sprintf("transport: a refused client connected from %v, a %T, not a TCP address: a daemon listens only on TCP", conn.RemoteAddr(), conn.RemoteAddr()))
+	switch addr := conn.RemoteAddr().(type) {
+	case *net.TCPAddr:
+		return addr.AddrPort().Addr().Unmap()
+	case *net.UDPAddr:
+		return addr.AddrPort().Addr().Unmap()
 	}
-	return tcp.AddrPort().Addr().Unmap()
+	panic(fmt.Sprintf("transport: a refused client connected from %v, a %T, not a TCP or UDP address: a daemon listens only on TCP and UDP", conn.RemoteAddr(), conn.RemoteAddr()))
 }
 
 const (

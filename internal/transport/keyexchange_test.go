@@ -170,15 +170,24 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
-func TestClientIPPanicsOffTCP(t *testing.T) {
+// A QUIC client's address is a UDP one, IPv4 in its 16-byte form as a
+// dual-stack socket reports it.
+func TestClientIPOfUDPAddress(t *testing.T) {
+	addr := &net.UDPAddr{IP: net.ParseIP("::ffff:192.0.2.7"), Port: 50123}
+	if got := clientIP(remoteAt{addr: addr}); got.String() != "192.0.2.7" {
+		t.Errorf("clientIP from %v = %v, want 192.0.2.7", addr, got)
+	}
+}
+
+func TestClientIPPanicsOffTCPAndUDP(t *testing.T) {
 	conn, other := net.Pipe()
 	t.Cleanup(func() {
 		conn.Close()
 		other.Close()
 	})
 	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "not a TCP address") {
-			t.Fatalf("clientIP of a pipe panicked with %v, want a panic saying the address is not TCP", r)
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "not a TCP or UDP address") {
+			t.Fatalf("clientIP of a pipe panicked with %v, want a panic saying the address is neither TCP nor UDP", r)
 		}
 	}()
 	clientIP(conn)

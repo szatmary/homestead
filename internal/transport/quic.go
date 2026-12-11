@@ -1,0 +1,199 @@
+package transport
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+)
+
+// A daemon also serves its port over QUIC (HTTP/3), on UDP at the TCP port's
+// number, with the same handler and ServerTLS: paired storage reaches it that
+// way (the paired storage design, 5.5).
+
+// The timings of every QUIC connection, server and client.
+const (
+	// quicHandshakeTimeout bounds a QUIC handshake, as handshakeTimeout
+	// bounds a TLS one over TCP.
+	quicHandshakeTimeout = 5 * time.Second
+	// quicIdleTimeout is how long a connection may hear nothing from its
+	// peer before it closes, failing every call and stream on it: well
+	// inside the 30 seconds for which a storage call is retried, so a client
+	// whose server was killed dials again in time.
+	quicIdleTimeout = 10 * time.Second
+	// quicKeepAlive is how long a side lets a connection go quiet before it
+	// sends a keep-alive, so a live connection is never idle for
+	// quicIdleTimeout.
+	quicKeepAlive = 3 * time.Second
+)
+
+// QUICConfig is the QUIC configuration of a daemon's server and of every
+// NodeH3Client.
+func QUICConfig() *quic.Config {
+	return &quic.Config{
+		HandshakeIdleTimeout: quicHandshakeTimeout,
+		MaxIdleTimeout:       quicIdleTimeout,
+		KeepAlivePeriod:      quicKeepAlive,
+	}
+}
+
+// QUICServer returns a daemon's HTTP/3 server: handler, over QUIC, with
+// config, which is ServerTLS's, made to offer HTTP/3 alone. Serve it on a UDP
+// socket at the TCP port's number.
+func QUICServer(config *tls.Config, handler http.Handler) *http3.Server {
+	return &http3.Server{
+		TLSConfig:  http3.ConfigureTLSConfig(config),
+		QUICConfig: QUICConfig(),
+		Handler:    handler,
+	}
+}
+
+// NodeH3Client returns the client a node uses to call other nodes over QUIC
+// (HTTP/3). It keeps NodeClient's rules: every call names its node with
+// WithPeer, the server passes the peer checks at the handshake and on every
+// response, a response from another node is refused with ErrUnexpectedPeer
+// and closes the connections to that address, a renewed certificate closes
+// every connection, and every connection is TLS 1.3 with a hybrid ML-KEM key
+// exchange. It fails with the same errors.
+//
+// It sends from one UDP socket of its own, and resolves a host name with the
+// system's resolver.
+func NodeH3Client(cert CertSource, verify PeerVerifier) *http.Client {
+	conns := &quicConnections{}
+	return newClient(&nodeTransport{
+		base: &http3.Transport{
+			TLSClientConfig: postQuantum(nodeClientTLS(cert, verify)),
+			QUICConfig:      QUICConfig(),
+			Dial:            conns.dial,
+		},
+		conns:  conns,
+		verify: verify,
+		cert:   cert,
+	})
+}
+
+// quicConnections dials the connections of a NodeH3Client's transport, and
+// records each, by the address dialled, until it closes, as connections does
+// for NodeClient.
+type quicConnections struct {
+	socket sync.Once
+	udp    *quic.Transport
+	udpErr error
+
+	mu   sync.Mutex
+	open map[string]map[*quic.Conn]struct{} // by the address dialled
+}
+
+// dial is the transport's Dial: it opens a connection to addr, host:port,
+// within dialTimeout, from the client's UDP socket.
+func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+	c.socket.Do(func() {
+		conn, err := net.ListenUDP("udp", nil)
+		if err != nil {
+			c.udpErr = fmt.Errorf("transport: open a UDP socket for QUIC: %w", err)
+			return
+		}
+		c.udp = &quic.Transport{Conn: conn}
+	})
+	if c.udpErr != nil {
+		return nil, c.udpErr
+	}
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel() // once connected, the connection outlives the context
+	to, err := resolveUDP(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := c.udp.Dial(ctx, net.UDPAddrFromAddrPort(to), config, qc)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.open == nil {
+		c.open = make(map[string]map[*quic.Conn]struct{})
+	}
+	if c.open[addr] == nil {
+		c.open[addr] = make(map[*quic.Conn]struct{})
+	}
+	c.open[addr][conn] = struct{}{}
+	go c.forgetWhenClosed(addr, conn)
+	return conn, nil
+}
+
+// resolveUDP returns the address to dial for addr, host:port.
+func resolveUDP(ctx context.Context, addr string) (netip.AddrPort, error) {
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: %w", addr, err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: the port: %w", addr, err)
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: %w", addr, err)
+	}
+	return netip.AddrPortFrom(ips[0].Unmap(), uint16(port)), nil
+}
+
+// forgetWhenClosed stops recording conn once it has closed.
+func (c *quicConnections) forgetWhenClosed(addr string, conn *quic.Conn) {
+	<-conn.Context().Done()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.open[addr], conn)
+	if len(c.open[addr]) == 0 {
+		delete(c.open, addr)
+	}
+}
+
+func (c *quicConnections) drop(ctx context.Context, addr string) error {
+	c.mu.Lock()
+	conns := slices.Collect(maps.Keys(c.open[addr]))
+	c.mu.Unlock()
+	return closeQUIC(ctx, conns)
+}
+
+func (c *quicConnections) dropAll(ctx context.Context) error {
+	c.mu.Lock()
+	var conns []*quic.Conn
+	for _, open := range c.open {
+		conns = slices.AppendSeq(conns, maps.Keys(open))
+	}
+	c.mu.Unlock()
+	return closeQUIC(ctx, conns)
+}
+
+// closeQUIC closes conns, and returns once each has closed, or ctx ends. The
+// transport finds a closed connection unusable at its next call, and dials
+// again.
+func closeQUIC(ctx context.Context, conns []*quic.Conn) error {
+	var errs []error
+	for _, conn := range conns {
+		if err := conn.CloseWithError(0, ""); err != nil {
+			errs = append(errs, fmt.Errorf("transport: close a QUIC connection to %s: %w", conn.RemoteAddr(), err))
+		}
+	}
+	for _, conn := range conns {
+		select {
+		case <-conn.Context().Done():
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("transport: the QUIC connection to %s did not close before the call ended: %w", conn.RemoteAddr(), context.Cause(ctx)))
+			return errors.Join(errs...)
+		}
+	}
+	return errors.Join(errs...)
+}
