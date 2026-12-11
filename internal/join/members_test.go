@@ -311,6 +311,7 @@ type withWorkloads struct {
 	core        *daemon.Core
 	workloads   []*pb.Record
 	assignments []*pb.Record
+	paired      []*pb.Record
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -318,7 +319,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Paired: w.paired}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -475,5 +476,67 @@ func TestCheckListRefusesBadAssignment(t *testing.T) {
 				t.Fatalf("FollowMembers = %v, want an error naming hello and containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// writePaired has core write a paired record of the container name on node,
+// and returns its ID.
+func writePaired(t *testing.T, core *daemon.Core, name string, node uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	value, err := records.PairedValue(id, &pb.PairedRecord{Container: name, NodeId: node.String(), Created: []string{"/data"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value, false); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// The member list carries the live paired records, with their stamps, and
+// wakes a Members stream when one changes; a malformed one fails the list as
+// a malformed workload does.
+func TestMemberListCarriesPaired(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writePaired(t, l.core, "db", l.server.ID)
+	gone := writePaired(t, l.core, "old", l.worker.ID)
+	if err := l.core.Delete(store.Key{Kind: store.KindPaired, ID: gone.String()}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := l.core.Store().List(store.KindPaired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 1 || !reflect.DeepEqual(list.Paired, want) {
+		t.Fatalf("MemberList.Paired = %+v, want the one live record, with its stamp, %+v", list.Paired, want)
+	}
+
+	stream := l.members(t, t.Context())
+	if _, err := stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	writePaired(t, l.core, "web", l.server.ID)
+	msg, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.GetPaired(); len(got) != 2 {
+		t.Fatalf("the list after a write carries %d paired records, want 2", len(got))
+	}
+
+	bad := replication.ToProto(want[0])
+	bad.Value = []byte{0xff, 0xff, 0xff}
+	addr := servePeer(t, l.server, withWorkloads{core: l.core, paired: []*pb.Record{bad}})
+	err = join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+		t.Error("FollowMembers applied a list with a malformed paired record")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), want[0].Key.ID) {
+		t.Fatalf("FollowMembers = %v, want an error naming the record %s", err, want[0].Key.ID)
 	}
 }

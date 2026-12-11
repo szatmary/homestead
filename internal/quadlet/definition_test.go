@@ -328,3 +328,57 @@ func TestWithKey(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPairedStorage(t *testing.T) {
+	const node = "PairedStorageNode=" + nodeA + "\n"
+	ok := map[string]Paired{
+		"[Homestead]\nCopies=1\nPairedStorage=/data\n" + node:                               {uuid.MustParse(nodeA), []string{"/data"}},
+		"[Homestead]\nPairedStorage=/data\nPairedStorage=/data/db\n" + node:                 {uuid.MustParse(nodeA), []string{"/data", "/data/db"}},
+		"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/srv/x:/other\n": {uuid.MustParse(nodeA), []string{"/data"}},
+		"[Homestead]\n": {},
+	}
+	for in, want := range ok {
+		file := in
+		if !strings.Contains(in, "[Container]") {
+			file += "[Container]\n"
+		}
+		def, err := Check("x", []byte(file+"Image=r.io/x\n"))
+		if err != nil || !reflect.DeepEqual(def.Paired, want) {
+			t.Errorf("Check(%q) = %+v, %v; want paired %+v", in, def.Paired, err, want)
+		}
+	}
+	type refusal struct {
+		in   string
+		line int
+		msg  string
+	}
+	for _, tc := range []refusal{
+		{"[Homestead]\nPairedStorage=data\n" + node, 2, "PairedStorage=data is not an absolute path"},
+		{"[Homestead]\nPairedStorage=/data/\n" + node, 2, "PairedStorage=/data/ is not a clean path: write /data"},
+		{"[Homestead]\nPairedStorage=/data/../x\n" + node, 2, "PairedStorage=/data/../x is not a clean path: write /x"},
+		{"[Homestead]\nPairedStorage=/\n" + node, 2, "PairedStorage= can't be /"},
+		{"[Homestead]\nPairedStorage=/data\nPairedStorage=/data\n" + node, 3, "PairedStorage=/data is set twice"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + node, 4, "PairedStorageNode= is set twice"},
+		{"[Homestead]\nPairedStorage=/data\nPairedStorageNode=abc\n", 3, `PairedStorageNode= has "abc", which is not a node ID`},
+		{"[Homestead]\nPairedStorage=/data\n", 2, "PairedStorage= needs PairedStorageNode="},
+		{"[Homestead]\n" + node, 2, "PairedStorageNode= needs PairedStorage="},
+		{"[Homestead]\nCopies=2\nPairedStorage=/data\n" + node, 2, "PairedStorage= needs Copies=1"},
+		{"[Homestead]\nCopies=all\nPairedStorage=/data\n" + node, 2, "PairedStorage= needs Copies=1"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/srv/x:/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=tmpfs,dst=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=tmpfs,destination=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nTmpfs=/data:size=1m\n", 2, "PairedStorage=/data is also mounted by line 5"},
+	} {
+		file := tc.in
+		if !strings.Contains(file, "[Container]") {
+			file += "[Container]\n"
+		}
+		problemAt(t, []byte(file+"Image=r.io/x\n"), tc.line, tc.msg)
+	}
+}
+
+func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=")
+}

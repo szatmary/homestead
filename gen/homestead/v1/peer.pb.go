@@ -366,6 +366,7 @@ type MembersResponse struct {
 	Members       []*Record              `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`         // node records, each APPROVED or REMOVED
 	Workloads     []*Record              `protobuf:"bytes,2,rep,name=workloads,proto3" json:"workloads,omitempty"`     // live workload records
 	Assignments   []*Record              `protobuf:"bytes,3,rep,name=assignments,proto3" json:"assignments,omitempty"` // live assignment records
+	Paired        []*Record              `protobuf:"bytes,4,rep,name=paired,proto3" json:"paired,omitempty"`           // live paired storage records
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -417,6 +418,13 @@ func (x *MembersResponse) GetWorkloads() []*Record {
 func (x *MembersResponse) GetAssignments() []*Record {
 	if x != nil {
 		return x.Assignments
+	}
+	return nil
+}
+
+func (x *MembersResponse) GetPaired() []*Record {
+	if x != nil {
+		return x.Paired
 	}
 	return nil
 }
@@ -688,7 +696,7 @@ func (x *ReplicateResponse) GetRecords() []*Record {
 // Record is one versioned store record.
 type Record struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting or workload
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment or paired
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`       // never empty
 	Value         []byte                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"` // the record's protobuf encoding; empty for a deleted record
 	Stamp         *Stamp                 `protobuf:"bytes,4,opt,name=stamp,proto3" json:"stamp,omitempty"`
@@ -1604,11 +1612,12 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tleader_id\x18\x01 \x01(\tR\bleaderId\x12\x1f\n" +
 	"\vleader_addr\x18\x02 \x01(\tR\n" +
 	"leaderAddr\"\x10\n" +
-	"\x0eMembersRequest\"\xad\x01\n" +
+	"\x0eMembersRequest\"\xdb\x01\n" +
 	"\x0fMembersResponse\x12.\n" +
 	"\amembers\x18\x01 \x03(\v2\x14.homestead.v1.RecordR\amembers\x122\n" +
 	"\tworkloads\x18\x02 \x03(\v2\x14.homestead.v1.RecordR\tworkloads\x126\n" +
-	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\"A\n" +
+	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\x12,\n" +
+	"\x06paired\x18\x04 \x03(\v2\x14.homestead.v1.RecordR\x06paired\"A\n" +
 	"\fMergeRequest\x121\n" +
 	"\x06digest\x18\x01 \x03(\v2\x19.homestead.v1.DigestEntryR\x06digest\"r\n" +
 	"\rMergeResponse\x12.\n" +
@@ -1754,49 +1763,50 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	15, // 0: homestead.v1.MembersResponse.members:type_name -> homestead.v1.Record
 	15, // 1: homestead.v1.MembersResponse.workloads:type_name -> homestead.v1.Record
 	15, // 2: homestead.v1.MembersResponse.assignments:type_name -> homestead.v1.Record
-	17, // 3: homestead.v1.MergeRequest.digest:type_name -> homestead.v1.DigestEntry
-	15, // 4: homestead.v1.MergeResponse.records:type_name -> homestead.v1.Record
-	17, // 5: homestead.v1.MergeResponse.digest:type_name -> homestead.v1.DigestEntry
-	15, // 6: homestead.v1.PushRecordsRequest.records:type_name -> homestead.v1.Record
-	17, // 7: homestead.v1.ReplicateRequest.digest:type_name -> homestead.v1.DigestEntry
-	15, // 8: homestead.v1.ReplicateResponse.records:type_name -> homestead.v1.Record
-	16, // 9: homestead.v1.Record.stamp:type_name -> homestead.v1.Stamp
-	16, // 10: homestead.v1.DigestEntry.stamp:type_name -> homestead.v1.Stamp
-	20, // 11: homestead.v1.HeartbeatRequest.heartbeat:type_name -> homestead.v1.Heartbeat
-	20, // 12: homestead.v1.HeartbeatResponse.heartbeat:type_name -> homestead.v1.Heartbeat
-	27, // 13: homestead.v1.Heartbeat.wall:type_name -> google.protobuf.Timestamp
-	24, // 14: homestead.v1.Heartbeat.usage:type_name -> homestead.v1.Usage
-	23, // 15: homestead.v1.Heartbeat.peers:type_name -> homestead.v1.PeerAddr
-	21, // 16: homestead.v1.Heartbeat.checks:type_name -> homestead.v1.HeartbeatCheck
-	22, // 17: homestead.v1.Heartbeat.workloads:type_name -> homestead.v1.HeartbeatWorkload
-	28, // 18: homestead.v1.Heartbeat.disk_encryption:type_name -> homestead.v1.DiskEncryption
-	29, // 19: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
-	27, // 20: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
-	27, // 21: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
-	27, // 22: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
-	25, // 23: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
-	26, // 24: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
-	18, // 25: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
-	9,  // 26: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
-	11, // 27: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
-	13, // 28: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
-	4,  // 29: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
-	7,  // 30: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
-	0,  // 31: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
-	2,  // 32: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
-	19, // 33: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
-	10, // 34: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
-	12, // 35: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
-	14, // 36: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
-	5,  // 37: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
-	8,  // 38: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
-	1,  // 39: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	3,  // 40: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
-	33, // [33:41] is the sub-list for method output_type
-	25, // [25:33] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	15, // 3: homestead.v1.MembersResponse.paired:type_name -> homestead.v1.Record
+	17, // 4: homestead.v1.MergeRequest.digest:type_name -> homestead.v1.DigestEntry
+	15, // 5: homestead.v1.MergeResponse.records:type_name -> homestead.v1.Record
+	17, // 6: homestead.v1.MergeResponse.digest:type_name -> homestead.v1.DigestEntry
+	15, // 7: homestead.v1.PushRecordsRequest.records:type_name -> homestead.v1.Record
+	17, // 8: homestead.v1.ReplicateRequest.digest:type_name -> homestead.v1.DigestEntry
+	15, // 9: homestead.v1.ReplicateResponse.records:type_name -> homestead.v1.Record
+	16, // 10: homestead.v1.Record.stamp:type_name -> homestead.v1.Stamp
+	16, // 11: homestead.v1.DigestEntry.stamp:type_name -> homestead.v1.Stamp
+	20, // 12: homestead.v1.HeartbeatRequest.heartbeat:type_name -> homestead.v1.Heartbeat
+	20, // 13: homestead.v1.HeartbeatResponse.heartbeat:type_name -> homestead.v1.Heartbeat
+	27, // 14: homestead.v1.Heartbeat.wall:type_name -> google.protobuf.Timestamp
+	24, // 15: homestead.v1.Heartbeat.usage:type_name -> homestead.v1.Usage
+	23, // 16: homestead.v1.Heartbeat.peers:type_name -> homestead.v1.PeerAddr
+	21, // 17: homestead.v1.Heartbeat.checks:type_name -> homestead.v1.HeartbeatCheck
+	22, // 18: homestead.v1.Heartbeat.workloads:type_name -> homestead.v1.HeartbeatWorkload
+	28, // 19: homestead.v1.Heartbeat.disk_encryption:type_name -> homestead.v1.DiskEncryption
+	29, // 20: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
+	27, // 21: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
+	27, // 22: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
+	27, // 23: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
+	25, // 24: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
+	26, // 25: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
+	18, // 26: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
+	9,  // 27: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
+	11, // 28: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
+	13, // 29: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
+	4,  // 30: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
+	7,  // 31: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
+	0,  // 32: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
+	2,  // 33: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
+	19, // 34: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
+	10, // 35: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
+	12, // 36: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
+	14, // 37: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
+	5,  // 38: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
+	8,  // 39: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
+	1,  // 40: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
+	3,  // 41: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
+	34, // [34:42] is the sub-list for method output_type
+	26, // [26:34] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_peer_proto_init() }

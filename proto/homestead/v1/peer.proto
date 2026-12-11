@@ -122,6 +122,7 @@ message MembersResponse {
   repeated Record members = 1; // node records, each APPROVED or REMOVED
   repeated Record workloads = 2; // live workload records
   repeated Record assignments = 3; // live assignment records
+  repeated Record paired = 4; // live paired storage records
 }
 
 message MergeRequest {
@@ -149,7 +150,7 @@ message ReplicateResponse {
 
 // Record is one versioned store record.
 message Record {
-  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting or workload
+  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting, workload, assignment or paired
   string id = 2; // never empty
   bytes value = 3; // the record's protobuf encoding; empty for a deleted record
   Stamp stamp = 4;

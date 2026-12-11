@@ -118,6 +118,7 @@ type Definition struct {
 	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
+	Paired    Paired     // the paths it keeps on a node; zero for none
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -149,8 +150,14 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	var image string
 	var sawImage, sawExec bool
 	var ports []HostPort
+	var mounts []mount
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for _, l := range lines {
+		if l.kind == kindAssignment && l.section == containerSection {
+			if m, ok := mountOf(l); ok {
+				mounts = append(mounts, m)
+			}
+		}
 		switch {
 		case l.kind != kindAssignment:
 		case l.section == homesteadSection:
@@ -188,6 +195,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	if p.placement.All && p.failover != 0 {
 		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
 	}
+	problems = append(problems, p.pairedProblems(mounts)...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
@@ -195,7 +203,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Paired: p.paired()}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -203,6 +211,10 @@ type placementReader struct {
 	placement Placement
 	copies    int // the line of Copies=, or 0
 	failover  int // the line of Failover=, or 0
+
+	pairedPaths    []pairedPath // the PairedStorage= lines
+	pairedNode     uuid.UUID
+	pairedNodeLine int // the line of PairedStorageNode=, or 0
 }
 
 // read applies one assignment of the [Homestead] section; bad is true, and
@@ -252,10 +264,14 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		default:
 			return fail("Failover=%s is not a failover: use stay or move", l.value)
 		}
+	case "PairedStorage":
+		return p.readPairedPath(l)
+	case "PairedStorageNode":
+		return p.readPairedNode(l)
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes= and Failover=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=", l.key)
 	}
 	return Problem{}, false
 }

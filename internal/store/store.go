@@ -32,9 +32,12 @@ const (
 	// KindAssignment is the kind of a container's assignment: the nodes it
 	// runs on, stored under its name and written only by the leader.
 	KindAssignment Kind = "assignment"
+	// KindPaired is the kind of a container's paired storage on one node,
+	// stored under a random UUID and written only by the leader.
+	KindPaired Kind = "paired"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindPaired}
 
 // ErrSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.
