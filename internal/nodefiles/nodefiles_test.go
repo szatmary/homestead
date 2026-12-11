@@ -508,7 +508,7 @@ func TestCreateFileAtomicNeverReplaces(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err = createFileAtomic(dir, nodeKeyFile, []byte("new"), 0o600)
+			err = createFileAtomic(dir, nodeKeyFile, []byte("new"))
 			if !errors.Is(err, os.ErrExist) || !strings.Contains(err.Error(), path) {
 				t.Fatalf("createFileAtomic = %v, want an os.ErrExist error naming %s", err, path)
 			}
@@ -915,7 +915,7 @@ func TestDefaultDir(t *testing.T) {
 	}
 }
 
-// PrepareDir makes a missing data directory root's alone (spec §6), and
+// PrepareDir makes a missing data directory the account's alone (spec §6), and
 // keeps one that is already so as it is.
 func TestPrepareDirMakesTheDirectory0700(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
@@ -933,20 +933,77 @@ func TestPrepareDirMakesTheDirectory0700(t *testing.T) {
 	}
 }
 
-// A data directory that group or others may open is refused, naming it: it
-// holds the node's keys, and the local socket, whose access is the local
-// commands' credential.
+// A data directory that group or others may list or write is refused, naming
+// it: it holds the node's keys, and the local socket, whose access is the
+// local commands' credential.
 func TestPrepareDirRefusesAnOpenDirectory(t *testing.T) {
+	for _, mode := range []os.FileMode{0o755, 0o750, 0o703, 0o730} {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := os.Mkdir(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil { // whatever the umask
+			t.Fatal(err)
+		}
+		err := PrepareDir(dir)
+		if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "chmod 700") {
+			t.Fatalf("PrepareDir of a directory of mode %04o = %v, want an error naming it, and chmod 700", mode, err)
+		}
+	}
+}
+
+// A data directory that group and others may only search is kept as it is
+// (spec §7.1): Podman 4.9 sets the account's home, which is the data
+// directory, to 0711 when it starts a container in a user namespace.
+func TestPrepareDirKeepsASearchableDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o711); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o755); err != nil { // whatever the umask
+	if err := os.Chmod(dir, 0o711); err != nil { // whatever the umask
 		t.Fatal(err)
 	}
-	err := PrepareDir(dir)
-	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "chmod 700") {
-		t.Fatalf("PrepareDir of a directory of mode 0755 = %v, want an error naming it, and chmod 700", err)
+	if err := PrepareDir(dir); err != nil {
+		t.Fatalf("PrepareDir of a directory of mode 0711 = %v, want nil", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o711 {
+		t.Fatalf("the data directory's mode is %04o, want 0711 kept", info.Mode().Perm())
+	}
+}
+
+// Every file the node writes in the data directory is its owner's alone
+// (spec §7.1), certificates and member lists included: the directory itself
+// may be searchable by others.
+func TestEveryFileIsTheOwnersAlone(t *testing.T) {
+	dir, id := savedIdentity(t)
+	if err := SaveCerts(dir, someCerts); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveMembers(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePeers(dir, []Peer{{ID: id.ID, Addr: "192.0.2.1:7443"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 8 { // node.json, node.key, four certificates, members.json, peers.json
+		t.Fatalf("the data directory holds %d files, want 8", len(entries))
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %04o, want 0600", e.Name(), info.Mode().Perm())
+		}
 	}
 }
 
