@@ -69,7 +69,7 @@ enum StorageOp {
   STORAGE_OP_UNSPECIFIED = 0;
   STORAGE_OP_LSTAT = 1; // path; attr
   STORAGE_OP_FSTAT = 2; // handle; attr
-  STORAGE_OP_SETATTR = 3; // path, handle (0 for none), setattr; attr
+  STORAGE_OP_SETATTR = 3; // handle, or path when handle is 0; setattr; attr
   STORAGE_OP_READDIR = 4; // path; entries
   STORAGE_OP_OPEN = 5; // path, flags; handle
   STORAGE_OP_CREATE = 6; // path, flags, mode; handle, attr

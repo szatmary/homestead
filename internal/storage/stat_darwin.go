@@ -4,6 +4,8 @@ import (
 	"os"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
@@ -44,4 +46,34 @@ func statfsOf(dir *os.File) (*pb.StorageStatfs, error) {
 		NameLen: nameMax,
 		Frsize:  st.Bsize,
 	}, nil
+}
+
+// setTimes sets the access and modification times of file, in Unix
+// nanoseconds; a nil one is left as it is. macOS's futimes takes
+// microseconds, and leaves no time as it is, so a time left is read first. A
+// Mac keeps no paired storage (the design's non-goals): this serves the tests
+// run on one.
+func setTimes(file *os.File, atime, mtime *int64) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	a, m := st.Atimespec.Nano(), st.Mtimespec.Nano()
+	if atime != nil {
+		a = *atime
+	}
+	if mtime != nil {
+		m = *mtime
+	}
+	tv := []unix.Timeval{unix.NsecToTimeval(a), unix.NsecToTimeval(m)}
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var setErr error
+	if err := conn.Control(func(fd uintptr) { setErr = unix.Futimes(int(fd), tv) }); err != nil {
+		return err
+	}
+	return setErr
 }

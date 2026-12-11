@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
@@ -179,6 +180,38 @@ func TestTruncateBySetattr(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "h" {
 		t.Fatalf("the file holds %q (%v), want h", data, err)
+	}
+}
+
+// A setattr by handle changes the open file alone, its times included, though
+// the file has no name: the folder is left as it was.
+func TestSetattrByHandleOfUnlinkedFile(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	fh, _, err := f.create("tmp", writable, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.remove("tmp"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, mtime := uint32(0o600), time.Unix(1_600_000_000, 123_456_000)
+	attr, err := f.setattr("", fh, &pb.StorageSetattr{Mode: &mode, MtimeUnixNano: new(mtime.UnixNano())})
+	if err != nil {
+		t.Fatalf("setattr by the handle of an unlinked file = %v", err)
+	}
+	if attr.GetMode()&0o7777 != mode || attr.GetMtimeUnixNano() != mtime.UnixNano() || attr.GetNlink() != 0 {
+		t.Errorf("setattr answered mode %o, mtime %d, nlink %d; want %o, %d, 0", attr.GetMode()&0o7777, attr.GetMtimeUnixNano(), attr.GetNlink(), mode, mtime.UnixNano())
+	}
+	after, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the folder went from %v, %v to %v, %v; want it untouched", before.Mode(), before.ModTime(), after.Mode(), after.ModTime())
 	}
 }
 

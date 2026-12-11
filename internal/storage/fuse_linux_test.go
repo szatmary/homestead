@@ -4,6 +4,8 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +13,9 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
@@ -77,6 +82,63 @@ func TestMountOwnerIsCaller(t *testing.T) {
 	}
 	if uid, gid := ownerOf(t, file); [2]uint32{uid, gid} != me {
 		t.Errorf("after chown, the file is owned by %d:%d, want the caller still", uid, gid)
+	}
+}
+
+// A file unlinked while open keeps attributes of its own: fchmod, futimens
+// and the times the write-back cache sends at close reach the open file,
+// never the folder; and reopening it by /proc fails, rather than open the
+// folder.
+func TestUnlinkedOpenFile(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	mnt := mountTest(t, folder)
+	name := filepath.Join(mnt, "tmp")
+	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := file.WriteString("unlinked"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Chmod(0o600); err != nil {
+		t.Fatalf("fchmod = %v", err)
+	}
+	mtime := time.Unix(1_600_000_000, 123_456_000)
+	tv := unix.NsecToTimeval(mtime.UnixNano())
+	if err := unix.Futimes(int(file.Fd()), []unix.Timeval{tv, tv}); err != nil {
+		t.Fatalf("futimes = %v", err)
+	}
+	if info, err := file.Stat(); err != nil || info.Mode() != 0o600 || !info.ModTime().Equal(mtime) {
+		t.Errorf("fstat = %v, %v; want mode 0600, modified at %v", info, err, mtime)
+	}
+	if reopened, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", file.Fd())); !errors.Is(err, syscall.ENOENT) {
+		if err == nil {
+			reopened.Close()
+		}
+		t.Errorf("reopening the unlinked file by /proc = %v, want ENOENT", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close = %v", err)
+	}
+
+	after, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the folder went from %v, %v to %v, %v; want it untouched", before.Mode(), before.ModTime(), after.Mode(), after.ModTime())
+	}
+	if err := os.WriteFile(filepath.Join(mnt, "after"), []byte("x"), 0o600); err != nil {
+		t.Errorf("a file made afterwards = %v", err)
 	}
 }
 

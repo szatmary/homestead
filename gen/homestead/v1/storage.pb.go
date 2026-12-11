@@ -30,7 +30,7 @@ const (
 	StorageOp_STORAGE_OP_UNSPECIFIED StorageOp = 0
 	StorageOp_STORAGE_OP_LSTAT       StorageOp = 1  // path; attr
 	StorageOp_STORAGE_OP_FSTAT       StorageOp = 2  // handle; attr
-	StorageOp_STORAGE_OP_SETATTR     StorageOp = 3  // path, handle (0 for none), setattr; attr
+	StorageOp_STORAGE_OP_SETATTR     StorageOp = 3  // handle, or path when handle is 0; setattr; attr
 	StorageOp_STORAGE_OP_READDIR     StorageOp = 4  // path; entries
 	StorageOp_STORAGE_OP_OPEN        StorageOp = 5  // path, flags; handle
 	StorageOp_STORAGE_OP_CREATE      StorageOp = 6  // path, flags, mode; handle, attr

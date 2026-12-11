@@ -346,30 +346,28 @@ func (f *folder) release(fh uint64) error {
 	return file.Close()
 }
 
-// setattr changes the attributes of the file at path, or open under fh when
-// fh isn't 0, as sa asks: its mode, then its size, then its times. A file's
-// owner is never changed.
+// setattr changes the attributes of the file open under fh, or, when fh is
+// 0, of the file at path, as sa asks: its mode, then its size, then its
+// times. With a handle, path isn't used: a file unlinked while open has none.
+// A file's owner is never changed.
 func (f *folder) setattr(path string, fh uint64, sa *pb.StorageSetattr) (*pb.StorageAttr, error) {
-	var file *os.File
 	if fh != 0 {
-		var err error
-		if file, err = f.file(fh); err != nil {
+		file, err := f.file(fh)
+		if err != nil {
 			return nil, err
 		}
+		if err := setOpenAttr(file, sa); err != nil {
+			return nil, err
+		}
+		return f.fstat(fh)
 	}
 	if sa.Mode != nil {
-		var err error
-		if file != nil {
-			err = file.Chmod(fileMode(sa.GetMode()))
-		} else {
-			err = f.root.Chmod(path, fileMode(sa.GetMode()))
-		}
-		if err != nil {
+		if err := f.root.Chmod(path, fileMode(sa.GetMode())); err != nil {
 			return nil, err
 		}
 	}
 	if sa.Size != nil {
-		if err := f.truncate(path, file, int64(sa.GetSize())); err != nil {
+		if err := f.truncate(path, int64(sa.GetSize())); err != nil {
 			return nil, err
 		}
 	}
@@ -386,18 +384,31 @@ func (f *folder) setattr(path string, fh uint64, sa *pb.StorageSetattr) (*pb.Sto
 			return nil, err
 		}
 	}
-	if file != nil {
-		return f.fstat(fh)
-	}
 	return f.lstat(path)
 }
 
-// truncate sets the size of file, or of the file at path when file is nil.
-// os.Root has no Truncate, so the file is opened.
-func (f *folder) truncate(path string, file *os.File, size int64) error {
-	if file != nil {
-		return file.Truncate(size)
+// setOpenAttr changes the attributes of file as sa asks: its mode, then its
+// size, then its times.
+func setOpenAttr(file *os.File, sa *pb.StorageSetattr) error {
+	if sa.Mode != nil {
+		if err := file.Chmod(fileMode(sa.GetMode())); err != nil {
+			return err
+		}
 	}
+	if sa.Size != nil {
+		if err := file.Truncate(int64(sa.GetSize())); err != nil {
+			return err
+		}
+	}
+	if sa.AtimeUnixNano != nil || sa.MtimeUnixNano != nil {
+		return setTimes(file, sa.AtimeUnixNano, sa.MtimeUnixNano)
+	}
+	return nil
+}
+
+// truncate sets the size of the file at path. os.Root has no Truncate, so the
+// file is opened.
+func (f *folder) truncate(path string, size int64) error {
 	file, err := f.root.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return err

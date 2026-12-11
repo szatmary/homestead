@@ -713,7 +713,7 @@ export enum StorageOp {
   FSTAT = 2,
 
   /**
-   * path, handle (0 for none), setattr; attr
+   * handle, or path when handle is 0; setattr; attr
    *
    * @generated from enum value: STORAGE_OP_SETATTR = 3;
    */
