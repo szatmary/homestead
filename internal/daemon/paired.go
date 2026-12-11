@@ -38,6 +38,25 @@ import (
 // pairedCallTimeout bounds each call tendPaired makes of a storage node.
 const pairedCallTimeout = 10 * time.Second
 
+// storageClientTimeout bounds each call of the storage-client on its socket,
+// which answers at once, from memory (callClient). A hung client fails the
+// first call a Hold makes of it, which may wait behind the seed task's: it
+// holds a pass up for PassInterval at most.
+const storageClientTimeout = workload.PassInterval / 2
+
+// callClient makes call, a call of the storage-client, with req, bounded by
+// storageClientTimeout: a client that hangs fails the call, and only the
+// containers with paired storage wait (callStorage), not the whole pass.
+func callClient[Req, Resp any](ctx context.Context, c *Core, call func(context.Context, *Req) (*Resp, error), req *Req) (*Resp, error) {
+	ctx, cancel := c.withTimeout(ctx, storageClientTimeout)
+	defer cancel()
+	resp, err := call(ctx, req)
+	if err != nil && errors.Is(context.Cause(ctx), errTimedOut) {
+		err = fmt.Errorf("no answer within %v: %w", storageClientTimeout, err)
+	}
+	return resp, err
+}
+
 // pairedStorage is the Core's workload.Storage: the storage-client on its
 // socket in the data directory, and whether the gate has learned what it
 // holds.
@@ -103,7 +122,7 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 		req.Mounts = append(req.Mounts, m)
 		asked = append(asked, s)
 	}
-	resp, err := p.client.Sync(ctx, req)
+	resp, err := callClient(ctx, p.c, p.client.Sync, req)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: sync the storage-client: %w", err)
 	}
@@ -245,7 +264,7 @@ func (p *pairedStorage) seedLocked(ctx context.Context) error {
 	}
 	var held []uuid.UUID
 	if running {
-		resp, err := p.client.Held(ctx, &pb.StorageClientServiceHeldRequest{})
+		resp, err := callClient(ctx, p.c, p.client.Held, &pb.StorageClientServiceHeldRequest{})
 		if err != nil {
 			return fmt.Errorf("daemon: ask the storage-client what it holds: %w", err)
 		}
@@ -266,7 +285,7 @@ func (p *pairedStorage) release(ctx context.Context) error {
 	if running, err := p.clientRuns(); err != nil || !running {
 		return err
 	}
-	if _, err := p.client.Sync(ctx, &pb.StorageClientServiceSyncRequest{}); err != nil {
+	if _, err := callClient(ctx, p.c, p.client.Sync, &pb.StorageClientServiceSyncRequest{}); err != nil {
 		return fmt.Errorf("daemon: have the storage-client let go of every mount: %w", err)
 	}
 	return nil

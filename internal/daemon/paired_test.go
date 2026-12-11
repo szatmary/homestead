@@ -27,6 +27,7 @@ import (
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // pairedFile is the file of a container whose paths are paired storage kept
@@ -186,9 +187,33 @@ func (f *fakeStorageClient) Held(context.Context, *pb.StorageClientServiceHeldRe
 	return &pb.StorageClientServiceHeldResponse{Mounts: f.holds}, nil
 }
 
+// hungStorageClient is a storage-client that never answers the call hang,
+// "Held" or "Sync", until the call's context ends; it answers Held at once
+// otherwise, holding nothing. It sends each call it takes on calls.
+type hungStorageClient struct {
+	pbconnect.UnimplementedStorageClientServiceHandler
+	hang  string
+	calls chan string
+}
+
+func (h *hungStorageClient) Held(ctx context.Context, _ *pb.StorageClientServiceHeldRequest) (*pb.StorageClientServiceHeldResponse, error) {
+	h.calls <- "Held"
+	if h.hang == "Held" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return &pb.StorageClientServiceHeldResponse{}, nil
+}
+
+func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
+	h.calls <- "Sync"
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 // serveStorageClient serves f on the storage-client's socket in dir until the
 // test ends.
-func serveStorageClient(t *testing.T, dir string, f *fakeStorageClient) {
+func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) {
 	t.Helper()
 	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
 	if err != nil {
@@ -302,6 +327,60 @@ func TestStorageDetails(t *testing.T) {
 	}
 	if calls := engineOf(core).Take(); !slices.Contains(calls, "StartStorageClient") {
 		t.Errorf("the engine's calls are %q, want the storage-client started", calls)
+	}
+}
+
+// A storage-client that never answers holds no pass up for long: each call of
+// it has a deadline, so a hung client blocks the containers with paired
+// storage alone, and every other container still runs. Before the gate is
+// seeded, Hold asks it what it holds (Held); then it syncs it (Sync).
+func TestHungStorageClientBlocksOnlyPairedContainers(t *testing.T) {
+	for _, hang := range []string{"Held", "Sync"} {
+		t.Run(hang, func(t *testing.T) {
+			fake := clock.NewFake(start)
+			core, dir := pairedCore(t, fake)
+			keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+			client := &hungStorageClient{hang: hang, calls: make(chan string, 8)}
+			serveStorageClient(t, dir, client)
+
+			r := core.reconciler
+			quadlet := []byte("[Container]\nImage=docker.io/library/busybox:1.37\n")
+			r.SetChecks(workloadtest.CanRun)
+			r.SetList([]workload.Spec{
+				{Name: "plain", Quadlet: quadlet},
+				{Name: "web", Quadlet: quadlet, Paired: &workload.Paired{Node: keeper, Paths: []string{"/data"}, Record: uuid.New(), Prepared: true}},
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			ran := make(chan error, 1)
+			go func() { ran <- r.Run(ctx) }()
+			defer func() {
+				cancel()
+				<-ran
+			}()
+
+			const wait = 10 * time.Second
+			for call := ""; call != hang; {
+				select {
+				case call = <-client.calls:
+				case <-time.After(wait):
+					t.Fatalf("the storage-client wasn't called %s within %v", hang, wait)
+				}
+			}
+			fake.Advance(storageClientTimeout)
+			var statuses []workload.Status
+			for deadline := time.Now().Add(wait); len(statuses) < 2; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("with the storage-client hung in %s, the pass reported nothing within %v: the engine's calls are %q", hang, wait, engineOf(core).Take())
+				}
+				statuses = r.Statuses()
+			}
+			if s := statuses[0]; s.Name != "plain" || s.State != workload.StateRunning {
+				t.Errorf("plain's status is %+v, want running", s)
+			}
+			if s := statuses[1]; s.Name != "web" || s.State != workload.StateBlocked || s.Detail != "waiting for its storage: the storage client doesn't answer" {
+				t.Errorf("web's status is %+v, want blocked, as the storage client doesn't answer", s)
+			}
+		})
 	}
 }
 
