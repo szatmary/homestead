@@ -312,6 +312,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: start;
+    align-content: start;
     gap: 0.25rem 0.5rem;
     padding: 0.75rem 0.9rem;
     border-radius: var(--radius);
