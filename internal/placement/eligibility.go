@@ -6,6 +6,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // whyNotEligible says why a container cannot run on a node at all, or ""
@@ -30,8 +31,7 @@ func whyCannotRun(n Node, c Container) string {
 		return "not in this container's node list"
 	}
 	if n.OS != "linux" {
-		// The same sentence the workload engine and Doctor use.
-		return "can't run here: containers run on Linux nodes only, for now"
+		return "can't run here: " + workload.LinuxOnly
 	}
 	if !runsOn(c, n) {
 		return fmt.Sprintf("can't run here: the image has no %s/%s build", n.OS, n.Arch)

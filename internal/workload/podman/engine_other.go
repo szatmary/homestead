@@ -11,7 +11,7 @@ import (
 	"github.com/szatmary/homestead/internal/workload"
 )
 
-var errNotLinux = errors.New("containers run on Linux nodes only, for now")
+var errNotLinux = errors.New(workload.LinuxOnly)
 
 // engine is what a node that is not Linux has: it runs nothing.
 type engine struct{}

@@ -14,6 +14,11 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 )
 
+// LinuxOnly says why a node that is not Linux runs no containers: its
+// engine's error and its Doctor note, and the leader's reason for placing no
+// copy there.
+const LinuxOnly = "containers run on Linux nodes only, for now"
+
 // State is the state of a container on a node, as the node reports it.
 type State int
 
