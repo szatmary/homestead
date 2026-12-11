@@ -87,7 +87,7 @@ var sample = nodeinfo.Usage{
 	CPUPercent: 12.5,
 	MemUsed:    3 << 30,
 	Disks:      []nodeinfo.DiskUsage{{Mount: "/", Available: true, Used: 40 << 30, Total: 100 << 30}, {Mount: "/data", Available: true, Used: 1, Total: 2}, {Mount: "/backup"}},
-	GPU:        nodeinfo.GPUUsage{Available: true, Percent: 7.25, MemUsed: 512 << 20},
+	GPU:        nodeinfo.GPUUsage{Available: true, Percent: 7.25, MemUsed: new(uint64(512 << 20))},
 }
 
 // report is the report of a node of capability tier tier that says it is

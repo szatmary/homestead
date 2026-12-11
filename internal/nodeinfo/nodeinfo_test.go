@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -36,9 +37,36 @@ func TestParseNvidiaSMI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := GPUUsage{Available: true, Percent: 37, MemUsed: 2048 << 20}
-	if got != want {
+	want := GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20))}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A GPU that shares the machine's memory (NVIDIA's GB10, on spark) reports
+// its memory used as [N/A]: its reading keeps its use, with no memory figure.
+func TestParseNvidiaSMISharedMemory(t *testing.T) {
+	got, err := parseNvidiaSMI([]byte("96, [N/A]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (GPUUsage{Available: true, Percent: 96}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if _, err := parseNvidiaSMI([]byte("[N/A], 10\n")); err == nil {
+		t.Fatal("a GPU whose use is not available read without an error")
+	}
+	// Only nvidia-smi's own marker means no figure: other text is an error.
+	if _, err := parseNvidiaSMI([]byte("96, [Not Supported]\n")); err == nil {
+		t.Fatal("memory used of [Not Supported] read without an error")
+	}
+	// A GPU whose memory is all free has a figure of zero, not none.
+	got, err = parseNvidiaSMI([]byte("0, 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MemUsed == nil || *got.MemUsed != 0 {
+		t.Fatalf("memory used of 0 MiB = %v, want a figure of 0", got.MemUsed)
 	}
 }
 
@@ -47,7 +75,7 @@ func TestParseNvidiaSMIUsesFirstGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Percent != 5 || got.MemUsed != 10<<20 {
+	if got.Percent != 5 || got.MemUsed == nil || *got.MemUsed != 10<<20 {
 		t.Fatalf("got %+v, want first GPU", got)
 	}
 }
@@ -66,8 +94,8 @@ func TestParseIoreg(t *testing.T) {
 	if !got.Available || got.Percent < 0 || got.Percent > 100 {
 		t.Fatalf("got %+v, want available with percent in 0..100", got)
 	}
-	if got.MemUsed != 448610304 {
-		t.Fatalf("MemUsed = %d, want 448610304 (the \"In use system memory\" value, not the driver one)", got.MemUsed)
+	if got.MemUsed == nil || *got.MemUsed != 448610304 {
+		t.Fatalf("MemUsed = %v, want 448610304 (the \"In use system memory\" value, not the driver one)", got.MemUsed)
 	}
 }
 
@@ -91,8 +119,8 @@ func TestParseAMD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := GPUUsage{Available: true, Percent: 42, MemUsed: 1 << 30}
-	if got != want {
+	want := GPUUsage{Available: true, Percent: 42, MemUsed: new(uint64(1 << 30))}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	if _, err := parseAMD([]byte("x"), []byte("1")); err == nil {
@@ -123,7 +151,7 @@ func TestSamplerSurvivesFailingGPU(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sample %d: %v", i, err)
 		}
-		if u.GPU.Available || u.GPU.Percent != 0 || u.GPU.MemUsed != 0 {
+		if u.GPU.Available || u.GPU.Percent != 0 || u.GPU.MemUsed != nil {
 			t.Fatalf("sample %d: GPU = %+v, want unavailable", i, u.GPU)
 		}
 		if unreadable.GPU == nil || unreadable.GPU.Error() != "gpu exploded" {
@@ -342,7 +370,7 @@ func TestDetectGPUReadsOnThisMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !u.Available && (u.Percent != 0 || u.MemUsed != 0) {
+	if !u.Available && (u.Percent != 0 || u.MemUsed != nil) {
 		t.Fatalf("unavailable GPU carries values: %+v", u)
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && !u.Available {

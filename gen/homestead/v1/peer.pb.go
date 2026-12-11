@@ -1768,10 +1768,12 @@ func (x *DiskUsage) GetAvailable() bool {
 }
 
 type GPUUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Available     bool                   `protobuf:"varint,1,opt,name=available,proto3" json:"available,omitempty"`
-	Percent       float64                `protobuf:"fixed64,2,opt,name=percent,proto3" json:"percent,omitempty"`
-	MemUsed       uint64                 `protobuf:"varint,3,opt,name=mem_used,json=memUsed,proto3" json:"mem_used,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Available bool                   `protobuf:"varint,1,opt,name=available,proto3" json:"available,omitempty"`
+	Percent   float64                `protobuf:"fixed64,2,opt,name=percent,proto3" json:"percent,omitempty"`
+	// Absent for a GPU with no memory of its own to report: one that shares
+	// the machine's memory.
+	MemUsed       *uint64 `protobuf:"varint,3,opt,name=mem_used,json=memUsed,proto3,oneof" json:"mem_used,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1821,8 +1823,8 @@ func (x *GPUUsage) GetPercent() float64 {
 }
 
 func (x *GPUUsage) GetMemUsed() uint64 {
-	if x != nil {
-		return x.MemUsed
+	if x != nil && x.MemUsed != nil {
+		return *x.MemUsed
 	}
 	return 0
 }
@@ -1943,11 +1945,12 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x12\n" +
 	"\x04used\x18\x02 \x01(\x04R\x04used\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x04R\x05total\x12\x1c\n" +
-	"\tavailable\x18\x04 \x01(\bR\tavailable\"]\n" +
+	"\tavailable\x18\x04 \x01(\bR\tavailable\"o\n" +
 	"\bGPUUsage\x12\x1c\n" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
-	"\apercent\x18\x02 \x01(\x01R\apercent\x12\x19\n" +
-	"\bmem_used\x18\x03 \x01(\x04R\amemUsed2\x82\x06\n" +
+	"\apercent\x18\x02 \x01(\x01R\apercent\x12\x1e\n" +
+	"\bmem_used\x18\x03 \x01(\x04H\x00R\amemUsed\x88\x01\x01B\v\n" +
+	"\t_mem_used2\x82\x06\n" +
 	"\vPeerService\x12L\n" +
 	"\tHeartbeat\x12\x1e.homestead.v1.HeartbeatRequest\x1a\x1f.homestead.v1.HeartbeatResponse\x12@\n" +
 	"\x05Merge\x12\x1a.homestead.v1.MergeRequest\x1a\x1b.homestead.v1.MergeResponse\x12R\n" +
@@ -2076,6 +2079,7 @@ func file_homestead_v1_peer_proto_init() {
 	}
 	file_homestead_v1_public_proto_init()
 	file_homestead_v1_records_proto_init()
+	file_homestead_v1_peer_proto_msgTypes[31].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

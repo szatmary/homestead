@@ -46,7 +46,7 @@ func parseIoreg(out []byte) (GPUUsage, error) {
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("ioreg in-use memory: %w", err)
 	}
-	return GPUUsage{Available: true, Percent: percent, MemUsed: used}, nil
+	return GPUUsage{Available: true, Percent: percent, MemUsed: &used}, nil
 }
 
 // parseIoregModel returns the accelerator's "model" property, or "" when the

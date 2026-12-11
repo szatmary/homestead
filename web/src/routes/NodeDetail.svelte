@@ -140,7 +140,9 @@
                   <dd class="wide">{gpu(usage.gpu)}</dd>
                 {/if}
               </div>
-              {#if usage.gpu.reading.case === "measured"}
+              <!-- A GPU that shares the machine's memory has none of its own:
+                   Memory above counts it. -->
+              {#if usage.gpu.reading.case === "measured" && usage.gpu.reading.value.memUsedBytes !== undefined}
                 <div>
                   <dt>GPU memory</dt>
                   <dd class="wide">{bytes(usage.gpu.reading.value.memUsedBytes)}</dd>

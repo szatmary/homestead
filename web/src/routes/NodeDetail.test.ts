@@ -250,6 +250,18 @@ describe("NodeDetail", () => {
     expect(usage.queryByText(/^Last reported/)).toBeNull();
   });
 
+  it("draws the hour of a GPU that shares the machine's memory, with no GPU memory of its own", async () => {
+    const snapshot = fixtureSnapshot();
+    for (const node of snapshot.nodes) {
+      const reading = node.id === LEADER_ID ? node.usage?.gpu?.reading : undefined;
+      if (reading?.case === "measured") reading.value.memUsedBytes = undefined;
+    }
+    await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    expect(await usage.findByRole("img", { name: /^GPU over the last hour, \d+% to \d+%$/ })).toBeTruthy();
+    expect(usage.queryByText("GPU memory")).toBeNull();
+  });
+
   it("says when an offline node last reported its usage, and that its lines end then", async () => {
     const at = new Date(2026, 11, 4, 9, 12);
     const snapshot = fixtureSnapshot();
