@@ -152,9 +152,9 @@ type node struct {
 	dir     string // its directory in sysfs
 	refused string // why it can't be shared; "" if it can be
 	// dropped says it is never given, and refuses nothing: a GPU's card
-	// node, which drives the host's displays, or a SCSI device's bsg node,
-	// which its scsi_generic node stands for, and whose name AddDevice=
-	// can't take.
+	// node, which drives the host's displays, or a node whose name holds
+	// ':', which AddDevice= can't take, as a SCSI device's bsg node, which
+	// its scsi_generic node stands for, or an IIO sensor's /dev/iio:device0.
 	dropped bool
 }
 
@@ -201,7 +201,7 @@ func (r *reader) node(link string) (n node, listed bool, err error) {
 		}
 	}
 	n = node{Node: Node{Path: "/dev/" + name, Subsystem: subsystem}, dir: dir}
-	n.dropped = subsystem == "bsg" || subsystem == "drm" && !strings.HasPrefix(path.Base(name), "renderD")
+	n.dropped = strings.Contains(name, ":") || subsystem == "drm" && !strings.HasPrefix(path.Base(name), "renderD")
 	n.refused, err = r.refusal(n)
 	return n, err == nil, err
 }

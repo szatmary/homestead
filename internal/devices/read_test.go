@@ -440,6 +440,19 @@ func TestReadSkipsVanished(t *testing.T) {
 	}
 }
 
+// A node whose name holds ':', as an IIO sensor's /dev/iio:device0, is never
+// given, as AddDevice= can't take its name: a device with no other node isn't
+// listed.
+func TestReadDropsNamesWithColons(t *testing.T) {
+	const adc = "platform/soc/3f804000.i2c/i2c-1/1-0048"
+	got := read(t,
+		char(adc+"/iio:device0", "iio:device0", "iio", adc),
+		[]string{driver(adc, "ads1015")},
+		char("platform/soc/3f200000.gpio/gpiochip0", "gpiochip0", "gpio", ""),
+	)
+	wantDevices(t, got, []Device{{Kind: KindGPIO, Name: "gpiochip0", Path: "platform/soc/3f200000.gpio/gpiochip0", Nodes: []Node{{"/dev/gpiochip0", "gpio"}}}})
+}
+
 // A file where sysfs has a link, as a device link or a driver link, is no
 // link: the node is listed, on any file system.
 func TestReadNotALink(t *testing.T) {
