@@ -419,7 +419,7 @@ func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
 func TestPodmanCheckMissingOnDebianIsFixedByHomesteadFix(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
-	writeRoot(t, e.root, "/etc/os-release", "ID=debian\n")
+	writeRoot(t, e.root, "/etc/os-release", "ID=debian\nVERSION_ID=\"13\"\n")
 	c := e.podmanCheck(context.Background())
 	if c.OK || c.Found != "not installed" || c.Fix != "sudo homestead fix" {
 		t.Errorf("check = %+v, want not installed, fixed by sudo homestead fix", c)

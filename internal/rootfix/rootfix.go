@@ -22,16 +22,39 @@ const (
 	Uidmap         // newuidmap and newgidmap
 )
 
+// minPodman is, by OS ID, the first release of the OS whose own Podman is 4.4
+// or later, as "major.minor" of its VERSION_ID.
+var minPodman = map[string][2]int{
+	"debian":   {13, 0},
+	"raspbian": {13, 0},
+	"ubuntu":   {24, 4},
+	"fedora":   {40, 0},
+}
+
 // InstallCommands returns the commands that install p on the OS that osRelease
-// (the content of /etc/os-release) describes, by the ID and ID_LIKE in it. It
-// returns false for an OS it does not know.
+// (the content of /etc/os-release) describes. It returns false for an OS it
+// does not know, and for Podman where the OS's own Podman is older than 4.4:
+// by its ID and VERSION_ID alone, since a system known only through ID_LIKE has
+// a version number of its own. The other packages are known by ID_LIKE too.
 func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
+	var id, versionID string
 	var ids []string
 	for _, line := range strings.Split(string(osRelease), "\n") {
 		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && (key == "ID" || key == "ID_LIKE") {
-			ids = append(ids, strings.Fields(strings.Trim(val, `"'`))...)
+		val = strings.Trim(val, `"'`)
+		switch {
+		case !ok:
+		case key == "ID":
+			id = val
+			ids = append(ids, strings.Fields(val)...)
+		case key == "ID_LIKE":
+			ids = append(ids, strings.Fields(val)...)
+		case key == "VERSION_ID":
+			versionID = val
 		}
+	}
+	if p == Podman && !newEnough(id, versionID) {
+		return nil, false
 	}
 	for _, id := range ids {
 		switch id {
@@ -50,6 +73,21 @@ func InstallCommands(osRelease []byte, p Package) ([][]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// newEnough says whether the OS with this ID and VERSION_ID has a Podman of
+// 4.4 or later of its own.
+func newEnough(id, versionID string) bool {
+	min, ok := minPodman[id]
+	if !ok {
+		return false
+	}
+	var major, minor int
+	n, _ := fmt.Sscanf(versionID, "%d.%d", &major, &minor)
+	if n == 0 {
+		return false // no VERSION_ID, or one that is not a number
+	}
+	return major > min[0] || (major == min[0] && minor >= min[1])
 }
 
 // PortCommands returns the commands that lower the first port that a process

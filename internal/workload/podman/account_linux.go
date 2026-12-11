@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/rootfix"
 )
 
 const (
@@ -146,7 +148,8 @@ func (e *engine) lingerCheck() doctor.Check {
 
 // userNamespacesCheck is the Doctor's check that Podman can make a user
 // namespace for a container, by making one for a command that does nothing.
-// When it cannot, the fix is by the cause.
+// When it cannot, the fix is by the cause: no Podman and a process of root's
+// are other checks' failures, and are named so.
 func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	c := doctor.Check{Name: "User namespaces"}
 	ctx, cancel := context.WithTimeout(ctx, namespacesTimeout)
@@ -156,32 +159,49 @@ func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 		c.OK, c.Found = true, "allowed"
 		return c
 	}
-	c.Found, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if c.Found == "" {
-		c.Found = err.Error()
-	}
 	switch {
-	case e.lookPathMissing("newuidmap"):
-		c.Fix = fixFix
-	case e.maxUserNamespaces() == "0":
-		c.Fix = "set user.max_user_namespaces above 0; every account gets them"
+	case errors.Is(err, exec.ErrNotFound):
+		c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
+	case e.euid == 0:
+		c.Found, c.Fix = "runs as root", installFix
 	default:
-		c.Fix = "Ubuntu's AppArmor may block Podman: see its podman profile"
+		c.Found, c.Fix = lastLine(out, err), e.namespacesFix()
 	}
 	return c
 }
 
-// lookPathMissing says whether the command is not on the path.
-func (e *engine) lookPathMissing(command string) bool {
-	_, err := e.lookPath(command)
-	return err != nil
+// lastLine is the last line of out that is not empty, where Podman ends with
+// its error after any warnings; with none, the error.
+func lastLine(out []byte, err error) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		return last
+	}
+	return err.Error()
 }
 
-// maxUserNamespaces reads the limit on user namespaces, "" if it is not there.
-func (e *engine) maxUserNamespaces() string {
-	text, err := os.ReadFile(e.rootPath("/proc/sys/user/max_user_namespaces"))
-	if err != nil {
-		return ""
+// namespacesFix is the fix for a user namespace that Podman cannot make, by
+// the cause: no newuidmap, no namespaces in the kernel, or a limit of 0; else
+// Ubuntu's AppArmor, which refuses them to a program it has a profile for.
+func (e *engine) namespacesFix() string {
+	if _, err := e.lookPath("newuidmap"); err != nil {
+		osRelease, err := os.ReadFile(e.rootPath("/etc/os-release"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "install newuidmap; the node's OS is unknown, as " + err.Error()
+		}
+		if _, ok := rootfix.InstallCommands(osRelease, rootfix.Uidmap); ok {
+			return fixFix
+		}
+		return "install newuidmap"
 	}
-	return strings.TrimSpace(string(text))
+	limit, err := os.ReadFile(e.rootPath("/proc/sys/user/max_user_namespaces"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "kernel has no user namespaces"
+	case err != nil:
+		return "can't read max_user_namespaces: " + err.Error()
+	case strings.TrimSpace(string(limit)) == "0":
+		return "set user.max_user_namespaces above 0; every account gets them"
+	}
+	return "Ubuntu's AppArmor may block Podman: see its podman profile"
 }

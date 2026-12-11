@@ -266,7 +266,7 @@ func TestParsePodmanVersion(t *testing.T) {
 	}
 }
 
-const debianRelease = "PRETTY_NAME=\"Raspberry Pi OS\"\nID=debian\n"
+const debianRelease = "PRETTY_NAME=\"Raspberry Pi OS\"\nID=debian\nVERSION_ID=\"13\"\n"
 
 func TestPodmanCheck(t *testing.T) {
 	missing := &exec.Error{Name: "podman", Err: exec.ErrNotFound}

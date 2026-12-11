@@ -16,11 +16,17 @@ func TestInstallCommands(t *testing.T) {
 		name, release string
 		podman, uidm  [][]string
 	}{
-		{"Debian", "ID=debian\nVERSION_ID=12\n", apt("podman"), apt("uidmap")},
-		{"Ubuntu", "ID=ubuntu\nID_LIKE=debian\n", apt("podman"), apt("uidmap")},
-		{"Raspbian", "ID=raspbian\nID_LIKE=\"debian\"\n", apt("podman"), apt("uidmap")},
-		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", apt("podman"), apt("uidmap")},
-		{"Fedora", "ID=fedora\n",
+		{"Debian 12", "ID=debian\nVERSION_ID=\"12\"\n", nil, apt("uidmap")},
+		{"Debian 13", "ID=debian\nVERSION_ID=\"13\"\n", apt("podman"), apt("uidmap")},
+		{"Raspbian 12", "ID=raspbian\nID_LIKE=debian\nVERSION_ID=\"12\"\n", nil, apt("uidmap")},
+		{"Raspbian 13", "ID=raspbian\nID_LIKE=\"debian\"\nVERSION_ID=\"13\"\n", apt("podman"), apt("uidmap")},
+		{"Ubuntu 22.04", "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\n", nil, apt("uidmap")},
+		{"Ubuntu 24.04", "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n", apt("podman"), apt("uidmap")},
+		{"Mint by ID_LIKE", "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"22\"\n", nil, apt("uidmap")},
+		{"Debian without a version", "ID=debian\n", nil, apt("uidmap")},
+		{"Debian with an unparsable version", "ID=debian\nVERSION_ID=\"sid\"\n", nil, apt("uidmap")},
+		{"Fedora 39", "ID=fedora\nVERSION_ID=39\n", nil, [][]string{{"dnf", "install", "-y", "shadow-utils"}}},
+		{"Fedora 40", "ID=fedora\nVERSION_ID=40\n",
 			[][]string{{"dnf", "install", "-y", "podman"}},
 			[][]string{{"dnf", "install", "-y", "shadow-utils"}}},
 		{"Arch", "ID=arch\n", nil, nil},

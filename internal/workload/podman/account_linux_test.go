@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -109,41 +112,83 @@ func TestUserNamespacesCheck(t *testing.T) {
 	if c := e.userNamespacesCheck(context.Background()); c.Name != "User namespaces" || !c.OK {
 		t.Errorf("a working podman unshare = %+v, want OK", c)
 	}
-	if want := []string{"podman", "unshare", "true"}; len(ran) != 3 || ran[0] != want[0] || ran[1] != want[1] || ran[2] != want[2] {
+	if want := []string{"podman", "unshare", "true"}; !slices.Equal(ran, want) {
 		t.Errorf("ran %v, want %v", ran, want)
 	}
 
-	fail := func(e *engine) {
+	// Podman prints warnings before its error, and ends with the error.
+	const found = "Error: cannot clone: Operation not permitted"
+	failing := func(e *engine) {
 		e.run = func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("cannot clone: Operation not permitted\nmore\n"), errors.New("exit status 125")
+			return []byte("WARN[0000] \"/\" is not a shared mount\n" + found + "\n\n"), errors.New("exit status 125")
 		}
 	}
-	const found = "cannot clone: Operation not permitted"
+	hasUidmap := func(string) (string, error) { return "/usr/bin/newuidmap", nil }
+	noUidmap := func(string) (string, error) { return "", errors.New("not found") }
+	const debian13 = "ID=debian\nVERSION_ID=\"13\"\n"
 	for _, tc := range []struct {
 		name  string
 		setup func(e *engine)
+		found string
 		fix   string
 	}{
-		{"newuidmap missing", func(e *engine) {
-			e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
-		}, "sudo homestead fix"},
+		{"newuidmap missing on a system fix knows", func(e *engine) {
+			e.lookPath = noUidmap
+			writeRoot(t, e.root, "/etc/os-release", debian13)
+		}, found, "sudo homestead fix"},
+		{"newuidmap missing elsewhere", func(e *engine) {
+			e.lookPath = noUidmap
+			writeRoot(t, e.root, "/etc/os-release", "ID=arch\n")
+		}, found, "install newuidmap"},
 		{"turned off", func(e *engine) {
-			e.lookPath = func(string) (string, error) { return "/usr/bin/newuidmap", nil }
+			e.lookPath = hasUidmap
 			writeRoot(t, e.root, "/proc/sys/user/max_user_namespaces", "0\n")
-		}, "set user.max_user_namespaces above 0; every account gets them"},
+		}, found, "set user.max_user_namespaces above 0; every account gets them"},
+		{"the kernel has none", func(e *engine) { e.lookPath = hasUidmap }, found, "kernel has no user namespaces"},
+		{"the limit is unreadable", func(e *engine) {
+			e.lookPath = hasUidmap
+			if err := os.MkdirAll(e.rootPath("/proc/sys/user/max_user_namespaces"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, found, "can't read max_user_namespaces: "},
 		{"AppArmor", func(e *engine) {
-			e.lookPath = func(string) (string, error) { return "/usr/bin/newuidmap", nil }
+			e.lookPath = hasUidmap
 			writeRoot(t, e.root, "/proc/sys/user/max_user_namespaces", "31000\n")
-		}, "Ubuntu's AppArmor may block Podman: see its podman profile"},
+		}, found, "Ubuntu's AppArmor may block Podman: see its podman profile"},
+		{"podman is not installed", func(e *engine) {
+			e.run = func(context.Context, string, ...string) ([]byte, error) {
+				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
+			}
+			e.podmanPath = "homestead-no-such-podman"
+			writeRoot(t, e.root, "/etc/os-release", debian13)
+		}, "needs Podman", "sudo homestead fix"},
+		{"podman is not installed elsewhere", func(e *engine) {
+			e.run = func(context.Context, string, ...string) ([]byte, error) {
+				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
+			}
+			e.podmanPath = "homestead-no-such-podman"
+		}, "needs Podman", "install Podman 4.4 or later"},
+		{"runs as root", func(e *engine) {
+			e.euid = 0
+			e.lookPath = hasUidmap
+		}, "runs as root", "sudo homestead install"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := accountEngine(t)
-			fail(e)
+			failing(e)
 			tc.setup(e)
 			c := e.userNamespacesCheck(context.Background())
-			if c.OK || c.Found != found || c.Fix != tc.fix {
-				t.Errorf("userNamespacesCheck = %+v, want Found %q, Fix %q", c, found, tc.fix)
+			if c.OK || c.Found != tc.found || !strings.HasPrefix(c.Fix, tc.fix) || (!strings.HasSuffix(tc.fix, ": ") && c.Fix != tc.fix) {
+				t.Errorf("userNamespacesCheck = %+v, want Found %q, Fix %q", c, tc.found, tc.fix)
 			}
 		})
+	}
+
+	// Without output, Found is the error.
+	e = accountEngine(t)
+	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 125") }
+	e.lookPath = hasUidmap
+	if c := e.userNamespacesCheck(context.Background()); c.Found != "exit status 125" {
+		t.Errorf("Found = %q, want the error", c.Found)
 	}
 }
