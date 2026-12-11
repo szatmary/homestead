@@ -696,7 +696,7 @@ func (x *ReplicateResponse) GetRecords() []*Record {
 // Record is one versioned store record.
 type Record struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment or paired
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, paired or device
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`       // never empty
 	Value         []byte                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"` // the record's protobuf encoding; empty for a deleted record
 	Stamp         *Stamp                 `protobuf:"bytes,4,opt,name=stamp,proto3" json:"stamp,omitempty"`
@@ -1024,8 +1024,12 @@ type Heartbeat struct {
 	Version              string               `protobuf:"bytes,13,opt,name=version,proto3" json:"version,omitempty"`                                                                       // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
 	DiskEncryption       DiskEncryption       `protobuf:"varint,14,opt,name=disk_encryption,json=diskEncryption,proto3,enum=homestead.v1.DiskEncryption" json:"disk_encryption,omitempty"` // whether the sender's data-directory disk is encrypted, probed at its daemon start; UNSPECIFIED from a daemon built before this field
 	DiskEncryptionReason string               `protobuf:"bytes,15,opt,name=disk_encryption_reason,json=diskEncryptionReason,proto3" json:"disk_encryption_reason,omitempty"`               // why the sender can't tell; empty unless UNKNOWN
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// The sender's devices, as it last read them from sysfs, sorted by path.
+	// Empty for a node that isn't Linux, and from a daemon built before this
+	// field.
+	Devices       []*Device `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
@@ -1161,6 +1165,13 @@ func (x *Heartbeat) GetDiskEncryptionReason() string {
 		return x.DiskEncryptionReason
 	}
 	return ""
+}
+
+func (x *Heartbeat) GetDevices() []*Device {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
 }
 
 // HeartbeatCheck is one Doctor check on the sender.
@@ -1651,7 +1662,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xd1\x04\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\x81\x05\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -1668,7 +1679,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tworkloads\x18\f \x03(\v2\x1f.homestead.v1.HeartbeatWorkloadR\tworkloads\x12\x18\n" +
 	"\aversion\x18\r \x01(\tR\aversion\x12E\n" +
 	"\x0fdisk_encryption\x18\x0e \x01(\x0e2\x1c.homestead.v1.DiskEncryptionR\x0ediskEncryption\x124\n" +
-	"\x16disk_encryption_reason\x18\x0f \x01(\tR\x14diskEncryptionReason\"\x9b\x01\n" +
+	"\x16disk_encryption_reason\x18\x0f \x01(\tR\x14diskEncryptionReason\x12.\n" +
+	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\"\x9b\x01\n" +
 	"\x0eHeartbeatCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
@@ -1760,7 +1772,8 @@ var file_homestead_v1_peer_proto_goTypes = []any{
 	(*GPUUsage)(nil),               // 26: homestead.v1.GPUUsage
 	(*timestamppb.Timestamp)(nil),  // 27: google.protobuf.Timestamp
 	(DiskEncryption)(0),            // 28: homestead.v1.DiskEncryption
-	(WorkloadState)(0),             // 29: homestead.v1.WorkloadState
+	(*Device)(nil),                 // 29: homestead.v1.Device
+	(WorkloadState)(0),             // 30: homestead.v1.WorkloadState
 }
 var file_homestead_v1_peer_proto_depIdxs = []int32{
 	15, // 0: homestead.v1.MembersResponse.members:type_name -> homestead.v1.Record
@@ -1783,33 +1796,34 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	21, // 17: homestead.v1.Heartbeat.checks:type_name -> homestead.v1.HeartbeatCheck
 	22, // 18: homestead.v1.Heartbeat.workloads:type_name -> homestead.v1.HeartbeatWorkload
 	28, // 19: homestead.v1.Heartbeat.disk_encryption:type_name -> homestead.v1.DiskEncryption
-	29, // 20: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
-	27, // 21: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
-	27, // 22: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
-	27, // 23: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
-	25, // 24: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
-	26, // 25: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
-	18, // 26: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
-	9,  // 27: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
-	11, // 28: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
-	13, // 29: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
-	4,  // 30: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
-	7,  // 31: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
-	0,  // 32: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
-	2,  // 33: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
-	19, // 34: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
-	10, // 35: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
-	12, // 36: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
-	14, // 37: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
-	5,  // 38: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
-	8,  // 39: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
-	1,  // 40: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	3,  // 41: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
-	34, // [34:42] is the sub-list for method output_type
-	26, // [26:34] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	29, // 20: homestead.v1.Heartbeat.devices:type_name -> homestead.v1.Device
+	30, // 21: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
+	27, // 22: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
+	27, // 23: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
+	27, // 24: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
+	25, // 25: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
+	26, // 26: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
+	18, // 27: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
+	9,  // 28: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
+	11, // 29: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
+	13, // 30: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
+	4,  // 31: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
+	7,  // 32: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
+	0,  // 33: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
+	2,  // 34: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
+	19, // 35: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
+	10, // 36: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
+	12, // 37: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
+	14, // 38: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
+	5,  // 39: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
+	8,  // 40: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
+	1,  // 41: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
+	3,  // 42: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
+	35, // [35:43] is the sub-list for method output_type
+	27, // [27:35] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_peer_proto_init() }

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/records.proto.
  */
 export const file_homestead_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQilwIKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgSNQoPZGlza19lbmNyeXB0aW9uGAsgASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDCABKAki7gIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkSLgoKcmVtb3ZlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiagoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAEUglwbGFjZW1lbnQiqAIKEEFzc2lnbm1lbnRSZWNvcmQSDQoFbm9kZXMYASADKAkSKQoJcGxhdGZvcm1zGAIgAygLMhYuaG9tZXN0ZWFkLnYxLlBsYXRmb3JtEhcKD3BsYXRmb3Jtc19pbWFnZRgDIAEoCRIyCg5wbGF0Zm9ybXNfcmVhZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPcGxhdGZvcm1zX3RyaWVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9wbGF0Zm9ybXNfZXJyb3IYBiABKAkSKAoIdW5wbGFjZWQYByADKAsyFi5ob21lc3RlYWQudjEuVW5wbGFjZWQSFQoNcmVtb3ZlZF9ub2RlcxgIIAMoCSJSCgxQYWlyZWRSZWNvcmQSEQoJY29udGFpbmVyGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHY3JlYXRlZBgDIAMoCRINCgVlcmFzZRgEIAEoCCI1CghQbGF0Zm9ybRIKCgJvcxgBIAEoCRIMCgRhcmNoGAIgASgJEg8KB3ZhcmlhbnQYAyABKAkiKwoIVW5wbGFjZWQSDwoHbm9kZV9pZBgBIAEoCRIOCgZyZWFzb24YAiABKAkqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEAQq9QEKDVdvcmtsb2FkU3RhdGUSHgoaV09SS0xPQURfU1RBVEVfVU5TUEVDSUZJRUQQABIaChZXT1JLTE9BRF9TVEFURV9SVU5OSU5HEAESGwoXV09SS0xPQURfU1RBVEVfU1RBUlRJTkcQAhIaChZXT1JLTE9BRF9TVEFURV9TVE9QUEVEEAMSGQoVV09SS0xPQURfU1RBVEVfRkFJTEVEEAQSGgoWV09SS0xPQURfU1RBVEVfQkxPQ0tFRBAFEhwKGFdPUktMT0FEX1NUQVRFX05PX1JFUE9SVBAGEhoKFldPUktMT0FEX1NUQVRFX09GRkxJTkUQByqQAQoORGlza0VuY3J5cHRpb24SHwobRElTS19FTkNSWVBUSU9OX1VOU1BFQ0lGSUVEEAASHQoZRElTS19FTkNSWVBUSU9OX0VOQ1JZUFRFRBABEiEKHURJU0tfRU5DUllQVElPTl9OT1RfRU5DUllQVEVEEAISGwoXRElTS19FTkNSWVBUSU9OX1VOS05PV04QAypKCghGYWlsb3ZlchIYChRGQUlMT1ZFUl9VTlNQRUNJRklFRBAAEhEKDUZBSUxPVkVSX1NUQVkQARIRCg1GQUlMT1ZFUl9NT1ZFEAJCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQilwIKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgSNQoPZGlza19lbmNyeXB0aW9uGAsgASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDCABKAki7gIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkSLgoKcmVtb3ZlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiagoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAEUglwbGFjZW1lbnQi1QIKEEFzc2lnbm1lbnRSZWNvcmQSDQoFbm9kZXMYASADKAkSKQoJcGxhdGZvcm1zGAIgAygLMhYuaG9tZXN0ZWFkLnYxLlBsYXRmb3JtEhcKD3BsYXRmb3Jtc19pbWFnZRgDIAEoCRIyCg5wbGF0Zm9ybXNfcmVhZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPcGxhdGZvcm1zX3RyaWVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9wbGF0Zm9ybXNfZXJyb3IYBiABKAkSKAoIdW5wbGFjZWQYByADKAsyFi5ob21lc3RlYWQudjEuVW5wbGFjZWQSFQoNcmVtb3ZlZF9ub2RlcxgIIAMoCRIrCgdkZXZpY2VzGAkgAygLMhouaG9tZXN0ZWFkLnYxLkRldmljZVJlY29yZCItCgpEZXZpY2VOb2RlEgwKBHBhdGgYASABKAkSEQoJc3Vic3lzdGVtGAIgASgJIuIBCgZEZXZpY2USJgoEa2luZBgBIAEoDjIYLmhvbWVzdGVhZC52MS5EZXZpY2VLaW5kEgwKBG5hbWUYAiABKAkSDAoEcGF0aBgDIAEoCRIOCgZ2ZW5kb3IYBCABKAkSDwoHcHJvZHVjdBgFIAEoCRIOCgZzZXJpYWwYBiABKAkSDAoEcG9ydBgHIAEoCRIOCgZkcml2ZXIYCCABKAkSJwoFbm9kZXMYCSADKAsyGC5ob21lc3RlYWQudjEuRGV2aWNlTm9kZRILCgNjZGkYCiABKAkSDwoHcmVmdXNlZBgLIAEoCSKIAQoMRGV2aWNlUmVjb3JkEgwKBG5hbWUYASABKAkSDwoHbm9kZV9pZBgCIAEoCRIOCgZ2ZW5kb3IYAyABKAkSDwoHcHJvZHVjdBgEIAEoCRIOCgZzZXJpYWwYBSABKAkSDAoEcG9ydBgGIAEoCRIMCgRwYXRoGAcgASgJEgwKBG1hbnkYCCABKAgiUgoMUGFpcmVkUmVjb3JkEhEKCWNvbnRhaW5lchgBIAEoCRIPCgdub2RlX2lkGAIgASgJEg8KB2NyZWF0ZWQYAyADKAkSDQoFZXJhc2UYBCABKAgiNQoIUGxhdGZvcm0SCgoCb3MYASABKAkSDAoEYXJjaBgCIAEoCRIPCgd2YXJpYW50GAMgASgJIisKCFVucGxhY2VkEg8KB25vZGVfaWQYASABKAkSDgoGcmVhc29uGAIgASgJKnAKCU5vZGVTdGF0ZRIaChZOT0RFX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSTk9ERV9TVEFURV9QRU5ESU5HEAESFwoTTk9ERV9TVEFURV9BUFBST1ZFRBACEhYKEk5PREVfU1RBVEVfUkVNT1ZFRBADKnYKCFByaW9yaXR5EhgKFFBSSU9SSVRZX1VOU1BFQ0lGSUVEEAASEgoOUFJJT1JJVFlfTkVWRVIQARITCg9QUklPUklUWV9QUkVGRVIQAhITCg9QUklPUklUWV9OT1JNQUwQAxISCg5QUklPUklUWV9BVk9JRBAEKvUBCg1Xb3JrbG9hZFN0YXRlEh4KGldPUktMT0FEX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWV09SS0xPQURfU1RBVEVfUlVOTklORxABEhsKF1dPUktMT0FEX1NUQVRFX1NUQVJUSU5HEAISGgoWV09SS0xPQURfU1RBVEVfU1RPUFBFRBADEhkKFVdPUktMT0FEX1NUQVRFX0ZBSUxFRBAEEhoKFldPUktMT0FEX1NUQVRFX0JMT0NLRUQQBRIcChhXT1JLTE9BRF9TVEFURV9OT19SRVBPUlQQBhIaChZXT1JLTE9BRF9TVEFURV9PRkZMSU5FEAcqkAEKDkRpc2tFbmNyeXB0aW9uEh8KG0RJU0tfRU5DUllQVElPTl9VTlNQRUNJRklFRBAAEh0KGURJU0tfRU5DUllQVElPTl9FTkNSWVBURUQQARIhCh1ESVNLX0VOQ1JZUFRJT05fTk9UX0VOQ1JZUFRFRBACEhsKF0RJU0tfRU5DUllQVElPTl9VTktOT1dOEAMqSgoIRmFpbG92ZXISGAoURkFJTE9WRVJfVU5TUEVDSUZJRUQQABIRCg1GQUlMT1ZFUl9TVEFZEAESEQoNRkFJTE9WRVJfTU9WRRACKu8CCgpEZXZpY2VLaW5kEhsKF0RFVklDRV9LSU5EX1VOU1BFQ0lGSUVEEAASEwoPREVWSUNFX0tJTkRfVVNCEAESFgoSREVWSUNFX0tJTkRfU0VSSUFMEAISFAoQREVWSUNFX0tJTkRfR1BJTxADEhMKD0RFVklDRV9LSU5EX0kyQxAEEhMKD0RFVklDRV9LSU5EX1NQSRAFEhUKEURFVklDRV9LSU5EX1ZJREVPEAYSFQoRREVWSUNFX0tJTkRfU09VTkQQBxITCg9ERVZJQ0VfS0lORF9HUFUQCBIbChdERVZJQ0VfS0lORF9BQ0NFTEVSQVRPUhAJEhgKFERFVklDRV9LSU5EX1RWX1RVTkVSEAoSFwoTREVWSUNFX0tJTkRfT1BUSUNBTBALEhMKD0RFVklDRV9LSU5EX0tWTRAMEhgKFERFVklDRV9LSU5EX0RNQV9IRUFQEA0SFQoRREVWSUNFX0tJTkRfT1RIRVIQDkKtAQoQY29tLmhvbWVzdGVhZC52MUIMUmVjb3Jkc1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message homestead.v1.Disk
@@ -446,6 +446,15 @@ export type AssignmentRecord = Message<"homestead.v1.AssignmentRecord"> & {
    * @generated from field: repeated string removed_nodes = 8;
    */
   removedNodes: string[];
+
+  /**
+   * The shares its Device= lines name, in their order, as the leader held
+   * them when it placed the container: the nodes that run it need no device
+   * records.
+   *
+   * @generated from field: repeated homestead.v1.DeviceRecord devices = 9;
+   */
+  devices: DeviceRecord[];
 };
 
 /**
@@ -454,6 +463,199 @@ export type AssignmentRecord = Message<"homestead.v1.AssignmentRecord"> & {
  */
 export const AssignmentRecordSchema: GenMessage<AssignmentRecord> = /*@__PURE__*/
   messageDesc(file_homestead_v1_records, 9);
+
+/**
+ * DeviceNode is a device's node in /dev that a container may be given.
+ *
+ * @generated from message homestead.v1.DeviceNode
+ */
+export type DeviceNode = Message<"homestead.v1.DeviceNode"> & {
+  /**
+   * in /dev, such as "/dev/dri/renderD128"
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * its subsystem in sysfs, such as "drm"
+   *
+   * @generated from field: string subsystem = 2;
+   */
+  subsystem: string;
+};
+
+/**
+ * Describes the message homestead.v1.DeviceNode.
+ * Use `create(DeviceNodeSchema)` to create a new message.
+ */
+export const DeviceNodeSchema: GenMessage<DeviceNode> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 10);
+
+/**
+ * Device is one device that a node lists, read from sysfs without root.
+ *
+ * @generated from message homestead.v1.Device
+ */
+export type Device = Message<"homestead.v1.Device"> & {
+  /**
+   * never UNSPECIFIED
+   *
+   * @generated from field: homestead.v1.DeviceKind kind = 1;
+   */
+  kind: DeviceKind;
+
+  /**
+   * the USB product string, the GPU's maker, or the sysfs name
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * its directory in sysfs, under /sys/devices, such as "pci0000:00/0000:00:02.0"
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * four lower-case hex digits, for a USB or PCI device; empty otherwise
+   *
+   * @generated from field: string vendor = 4;
+   */
+  vendor: string;
+
+  /**
+   * as vendor
+   *
+   * @generated from field: string product = 5;
+   */
+  product: string;
+
+  /**
+   * a USB device's serial number; empty if it has none, and for any other device
+   *
+   * @generated from field: string serial = 6;
+   */
+  serial: string;
+
+  /**
+   * a USB device's kernel name, which names its port, such as "1-1.3"; empty for any other device
+   *
+   * @generated from field: string port = 7;
+   */
+  port: string;
+
+  /**
+   * the driver that holds it: for USB, its first interface's; empty if none does
+   *
+   * @generated from field: string driver = 8;
+   */
+  driver: string;
+
+  /**
+   * the nodes a container may be given, in order; none for a refused device
+   *
+   * @generated from field: repeated homestead.v1.DeviceNode nodes = 9;
+   */
+  nodes: DeviceNode[];
+
+  /**
+   * an NVIDIA GPU's CDI name, "nvidia.com/gpu=GPU-<UUID>"; empty for any other device
+   *
+   * @generated from field: string cdi = 10;
+   */
+  cdi: string;
+
+  /**
+   * why it can't be shared, such as "a disk"; empty if it can be
+   *
+   * @generated from field: string refused = 11;
+   */
+  refused: string;
+};
+
+/**
+ * Describes the message homestead.v1.Device.
+ * Use `create(DeviceSchema)` to create a new message.
+ */
+export const DeviceSchema: GenMessage<Device> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 11);
+
+/**
+ * DeviceRecord is a shared device, stored under its name, which containers
+ * give in Device=. Only the leader writes it. Its identity is one of three:
+ * vendor, product and serial, for a USB device with a serial number of its
+ * own, which it follows to any node; vendor, product and port, for any other
+ * USB device; or path, for any other device. The last two stay on node_id.
+ *
+ * @generated from message homestead.v1.DeviceRecord
+ */
+export type DeviceRecord = Message<"homestead.v1.DeviceRecord"> & {
+  /**
+   * a container name, which is also its key
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * the node it was shared on, canonical UUID text
+   *
+   * @generated from field: string node_id = 2;
+   */
+  nodeId: string;
+
+  /**
+   * four lower-case hex digits; empty for a path
+   *
+   * @generated from field: string vendor = 3;
+   */
+  vendor: string;
+
+  /**
+   * as vendor
+   *
+   * @generated from field: string product = 4;
+   */
+  product: string;
+
+  /**
+   * letters, digits, ".", "_" and "-"; empty unless it follows the device
+   *
+   * @generated from field: string serial = 5;
+   */
+  serial: string;
+
+  /**
+   * a USB port's kernel name, such as "1-1.3"; empty unless it stays on that port
+   *
+   * @generated from field: string port = 6;
+   */
+  port: string;
+
+  /**
+   * the device's directory under /sys/devices; empty for a USB device
+   *
+   * @generated from field: string path = 7;
+   */
+  path: string;
+
+  /**
+   * many containers may use it at once; otherwise one, the earliest created
+   *
+   * @generated from field: bool many = 8;
+   */
+  many: boolean;
+};
+
+/**
+ * Describes the message homestead.v1.DeviceRecord.
+ * Use `create(DeviceRecordSchema)` to create a new message.
+ */
+export const DeviceRecordSchema: GenMessage<DeviceRecord> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 12);
 
 /**
  * PairedRecord is a container's paired storage on one node, stored under a
@@ -496,7 +698,7 @@ export type PairedRecord = Message<"homestead.v1.PairedRecord"> & {
  * Use `create(PairedRecordSchema)` to create a new message.
  */
 export const PairedRecordSchema: GenMessage<PairedRecord> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 10);
+  messageDesc(file_homestead_v1_records, 13);
 
 /**
  * Platform is one build of an image: an operating system and architecture,
@@ -528,7 +730,7 @@ export type Platform = Message<"homestead.v1.Platform"> & {
  * Use `create(PlatformSchema)` to create a new message.
  */
 export const PlatformSchema: GenMessage<Platform> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 11);
+  messageDesc(file_homestead_v1_records, 14);
 
 /**
  * Unplaced is a node a container is not assigned to, with the leader's
@@ -555,7 +757,7 @@ export type Unplaced = Message<"homestead.v1.Unplaced"> & {
  * Use `create(UnplacedSchema)` to create a new message.
  */
 export const UnplacedSchema: GenMessage<Unplaced> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_records, 12);
+  messageDesc(file_homestead_v1_records, 15);
 
 /**
  * @generated from enum homestead.v1.NodeState
@@ -754,4 +956,92 @@ export enum Failover {
  */
 export const FailoverSchema: GenEnum<Failover> = /*@__PURE__*/
   enumDesc(file_homestead_v1_records, 4);
+
+/**
+ * DeviceKind is what a device is, as a node reads it from sysfs.
+ *
+ * @generated from enum homestead.v1.DeviceKind
+ */
+export enum DeviceKind {
+  /**
+   * @generated from enum value: DEVICE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_USB = 1;
+   */
+  USB = 1,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_SERIAL = 2;
+   */
+  SERIAL = 2,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_GPIO = 3;
+   */
+  GPIO = 3,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_I2C = 4;
+   */
+  I2C = 4,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_SPI = 5;
+   */
+  SPI = 5,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_VIDEO = 6;
+   */
+  VIDEO = 6,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_SOUND = 7;
+   */
+  SOUND = 7,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_GPU = 8;
+   */
+  GPU = 8,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_ACCELERATOR = 9;
+   */
+  ACCELERATOR = 9,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_TV_TUNER = 10;
+   */
+  TV_TUNER = 10,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_OPTICAL = 11;
+   */
+  OPTICAL = 11,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_KVM = 12;
+   */
+  KVM = 12,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_DMA_HEAP = 13;
+   */
+  DMA_HEAP = 13,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_OTHER = 14;
+   */
+  OTHER = 14,
+}
+
+/**
+ * Describes the enum homestead.v1.DeviceKind.
+ */
+export const DeviceKindSchema: GenEnum<DeviceKind> = /*@__PURE__*/
+  enumDesc(file_homestead_v1_records, 5);
 

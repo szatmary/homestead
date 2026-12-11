@@ -9,7 +9,8 @@ import "homestead/v1/records.proto";
 // The public API (spec §15): what browsers, the command-line tool and
 // scripts call. Every node serves it on its one port, as Connect and as JSON
 // over HTTPS. Its messages are its own: it takes only the NodeState,
-// Priority, WorkloadState, Failover and DiskEncryption enums from
+// Priority, WorkloadState, Failover, DiskEncryption and DeviceKind enums, and
+// the Device message, which a node reports as it reads it, from
 // records.proto, so that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
@@ -290,6 +291,40 @@ service NodesService {
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
   rpc Update(NodesServiceUpdateRequest) returns (NodesServiceUpdateResponse);
+  // ShareDevice shares the device at path on a node with containers, under
+  // name, which a container gives in Device=. The leader records the
+  // device's identity: a USB device with a serial number of its own is
+  // followed to any node it is plugged into; any other device stays on that
+  // node, and a USB one on that port. Whether one container or many may use
+  // it follows from its kind. Access: write.
+  //
+  //   Outcome                                               Code
+  //   shared                                                OK
+  //   the name is not a container name, or the id is not   InvalidArgument
+  //     a canonical UUID
+  //   the node's latest report has no device at path:       NotFound
+  //     "no device at <path> on this node"
+  //   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+  //   a share already matches the device on that node:      AlreadyExists
+  //     "this device is already shared as <name>"
+  //   another device is shared under name:                  AlreadyExists
+  //     "a device is already shared as <name>"
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
+  rpc ShareDevice(NodesServiceShareDeviceRequest) returns (NodesServiceShareDeviceResponse);
+  // UnshareDevice ends a share. The containers that name it stop, and wait
+  // for a device shared under that name; the node's access goes the next
+  // time `sudo homestead fix` runs there. Access: write.
+  //
+  //   Outcome                                               Code
+  //   unshared                                              OK
+  //   no device is shared under name:                       NotFound
+  //     "no device is shared as <name>"
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
+  rpc UnshareDevice(NodesServiceUnshareDeviceRequest) returns (NodesServiceUnshareDeviceResponse);
 }
 
 // Node is one node of the cluster, as the answering node sees it: its
@@ -373,6 +408,23 @@ message Node {
   // before the field, are UNKNOWN, and the reason says so.
   DiskEncryption disk_encryption = 22;
   string disk_encryption_reason = 23; // why it is UNKNOWN; empty otherwise
+
+  // The node's devices, as its latest report lists them, ordered by path,
+  // then a row for each share made on this node that matches no device on
+  // any node. Empty for a PENDING node, and for one the answering node has
+  // not heard from since it started.
+  repeated NodeDevice devices = 24;
+}
+
+// NodeDevice is one row of a node's devices: a device, with its share if it
+// has one, or a share with no device.
+message NodeDevice {
+  Device device = 1; // unset for a share that matches no device
+  string share = 2; // the name it is shared under; empty if it isn't shared
+  repeated string used_by = 3; // the containers whose definition names the share, ordered by name
+  // What the page says of it, such as "can't be shared: a disk" or
+  // "waiting for the device"; empty for nothing.
+  string note = 4;
 }
 
 // DoctorCheck is one thing a node's Doctor checked.
@@ -579,6 +631,20 @@ message NodesServiceUpdateResponse {
   bool confirmed = 1;
 }
 
+message NodesServiceShareDeviceRequest {
+  string node_id = 1; // the node the device is on, canonical UUID text
+  string path = 2; // the device's path, as Device.path gives it
+  string name = 3; // the name to share it under: a container name
+}
+
+message NodesServiceShareDeviceResponse {}
+
+message NodesServiceUnshareDeviceRequest {
+  string name = 1; // the name it is shared under
+}
+
+message NodesServiceUnshareDeviceResponse {}
+
 // SecretsService stores secret values (spec §8). Values travel only inward:
 // no call returns one. Its rules:
 //   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
@@ -729,6 +795,7 @@ message WorkloadFields {
   // is down.
   repeated string paired_paths = 10;
   string paired_node = 11;
+  repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form

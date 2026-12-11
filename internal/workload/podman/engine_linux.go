@@ -16,6 +16,7 @@ import (
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
@@ -70,6 +71,7 @@ type engine struct {
 	// root is the prefix of the system files the checks read: "" on a node, a
 	// temporary directory in a test.
 	root       string
+	sys        fs.FS  // the files under root, which Devices reads
 	euid       int    // the effective user ID of this process
 	account    string // the user name of this process: the homestead account
 	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
@@ -107,6 +109,7 @@ func newEngine(dataDir string) *engine {
 		logDir:        logDir(dataDir),
 		dataDir:       dataDir,
 		podmanPath:    "podman",
+		sys:           os.DirFS("/"),
 		euid:          os.Geteuid(),
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
@@ -378,6 +381,11 @@ func (e *engine) PortStart(ctx context.Context) (uint16, error) {
 		return 0, fmt.Errorf("read the lowest unprivileged port from %s: %w", portStartPath, err)
 	}
 	return uint16(port), nil
+}
+
+// Devices reads the host's devices from sysfs.
+func (e *engine) Devices(ctx context.Context) ([]devices.Device, error) {
+	return devices.Read(e.sys)
 }
 
 // Refusals runs the generator's dry run once, and picks the reason for each

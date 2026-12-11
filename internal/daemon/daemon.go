@@ -9,7 +9,9 @@ import (
 	"sync"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // State is the daemon's state (spec §5, "Daemon states").
@@ -362,16 +364,33 @@ func (d *Daemon) status() (*pb.LocalServiceStatusResponse, error) {
 	return &pb.LocalServiceStatusResponse{State: state.proto()}, nil
 }
 
+// reconciler returns a member's Reconciler; nil on a node that is not a
+// member, which runs no containers.
+func (d *Daemon) reconciler() *workload.Reconciler {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state != Member {
+		return nil
+	}
+	return d.core.reconciler
+}
+
 // ports is LocalService.Ports: the host ports of a member's containers
 // (Reconciler.Ports); a node that is not a member runs none.
 func (d *Daemon) ports() []uint16 {
-	d.mu.Lock()
-	state, core := d.state, d.core
-	d.mu.Unlock()
-	if state != Member {
-		return nil
+	if r := d.reconciler(); r != nil {
+		return r.Ports()
 	}
-	return core.reconciler.Ports()
+	return nil
+}
+
+// shares is LocalService.Devices: the shares a member's containers name
+// (Reconciler.Shares); a node that is not a member runs none.
+func (d *Daemon) shares() []devices.Share {
+	if r := d.reconciler(); r != nil {
+		return r.Shares()
+	}
+	return nil
 }
 
 // resetPassword is LocalService.ResetPassword: a member's new setup code

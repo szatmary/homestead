@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -27,8 +28,9 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // found again, as it was left. A start leaves a unit active from the clock's
 // time, as though its job ran at once, with systemd's count of its restarts
 // begun again from zero, as systemd's own start does. Its Checks are CanRun
-// until SetChecks. It records each call but PortStart, which only reads. During may make
-// a call do something more. It is safe to use from several goroutines at once.
+// until SetChecks. It records each call but PortStart and Devices, which only
+// read. During may make a call do something more. It is safe to use from
+// several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
@@ -44,6 +46,7 @@ type Engine struct {
 	portErr   error    // what PortStart returns besides
 	calls     []string // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
 	during    map[string]func(ctx context.Context) error
+	devices   []devices.Device // what Devices returns
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -241,6 +244,14 @@ func (e *Engine) PortStart(ctx context.Context) (uint16, error) {
 	return e.portStart, e.portErr
 }
 
+// Devices returns what SetDevices set; none until then. It is not recorded:
+// it only reads.
+func (e *Engine) Devices(ctx context.Context) ([]devices.Device, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.devices), nil
+}
+
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
 // set it when Refusals ran. Asking its answer for a container that SetNoUnit
 // did not set panics: the test met a unit not found that it did not expect.
@@ -351,6 +362,13 @@ func (e *Engine) SetPortStart(port uint16) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.portStart = port
+}
+
+// SetDevices makes Devices return list from now on.
+func (e *Engine) SetDevices(list []devices.Device) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.devices = slices.Clone(list)
 }
 
 // SetStartsTo makes a start leave the unit of the container name in the

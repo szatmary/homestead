@@ -13,7 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -1181,6 +1184,25 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 		x.after(workload.PassInterval)
 		x.wantStatuses(running("api", t0, 0), running("web", t0.Add(workload.PassInterval), 0))
 	})
+}
+
+// Shares gives each share the list names once, sorted by name, however many
+// containers name it.
+func TestReconcilerShares(t *testing.T) {
+	c := clock.NewFake(t0)
+	r := workload.NewReconciler(workloadtest.New(c), c, slog.New(&logtest.Lines{}))
+	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
+	a, b, d := spec("a", 1), spec("b", 1), spec("d", 1)
+	a.Devices, b.Devices = []devices.Share{sdr, gpu}, []devices.Share{gpu}
+	if got := r.Shares(); got != nil {
+		t.Errorf("before SetList, Shares = %+v, want none", got)
+	}
+	r.SetList([]workload.Spec{b, a, d})
+	if got, want := r.Shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
+		t.Errorf("Shares = %+v, want %+v", got, want)
+	}
 }
 
 // A port limit the node cannot read is taken as 1024, and logged.

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
 )
@@ -76,6 +77,7 @@ type Spec struct {
 	Name    string
 	Quadlet []byte
 	Ports   []quadlet.HostPort // the host ports its file publishes
+	Devices []devices.Share    // the shares its file names in Device=
 }
 
 // lowPorts returns the ports of s below start, ascending, without repeats.
@@ -197,6 +199,9 @@ type Engine interface {
 	// each reload, its answer serving every such container, and again only
 	// once it failed, or a reload by someone else took a unit away.
 	Refusals(ctx context.Context) (Refusals, error)
+	// Devices reads the devices of this node's host: none where containers
+	// can't be given them.
+	Devices(ctx context.Context) ([]devices.Device, error)
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote

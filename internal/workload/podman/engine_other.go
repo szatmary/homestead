@@ -7,6 +7,7 @@ import (
 	"errors"
 	"runtime"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -45,3 +46,6 @@ func (engine) Start(context.Context, string, bool) error           { return errN
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }
+
+// Devices returns none: no container runs here to be given one.
+func (engine) Devices(context.Context) ([]devices.Device, error) { return nil, nil }

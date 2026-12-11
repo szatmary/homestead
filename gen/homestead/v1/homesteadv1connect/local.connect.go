@@ -36,6 +36,8 @@ const (
 	LocalServiceResetPasswordProcedure = "/homestead.v1.LocalService/ResetPassword"
 	// LocalServicePortsProcedure is the procedure name of the LocalService's Ports RPC.
 	LocalServicePortsProcedure = "/homestead.v1.LocalService/Ports"
+	// LocalServiceDevicesProcedure is the procedure name of the LocalService's Devices RPC.
+	LocalServiceDevicesProcedure = "/homestead.v1.LocalService/Devices"
 )
 
 var (
@@ -79,6 +81,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("Ports"),
 			Procedure:  LocalServicePortsProcedure,
+		}
+	})
+	localServiceDevicesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("Devices"),
+			Procedure:  LocalServiceDevicesProcedure,
 		}
 	})
 )
@@ -156,6 +165,11 @@ type LocalServiceClient interface {
 	// answers in every state: a node that is not a member runs no container,
 	// and lists none.
 	Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error)
+	// Devices lists the shared devices that the node's containers name, for
+	// `homestead fix` to give them access to. The fix checks every value
+	// itself before it writes a rule. It answers in every state: a node that
+	// is not a member runs no container, and lists none.
+	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
 }
 
 // NewLocalServiceClient constructs a client for the homestead.v1.LocalService service. Multiple
@@ -257,6 +271,11 @@ type LocalServiceHandler interface {
 	// answers in every state: a node that is not a member runs no container,
 	// and lists none.
 	Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error)
+	// Devices lists the shared devices that the node's containers name, for
+	// `homestead fix` to give them access to. The fix checks every value
+	// itself before it writes a rule. It answers in every state: a node that
+	// is not a member runs no container, and lists none.
+	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
 }
 
 // RegisterLocalServiceHandler registers svc as the homestead.v1.LocalService implementation on
@@ -270,6 +289,7 @@ func RegisterLocalServiceHandler(server *connect.Server, svc LocalServiceHandler
 		connect.Method{Spec: localServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: localServiceResetPasswordSpec(), Handler: adapter.resetPassword},
 		connect.Method{Spec: localServicePortsSpec(), Handler: adapter.ports},
+		connect.Method{Spec: localServiceDevicesSpec(), Handler: adapter.devices},
 	)
 }
 
@@ -313,6 +333,10 @@ func (UnimplementedLocalServiceHandler) ResetPassword(context.Context, *v1.Local
 
 func (UnimplementedLocalServiceHandler) Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.Ports is not implemented")
+}
+
+func (UnimplementedLocalServiceHandler) Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.Devices is not implemented")
 }
 
 type localServiceClient struct {
@@ -362,6 +386,14 @@ func (c *localServiceClient) ResetPassword(ctx context.Context, req *v1.LocalSer
 func (c *localServiceClient) Ports(ctx context.Context, req *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error) {
 	var res v1.LocalServicePortsResponse
 	if err := c.client.CallUnary(ctx, localServicePortsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *localServiceClient) Devices(ctx context.Context, req *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error) {
+	var res v1.LocalServiceDevicesResponse
+	if err := c.client.CallUnary(ctx, localServiceDevicesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -431,6 +463,18 @@ func (h localServiceHandler) ports(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Ports(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h localServiceHandler) devices(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LocalServiceDevicesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Devices(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -302,6 +302,92 @@ func (Failover) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{4}
 }
 
+// DeviceKind is what a device is, as a node reads it from sysfs.
+type DeviceKind int32
+
+const (
+	DeviceKind_DEVICE_KIND_UNSPECIFIED DeviceKind = 0
+	DeviceKind_DEVICE_KIND_USB         DeviceKind = 1
+	DeviceKind_DEVICE_KIND_SERIAL      DeviceKind = 2
+	DeviceKind_DEVICE_KIND_GPIO        DeviceKind = 3
+	DeviceKind_DEVICE_KIND_I2C         DeviceKind = 4
+	DeviceKind_DEVICE_KIND_SPI         DeviceKind = 5
+	DeviceKind_DEVICE_KIND_VIDEO       DeviceKind = 6
+	DeviceKind_DEVICE_KIND_SOUND       DeviceKind = 7
+	DeviceKind_DEVICE_KIND_GPU         DeviceKind = 8
+	DeviceKind_DEVICE_KIND_ACCELERATOR DeviceKind = 9
+	DeviceKind_DEVICE_KIND_TV_TUNER    DeviceKind = 10
+	DeviceKind_DEVICE_KIND_OPTICAL     DeviceKind = 11
+	DeviceKind_DEVICE_KIND_KVM         DeviceKind = 12
+	DeviceKind_DEVICE_KIND_DMA_HEAP    DeviceKind = 13
+	DeviceKind_DEVICE_KIND_OTHER       DeviceKind = 14
+)
+
+// Enum value maps for DeviceKind.
+var (
+	DeviceKind_name = map[int32]string{
+		0:  "DEVICE_KIND_UNSPECIFIED",
+		1:  "DEVICE_KIND_USB",
+		2:  "DEVICE_KIND_SERIAL",
+		3:  "DEVICE_KIND_GPIO",
+		4:  "DEVICE_KIND_I2C",
+		5:  "DEVICE_KIND_SPI",
+		6:  "DEVICE_KIND_VIDEO",
+		7:  "DEVICE_KIND_SOUND",
+		8:  "DEVICE_KIND_GPU",
+		9:  "DEVICE_KIND_ACCELERATOR",
+		10: "DEVICE_KIND_TV_TUNER",
+		11: "DEVICE_KIND_OPTICAL",
+		12: "DEVICE_KIND_KVM",
+		13: "DEVICE_KIND_DMA_HEAP",
+		14: "DEVICE_KIND_OTHER",
+	}
+	DeviceKind_value = map[string]int32{
+		"DEVICE_KIND_UNSPECIFIED": 0,
+		"DEVICE_KIND_USB":         1,
+		"DEVICE_KIND_SERIAL":      2,
+		"DEVICE_KIND_GPIO":        3,
+		"DEVICE_KIND_I2C":         4,
+		"DEVICE_KIND_SPI":         5,
+		"DEVICE_KIND_VIDEO":       6,
+		"DEVICE_KIND_SOUND":       7,
+		"DEVICE_KIND_GPU":         8,
+		"DEVICE_KIND_ACCELERATOR": 9,
+		"DEVICE_KIND_TV_TUNER":    10,
+		"DEVICE_KIND_OPTICAL":     11,
+		"DEVICE_KIND_KVM":         12,
+		"DEVICE_KIND_DMA_HEAP":    13,
+		"DEVICE_KIND_OTHER":       14,
+	}
+)
+
+func (x DeviceKind) Enum() *DeviceKind {
+	p := new(DeviceKind)
+	*p = x
+	return p
+}
+
+func (x DeviceKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DeviceKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[5].Descriptor()
+}
+
+func (DeviceKind) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[5]
+}
+
+func (x DeviceKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DeviceKind.Descriptor instead.
+func (DeviceKind) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{5}
+}
+
 type Disk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
@@ -1012,8 +1098,12 @@ type AssignmentRecord struct {
 	PlatformsError string                 `protobuf:"bytes,6,opt,name=platforms_error,json=platformsError,proto3" json:"platforms_error,omitempty"` // the last read's error; empty if it worked
 	Unplaced       []*Unplaced            `protobuf:"bytes,7,rep,name=unplaced,proto3" json:"unplaced,omitempty"`                                   // nodes not used, each with its reason
 	RemovedNodes   []string               `protobuf:"bytes,8,rep,name=removed_nodes,json=removedNodes,proto3" json:"removed_nodes,omitempty"`       // IDs in Nodes= that name removed nodes
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The shares its Device= lines name, in their order, as the leader held
+	// them when it placed the container: the nodes that run it need no device
+	// records.
+	Devices       []*DeviceRecord `protobuf:"bytes,9,rep,name=devices,proto3" json:"devices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AssignmentRecord) Reset() {
@@ -1102,6 +1192,296 @@ func (x *AssignmentRecord) GetRemovedNodes() []string {
 	return nil
 }
 
+func (x *AssignmentRecord) GetDevices() []*DeviceRecord {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+// DeviceNode is a device's node in /dev that a container may be given.
+type DeviceNode struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`           // in /dev, such as "/dev/dri/renderD128"
+	Subsystem     string                 `protobuf:"bytes,2,opt,name=subsystem,proto3" json:"subsystem,omitempty"` // its subsystem in sysfs, such as "drm"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceNode) Reset() {
+	*x = DeviceNode{}
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceNode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceNode) ProtoMessage() {}
+
+func (x *DeviceNode) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceNode.ProtoReflect.Descriptor instead.
+func (*DeviceNode) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *DeviceNode) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *DeviceNode) GetSubsystem() string {
+	if x != nil {
+		return x.Subsystem
+	}
+	return ""
+}
+
+// Device is one device that a node lists, read from sysfs without root.
+type Device struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          DeviceKind             `protobuf:"varint,1,opt,name=kind,proto3,enum=homestead.v1.DeviceKind" json:"kind,omitempty"` // never UNSPECIFIED
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                               // the USB product string, the GPU's maker, or the sysfs name
+	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                               // its directory in sysfs, under /sys/devices, such as "pci0000:00/0000:00:02.0"
+	Vendor        string                 `protobuf:"bytes,4,opt,name=vendor,proto3" json:"vendor,omitempty"`                           // four lower-case hex digits, for a USB or PCI device; empty otherwise
+	Product       string                 `protobuf:"bytes,5,opt,name=product,proto3" json:"product,omitempty"`                         // as vendor
+	Serial        string                 `protobuf:"bytes,6,opt,name=serial,proto3" json:"serial,omitempty"`                           // a USB device's serial number; empty if it has none, and for any other device
+	Port          string                 `protobuf:"bytes,7,opt,name=port,proto3" json:"port,omitempty"`                               // a USB device's kernel name, which names its port, such as "1-1.3"; empty for any other device
+	Driver        string                 `protobuf:"bytes,8,opt,name=driver,proto3" json:"driver,omitempty"`                           // the driver that holds it: for USB, its first interface's; empty if none does
+	Nodes         []*DeviceNode          `protobuf:"bytes,9,rep,name=nodes,proto3" json:"nodes,omitempty"`                             // the nodes a container may be given, in order; none for a refused device
+	Cdi           string                 `protobuf:"bytes,10,opt,name=cdi,proto3" json:"cdi,omitempty"`                                // an NVIDIA GPU's CDI name, "nvidia.com/gpu=GPU-<UUID>"; empty for any other device
+	Refused       string                 `protobuf:"bytes,11,opt,name=refused,proto3" json:"refused,omitempty"`                        // why it can't be shared, such as "a disk"; empty if it can be
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Device) Reset() {
+	*x = Device{}
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Device) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Device) ProtoMessage() {}
+
+func (x *Device) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Device.ProtoReflect.Descriptor instead.
+func (*Device) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Device) GetKind() DeviceKind {
+	if x != nil {
+		return x.Kind
+	}
+	return DeviceKind_DEVICE_KIND_UNSPECIFIED
+}
+
+func (x *Device) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Device) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Device) GetVendor() string {
+	if x != nil {
+		return x.Vendor
+	}
+	return ""
+}
+
+func (x *Device) GetProduct() string {
+	if x != nil {
+		return x.Product
+	}
+	return ""
+}
+
+func (x *Device) GetSerial() string {
+	if x != nil {
+		return x.Serial
+	}
+	return ""
+}
+
+func (x *Device) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *Device) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *Device) GetNodes() []*DeviceNode {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *Device) GetCdi() string {
+	if x != nil {
+		return x.Cdi
+	}
+	return ""
+}
+
+func (x *Device) GetRefused() string {
+	if x != nil {
+		return x.Refused
+	}
+	return ""
+}
+
+// DeviceRecord is a shared device, stored under its name, which containers
+// give in Device=. Only the leader writes it. Its identity is one of three:
+// vendor, product and serial, for a USB device with a serial number of its
+// own, which it follows to any node; vendor, product and port, for any other
+// USB device; or path, for any other device. The last two stay on node_id.
+type DeviceRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                   // a container name, which is also its key
+	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node it was shared on, canonical UUID text
+	Vendor        string                 `protobuf:"bytes,3,opt,name=vendor,proto3" json:"vendor,omitempty"`               // four lower-case hex digits; empty for a path
+	Product       string                 `protobuf:"bytes,4,opt,name=product,proto3" json:"product,omitempty"`             // as vendor
+	Serial        string                 `protobuf:"bytes,5,opt,name=serial,proto3" json:"serial,omitempty"`               // letters, digits, ".", "_" and "-"; empty unless it follows the device
+	Port          string                 `protobuf:"bytes,6,opt,name=port,proto3" json:"port,omitempty"`                   // a USB port's kernel name, such as "1-1.3"; empty unless it stays on that port
+	Path          string                 `protobuf:"bytes,7,opt,name=path,proto3" json:"path,omitempty"`                   // the device's directory under /sys/devices; empty for a USB device
+	Many          bool                   `protobuf:"varint,8,opt,name=many,proto3" json:"many,omitempty"`                  // many containers may use it at once; otherwise one, the earliest created
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceRecord) Reset() {
+	*x = DeviceRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceRecord) ProtoMessage() {}
+
+func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceRecord.ProtoReflect.Descriptor instead.
+func (*DeviceRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *DeviceRecord) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetVendor() string {
+	if x != nil {
+		return x.Vendor
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetProduct() string {
+	if x != nil {
+		return x.Product
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetSerial() string {
+	if x != nil {
+		return x.Serial
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *DeviceRecord) GetMany() bool {
+	if x != nil {
+		return x.Many
+	}
+	return false
+}
+
 // PairedRecord is a container's paired storage on one node, stored under a
 // random UUID. The leader writes it when it creates the folders there.
 type PairedRecord struct {
@@ -1116,7 +1496,7 @@ type PairedRecord struct {
 
 func (x *PairedRecord) Reset() {
 	*x = PairedRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	mi := &file_homestead_v1_records_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1128,7 +1508,7 @@ func (x *PairedRecord) String() string {
 func (*PairedRecord) ProtoMessage() {}
 
 func (x *PairedRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	mi := &file_homestead_v1_records_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1141,7 +1521,7 @@ func (x *PairedRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairedRecord.ProtoReflect.Descriptor instead.
 func (*PairedRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PairedRecord) GetContainer() string {
@@ -1185,7 +1565,7 @@ type Platform struct {
 
 func (x *Platform) Reset() {
 	*x = Platform{}
-	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1197,7 +1577,7 @@ func (x *Platform) String() string {
 func (*Platform) ProtoMessage() {}
 
 func (x *Platform) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1210,7 +1590,7 @@ func (x *Platform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Platform.ProtoReflect.Descriptor instead.
 func (*Platform) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{11}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Platform) GetOs() string {
@@ -1246,7 +1626,7 @@ type Unplaced struct {
 
 func (x *Unplaced) Reset() {
 	*x = Unplaced{}
-	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1258,7 +1638,7 @@ func (x *Unplaced) String() string {
 func (*Unplaced) ProtoMessage() {}
 
 func (x *Unplaced) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1271,7 +1651,7 @@ func (x *Unplaced) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unplaced.ProtoReflect.Descriptor instead.
 func (*Unplaced) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{12}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Unplaced) GetNodeId() string {
@@ -1352,7 +1732,7 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x0eWorkloadRecord\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\fR\x04file\x124\n" +
-	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement\"\x91\x03\n" +
+	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement\"\xc7\x03\n" +
 	"\x10AssignmentRecord\x12\x14\n" +
 	"\x05nodes\x18\x01 \x03(\tR\x05nodes\x124\n" +
 	"\tplatforms\x18\x02 \x03(\v2\x16.homestead.v1.PlatformR\tplatforms\x12'\n" +
@@ -1361,7 +1741,34 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x0fplatforms_tried\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0eplatformsTried\x12'\n" +
 	"\x0fplatforms_error\x18\x06 \x01(\tR\x0eplatformsError\x122\n" +
 	"\bunplaced\x18\a \x03(\v2\x16.homestead.v1.UnplacedR\bunplaced\x12#\n" +
-	"\rremoved_nodes\x18\b \x03(\tR\fremovedNodes\"u\n" +
+	"\rremoved_nodes\x18\b \x03(\tR\fremovedNodes\x124\n" +
+	"\adevices\x18\t \x03(\v2\x1a.homestead.v1.DeviceRecordR\adevices\">\n" +
+	"\n" +
+	"DeviceNode\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1c\n" +
+	"\tsubsystem\x18\x02 \x01(\tR\tsubsystem\"\xb0\x02\n" +
+	"\x06Device\x12,\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x18.homestead.v1.DeviceKindR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x16\n" +
+	"\x06vendor\x18\x04 \x01(\tR\x06vendor\x12\x18\n" +
+	"\aproduct\x18\x05 \x01(\tR\aproduct\x12\x16\n" +
+	"\x06serial\x18\x06 \x01(\tR\x06serial\x12\x12\n" +
+	"\x04port\x18\a \x01(\tR\x04port\x12\x16\n" +
+	"\x06driver\x18\b \x01(\tR\x06driver\x12.\n" +
+	"\x05nodes\x18\t \x03(\v2\x18.homestead.v1.DeviceNodeR\x05nodes\x12\x10\n" +
+	"\x03cdi\x18\n" +
+	" \x01(\tR\x03cdi\x12\x18\n" +
+	"\arefused\x18\v \x01(\tR\arefused\"\xc1\x01\n" +
+	"\fDeviceRecord\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x16\n" +
+	"\x06vendor\x18\x03 \x01(\tR\x06vendor\x12\x18\n" +
+	"\aproduct\x18\x04 \x01(\tR\aproduct\x12\x16\n" +
+	"\x06serial\x18\x05 \x01(\tR\x06serial\x12\x12\n" +
+	"\x04port\x18\x06 \x01(\tR\x04port\x12\x12\n" +
+	"\x04path\x18\a \x01(\tR\x04path\x12\x12\n" +
+	"\x04many\x18\b \x01(\bR\x04many\"u\n" +
 	"\fPairedRecord\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x18\n" +
@@ -1402,7 +1809,25 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\bFailover\x12\x18\n" +
 	"\x14FAILOVER_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rFAILOVER_STAY\x10\x01\x12\x11\n" +
-	"\rFAILOVER_MOVE\x10\x02B\xad\x01\n" +
+	"\rFAILOVER_MOVE\x10\x02*\xef\x02\n" +
+	"\n" +
+	"DeviceKind\x12\x1b\n" +
+	"\x17DEVICE_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fDEVICE_KIND_USB\x10\x01\x12\x16\n" +
+	"\x12DEVICE_KIND_SERIAL\x10\x02\x12\x14\n" +
+	"\x10DEVICE_KIND_GPIO\x10\x03\x12\x13\n" +
+	"\x0fDEVICE_KIND_I2C\x10\x04\x12\x13\n" +
+	"\x0fDEVICE_KIND_SPI\x10\x05\x12\x15\n" +
+	"\x11DEVICE_KIND_VIDEO\x10\x06\x12\x15\n" +
+	"\x11DEVICE_KIND_SOUND\x10\a\x12\x13\n" +
+	"\x0fDEVICE_KIND_GPU\x10\b\x12\x1b\n" +
+	"\x17DEVICE_KIND_ACCELERATOR\x10\t\x12\x18\n" +
+	"\x14DEVICE_KIND_TV_TUNER\x10\n" +
+	"\x12\x17\n" +
+	"\x13DEVICE_KIND_OPTICAL\x10\v\x12\x13\n" +
+	"\x0fDEVICE_KIND_KVM\x10\f\x12\x18\n" +
+	"\x14DEVICE_KIND_DMA_HEAP\x10\r\x12\x15\n" +
+	"\x11DEVICE_KIND_OTHER\x10\x0eB\xad\x01\n" +
 	"\x10com.homestead.v1B\fRecordsProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -1417,49 +1842,56 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
 	(WorkloadState)(0),            // 2: homestead.v1.WorkloadState
 	(DiskEncryption)(0),           // 3: homestead.v1.DiskEncryption
 	(Failover)(0),                 // 4: homestead.v1.Failover
-	(*Disk)(nil),                  // 5: homestead.v1.Disk
-	(*Facts)(nil),                 // 6: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 7: homestead.v1.NodeRecord
-	(*SecretRecord)(nil),          // 8: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 9: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 10: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 11: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 12: homestead.v1.SettingRecord
-	(*WorkloadRecord)(nil),        // 13: homestead.v1.WorkloadRecord
-	(*AssignmentRecord)(nil),      // 14: homestead.v1.AssignmentRecord
-	(*PairedRecord)(nil),          // 15: homestead.v1.PairedRecord
-	(*Platform)(nil),              // 16: homestead.v1.Platform
-	(*Unplaced)(nil),              // 17: homestead.v1.Unplaced
-	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
+	(DeviceKind)(0),               // 5: homestead.v1.DeviceKind
+	(*Disk)(nil),                  // 6: homestead.v1.Disk
+	(*Facts)(nil),                 // 7: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 8: homestead.v1.NodeRecord
+	(*SecretRecord)(nil),          // 9: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 10: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 11: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 12: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 13: homestead.v1.SettingRecord
+	(*WorkloadRecord)(nil),        // 14: homestead.v1.WorkloadRecord
+	(*AssignmentRecord)(nil),      // 15: homestead.v1.AssignmentRecord
+	(*DeviceNode)(nil),            // 16: homestead.v1.DeviceNode
+	(*Device)(nil),                // 17: homestead.v1.Device
+	(*DeviceRecord)(nil),          // 18: homestead.v1.DeviceRecord
+	(*PairedRecord)(nil),          // 19: homestead.v1.PairedRecord
+	(*Platform)(nil),              // 20: homestead.v1.Platform
+	(*Unplaced)(nil),              // 21: homestead.v1.Unplaced
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	5,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	6,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	3,  // 1: homestead.v1.Facts.disk_encryption:type_name -> homestead.v1.DiskEncryption
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	6,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	18, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	18, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
-	18, // 7: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	18, // 8: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	18, // 9: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	16, // 10: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	18, // 11: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	18, // 12: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	17, // 13: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	7,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	22, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	22, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	22, // 7: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	22, // 8: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	22, // 9: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	20, // 10: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	22, // 11: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	22, // 12: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	21, // 13: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	18, // 14: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
+	5,  // 15: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
+	16, // 16: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -1472,8 +1904,8 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   13,
+			NumEnums:      6,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

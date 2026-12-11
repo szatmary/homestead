@@ -5,6 +5,7 @@ package homestead.v1;
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/join.proto";
 import "homestead/v1/public.proto";
+import "homestead/v1/records.proto";
 
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
 // calls that `homestead init`, `join`, `leave`, `status`, `reset-password`
@@ -87,6 +88,11 @@ service LocalService {
   // answers in every state: a node that is not a member runs no container,
   // and lists none.
   rpc Ports(LocalServicePortsRequest) returns (LocalServicePortsResponse);
+  // Devices lists the shared devices that the node's containers name, for
+  // `homestead fix` to give them access to. The fix checks every value
+  // itself before it writes a rule. It answers in every state: a node that
+  // is not a member runs no container, and lists none.
+  rpc Devices(LocalServiceDevicesRequest) returns (LocalServiceDevicesResponse);
 }
 
 // DaemonState is the daemon's state (spec §5, "Daemon states").
@@ -236,4 +242,10 @@ message LocalServicePortsRequest {}
 
 message LocalServicePortsResponse {
   repeated uint32 ports = 1; // ascending, each once
+}
+
+message LocalServiceDevicesRequest {}
+
+message LocalServiceDevicesResponse {
+  repeated DeviceRecord shares = 1; // ordered by name, each once
 }

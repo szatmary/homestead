@@ -104,8 +104,32 @@ func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
 	e := newEngine(dataDir)
 	e.dir = dir
 	e.root = t.TempDir()
+	e.sys = os.DirFS(e.root)
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	return e
+}
+
+// Devices lists the devices sysfs shows under the engine's root, through
+// its links, as a node's own sysfs makes them.
+func TestDevicesReadsTheRoot(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	const chip = "/sys/devices/platform/soc/3f200000.gpio/gpiochip0"
+	writeRoot(t, e.root, chip+"/uevent", "MAJOR=254\nMINOR=0\nDEVNAME=gpiochip0\n")
+	for link, target := range map[string]string{
+		"/sys/dev/char/254:0": "../../devices/platform/soc/3f200000.gpio/gpiochip0",
+		chip + "/subsystem":   "../../../../bus/gpio",
+	} {
+		if err := os.MkdirAll(filepath.Dir(e.rootPath(link)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, e.rootPath(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds, err := e.Devices(t.Context())
+	if err != nil || len(ds) != 1 || ds[0].Name != "gpiochip0" || len(ds[0].Nodes) != 1 || ds[0].Nodes[0].Path != "/dev/gpiochip0" {
+		t.Errorf("Devices = %+v, %v; want gpiochip0, with /dev/gpiochip0", ds, err)
+	}
 }
 
 func TestStateReadsProperties(t *testing.T) {

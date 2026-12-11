@@ -57,3 +57,10 @@ func TestNewAcceptsTheMacOSDataDir(t *testing.T) {
 		t.Errorf("New = %v, want no error", err)
 	}
 }
+
+// A node that is not Linux lists no devices: no container runs there.
+func TestOffLinuxDevices(t *testing.T) {
+	if ds, err := mustNew(t).Devices(t.Context()); ds != nil || err != nil {
+		t.Errorf("Devices = %+v, %v; want none, and no error", ds, err)
+	}
+}

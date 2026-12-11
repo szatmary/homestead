@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
 )
@@ -164,6 +165,23 @@ func (r *Reconciler) Ports() []uint16 {
 	}
 	slices.Sort(ports)
 	return slices.Compact(ports)
+}
+
+// Shares returns the shares the current list names, sorted by name, each
+// once: the first spec's that names it.
+func (r *Reconciler) Shares() []devices.Share {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var shares []devices.Share
+	for _, s := range r.list {
+		for _, d := range s.Devices {
+			if !slices.ContainsFunc(shares, func(o devices.Share) bool { return o.Name == d.Name }) {
+				shares = append(shares, d)
+			}
+		}
+	}
+	slices.SortFunc(shares, func(a, b devices.Share) int { return strings.Compare(a.Name, b.Name) })
+	return shares
 }
 
 // LowPortsCheck is the Doctor's check of the current list's ports against

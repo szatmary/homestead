@@ -70,6 +70,10 @@ const (
 	NodesServiceRemoveProcedure = "/homestead.v1.NodesService/Remove"
 	// NodesServiceUpdateProcedure is the procedure name of the NodesService's Update RPC.
 	NodesServiceUpdateProcedure = "/homestead.v1.NodesService/Update"
+	// NodesServiceShareDeviceProcedure is the procedure name of the NodesService's ShareDevice RPC.
+	NodesServiceShareDeviceProcedure = "/homestead.v1.NodesService/ShareDevice"
+	// NodesServiceUnshareDeviceProcedure is the procedure name of the NodesService's UnshareDevice RPC.
+	NodesServiceUnshareDeviceProcedure = "/homestead.v1.NodesService/UnshareDevice"
 	// SecretsServiceSetProcedure is the procedure name of the SecretsService's Set RPC.
 	SecretsServiceSetProcedure = "/homestead.v1.SecretsService/Set"
 	// SecretsServiceDeleteProcedure is the procedure name of the SecretsService's Delete RPC.
@@ -662,6 +666,20 @@ var (
 			Procedure:  NodesServiceUpdateProcedure,
 		}
 	})
+	nodesServiceShareDeviceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("ShareDevice"),
+			Procedure:  NodesServiceShareDeviceProcedure,
+		}
+	})
+	nodesServiceUnshareDeviceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("UnshareDevice"),
+			Procedure:  NodesServiceUnshareDeviceProcedure,
+		}
+	})
 )
 
 // NodesServiceClient is a client for the homestead.v1.NodesService service.
@@ -745,6 +763,40 @@ type NodesServiceClient interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
+	// ShareDevice shares the device at path on a node with containers, under
+	// name, which a container gives in Device=. The leader records the
+	// device's identity: a USB device with a serial number of its own is
+	// followed to any node it is plugged into; any other device stays on that
+	// node, and a USB one on that port. Whether one container or many may use
+	// it follows from its kind. Access: write.
+	//
+	//   Outcome                                               Code
+	//   shared                                                OK
+	//   the name is not a container name, or the id is not   InvalidArgument
+	//     a canonical UUID
+	//   the node's latest report has no device at path:       NotFound
+	//     "no device at <path> on this node"
+	//   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+	//   a share already matches the device on that node:      AlreadyExists
+	//     "this device is already shared as <name>"
+	//   another device is shared under name:                  AlreadyExists
+	//     "a device is already shared as <name>"
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
+	ShareDevice(context.Context, *v1.NodesServiceShareDeviceRequest) (*v1.NodesServiceShareDeviceResponse, error)
+	// UnshareDevice ends a share. The containers that name it stop, and wait
+	// for a device shared under that name; the node's access goes the next
+	// time `sudo homestead fix` runs there. Access: write.
+	//
+	//   Outcome                                               Code
+	//   unshared                                              OK
+	//   no device is shared under name:                       NotFound
+	//     "no device is shared as <name>"
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
+	UnshareDevice(context.Context, *v1.NodesServiceUnshareDeviceRequest) (*v1.NodesServiceUnshareDeviceResponse, error)
 }
 
 // NewNodesServiceClient constructs a client for the homestead.v1.NodesService service. Multiple
@@ -854,6 +906,40 @@ type NodesServiceHandler interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
+	// ShareDevice shares the device at path on a node with containers, under
+	// name, which a container gives in Device=. The leader records the
+	// device's identity: a USB device with a serial number of its own is
+	// followed to any node it is plugged into; any other device stays on that
+	// node, and a USB one on that port. Whether one container or many may use
+	// it follows from its kind. Access: write.
+	//
+	//   Outcome                                               Code
+	//   shared                                                OK
+	//   the name is not a container name, or the id is not   InvalidArgument
+	//     a canonical UUID
+	//   the node's latest report has no device at path:       NotFound
+	//     "no device at <path> on this node"
+	//   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+	//   a share already matches the device on that node:      AlreadyExists
+	//     "this device is already shared as <name>"
+	//   another device is shared under name:                  AlreadyExists
+	//     "a device is already shared as <name>"
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
+	ShareDevice(context.Context, *v1.NodesServiceShareDeviceRequest) (*v1.NodesServiceShareDeviceResponse, error)
+	// UnshareDevice ends a share. The containers that name it stop, and wait
+	// for a device shared under that name; the node's access goes the next
+	// time `sudo homestead fix` runs there. Access: write.
+	//
+	//   Outcome                                               Code
+	//   unshared                                              OK
+	//   no device is shared under name:                       NotFound
+	//     "no device is shared as <name>"
+	//   no leader is known                                    Unavailable
+	//   no valid session or token came with the call          Unauthenticated
+	//   the token's scope does not allow the call             PermissionDenied
+	UnshareDevice(context.Context, *v1.NodesServiceUnshareDeviceRequest) (*v1.NodesServiceUnshareDeviceResponse, error)
 }
 
 // RegisterNodesServiceHandler registers svc as the homestead.v1.NodesService implementation on
@@ -869,6 +955,8 @@ func RegisterNodesServiceHandler(server *connect.Server, svc NodesServiceHandler
 		connect.Method{Spec: nodesServiceRejectSpec(), Handler: adapter.reject},
 		connect.Method{Spec: nodesServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: nodesServiceUpdateSpec(), Handler: adapter.update},
+		connect.Method{Spec: nodesServiceShareDeviceSpec(), Handler: adapter.shareDevice},
+		connect.Method{Spec: nodesServiceUnshareDeviceSpec(), Handler: adapter.unshareDevice},
 	)
 }
 
@@ -920,6 +1008,14 @@ func (UnimplementedNodesServiceHandler) Remove(context.Context, *v1.NodesService
 
 func (UnimplementedNodesServiceHandler) Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.Update is not implemented")
+}
+
+func (UnimplementedNodesServiceHandler) ShareDevice(context.Context, *v1.NodesServiceShareDeviceRequest) (*v1.NodesServiceShareDeviceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.ShareDevice is not implemented")
+}
+
+func (UnimplementedNodesServiceHandler) UnshareDevice(context.Context, *v1.NodesServiceUnshareDeviceRequest) (*v1.NodesServiceUnshareDeviceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.UnshareDevice is not implemented")
 }
 
 type nodesServiceClient struct {
@@ -985,6 +1081,22 @@ func (c *nodesServiceClient) Remove(ctx context.Context, req *v1.NodesServiceRem
 func (c *nodesServiceClient) Update(ctx context.Context, req *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	var res v1.NodesServiceUpdateResponse
 	if err := c.client.CallUnary(ctx, nodesServiceUpdateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodesServiceClient) ShareDevice(ctx context.Context, req *v1.NodesServiceShareDeviceRequest) (*v1.NodesServiceShareDeviceResponse, error) {
+	var res v1.NodesServiceShareDeviceResponse
+	if err := c.client.CallUnary(ctx, nodesServiceShareDeviceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodesServiceClient) UnshareDevice(ctx context.Context, req *v1.NodesServiceUnshareDeviceRequest) (*v1.NodesServiceUnshareDeviceResponse, error) {
+	var res v1.NodesServiceUnshareDeviceResponse
+	if err := c.client.CallUnary(ctx, nodesServiceUnshareDeviceSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1078,6 +1190,30 @@ func (h nodesServiceHandler) update(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Update(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodesServiceHandler) shareDevice(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NodesServiceShareDeviceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ShareDevice(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodesServiceHandler) unshareDevice(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NodesServiceUnshareDeviceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UnshareDevice(ctx, &req)
 	if err != nil {
 		return err
 	}

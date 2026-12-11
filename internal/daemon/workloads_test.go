@@ -19,6 +19,7 @@ import (
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -619,5 +620,40 @@ func TestLocalPorts(t *testing.T) {
 	})
 	if got, want := ports(), []uint32{80, 8088}; !slices.Equal(got, want) {
 		t.Errorf("Ports = %v, want %v", got, want)
+	}
+}
+
+// The local socket's Devices lists the shares that the node's containers
+// name, each once, for the fix: none before the node is a member.
+func TestLocalDevicesListsShares(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	shares := func() []devices.Share {
+		resp, err := r.client.Devices(t.Context(), &pb.LocalServiceDevicesRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []devices.Share
+		for _, rec := range resp.GetShares() {
+			s, err := devices.ShareFromProto(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, s)
+		}
+		return got
+	}
+	if got := shares(); len(got) != 0 {
+		t.Errorf("an uninitialized node lists the shares %+v, want none", got)
+	}
+	r.initialized(t)
+	node := r.member(t).ID()
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
+	r.member(t).reconciler.SetList([]workload.Spec{
+		{Name: "jellyfin", Devices: []devices.Share{gpu}},
+		{Name: "adsb", Devices: []devices.Share{sdr, gpu}},
+	})
+	if got, want := shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
+		t.Errorf("Devices = %+v, want %+v", got, want)
 	}
 }
