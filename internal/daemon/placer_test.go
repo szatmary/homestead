@@ -142,13 +142,29 @@ func placeNow(t *testing.T, core *Core) {
 	}
 }
 
+// assignmentNamed returns the live assignment record of the container name
+// in core's store; ok is false if there is none.
+func assignmentNamed(t *testing.T, core *Core, name string) (records.Assignment, bool) {
+	t.Helper()
+	all, err := records.Assignments(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range all {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return records.Assignment{}, false
+}
+
 // assignmentOf returns the assignment record of the container name in core's
 // store, which must hold one.
 func assignmentOf(t *testing.T, core *Core, name string) records.Assignment {
 	t.Helper()
-	a, ok, err := records.AssignmentNamed(core.Store(), name)
-	if err != nil || !ok {
-		t.Fatalf("the store holds no assignment record of %s: %v, %v", name, ok, err)
+	a, ok := assignmentNamed(t, core, name)
+	if !ok {
+		t.Fatalf("the store holds no assignment record of %s", name)
 	}
 	return a
 }
@@ -671,8 +687,8 @@ func TestDeletedContainerLosesAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	placeNow(t, core)
-	if _, ok, err := records.AssignmentNamed(core.Store(), "web"); err != nil || ok {
-		t.Errorf("once the container is deleted, its assignment record is there: %v, %v; want it gone", ok, err)
+	if _, ok := assignmentNamed(t, core, "web"); ok {
+		t.Error("once the container is deleted, its assignment record is there; want it gone")
 	}
 }
 
@@ -706,8 +722,8 @@ func TestPlacementOfANodeWithNoFactsFails(t *testing.T) {
 		if err := core.place(); err == nil || !strings.Contains(err.Error(), bare.GetId()) {
 			t.Fatalf("a pass with a node that has no facts = %v, want an error naming it", err)
 		}
-		if _, ok, err := records.AssignmentNamed(core.Store(), "web"); err != nil || ok {
-			t.Fatalf("the failed pass wrote an assignment: %v, %v", ok, err)
+		if _, ok := assignmentNamed(t, core, "web"); ok {
+			t.Fatal("the failed pass wrote an assignment")
 		}
 
 		startPlacer(t, core)
