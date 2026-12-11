@@ -15,6 +15,7 @@
   import { NodeState } from "../gen/homestead/v1/records_pb";
   import {
     bytes,
+    CA_ON_PLAIN_DISK_DETAIL,
     CA_ON_PLAIN_DISK_WARNING,
     caOnPlainDisk,
     diskWords,
@@ -99,7 +100,10 @@
     <span class="instead">no usage reported yet</span>
   {/if}
   {#if plainCa}
-    <p class="warning" id="{uid}-ca-warning"><span aria-hidden="true">⚠</span> {CA_ON_PLAIN_DISK_WARNING}</p>
+    <p class="warning detail" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+      <span aria-hidden="true">⚠</span>
+      {CA_ON_PLAIN_DISK_WARNING}
+    </p>
   {/if}
   {#if node.missingDataKey}<p class="warning"><span aria-hidden="true">⚠</span> {MISSING_DATA_KEY_WARNING}</p>{/if}
   {#if node.skewed}<p class="warning"><span aria-hidden="true">⚠</span> {SKEWED_WARNING}</p>{/if}
@@ -180,6 +184,11 @@
      the usage columns. */
   .instead {
     grid-column: 7 / -1;
+  }
+
+  /* A warning with more in its tooltip. */
+  .detail {
+    cursor: help;
   }
 
   .warning {

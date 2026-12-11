@@ -78,7 +78,11 @@ describe("NodeRow", () => {
     expect(cell("Disk encryption: not encrypted")).toBeTruthy();
     const box = screen.getByRole("checkbox", { name: "Store CA" });
     const described = (box.getAttribute("aria-describedby") ?? "").split(" ");
-    expect(described.map((id) => document.getElementById(id)?.textContent?.trim())).toEqual(["pi-garage", `⚠ ${flag}`]);
+    const texts = described.map((id) => document.getElementById(id)?.textContent?.replace(/\s+/g, " ").trim());
+    expect(texts).toEqual(["pi-garage", `⚠ ${flag}`]);
+    expect(screen.getByText(flag).getAttribute("title")).toBe(
+      "Anyone with physical access to this machine can access your Homestead network.",
+    );
     unmount();
     const encrypted = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
     expect(screen.queryByText(flag)).toBeNull();
