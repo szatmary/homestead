@@ -188,6 +188,7 @@ func TestCopies(t *testing.T) {
 		"[Homestead]\n":                          {Copies: 1},
 		"":                                       {Copies: 1},
 		"[Homestead]\nCopies=2\nFailover=stay\n": {Copies: 2, Failover: FailoverStay},
+		"[Homestead]\nCopies=4294967295\n":       {Copies: 4294967295},
 	} {
 		def, err := Check("x", container(in))
 		if got := def.Placement; err != nil || !reflect.DeepEqual(got, want) {
@@ -197,6 +198,8 @@ func TestCopies(t *testing.T) {
 	problemAt(t, container("[Homestead]\nCopies=0\n"), 2, "Copies=0")
 	problemAt(t, container("[Homestead]\nCopies=-1\n"), 2, "Copies=-1")
 	problemAt(t, container("[Homestead]\nCopies=two\n"), 2, "Copies=two")
+	problemAt(t, container("[Homestead]\nCopies=4294967296\n"), 2, "Copies=4294967296 is too many copies: use a whole number from 1 to 4294967295, or all")
+	problemAt(t, container("[Homestead]\nCopies=18446744073709551616\n"), 2, "Copies=18446744073709551616 is too many copies")
 	problemAt(t, container("[Homestead]\nCopies=1\nCopies=2\n"), 3, "Copies= is set twice")
 	problemAt(t, container("[Homestead]\nCopies=all\nCopies=all\n"), 3, "Copies= is set twice")
 }
@@ -219,12 +222,11 @@ func TestFailover(t *testing.T) {
 			t.Errorf("Failover=%s: Check = %+v, %v; want %v", in, got, err, want)
 		}
 	}
+	// Nothing moves with Copies=all, so any Failover= is refused (spec §5.1).
 	problemAt(t, container("[Homestead]\nCopies=all\nFailover=stay\n"), 3, "Failover= has no meaning with Copies=all")
+	problemAt(t, container("[Homestead]\nFailover=move\nCopies=all\n"), 2, "Failover= has no meaning with Copies=all")
 	problemAt(t, container("[Homestead]\nFailover=stay\nFailover=move\n"), 3, "Failover= is set twice")
 	problemAt(t, container("[Homestead]\nFailover=wander\n"), 2, "Failover=wander")
-	if _, err := Check("x", container("[Homestead]\nCopies=all\nFailover=move\n")); err != nil {
-		t.Errorf("Failover=move with Copies=all: %v", err)
-	}
 }
 
 func TestPlacementKeyGone(t *testing.T) {

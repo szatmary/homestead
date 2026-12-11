@@ -777,7 +777,13 @@ message WorkloadFields {
   uint32 copies = 6; // how many copies run, from 1; 0 when all_nodes
   bool all_nodes = 7; // one copy on every node that can run it
   repeated string nodes = 8; // the IDs of the nodes that may run it; empty for any node
-  Failover failover = 9; // STAY or MOVE; UNSPECIFIED is MOVE; STAY has no meaning with all_nodes
+  // What a copy does when its node goes away, for a number of copies. A
+  // request with a number of copies gives STAY or MOVE; any other is
+  // InvalidArgument. With all_nodes, where nothing moves, a request's is not
+  // used, and the file gets no Failover=, which Copies=all refuses. A
+  // response gives the file's Failover=, or MOVE where the file has none, as
+  // with all_nodes: the failover a number of copies would have.
+  Failover failover = 9;
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form

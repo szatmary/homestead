@@ -3685,15 +3685,21 @@ func (x *WorkloadEnv) GetValue() string {
 // WorkloadFields are what the form shows of a container; every other
 // setting of its file is a WorkloadSetting.
 type WorkloadFields struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Image         string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`     // the image to run, such as "traefik/whoami:v1.10"; required
-	Command       string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
-	Ports         []*WorkloadPort        `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
-	Environment   []*WorkloadEnv         `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty"`
-	Copies        uint32                 `protobuf:"varint,6,opt,name=copies,proto3" json:"copies,omitempty"`                                // how many copies run, from 1; 0 when all_nodes
-	AllNodes      bool                   `protobuf:"varint,7,opt,name=all_nodes,json=allNodes,proto3" json:"all_nodes,omitempty"`            // one copy on every node that can run it
-	Nodes         []string               `protobuf:"bytes,8,rep,name=nodes,proto3" json:"nodes,omitempty"`                                   // the IDs of the nodes that may run it; empty for any node
-	Failover      Failover               `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"` // STAY or MOVE; UNSPECIFIED is MOVE; STAY has no meaning with all_nodes
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Image       string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`     // the image to run, such as "traefik/whoami:v1.10"; required
+	Command     string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
+	Ports       []*WorkloadPort        `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
+	Environment []*WorkloadEnv         `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty"`
+	Copies      uint32                 `protobuf:"varint,6,opt,name=copies,proto3" json:"copies,omitempty"`                     // how many copies run, from 1; 0 when all_nodes
+	AllNodes    bool                   `protobuf:"varint,7,opt,name=all_nodes,json=allNodes,proto3" json:"all_nodes,omitempty"` // one copy on every node that can run it
+	Nodes       []string               `protobuf:"bytes,8,rep,name=nodes,proto3" json:"nodes,omitempty"`                        // the IDs of the nodes that may run it; empty for any node
+	// What a copy does when its node goes away, for a number of copies. A
+	// request with a number of copies gives STAY or MOVE; any other is
+	// InvalidArgument. With all_nodes, where nothing moves, a request's is not
+	// used, and the file gets no Failover=, which Copies=all refuses. A
+	// response gives the file's Failover=, or MOVE where the file has none, as
+	// with all_nodes: the failover a number of copies would have.
+	Failover      Failover `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

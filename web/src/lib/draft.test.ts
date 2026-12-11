@@ -322,15 +322,29 @@ describe("the form's fields", () => {
     form.copies = 3;
     form.failover = Failover.STAY;
     form.allNodes = true;
-    expect(fieldsOf(form)).toMatchObject({ allNodes: true, copies: 0, failover: Failover.MOVE });
+    expect(fieldsOf(form)).toMatchObject({ allNodes: true, copies: 0, failover: Failover.UNSPECIFIED });
     form.allNodes = false;
     expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 3, failover: Failover.STAY });
   });
 
-  it("of a container on every node start a number of copies at 1, should the user choose one", () => {
+  it("of a container on every node start a number of copies at 1 that moves, should the user choose one", () => {
+    // The server reads a file with no Failover= as MOVE, on every node too.
     const fields = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
-    expect(formOf(fields)).toMatchObject({ allNodes: true, copies: 1, failover: Failover.MOVE });
-    expect(fieldsOf(formOf(fields))).toEqual(fields);
+    const form = formOf(fields);
+    expect(form).toMatchObject({ allNodes: true, copies: 1, failover: Failover.MOVE });
+    expect(fieldsOf(form)).toEqual(create(WorkloadFieldsSchema, { image: "nginx", allNodes: true }));
+    form.allNodes = false;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover: Failover.MOVE });
+  });
+
+  it("send a failover the server takes, STAY or MOVE, with every number of copies", () => {
+    for (const failover of [Failover.STAY, Failover.MOVE]) {
+      const form = blankForm();
+      form.image = "nginx";
+      form.failover = failover;
+      expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover });
+    }
+    expect(blankForm().failover).toBe(Failover.MOVE);
   });
 
   it("send a number of copies the server can judge, and name one the wire cannot carry", () => {

@@ -534,17 +534,19 @@ describe("WorkloadEditor", () => {
       expect(radio("every node").checked).toBe(true);
       expect(copiesBox().disabled).toBe(true);
       expect(screen.queryByLabelText("If its node goes away")).toBeNull();
-      expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.MOVE });
+      expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.UNSPECIFIED });
     });
 
-    it("a container on every node shows every node chosen, and a number to choose from 1", async () => {
-      await editing(create(WorkloadFieldsSchema, { image: IMAGE, allNodes: true, failover: Failover.MOVE }));
+    it("a container on every node shows every node chosen, and a number to choose from 1 that moves", async () => {
+      const fileFromFields = await editing(create(WorkloadFieldsSchema, { image: IMAGE, allNodes: true, failover: Failover.MOVE }));
       expect(radio("every node").checked).toBe(true);
       expect(screen.queryByLabelText("If its node goes away")).toBeNull();
       await fireEvent.click(radio("a number"));
       expect(copiesBox().disabled).toBe(false);
       expect(copiesBox().value).toBe("1");
-      expect(screen.getByLabelText("If its node goes away")).toBeTruthy();
+      const failover = screen.getByLabelText("If its node goes away") as HTMLSelectElement;
+      expect(failover.value).toBe(String(Failover.MOVE));
+      expect(await sent(fileFromFields)).toMatchObject({ copies: 1, allNodes: false, failover: Failover.MOVE });
     });
 
     it("Only on these nodes offers each approved node by name, none pending, and writes the checked ones' IDs", async () => {

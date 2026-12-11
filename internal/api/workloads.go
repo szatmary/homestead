@@ -494,20 +494,26 @@ func settingsOf(settings []quadlet.Setting) []*pb.WorkloadSetting {
 }
 
 // fileFromFields returns the file for f, the fields of a request, as
-// quadlet.FileFromFields makes it; its error is Problems.
+// quadlet.FileFromFields makes it; its error is Problems, or InvalidArgument
+// for a number of copies whose failover is neither MOVE nor STAY. With
+// all_nodes the failover is not used.
 func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 	fields := quadlet.Fields{
 		Image:    f.GetImage(),
 		Command:  f.GetCommand(),
-		Copies:   int(f.GetCopies()),
+		Copies:   f.GetCopies(),
 		AllNodes: f.GetAllNodes(),
 		Nodes:    f.GetNodes(),
 	}
-	switch f.GetFailover() {
-	case pb.Failover_FAILOVER_UNSPECIFIED, pb.Failover_FAILOVER_MOVE:
-		fields.Failover = quadlet.FailoverMove
-	case pb.Failover_FAILOVER_STAY:
-		fields.Failover = quadlet.FailoverStay
+	if !f.GetAllNodes() {
+		switch f.GetFailover() {
+		case pb.Failover_FAILOVER_MOVE:
+			fields.Failover = quadlet.FailoverMove
+		case pb.Failover_FAILOVER_STAY:
+			fields.Failover = quadlet.FailoverStay
+		default:
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "a number of copies needs a failover, MOVE or STAY; the request gives %v", f.GetFailover())
+		}
 	}
 	var portProblems quadlet.Problems
 	for _, p := range f.GetPorts() {
@@ -536,7 +542,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: uint32(f.Copies), AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

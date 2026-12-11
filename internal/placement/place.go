@@ -174,7 +174,7 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 		}
 	} else {
 		d.Nodes = place(nodes, c, eligible, held, copies)
-		needsReason = len(d.Nodes) < c.Placement.Copies ||
+		needsReason = len(d.Nodes) < int(c.Placement.Copies) ||
 			slices.ContainsFunc(d.Nodes, func(id uuid.UUID) bool { return toMove(c, eligible[id]) })
 	}
 
@@ -216,9 +216,10 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 			assigned = append(assigned, slot{id, toMove(c, n)})
 		}
 	}
+	wanted := int(c.Placement.Copies) // an int holds every uint32 (quadlet.Placement)
 	kept, surplus := assigned, []slot(nil)
-	if len(assigned) > c.Placement.Copies {
-		kept, surplus = assigned[:c.Placement.Copies], assigned[c.Placement.Copies:]
+	if len(assigned) > wanted {
+		kept, surplus = assigned[:wanted], assigned[wanted:]
 	}
 	var spare []uuid.UUID
 	for _, s := range surplus {
@@ -259,7 +260,7 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 			placed = append(placed, s.id)
 		}
 	}
-	for len(placed) < c.Placement.Copies && len(candidates) > 0 {
+	for len(placed) < wanted && len(candidates) > 0 {
 		placed = append(placed, candidates[0])
 		candidates = candidates[1:]
 	}

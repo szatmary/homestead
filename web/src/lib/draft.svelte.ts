@@ -40,7 +40,8 @@ export interface FormVariable {
 // node (allNodes), or in a number of copies, which waits or moves when its
 // node goes away (failover): the form keeps copies and failover while every
 // node is chosen, for when the user chooses a number again, and sends
-// neither.
+// neither. A container read on every node holds the failover the server
+// gives it, MOVE where its file has no Failover=.
 export interface FormFields {
   image: string;
   command: string;
@@ -125,8 +126,10 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     copies,
     allNodes: form.allNodes,
     nodes: [...form.nodes],
-    // STAY has no meaning on every node, where nothing moves.
-    failover: form.allNodes ? Failover.MOVE : form.failover,
+    // A failover has no meaning on every node, where nothing moves, and the
+    // server does not use one; a number of copies sends the form's, STAY or
+    // MOVE, as the server requires.
+    failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
   });
 }
 

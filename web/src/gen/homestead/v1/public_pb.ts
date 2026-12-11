@@ -1900,7 +1900,12 @@ export type WorkloadFields = Message<"homestead.v1.WorkloadFields"> & {
   nodes: string[];
 
   /**
-   * STAY or MOVE; UNSPECIFIED is MOVE; STAY has no meaning with all_nodes
+   * What a copy does when its node goes away, for a number of copies. A
+   * request with a number of copies gives STAY or MOVE; any other is
+   * InvalidArgument. With all_nodes, where nothing moves, a request's is not
+   * used, and the file gets no Failover=, which Copies=all refuses. A
+   * response gives the file's Failover=, or MOVE where the file has none, as
+   * with all_nodes: the failover a number of copies would have.
    *
    * @generated from field: homestead.v1.Failover failover = 9;
    */

@@ -21,7 +21,7 @@ func node(n byte) Node {
 	return Node{ID: id(n), OS: "linux", Arch: "amd64", Connected: true}
 }
 
-func ctr(name string, age int, copies int) Container {
+func ctr(name string, age int, copies uint32) Container {
 	return Container{
 		Name:           name,
 		Created:        epoch.Add(time.Duration(age) * time.Minute),

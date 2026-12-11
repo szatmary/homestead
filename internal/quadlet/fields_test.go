@@ -352,7 +352,6 @@ func TestFieldRefusals(t *testing.T) {
 	}{
 		{"no copies", func(f *Fields) { f.AllNodes = false }, "at least one copy"},
 		{"copies and all nodes", func(f *Fields) { f.Copies = 2 }, "not both"},
-		{"stay on all nodes", func(f *Fields) { f.Failover = FailoverStay }, "Failover= has no meaning with Copies=all"},
 		{"a node that is no ID", func(f *Fields) { f.Nodes = []string{"mac-mini"} }, "mac-mini"},
 		{"an image with no registry", func(f *Fields) { f.Image = "busybox:1.37" }, "must name its registry"},
 		{"image with edge white space", func(f *Fields) { f.Image = " r.io/x" }, "white space"},
@@ -480,6 +479,12 @@ func TestPlacementFields(t *testing.T) {
 	if want := "[Homestead]\nCopies=1\nNodes=" + nodeA + "\n\n[Container]\nImage=r.io/x\n"; err != nil || string(one) != want {
 		t.Errorf("new file = %q, %v; want %q", one, err, want)
 	}
+	// On every node the failover is not used: the file has no Failover=,
+	// which Check would refuse with Copies=all.
+	all, err := FileFromFields(Fields{Image: "r.io/x", AllNodes: true, Failover: FailoverStay}, nil)
+	if want := "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\n"; err != nil || string(all) != want {
+		t.Errorf("new file on every node = %q, %v; want %q", all, err, want)
+	}
 }
 
 func TestEditPlacement(t *testing.T) {
@@ -502,6 +507,12 @@ func TestEditPlacement(t *testing.T) {
 		{"move written as stay", "[Homestead]\nFailover=move\n" + rest, func(f *Fields) { f.Failover = FailoverStay }, "[Homestead]\nFailover=stay\n" + rest},
 		{"no section, no final newline", "[Container]\nImage=r.io/x", func(f *Fields) { f.Copies = 3 }, "[Container]\nImage=r.io/x\n\n[Homestead]\nCopies=3"},
 		{"stay removed", "[Homestead]\nFailover=stay\n" + rest, func(f *Fields) { f.Failover = FailoverMove }, "[Homestead]\n" + rest},
+		// Failover= has no meaning with Copies=all, so every node takes the
+		// line out, whatever it says and whatever the fields' failover is.
+		{"stay out on every node", "[Homestead]\nCopies=2\nFailover=stay\n" + rest, func(f *Fields) { f.Copies, f.AllNodes = 0, true }, "[Homestead]\nCopies=all\n" + rest},
+		{"move out on every node", "[Homestead]\nCopies=2\nFailover=move\n" + rest, func(f *Fields) { f.Copies, f.AllNodes = 0, true }, "[Homestead]\nCopies=all\n" + rest},
+		{"stay unused on every node", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Copies, f.AllNodes, f.Failover = 0, true, FailoverStay }, "[Homestead]\nCopies=all\n" + rest},
+		{"stay back with a number", "[Homestead]\nCopies=all\n" + rest, func(f *Fields) { f.Copies, f.AllNodes, f.Failover = 2, false, FailoverStay }, "[Homestead]\nCopies=2\nFailover=stay\n" + rest},
 	} {
 		f, _, err := FieldsFromFile([]byte(tc.in))
 		if err != nil {

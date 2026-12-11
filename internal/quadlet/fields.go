@@ -26,10 +26,14 @@ type Fields struct {
 	Command     string // Exec= as written, quoting and all
 	Ports       []Port
 	Environment []EnvVar
-	Copies      int      // how many copies run, from 1; 0 when AllNodes
+	Copies      uint32   // how many copies run, from 1; 0 when AllNodes
 	AllNodes    bool     // one copy on every node that can run it
 	Nodes       []string // the IDs of the nodes that may run it; none for any node
-	Failover    Failover
+	// Failover is what a copy does when its node goes away, for a number of
+	// copies: read from the file's Failover=, FailoverMove with none. With
+	// AllNodes, where nothing moves, FileFromFields does not use it, and
+	// writes no Failover=.
+	Failover Failover
 }
 
 // Setting is one line only in the file.
@@ -230,9 +234,6 @@ func checkFields(f Fields) error {
 	case !f.AllNodes && f.Copies < 1:
 		add("a container needs at least one copy, or all nodes")
 	}
-	if f.AllNodes && f.Failover == FailoverStay {
-		add("Failover= has no meaning with Copies=all")
-	}
 	for _, n := range f.Nodes {
 		if id, err := uuid.Parse(n); err != nil || id.String() != n {
 			add("%q is not a node ID", n)
@@ -312,7 +313,7 @@ func newFile(f Fields) []byte {
 	if len(f.Nodes) > 0 {
 		b.WriteString(nodesLine(f) + "\n")
 	}
-	if f.Failover == FailoverStay {
+	if !f.AllNodes && f.Failover == FailoverStay {
 		b.WriteString(failoverStayLine + "\n")
 	}
 	b.WriteString("\n[Container]\nImage=" + f.Image + "\n")
@@ -334,7 +335,7 @@ func copiesLine(f Fields) string {
 	if f.AllNodes {
 		return "Copies=all"
 	}
-	return "Copies=" + strconv.Itoa(f.Copies)
+	return "Copies=" + strconv.FormatUint(uint64(f.Copies), 10)
 }
 
 func nodesLine(f Fields) string { return "Nodes=" + strings.Join(f.Nodes, " ") }
@@ -448,16 +449,20 @@ func (m *model) editHomestead(e *editor, f Fields) {
 			added = append(added, nodesLine(f))
 		}
 	}
-	if m.fields.Failover != f.Failover {
-		switch {
-		case f.Failover == FailoverStay && h.failover >= 0:
-			e.replace[h.failover] = failoverStayLine
-		case f.Failover == FailoverStay:
-			added = append(added, failoverStayLine)
-		default:
-			// The file's Failover= line says stay, as the fields read it.
+	switch {
+	case f.AllNodes:
+		// Failover= has no meaning with Copies=all, where nothing moves.
+		if h.failover >= 0 {
 			e.remove[h.failover] = true
 		}
+	case m.fields.Failover == f.Failover:
+	case f.Failover == FailoverStay && h.failover >= 0:
+		e.replace[h.failover] = failoverStayLine
+	case f.Failover == FailoverStay:
+		added = append(added, failoverStayLine)
+	default:
+		// The file's Failover= line says stay, as the fields read it.
+		e.remove[h.failover] = true
 	}
 	switch {
 	case len(added) == 0:

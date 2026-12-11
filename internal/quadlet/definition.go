@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -34,11 +35,17 @@ const (
 // Placement says where a container runs: how many copies, on which nodes,
 // and what a copy does when its node is gone (spec §5.1).
 type Placement struct {
-	Copies   int         // how many copies run; 0 when All
+	Copies   uint32      // how many copies run, from 1; 0 when All
 	All      bool        // one copy on every node that can run it
 	Nodes    []uuid.UUID // the nodes that may run it, in file order, without duplicates; none for any node
-	Failover Failover
+	Failover Failover    // not used when All, where nothing moves: FailoverMove then, as the file has no Failover=
 }
+
+// Copies are a uint32, as the API's copies are, so that no conversion
+// between the two narrows them. Callers count nodes in an int, which holds
+// every uint32 on the 64-bit platforms Homestead builds for: this line fails
+// to compile on any platform whose int is narrower.
+const _ = uint64(math.MaxInt - math.MaxUint32)
 
 const (
 	fileSuffix       = ".container"
@@ -176,7 +183,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 			sawExec = true
 		}
 	}
-	if p.placement.All && p.placement.Failover == FailoverStay {
+	if p.placement.All && p.failover != 0 {
 		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
 	}
 	if !sawImage {
@@ -212,11 +219,14 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 			p.placement.All, p.placement.Copies = true, 0
 			return Problem{}, false
 		}
-		n, err := strconv.Atoi(l.value)
-		if err != nil || n < 1 {
+		n, err := strconv.ParseUint(l.value, 10, 32)
+		switch {
+		case errors.Is(err, strconv.ErrRange):
+			return fail("Copies=%s is too many copies: use a whole number from 1 to %d, or all", l.value, uint32(math.MaxUint32))
+		case err != nil || n < 1:
 			return fail("Copies=%s is not a number of copies: use a whole number from 1, or all", l.value)
 		}
-		p.placement.Copies = n
+		p.placement.Copies = uint32(n) // ParseUint's bit size, 32, holds n to a uint32
 	case "Nodes":
 		for _, word := range strings.Fields(l.value) {
 			id, err := uuid.Parse(word)

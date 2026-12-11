@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -587,7 +588,7 @@ func TestFileFromFields(t *testing.T) {
 
 	for what, fields := range map[string]*pb.WorkloadFields{
 		"no image":        {AllNodes: true},
-		"no copies":       {Image: "r.io/x"},
+		"no copies":       {Image: "r.io/x", Failover: pb.Failover_FAILOVER_MOVE},
 		"a port too high": {Image: "r.io/x", AllNodes: true, Ports: []*pb.WorkloadPort{{Host: 65537, Container: 80, Protocol: "tcp"}}},
 	} {
 		resp, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: fields})
@@ -1201,6 +1202,37 @@ func TestFieldsRoundTrip(t *testing.T) {
 		read, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: made.GetFile()})
 		if err != nil || !proto.Equal(read.GetFields(), f) {
 			t.Errorf("%s: FieldsFromFile = %v, %v; want %v", name, read.GetFields(), err, f)
+		}
+	}
+}
+
+// A number of copies needs a failover, MOVE or STAY: any other is a request
+// the page never makes, and InvalidArgument, not a default.
+func TestFieldsNeedAFailoverForANumberOfCopies(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	for _, failover := range []pb.Failover{pb.Failover_FAILOVER_UNSPECIFIED, pb.Failover(7)} {
+		f := &pb.WorkloadFields{Image: "r.io/x", Copies: 2, Failover: failover}
+		_, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
+		wantCode(t, fmt.Sprintf("FileFromFields with the failover %v", failover), err, connect.CodeInvalidArgument, "failover")
+		_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "x", Source: fieldsSource(f)})
+		wantCode(t, fmt.Sprintf("Create with the failover %v", failover), err, connect.CodeInvalidArgument, "failover")
+	}
+}
+
+// With all_nodes the failover is not used: whatever it is, the file has no
+// Failover=, which Copies=all refuses (spec §5.1), and an edit takes out the
+// one a number of copies had.
+func TestFieldsOnEveryNodeHaveNoFailover(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	const current = "[Homestead]\nCopies=2\nFailover=stay\n\n[Container]\nImage=r.io/x\n"
+	const want = "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\n"
+	for _, failover := range []pb.Failover{pb.Failover_FAILOVER_UNSPECIFIED, pb.Failover_FAILOVER_STAY, pb.Failover_FAILOVER_MOVE} {
+		for _, from := range []string{"", current} {
+			made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{
+				Fields: &pb.WorkloadFields{Image: "r.io/x", AllNodes: true, Failover: failover}, CurrentFile: from})
+			if err != nil || len(made.GetProblems()) != 0 || made.GetFile() != want {
+				t.Errorf("FileFromFields on every node with the failover %v, from %q = %v, %v; want %q", failover, from, made, err, want)
+			}
 		}
 	}
 }
