@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
@@ -149,9 +149,10 @@ describe("NodeDetail", () => {
     expect(warning?.getAttribute("title")).toBe(CA_ON_PLAIN_DISK_DETAIL);
   });
 
-  it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell", async () => {
+  it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell in a tooltip", async () => {
     await renderNode(WORKER_ID);
-    expect(encryption()).toBe("can't tell: its Homestead doesn't report it");
+    expect(encryption()).toBe("can't tell");
+    expect(screen.getByText("can't tell").getAttribute("title")).toBe("its Homestead doesn't report it");
     expect(screen.queryByText(CA_ON_PLAIN_DISK_WARNING)).toBeNull();
   });
 
@@ -227,7 +228,36 @@ describe("NodeDetail", () => {
     }
     await renderNode(LEADER_ID, { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } });
     expect(screen.queryByRole("img", { name: "Memory in use over the last hour" })).toBeNull();
-    expect(screen.getByText("It reports no total memory, so its memory use cannot be drawn.")).toBeTruthy();
+    expect(screen.getByText("no total")).toBeTruthy();
+  });
+
+  it("puts each figure's last hour beside it, in the Usage panel", async () => {
+    await renderNode(LEADER_ID);
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    const cpu = usage.getByText("CPU").parentElement;
+    expect(cpu && within(cpu).getByRole("img", { name: "CPU over the last hour" })).toBeTruthy();
+    const memory = usage.getByText("Memory").parentElement;
+    expect(memory && within(memory).getByRole("img", { name: "Memory in use over the last hour" })).toBeTruthy();
+    expect(usage.queryByText(/^Last reported/)).toBeNull();
+  });
+
+  it("says when an offline node last reported its usage", async () => {
+    await renderNode(WORKER_ID);
+    const usage = within(screen.getByRole("region", { name: "Usage" }));
+    expect(usage.getByText(/^Last reported \d\d:\d\d$/)).toBeTruthy();
+  });
+
+  it("shows Usage, Machine, Settings and Remove, in that order, for an approved node, and Machine alone for a pending one", async () => {
+    await renderNode(LEADER_ID);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"))).toEqual([
+      "usage-title",
+      "machine-title",
+      "settings-title",
+      "remove-title",
+    ]);
+    cleanup();
+    await renderNode(PENDING_ID);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"))).toEqual(["machine-title"]);
   });
 
   it("says when no node has the id", async () => {

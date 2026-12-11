@@ -199,10 +199,11 @@ export function problemText(problem: WorkloadProblem): string {
 
 // How the page says a node is offline: since when the node serving the page
 // last heard from it, with the full date as a tooltip, or that it has not
-// heard from it since it started (public.proto, Node.last_heard).
-export function offline(lastHeard: Timestamp | undefined): { text: string; title: string | undefined } {
+// heard from it since it started (public.proto, Node.last_heard), with that
+// as the tooltip.
+export function offline(lastHeard: Timestamp | undefined): { text: string; title: string } {
   if (lastHeard === undefined) {
-    return { text: "offline, not heard from since the node serving this page started", title: undefined };
+    return { text: "offline, not heard from yet", title: "not heard from since the node serving this page started" };
   }
   return { text: `offline since ${clockTime(lastHeard)}`, title: `last heard ${dateTime(lastHeard)}` };
 }

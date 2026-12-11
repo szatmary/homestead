@@ -163,8 +163,8 @@ describe("offline", () => {
 
   it("says when the node serving the page has not heard from it since that node started", () => {
     expect(offline(undefined)).toEqual({
-      text: "offline, not heard from since the node serving this page started",
-      title: undefined,
+      text: "offline, not heard from yet",
+      title: "not heard from since the node serving this page started",
     });
   });
 });

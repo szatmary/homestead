@@ -360,6 +360,13 @@
     font-size: 1.125rem;
   }
 
+  /* A bordered surface: the Overview's boxes and the node page's sections. */
+  :global(.panel) {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
   :global(.actions) {
     display: flex;
     flex-wrap: wrap;
