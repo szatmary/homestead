@@ -21,9 +21,11 @@ import (
 // The local socket (spec §5, "Local commands") is how this machine's own
 // commands call the daemon: LocalService, as plain HTTP, on a Unix socket in
 // the data directory, mode 0600, in a directory of mode 0700, so that only
-// root reaches it. Reaching it is the credential: no call takes a login.
+// the daemon's account and root reach it. Reaching it is the credential: no
+// call takes a login.
 
-// socketMode is the local socket's mode: root's alone.
+// socketMode is the local socket's mode: its owner's alone, the daemon's
+// account, which root reaches too.
 const socketMode = 0o600
 
 // listenLocal listens on the local socket in dir. A socket left there by a
@@ -128,6 +130,14 @@ func (l localService) ResetPassword(ctx context.Context, _ *pb.LocalServiceReset
 		return nil, localError(err)
 	}
 	return &pb.LocalServiceResetPasswordResponse{SetupCode: code}, nil
+}
+
+func (l localService) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.LocalServicePortsResponse, error) {
+	var ports []uint32
+	for _, p := range l.d.ports() {
+		ports = append(ports, uint32(p))
+	}
+	return &pb.LocalServicePortsResponse{Ports: ports}, nil
 }
 
 // localError gives err its Connect code, as local.proto's tables say: the

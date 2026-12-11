@@ -34,6 +34,8 @@ const (
 	LocalServiceStatusProcedure = "/homestead.v1.LocalService/Status"
 	// LocalServiceResetPasswordProcedure is the procedure name of the LocalService's ResetPassword RPC.
 	LocalServiceResetPasswordProcedure = "/homestead.v1.LocalService/ResetPassword"
+	// LocalServicePortsProcedure is the procedure name of the LocalService's Ports RPC.
+	LocalServicePortsProcedure = "/homestead.v1.LocalService/Ports"
 )
 
 var (
@@ -70,6 +72,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("ResetPassword"),
 			Procedure:  LocalServiceResetPasswordProcedure,
+		}
+	})
+	localServicePortsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("Ports"),
+			Procedure:  LocalServicePortsProcedure,
 		}
 	})
 )
@@ -142,6 +151,11 @@ type LocalServiceClient interface {
 	// and unless the daemon is a MEMBER. Unavailable when no leader can be
 	// reached.
 	ResetPassword(context.Context, *v1.LocalServiceResetPasswordRequest) (*v1.LocalServiceResetPasswordResponse, error)
+	// Ports lists the host ports that the node's containers publish, for
+	// `homestead fix` to lower the node's lowest unprivileged port to. It
+	// answers in every state: a node that is not a member runs no container,
+	// and lists none.
+	Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error)
 }
 
 // NewLocalServiceClient constructs a client for the homestead.v1.LocalService service. Multiple
@@ -238,6 +252,11 @@ type LocalServiceHandler interface {
 	// and unless the daemon is a MEMBER. Unavailable when no leader can be
 	// reached.
 	ResetPassword(context.Context, *v1.LocalServiceResetPasswordRequest) (*v1.LocalServiceResetPasswordResponse, error)
+	// Ports lists the host ports that the node's containers publish, for
+	// `homestead fix` to lower the node's lowest unprivileged port to. It
+	// answers in every state: a node that is not a member runs no container,
+	// and lists none.
+	Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error)
 }
 
 // RegisterLocalServiceHandler registers svc as the homestead.v1.LocalService implementation on
@@ -250,6 +269,7 @@ func RegisterLocalServiceHandler(server *connect.Server, svc LocalServiceHandler
 		connect.Method{Spec: localServiceLeaveSpec(), Handler: adapter.leave},
 		connect.Method{Spec: localServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: localServiceResetPasswordSpec(), Handler: adapter.resetPassword},
+		connect.Method{Spec: localServicePortsSpec(), Handler: adapter.ports},
 	)
 }
 
@@ -291,6 +311,10 @@ func (UnimplementedLocalServiceHandler) ResetPassword(context.Context, *v1.Local
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.ResetPassword is not implemented")
 }
 
+func (UnimplementedLocalServiceHandler) Ports(context.Context, *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.Ports is not implemented")
+}
+
 type localServiceClient struct {
 	client *connect.Client
 }
@@ -330,6 +354,14 @@ func (c *localServiceClient) Status(ctx context.Context, req *v1.LocalServiceSta
 func (c *localServiceClient) ResetPassword(ctx context.Context, req *v1.LocalServiceResetPasswordRequest) (*v1.LocalServiceResetPasswordResponse, error) {
 	var res v1.LocalServiceResetPasswordResponse
 	if err := c.client.CallUnary(ctx, localServiceResetPasswordSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *localServiceClient) Ports(ctx context.Context, req *v1.LocalServicePortsRequest) (*v1.LocalServicePortsResponse, error) {
+	var res v1.LocalServicePortsResponse
+	if err := c.client.CallUnary(ctx, localServicePortsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -387,6 +419,18 @@ func (h localServiceHandler) resetPassword(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.ResetPassword(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h localServiceHandler) ports(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LocalServicePortsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Ports(ctx, &req)
 	if err != nil {
 		return err
 	}

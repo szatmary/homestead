@@ -9,8 +9,8 @@ import "homestead/v1/public.proto";
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
 // calls that `homestead init`, `join`, `leave`, `status` and `reset-password`
 // make to the daemon on the same machine. The daemon serves it as plain HTTP
-// on a Unix socket, mode 0600, that only root can open. Opening the socket is
-// the credential, so no call takes a login.
+// on a Unix socket, mode 0600, that only the daemon's account and root can
+// open. Opening the socket is the credential, so no call takes a login.
 //
 // Errors are Connect error codes. A call that the daemon's state does not
 // allow is refused with FailedPrecondition, and the message names the state.
@@ -81,6 +81,11 @@ service LocalService {
   // and unless the daemon is a MEMBER. Unavailable when no leader can be
   // reached.
   rpc ResetPassword(LocalServiceResetPasswordRequest) returns (LocalServiceResetPasswordResponse);
+  // Ports lists the host ports that the node's containers publish, for
+  // `homestead fix` to lower the node's lowest unprivileged port to. It
+  // answers in every state: a node that is not a member runs no container,
+  // and lists none.
+  rpc Ports(LocalServicePortsRequest) returns (LocalServicePortsResponse);
 }
 
 // DaemonState is the daemon's state (spec §5, "Daemon states").
@@ -224,4 +229,10 @@ message LocalServiceResetPasswordRequest {}
 
 message LocalServiceResetPasswordResponse {
   string setup_code = 1; // the new eight-character setup code, which replaces any earlier one
+}
+
+message LocalServicePortsRequest {}
+
+message LocalServicePortsResponse {
+  repeated uint32 ports = 1; // ascending, each once
 }

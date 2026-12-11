@@ -523,13 +523,15 @@ func stubDaemon(t *testing.T, local stubLocal) string {
 
 // stubLocal is the LocalService of stubDaemon: its Leave answers as leave
 // says; its Join sends join, and then waits for the caller to go away; and
-// its Status reports states, one a call, and the last of them from then on.
+// its Status reports states, one a call, and the last of them from then on;
+// and its Ports lists ports.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
 	leave    func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
 	join     []*pb.LocalServiceJoinResponse
 	states   []pb.DaemonState
 	statuses *atomic.Int32 // the Status calls taken
+	ports    []uint32      // what Ports lists
 }
 
 // sendsCode is what the Join of a stubLocal sends that is waiting for its
@@ -553,6 +555,10 @@ func (s stubLocal) Join(ctx context.Context, _ *pb.LocalServiceJoinRequest, stre
 func (s stubLocal) Status(context.Context, *pb.LocalServiceStatusRequest) (*pb.LocalServiceStatusResponse, error) {
 	n := int(s.statuses.Add(1))
 	return &pb.LocalServiceStatusResponse{State: s.states[min(n, len(s.states))-1]}, nil
+}
+
+func (s stubLocal) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.LocalServicePortsResponse, error) {
+	return &pb.LocalServicePortsResponse{Ports: s.ports}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

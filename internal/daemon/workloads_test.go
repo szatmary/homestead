@@ -597,3 +597,27 @@ func TestReloadWorkloadsFiltersByAssignment(t *testing.T) {
 		}
 	})
 }
+
+// The local socket's Ports lists the host ports that the node's containers
+// publish, as the reconciler has them: none before the node is a member.
+func TestLocalPorts(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	ports := func() []uint32 {
+		resp, err := r.client.Ports(t.Context(), &pb.LocalServicePortsRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.GetPorts()
+	}
+	if got := ports(); len(got) != 0 {
+		t.Errorf("an uninitialized node lists the ports %v, want none", got)
+	}
+	r.initialized(t)
+	r.member(t).reconciler.SetList([]workload.Spec{
+		{Name: "web", Ports: []quadlet.HostPort{{Port: 8088, Proto: "tcp"}, {Port: 80, Proto: "tcp"}}},
+		{Name: "other", Ports: []quadlet.HostPort{{Port: 80, Proto: "udp"}}},
+	})
+	if got, want := ports(), []uint32{80, 8088}; !slices.Equal(got, want) {
+		t.Errorf("Ports = %v, want %v", got, want)
+	}
+}

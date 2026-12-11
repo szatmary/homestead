@@ -362,6 +362,18 @@ func (d *Daemon) status() (*pb.LocalServiceStatusResponse, error) {
 	return &pb.LocalServiceStatusResponse{State: state.proto()}, nil
 }
 
+// ports is LocalService.Ports: the host ports of a member's containers
+// (Reconciler.Ports); a node that is not a member runs none.
+func (d *Daemon) ports() []uint16 {
+	d.mu.Lock()
+	state, core := d.state, d.core
+	d.mu.Unlock()
+	if state != Member {
+		return nil
+	}
+	return core.reconciler.Ports()
+}
+
 // resetPassword is LocalService.ResetPassword: a member's new setup code
 // (Core.ResetPassword).
 func (d *Daemon) resetPassword(ctx context.Context) (string, error) {

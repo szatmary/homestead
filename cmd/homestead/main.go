@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
@@ -63,14 +64,27 @@ func run(args []string) int {
 // toolEnv is the command-line tool's Env, from this process: the system's
 // data directory, the user's config directory, which the tool asks
 // os.UserConfigDir for when a command needs it (cli.Env), the network, on
-// which a .local name is resolved by mDNS (discovery.Dialer), and whether
-// standard input is a terminal.
+// which a .local name is resolved by mDNS (discovery.Dialer), whether
+// standard input is a terminal, whether this is root, and how homestead fix
+// runs commands and looks at the machine.
 func toolEnv() cli.Env {
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
 		Dialer:     discovery.NewDialer(),
 		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
+		Root:       os.Geteuid() == 0,
+		Run:        runCommand,
+		ReadFile:   os.ReadFile,
+		LookPath:   exec.LookPath,
 	}
+}
+
+// runCommand runs the command that args is, with its output on out, and
+// returns its error.
+func runCommand(ctx context.Context, args []string, out io.Writer) error {
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // parse parses args, the arguments of command, one of the node's own
