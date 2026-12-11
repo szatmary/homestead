@@ -12,15 +12,17 @@
 		<string>--data-dir</string>
 		<string>/Library/Application Support/Homestead</string>
 		<string>--log-file</string>
-		<string>/Library/Logs/homestead.log</string>
+		<string>/Library/Logs/Homestead/homestead.log</string>
 	</array>
 	<key>UserName</key>
-	<string>root</string>
+	<string>_homestead</string>
+	<key>GroupName</key>
+	<string>_homestead</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>/Library/Logs/homestead.crash.log</string>
+	<string>/Library/Logs/Homestead/homestead.crash.log</string>
 </dict>
 </plist>

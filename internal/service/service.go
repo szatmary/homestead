@@ -26,6 +26,9 @@ import (
 	"unicode"
 )
 
+// macAccount is the account, and the group, that run the daemon on macOS.
+const macAccount = "_homestead"
+
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
 
@@ -36,12 +39,16 @@ const fileMode = 0o644
 // writtenBy heads each file Install writes, for whoever opens it.
 const writtenBy = "Written by homestead install. homestead uninstall removes it."
 
+// logDir is the directory of the daemon's logs on macOS, which the
+// _homestead account owns.
+const logDir = "/Library/Logs/Homestead"
+
 // logPath is the daemon's log on macOS, which the daemon writes, and
 // rotates by size, itself (--log-file, package logfile): launchd opens a
 // daemon's output once, as it starts it, so nothing outside the daemon
 // could rotate it. On Linux, the journal keeps the daemon's output, and
 // rotates it.
-const logPath = "/Library/Logs/homestead.log"
+const logPath = logDir + "/homestead.log"
 
 // crashLogPath is where launchd writes the macOS daemon's stderr: why the
 // daemon stopped, if it stopped with an error; the Go runtime's own output
@@ -49,7 +56,7 @@ const logPath = "/Library/Logs/homestead.log"
 // that failed. Nothing rotates it: the daemon writes to it only as it
 // stops, or once for each limit's worth of log (package logfile) while its
 // rotation fails.
-const crashLogPath = "/Library/Logs/homestead.crash.log"
+const crashLogPath = logDir + "/homestead.crash.log"
 
 // Host is the machine Install and Uninstall change.
 type Host struct {
@@ -104,6 +111,25 @@ func (h Host) run(ctx context.Context, name string, args ...string) error {
 		return fmt.Errorf("service: %s: %w: %s", strings.Join(append([]string{name}, args...), " "), err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+// makeDirs makes each of dirs that is missing, mode 0700, owned by account
+// and its group, with one install command; those that exist are left as they
+// are.
+func (h Host) makeDirs(ctx context.Context, account string, dirs ...string) error {
+	var missing []string
+	for _, dir := range dirs {
+		switch _, err := os.Stat(h.path(dir)); {
+		case errors.Is(err, fs.ErrNotExist):
+			missing = append(missing, dir)
+		case err != nil:
+			return fmt.Errorf("service: check %s: %w", dir, err)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return h.run(ctx, "install", append([]string{"-d", "-m", "0700", "-o", account, "-g", account}, missing...)...)
 }
 
 // writeIfChanged writes text to the file path, with mode, unless the file
@@ -220,9 +246,9 @@ func systemdWord(s string) string {
 }
 
 // launchdPlist is the launchd daemon that runs `homestead daemon --data-dir
-// dataDir --log-file logPath`, with the binary at binaryPath, as root, from
-// boot, and again whenever it stops. Its stderr goes to crashLogPath:
-// launchd discards a daemon's output unless it is told where to write it.
+// dataDir --log-file logPath`, with the binary at binaryPath, as the
+// _homestead account, from boot, and again whenever it stops. Its stderr goes
+// to crashLogPath: launchd discards a daemon's output unless it is told where to write it.
 // The daemon writes nothing to stdout, so launchd is given no file for it.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
@@ -242,7 +268,9 @@ func launchdPlist(binaryPath, dataDir string) string {
 		<string>` + logPath + `</string>
 	</array>
 	<key>UserName</key>
-	<string>root</string>
+	<string>` + macAccount + `</string>
+	<key>GroupName</key>
+	<string>` + macAccount + `</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

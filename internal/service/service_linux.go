@@ -70,20 +70,8 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 func prepareDataDir(ctx context.Context, h Host, dataDir string) error {
 	config := filepath.Join(dataDir, ".config")
 	containers := filepath.Join(config, "containers")
-	var missing []string
-	for _, dir := range []string{dataDir, config, containers} {
-		switch _, err := os.Stat(h.path(dir)); {
-		case errors.Is(err, fs.ErrNotExist):
-			missing = append(missing, dir)
-		case err != nil:
-			return fmt.Errorf("service: check %s: %w", dir, err)
-		}
-	}
-	if len(missing) > 0 {
-		args := append([]string{"-d", "-m", "0700", "-o", accountName, "-g", accountName}, missing...)
-		if err := h.run(ctx, "install", args...); err != nil {
-			return err
-		}
+	if err := h.makeDirs(ctx, accountName, dataDir, config, containers); err != nil {
+		return err
 	}
 	conf := filepath.Join(containers, "containers.conf")
 	changed, err := writeIfChanged(h.path(conf), containersConf, 0o600)
@@ -94,9 +82,9 @@ func prepareDataDir(ctx context.Context, h Host, dataDir string) error {
 }
 
 // awaitManager waits until the account's systemd user manager runs, which
-// linger starts: the unit needs it. systemctl is-active answers "active" for a unit that runs,
-// and fails with another word for one that does not, which is an answer here,
-// not an error.
+// linger starts: the unit needs it. systemctl is-active answers "active" for
+// a unit that runs, and fails with another word for one that does not, which
+// is an answer here, not an error.
 func awaitManager(ctx context.Context, h Host, uid int) error {
 	unit := fmt.Sprintf("user@%d.service", uid)
 	deadline := time.Now().Add(managerWait)
