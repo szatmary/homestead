@@ -264,6 +264,7 @@
 
   .detail {
     display: block;
+    white-space: pre-line;
     color: var(--warn-text);
     font-size: 0.875rem;
   }

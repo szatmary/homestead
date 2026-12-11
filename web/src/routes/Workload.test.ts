@@ -327,6 +327,17 @@ describe("Workload", () => {
     expect(within(row).getByText(/^trying again in (29|30) s$/)).toBeTruthy();
   });
 
+  it("shows a failed container's lines one per line", async () => {
+    const w = container("whoami", "traefik/whoami", [], {
+      nodes: [onNode(1, FAILED, { detail: "failed: reading the settings\nno settings file" })],
+    });
+    renderPage(viewOf(w));
+    await screen.findByRole("table");
+    const detail = within(rowOf("node-1")).getByText(/reading the settings/).closest(".detail") as HTMLElement;
+    expect(detail.textContent).toContain("reading the settings\nno settings file");
+    expect(getComputedStyle(detail).whiteSpace).toBe("pre-line");
+  });
+
   it("shows the definition on read-only Form and File tabs, the form listing the file-only settings", async () => {
     const w = container("whoami", "traefik/whoami", [RUNNING], {
       fileOnly: [create(WorkloadSettingSchema, { line: 4, section: "Service", key: "Restart", value: "always" })],

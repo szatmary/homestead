@@ -57,6 +57,9 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
+    // A component's <style> reaches jsdom, so a test can read what the page
+    // would show (getComputedStyle). Vitest leaves styles out by default.
+    css: { include: [/\.svelte\?svelte&type=style/] },
     setupFiles: ["src/testing/setup.ts"],
     // Vitest's speed hints all suggest sharing a jsdom across test files. The
     // tests keep one per file on purpose, so the hints are only noise.
