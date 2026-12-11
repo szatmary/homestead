@@ -30,7 +30,7 @@ func TestJournalArgs(t *testing.T) {
 	if _, err := failedRun(t.Context(), f.run, invocation); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"journalctl", "_SYSTEMD_INVOCATION_ID=" + invocation, "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "--all", "--no-pager"}
+	want := []string{"journalctl", "_SYSTEMD_INVOCATION_ID=" + invocation, "-n", "100", "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "--all", "--no-pager"}
 	if !slices.Equal(f.got, want) {
 		t.Errorf("ran %q, want %q", f.got, want)
 	}

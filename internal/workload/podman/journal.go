@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
+	// journalRecords is how many of a run's last records are read. Podman's
+	// event records, about 6 a run, are among them and are left out after the
+	// read; the limit keeps a long run's journal from being read whole.
+	journalRecords = 100
 	// journalLines is how many of a run's last lines are kept.
 	journalLines = 10
 	// journalBytes is the most the lines may be in all, joined by newlines.
@@ -30,11 +35,10 @@ var invocationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 const podmanEvents = "podman"
 
 // journalArgs returns the arguments of journalctl for the run with the
-// invocation ID: every record, as JSON with only the fields read. The filter
-// on the records runs after the read, so the command cannot limit their number;
-// a run has few. --all gives a large MESSAGE instead of null.
+// invocation ID: its last journalRecords records, as JSON with only the fields
+// read. --all gives a large MESSAGE instead of null.
 func journalArgs(invocation string) []string {
-	return []string{"_SYSTEMD_INVOCATION_ID=" + invocation, "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "--all", "--no-pager"}
+	return []string{"_SYSTEMD_INVOCATION_ID=" + invocation, "-n", strconv.Itoa(journalRecords), "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER", "--all", "--no-pager"}
 }
 
 // journalRecord is the part of one journalctl JSON record that is read. MESSAGE is a
