@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HELLO_WORLD from "../../../examples/hello.container?raw";
 import App from "../App.svelte";
 import {
+  NodeDeviceSchema,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -24,6 +25,7 @@ import { held, type Held } from "../testing/dialog";
 import { Feed } from "../testing/feed";
 import {
   ELIGIBLE_ID,
+  fixtureDevices,
   fixtureSnapshot,
   fixtureTransport,
   LEADER_ID,
@@ -46,11 +48,13 @@ function renderEditor(
   hash: string,
   view: WorkloadsView | undefined,
   workloads: FixtureOverrides["workloads"] = {},
+  nodes: FixtureOverrides["nodes"] = {},
 ): Feed<WorkloadsServiceWatchResponse> {
   location.hash = hash;
   const feed = new Feed<WorkloadsServiceWatchResponse>();
   if (view !== undefined) feed.push(watchMessage(view));
   const transport = fixtureTransport(undefined, {
+    nodes,
     workloads: { watch: (_req, ctx) => feed.serve(ctx.signal), ...workloads },
   });
   render(App, { props: { clients: createClients(transport) } });
@@ -623,6 +627,94 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(unknown);
       expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
+    });
+  });
+
+  describe("devices", () => {
+    const GROUP_HINT = "group 1023 in the container";
+    const PGID_HINT = "linuxserver.io images: set PGID=1023";
+    const EMPTY = "no shared devices: share one on its node's page";
+
+    // The nodes of the fixture cluster, with the leader sharing gpu and tuner
+    // and the worker sharing zigbee.
+    function sharing(): FixtureOverrides["nodes"] {
+      const snapshot = fixtureSnapshot();
+      for (const node of snapshot.nodes) {
+        if (node.id === LEADER_ID) node.devices = fixtureDevices();
+        if (node.id === WORKER_ID) node.devices = [create(NodeDeviceSchema, { share: "zigbee" })];
+      }
+      return { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) };
+    }
+
+    // The editor of whoami, naming devices, whose FileFromFields the returned
+    // mock answers.
+    async function editing(image: string, devices: string[], nodes: FixtureOverrides["nodes"] = sharing()) {
+      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+      const fields = create(WorkloadFieldsSchema, { image, copies: 1, failover: Failover.MOVE, devices });
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", image, [RUNNING], { fields })), { fileFromFields }, nodes);
+      await vi.waitFor(() => expect(imageBox().value).toBe(image));
+      return fileFromFields;
+    }
+
+    function deviceBoxes(): HTMLInputElement[] {
+      return within(screen.getByRole("group", { name: "Devices" })).queryAllByRole("checkbox") as HTMLInputElement[];
+    }
+
+    function names(): (string | undefined)[] {
+      return deviceBoxes().map((b) => b.labels?.[0]?.textContent?.trim());
+    }
+
+    it("offers each name a node shares, sorted, with the group hint", async () => {
+      await editing("traefik/whoami", []);
+      expect(names()).toEqual(["gpu", "tuner", "zigbee"]);
+      expect(deviceBoxes().some((b) => b.checked)).toBe(false);
+      expect(screen.getByText(GROUP_HINT)).toBeTruthy();
+      expect(screen.queryByText(EMPTY)).toBeNull();
+    });
+
+    it("checks the names the container uses, even one no node shares, and writes the ticked ones", async () => {
+      const fileFromFields = await editing("traefik/whoami", ["gone"]);
+      expect(names()).toEqual(["gone", "gpu", "tuner", "zigbee"]);
+      expect(deviceBoxes().map((b) => b.checked)).toEqual([true, false, false, false]);
+      await fireEvent.click(deviceBoxes()[1] as HTMLInputElement);
+      await fireEvent.click(deviceBoxes()[0] as HTMLInputElement);
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+      expect(fileFromFields.mock.calls[0]?.[0].fields?.devices).toEqual(["gpu"]);
+    });
+
+    it("says to set PGID for a linuxserver.io image once a box is ticked", async () => {
+      await editing("lscr.io/linuxserver/jellyfin:latest", []);
+      expect(screen.queryByText(PGID_HINT)).toBeNull();
+      await fireEvent.click(deviceBoxes()[0] as HTMLInputElement);
+      expect(screen.getByText(PGID_HINT)).toBeTruthy();
+    });
+
+    it("does not say it for any other image", async () => {
+      await editing("docker.io/library/alpine:3.22", ["gpu"]);
+      expect(deviceBoxes()[0]?.checked).toBe(true);
+      expect(screen.queryByText(PGID_HINT)).toBeNull();
+    });
+
+    it("says to share one when no node shares any", async () => {
+      await editing("traefik/whoami", [], {});
+      expect(deviceBoxes()).toEqual([]);
+      expect(screen.getByText(EMPTY)).toBeTruthy();
+      expect(screen.queryByText(GROUP_HINT)).toBeNull();
+    });
+
+    it("lists the server's refusal of devices with more than one copy", async () => {
+      renderEditor(
+        "#/workloads/whoami/edit",
+        viewOf(container("whoami", "traefik/whoami", [RUNNING])),
+        { fileFromFields: () => ({ problems: [{ line: 0, message: "Device= needs Copies=1" }] }) },
+        sharing(),
+      );
+      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+      await fireEvent.click(deviceBoxes()[0] as HTMLInputElement);
+      await fireEvent.click(tab("File"));
+      await fireEvent.click(tab("Form"));
+      expect(await screen.findByText("Device= needs Copies=1")).toBeTruthy();
     });
   });
 
