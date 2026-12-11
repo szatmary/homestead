@@ -73,9 +73,7 @@ describe("NodeRow", () => {
 
   it("warns of a CA on an unencrypted disk, in a sentence that describes the box, and only that", () => {
     const flag = CA_ON_PLAIN_DISK_WARNING;
-    expect(flag).toBe(
-      "The CA is stored on a disk that isn't encrypted: anyone who takes the disk can read the CA key and secrets.",
-    );
+    expect(flag).toBe("CA key on an unencrypted disk");
     const { unmount } = render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [], nodes } });
     expect(cell("Disk encryption: not encrypted")).toBeTruthy();
     const box = screen.getByRole("checkbox", { name: "Store CA" });
