@@ -2,14 +2,21 @@
      (NodesService.Update), and its Store CA box. The box asks first and
      changes at once; the form shows the node's own values until the user
      changes one, and sends only what changed. A node that does not store the
-     CA has no priority to choose. -->
+     CA has no priority to choose. A node that stores it on a disk that isn't
+     encrypted has the warning right under the box. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../../gen/homestead/v1/public_pb";
   import { Priority } from "../../gen/homestead/v1/records_pb";
   import StoreCaBox from "../../components/StoreCaBox.svelte";
   import { Call } from "../../lib/call.svelte";
-  import { priorityChoices, priorityMeaning, priorityName } from "../../lib/format";
+  import {
+    CA_ON_PLAIN_DISK_WARNING,
+    caOnPlainDisk,
+    priorityChoices,
+    priorityMeaning,
+    priorityName,
+  } from "../../lib/format";
   import { unconfirmed, UPDATE } from "../../lib/outcomes";
   import type { HeldNode } from "../../lib/state.svelte";
 
@@ -54,6 +61,7 @@
     <StoreCaBox id="{uid}-store-ca" {node} {nodes} disabled={call.running} />
     <label for="{uid}-store-ca">Store CA</label>
   </div>
+  {#if caOnPlainDisk(node)}<p class="warning">{CA_ON_PLAIN_DISK_WARNING}</p>{/if}
   {#if stores}
     <label for="{uid}-priority">Priority</label>
     <select
@@ -85,5 +93,19 @@
 
   .store-ca label {
     display: inline;
+  }
+
+  .warning {
+    max-width: 40rem;
+    margin: 0.25rem 0 0.5rem;
+    padding: 0.4rem 0.75rem;
+    background: var(--warn-bg);
+    border-left: 3px solid var(--warn);
+    border-radius: var(--radius);
+    font-size: 0.875rem;
+  }
+
+  .warning::before {
+    content: "⚠ ";
   }
 </style>
