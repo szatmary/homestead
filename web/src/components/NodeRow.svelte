@@ -1,4 +1,4 @@
-<!-- One APPROVED node in the nodes overview: its state, name, role, disk and
+<!-- One APPROVED node on the Nodes page: its state, name, role, disk and
      Store CA box, then its live usage with a CPU sparkline, or when it was
      last heard from. Only the name is a link: the box beside it must not
      follow it. -->

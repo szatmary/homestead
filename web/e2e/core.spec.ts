@@ -1,8 +1,8 @@
 // The page end to end, against two real daemons (spec §16). A new cluster is
 // open until an admin password is set, so the page needs no login at first:
-// the overview of the cluster's first node; a second node's join, pending with
-// the code that homestead join printed, then approved; and Settings' cluster
-// CA fingerprint. Then the red banner sets the first password, which leads to
+// the Nodes page's row for the cluster's first node; a second node's join,
+// pending on the Overview with the code that homestead join printed, then
+// approved; and Settings' cluster CA fingerprint. Then the red banner sets the first password, which leads to
 // Login; logged in, Settings makes an API token, as an open cluster makes
 // none; and the setup code that homestead reset-password prints sets a new
 // password, through the Setup form.
@@ -28,7 +28,9 @@ test("a new cluster is managed through the open page, then given a password, and
   // Each run makes its own passwords, so none is written down.
   const firstPassword = randomBytes(18).toString("base64url");
   const newPassword = randomBytes(18).toString("base64url");
-  const nodeRow = (id: string) => page.locator(`a[href="#/nodes/${id}"]`);
+  // A node's row on the Nodes page: the row that holds the link to its page.
+  const nodeRow = (id: string) => page.locator(".row").filter({ has: page.locator(`a[href="#/nodes/${id}"]`) });
+  const area = (name: string) => page.getByRole("navigation", { name: "Areas" }).getByRole("link", { name });
   const noPasswordBanner = page.getByRole("region", { name: "No password" });
   const logOut = page.getByRole("button", { name: "Log out" });
   const loginHeading = page.getByRole("heading", { name: "Log in to Homestead" });
@@ -53,7 +55,8 @@ test("a new cluster is managed through the open page, then given a password, and
     await expect(logOut).toHaveCount(0);
   });
 
-  await test.step("the overview shows this node as leader, with its CPU, memory and disk", async () => {
+  await test.step("the Nodes page shows this node as leader, with its CPU, memory and disk", async () => {
+    await area("Nodes").click();
     const row = nodeRow(leader.id);
     await expect(row).toContainText("leader");
     await expect(row).toContainText(/CPU \d+%/, { timeout: USAGE_LIMIT_MS });
@@ -65,13 +68,14 @@ test("a new cluster is managed through the open page, then given a password, and
   // too.
   const joining = startJoin(cluster.joiner, cluster.leader.address);
 
-  const joinCode = await test.step("the joining node is a pending banner with the code homestead join printed", async () => {
+  const joinCode = await test.step("the joining node is a pending banner on the Overview, with the code homestead join printed", async () => {
+    await area("Overview").click();
     const code = await joining.code();
     await expect(page.getByText(/^Waiting for approval: /)).toHaveText(new RegExp(`^Waiting for approval: .+, code ${code}$`));
     return code;
   });
 
-  await test.step("approving it turns it into a node row", async () => {
+  await test.step("approving it ends the banner and gives it a row on the Nodes page", async () => {
     await page.getByRole("button", { name: /^Review / }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText(joinCode, { exact: true })).toBeVisible();
@@ -81,8 +85,9 @@ test("a new cluster is managed through the open page, then given a password, and
       stdout: expect.stringContaining("Approved: this node is a member of the cluster."),
     });
     const joiner = await status(cluster.joiner);
-    await expect(nodeRow(joiner.id)).toBeVisible();
     await expect(page.getByText(/^Waiting for approval: /)).toHaveCount(0);
+    await area("Nodes").click();
+    await expect(nodeRow(joiner.id)).toBeVisible();
   });
 
   await test.step("Settings shows the cluster CA fingerprint that homestead status shows", async () => {
