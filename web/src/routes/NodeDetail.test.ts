@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
-import { CA_ON_PLAIN_DISK_WARNING, MISSING_DATA_KEY_WARNING, SKEWED_WARNING } from "../lib/format";
+import {
+  CA_ON_PLAIN_DISK_DETAIL,
+  CA_ON_PLAIN_DISK_WARNING,
+  MISSING_DATA_KEY_WARNING,
+  SKEWED_WARNING,
+} from "../lib/format";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
 import {
@@ -141,6 +146,7 @@ describe("NodeDetail", () => {
     const warning = document.getElementById(box.getAttribute("aria-describedby") ?? "");
     expect(warning?.textContent?.trim()).toBe(`⚠ ${CA_ON_PLAIN_DISK_WARNING}`);
     expect(warning?.previousElementSibling?.contains(box)).toBe(true);
+    expect(warning?.getAttribute("title")).toBe(CA_ON_PLAIN_DISK_DETAIL);
   });
 
   it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell", async () => {

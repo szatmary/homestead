@@ -270,6 +270,9 @@ export function caOnPlainDisk(node: Node): boolean {
 // encryption.
 export const CA_ON_PLAIN_DISK_WARNING = "CA key on an unencrypted disk";
 
+// Why it matters, as that warning's tooltip.
+export const CA_ON_PLAIN_DISK_DETAIL = "Anyone with physical access to this machine can access your Homestead network.";
+
 // A node missing the data key (public.proto, Node.missing_data_key).
 export const MISSING_DATA_KEY_WARNING = "No data key: can't open secrets or lead";
 
