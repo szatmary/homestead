@@ -50,6 +50,10 @@
 //   - housekeeping.go: the leader's housekeeping jobs: keeping the key
 //     wraps in step with the leader-eligible nodes, expiring pending joins,
 //     and sweeping expired sessions;
+//   - placer.go: the leader's placer, which assigns each container's copies
+//     to nodes, and Move, which takes a waiting copy off its node;
+//   - platforms.go: the leader's reads of the platforms of the containers'
+//     images, which the placer places them by;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
 //   - fix.go: running a Doctor fix on this node, or asking the member it is
@@ -131,6 +135,10 @@ type Config struct {
 	// needs to (workloads.go). The daemon passes podman.New's; tests pass
 	// one in memory (workloadtest).
 	Engine workload.Engine
+	// Registry reads the platforms of each container's image, which the
+	// leader's placer places it by (platforms.go). The daemon passes a
+	// *registry.Client over HTTPS; tests pass their own.
+	Registry PlatformReader
 	// FixAccount is the account the daemon runs as, which says how a Doctor
 	// fix's commands run on this node (fix.go): as they are as root,
 	// otherwise with sudo, whose password is that account's. Its Name is
@@ -160,6 +168,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
+		{"Registry", cfg.Registry == nil},
 		{"FixAccount", cfg.FixAccount == (fixrun.Account{})},
 		{"FixAccount.Name", cfg.FixAccount.Name == ""},
 		{"Log", cfg.Log == nil},
@@ -342,6 +351,23 @@ type Core struct {
 	// record or a key wrap, which may leave the wraps out of step with the
 	// leader-eligible nodes (wakeHousekeeping).
 	housekeepingDue chan struct{}
+	// placerDue wakes the placer after a store change to a workload, node or
+	// assignment record, which may call for a container to be placed again
+	// (wakePlacer).
+	placerDue chan struct{}
+	// placeMu serializes the placement passes, the placer's and Move's
+	// (placer.go), so that none writes over a decision made since it read the
+	// store. leadingSince, which it guards, is when this node began leading,
+	// as the passes saw it, and zero while it does not lead: a node it has
+	// never heard from has been disconnected since then (DisconnectedFor).
+	placeMu      sync.Mutex
+	leadingSince time.Time
+	placements   *failurelog.Log[struct{}] // of the placer's passes
+	// platformReads are the reads of image platforms that the passes ask
+	// for, and the platform reader makes (platforms.go); platformReaderDue
+	// wakes the reader as a pass asks for one (wakePlatformReader).
+	platformReads     platformReads
+	platformReaderDue chan struct{}
 	// wroteLeading is set by each write this node makes while leading, and
 	// taken by the replicator's next look, which counts it as having led
 	// (the hand-off, replicate).
@@ -402,22 +428,25 @@ func NewCore(cfg Config) (*Core, error) {
 			Battery:  cfg.Facts.GetBattery(),
 			Wired:    cfg.Facts.GetWired(),
 		}),
-		viewChanged:     make(chan struct{}, 1),
-		roleDue:         make(chan struct{}, 1),
-		refusals:        make(chan uuid.UUID, 1),
-		leaving:         make(chan error, 1),
-		housekeepingDue: make(chan struct{}, 1),
-		doctorDue:       make(chan struct{}, 1),
-		sealDue:         make(chan struct{}, 1),
-		listening:       newEvent(),
-		sampled:         newEvent(),
-		samples:         failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
-		unreadable:      newUnreadableLog(cfg.Log),
-		keyFailures:     failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
-		ownRecord:       failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		promotions:      failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		renewals:        failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
-		reconciler:      workload.NewReconciler(cfg.Engine, cfg.Clock, cfg.Log),
+		viewChanged:       make(chan struct{}, 1),
+		roleDue:           make(chan struct{}, 1),
+		refusals:          make(chan uuid.UUID, 1),
+		leaving:           make(chan error, 1),
+		housekeepingDue:   make(chan struct{}, 1),
+		placerDue:         make(chan struct{}, 1),
+		platformReaderDue: make(chan struct{}, 1),
+		doctorDue:         make(chan struct{}, 1),
+		sealDue:           make(chan struct{}, 1),
+		listening:         newEvent(),
+		sampled:           newEvent(),
+		samples:           failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		unreadable:        newUnreadableLog(cfg.Log),
+		keyFailures:       failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
+		ownRecord:         failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		promotions:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		renewals:          failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		placements:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		reconciler:        workload.NewReconciler(cfg.Engine, cfg.Clock, cfg.Log),
 	}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

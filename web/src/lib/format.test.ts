@@ -9,9 +9,11 @@ import {
   NodeFactsSchema,
   NodeSchema,
   TokenScope,
+  WorkloadPlatformSchema,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, NodeState, Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import {
   bytes,
   calendarDate,
@@ -20,18 +22,22 @@ import {
   dateTime,
   diskUsage,
   diskWords,
+  failoverName,
   offline,
   fullestDisk,
   gpu,
   machine,
   percent,
-  placementWords,
+  nodePlatform,
+  platformText,
   priorityChoices,
   priorityName,
   problemText,
+  removedNode,
   role,
   scopeName,
   secondsUntil,
+  unknownNode,
   upFor,
   version,
   workloadStateName,
@@ -318,13 +324,41 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("placementWords", () => {
-  it("says where a container runs", () => {
-    expect(placementWords(WorkloadPlacement.EVERY_NODE)).toBe("One copy on every node with Podman");
+describe("failoverName", () => {
+  it("says what a copy does when its node goes away", () => {
+    expect(failoverName(Failover.STAY)).toBe("wait for it");
+    expect(failoverName(Failover.MOVE)).toBe("move to another node");
   });
 
-  it("refuses UNSPECIFIED, which the API never sends", () => {
-    expect(() => placementWords(WorkloadPlacement.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  it("refuses UNSPECIFIED, which the page never holds", () => {
+    expect(() => failoverName(Failover.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("platformText", () => {
+  it("writes a platform as os/arch, with its variant if it has one", () => {
+    expect(platformText(create(WorkloadPlatformSchema, { os: "linux", arch: "amd64" }))).toBe("linux/amd64");
+    expect(platformText(create(WorkloadPlatformSchema, { os: "linux", arch: "arm64", variant: "v8" }))).toBe(
+      "linux/arm64/v8",
+    );
+  });
+});
+
+describe("nodePlatform", () => {
+  it("writes a node's system and architecture as an image's platforms name them", () => {
+    expect(nodePlatform(create(NodeFactsSchema, { os: "darwin", arch: "amd64" }))).toBe("darwin/amd64");
+  });
+});
+
+describe("removedNode", () => {
+  it("names a removed node by the first 8 hex digits of its ID, as it has no name", () => {
+    expect(removedNode(REMOVED_ID)).toBe("removed node 5e0c93d1…");
+  });
+});
+
+describe("unknownNode", () => {
+  it("names a node the page has no name for by the first 8 hex digits of its ID, and no more", () => {
+    expect(unknownNode(UNKNOWN_ID)).toBe("node 0a1b2c3d…");
   });
 });
 

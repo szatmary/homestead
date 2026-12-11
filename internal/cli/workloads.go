@@ -13,8 +13,8 @@ import (
 )
 
 // The workload commands, which call WorkloadsService: workload add, workload
-// list and workload remove. A workload is a container that every node with
-// Podman runs.
+// list and workload remove. A workload is a container, which the cluster runs
+// as a number of copies, or on every node that can run it.
 
 // addWorkload is `homestead workload add FILE`: it runs the container that
 // the quadlet file FILE defines, whose name is the file's, in place of a
@@ -58,7 +58,7 @@ func (c *invocation) addWorkload(args []string) error {
 	if _, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: source}); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Added container %s: one copy on every node with Podman.\n", name)
+	fmt.Fprintf(c.out, "Added container %s.\n", name)
 	return nil
 }
 
@@ -85,17 +85,19 @@ func (c *invocation) listWorkloads(args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tIMAGE\tNODES")
 	for _, w := range workloads {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", w.GetName(), w.GetFields().GetImage(), nodesSummary(w.GetNodes()))
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", w.GetName(), w.GetFields().GetImage(), runningSummary(w))
 	}
 	return tw.Flush()
 }
 
-// nodesSummary says how many of nodes run a container, and, for each that
-// does not, its state and why.
-func nodesSummary(nodes []*pb.WorkloadOnNode) string {
+// runningSummary says how many copies of a container run: against the
+// number it wants, or, for one on every node, against the nodes it is
+// assigned; then, for each node whose copy does not run, its state and why.
+// It counts as the web page does (web/src/lib/workload.ts, runningWords).
+func runningSummary(w *pb.Workload) string {
 	running := 0
 	var s strings.Builder
-	for _, n := range nodes {
+	for _, n := range w.GetNodes() {
 		if n.GetState() == pb.WorkloadState_WORKLOAD_STATE_RUNNING {
 			running++
 			continue
@@ -105,11 +107,22 @@ func nodesSummary(nodes []*pb.WorkloadOnNode) string {
 			fmt.Fprintf(&s, " (%s)", n.GetDetail())
 		}
 	}
-	return fmt.Sprintf("running on %d of %d nodes%s", running, len(nodes), s.String())
+	if w.GetFields().GetAllNodes() {
+		return fmt.Sprintf("running on %d of %s%s", running, counted(len(w.GetNodes()), "node", "nodes"), s.String())
+	}
+	return fmt.Sprintf("running %d of %s%s", running, counted(int(w.GetFields().GetCopies()), "copy", "copies"), s.String())
 }
 
-// removeWorkload is `homestead workload remove NAME`: every node stops and
-// removes the container.
+// counted is n and the noun: one, for 1, and many otherwise.
+func counted(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// removeWorkload is `homestead workload remove NAME`: each node that runs a
+// copy of the container stops and removes it.
 func (c *invocation) removeWorkload(args []string) error {
 	name, err := c.parse("workload remove", args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/records.proto.
  */
 export const file_homestead_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQilwIKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgSNQoPZGlza19lbmNyeXB0aW9uGAsgASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDCABKAkivgIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiYAoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEjIKCXBsYWNlbWVudBgDIAEoDjIfLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFBsYWNlbWVudCpwCglOb2RlU3RhdGUSGgoWTk9ERV9TVEFURV9VTlNQRUNJRklFRBAAEhYKEk5PREVfU1RBVEVfUEVORElORxABEhcKE05PREVfU1RBVEVfQVBQUk9WRUQQAhIWChJOT0RFX1NUQVRFX1JFTU9WRUQQAyp2CghQcmlvcml0eRIYChRQUklPUklUWV9VTlNQRUNJRklFRBAAEhIKDlBSSU9SSVRZX05FVkVSEAESEwoPUFJJT1JJVFlfUFJFRkVSEAISEwoPUFJJT1JJVFlfTk9STUFMEAMSEgoOUFJJT1JJVFlfQVZPSUQQBCr1AQoNV29ya2xvYWRTdGF0ZRIeChpXT1JLTE9BRF9TVEFURV9VTlNQRUNJRklFRBAAEhoKFldPUktMT0FEX1NUQVRFX1JVTk5JTkcQARIbChdXT1JLTE9BRF9TVEFURV9TVEFSVElORxACEhoKFldPUktMT0FEX1NUQVRFX1NUT1BQRUQQAxIZChVXT1JLTE9BRF9TVEFURV9GQUlMRUQQBBIaChZXT1JLTE9BRF9TVEFURV9CTE9DS0VEEAUSHAoYV09SS0xPQURfU1RBVEVfTk9fUkVQT1JUEAYSGgoWV09SS0xPQURfU1RBVEVfT0ZGTElORRAHKpABCg5EaXNrRW5jcnlwdGlvbhIfChtESVNLX0VOQ1JZUFRJT05fVU5TUEVDSUZJRUQQABIdChlESVNLX0VOQ1JZUFRJT05fRU5DUllQVEVEEAESIQodRElTS19FTkNSWVBUSU9OX05PVF9FTkNSWVBURUQQAhIbChdESVNLX0VOQ1JZUFRJT05fVU5LTk9XThADKloKEVdvcmtsb2FkUGxhY2VtZW50EiIKHldPUktMT0FEX1BMQUNFTUVOVF9VTlNQRUNJRklFRBAAEiEKHVdPUktMT0FEX1BMQUNFTUVOVF9FVkVSWV9OT0RFEAFCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvcmVjb3Jkcy5wcm90bxIMaG9tZXN0ZWFkLnYxIioKBERpc2sSDQoFbW91bnQYASABKAkSEwoLdG90YWxfYnl0ZXMYAiABKAQilwIKBUZhY3RzEgoKAm9zGAEgASgJEhIKCm9zX3ZlcnNpb24YAiABKAkSEQoJY3B1X21vZGVsGAMgASgJEg0KBWNvcmVzGAQgASgNEgwKBGFyY2gYBSABKAkSEQoJbWVtX2J5dGVzGAYgASgEEiEKBWRpc2tzGAcgAygLMhIuaG9tZXN0ZWFkLnYxLkRpc2sSEQoJZ3B1X21vZGVsGAggASgJEg8KB2JhdHRlcnkYCSABKAgSDQoFd2lyZWQYCiABKAgSNQoPZGlza19lbmNyeXB0aW9uGAsgASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDCABKAki7gIKCk5vZGVSZWNvcmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIXCg9jZXJ0X3B1YmxpY19rZXkYAyABKAwSFwoPd3JhcF9wdWJsaWNfa2V5GAQgASgMEiYKBXN0YXRlGAUgASgOMhcuaG9tZXN0ZWFkLnYxLk5vZGVTdGF0ZRIoCghwcmlvcml0eRgGIAEoDjIWLmhvbWVzdGVhZC52MS5Qcmlvcml0eRIiCgVmYWN0cxgHIAEoCzITLmhvbWVzdGVhZC52MS5GYWN0cxIRCglqb2luX2NvZGUYCCABKAkSMQoNcGVuZGluZ19zaW5jZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOd2ViX3B1YmxpY19rZXkYCiABKAwSEAoIaG9zdG5hbWUYCyABKAkSLgoKcmVtb3ZlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiUQoMU2VjcmV0UmVjb3JkEgwKBG5hbWUYASABKAkSDgoGc2VhbGVkGAIgASgMEhMKC2RhdGFfa2V5X2lkGAMgASgJEg4KBnN5c3RlbRgEIAEoCCJGCg1LZXlXcmFwUmVjb3JkEhMKC2RhdGFfa2V5X2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkSDwoHd3JhcHBlZBgDIAEoDCJzCgtUb2tlblJlY29yZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXNjb3BlGAMgASgJEg4KBnNoYTI1NhgEIAEoDBIrCgdjcmVhdGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJMCg1TZXNzaW9uUmVjb3JkEg4KBnNoYTI1NhgBIAEoDBIrCgdleHBpcmVzGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIsCg1TZXR0aW5nUmVjb3JkEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiagoOV29ya2xvYWRSZWNvcmQSDAoEa2luZBgBIAEoCRIMCgRmaWxlGAIgASgMEisKB2NyZWF0ZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAxAEUglwbGFjZW1lbnQiqAIKEEFzc2lnbm1lbnRSZWNvcmQSDQoFbm9kZXMYASADKAkSKQoJcGxhdGZvcm1zGAIgAygLMhYuaG9tZXN0ZWFkLnYxLlBsYXRmb3JtEhcKD3BsYXRmb3Jtc19pbWFnZRgDIAEoCRIyCg5wbGF0Zm9ybXNfcmVhZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoPcGxhdGZvcm1zX3RyaWVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9wbGF0Zm9ybXNfZXJyb3IYBiABKAkSKAoIdW5wbGFjZWQYByADKAsyFi5ob21lc3RlYWQudjEuVW5wbGFjZWQSFQoNcmVtb3ZlZF9ub2RlcxgIIAMoCSI1CghQbGF0Zm9ybRIKCgJvcxgBIAEoCRIMCgRhcmNoGAIgASgJEg8KB3ZhcmlhbnQYAyABKAkiKwoIVW5wbGFjZWQSDwoHbm9kZV9pZBgBIAEoCRIOCgZyZWFzb24YAiABKAkqcAoJTm9kZVN0YXRlEhoKFk5PREVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJOT0RFX1NUQVRFX1BFTkRJTkcQARIXChNOT0RFX1NUQVRFX0FQUFJPVkVEEAISFgoSTk9ERV9TVEFURV9SRU1PVkVEEAMqdgoIUHJpb3JpdHkSGAoUUFJJT1JJVFlfVU5TUEVDSUZJRUQQABISCg5QUklPUklUWV9ORVZFUhABEhMKD1BSSU9SSVRZX1BSRUZFUhACEhMKD1BSSU9SSVRZX05PUk1BTBADEhIKDlBSSU9SSVRZX0FWT0lEEAQq9QEKDVdvcmtsb2FkU3RhdGUSHgoaV09SS0xPQURfU1RBVEVfVU5TUEVDSUZJRUQQABIaChZXT1JLTE9BRF9TVEFURV9SVU5OSU5HEAESGwoXV09SS0xPQURfU1RBVEVfU1RBUlRJTkcQAhIaChZXT1JLTE9BRF9TVEFURV9TVE9QUEVEEAMSGQoVV09SS0xPQURfU1RBVEVfRkFJTEVEEAQSGgoWV09SS0xPQURfU1RBVEVfQkxPQ0tFRBAFEhwKGFdPUktMT0FEX1NUQVRFX05PX1JFUE9SVBAGEhoKFldPUktMT0FEX1NUQVRFX09GRkxJTkUQByqQAQoORGlza0VuY3J5cHRpb24SHwobRElTS19FTkNSWVBUSU9OX1VOU1BFQ0lGSUVEEAASHQoZRElTS19FTkNSWVBUSU9OX0VOQ1JZUFRFRBABEiEKHURJU0tfRU5DUllQVElPTl9OT1RfRU5DUllQVEVEEAISGwoXRElTS19FTkNSWVBUSU9OX1VOS05PV04QAypKCghGYWlsb3ZlchIYChRGQUlMT1ZFUl9VTlNQRUNJRklFRBAAEhEKDUZBSUxPVkVSX1NUQVkQARIRCg1GQUlMT1ZFUl9NT1ZFEAJCrQEKEGNvbS5ob21lc3RlYWQudjFCDFJlY29yZHNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message homestead.v1.Disk
@@ -192,6 +192,14 @@ export type NodeRecord = Message<"homestead.v1.NodeRecord"> & {
    * @generated from field: string hostname = 11;
    */
   hostname: string;
+
+  /**
+   * When the node was removed. Removal trims a record to its id, its three
+   * public keys, its state and this (spec section 5.5).
+   *
+   * @generated from field: google.protobuf.Timestamp removed_at = 12;
+   */
+  removedAt?: Timestamp | undefined;
 };
 
 /**
@@ -362,11 +370,11 @@ export type WorkloadRecord = Message<"homestead.v1.WorkloadRecord"> & {
   file: Uint8Array;
 
   /**
-   * the placement the file's [Homestead] section names
+   * when the container was created; kept on update; orders placement
    *
-   * @generated from field: homestead.v1.WorkloadPlacement placement = 3;
+   * @generated from field: google.protobuf.Timestamp created = 4;
    */
-  placement: WorkloadPlacement;
+  created?: Timestamp | undefined;
 };
 
 /**
@@ -375,6 +383,136 @@ export type WorkloadRecord = Message<"homestead.v1.WorkloadRecord"> & {
  */
 export const WorkloadRecordSchema: GenMessage<WorkloadRecord> = /*@__PURE__*/
   messageDesc(file_homestead_v1_records, 8);
+
+/**
+ * AssignmentRecord is where one container runs, stored under the container's
+ * name. Only the leader writes it, and it is deleted with its container.
+ *
+ * @generated from message homestead.v1.AssignmentRecord
+ */
+export type AssignmentRecord = Message<"homestead.v1.AssignmentRecord"> & {
+  /**
+   * assigned node IDs, in order
+   *
+   * @generated from field: repeated string nodes = 1;
+   */
+  nodes: string[];
+
+  /**
+   * the image's platforms as last read
+   *
+   * @generated from field: repeated homestead.v1.Platform platforms = 2;
+   */
+  platforms: Platform[];
+
+  /**
+   * the image reference they were read for
+   *
+   * @generated from field: string platforms_image = 3;
+   */
+  platformsImage: string;
+
+  /**
+   * when the list in use was read; unset if never
+   *
+   * @generated from field: google.protobuf.Timestamp platforms_read = 4;
+   */
+  platformsRead?: Timestamp | undefined;
+
+  /**
+   * when the last read was tried
+   *
+   * @generated from field: google.protobuf.Timestamp platforms_tried = 5;
+   */
+  platformsTried?: Timestamp | undefined;
+
+  /**
+   * the last read's error; empty if it worked
+   *
+   * @generated from field: string platforms_error = 6;
+   */
+  platformsError: string;
+
+  /**
+   * nodes not used, each with its reason
+   *
+   * @generated from field: repeated homestead.v1.Unplaced unplaced = 7;
+   */
+  unplaced: Unplaced[];
+
+  /**
+   * IDs in Nodes= that name removed nodes
+   *
+   * @generated from field: repeated string removed_nodes = 8;
+   */
+  removedNodes: string[];
+};
+
+/**
+ * Describes the message homestead.v1.AssignmentRecord.
+ * Use `create(AssignmentRecordSchema)` to create a new message.
+ */
+export const AssignmentRecordSchema: GenMessage<AssignmentRecord> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 9);
+
+/**
+ * Platform is one build of an image: an operating system and architecture,
+ * and a variant where the architecture has them (as v8 of arm64).
+ *
+ * @generated from message homestead.v1.Platform
+ */
+export type Platform = Message<"homestead.v1.Platform"> & {
+  /**
+   * @generated from field: string os = 1;
+   */
+  os: string;
+
+  /**
+   * @generated from field: string arch = 2;
+   */
+  arch: string;
+
+  /**
+   * empty if none
+   *
+   * @generated from field: string variant = 3;
+   */
+  variant: string;
+};
+
+/**
+ * Describes the message homestead.v1.Platform.
+ * Use `create(PlatformSchema)` to create a new message.
+ */
+export const PlatformSchema: GenMessage<Platform> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 10);
+
+/**
+ * Unplaced is a node a container is not assigned to, with the leader's
+ * reason, in words for the page.
+ *
+ * @generated from message homestead.v1.Unplaced
+ */
+export type Unplaced = Message<"homestead.v1.Unplaced"> & {
+  /**
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+
+  /**
+   * never empty
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message homestead.v1.Unplaced.
+ * Use `create(UnplacedSchema)` to create a new message.
+ */
+export const UnplacedSchema: GenMessage<Unplaced> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_records, 11);
 
 /**
  * @generated from enum homestead.v1.NodeState
@@ -542,25 +680,35 @@ export const DiskEncryptionSchema: GenEnum<DiskEncryption> = /*@__PURE__*/
   enumDesc(file_homestead_v1_records, 3);
 
 /**
- * WorkloadPlacement says where a workload runs.
+ * Failover says what a container does when a node of its copies stays
+ * disconnected.
  *
- * @generated from enum homestead.v1.WorkloadPlacement
+ * @generated from enum homestead.v1.Failover
  */
-export enum WorkloadPlacement {
+export enum Failover {
   /**
-   * @generated from enum value: WORKLOAD_PLACEMENT_UNSPECIFIED = 0;
+   * @generated from enum value: FAILOVER_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: WORKLOAD_PLACEMENT_EVERY_NODE = 1;
+   * the copy waits for its node
+   *
+   * @generated from enum value: FAILOVER_STAY = 1;
    */
-  EVERY_NODE = 1,
+  STAY = 1,
+
+  /**
+   * the copy moves to another node
+   *
+   * @generated from enum value: FAILOVER_MOVE = 2;
+   */
+  MOVE = 2,
 }
 
 /**
- * Describes the enum homestead.v1.WorkloadPlacement.
+ * Describes the enum homestead.v1.Failover.
  */
-export const WorkloadPlacementSchema: GenEnum<WorkloadPlacement> = /*@__PURE__*/
+export const FailoverSchema: GenEnum<Failover> = /*@__PURE__*/
   enumDesc(file_homestead_v1_records, 4);
 

@@ -100,6 +100,11 @@ type Node interface {
 	// FixRun returns member id's latest run of a fix, nil if it has had
 	// none; its errors are as RunFix's.
 	FixRun(ctx context.Context, id uuid.UUID) (*pb.FixRun, error)
+	// MoveCopy takes the copy of the container name off node from, which is
+	// disconnected, and places it on another node (spec §5.4). Its errors
+	// are the answer's, each with its code, as WorkloadsService.Move states
+	// them; a node that does not lead is Errors.NotLeader or NoLeader.
+	MoveCopy(ctx context.Context, name string, from uuid.UUID) error
 }
 
 // Errors are the errors of the node, the daemon's, that the API answers with

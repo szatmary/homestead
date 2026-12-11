@@ -70,8 +70,9 @@ var errLeft = errors.New("daemon: this node has left its cluster")
 // (spec §12, "Worker to leader-eligible"). In order, it:
 //  1. creates store.db, after removing one that a promotion that failed
 //     left, and seeds it with the cluster's node records, with their stamps,
-//     which list carries (createStore): the checks of the node's peers, and
-//     its own of them, read its store (records.CheckReplicator);
+//     which list carries, and its workload and assignment records too
+//     (createStore): the checks of the node's peers, and its own of them,
+//     read its store (records.CheckReplicator);
 //  2. saves priority in node.json: from here the node holds a store, should
 //     it start again, and NewCore removes members.json (isWorker).
 //
@@ -88,9 +89,9 @@ func (c *Core) promote(list join.MemberList, priority pb.Priority) (*roleChange,
 	if _, err := removeIfThere(path); err != nil {
 		return nil, fmt.Errorf("daemon: remove the store that a promotion that failed left: %w", err)
 	}
-	seed := slices.Concat(list.Records, list.Workloads)
+	seed := slices.Concat(list.Records, list.Workloads, list.Assignments)
 	if err := createStore(path, hlc.New(c.id.ID, c.cfg.Clock, hlc.Stamp{}), seed); err != nil {
-		return nil, fmt.Errorf("daemon: create the store, with the cluster's node and workload records: %w", err)
+		return nil, fmt.Errorf("daemon: create the store, with the cluster's node, workload and assignment records: %w", err)
 	}
 	if err := c.priority.save(priority); err != nil {
 		err = fmt.Errorf("daemon: save this node's priority, %v: %w", priority, err)

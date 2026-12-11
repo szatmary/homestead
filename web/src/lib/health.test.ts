@@ -10,7 +10,7 @@ import {
   type DoctorCheck,
   type Node,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, NodeState, Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { caOnPlainDisk } from "./format";
 import { clusterHealth, type ClusterView } from "./health";
 import type { HeldView } from "./workloads.svelte";
@@ -30,7 +30,7 @@ function check(change: MessageInitShape<typeof DoctorCheckSchema>): DoctorCheck 
 // One container, running on each of the three nodes in the given states.
 function workloads(...states: WorkloadState[]): HeldView {
   const nodes = states.map((state, i) => create(WorkloadOnNodeSchema, { nodeId: `node-${i}`, state }));
-  const fields = create(WorkloadFieldsSchema, { image: "busybox", placement: WorkloadPlacement.EVERY_NODE });
+  const fields = create(WorkloadFieldsSchema, { image: "busybox", allNodes: true, failover: Failover.MOVE });
   return { workloads: [{ ...create(WorkloadSchema, { name: "hello", nodes }), fields }] };
 }
 

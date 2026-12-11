@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -20,6 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodetest"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -222,11 +224,11 @@ func (w withoutCaller) Members(_ context.Context, _ *pb.MembersRequest, stream p
 // workloadKey is the key of the workload record named name.
 func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
 
-// writeWorkload has core write the every-node workload name, defined by the
+// writeWorkload has core write the workload name, defined by the
 // example hello file.
 func writeWorkload(t *testing.T, core *daemon.Core, name string) {
 	t.Helper()
-	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE})
+	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Created: timestamppb.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,12 +304,13 @@ func TestMembersResendsOnWorkloadChange(t *testing.T) {
 	}
 }
 
-// withWorkloads serves the leader's member list with workloads added to it,
-// as sent.
+// withWorkloads serves the leader's member list with workloads and
+// assignments added to it, as sent.
 type withWorkloads struct {
 	pbconnect.UnimplementedPeerServiceHandler
-	core      *daemon.Core
-	workloads []*pb.Record
+	core        *daemon.Core
+	workloads   []*pb.Record
+	assignments []*pb.Record
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -315,7 +318,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -374,6 +377,102 @@ func TestCheckListRefusesBadWorkload(t *testing.T) {
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("FollowMembers = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// writeAssignment has core write the assignment of the container name to
+// nodes.
+func writeAssignment(t *testing.T, core *daemon.Core, name string, nodes ...uuid.UUID) {
+	t.Helper()
+	a := &pb.AssignmentRecord{}
+	for _, n := range nodes {
+		a.Nodes = append(a.Nodes, n.String())
+	}
+	r, err := records.AssignmentRecord(name, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(r.Key, r.Value, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The member list carries the live assignment records beside the workloads,
+// with their stamps, and wakes a Members stream when one changes.
+func TestMemberListCarriesAssignments(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "web")
+	writeWorkload(t, l.core, "hello")
+	writeAssignment(t, l.core, "web", l.worker.ID)
+	writeAssignment(t, l.core, "hello", l.worker.ID, l.server.ID)
+	writeAssignment(t, l.core, "gone", l.worker.ID)
+	if err := l.core.Delete(store.Key{Kind: store.KindAssignment, ID: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := l.core.Store().List(store.KindAssignment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 2 || !reflect.DeepEqual(list.Assignments, want) {
+		t.Fatalf("MemberList.Assignments = %+v, want the two live records, with their stamps, %+v", list.Assignments, want)
+	}
+
+	stream := l.members(t, t.Context())
+	if _, err := stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	writeAssignment(t, l.core, "web", l.server.ID)
+	msg, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.GetAssignments(); len(got) != 2 {
+		t.Fatalf("the list after a write carries %d assignments, want 2", len(got))
+	}
+}
+
+// FollowMembers ends with an error naming the record at a list whose
+// assignments hold one that is not live, one of another kind, or one listed
+// twice.
+func TestCheckListRefusesBadAssignment(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkload(t, l.core, "hello")
+	writeAssignment(t, l.core, "hello", l.worker.ID)
+	good, ok, err := l.core.Store().Lookup(store.Key{Kind: store.KindAssignment, ID: "hello"})
+	if err != nil || !ok {
+		t.Fatalf("the leader's assignment: %v, %v", ok, err)
+	}
+	workload, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	if err != nil || !ok {
+		t.Fatalf("the leader's workload: %v, %v", ok, err)
+	}
+	deleted := store.Record{Key: good.Key, Stamp: good.Stamp, Deleted: true}
+	for name, tc := range map[string]struct {
+		recs []store.Record
+		want string
+	}{
+		"a deletion marker":   {[]store.Record{deleted}, "not a live assignment record"},
+		"a workload record":   {[]store.Record{workload}, "not a live assignment record"},
+		"a name listed twice": {[]store.Record{good, good}, "assignment record hello twice"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent []*pb.Record
+			for _, r := range tc.recs {
+				sent = append(sent, replication.ToProto(r))
+			}
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, assignments: sent})
+			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+				t.Error("FollowMembers applied a list with a bad assignment record")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "hello") {
+				t.Fatalf("FollowMembers = %v, want an error naming hello and containing %q", err, tc.want)
 			}
 		})
 	}

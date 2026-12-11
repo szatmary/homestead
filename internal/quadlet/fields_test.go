@@ -11,7 +11,7 @@ import (
 )
 
 // hs is the [Homestead] section every valid file needs.
-const hs = "[Homestead]\nPlacement=every-node\n"
+const hs = "[Homestead]\nCopies=all\n"
 
 func readTestdata(t *testing.T, name string) []byte {
 	t.Helper()
@@ -57,7 +57,7 @@ func TestFieldsFromWhoami(t *testing.T) {
 		Image:       "docker.io/traefik/whoami:latest",
 		Ports:       []Port{{8089, 80, "tcp"}},
 		Environment: []EnvVar{{"TZ", "America/Los_Angeles"}},
-		Placement:   PlacementEveryNode,
+		AllNodes:    true,
 	}
 	if !reflect.DeepEqual(f, want) {
 		t.Errorf("fields = %+v; want %+v", f, want)
@@ -155,7 +155,7 @@ func TestEditKeepsCRLF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[Homestead]\r\nPlacement=every-node\r\n\r\n[Container]\r\nImage=docker.io/library/nginx:latest\r\n" +
+	want := "[Homestead]\r\nCopies=all\r\n\r\n[Container]\r\nImage=docker.io/library/nginx:latest\r\n" +
 		"PublishPort=8089:80\r\nPublishPort=53:53/udp\r\nEnvironment=TZ=UTC\r\nEnvironment=A=\"b c\"\r\n"
 	if string(got) != want {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -163,7 +163,7 @@ func TestEditKeepsCRLF(t *testing.T) {
 }
 
 func TestEditKeepsMissingFinalNewline(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x")
+	b := []byte(hs + "[Container]\nImage=r.io/x")
 	f, _, err := FieldsFromFile(b)
 	if err != nil {
 		t.Fatal(err)
@@ -173,33 +173,33 @@ func TestEditKeepsMissingFinalNewline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != hs+"[Container]\nImage=x\nExec=run" {
+	if string(got) != hs+"[Container]\nImage=r.io/x\nExec=run" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestRemovePort(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x\nPublishPort=1:1\nPublishPort=2:2\nPublishPort=3:3\n")
+	b := []byte(hs + "[Container]\nImage=r.io/x\nPublishPort=1:1\nPublishPort=2:2\nPublishPort=3:3\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Ports = []Port{{1, 1, "tcp"}, {3, 3, "tcp"}}
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != hs+"[Container]\nImage=x\nPublishPort=1:1\nPublishPort=3:3\n" {
+	if string(got) != hs+"[Container]\nImage=r.io/x\nPublishPort=1:1\nPublishPort=3:3\n" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestExecAddedAfterImageAndRemoved(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x\nPublishPort=1:1\n")
+	b := []byte(hs + "[Container]\nImage=r.io/x\nPublishPort=1:1\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Command = `--a "b c"`
 	added, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(added) != hs+"[Container]\nImage=x\nExec=--a \"b c\"\nPublishPort=1:1\n" {
+	if string(added) != hs+"[Container]\nImage=r.io/x\nExec=--a \"b c\"\nPublishPort=1:1\n" {
 		t.Fatalf("added: %q", added)
 	}
 	f.Command = ""
@@ -213,7 +213,7 @@ func TestExecAddedAfterImageAndRemoved(t *testing.T) {
 }
 
 func TestNewItemsGoAfterTheirKeysLastLine(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x\nPublishPort=1:1\nMemory=1m\nEnvironment=A=1\nNetwork=host\n")
+	b := []byte(hs + "[Container]\nImage=r.io/x\nPublishPort=1:1\nMemory=1m\nEnvironment=A=1\nNetwork=host\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Ports = append(f.Ports, Port{2, 2, "tcp"})
 	f.Environment = append(f.Environment, EnvVar{"B", "2"})
@@ -221,7 +221,7 @@ func TestNewItemsGoAfterTheirKeysLastLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := hs + "[Container]\nImage=x\nPublishPort=1:1\nPublishPort=2:2\nMemory=1m\nEnvironment=A=1\nEnvironment=B=2\nNetwork=host\n"
+	want := hs + "[Container]\nImage=r.io/x\nPublishPort=1:1\nPublishPort=2:2\nMemory=1m\nEnvironment=A=1\nEnvironment=B=2\nNetwork=host\n"
 	if string(got) != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
@@ -233,13 +233,13 @@ func TestNewFile(t *testing.T) {
 		Command:     "--port 80",
 		Ports:       []Port{{8089, 80, "tcp"}, {53, 53, "udp"}},
 		Environment: []EnvVar{{"TZ", "America/Los_Angeles"}},
-		Placement:   PlacementEveryNode,
+		AllNodes:    true,
 	}
 	got, err := FileFromFields(f, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[Homestead]\nPlacement=every-node\n\n[Container]\nImage=docker.io/traefik/whoami:latest\n" +
+	want := "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/traefik/whoami:latest\n" +
 		"Exec=--port 80\nPublishPort=8089:80\nPublishPort=53:53/udp\nEnvironment=TZ=America/Los_Angeles\n"
 	if string(got) != want {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -255,7 +255,7 @@ func TestEnvironmentValuesSurvive(t *testing.T) {
 	for i, v := range values {
 		env = append(env, EnvVar{"K" + string(rune('A'+i)), v})
 	}
-	f := Fields{Image: "x", Environment: env, Placement: PlacementEveryNode}
+	f := Fields{Image: "r.io/x", Environment: env, AllNodes: true}
 	file, err := FileFromFields(f, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -275,14 +275,14 @@ func TestEnvironmentValuesSurvive(t *testing.T) {
 }
 
 func TestRemoveVariableFromSharedLine(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x\nEnvironment=A=1 B=2\n")
+	b := []byte(hs + "[Container]\nImage=r.io/x\nEnvironment=A=1 B=2\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Environment = []EnvVar{{"A", "1"}}
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != hs+"[Container]\nImage=x\nEnvironment=A=1\n" {
+	if string(got) != hs+"[Container]\nImage=r.io/x\nEnvironment=A=1\n" {
 		t.Errorf("got %q", got)
 	}
 	f.Environment = nil
@@ -290,26 +290,26 @@ func TestRemoveVariableFromSharedLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != hs+"[Container]\nImage=x\n" {
+	if string(got) != hs+"[Container]\nImage=r.io/x\n" {
 		t.Errorf("emptied line not deleted: %q", got)
 	}
 }
 
 func TestChangeVariableInSharedLine(t *testing.T) {
-	b := []byte(hs + "[Container]\nImage=x\nEnvironment=A=1 B=2 C=3\nEnvironment=D=4\n")
+	b := []byte(hs + "[Container]\nImage=r.io/x\nEnvironment=A=1 B=2 C=3\nEnvironment=D=4\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Environment[1].Value = "two words"
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != hs+"[Container]\nImage=x\nEnvironment=A=1 B=\"two words\" C=3\nEnvironment=D=4\n" {
+	if string(got) != hs+"[Container]\nImage=r.io/x\nEnvironment=A=1 B=\"two words\" C=3\nEnvironment=D=4\n" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestProblemsHaveLines(t *testing.T) {
-	bad := []byte("A=1\n[Container]\nImage=x\nnonsense\nEnvironment=A=\"open\nEnvironment=NOEQUALS\nEnvironment=1X=y\n")
+	bad := []byte("A=1\n[Container]\nImage=r.io/x\nnonsense\nEnvironment=A=\"open\nEnvironment=NOEQUALS\nEnvironment=1X=y\n")
 	f, settings, err := FieldsFromFile(bad)
 	var problems Problems
 	if !errors.As(err, &problems) {
@@ -319,7 +319,7 @@ func TestProblemsHaveLines(t *testing.T) {
 	for _, p := range problems {
 		lines = append(lines, p.Line)
 	}
-	if !reflect.DeepEqual(lines, []int{1, 4, 5, 6, 7, 0}) {
+	if !reflect.DeepEqual(lines, []int{1, 4, 5, 6, 7}) {
 		t.Errorf("problem lines = %v: %v", lines, problems)
 	}
 	if !reflect.DeepEqual(f, Fields{}) || settings != nil {
@@ -328,7 +328,7 @@ func TestProblemsHaveLines(t *testing.T) {
 }
 
 func TestRepeatedSingleKeysAreProblems(t *testing.T) {
-	_, _, err := FieldsFromFile([]byte(hs + "[Container]\nImage=x\nImage=y\nExec=a\nExec=b\n"))
+	_, _, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nImage=r.io/y\nExec=a\nExec=b\n"))
 	var problems Problems
 	if !errors.As(err, &problems) || len(problems) != 2 || problems[0].Line != 5 || problems[1].Line != 7 {
 		t.Errorf("err = %v", err)
@@ -336,7 +336,7 @@ func TestRepeatedSingleKeysAreProblems(t *testing.T) {
 }
 
 func TestFileFromFieldsRefusesAProblemFile(t *testing.T) {
-	_, err := FileFromFields(Fields{Image: "x", Placement: PlacementEveryNode}, []byte("nonsense\n"))
+	_, err := FileFromFields(Fields{Image: "r.io/x", AllNodes: true}, []byte("nonsense\n"))
 	var problems Problems
 	if !errors.As(err, &problems) || problems[0].Line != 1 {
 		t.Errorf("err = %v", err)
@@ -344,16 +344,19 @@ func TestFileFromFieldsRefusesAProblemFile(t *testing.T) {
 }
 
 func TestFieldRefusals(t *testing.T) {
-	ok := Fields{Image: "x", Placement: PlacementEveryNode}
+	ok := Fields{Image: "r.io/x", AllNodes: true}
 	cases := []struct {
 		name string
 		edit func(*Fields)
 		want string
 	}{
-		{"no placement", func(f *Fields) { f.Placement = 0 }, "placement"},
-		{"image with edge white space", func(f *Fields) { f.Image = " x" }, "white space"},
+		{"no copies", func(f *Fields) { f.AllNodes = false }, "at least one copy"},
+		{"copies and all nodes", func(f *Fields) { f.Copies = 2 }, "not both"},
+		{"a node that is no ID", func(f *Fields) { f.Nodes = []string{"mac-mini"} }, "mac-mini"},
+		{"an image with no registry", func(f *Fields) { f.Image = "busybox:1.37" }, "must name its registry"},
+		{"image with edge white space", func(f *Fields) { f.Image = " r.io/x" }, "white space"},
 		{"command with edge white space", func(f *Fields) { f.Command = "run " }, "white space"},
-		{"image ending in a backslash", func(f *Fields) { f.Image = `x\` }, "backslash"},
+		{"image ending in a backslash", func(f *Fields) { f.Image = `r.io/x\` }, "backslash"},
 		{"command ending in a backslash", func(f *Fields) { f.Command = `run \` }, "backslash"},
 		{"empty image", func(f *Fields) { f.Image = "" }, "image"},
 		{"newline in image", func(f *Fields) { f.Image = "a\nb" }, "newline"},
@@ -370,7 +373,7 @@ func TestFieldRefusals(t *testing.T) {
 		{"protocol empty", func(f *Fields) { f.Ports = []Port{{80, 80, ""}} }, "protocol"},
 	}
 	for _, c := range cases {
-		for _, current := range [][]byte{nil, []byte(hs + "[Container]\nImage=y\n")} {
+		for _, current := range [][]byte{nil, []byte(hs + "[Container]\nImage=r.io/y\n")} {
 			f := ok
 			c.edit(&f)
 			got, err := FileFromFields(f, current)
@@ -387,11 +390,10 @@ func TestFieldRefusals(t *testing.T) {
 
 func TestFileRulesAreCheckRules(t *testing.T) {
 	for name, file := range map[string]string{
-		"unknown [Homestead] key":     "[Homestead]\nPlacement=every-node\nFoo=bar\n[Container]\nImage=x\n",
+		"unknown [Homestead] key":     "[Homestead]\nCopies=all\nFoo=bar\n[Container]\nImage=r.io/x\n",
 		"empty image, no [Homestead]": "[Container]\nImage=\n",
 		"no image":                    hs + "[Container]\nExec=run\n",
-		"no placement":                "[Homestead]\n[Container]\nImage=x\n",
-		"image set twice":             hs + "[Container]\nImage=x\nImage=y\n",
+		"image set twice":             hs + "[Container]\nImage=r.io/x\nImage=r.io/y\n",
 		"not UTF-8":                   hs + "[Container]\nImage=\xff\n",
 		"empty file":                  "",
 	} {
@@ -403,7 +405,7 @@ func TestFileRulesAreCheckRules(t *testing.T) {
 		if !errors.As(err, &problems) || !reflect.DeepEqual(f, Fields{}) || settings != nil {
 			t.Errorf("%s: FieldsFromFile = %+v, %v, %v; want Problems and zero fields", name, f, settings, err)
 		}
-		if got, err := FileFromFields(Fields{Image: "x", Placement: PlacementEveryNode}, []byte(file)); err == nil || got != nil {
+		if got, err := FileFromFields(Fields{Image: "r.io/x", AllNodes: true}, []byte(file)); err == nil || got != nil {
 			t.Errorf("%s: FileFromFields = %q, %v; want Problems", name, got, err)
 		}
 	}
@@ -420,7 +422,7 @@ func TestEveryFileWrittenPassesCheck(t *testing.T) {
 		if _, err := Check("x", b); err != nil {
 			t.Errorf("%s: Check refuses the testdata file: %v", path, err)
 		}
-		f.Image = "other"
+		f.Image = "r.io/other"
 		f.Command = "--flag"
 		f.Ports = []Port{{9, 9, "udp"}}
 		f.Environment = []EnvVar{{"N", "a b"}}
@@ -447,7 +449,7 @@ func newFileOf(t *testing.T, f Fields) []byte {
 }
 
 func TestBackslashesAtTheEndOfACommand(t *testing.T) {
-	f := Fields{Image: "x", Command: `run \\`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{"A", `1\`}}, Placement: PlacementEveryNode}
+	f := Fields{Image: "r.io/x", Command: `run \\`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{"A", `1\`}}, AllNodes: true}
 	file, err := FileFromFields(f, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -455,5 +457,72 @@ func TestBackslashesAtTheEndOfACommand(t *testing.T) {
 	got, _, err := FieldsFromFile(file)
 	if err != nil || !reflect.DeepEqual(got, f) {
 		t.Errorf("got %+v, %v from\n%s", got, err, file)
+	}
+}
+
+func TestPlacementFields(t *testing.T) {
+	two := Fields{Image: "r.io/x", Copies: 2, Nodes: []string{nodeA, nodeB}, Failover: FailoverStay}
+	file, err := FileFromFields(two, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[Homestead]\nCopies=2\nNodes=" + nodeA + " " + nodeB + "\nFailover=stay\n\n[Container]\nImage=r.io/x\n"
+	if string(file) != want {
+		t.Errorf("new file = %q; want %q", file, want)
+	}
+	got, _, err := FieldsFromFile(file)
+	if err != nil || !reflect.DeepEqual(got, two) {
+		t.Errorf("FieldsFromFile = %+v, %v; want %+v", got, err, two)
+	}
+	// Failover=move is the default, so it is not written.
+	one, err := FileFromFields(Fields{Image: "r.io/x", Copies: 1, Nodes: []string{nodeA, nodeA}}, nil)
+	if want := "[Homestead]\nCopies=1\nNodes=" + nodeA + "\n\n[Container]\nImage=r.io/x\n"; err != nil || string(one) != want {
+		t.Errorf("new file = %q, %v; want %q", one, err, want)
+	}
+	// On every node the failover is not used: the file has no Failover=,
+	// which Check would refuse with Copies=all.
+	all, err := FileFromFields(Fields{Image: "r.io/x", AllNodes: true, Failover: FailoverStay}, nil)
+	if want := "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\n"; err != nil || string(all) != want {
+		t.Errorf("new file on every node = %q, %v; want %q", all, err, want)
+	}
+}
+
+func TestEditPlacement(t *testing.T) {
+	const rest = "[Container]\nImage=r.io/x\n"
+	for _, tc := range []struct {
+		name, in string
+		edit     func(*Fields)
+		want     string
+	}{
+		{"unchanged", "# c\n[Homestead]\n# d\nCopies=2\n\n" + rest, func(*Fields) {}, "# c\n[Homestead]\n# d\nCopies=2\n\n" + rest},
+		{"no section, unchanged", rest, func(*Fields) {}, rest},
+		{"copies changed", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Copies = 4 }, "[Homestead]\nCopies=4\n" + rest},
+		{"all", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Copies, f.AllNodes = 0, true }, "[Homestead]\nCopies=all\n" + rest},
+		{"copies added to a bare section", "[Homestead]\n" + rest, func(f *Fields) { f.Copies = 3 }, "[Homestead]\nCopies=3\n" + rest},
+		{"new section at the end", rest, func(f *Fields) { f.Copies = 3 }, rest + "\n[Homestead]\nCopies=3\n"},
+		{"nodes added after the last key", "[Homestead]\nCopies=2\n\n" + rest, func(f *Fields) { f.Nodes = []string{nodeA} }, "[Homestead]\nCopies=2\nNodes=" + nodeA + "\n\n" + rest},
+		{"nodes joined onto the first line", "[Homestead]\nNodes=" + nodeA + "\nNodes=" + nodeB + "\n" + rest, func(f *Fields) { f.Nodes = []string{nodeB} }, "[Homestead]\nNodes=" + nodeB + "\n" + rest},
+		{"nodes cleared", "[Homestead]\nNodes=" + nodeA + "\n" + rest, func(f *Fields) { f.Nodes = nil }, "[Homestead]\n" + rest},
+		{"stay added", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Failover = FailoverStay }, "[Homestead]\nCopies=2\nFailover=stay\n" + rest},
+		{"move written as stay", "[Homestead]\nFailover=move\n" + rest, func(f *Fields) { f.Failover = FailoverStay }, "[Homestead]\nFailover=stay\n" + rest},
+		{"no section, no final newline", "[Container]\nImage=r.io/x", func(f *Fields) { f.Copies = 3 }, "[Container]\nImage=r.io/x\n\n[Homestead]\nCopies=3"},
+		{"stay removed", "[Homestead]\nFailover=stay\n" + rest, func(f *Fields) { f.Failover = FailoverMove }, "[Homestead]\n" + rest},
+		// Failover= has no meaning with Copies=all, so every node takes the
+		// line out, whatever it says and whatever the fields' failover is.
+		{"stay out on every node", "[Homestead]\nCopies=2\nFailover=stay\n" + rest, func(f *Fields) { f.Copies, f.AllNodes = 0, true }, "[Homestead]\nCopies=all\n" + rest},
+		{"move out on every node", "[Homestead]\nCopies=2\nFailover=move\n" + rest, func(f *Fields) { f.Copies, f.AllNodes = 0, true }, "[Homestead]\nCopies=all\n" + rest},
+		{"stay unused on every node", "[Homestead]\nCopies=2\n" + rest, func(f *Fields) { f.Copies, f.AllNodes, f.Failover = 0, true, FailoverStay }, "[Homestead]\nCopies=all\n" + rest},
+		{"stay back with a number", "[Homestead]\nCopies=all\n" + rest, func(f *Fields) { f.Copies, f.AllNodes, f.Failover = 2, false, FailoverStay }, "[Homestead]\nCopies=2\nFailover=stay\n" + rest},
+	} {
+		f, _, err := FieldsFromFile([]byte(tc.in))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		tc.edit(&f)
+		got, err := FileFromFields(f, []byte(tc.in))
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
+		}
 	}
 }

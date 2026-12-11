@@ -8,7 +8,7 @@ import {
   type WorkloadsServiceFileFromFieldsRequest,
   type WorkloadsServiceFileFromFieldsResponseSchema,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement } from "../gen/homestead/v1/records_pb";
+import { Failover } from "../gen/homestead/v1/records_pb";
 import { held, type Held } from "../testing/dialog";
 import { fixtureTransport } from "../testing/fixtures";
 import { createClients } from "./api";
@@ -50,7 +50,7 @@ function harness(): Harness {
 }
 
 function fieldsWith(image: string): FieldsAnswer {
-  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+  return { fields: { image, allNodes: true, failover: Failover.MOVE } };
 }
 
 // Call i, which the test knows was made: with fake timers, the advance that
@@ -157,8 +157,8 @@ describe("WorkloadDraft", () => {
 
   it("edits the file it holds, so its other settings stay", async () => {
     const h = harness();
-    const file = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\nNetwork=host\n";
-    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    const file = "[Homestead]\nCopies=all\n[Container]\nImage=nginx\nNetwork=host\n";
+    h.draft.load(file, create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "nginx:1";
     h.draft.formEdited();
     h.draft.show("file");
@@ -167,7 +167,7 @@ describe("WorkloadDraft", () => {
 
   it("keeps the file and says why while the fields have problems", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -228,7 +228,7 @@ describe("WorkloadDraft", () => {
 
   it("saves from the tab showing when Save was pressed, whichever shows once the form's file answers", async () => {
     const h = harness();
-    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the old file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     const saved = h.draft.fileToSave();
@@ -239,7 +239,7 @@ describe("WorkloadDraft", () => {
 
   it("forgets the form's problems once the file is read again, problems or not", async () => {
     const h = harness();
-    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE }), []);
+    h.draft.load("the file", create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE }), []);
     h.draft.form.image = "";
     h.draft.formEdited();
     h.draft.show("file");
@@ -261,7 +261,7 @@ describe("WorkloadDraft", () => {
 
   it("is dirty from an edit of either tab or a loaded file until a load or a save", () => {
     const h = harness();
-    const stored = create(WorkloadFieldsSchema, { image: "nginx", placement: WorkloadPlacement.EVERY_NODE });
+    const stored = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
     expect(h.draft.dirty).toBe(false);
     h.draft.formEdited();
     expect(h.draft.dirty).toBe(true);
@@ -310,18 +310,69 @@ describe("the form's fields", () => {
       command: 'sh -c "exec nginx"',
       ports: [{ host: 8080, container: 80, protocol: "tcp" }],
       environment: [{ key: "A", value: "b c" }],
-      placement: WorkloadPlacement.EVERY_NODE,
+      copies: 2,
+      nodes: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+      failover: Failover.STAY,
     });
     expect(fieldsOf(formOf(fields))).toEqual(fields);
   });
 
-  it("start blank, for every node", () => {
+  it("send every node as all nodes with no number of copies, and no failover, which has no meaning there", () => {
+    const form = blankForm();
+    form.copies = 3;
+    form.failover = Failover.STAY;
+    form.allNodes = true;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: true, copies: 0, failover: Failover.UNSPECIFIED });
+    form.allNodes = false;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 3, failover: Failover.STAY });
+  });
+
+  it("of a container on every node start a number of copies at 1 that moves, should the user choose one", () => {
+    // The server reads a file with no Failover= as MOVE, on every node too.
+    const fields = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
+    const form = formOf(fields);
+    expect(form).toMatchObject({ allNodes: true, copies: 1, failover: Failover.MOVE });
+    expect(fieldsOf(form)).toEqual(create(WorkloadFieldsSchema, { image: "nginx", allNodes: true }));
+    form.allNodes = false;
+    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover: Failover.MOVE });
+  });
+
+  it("send a failover the server takes, STAY or MOVE, with every number of copies", () => {
+    for (const failover of [Failover.STAY, Failover.MOVE]) {
+      const form = blankForm();
+      form.image = "nginx";
+      form.failover = failover;
+      expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover });
+    }
+    expect(blankForm().failover).toBe(Failover.MOVE);
+  });
+
+  it("send a number of copies the server can judge, and name one the wire cannot carry", () => {
+    const form = blankForm();
+    form.image = "nginx";
+    const problems = (copies: number | null) => {
+      form.copies = copies;
+      const result = fieldsOf(form);
+      return Array.isArray(result) ? result.map((p) => [p.line, p.message]) : [];
+    };
+    expect(problems(null)).toEqual([[0, "the number of copies is empty"]]);
+    expect(problems(2.5)).toEqual([[0, "2.5 is not a number of copies: use a whole number from 1"]]);
+    expect(problems(-1)).toEqual([[0, "-1 is not a number of copies: use a whole number from 1"]]);
+    expect(problems(2 ** 32)).toEqual([[0, "4294967296 is not a number of copies: use a whole number from 1"]]);
+    form.copies = 0;
+    expect(fieldsOf(form)).toMatchObject({ copies: 0 });
+  });
+
+  it("start blank, with one copy on any node", () => {
     expect(blankForm()).toEqual({
       image: "",
       command: "",
       ports: [],
       environment: [],
-      placement: WorkloadPlacement.EVERY_NODE,
+      copies: 1,
+      allNodes: false,
+      nodes: [],
+      failover: Failover.MOVE,
     });
   });
 
@@ -341,5 +392,14 @@ describe("the form's fields", () => {
     ]);
     form.ports = [{ host: "0", container: "70000", protocol: "udp" }];
     expect(fieldsOf(form)).toMatchObject({ ports: [{ host: 0, container: 70000, protocol: "udp" }] });
+  });
+
+  it("name the ports' problems and the copies' together", () => {
+    const form = blankForm();
+    form.ports = [{ host: "", container: "80", protocol: "tcp" }];
+    form.copies = null;
+    const result = fieldsOf(form);
+    if (!Array.isArray(result)) throw new Error("expected problems");
+    expect(result.map((p) => p.message)).toEqual(["port 1 has no port on the node", "the number of copies is empty"]);
   });
 });

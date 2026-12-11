@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -19,6 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -44,6 +47,9 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 		}
 	}
 	if list.Workloads, err = core.Store().List(store.KindWorkload); err != nil {
+		t.Fatal(err)
+	}
+	if list.Assignments, err = core.Store().List(store.KindAssignment); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -545,6 +551,59 @@ func TestRemoveNodeRecordsTheNodeRemoved(t *testing.T) {
 	}
 }
 
+// RemoveNode trims the node's record to its ID, its three public keys,
+// REMOVED, and removed_at, when it was removed, stored sticky (spec §5.5):
+// its name, hostname, facts and priority go.
+func TestRemoveTrimsRecord(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	peer, err := nodefiles.NewIdentity("kitchen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := recordstest.NodeOf(t, peer, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	approved.Facts = &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4}
+	putNode(t, first, approved)
+	fake.Advance(time.Minute)
+	removedAt := fake.Now()
+
+	if err := first.RemoveNode(peer.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantTrimmed(t, first, approved, removedAt)
+}
+
+// wantTrimmed fails the test unless core's store holds the record of the
+// node whose record was rec trimmed, as removal leaves it, removed at at:
+// rec's ID and three public keys, REMOVED, and removed_at, stored sticky.
+func wantTrimmed(t *testing.T, core *Core, rec *pb.NodeRecord, at time.Time) {
+	t.Helper()
+	r, ok, err := core.Store().Get(nodeKey(uuid.MustParse(rec.GetId())))
+	if err != nil || !ok || !r.Sticky {
+		t.Fatalf("the removed node's record: live %v, sticky %v (%v); want it live and sticky", ok, r.Sticky, err)
+	}
+	got := &pb.NodeRecord{}
+	if err := proto.Unmarshal(r.Value, got); err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.NodeRecord{
+		Id:            rec.GetId(),
+		CertPublicKey: rec.GetCertPublicKey(),
+		WrapPublicKey: rec.GetWrapPublicKey(),
+		WebPublicKey:  rec.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_REMOVED,
+		RemovedAt:     timestamppb.New(at),
+	}
+	if !proto.Equal(got, want) {
+		// Without the keys, which are too long to read.
+		keysKept := slices.Equal(got.GetCertPublicKey(), want.GetCertPublicKey()) &&
+			slices.Equal(got.GetWrapPublicKey(), want.GetWrapPublicKey()) && slices.Equal(got.GetWebPublicKey(), want.GetWebPublicKey())
+		got.CertPublicKey, got.WrapPublicKey, got.WebPublicKey = nil, nil, nil
+		want.CertPublicKey, want.WrapPublicKey, want.WebPublicKey = nil, nil, nil
+		t.Fatalf("the removed node's record, its keys aside, is {%v}, want {%v}; its three keys kept: %v", got, want, keysKept)
+	}
+}
+
 // Only the leader writes, so a node that does not lead refuses every change
 // of a node record, naming the leader, or saying there is none.
 func TestNodeChangesNeedTheLeader(t *testing.T) {
@@ -566,17 +625,22 @@ func TestNodeChangesNeedTheLeader(t *testing.T) {
 	}
 }
 
-// A promoted worker's store holds the workload records its member list
-// carried, with their stamps, as well as the node records.
+// A promoted worker's store holds the workload and assignment records its
+// member list carried, with their stamps, as well as the node records.
 func TestPromoteSeedsWorkloads(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	writeWorkload(t, first, "hello", examples.Hello())
-	key := store.Key{Kind: store.KindWorkload, ID: "hello"}
-	want, ok, err := first.Store().Get(key)
-	if err != nil || !ok {
-		t.Fatalf("the first node's workload record: %v, %v", ok, err)
+	writeAssignment(t, first, "hello", worker.ID())
+	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}}
+	want := make([]store.Record, len(keys))
+	for i, key := range keys {
+		r, ok, err := first.Store().Get(key)
+		if err != nil || !ok {
+			t.Fatalf("the first node's %s record: %v, %v", key.Kind, ok, err)
+		}
+		want[i] = r
 	}
 	if _, err := worker.promote(memberListOf(t, first), pb.Priority_PRIORITY_AVOID); err != nil {
 		t.Fatal(err)
@@ -586,11 +650,13 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	got, ok, err := s.Get(key)
-	if err != nil || !ok {
-		t.Fatalf("the promoted worker's store holds no workload record %s: %v, %v", key.ID, ok, err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("the promoted worker holds the workload %+v, want the first node's, with its stamp, %+v", got, want)
+	for i, key := range keys {
+		got, ok, err := s.Get(key)
+		if err != nil || !ok {
+			t.Fatalf("the promoted worker's store holds no %s record %s: %v, %v", key.Kind, key.ID, ok, err)
+		}
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Fatalf("the promoted worker holds the %s %+v, want the first node's, with its stamp, %+v", key.Kind, got, want[i])
+		}
 	}
 }

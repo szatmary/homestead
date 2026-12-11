@@ -9,10 +9,10 @@ import {
   type Workload,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
 import { fixtureTransport } from "../testing/fixtures";
-import { container, onNode } from "../testing/workloads";
+import { container, NOT_READ, onNode } from "../testing/workloads";
 import { createClients } from "./api";
 import { RECONNECT_DELAY_MS } from "./watch";
 import { WorkloadsStore } from "./workloads.svelte";
@@ -157,9 +157,14 @@ describe("the contract", () => {
   const breaks: [string, Workload[], string][] = [
     ["a container with no fields", [hello({ fields: undefined })], "it left the fields of hello unset"],
     [
-      "an UNSPECIFIED placement",
-      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox" }) })],
-      "the placement of hello is UNSPECIFIED",
+      "an UNSPECIFIED failover",
+      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox", allNodes: true }) })],
+      "the failover of hello is UNSPECIFIED",
+    ],
+    [
+      "no copies, and not all nodes",
+      [hello({ fields: create(WorkloadFieldsSchema, { image: "busybox", failover: Failover.MOVE }) })],
+      "hello runs no copies and is not on all nodes",
     ],
     [
       "an UNSPECIFIED state",
@@ -171,6 +176,26 @@ describe("the contract", () => {
       "two rows for one node",
       [hello({ nodes: [onNode(1, WorkloadState.RUNNING), onNode(1, WorkloadState.FAILED)] })],
       "hello has two rows for node id-1",
+    ],
+    [
+      "rows before its image's platforms are read",
+      [hello(NOT_READ)],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+    ],
+    [
+      "reasons before its image's platforms are read",
+      [
+        container("hello", "busybox", [], {
+          ...NOT_READ,
+          unplaced: [{ nodeId: "id-1", nodeName: "node-1", reason: "offline" }],
+        }),
+      ],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+    ],
+    [
+      "platforms before its image's platforms are read",
+      [container("hello", "busybox", [], { platformsRead: undefined })],
+      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
     ],
   ];
   for (const [what, workloads, why] of breaks) {
@@ -193,7 +218,7 @@ describe("the contract", () => {
     await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
     const fields = create(WorkloadFieldsSchema, {
       image: "busybox",
-      placement: WorkloadPlacement.EVERY_NODE,
+      allNodes: true, failover: Failover.MOVE,
       ports: [
         { host: 8080, container: 80, protocol: "tcp" },
         { host: 8080, container: 81, protocol: "tcp" },
@@ -206,6 +231,20 @@ describe("the contract", () => {
     feed(h, 0).push(messageOf(hello({ fields })));
     await vi.waitFor(() => expect(h.store.live).toBe(true));
     expect(h.store.view?.workloads[0]?.fields.environment).toHaveLength(2);
+    expect(h.store.error).toBeUndefined();
+  });
+
+  it("is kept by a container whose image's platforms are not read yet, or could not be read, with no rows", async () => {
+    const h = started();
+    await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
+    const pending = container("hello", "busybox", [], NOT_READ);
+    const failed = container("whoami", "busybox", [], {
+      ...NOT_READ,
+      platformsError: "can't read the image's platforms from docker.io: no such image",
+    });
+    feed(h, 0).push(messageOf(pending, failed));
+    await vi.waitFor(() => expect(h.store.live).toBe(true));
+    expect(h.store.view?.workloads.map((w) => w.name)).toEqual(["hello", "whoami"]);
     expect(h.store.error).toBeUndefined();
   });
 

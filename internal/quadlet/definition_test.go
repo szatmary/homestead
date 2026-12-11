@@ -2,9 +2,12 @@ package quadlet
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/szatmary/homestead/examples"
 )
 
@@ -33,9 +36,12 @@ func TestNameFromFileName(t *testing.T) {
 }
 
 func TestCheckHelloExample(t *testing.T) {
-	p, err := Check("hello", examples.Hello())
-	if err != nil || p != PlacementEveryNode {
-		t.Fatalf("Check = %v, %v; want PlacementEveryNode, nil", p, err)
+	def, err := Check("hello", examples.Hello())
+	if p := def.Placement; err != nil || !p.All || p.Failover != FailoverMove {
+		t.Fatalf("Check = %+v, %v; want a placement on all nodes, nil", def.Placement, err)
+	}
+	if want := "docker.io/library/busybox:1.37"; def.Image != want {
+		t.Errorf("Check gives the image %q, want %q", def.Image, want)
 	}
 }
 
@@ -49,7 +55,7 @@ func TestCheckRefusesName(t *testing.T) {
 	}
 }
 
-const valid = "[Homestead]\nPlacement=every-node\n[Container]\nImage=x\n"
+const valid = "[Homestead]\nCopies=all\n[Container]\nImage=r.io/x\n"
 
 func TestCheckRefusals(t *testing.T) {
 	tests := []struct {
@@ -58,16 +64,13 @@ func TestCheckRefusals(t *testing.T) {
 		line int
 		msg  string
 	}{
-		{"no homestead", []byte("[Container]\nImage=x\n"), 0, "Placement=every-node"},
-		{"no placement", []byte("[Homestead]\n[Container]\nImage=x\n"), 0, "Placement=every-node"},
-		{"wrong placement", []byte("[Homestead]\nPlacement=one-node\n[Container]\nImage=x\n"), 2, "every-node"},
-		{"other key", []byte("[Homestead]\nPlacement=every-node\nFoo=1"), 3, "Foo"},
-		{"no container", []byte("[Homestead]\nPlacement=every-node\n"), 0, "Image="},
-		{"no image", []byte("[Homestead]\nPlacement=every-node\n[Container]\nExec=a\n"), 0, "Image="},
-		{"empty image", []byte("[Homestead]\nPlacement=every-node\n[Container]\nImage=\n"), 4, "Image="},
+		{"other key", []byte("[Homestead]\nCopies=all\nFoo=1"), 3, "Foo"},
+		{"no container", []byte("[Homestead]\nCopies=all\n"), 0, "Image="},
+		{"no image", []byte("[Homestead]\nCopies=all\n[Container]\nExec=a\n"), 0, "Image="},
+		{"empty image", []byte("[Homestead]\nCopies=all\n[Container]\nImage=\n"), 4, "Image="},
 		{"too big", []byte(valid + strings.Repeat("#", MaxFileBytes)), 0, "64 KiB"},
 		{"bad utf8", []byte(valid + "# \xff\n"), 0, "UTF-8"},
-		{"outside section", []byte("Image=x\n" + valid), 1, "section"},
+		{"outside section", []byte("Image=r.io/x\n" + valid), 1, "section"},
 		{"not an assignment", []byte(valid + "nonsense\n"), 5, "="},
 		{"unclosed header", []byte(valid + "[Unit\n"), 5, "]"},
 	}
@@ -99,11 +102,11 @@ func TestProblemsError(t *testing.T) {
 
 func TestCRLFAndBOMAccepted(t *testing.T) {
 	file := "\xEF\xBB\xBF" + strings.ReplaceAll(valid, "\n", "\r\n")
-	if p, err := Check("x", []byte(file)); err != nil || p != PlacementEveryNode {
-		t.Fatalf("Check = %v, %v", p, err)
+	if def, err := Check("x", []byte(file)); err != nil || !def.Placement.All {
+		t.Fatalf("Check = %+v, %v", def, err)
 	}
 	got := Quadlet([]byte(file))
-	if want := "[Container]\r\nImage=x\r\n"; string(got) != want {
+	if want := "[Container]\r\nImage=r.io/x\r\n"; string(got) != want {
 		t.Errorf("Quadlet = %q; want the BOM dropped and CRLF kept: %q", got, want)
 	}
 }
@@ -111,8 +114,8 @@ func TestCRLFAndBOMAccepted(t *testing.T) {
 // A file that starts with a BOM and with the [Container] section loses the
 // BOM too: what Quadlet returns is never the start of a file.
 func TestQuadletDropsTheBOMBeforeAnySection(t *testing.T) {
-	file := "\xEF\xBB\xBF[Container]\nImage=x\n[Homestead]\nPlacement=every-node\n"
-	if got, want := string(Quadlet([]byte(file))), "[Container]\nImage=x\n"; got != want {
+	file := "\xEF\xBB\xBF[Container]\nImage=r.io/x\n[Homestead]\nCopies=all\n"
+	if got, want := string(Quadlet([]byte(file))), "[Container]\nImage=r.io/x\n"; got != want {
 		t.Errorf("Quadlet = %q; want %q", got, want)
 	}
 }
@@ -123,9 +126,9 @@ func TestWithDefault(t *testing.T) {
 		{"set already", "[Service]\nT=1\n", "[Service]\nT=1\n"},
 		{"set empty", "[Service]\nT=\n", "[Service]\nT=\n"},
 		{"set in another section", "[Container]\nT=1\n", "[Container]\nT=1\n\n[Service]\nT=9\n"},
-		{"no section", "[Container]\nImage=x\n", "[Container]\nImage=x\n\n[Service]\nT=9\n"},
-		{"no final line ending", "[Container]\r\nImage=x", "[Container]\r\nImage=x\r\n\r\n[Service]\r\nT=9\r\n"},
-		{"a header with no line ending", "[Container]\nImage=x\n[Service]", "[Container]\nImage=x\n[Service]\nT=9\n"},
+		{"no section", "[Container]\nImage=r.io/x\n", "[Container]\nImage=r.io/x\n\n[Service]\nT=9\n"},
+		{"no final line ending", "[Container]\r\nImage=r.io/x", "[Container]\r\nImage=r.io/x\r\n\r\n[Service]\r\nT=9\r\n"},
+		{"a header with no line ending", "[Container]\nImage=r.io/x\n[Service]", "[Container]\nImage=r.io/x\n[Service]\nT=9\n"},
 		// A continued value that looks like a header is a value, and a
 		// continued T= is set.
 		{"a header inside a continuation", "[Container]\nExec=a \\\n[Service]\n", "[Container]\nExec=a \\\n[Service]\n\n[Service]\nT=9\n"},
@@ -139,15 +142,158 @@ func TestWithDefault(t *testing.T) {
 
 func TestQuadletStripsOnlyHomestead(t *testing.T) {
 	for _, eol := range []string{"\n", "\r\n"} {
-		in := strings.ReplaceAll("# top\n[Unit]\nDescription=d\n\n[Homestead]\n# c\nPlacement=every-node\n\n[Container]\nImage=x\nExec=a \\\n[b]\n", "\n", eol)
-		want := strings.ReplaceAll("# top\n[Unit]\nDescription=d\n\n[Container]\nImage=x\nExec=a \\\n[b]\n", "\n", eol)
+		in := strings.ReplaceAll("# top\n[Unit]\nDescription=d\n\n[Homestead]\n# c\nCopies=all\n\n[Container]\nImage=r.io/x\nExec=a \\\n[b]\n", "\n", eol)
+		want := strings.ReplaceAll("# top\n[Unit]\nDescription=d\n\n[Container]\nImage=r.io/x\nExec=a \\\n[b]\n", "\n", eol)
 		if got := Quadlet([]byte(in)); string(got) != want {
 			t.Errorf("eol %q: Quadlet = %q; want %q", eol, got, want)
 		}
 	}
 	// Without a trailing newline, the last line is kept as it is.
-	in := "[Container]\nImage=x\n[Homestead]\nPlacement=every-node"
-	if got := Quadlet([]byte(in)); string(got) != "[Container]\nImage=x\n" {
+	in := "[Container]\nImage=r.io/x\n[Homestead]\nCopies=all"
+	if got := Quadlet([]byte(in)); string(got) != "[Container]\nImage=r.io/x\n" {
 		t.Errorf("Quadlet = %q", got)
+	}
+}
+
+const nodeA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+const nodeB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+func container(homestead string) []byte {
+	return []byte(homestead + "[Container]\nImage=r.io/x\n")
+}
+
+// problemAt fails the test unless Check refuses file with a problem on line
+// that contains msg.
+func problemAt(t *testing.T, file []byte, line int, msg string) {
+	t.Helper()
+	_, err := Check("x", file)
+	ps, ok := errors.AsType[Problems](err)
+	if !ok {
+		t.Errorf("Check(%q) = %v; want Problems", file, err)
+		return
+	}
+	for _, p := range ps {
+		if p.Line == line && strings.Contains(p.Message, msg) {
+			return
+		}
+	}
+	t.Errorf("Check(%q): no problem at line %d containing %q in %v", file, line, msg, ps)
+}
+
+func TestCopies(t *testing.T) {
+	for in, want := range map[string]Placement{
+		"[Homestead]\nCopies=1\n":                {Copies: 1},
+		"[Homestead]\nCopies=3\n":                {Copies: 3},
+		"[Homestead]\nCopies=all\n":              {All: true},
+		"[Homestead]\n":                          {Copies: 1},
+		"":                                       {Copies: 1},
+		"[Homestead]\nCopies=2\nFailover=stay\n": {Copies: 2, Failover: FailoverStay},
+		"[Homestead]\nCopies=4294967295\n":       {Copies: 4294967295},
+	} {
+		def, err := Check("x", container(in))
+		if got := def.Placement; err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("Check(%q) = %+v, %v; want %+v", in, got, err, want)
+		}
+	}
+	problemAt(t, container("[Homestead]\nCopies=0\n"), 2, "Copies=0")
+	problemAt(t, container("[Homestead]\nCopies=-1\n"), 2, "Copies=-1")
+	problemAt(t, container("[Homestead]\nCopies=two\n"), 2, "Copies=two")
+	problemAt(t, container("[Homestead]\nCopies=4294967296\n"), 2, "Copies=4294967296 is too many copies: use a whole number from 1 to 4294967295, or all")
+	problemAt(t, container("[Homestead]\nCopies=18446744073709551616\n"), 2, "Copies=18446744073709551616 is too many copies")
+	problemAt(t, container("[Homestead]\nCopies=1\nCopies=2\n"), 3, "Copies= is set twice")
+	problemAt(t, container("[Homestead]\nCopies=all\nCopies=all\n"), 3, "Copies= is set twice")
+}
+
+func TestNodes(t *testing.T) {
+	def, err := Check("x", container("[Homestead]\nNodes="+nodeA+" "+nodeB+"\nNodes="+nodeB+"\nNodes="+nodeA+"\n"))
+	got := def.Placement
+	want := []uuid.UUID{uuid.MustParse(nodeA), uuid.MustParse(nodeB)}
+	if err != nil || !slices.Equal(got.Nodes, want) {
+		t.Errorf("Check = %+v, %v; want nodes %v, once each, in file order", got, err, want)
+	}
+	problemAt(t, container("[Homestead]\nNodes="+nodeA+" mac-mini\n"), 2, `"mac-mini"`)
+	problemAt(t, container("[Homestead]\nNodes="+strings.ToUpper(nodeA)+"\n"), 2, "not a node ID")
+}
+
+func TestFailover(t *testing.T) {
+	for in, want := range map[string]Failover{"stay": FailoverStay, "move": FailoverMove} {
+		def, err := Check("x", container("[Homestead]\nFailover="+in+"\n"))
+		if got := def.Placement; err != nil || got.Failover != want {
+			t.Errorf("Failover=%s: Check = %+v, %v; want %v", in, got, err, want)
+		}
+	}
+	// Nothing moves with Copies=all, so any Failover= is refused (spec §5.1).
+	problemAt(t, container("[Homestead]\nCopies=all\nFailover=stay\n"), 3, "Failover= has no meaning with Copies=all")
+	problemAt(t, container("[Homestead]\nFailover=move\nCopies=all\n"), 2, "Failover= has no meaning with Copies=all")
+	problemAt(t, container("[Homestead]\nFailover=stay\nFailover=move\n"), 3, "Failover= is set twice")
+	problemAt(t, container("[Homestead]\nFailover=wander\n"), 2, "Failover=wander")
+}
+
+func TestPlacementKeyGone(t *testing.T) {
+	problemAt(t, container("[Homestead]\nPlacement=every-node\n"), 2, "Copies=")
+}
+
+func TestImageFullyQualified(t *testing.T) {
+	for _, image := range []string{
+		"docker.io/library/busybox:1.37",
+		"ghcr.io/a/b@sha256:" + strings.Repeat("a", 64),
+		"localhost:5000/x",
+		"localhost/x",
+		"registry.local/x",
+	} {
+		if _, err := Check("x", []byte("[Container]\nImage="+image+"\n")); err != nil {
+			t.Errorf("Image=%s: %v", image, err)
+		}
+	}
+	for _, image := range []string{"busybox:1.37", "library/busybox", "busybox"} {
+		problemAt(t, []byte("[Homestead]\n[Container]\nImage="+image+"\n"), 3, "docker.io/library/busybox:1.37")
+	}
+}
+
+func TestHostPorts(t *testing.T) {
+	for in, want := range map[string][]HostPort{
+		"8080:80":             {{8080, "tcp"}},
+		"53:53/udp":           {{53, "udp"}},
+		"5000:5000/sctp":      {{5000, "sctp"}},
+		"127.0.0.1:9000:9000": {{9000, "tcp"}},
+		"[::1]:8080:80":       {{8080, "tcp"}},
+		"8000-8002:8000-8002": {{8000, "tcp"}, {8001, "tcp"}, {8002, "tcp"}},
+		"80":                  nil,
+		"127.0.0.1::80":       nil,
+		"[::1]:80":            nil,
+	} {
+		def, err := Check("x", []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"))
+		if err != nil || !reflect.DeepEqual(def.Ports, want) {
+			t.Errorf("PublishPort=%s: Check = %v, %v; want ports %v", in, def.Ports, err, want)
+		}
+	}
+	file := "[Container]\nImage=r.io/x\nPublishPort=80:80\nPublishPort=80:81\nPublishPort=80:80/udp\n[Service]\nPublishPort=junk\n"
+	def, err := Check("x", []byte(file))
+	if want := []HostPort{{80, "tcp"}, {80, "udp"}}; err != nil || !reflect.DeepEqual(def.Ports, want) {
+		t.Errorf("Check = %v, %v; want ports %v, once each and from [Container] only", def.Ports, err, want)
+	}
+}
+
+// Every port of a range counts, once, in the order the file first publishes
+// it: a range of every port among them.
+func TestHostPortsOfEveryPort(t *testing.T) {
+	file := "[Container]\nImage=r.io/x\nPublishPort=1-65535:1-65535\nPublishPort=80:80\nPublishPort=1-2:1-2/udp\n"
+	def, err := Check("x", []byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []HostPort
+	for p := 1; p <= 65535; p++ {
+		want = append(want, HostPort{uint16(p), "tcp"})
+	}
+	want = append(want, HostPort{1, "udp"}, HostPort{2, "udp"})
+	if !slices.Equal(def.Ports, want) {
+		t.Errorf("Check gives %d ports, want %d: every TCP port once, in order, then UDP 1 and 2", len(def.Ports), len(want))
+	}
+}
+
+func TestPublishPortRefusals(t *testing.T) {
+	for _, in := range []string{"abc:80", "8080:abc", "8080:80/icmp", "0:80", "9000-8000:80", "::1:8080:80", "65536:80", "", "1:2:3:4"} {
+		problemAt(t, []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"), 3, "PublishPort=")
 	}
 }

@@ -283,17 +283,23 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //
 // A live record must follow the rules of its kind:
 //   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
-//     and its id is the UUID of its key, in canonical form; its name, the
-//     display name, is not empty, is at most 64 bytes (maxNameBytes), and
-//     has no control character; its state is PENDING, APPROVED or REMOVED,
-//     and its priority NEVER, PREFER, NORMAL or AVOID. A PENDING or APPROVED
-//     record names the machine's hostname, one DNS label (ca.CheckLabel), and
-//     carries all three of the node's public keys, which signing its
-//     certificates, checking its peers, and wrapping the data key for it need,
-//     each parsing as its kind (CertPublicKey, WebPublicKey, WrapPublicKey).
-//     A PENDING record carries its join code, six decimal digits, and the
-//     time it was written, pending_since; an APPROVED record carries
-//     neither.
+//     and its id is the UUID of its key, in canonical form. A record with
+//     removed_at is trimmed, as removal leaves it (spec §5.5): it is
+//     REMOVED, its removed_at is a valid time, and it carries nothing but
+//     its id, its state, removed_at, and all three of the node's public
+//     keys, which refuse the machine for good, each parsing as its kind
+//     (CertPublicKey, WebPublicKey, WrapPublicKey). Any other record's name,
+//     the display name, is not empty, is at most 64 bytes (maxNameBytes),
+//     and has no control character; its state is PENDING, APPROVED or
+//     REMOVED, and its priority NEVER, PREFER, NORMAL or AVOID. A REMOVED
+//     one was written before removal trimmed records, and the leader's
+//     housekeeping trims it. A PENDING or APPROVED record names the
+//     machine's hostname, one DNS label (ca.CheckLabel), and carries all
+//     three of the node's public keys, which signing its certificates,
+//     checking its peers, and wrapping the data key for it need, each
+//     parsing as its kind. A PENDING record carries its join code, six
+//     decimal digits, and the time it was written, pending_since; an
+//     APPROVED record carries neither.
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
@@ -313,9 +319,14 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     hex of it (SessionID); and its expires time is set, and valid.
 //   - workload: its value is at most quadlet.MaxFileBytes plus 1 KiB
 //     encoded and decodes; it is stored under its name, which follows
-//     quadlet.CheckName; its kind is container; its file passes
-//     quadlet.Check under that name; and its placement is the one the file
-//     names.
+//     quadlet.CheckName; its kind is container; it carries the time it was
+//     created; and its file passes quadlet.Check under that name. Where the
+//     container runs is the file's to say, in its [Homestead] section: the
+//     record holds nothing of it apart from the file.
+//   - assignment: its value is at most 64 KiB (maxAssignmentRecordBytes) and
+//     decodes; it is stored under its name, which follows quadlet.CheckName;
+//     its nodes, its unplaced nodes and its removed nodes are each a UUID,
+//     its nodes none twice; and each unplaced node has a reason.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -341,6 +352,8 @@ func Check(r store.Record) error {
 		_, err = checkedSession(r)
 	case store.KindWorkload:
 		_, err = CheckedWorkload(r)
+	case store.KindAssignment:
+		_, err = CheckedAssignment(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}
@@ -419,6 +432,9 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	if n.GetId() != id {
 		return fmt.Errorf("its id field %q is not the UUID of its key", n.GetId())
 	}
+	if n.GetRemovedAt() != nil {
+		return checkTrimmed(n)
+	}
 	if err := CheckName(n.GetName()); err != nil {
 		return err
 	}
@@ -427,7 +443,7 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	}
 	switch n.GetState() {
 	case pb.NodeState_NODE_STATE_REMOVED:
-		return nil
+		return nil // written before removal trimmed records (checkTrimmed)
 	case pb.NodeState_NODE_STATE_PENDING:
 		if err := checkPendingJoin(n); err != nil {
 			return err
@@ -440,6 +456,39 @@ func checkNode(id string, n *pb.NodeRecord) error {
 		return checkMachine(n)
 	}
 	return fmt.Errorf("invalid state %v", n.GetState())
+}
+
+// RemovedNode returns the record of rec's node as removal leaves it, removed
+// at at (spec §5.5): its ID, its three public keys, which refuse the machine
+// for good, the state REMOVED, and removed_at. Its name, facts and settings
+// go. A REMOVED record is written sticky (Check).
+func RemovedNode(rec *pb.NodeRecord, at time.Time) *pb.NodeRecord {
+	return &pb.NodeRecord{
+		Id:            rec.GetId(),
+		CertPublicKey: rec.GetCertPublicKey(),
+		WrapPublicKey: rec.GetWrapPublicKey(),
+		WebPublicKey:  rec.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_REMOVED,
+		RemovedAt:     timestamppb.New(at),
+	}
+}
+
+// checkTrimmed applies Check's rules of a trimmed record, as removal leaves
+// it (spec §5.5), to n, a node record with removed_at: n is REMOVED, its
+// removed_at is a valid time, and it carries nothing but its id, its three
+// public keys, each parsing as its kind, its state and removed_at: it is
+// what RemovedNode makes of it.
+func checkTrimmed(n *pb.NodeRecord) error {
+	if n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+		return fmt.Errorf("it is %v, and carries removed_at, which only a REMOVED record carries", n.GetState())
+	}
+	if err := checkTime("removed_at", n.GetRemovedAt()); err != nil {
+		return err
+	}
+	if !proto.Equal(n, RemovedNode(n, n.GetRemovedAt().AsTime())) {
+		return errors.New("it is REMOVED, with removed_at, and carries more than removal leaves of a record: its id, its three public keys, its state and removed_at")
+	}
+	return checkNodeKeys(n)
 }
 
 // ErrInvalidName means a name breaks its rule: a display name, of a node or

@@ -3,7 +3,8 @@
 //
 // The cluster: nuc-office leads; pi-garage is leader-eligible but missing the
 // data key; pi-attic is a worker that went offline at 09:14; mac-studio is
-// waiting for approval.
+// waiting for approval; and a node removed earlier, which NodesService names
+// nowhere, has left only its ID.
 
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema, timestampFromDate, timestampFromMs, type Timestamp } from "@bufbuild/protobuf/wkt";
@@ -48,6 +49,12 @@ export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
 export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
 export const WORKER_ID = "c5e7a9b1-3d5f-4c7e-8a9b-1d3f5a7c9e25";
 export const PENDING_ID = "e1a3c5e7-9b2d-4f6a-b8c0-3e5a7c9e1b37";
+// The removed node, which a container's node list may still name (spec
+// §5.5).
+export const REMOVED_ID = "5e0c93d1-7a2b-4c8d-9e1f-3a5b7c9d1e2f";
+// An ID that names no node of the fixture cluster, and that no container's
+// leader found removed: one the page cannot name.
+export const UNKNOWN_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
 // The moment the fixtures describe, in local time, so that times print the
 // same in every time zone.

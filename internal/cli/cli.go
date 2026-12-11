@@ -77,10 +77,10 @@ Remote commands call the cluster's API with the token that login saves.
   homestead secret list                list the secrets' names
   homestead secret rm NAME             delete a secret
   homestead workload add FILE          run the container a quadlet .container file
-                                       defines on every node; replaces one of the
-                                       same name
+                                       defines, on the nodes its [Homestead] section
+                                       allows; replaces one of the same name
   homestead workload list              list the containers, with their state on each node
-  homestead workload remove NAME       stop and remove a container on every node
+  homestead workload remove NAME       stop and remove a container on the nodes that run it
   homestead token create NAME --scope read|write|shell
                                        make an API token, and print it, once
   homestead token list                 list the API tokens

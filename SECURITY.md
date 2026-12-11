@@ -122,7 +122,10 @@ In the store:
   encrypted its store. Versions that kept the store plain don't know which
   values are encrypted: they take an encrypted value for a plain one, so
   they may fail on it or misread it, and could send it to other machines as
-  if it were plain.
+  if it were plain. Older versions also refuse records that this one
+  writes: the assignments that say which machines run each container, the
+  trimmed records of removed machines, and container definitions that use
+  `Copies=`.
 
 Homestead doesn't encrypt disks. If a machine could be stolen or lost, and
 it has Store CA on, encrypt its disk, or turn Store CA off.
@@ -133,6 +136,11 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   certificates and its copy of the store.
 - **If it is offline:** it does the same when it comes back and the
   cluster refuses it.
+- **The cluster forgets the machine, but not its keys.** It keeps only the
+  machine's ID, its three public keys (its certificate key, the key the data
+  key is encrypted to for it, and its web key) and when it was removed. It
+  refuses those keys for good, so a machine that joins again does so as a
+  new machine, with new keys.
 - **Deleting isn't erasing.** On an SD card or SSD, deleted data stays
   readable until the drive reuses the space. Disk encryption is what
   protects a machine you no longer have.

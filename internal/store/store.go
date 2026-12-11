@@ -29,9 +29,12 @@ const (
 	KindSession  Kind = "session"
 	KindSetting  Kind = "setting"
 	KindWorkload Kind = "workload"
+	// KindAssignment is the kind of a container's assignment: the nodes it
+	// runs on, stored under its name and written only by the leader.
+	KindAssignment Kind = "assignment"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment}
 
 // ErrSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.

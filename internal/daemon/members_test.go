@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -100,21 +101,34 @@ func setOf(ids []uuid.UUID) map[uuid.UUID]bool {
 	return set
 }
 
+// own is this node's recorded priority, and whether it is ranked, while it is
+// an APPROVED member. A REMOVED node has no rank, as a worker has none: own
+// is NEVER, whether its record holds the priority it had, as one written
+// before removal trimmed records does, or none, as a trimmed one (spec §5.5).
 func TestMemberViewOwnStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		state    pb.NodeState
+		record   func(self uuid.UUID) *pb.NodeRecord
 		priority pb.Priority
 		ranked   bool
 	}{
-		{"approved and ranked", pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_PREFER, true},
-		{"approved worker", pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER, false},
-		{"removed", pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL, false},
+		{"approved and ranked", func(self uuid.UUID) *pb.NodeRecord {
+			return recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_PREFER)
+		}, pb.Priority_PRIORITY_PREFER, true},
+		{"approved worker", func(self uuid.UUID) *pb.NodeRecord {
+			return recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NEVER)
+		}, pb.Priority_PRIORITY_NEVER, false},
+		{"removed before removal trimmed records", func(self uuid.UUID) *pb.NodeRecord {
+			return recordstest.Node(t, self, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+		}, pb.Priority_PRIORITY_NEVER, false},
+		{"removed, trimmed", func(self uuid.UUID) *pb.NodeRecord {
+			return records.RemovedNode(recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL), start)
+		}, pb.Priority_PRIORITY_NEVER, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
 			self := uuid.New()
-			f.Put(t, nodeKey(self), recordstest.Node(t, self, tc.state, tc.priority))
+			f.Put(t, nodeKey(self), tc.record(self))
 			if priority, ranked := viewOf(t, self, f).own(); priority != tc.priority || ranked != tc.ranked {
 				t.Errorf("own = %v, %v; want %v, %v", priority, ranked, tc.priority, tc.ranked)
 			}

@@ -1,6 +1,6 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles, priorities, and containers' states, placements and
-// problems.
+// times, roles, priorities, containers' states, failover, images' platforms
+// and problems, and nodes the page has no name for.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -10,9 +10,10 @@ import {
   type Node,
   type NodeDiskUsage,
   type NodeFacts,
+  type WorkloadPlatform,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, NodeState, Priority, WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -145,14 +146,43 @@ export function workloadStateName(state: WorkloadState): string {
   }
 }
 
-// Where a container runs, in words.
-export function placementWords(placement: WorkloadPlacement): string {
-  switch (placement) {
-    case WorkloadPlacement.EVERY_NODE:
-      return "One copy on every node with Podman";
-    case WorkloadPlacement.UNSPECIFIED:
-      throw new Error("placementWords: UNSPECIFIED; the API always sets a placement");
+// What a container's copy does when its node goes away (spec §5.4).
+export function failoverName(failover: Failover): string {
+  switch (failover) {
+    case Failover.STAY:
+      return "wait for it";
+    case Failover.MOVE:
+      return "move to another node";
+    case Failover.UNSPECIFIED:
+      throw new Error("failoverName: UNSPECIFIED; the page holds STAY or MOVE");
   }
+}
+
+// One of an image's platforms, as a registry writes it: "linux/arm64/v8".
+export function platformText(p: WorkloadPlatform): string {
+  return [p.os, p.arch, p.variant].filter((part) => part !== "").join("/");
+}
+
+// A node's platform, as an image's platforms name it: "linux/arm64".
+export function nodePlatform(facts: NodeFacts): string {
+  return `${facts.os}/${facts.arch}`;
+}
+
+// The start of a node's ID, for a node the page has no name for: its first 8
+// hex digits.
+function idStart(id: string): string {
+  return `${id.slice(0, 8)}…`;
+}
+
+// How the page names a removed node, which has no name left (spec §5.5).
+export function removedNode(id: string): string {
+  return `removed node ${idStart(id)}`;
+}
+
+// How the page names a node it has no name for and does not know to be
+// removed: by its ID alone, claiming nothing more.
+export function unknownNode(id: string): string {
+  return `node ${idStart(id)}`;
 }
 
 // One thing wrong with a definition, as the API's error messages write it:

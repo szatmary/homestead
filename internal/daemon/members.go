@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
 	"sync"
 
@@ -113,16 +115,18 @@ func (v *memberView) lookup(id uuid.UUID) ca.Membership {
 
 // own returns this node's recorded priority, and whether it is ranked: an
 // APPROVED member whose priority is not NEVER. Both come from one reading of
-// the view, so they never disagree. A node with no record has no rank, as a
-// worker has none: own returns NEVER, and false.
+// the view, so they never disagree. A node that is no APPROVED member has no
+// rank, as a worker has none: own returns NEVER, and false. Its record, if
+// any, may hold no priority, as one that removal trimmed holds none (spec
+// §5.5).
 func (v *memberView) own() (priority pb.Priority, ranked bool) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	n, ok := v.nodes[v.self]
-	if !ok {
+	if !ok || n.state != pb.NodeState_NODE_STATE_APPROVED {
 		return pb.Priority_PRIORITY_NEVER, false
 	}
-	return n.priority, n.state == pb.NodeState_NODE_STATE_APPROVED && n.priority != pb.Priority_PRIORITY_NEVER
+	return n.priority, n.priority != pb.Priority_PRIORITY_NEVER
 }
 
 // ownState returns the state and the priority of this node's own record; ok
@@ -143,18 +147,24 @@ func (v *memberView) holdsOwn() bool {
 }
 
 // name returns the display name that the view records for node id; ok is
-// false if it holds no record of id.
+// false if it records none: it holds no record of id, or one that removal
+// trimmed (spec §5.5).
 func (v *memberView) name(id uuid.UUID) (name string, ok bool) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	n, ok := v.nodes[id]
-	return n.name, ok
+	n := v.nodes[id]
+	return n.name, n.name != ""
 }
 
 // namedMember is a member as the view names it.
 type namedMember struct {
 	id   uuid.UUID
 	name string
+}
+
+// byName orders members as the page's Nodes list does: by name, then by ID.
+func byName(a, b namedMember) int {
+	return cmp.Or(cmp.Compare(a.name, b.name), bytes.Compare(a.id[:], b.id[:]))
 }
 
 // approvedPeers returns every APPROVED member but this node, in no order.

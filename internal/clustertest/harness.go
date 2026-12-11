@@ -38,6 +38,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -332,6 +333,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer: discoverer{lan: c.lan, node: n},
 		GPU:        n.gpu,
 		Engine:     n.engine,
+		Registry:   everyPlatform{},
 		// Root, as far as a Doctor fix knows, so that a fix runs its commands
 		// as they are, with no sudo: these tests need no root to run them.
 		FixAccount: fixrun.Account{Root: true, Name: "root"},
@@ -592,13 +594,15 @@ func (c *Cluster) StoresEqual(nodes ...*Node) bool {
 	return true
 }
 
-// tierFacts are the facts of a machine of each capability tier, each with an
-// encrypted disk, as a node that may store the CA has.
+// tierFacts are the facts of a machine of each capability tier: each a Linux
+// one, which can run containers, with an encrypted disk, as a node that may
+// store the CA has; the two with 8 cores, a mini PC and a laptop, with an
+// amd64 CPU, and the boards with an arm64 one.
 var tierFacts = map[int]*pb.Facts{
-	1: {Cores: 8, MemBytes: 16 << 30, Wired: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
-	2: {Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
-	3: {Cores: 2, MemBytes: 2 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
-	4: {Cores: 8, MemBytes: 16 << 30, Battery: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	1: {Os: "linux", Arch: "amd64", Cores: 8, MemBytes: 16 << 30, Wired: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	2: {Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	3: {Os: "linux", Arch: "arm64", Cores: 2, MemBytes: 2 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+	4: {Os: "linux", Arch: "amd64", Cores: 8, MemBytes: 16 << 30, Battery: true, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
 }
 
 // factsForTier returns the facts of a machine that rank.Tier puts in tier.
@@ -630,6 +634,14 @@ func (c *nodeClock) After(d time.Duration) <-chan time.Time { return c.fake.Afte
 type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+
+// everyPlatform is the image registry the machines reach: it publishes every
+// image for Linux on both CPU types the machines have (tierFacts).
+type everyPlatform struct{}
+
+func (everyPlatform) Platforms(context.Context, string) ([]registry.Platform, error) {
+	return []registry.Platform{{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}}, nil
+}
 
 // nodeLog passes a node's log lines to the test log, and keeps them for
 // logged. Nothing logs once the cluster's nodes have stopped: Run returns

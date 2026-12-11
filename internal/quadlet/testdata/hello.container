@@ -1,5 +1,5 @@
 [Homestead]
-Placement=every-node
+Copies=all
 
 [Container]
 Image=docker.io/library/hello-world:latest

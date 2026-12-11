@@ -39,8 +39,16 @@ type Engine struct {
 	foreign  map[string]bool               // the containers whose files Homestead did not write
 	noUnit   map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
 	startsTo map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
-	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "Refusals"
+	journals map[string]journal            // by invocation ID
+	calls    []string                      // since the last Take: "Checks", "Installed", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "Refusals"
 	during   map[string]func(ctx context.Context) error
+}
+
+// journal is what the journal holds of one run: its lines, or why they
+// cannot be read.
+type journal struct {
+	lines []string
+	err   error
 }
 
 var _ workload.Engine = (*Engine)(nil)
@@ -55,6 +63,7 @@ func New(c clock.Clock) *Engine {
 		foreign:  map[string]bool{},
 		noUnit:   map[string]workload.Refusal{},
 		startsTo: map[string]string{},
+		journals: map[string]journal{},
 		during:   map[string]func(context.Context) error{},
 	}
 }
@@ -201,6 +210,22 @@ func (e *Engine) State(ctx context.Context, name string) (workload.UnitState, er
 	return u, nil
 }
 
+// FailedRun returns the lines SetJournal set for the invocation, or its
+// error, SetJournalError. A run that neither set is an error: the test met
+// a read it did not expect.
+func (e *Engine) FailedRun(ctx context.Context, name, invocation string) ([]string, error) {
+	if err := e.call(ctx, "FailedRun "+name); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	j, ok := e.journals[invocation]
+	if !ok {
+		return nil, fmt.Errorf("workloadtest: no journal set for invocation %s", invocation)
+	}
+	return slices.Clone(j.lines), j.err
+}
+
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
 // set it when Refusals ran. Asking its answer for a container that SetNoUnit
 // did not set panics: the test met a unit not found that it did not expect.
@@ -275,6 +300,21 @@ func (e *Engine) ClearNoUnit(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.noUnit, name)
+}
+
+// SetJournal makes FailedRun return lines for the run with the invocation ID.
+func (e *Engine) SetJournal(invocation string, lines ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.journals[invocation] = journal{lines: slices.Clone(lines)}
+}
+
+// SetJournalError makes FailedRun fail with err for the run with the
+// invocation ID.
+func (e *Engine) SetJournalError(invocation string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.journals[invocation] = journal{err: err}
 }
 
 // SetStartsTo makes a start leave the unit of the container name in the

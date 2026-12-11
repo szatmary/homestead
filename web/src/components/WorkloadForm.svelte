@@ -1,25 +1,48 @@
-<!-- The editor's Form tab (spec §6.2, §6.8): a container's image, command,
-     ports and environment variables, with add and remove buttons for each
-     port and variable; where it runs; and, read-only, the settings only in
-     its file. It edits fields in place, and calls onedit after every change. -->
+<!-- The editor's Form tab (spec §6.2, §6.8, §5.10): a container's image,
+     command, ports and environment variables, with add and remove buttons for
+     each port and variable; where it runs: its copies, the nodes it may run
+     on, and, for a number of copies, what a copy does when its node goes
+     away; and, read-only, the settings only in its file. It edits fields in
+     place, and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
+import { Failover } from "../gen/homestead/v1/records_pb";
+  import { ANY_NODE, FIELD } from "../lib/definition";
   import type { FormFields } from "../lib/draft.svelte";
-  import { placementWords } from "../lib/format";
+  import { nodePlatform } from "../lib/format";
+  import type { HeldNode } from "../lib/state.svelte";
+  import { listedUnnamed, unnamedNode } from "../lib/workload";
 
   let {
     fields = $bindable(),
+    approved,
+    removedNodes,
     fileOnly,
     disabled,
     onedit,
   }: {
     fields: FormFields;
+    // The nodes a container may be limited to, by name: a pending node is
+    // no member yet.
+    approved: readonly HeldNode[];
+    // The IDs of the node list that the leader found naming removed nodes.
+    removedNodes: readonly string[];
     fileOnly: readonly WorkloadSetting[];
     disabled: boolean;
     onedit: () => void;
   } = $props();
 
   const uid = $props.id();
+
+  // The IDs of the node list that name none of the approved nodes, which the
+  // user can only take out.
+  const unnamed = $derived(listedUnnamed(fields.nodes, approved));
+
+  // Puts the node in the list, at its end, or takes it out.
+  function setListed(id: string, listed: boolean): void {
+    if (listed) fields.nodes.push(id);
+    else fields.nodes = fields.nodes.filter((n) => n !== id);
+  }
 
   function addPort(): void {
     fields.ports.push({ host: "", container: "", protocol: "tcp" });
@@ -42,18 +65,21 @@
   }
 </script>
 
-<!-- Every input's input event reaches onedit here. A select's binding takes
-     its value on change, so each select calls onedit then too. -->
+<!-- Every input's input event reaches onedit here, a checkbox's and a radio
+     button's too, which a click fires before its change. A select's binding
+     takes its value on change, so each select calls onedit then too. A radio
+     button or a checkbox is named by its title or node name, not by the
+     description or platform beside it. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
-  <label for="{uid}-image">Image</label>
+  <label for="{uid}-image">{FIELD.image}</label>
   <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
 
-  <label for="{uid}-command">Command</label>
+  <label for="{uid}-command">{FIELD.command}</label>
   <input id="{uid}-command" class="wide" bind:value={fields.command} autocomplete="off" spellcheck="false" />
   <p class="hint">Empty runs the image's own command. Quote as a systemd unit does.</p>
 
   <fieldset>
-    <legend>Ports</legend>
+    <legend>{FIELD.ports}</legend>
     {#if fields.ports.length > 0}
       <div class="port heads" aria-hidden="true">
         <span>On the node</span><span>In the container</span><span>Protocol</span>
@@ -79,7 +105,7 @@
   </fieldset>
 
   <fieldset>
-    <legend>Environment</legend>
+    <legend>{FIELD.environment}</legend>
     {#each fields.environment as variable, i}
       <div class="variable">
         <input aria-label="Variable {i + 1} name" autocomplete="off" spellcheck="false" bind:value={variable.key} />
@@ -92,8 +118,105 @@
     <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
   </fieldset>
 
-  <p class="caption">Runs on</p>
-  <p class="placement">{placementWords(fields.placement)}</p>
+  <fieldset class="runs-on">
+    <legend>{FIELD.runsOn}</legend>
+
+    <fieldset>
+      <legend>{FIELD.copies}</legend>
+      <div class="cards">
+        <label class="choice card">
+          <input
+            type="radio"
+            name="{uid}-copies"
+            value={false}
+            aria-labelledby="{uid}-copies-number"
+            bind:group={fields.allNodes}
+          />
+          <span id="{uid}-copies-number" class="title">A number</span>
+          <span class="description with-number hint">
+            <input
+              class="copies"
+              type="number"
+              min="1"
+              step="1"
+              aria-label="Number of copies"
+              disabled={fields.allNodes}
+              bind:value={fields.copies}
+            />
+            <span>copies, each on a different node</span>
+          </span>
+        </label>
+        <label class="choice card">
+          <input
+            type="radio"
+            name="{uid}-copies"
+            value={true}
+            aria-labelledby="{uid}-copies-every"
+            bind:group={fields.allNodes}
+          />
+          <span id="{uid}-copies-every" class="title">Every node</span>
+          <span class="description hint">One copy on each node it can run on.</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>{FIELD.nodes}</legend>
+      <div class="chips">
+        {#each approved as node (node.id)}
+          <label class="choice chip">
+            <input
+              type="checkbox"
+              aria-labelledby="{uid}-node-{node.id}"
+              checked={fields.nodes.includes(node.id)}
+              onchange={(event) => setListed(node.id, event.currentTarget.checked)}
+            />
+            <bdi id="{uid}-node-{node.id}">{node.name}</bdi>
+            <span class="platform">{nodePlatform(node.facts)}</span>
+          </label>
+        {/each}
+        {#each unnamed as id (id)}
+          <label class="choice chip unnamed">
+            <input type="checkbox" checked onchange={() => setListed(id, false)} />
+            {unnamedNode(id, removedNodes)}
+          </label>
+        {/each}
+      </div>
+      <p class="hint">With none checked, it may run on {ANY_NODE}.</p>
+    </fieldset>
+
+    {#if !fields.allNodes}
+      <fieldset>
+        <legend>{FIELD.failover}</legend>
+        <div class="cards">
+          <label class="choice card">
+            <input
+              type="radio"
+              name="{uid}-failover"
+              value={Failover.MOVE}
+              aria-labelledby="{uid}-failover-move"
+              bind:group={fields.failover}
+            />
+            <span id="{uid}-failover-move" class="title">Move to another node</span>
+            <span class="description hint">After 5 minutes away, its copy starts on another node.</span>
+          </label>
+          <label class="choice card">
+            <input
+              type="radio"
+              name="{uid}-failover"
+              value={Failover.STAY}
+              aria-labelledby="{uid}-failover-stay"
+              bind:group={fields.failover}
+            />
+            <span id="{uid}-failover-stay" class="title">Wait for it</span>
+            <span class="description hint">
+              Its copy waits for the node to come back. The container's page offers to move it.
+            </span>
+          </label>
+        </div>
+      </fieldset>
+    {/if}
+  </fieldset>
 </fieldset>
 
 {#if fileOnly.length > 0}
@@ -126,18 +249,126 @@
     font-weight: 600;
   }
 
-  .caption {
-    margin: 0.75rem 0 0.25rem;
-    font-weight: 600;
-  }
-
   /* An image or a command is often longer than a name. */
   .wide {
     max-width: 40rem;
   }
 
-  .placement {
+  /* The section for where a container runs, set off from the fields above. */
+  .runs-on {
+    max-width: 40rem;
+    margin-top: 1.5rem;
+    padding-top: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .runs-on > legend {
+    margin-bottom: 0;
+    font-size: 1.0625rem;
+  }
+
+  /* A choice: a card or a chip, with a native radio button or checkbox. */
+  .choice {
+    display: flex;
     margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-weight: normal;
+    cursor: pointer;
+  }
+
+  .fields:not(:disabled) .choice:hover:not(:has(input:checked)) {
+    border-color: var(--muted);
+  }
+
+  .choice:has(input:checked) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+
+  .fields:disabled .choice {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .choice input[type="radio"],
+  .choice input[type="checkbox"] {
+    margin: 0;
+  }
+
+  /* On a card the radio button sits on the title's line. */
+  .card input[type="radio"] {
+    margin-top: 0.2rem;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: start;
+    align-content: start;
+    gap: 0.25rem 0.5rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius);
+  }
+
+  .title {
+    font-weight: 600;
+  }
+
+  .description {
+    grid-column: 2;
+    margin: 0;
+  }
+
+  /* The number input and its words stay side by side, the words wrapping
+     to the input's right. */
+  .with-number {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
+  .copies {
+    flex: none;
+    width: 5rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .chip {
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 999px;
+  }
+
+  .platform {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+  }
+
+  /* An ID that names no approved node, which can only be taken out. */
+  .chip.unnamed,
+  .chip.unnamed:hover:not(:has(input:checked)),
+  .chip.unnamed:has(input:checked) {
+    border-color: var(--warn);
+    color: var(--warn-text);
+  }
+
+  .chip.unnamed:has(input:checked) {
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
 
   .port,

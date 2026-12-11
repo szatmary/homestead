@@ -155,6 +155,7 @@ message MembersRequest {}
 message MembersResponse {
   repeated Record members = 1; // node records, each APPROVED or REMOVED
   repeated Record workloads = 2; // live workload records
+  repeated Record assignments = 3; // live assignment records
 }
 
 message MergeRequest {

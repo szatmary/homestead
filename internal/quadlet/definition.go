@@ -8,19 +8,44 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // MaxFileBytes is the largest definition file, in bytes.
 const MaxFileBytes = 64 << 10
 
-// Placement says where a container runs.
-type Placement int
+// Failover says what a copy does when its node stays disconnected.
+type Failover int
 
-// PlacementEveryNode runs one copy on every node with Podman.
-const PlacementEveryNode Placement = 1
+const (
+	// FailoverMove moves the copy to another node. It is the default.
+	FailoverMove Failover = iota
+	// FailoverStay leaves the copy to wait for its node.
+	FailoverStay
+)
+
+// Placement says where a container runs: how many copies, on which nodes,
+// and what a copy does when its node is gone (spec §5.1).
+type Placement struct {
+	Copies   uint32      // how many copies run, from 1; 0 when All
+	All      bool        // one copy on every node that can run it
+	Nodes    []uuid.UUID // the nodes that may run it, in file order, without duplicates; none for any node
+	Failover Failover    // not used when All, where nothing moves: FailoverMove then, as the file has no Failover=
+}
+
+// Copies are a uint32, as the API's copies are, so that no conversion
+// between the two narrows them. Callers count nodes in an int, which holds
+// every uint32 on the 64-bit platforms Homestead builds for: this line fails
+// to compile on any platform whose int is narrower.
+const _ = uint64(math.MaxInt - math.MaxUint32)
 
 const (
 	fileSuffix       = ".container"
@@ -87,59 +112,72 @@ func CheckName(name string) error {
 	return nil
 }
 
+// Definition is what a checked file says of what a container runs, and where
+// and how.
+type Definition struct {
+	Image     string // Image=, fully qualified (registry.CheckReference)
+	Placement Placement
+	Ports     []HostPort // the host ports it takes, in file order, without duplicates
+}
+
 // Check checks file as the definition of the container name (spec §6.1)
-// and returns its placement. Its error is Problems, or CheckName's.
-func Check(name string, file []byte) (Placement, error) {
+// and returns what it says. Its error is Problems, or CheckName's.
+func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
-		return 0, err
+		return Definition{}, err
 	}
-	_, placement, problems := checkFile(file)
+	_, def, problems := checkFile(file)
 	if len(problems) > 0 {
-		return 0, problems
+		return Definition{}, problems
 	}
-	return placement, nil
+	return def, nil
 }
 
 // checkFile applies the rules of spec §6.1 that do not depend on the
 // container's name. It returns the parsed lines even when it also returns
 // problems.
-func checkFile(file []byte) ([]line, Placement, Problems) {
+func checkFile(file []byte) ([]line, Definition, Problems) {
 	if len(file) > MaxFileBytes {
-		return nil, 0, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
+		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
 	if !utf8.Valid(file) {
-		return nil, 0, Problems{{0, "the file is not valid UTF-8"}}
+		return nil, Definition{}, Problems{{0, "the file is not valid UTF-8"}}
 	}
 	lines, problems := parse(file)
 
-	var placement Placement
-	var sawHomestead, sawImage, sawPlacement, sawExec bool
+	p := placementReader{placement: Placement{Copies: 1}}
+	var image string
+	var sawImage, sawExec bool
+	var ports []HostPort
+	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for _, l := range lines {
 		switch {
-		case l.kind == kindHeader && l.section == homesteadSection:
-			sawHomestead = true
 		case l.kind != kindAssignment:
 		case l.section == homesteadSection:
-			if l.key == "Placement" {
-				sawPlacement = true
-			}
-			if l.key != "Placement" {
-				problems = append(problems, Problem{l.number, fmt.Sprintf("[Homestead] has no key %s; its only key is Placement=every-node", l.key)})
-			} else if l.value != "every-node" {
-				problems = append(problems, Problem{l.number, fmt.Sprintf("Placement=%s is not a placement; the only one is Placement=every-node", l.value)})
-			} else if placement != 0 {
-				problems = append(problems, Problem{l.number, "Placement= is set twice"})
-			} else {
-				placement = PlacementEveryNode
+			if problem, bad := p.read(l); bad {
+				problems = append(problems, problem)
 			}
 		case l.section == containerSection && l.key == "Image":
 			if l.value == "" {
 				problems = append(problems, Problem{l.number, "Image= is empty"})
+			} else if err := registry.CheckReference(l.value); err != nil {
+				problems = append(problems, Problem{l.number, fmt.Sprintf("%v; write it as in docker.io/library/busybox:1.37", err)})
 			}
 			if sawImage {
 				problems = append(problems, Problem{l.number, "Image= is set twice"})
 			}
-			sawImage = true
+			image, sawImage = l.value, true
+		case l.section == containerSection && l.key == "PublishPort":
+			taken, err := readPublishPort(l.value)
+			if err != nil {
+				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
+			}
+			for _, hp := range taken {
+				if !published[hp] {
+					published[hp] = true
+					ports = append(ports, hp)
+				}
+			}
 		case l.section == containerSection && l.key == "Exec":
 			if sawExec {
 				problems = append(problems, Problem{l.number, "Exec= is set twice"})
@@ -147,19 +185,79 @@ func checkFile(file []byte) ([]line, Placement, Problems) {
 			sawExec = true
 		}
 	}
-	if !sawHomestead {
-		problems = append(problems, Problem{0, "the file needs a [Homestead] section with Placement=every-node"})
-	} else if !sawPlacement {
-		problems = append(problems, Problem{0, "[Homestead] needs Placement=every-node"})
+	if p.placement.All && p.failover != 0 {
+		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
 	}
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
 	if len(problems) > 0 {
 		sortProblems(problems)
-		return lines, 0, problems
+		return lines, Definition{}, problems
 	}
-	return lines, placement, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports}, nil
+}
+
+// placementReader reads the keys of the [Homestead] section, line by line.
+type placementReader struct {
+	placement Placement
+	copies    int // the line of Copies=, or 0
+	failover  int // the line of Failover=, or 0
+}
+
+// read applies one assignment of the [Homestead] section; bad is true, and
+// problem says why, when the line breaks a rule.
+func (p *placementReader) read(l line) (problem Problem, bad bool) {
+	fail := func(format string, args ...any) (Problem, bool) {
+		return Problem{l.number, fmt.Sprintf(format, args...)}, true
+	}
+	switch l.key {
+	case "Copies":
+		if p.copies != 0 {
+			return fail("Copies= is set twice")
+		}
+		p.copies = l.number
+		if l.value == "all" {
+			p.placement.All, p.placement.Copies = true, 0
+			return Problem{}, false
+		}
+		n, err := strconv.ParseUint(l.value, 10, 32)
+		switch {
+		case errors.Is(err, strconv.ErrRange):
+			return fail("Copies=%s is too many copies: use a whole number from 1 to %d, or all", l.value, uint32(math.MaxUint32))
+		case err != nil || n < 1:
+			return fail("Copies=%s is not a number of copies: use a whole number from 1, or all", l.value)
+		}
+		p.placement.Copies = uint32(n) // ParseUint's bit size, 32, holds n to a uint32
+	case "Nodes":
+		for _, word := range strings.Fields(l.value) {
+			id, err := uuid.Parse(word)
+			if err != nil || id.String() != word {
+				return fail("Nodes= has %q, which is not a node ID", word)
+			}
+			if !slices.Contains(p.placement.Nodes, id) {
+				p.placement.Nodes = append(p.placement.Nodes, id)
+			}
+		}
+	case "Failover":
+		if p.failover != 0 {
+			return fail("Failover= is set twice")
+		}
+		p.failover = l.number
+		switch l.value {
+		case "stay":
+			p.placement.Failover = FailoverStay
+		case "move":
+			p.placement.Failover = FailoverMove
+		default:
+			return fail("Failover=%s is not a failover: use stay or move", l.value)
+		}
+	case "Placement":
+		return fail("Placement= is gone: use Copies= with a number of copies, or all")
+	default:
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes= and Failover=", l.key)
+	}
+	return Problem{}, false
 }
 
 // sortProblems orders problems by line, the whole-file ones last.

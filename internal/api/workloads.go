@@ -1,12 +1,12 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -43,9 +43,9 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	value, err := records.WorkloadValue(name, file)
+	value, err := s.valueOf(name, file, s.node.Clock().Now())
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, err
 	}
 	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(_ store.Record, ok bool) error {
 		if ok {
@@ -83,9 +83,9 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	value, err := records.WorkloadValue(name, file)
+	value, err := s.valueOf(name, file, w.Created)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, err
 	}
 	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(current store.Record, ok bool) error {
 		switch {
@@ -100,6 +100,37 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 		return nil, err
 	}
 	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp)}, nil
+}
+
+// valueOf returns the value of the record of the container name, created at
+// created, whose definition is file. A definition that breaks a rule, or
+// whose Nodes= names a node that is no APPROVED member, is InvalidArgument.
+// The node check is made here, as the container is saved, and not by
+// records.Check: a node a container names may be removed later, and the
+// record must still be accepted from the other nodes then.
+func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
+	def, err := quadlet.Check(name, file)
+	if err != nil {
+		return nil, badDefinition(err)
+	}
+	// The node list is read before WriteIf, so a node removed in that window
+	// passes; that is fine, as a later removal never makes a stored record invalid.
+	nodes, err := records.Nodes(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range def.Placement.Nodes {
+		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
+			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
+		}) {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+		}
+	}
+	value, err := records.WorkloadValue(name, file, created)
+	if err != nil {
+		return nil, badDefinition(err)
+	}
+	return value, nil
 }
 
 // errChanged is an Update at a version the container has left.
@@ -127,6 +158,20 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
 }
 
+// Move takes the copy of a container with Failover=stay off its node, which
+// is disconnected, to another node (Node.MoveCopy). A node_id that is not a
+// node ID, in canonical form, is InvalidArgument.
+func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMoveRequest) (*pb.WorkloadsServiceMoveResponse, error) {
+	from, err := uuid.Parse(req.GetNodeId())
+	if err != nil || from.String() != req.GetNodeId() {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "node_id %q is not a node ID", req.GetNodeId())
+	}
+	if err := s.node.MoveCopy(ctx, req.GetName(), from); err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadsServiceMoveResponse{}, nil
+}
+
 // FieldsFromFile reads the fields out of the file; problems with it are
 // part of the answer.
 func (workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
@@ -136,11 +181,7 @@ func (workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServi
 	} else if err != nil {
 		return nil, err
 	}
-	fields, err := fieldsMessage(f)
-	if err != nil {
-		return nil, err
-	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fields, FileOnly: settingsOf(settings)}, nil
+	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings)}, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one
@@ -196,28 +237,30 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 }
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
-// Watch: the containers, the nodes it lists them on, and the tokens and
-// sessions that its caller's credential names.
+// Watch: the containers, where they are assigned, the nodes it lists them
+// on, and the tokens and sessions that its caller's credential names.
 var workloadWakes = map[store.Kind]bool{
-	store.KindWorkload: true,
-	store.KindNode:     true,
-	store.KindToken:    true,
-	store.KindSession:  true,
+	store.KindWorkload:   true,
+	store.KindAssignment: true,
+	store.KindNode:       true,
+	store.KindToken:      true,
+	store.KindSession:    true,
 }
 
 // view returns every container, as this node sees them now: the definitions
-// from its store, and the state of each on every APPROVED node from this
-// node's own report and the latest heartbeats of the others.
+// and the leader's assignments from its store, and the state of each copy on
+// its assigned nodes from this node's own report and the latest heartbeats of
+// the others.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	st, table := s.node.Store(), s.node.Table()
-	nodes, err := records.Nodes(st)
+	nodeList, err := records.Nodes(st)
 	if err != nil {
 		return nil, err
 	}
-	nodes = slices.DeleteFunc(nodes, func(rec *pb.NodeRecord) bool { return rec.GetState() != pb.NodeState_NODE_STATE_APPROVED })
-	slices.SortFunc(nodes, func(a, b *pb.NodeRecord) int {
-		return cmp.Or(cmp.Compare(a.GetName(), b.GetName()), cmp.Compare(a.GetId(), b.GetId()))
-	})
+	nodes := make(map[string]*pb.NodeRecord, len(nodeList))
+	for _, rec := range nodeList {
+		nodes[rec.GetId()] = rec
+	}
 	reports := nodeReports{self: s.node.ID(), reported: map[uuid.UUID][]workload.Status{s.node.ID(): s.node.SelfReport().Workloads}}
 	for _, p := range table.Connected() {
 		reports.reported[p.From] = p.Workloads
@@ -227,23 +270,84 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	if err != nil {
 		return nil, err
 	}
+	assignments, err := records.Assignments(st)
+	if err != nil {
+		return nil, err
+	}
 	view := &pb.WorkloadsView{}
 	for _, w := range ws {
 		out, err := workloadOf(w)
 		if err != nil {
 			return nil, err
 		}
-		for _, rec := range nodes {
-			// records.Nodes checked that the id is a UUID in canonical form.
-			on, err := reports.onNode(rec, w.Name)
-			if err != nil {
+		// A container the leader has not placed yet has no assignment.
+		if i := slices.IndexFunc(assignments, func(a records.Assignment) bool { return a.Name == w.Name }); i >= 0 {
+			if err := showAssignment(out, assignments[i], nodes, reports); err != nil {
 				return nil, err
 			}
-			out.Nodes = append(out.Nodes, on)
 		}
 		view.Workloads = append(view.Workloads, out)
 	}
 	return view, nil
+}
+
+// showAssignment adds to out, the container as the API reports it, what the
+// leader's assignment a says: the rows of its assigned nodes, the reasons for
+// the others, each ordered as the Nodes list is (nodeOrder), and the image's
+// platforms. nodes holds every node record by id.
+//
+// A node that is no longer APPROVED is left out of the rows and the reasons.
+// That is expected: a removal is stored at once, and the leader drops the node
+// from the assignment in its next pass, a moment later. A node with no record
+// at all is a bug, since records of nodes are never deleted: an error.
+func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb.NodeRecord, reports nodeReports) error {
+	approved := func(id string) (*pb.NodeRecord, bool, error) {
+		rec, ok := nodes[id]
+		if !ok {
+			return nil, false, fmt.Errorf("api: the assignment of container %s names node %s, which has no record", a.Name, id)
+		}
+		return rec, rec.GetState() == pb.NodeState_NODE_STATE_APPROVED, nil
+	}
+	stay := out.GetFields().GetFailover() == pb.Failover_FAILOVER_STAY
+	for _, id := range a.Rec.GetNodes() {
+		rec, ok, err := approved(id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		on, err := reports.onNode(rec, a.Name)
+		if err != nil {
+			return err
+		}
+		if stay && on.State == pb.WorkloadState_WORKLOAD_STATE_OFFLINE {
+			on.Detail = "waiting for " + rec.GetName()
+		}
+		out.Nodes = append(out.Nodes, on)
+	}
+	for _, u := range a.Rec.GetUnplaced() {
+		rec, ok, err := approved(u.GetNodeId())
+		if err != nil {
+			return err
+		}
+		if ok {
+			out.Unplaced = append(out.Unplaced, &pb.WorkloadUnplaced{NodeId: u.GetNodeId(), NodeName: rec.GetName(), Reason: u.GetReason()})
+		}
+	}
+	slices.SortFunc(out.Nodes, func(x, y *pb.WorkloadOnNode) int {
+		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+	})
+	slices.SortFunc(out.Unplaced, func(x, y *pb.WorkloadUnplaced) int {
+		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+	})
+	for _, p := range a.Rec.GetPlatforms() {
+		out.Platforms = append(out.Platforms, &pb.WorkloadPlatform{Os: p.GetOs(), Arch: p.GetArch(), Variant: p.GetVariant()})
+	}
+	out.PlatformsError = a.Rec.GetPlatformsError()
+	out.PlatformsRead = a.Rec.GetPlatformsRead()
+	out.RemovedNodes = a.Rec.GetRemovedNodes()
+	return nil
 }
 
 // workloadOf returns w, a stored container, as the API reports it, with no
@@ -254,15 +358,11 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: the stored file of container %s, which records.Check passed, cannot be read: %w", w.Name, err)
 	}
-	fields, err := fieldsMessage(f)
-	if err != nil {
-		return nil, fmt.Errorf("api: container %s: %w", w.Name, err)
-	}
 	return &pb.Workload{
 		Name:      w.Name,
 		Version:   versionOf(w.Stamp),
 		File:      string(w.Rec.GetFile()),
-		Fields:    fields,
+		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
 		OpenPorts: openPortsOf(f.Ports),
 	}, nil
@@ -394,13 +494,26 @@ func settingsOf(settings []quadlet.Setting) []*pb.WorkloadSetting {
 }
 
 // fileFromFields returns the file for f, the fields of a request, as
-// quadlet.FileFromFields makes it; its error is Problems.
+// quadlet.FileFromFields makes it; its error is Problems, or InvalidArgument
+// for a number of copies whose failover is neither MOVE nor STAY. With
+// all_nodes the failover is not used.
 func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
-	fields := quadlet.Fields{Image: f.GetImage(), Command: f.GetCommand()}
-	// A placement that is not EVERY_NODE is no placement, which quadlet
-	// reports as a problem.
-	if f.GetPlacement() == pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE {
-		fields.Placement = quadlet.PlacementEveryNode
+	fields := quadlet.Fields{
+		Image:    f.GetImage(),
+		Command:  f.GetCommand(),
+		Copies:   f.GetCopies(),
+		AllNodes: f.GetAllNodes(),
+		Nodes:    f.GetNodes(),
+	}
+	if !f.GetAllNodes() {
+		switch f.GetFailover() {
+		case pb.Failover_FAILOVER_MOVE:
+			fields.Failover = quadlet.FailoverMove
+		case pb.Failover_FAILOVER_STAY:
+			fields.Failover = quadlet.FailoverStay
+		default:
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "a number of copies needs a failover, MOVE or STAY; the request gives %v", f.GetFailover())
+		}
 	}
 	var portProblems quadlet.Problems
 	for _, p := range f.GetPorts() {
@@ -428,11 +541,10 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
-func fieldsMessage(f quadlet.Fields) (*pb.WorkloadFields, error) {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command}
-	var err error
-	if out.Placement, err = records.WorkloadPlacement(f.Placement); err != nil {
-		return nil, fmt.Errorf("api: quadlet read the fields of a file: %w", err)
+func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE}
+	if f.Failover == quadlet.FailoverStay {
+		out.Failover = pb.Failover_FAILOVER_STAY
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})
@@ -440,5 +552,5 @@ func fieldsMessage(f quadlet.Fields) (*pb.WorkloadFields, error) {
 	for _, e := range f.Environment {
 		out.Environment = append(out.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value})
 	}
-	return out, nil
+	return out
 }

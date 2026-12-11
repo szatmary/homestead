@@ -6,7 +6,7 @@ import { WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { Feed } from "../testing/feed";
 import { fixtureTransport, viewThenHold } from "../testing/fixtures";
-import { container, viewOf } from "../testing/workloads";
+import { container, copiesOf, viewOf } from "../testing/workloads";
 import {
   WorkloadsServiceWatchResponseSchema,
   type WorkloadsServiceWatchResponse,
@@ -28,20 +28,24 @@ afterEach(() => {
 });
 
 describe("Workloads", () => {
-  it("shows one row per container with its image, a dot per node and how many run it", async () => {
+  it("shows one row per container with its image, a dot per assigned node and how many of its copies run", async () => {
     renderList(
       viewOf(
         container("hello", "busybox:1.37", [RUNNING, RUNNING, RUNNING, RUNNING, RUNNING, RUNNING, BLOCKED]),
-        container("whoami", "traefik/whoami", [RUNNING, RUNNING, RUNNING, RUNNING, RUNNING, FAILED, WorkloadState.STOPPED]),
+        container("whoami", "traefik/whoami", [RUNNING, RUNNING], { fields: copiesOf("traefik/whoami", 2) }),
+        container("web", "nginx", [RUNNING, FAILED], { fields: copiesOf("nginx", 3) }),
       ),
     );
     const hello = (await screen.findByRole("link", { name: /hello/ })) as HTMLAnchorElement;
     expect(hello.getAttribute("href")).toBe("#/workloads/hello");
     expect(within(hello).getByText("busybox:1.37")).toBeTruthy();
     expect(within(hello).getAllByRole("img")).toHaveLength(7);
-    expect(within(hello).getByText("running on 6 of 7")).toBeTruthy();
+    expect(within(hello).getByText("running on 6 of 7 nodes")).toBeTruthy();
     const whoami = screen.getByRole("link", { name: /whoami/ });
-    expect(within(whoami).getByText("running on 5 of 7")).toBeTruthy();
+    expect(within(whoami).getAllByRole("img")).toHaveLength(2);
+    expect(within(whoami).getByText("running 2 of 2 copies")).toBeTruthy();
+    const web = screen.getByRole("link", { name: /web/ });
+    expect(within(web).getByText("running 1 of 3 copies")).toBeTruthy();
   });
 
   it("titles each dot with its node and state", async () => {

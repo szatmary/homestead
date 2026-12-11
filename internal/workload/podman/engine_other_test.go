@@ -25,3 +25,11 @@ func TestWriteOffLinuxStillRefuses(t *testing.T) {
 		t.Fatalf("Write = %v, want %v", err, errNotLinux)
 	}
 }
+
+// Reading why a copy failed refuses off Linux too.
+func TestFailedRunOffLinuxRefuses(t *testing.T) {
+	e := New()
+	if _, err := e.FailedRun(t.Context(), "web", "0123456789abcdef0123456789abcdef"); !errors.Is(err, errNotLinux) {
+		t.Fatalf("FailedRun = %v, want %v", err, errNotLinux)
+	}
+}

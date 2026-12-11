@@ -2,10 +2,13 @@ package records
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -13,6 +16,9 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
+
+// created is the time the records of these tests were created.
+var created = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
 func workloadRecord(t *testing.T, id string, w *pb.WorkloadRecord) store.Record {
 	t.Helper()
@@ -22,14 +28,16 @@ func workloadRecord(t *testing.T, id string, w *pb.WorkloadRecord) store.Record 
 func TestCheckWorkload(t *testing.T) {
 	hello := examples.Hello()
 	good := func() *pb.WorkloadRecord {
-		return &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: hello, Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
+		return &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: hello, Created: timestamppb.New(created)}
 	}
 	withKind := good()
 	withKind.Kind = "quadlet"
-	unplaced := good()
-	unplaced.Placement = pb.WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED
+	undated := good()
+	undated.Created = nil
 	noImage := good()
-	noImage.File = []byte("[Homestead]\nPlacement=every-node\n\n[Container]\nExec=true\n")
+	noImage.File = []byte("[Homestead]\nCopies=all\n\n[Container]\nExec=true\n")
+	oldKey := good()
+	oldKey.File = []byte("[Homestead]\nPlacement=every-node\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 	huge := good()
 	huge.File = append(append([]byte{}, hello...), []byte(strings.Repeat("#", 65<<10))...)
 
@@ -39,22 +47,23 @@ func TestCheckWorkload(t *testing.T) {
 		"a kind of quadlet":        {r: workloadRecord(t, "hello", withKind), wantErr: `"quadlet"`},
 		"an id in capitals":        {r: workloadRecord(t, "Hello", good()), wantErr: "Hello"},
 		"the reserved id new":      {r: workloadRecord(t, "new", good()), wantErr: "new"},
-		"no placement":             {r: workloadRecord(t, "hello", unplaced), wantErr: "placement"},
+		"no created time":          {r: workloadRecord(t, "hello", undated), wantErr: "created"},
+		"Placement= in the file":   {r: workloadRecord(t, "hello", oldKey), wantErr: "Copies="},
 		"a file without Image=":    {r: workloadRecord(t, "hello", noImage), wantErr: "Image="},
 		"a file over the limit":    {r: workloadRecord(t, "hello", huge), wantErr: "bytes encoded"},
 		"a value that won't parse": {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode workload record"},
 	})
 }
 
-// WorkloadValue is the value of a record that passes Check, with the file's
-// placement; a file that breaks a rule is the error of quadlet.Check, as it
+// WorkloadValue is the value of a record that passes Check, with the time it
+// was created; a file that breaks a rule is the error of quadlet.Check, as it
 // is.
 func TestWorkloadValue(t *testing.T) {
-	value, err := WorkloadValue("hello", examples.Hello())
+	value, err := WorkloadValue("hello", examples.Hello(), created)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
+	want := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Created: timestamppb.New(created)}
 	got := &pb.WorkloadRecord{}
 	if err := proto.Unmarshal(value, got); err != nil || !proto.Equal(got, want) {
 		t.Fatalf("WorkloadValue = %v, %v; want %v", got, err, want)
@@ -63,7 +72,7 @@ func TestWorkloadValue(t *testing.T) {
 		t.Errorf("Check refuses WorkloadValue's value: %v", err)
 	}
 
-	_, err = WorkloadValue("hello", []byte("[Container]\nExec=true\n"))
+	_, err = WorkloadValue("hello", []byte("[Container]\nExec=true\n"), created)
 	if _, ok := errors.AsType[quadlet.Problems](err); !ok || strings.HasPrefix(err.Error(), "its file") {
 		t.Errorf("WorkloadValue of a file with no Image= = %v, want the Problems of quadlet.Check, as they are", err)
 	}
@@ -71,7 +80,7 @@ func TestWorkloadValue(t *testing.T) {
 
 func TestWorkloadsSortedAndLive(t *testing.T) {
 	f := storetest.New(t)
-	rec := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Placement: pb.WorkloadPlacement_WORKLOAD_PLACEMENT_EVERY_NODE}
+	rec := &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: examples.Hello(), Created: timestamppb.New(created)}
 	for _, name := range []string{"zeta", "alpha", "gone"} {
 		f.Put(t, store.Key{Kind: store.KindWorkload, ID: name}, rec)
 	}
@@ -101,5 +110,29 @@ func TestWorkloadsSortedAndLive(t *testing.T) {
 		if _, ok, err := WorkloadNamed(f.Store, name); ok || err != nil {
 			t.Fatalf("WorkloadNamed(%s) = %v, %v, want none", name, ok, err)
 		}
+	}
+}
+
+// CheckedWorkload returns the image and placement of the record's file and
+// the time the record says it was created.
+func TestWorkloadRecordCreated(t *testing.T) {
+	file := []byte("[Homestead]\nCopies=2\nFailover=stay\n[Container]\nImage=docker.io/library/busybox:1.37\n")
+	value, err := WorkloadValue("web", file, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &pb.WorkloadRecord{}
+	if err := proto.Unmarshal(value, rec); err != nil || !rec.GetCreated().AsTime().Equal(created) {
+		t.Fatalf("the encoded record = %v, %v; want created %v", rec, err, created)
+	}
+	w, err := CheckedWorkload(store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "web"}, Value: value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (quadlet.Placement{Copies: 2, Failover: quadlet.FailoverStay}); !reflect.DeepEqual(w.Placement, want) || !w.Created.Equal(created) {
+		t.Errorf("CheckedWorkload = placement %+v, created %v; want %+v, %v", w.Placement, w.Created, want, created)
+	}
+	if want := "docker.io/library/busybox:1.37"; w.Image != want {
+		t.Errorf("CheckedWorkload = image %q, want %q", w.Image, want)
 	}
 }

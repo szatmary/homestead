@@ -139,8 +139,11 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 }
 
 // RemoveNode records node id, an APPROVED member, as REMOVED, if this node
-// leads (spec §12, "Leaving and removal"). The record is sticky: no later
-// change of it wins (records.Check). Every peer then refuses the node as
+// leads (spec §12, "Leaving and removal"). Its record is trimmed
+// (records.RemovedNode), and sticky, as records.Check requires of every
+// REMOVED record and of no other: it wins against every version that is not
+// REMOVED, whatever its stamp (store.Wins), so only a later REMOVED version
+// replaces it, as trimOldRemoved's does. Every peer then refuses the node as
 // removed, the node deletes its cluster files as it finds out (removed), and
 // the leader's housekeeping deletes its wrap.
 //
@@ -158,14 +161,16 @@ func (c *Core) RemoveNode(id uuid.UUID) error {
 // removeNode is RemoveNode, whose hand-off, if this node removes itself, ends
 // when ctx does.
 func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
+	// Once, so that a hand-off, which looks at the change before it writes
+	// it (changeDue), writes the record it looked at.
+	at := c.cfg.Clock.Now()
 	return c.endEligibility(ctx, id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if current == nil {
 			return nil, fmt.Errorf("%w: remove node %s: the store holds no record of it", ErrNotApproved, id)
 		}
 		switch current.GetState() {
 		case pb.NodeState_NODE_STATE_APPROVED:
-			current.State = pb.NodeState_NODE_STATE_REMOVED
-			return current, nil
+			return records.RemovedNode(current, at), nil
 		case pb.NodeState_NODE_STATE_REMOVED:
 			return nil, fmt.Errorf("%w: remove node %s: %w", ErrNotApproved, id, join.ErrRemovedAlready)
 		case pb.NodeState_NODE_STATE_PENDING:
@@ -173,6 +178,51 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 		}
 		return nil, fmt.Errorf("daemon: remove node %s: its record is %v", id, current.GetState())
 	})
+}
+
+// trimOldRemoved trims each REMOVED record of s written before removal
+// trimmed records, which carries no removed_at (records.Check), as
+// RemoveNode now does (records.RemovedNode), with removed_at the wall time of
+// the record's stamp, when its removal was written. The leader's housekeeping
+// runs it; a record trimmed already is left as it is, so a run that finds
+// none writes nothing. It tries every one, and returns the errors of the
+// writes that failed. A node record that records.Check refuses, which no
+// write stores, ends it at once, with that error, before the records after
+// it are tried.
+func (c *Core) trimOldRemoved(s *store.Store) error {
+	recs, err := s.List(store.KindNode)
+	if err != nil {
+		return fmt.Errorf("daemon: trim the records of removed nodes: %w", err)
+	}
+	var errs []error
+	for _, r := range recs {
+		n, err := records.CheckedNode(r)
+		if err != nil {
+			return fmt.Errorf("daemon: trim the records of removed nodes: %w", err)
+		}
+		if !untrimmed(n) {
+			continue
+		}
+		at := time.UnixMilli(r.Stamp.Wall)
+		// records.CheckedNode checked that the id is a UUID in canonical form.
+		err = c.UpdateNode(uuid.MustParse(n.GetId()), func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+			if !untrimmed(current) {
+				return current, nil // trimmed since the look: left as it is
+			}
+			return records.RemovedNode(current, at), nil
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("daemon: trim the record of removed node %s: %w", n.GetId(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// untrimmed reports whether rec, a node record that records.Check accepts,
+// or nil for none, is REMOVED and was written before removal trimmed
+// records: it carries no removed_at.
+func untrimmed(rec *pb.NodeRecord) bool {
+	return rec.GetState() == pb.NodeState_NODE_STATE_REMOVED && rec.GetRemovedAt() == nil
 }
 
 // endEligibility writes change, which leaves node id NEVER or REMOVED, so

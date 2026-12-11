@@ -6,10 +6,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -23,10 +25,11 @@ import (
 //
 // The node has one reconciler for its Core's life: each run runs it, so what
 // it reports, and remembers of each container, outlasts a role change. Its
-// list is the store's workload records on a node that holds one
-// (reloadWorkloads), and on a worker, those of the member list it follows
-// (takeMembers). Stopping the daemon stops no container; leaving the cluster
-// removes them all (removeWorkloads).
+// list is the workload records the store's assignment records name this node
+// for, on a node that holds a store (reloadWorkloads), and on a worker, those
+// of the member list it follows (takeMembers): a container that is assigned
+// to no node runs nowhere. Stopping the daemon stops no container; leaving
+// the cluster removes them all (removeWorkloads).
 
 // DoctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.
@@ -110,44 +113,67 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads gives the reconciler the workload records of the store this
-// node holds as its list (records.Workloads). It serializes the reloads
-// (listMu), so that the last list given is the store's latest: each record
-// stored is taken in after it is (applied). A record the store holds that
-// records.Check refuses is an error.
+// reloadWorkloads gives the reconciler as its list the containers whose
+// workload records the store this node holds has, and whose assignment
+// records name this node (assignedTo). It serializes the reloads (listMu), so
+// that the last list given is the store's latest: each record stored is taken
+// in after it is (applied). A record the store holds that records.Check
+// refuses is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
-	ws, err := records.Workloads(c.heldStore("reloadWorkloads").store)
+	s := c.heldStore("reloadWorkloads").store
+	ws, err := records.Workloads(s)
 	if err != nil {
 		return fmt.Errorf("daemon: load the workload records: %w", err)
 	}
-	c.reconciler.SetList(specsOf(ws))
+	as, err := records.Assignments(s)
+	if err != nil {
+		return fmt.Errorf("daemon: load the assignment records: %w", err)
+	}
+	c.reconciler.SetList(assignedTo(c.id.ID, ws, as))
 	return nil
 }
 
-// listedWorkloads returns the containers of recs, the workload records of a
-// member list (join.MemberList.Workloads), as the reconciler's list takes
-// them. A record that records.Check refuses is an error, which join's check
-// of each list it receives rules out.
-func listedWorkloads(recs []store.Record) ([]workload.Spec, error) {
-	ws := make([]records.Workload, len(recs))
-	for i, r := range recs {
+// listedWorkloads returns the containers of the member list list that are
+// assigned to node self, as the reconciler's list takes them. A record that
+// records.Check refuses is an error, which join's check of each list it
+// receives rules out.
+func listedWorkloads(self uuid.UUID, list join.MemberList) ([]workload.Spec, error) {
+	ws := make([]records.Workload, len(list.Workloads))
+	for i, r := range list.Workloads {
 		w, err := records.CheckedWorkload(r)
 		if err != nil {
 			return nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
 		}
 		ws[i] = w
 	}
-	return specsOf(ws), nil
+	as := make([]records.Assignment, len(list.Assignments))
+	for i, r := range list.Assignments {
+		a, err := records.CheckedAssignment(r)
+		if err != nil {
+			return nil, fmt.Errorf("daemon: the member list's assignment records: %w", err)
+		}
+		as[i] = a
+	}
+	return assignedTo(self, ws, as), nil
 }
 
-// specsOf returns the container of each workload in ws: its file, without
-// its [Homestead] section, which only Homestead reads (quadlet.Quadlet).
-func specsOf(ws []records.Workload) []workload.Spec {
-	specs := make([]workload.Spec, len(ws))
-	for i, w := range ws {
-		specs[i] = workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile())}
+// assignedTo returns the container of each workload in ws that an assignment
+// in as lists node self for, in the order of ws: its file, without its
+// [Homestead] section, which only Homestead reads (quadlet.Quadlet). A
+// container with no assignment runs nowhere, and an assignment for a
+// container that has no workload is ignored.
+func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
+	mine := make(map[string]bool, len(as))
+	for _, a := range as {
+		mine[a.Name] = slices.Contains(a.Nodes, self)
+	}
+	var specs []workload.Spec
+	for _, w := range ws {
+		if mine[w.Name] {
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile())})
+		}
 	}
 	return specs
 }

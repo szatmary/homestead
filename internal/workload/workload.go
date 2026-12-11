@@ -14,6 +14,11 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 )
 
+// LinuxOnly says why a node that is not Linux runs no containers: its
+// engine's error and its Doctor note, and the leader's reason for placing no
+// copy there.
+const LinuxOnly = "containers run on Linux nodes only, for now"
+
 // State is the state of a container on a node, as the node reports it.
 type State int
 
@@ -74,6 +79,9 @@ type UnitState struct {
 	Result          string    // systemd's Result: "exit-code", for one
 	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
+	// InvocationID is systemd's InvocationID of the unit's last run, 32
+	// lowercase hex digits: all zeros, or "", if the unit never ran.
+	InvocationID string
 }
 
 // Refusal is why the engine made no unit of a container's file.
@@ -121,6 +129,11 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
+	// FailedRun reads what the run of the container's unit with the
+	// invocation ID wrote to the journal: its last lines, at most 10 and
+	// 2 KiB in all, message text only (spec §5.11). It is an error if the
+	// journal cannot be read, or has no line of that run.
+	FailedRun(ctx context.Context, name string, invocation string) ([]string, error)
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which
 	// reads them all (spec §6.12). Its answer gives a reason for any

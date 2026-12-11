@@ -48,10 +48,11 @@ func newMemberCache(dir string, members []nodefiles.Member, log *slog.Logger) *m
 
 // checkCached returns an error unless members, a worker's member list as
 // members.json holds it, is one the worker can run with: each member has a
-// UUID, which no other has, is APPROVED or REMOVED, with a valid priority;
-// each APPROVED
-// member's certificate key parses, as records.Check requires of its record
-// (records.ParseCertKey); and the list holds the worker itself.
+// UUID, which no other has, and is APPROVED or REMOVED; each APPROVED
+// member has a valid priority, and its certificate key parses, as
+// records.Check requires of its record (records.ParseCertKey), while a
+// REMOVED member, whose record removal trims, may have neither (spec §5.5);
+// and the list holds the worker itself.
 func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 	seen := make(map[uuid.UUID]bool, len(members))
 	for _, m := range members {
@@ -63,10 +64,10 @@ func checkCached(self uuid.UUID, members []nodefiles.Member) error {
 		case m.State != pb.NodeState_NODE_STATE_APPROVED && m.State != pb.NodeState_NODE_STATE_REMOVED:
 			return fmt.Errorf("member %s is %v, where only APPROVED and REMOVED members belong", m.ID, m.State)
 		}
-		if _, _, err := rank.PriorityValue(m.Priority); err != nil {
-			return fmt.Errorf("member %s: %w", m.ID, err)
-		}
 		if m.State == pb.NodeState_NODE_STATE_APPROVED {
+			if _, _, err := rank.PriorityValue(m.Priority); err != nil {
+				return fmt.Errorf("member %s: %w", m.ID, err)
+			}
 			if _, err := records.ParseCertKey(m.CertPublicKey); err != nil {
 				return fmt.Errorf("member %s: cert_public_key: %w", m.ID, err)
 			}
@@ -192,17 +193,17 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved. Its workload records become the reconciler's list, which a worker
-// has none of until its first member list since it started (spec §6.4, step
-// 1). A list that ranks this node calls for its promotion to leader-eligible
-// (spec §12, "Role changes"): takeMembers makes ready the files of a node
-// that holds a store (promote), and returns the *roleChange that ends the
-// run, which Run completes. A promotion that fails is an error, wrapping
-// errPromotion, logged at Error: it ends the stream, which followMembers
-// follows again at the next membership.Interval, and so tries the promotion
-// again.
+// saved. The containers of its workload records that its assignment records
+// give this node become the reconciler's list, which a worker has none of
+// until its first member list since it started (spec §6.4, step 1). A list
+// that ranks this node calls for its promotion to leader-eligible (spec §12,
+// "Role changes"): takeMembers makes ready the files of a node that holds a
+// store (promote), and returns the *roleChange that ends the run, which Run
+// completes. A promotion that fails is an error, wrapping errPromotion,
+// logged at Error: it ends the stream, which followMembers follows again at
+// the next membership.Interval, and so tries the promotion again.
 func (c *Core) takeMembers(list join.MemberList) error {
-	workloads, err := listedWorkloads(list.Workloads)
+	workloads, err := listedWorkloads(c.id.ID, list)
 	if err != nil {
 		return err
 	}

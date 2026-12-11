@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -281,6 +282,41 @@ func TestHousekeepingSweepsExpiredSessions(t *testing.T) {
 			t.Fatal("housekeeping deleted the session that is still live")
 		}
 	})
+}
+
+// The leader's housekeeping trims a REMOVED record written before removal
+// trimmed records, which still carries its name and facts, as RemoveNode
+// would now (spec §5.5), with removed_at the wall time of the record's stamp;
+// the record stays sticky. A second run writes nothing.
+func TestTrimOldRemoved(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	old := recordstest.Node(t, uuid.New(), pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
+	old.Facts = &pb.Facts{Os: "linux", Arch: "arm64"}
+	putNode(t, core, old)
+	id := uuid.MustParse(old.GetId())
+	written, _, err := core.Store().Get(nodeKey(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Advance(time.Minute) // so the run's time is not the record's
+
+	hk := newHousekeeping(core, core.held.Load())
+	if leading := hk.round(t.Context(), true); !leading {
+		t.Fatal("the node does not lead, to run its housekeeping")
+	}
+	wantTrimmed(t, core, old, time.UnixMilli(written.Stamp.Wall))
+
+	before, err := core.Store().Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leading := hk.round(t.Context(), true); !leading {
+		t.Fatal("the node does not lead, to run its housekeeping")
+	}
+	if after, err := core.Store().Digest(); err != nil || !slices.Equal(after, before) {
+		t.Fatalf("a second run of housekeeping changed the store (%v)", err)
+	}
 }
 
 // The leader deletes a pending join an hour after it began (spec §11), on

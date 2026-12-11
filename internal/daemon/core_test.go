@@ -42,8 +42,9 @@ var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 // testVersion is the Homestead version of the nodes these tests make.
 const testVersion = "v0.0.0-test"
 
-// tier2 are the facts of a machine of capability tier 2.
-var tier2 = &pb.Facts{Cores: 4, MemBytes: 4 << 30}
+// tier2 are the facts of a machine of capability tier 2, a Linux one with
+// an arm64 CPU, which can run containers.
+var tier2 = &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30}
 
 // testConfig is the configuration of a node in dir that these tests never
 // run: it can neither listen nor dial. Its port is the daemon's by default,
@@ -61,6 +62,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(c),
+		Registry:   newFakeRegistry(),
 		FixAccount: testFixAccount,
 		Log:        slog.New(slog.DiscardHandler),
 	}

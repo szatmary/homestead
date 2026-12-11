@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -60,8 +58,9 @@ func (c *Core) role() pb.NodeRole {
 }
 
 // nameOf returns the display name of node id, as the member view records it.
-// This node's own name, while its record is missing from the view (spec
-// §11), is the one it was made with, which its identity holds.
+// This node's own name, while the view records none, as while its record is
+// missing from the view (spec §11) or once removal has trimmed it (spec
+// §5.5), is the one it was made with, which its identity holds.
 func (c *Core) nameOf(id uuid.UUID) string {
 	if name, ok := c.view.name(id); ok {
 		return name
@@ -82,9 +81,7 @@ func (c *Core) statusPeers() []*pb.StatusPeer {
 		connected[p.From] = true
 	}
 	members := c.view.approvedPeers()
-	slices.SortFunc(members, func(a, b namedMember) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), bytes.Compare(a.id[:], b.id[:]))
-	})
+	slices.SortFunc(members, byName)
 	peers := make([]*pb.StatusPeer, 0, len(members))
 	for _, m := range members {
 		peer := &pb.StatusPeer{Id: m.id.String(), Name: m.name, Connected: connected[m.id]}

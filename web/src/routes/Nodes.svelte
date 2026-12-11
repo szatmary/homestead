@@ -5,7 +5,6 @@
   import type { Client } from "@connectrpc/connect";
   import NodeRow from "../components/NodeRow.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { NodeState } from "../gen/homestead/v1/records_pb";
   import type { ClusterStore } from "../lib/state.svelte";
 
   let {
@@ -13,8 +12,6 @@
     nodes,
     heading,
   }: { store: ClusterStore; nodes: Client<typeof NodesService>; heading: "h1" | "h2" } = $props();
-
-  const approved = $derived(store.ordered.filter((n) => n.state === NodeState.APPROVED));
 </script>
 
 <section>
@@ -29,7 +26,7 @@
       <span>Version</span>
       <span>Usage</span>
     </li>
-    {#each approved as node (node.id)}
+    {#each store.approved as node (node.id)}
       <li><NodeRow {node} {nodes} history={store.samplesOf(node.id)} /></li>
     {/each}
   </ul>

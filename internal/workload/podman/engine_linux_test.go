@@ -115,6 +115,7 @@ func TestStateReadsProperties(t *testing.T) {
 			"Unit.ActiveState":          "active",
 			"Service.Result":            "success",
 			"Unit.ActiveEnterTimestamp": uint64(since.UnixMicro()),
+			"Unit.InvocationID":         []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
 			"Service.NRestarts":         uint32(3),
 		},
 		"homestead-b.service": {
@@ -122,6 +123,7 @@ func TestStateReadsProperties(t *testing.T) {
 			"Unit.ActiveState":          "inactive",
 			"Service.Result":            "success",
 			"Unit.ActiveEnterTimestamp": uint64(0),
+			"Unit.InvocationID":         make([]byte, 16),
 			"Service.NRestarts":         uint32(0),
 		},
 	}}
@@ -131,7 +133,7 @@ func TestStateReadsProperties(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3}
+	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3, InvocationID: invocation}
 	if !got.ActiveSince.Equal(want.ActiveSince) || got.Found != want.Found || got.Active != want.Active ||
 		got.Result != want.Result || got.SystemdRestarts != want.SystemdRestarts {
 		t.Errorf("State(a) = %+v, want %+v", got, want)
@@ -217,7 +219,7 @@ func (h *hangingSystemd) StartUnitContext(ctx context.Context, name, mode string
 // loadedUnit is the properties of a loaded unit that is active, or failed,
 // as active says, for fakeSystemd.
 func loadedUnit(active, result string) map[string]any {
-	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Service.NRestarts": uint32(0)}
+	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Unit.InvocationID": make([]byte, 16), "Service.NRestarts": uint32(0)}
 }
 
 // Remove stops the unit, resets its failed state, and deletes the file. A
@@ -448,5 +450,20 @@ func TestRealSystemd(t *testing.T) {
 	}
 	if v, err := conn.GetManagerPropertyContext(ctx, "Version"); err != nil || v == "" {
 		t.Errorf("manager Version = %q, %v", v, err)
+	}
+}
+
+// FailedRun reads the journal of the run with the invocation ID, through the
+// engine's command runner.
+func TestFailedRun(t *testing.T) {
+	f := &fakeRun{out: records("boom\n")}
+	e := &engine{run: f.run}
+	got, err := e.FailedRun(t.Context(), "a", invocation)
+	if err != nil || !slices.Equal(got, []string{"boom"}) {
+		t.Fatalf("FailedRun = %q, %v, want boom", got, err)
+	}
+	f.err = errors.New("no journal")
+	if _, err := e.FailedRun(t.Context(), "a", invocation); !errors.Is(err, f.err) || !strings.Contains(err.Error(), "homestead-a.service") {
+		t.Errorf("FailedRun = %v, want one wrapping the runner's error and naming the unit", err)
 	}
 }

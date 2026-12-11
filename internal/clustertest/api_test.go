@@ -50,12 +50,13 @@ const (
 // publicAPI is the public API of one node, as a caller at one address calls
 // it.
 type publicAPI struct {
-	setup   pbconnect.SetupServiceClient
-	auth    pbconnect.AuthServiceClient
-	tokens  pbconnect.TokenServiceClient
-	cluster pbconnect.ClusterServiceClient
-	nodes   pbconnect.NodesServiceClient
-	secrets pbconnect.SecretsServiceClient
+	setup     pbconnect.SetupServiceClient
+	auth      pbconnect.AuthServiceClient
+	tokens    pbconnect.TokenServiceClient
+	cluster   pbconnect.ClusterServiceClient
+	nodes     pbconnect.NodesServiceClient
+	secrets   pbconnect.SecretsServiceClient
+	workloads pbconnect.WorkloadsServiceClient
 }
 
 // publicAPI returns n's public API as the caller at address from calls it,
@@ -75,12 +76,13 @@ func (c *Cluster) publicAPI(t *testing.T, from string, n *Node) publicAPI {
 func apiAt(client *http.Client, baseURL string) publicAPI {
 	conn := connect.NewClient(connecthttp.NewTransport(client, baseURL))
 	return publicAPI{
-		setup:   pbconnect.NewSetupServiceClient(conn),
-		auth:    pbconnect.NewAuthServiceClient(conn),
-		tokens:  pbconnect.NewTokenServiceClient(conn),
-		cluster: pbconnect.NewClusterServiceClient(conn),
-		nodes:   pbconnect.NewNodesServiceClient(conn),
-		secrets: pbconnect.NewSecretsServiceClient(conn),
+		setup:     pbconnect.NewSetupServiceClient(conn),
+		auth:      pbconnect.NewAuthServiceClient(conn),
+		tokens:    pbconnect.NewTokenServiceClient(conn),
+		cluster:   pbconnect.NewClusterServiceClient(conn),
+		nodes:     pbconnect.NewNodesServiceClient(conn),
+		secrets:   pbconnect.NewSecretsServiceClient(conn),
+		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 	}
 }
 

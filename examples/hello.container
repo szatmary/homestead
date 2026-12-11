@@ -1,9 +1,9 @@
-# Homestead's hello world: one copy on every node with Podman.
+# Homestead's hello world: one copy on every node.
 # Add it with:  homestead workload add examples/hello.container
 # Then open http://<node>.local:8088/ on any node running it.
 
 [Homestead]
-Placement=every-node
+Copies=all
 
 [Unit]
 Description=Homestead hello world

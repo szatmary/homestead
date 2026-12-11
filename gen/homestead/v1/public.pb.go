@@ -3685,12 +3685,21 @@ func (x *WorkloadEnv) GetValue() string {
 // WorkloadFields are what the form shows of a container; every other
 // setting of its file is a WorkloadSetting.
 type WorkloadFields struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Image         string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`     // the image to run, such as "traefik/whoami:v1.10"; required
-	Command       string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
-	Ports         []*WorkloadPort        `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
-	Environment   []*WorkloadEnv         `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty"`
-	Placement     WorkloadPlacement      `protobuf:"varint,5,opt,name=placement,proto3,enum=homestead.v1.WorkloadPlacement" json:"placement,omitempty"` // EVERY_NODE, the only one; UNSPECIFIED is a problem
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Image       string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`     // the image to run, such as "traefik/whoami:v1.10"; required
+	Command     string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // the command and its arguments, as the file writes them: its quoting is part of it; empty for the image's own
+	Ports       []*WorkloadPort        `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
+	Environment []*WorkloadEnv         `protobuf:"bytes,4,rep,name=environment,proto3" json:"environment,omitempty"`
+	Copies      uint32                 `protobuf:"varint,6,opt,name=copies,proto3" json:"copies,omitempty"`                     // how many copies run, from 1; 0 when all_nodes
+	AllNodes    bool                   `protobuf:"varint,7,opt,name=all_nodes,json=allNodes,proto3" json:"all_nodes,omitempty"` // one copy on every node that can run it
+	Nodes       []string               `protobuf:"bytes,8,rep,name=nodes,proto3" json:"nodes,omitempty"`                        // the IDs of the nodes that may run it; empty for any node
+	// What a copy does when its node goes away, for a number of copies. A
+	// request with a number of copies gives STAY or MOVE; any other is
+	// InvalidArgument. With all_nodes, where nothing moves, a request's is not
+	// used, and the file gets no Failover=, which Copies=all refuses. A
+	// response gives the file's Failover=, or MOVE where the file has none, as
+	// with all_nodes: the failover a number of copies would have.
+	Failover      Failover `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3753,11 +3762,32 @@ func (x *WorkloadFields) GetEnvironment() []*WorkloadEnv {
 	return nil
 }
 
-func (x *WorkloadFields) GetPlacement() WorkloadPlacement {
+func (x *WorkloadFields) GetCopies() uint32 {
 	if x != nil {
-		return x.Placement
+		return x.Copies
 	}
-	return WorkloadPlacement_WORKLOAD_PLACEMENT_UNSPECIFIED
+	return 0
+}
+
+func (x *WorkloadFields) GetAllNodes() bool {
+	if x != nil {
+		return x.AllNodes
+	}
+	return false
+}
+
+func (x *WorkloadFields) GetNodes() []string {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *WorkloadFields) GetFailover() Failover {
+	if x != nil {
+		return x.Failover
+	}
+	return Failover_FAILOVER_UNSPECIFIED
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -3976,8 +4006,10 @@ type WorkloadOnNode struct {
 	// RUNNING, STARTING, STOPPED, FAILED or BLOCKED as the node reports;
 	// OFFLINE when the node is not connected; NO_REPORT when the node is
 	// connected, and its latest heartbeat says nothing of this container.
-	State         WorkloadState          `protobuf:"varint,4,opt,name=state,proto3,enum=homestead.v1.WorkloadState" json:"state,omitempty"`
-	Detail        string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`                                 // why it failed, or is blocked; empty otherwise
+	State WorkloadState `protobuf:"varint,4,opt,name=state,proto3,enum=homestead.v1.WorkloadState" json:"state,omitempty"`
+	// Why it failed, or is blocked; "waiting for <node>" when the container
+	// has Failover=stay and this node is not connected; empty otherwise.
+	Detail        string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
 	RunningSince  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=running_since,json=runningSince,proto3" json:"running_since,omitempty"` // by the node's clock; set when RUNNING
 	Restarts      uint32                 `protobuf:"varint,7,opt,name=restarts,proto3" json:"restarts,omitempty"`                            // how often the node has started it again, since the node's daemon started
 	NextStart     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=next_start,json=nextStart,proto3" json:"next_start,omitempty"`          // by the node's clock; set when FAILED and the node will start it again
@@ -4085,8 +4117,31 @@ type Workload struct {
 	// duplicates: where a user may open it. A port that the fields cannot
 	// show, as one bound to an address, is a file-only setting, and is not
 	// here.
-	OpenPorts     []uint32          `protobuf:"varint,6,rep,packed,name=open_ports,json=openPorts,proto3" json:"open_ports,omitempty"`
-	Nodes         []*WorkloadOnNode `protobuf:"bytes,7,rep,name=nodes,proto3" json:"nodes,omitempty"` // one for every APPROVED node, ordered by node name, then id
+	OpenPorts []uint32 `protobuf:"varint,6,rep,packed,name=open_ports,json=openPorts,proto3" json:"open_ports,omitempty"`
+	// One row for each node the container is assigned to, ordered by node
+	// name, then node id, as the nodes of a ClusterSnapshot are. An assigned
+	// node that is no longer APPROVED is left out: the leader drops it from the
+	// assignment moments later. The copies wanted, all_nodes and the failover
+	// setting are in fields.
+	Nodes []*WorkloadOnNode `protobuf:"bytes,7,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	// The image's platforms, as last read. Where the image's platforms have not
+	// been read yet (the leader has not made its first pass over the container,
+	// or its first read is pending), platforms_read is unset and so are
+	// platforms_error, platforms, nodes and unplaced: that is "not read yet",
+	// not "can't run anywhere".
+	Platforms []*WorkloadPlatform `protobuf:"bytes,8,rep,name=platforms,proto3" json:"platforms,omitempty"`
+	// Why the last read of the platforms failed; empty if it worked. The
+	// platforms in use, if any, are the last list that was read.
+	PlatformsError string `protobuf:"bytes,9,opt,name=platforms_error,json=platformsError,proto3" json:"platforms_error,omitempty"`
+	// When the list in use was read; unset if none has been.
+	PlatformsRead *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=platforms_read,json=platformsRead,proto3" json:"platforms_read,omitempty"`
+	// The nodes the container does not run on, each with the leader's reason,
+	// ordered by node name, then node id, as nodes is. The node's name is its
+	// current one.
+	Unplaced []*WorkloadUnplaced `protobuf:"bytes,11,rep,name=unplaced,proto3" json:"unplaced,omitempty"`
+	// IDs in the container's node list that name removed nodes: node UUIDs,
+	// canonical text. The node is gone; there is no name.
+	RemovedNodes  []string `protobuf:"bytes,12,rep,name=removed_nodes,json=removedNodes,proto3" json:"removed_nodes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4170,6 +4225,163 @@ func (x *Workload) GetNodes() []*WorkloadOnNode {
 	return nil
 }
 
+func (x *Workload) GetPlatforms() []*WorkloadPlatform {
+	if x != nil {
+		return x.Platforms
+	}
+	return nil
+}
+
+func (x *Workload) GetPlatformsError() string {
+	if x != nil {
+		return x.PlatformsError
+	}
+	return ""
+}
+
+func (x *Workload) GetPlatformsRead() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PlatformsRead
+	}
+	return nil
+}
+
+func (x *Workload) GetUnplaced() []*WorkloadUnplaced {
+	if x != nil {
+		return x.Unplaced
+	}
+	return nil
+}
+
+func (x *Workload) GetRemovedNodes() []string {
+	if x != nil {
+		return x.RemovedNodes
+	}
+	return nil
+}
+
+// WorkloadPlatform is one build of an image.
+type WorkloadPlatform struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string                 `protobuf:"bytes,2,opt,name=arch,proto3" json:"arch,omitempty"`
+	Variant       string                 `protobuf:"bytes,3,opt,name=variant,proto3" json:"variant,omitempty"` // empty if none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadPlatform) Reset() {
+	*x = WorkloadPlatform{}
+	mi := &file_homestead_v1_public_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadPlatform) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadPlatform) ProtoMessage() {}
+
+func (x *WorkloadPlatform) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_public_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadPlatform.ProtoReflect.Descriptor instead.
+func (*WorkloadPlatform) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *WorkloadPlatform) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *WorkloadPlatform) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *WorkloadPlatform) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
+}
+
+// WorkloadUnplaced is an APPROVED node a container does not run on, and why.
+type WorkloadUnplaced struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node's UUID, canonical text
+	NodeName      string                 `protobuf:"bytes,2,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"` // in words for the page, never empty
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadUnplaced) Reset() {
+	*x = WorkloadUnplaced{}
+	mi := &file_homestead_v1_public_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadUnplaced) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadUnplaced) ProtoMessage() {}
+
+func (x *WorkloadUnplaced) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_public_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadUnplaced.ProtoReflect.Descriptor instead.
+func (*WorkloadUnplaced) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *WorkloadUnplaced) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *WorkloadUnplaced) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+func (x *WorkloadUnplaced) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 // WorkloadsView is every container, ordered by name.
 type WorkloadsView struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4180,7 +4392,7 @@ type WorkloadsView struct {
 
 func (x *WorkloadsView) Reset() {
 	*x = WorkloadsView{}
-	mi := &file_homestead_v1_public_proto_msgTypes[68]
+	mi := &file_homestead_v1_public_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4192,7 +4404,7 @@ func (x *WorkloadsView) String() string {
 func (*WorkloadsView) ProtoMessage() {}
 
 func (x *WorkloadsView) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[68]
+	mi := &file_homestead_v1_public_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4205,7 +4417,7 @@ func (x *WorkloadsView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsView.ProtoReflect.Descriptor instead.
 func (*WorkloadsView) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{68}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *WorkloadsView) GetWorkloads() []*Workload {
@@ -4225,7 +4437,7 @@ type WorkloadsServiceCreateRequest struct {
 
 func (x *WorkloadsServiceCreateRequest) Reset() {
 	*x = WorkloadsServiceCreateRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[69]
+	mi := &file_homestead_v1_public_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4237,7 +4449,7 @@ func (x *WorkloadsServiceCreateRequest) String() string {
 func (*WorkloadsServiceCreateRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceCreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[69]
+	mi := &file_homestead_v1_public_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4250,7 +4462,7 @@ func (x *WorkloadsServiceCreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceCreateRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceCreateRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{69}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *WorkloadsServiceCreateRequest) GetName() string {
@@ -4276,7 +4488,7 @@ type WorkloadsServiceCreateResponse struct {
 
 func (x *WorkloadsServiceCreateResponse) Reset() {
 	*x = WorkloadsServiceCreateResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[70]
+	mi := &file_homestead_v1_public_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4288,7 +4500,7 @@ func (x *WorkloadsServiceCreateResponse) String() string {
 func (*WorkloadsServiceCreateResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceCreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[70]
+	mi := &file_homestead_v1_public_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4301,7 +4513,7 @@ func (x *WorkloadsServiceCreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceCreateResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceCreateResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{70}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *WorkloadsServiceCreateResponse) GetVersion() string {
@@ -4322,7 +4534,7 @@ type WorkloadsServiceUpdateRequest struct {
 
 func (x *WorkloadsServiceUpdateRequest) Reset() {
 	*x = WorkloadsServiceUpdateRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[71]
+	mi := &file_homestead_v1_public_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4334,7 +4546,7 @@ func (x *WorkloadsServiceUpdateRequest) String() string {
 func (*WorkloadsServiceUpdateRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceUpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[71]
+	mi := &file_homestead_v1_public_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4347,7 +4559,7 @@ func (x *WorkloadsServiceUpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceUpdateRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceUpdateRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{71}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *WorkloadsServiceUpdateRequest) GetName() string {
@@ -4380,7 +4592,7 @@ type WorkloadsServiceUpdateResponse struct {
 
 func (x *WorkloadsServiceUpdateResponse) Reset() {
 	*x = WorkloadsServiceUpdateResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[72]
+	mi := &file_homestead_v1_public_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4392,7 +4604,7 @@ func (x *WorkloadsServiceUpdateResponse) String() string {
 func (*WorkloadsServiceUpdateResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceUpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[72]
+	mi := &file_homestead_v1_public_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4405,7 +4617,7 @@ func (x *WorkloadsServiceUpdateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceUpdateResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceUpdateResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{72}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *WorkloadsServiceUpdateResponse) GetVersion() string {
@@ -4424,7 +4636,7 @@ type WorkloadsServiceRemoveRequest struct {
 
 func (x *WorkloadsServiceRemoveRequest) Reset() {
 	*x = WorkloadsServiceRemoveRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[73]
+	mi := &file_homestead_v1_public_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4436,7 +4648,7 @@ func (x *WorkloadsServiceRemoveRequest) String() string {
 func (*WorkloadsServiceRemoveRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceRemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[73]
+	mi := &file_homestead_v1_public_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4449,7 +4661,7 @@ func (x *WorkloadsServiceRemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceRemoveRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceRemoveRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{73}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *WorkloadsServiceRemoveRequest) GetName() string {
@@ -4467,7 +4679,7 @@ type WorkloadsServiceRemoveResponse struct {
 
 func (x *WorkloadsServiceRemoveResponse) Reset() {
 	*x = WorkloadsServiceRemoveResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[74]
+	mi := &file_homestead_v1_public_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4479,7 +4691,7 @@ func (x *WorkloadsServiceRemoveResponse) String() string {
 func (*WorkloadsServiceRemoveResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceRemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[74]
+	mi := &file_homestead_v1_public_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4492,7 +4704,95 @@ func (x *WorkloadsServiceRemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceRemoveResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceRemoveResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{74}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{76}
+}
+
+type WorkloadsServiceMoveRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                   // the container's name
+	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the disconnected node its copy leaves: the node's UUID, canonical text
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadsServiceMoveRequest) Reset() {
+	*x = WorkloadsServiceMoveRequest{}
+	mi := &file_homestead_v1_public_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadsServiceMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadsServiceMoveRequest) ProtoMessage() {}
+
+func (x *WorkloadsServiceMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_public_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadsServiceMoveRequest.ProtoReflect.Descriptor instead.
+func (*WorkloadsServiceMoveRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *WorkloadsServiceMoveRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WorkloadsServiceMoveRequest) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+type WorkloadsServiceMoveResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadsServiceMoveResponse) Reset() {
+	*x = WorkloadsServiceMoveResponse{}
+	mi := &file_homestead_v1_public_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadsServiceMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadsServiceMoveResponse) ProtoMessage() {}
+
+func (x *WorkloadsServiceMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_public_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadsServiceMoveResponse.ProtoReflect.Descriptor instead.
+func (*WorkloadsServiceMoveResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{78}
 }
 
 type WorkloadsServiceFieldsFromFileRequest struct {
@@ -4504,7 +4804,7 @@ type WorkloadsServiceFieldsFromFileRequest struct {
 
 func (x *WorkloadsServiceFieldsFromFileRequest) Reset() {
 	*x = WorkloadsServiceFieldsFromFileRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[75]
+	mi := &file_homestead_v1_public_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4516,7 +4816,7 @@ func (x *WorkloadsServiceFieldsFromFileRequest) String() string {
 func (*WorkloadsServiceFieldsFromFileRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceFieldsFromFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[75]
+	mi := &file_homestead_v1_public_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4529,7 +4829,7 @@ func (x *WorkloadsServiceFieldsFromFileRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use WorkloadsServiceFieldsFromFileRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceFieldsFromFileRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{75}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *WorkloadsServiceFieldsFromFileRequest) GetFile() string {
@@ -4550,7 +4850,7 @@ type WorkloadsServiceFieldsFromFileResponse struct {
 
 func (x *WorkloadsServiceFieldsFromFileResponse) Reset() {
 	*x = WorkloadsServiceFieldsFromFileResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[76]
+	mi := &file_homestead_v1_public_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4562,7 +4862,7 @@ func (x *WorkloadsServiceFieldsFromFileResponse) String() string {
 func (*WorkloadsServiceFieldsFromFileResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceFieldsFromFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[76]
+	mi := &file_homestead_v1_public_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4575,7 +4875,7 @@ func (x *WorkloadsServiceFieldsFromFileResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use WorkloadsServiceFieldsFromFileResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceFieldsFromFileResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{76}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *WorkloadsServiceFieldsFromFileResponse) GetFields() *WorkloadFields {
@@ -4611,7 +4911,7 @@ type WorkloadsServiceFileFromFieldsRequest struct {
 
 func (x *WorkloadsServiceFileFromFieldsRequest) Reset() {
 	*x = WorkloadsServiceFileFromFieldsRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[77]
+	mi := &file_homestead_v1_public_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4623,7 +4923,7 @@ func (x *WorkloadsServiceFileFromFieldsRequest) String() string {
 func (*WorkloadsServiceFileFromFieldsRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceFileFromFieldsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[77]
+	mi := &file_homestead_v1_public_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4636,7 +4936,7 @@ func (x *WorkloadsServiceFileFromFieldsRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use WorkloadsServiceFileFromFieldsRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceFileFromFieldsRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{77}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *WorkloadsServiceFileFromFieldsRequest) GetFields() *WorkloadFields {
@@ -4663,7 +4963,7 @@ type WorkloadsServiceFileFromFieldsResponse struct {
 
 func (x *WorkloadsServiceFileFromFieldsResponse) Reset() {
 	*x = WorkloadsServiceFileFromFieldsResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[78]
+	mi := &file_homestead_v1_public_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4675,7 +4975,7 @@ func (x *WorkloadsServiceFileFromFieldsResponse) String() string {
 func (*WorkloadsServiceFileFromFieldsResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceFileFromFieldsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[78]
+	mi := &file_homestead_v1_public_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4688,7 +4988,7 @@ func (x *WorkloadsServiceFileFromFieldsResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use WorkloadsServiceFileFromFieldsResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceFileFromFieldsResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{78}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *WorkloadsServiceFileFromFieldsResponse) GetFile() string {
@@ -4713,7 +5013,7 @@ type WorkloadsServiceListRequest struct {
 
 func (x *WorkloadsServiceListRequest) Reset() {
 	*x = WorkloadsServiceListRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[79]
+	mi := &file_homestead_v1_public_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4725,7 +5025,7 @@ func (x *WorkloadsServiceListRequest) String() string {
 func (*WorkloadsServiceListRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[79]
+	mi := &file_homestead_v1_public_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4738,7 +5038,7 @@ func (x *WorkloadsServiceListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceListRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceListRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{79}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{83}
 }
 
 type WorkloadsServiceListResponse struct {
@@ -4750,7 +5050,7 @@ type WorkloadsServiceListResponse struct {
 
 func (x *WorkloadsServiceListResponse) Reset() {
 	*x = WorkloadsServiceListResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[80]
+	mi := &file_homestead_v1_public_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4762,7 +5062,7 @@ func (x *WorkloadsServiceListResponse) String() string {
 func (*WorkloadsServiceListResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[80]
+	mi := &file_homestead_v1_public_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4775,7 +5075,7 @@ func (x *WorkloadsServiceListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceListResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceListResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{80}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *WorkloadsServiceListResponse) GetView() *WorkloadsView {
@@ -4793,7 +5093,7 @@ type WorkloadsServiceWatchRequest struct {
 
 func (x *WorkloadsServiceWatchRequest) Reset() {
 	*x = WorkloadsServiceWatchRequest{}
-	mi := &file_homestead_v1_public_proto_msgTypes[81]
+	mi := &file_homestead_v1_public_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4805,7 +5105,7 @@ func (x *WorkloadsServiceWatchRequest) String() string {
 func (*WorkloadsServiceWatchRequest) ProtoMessage() {}
 
 func (x *WorkloadsServiceWatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[81]
+	mi := &file_homestead_v1_public_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4818,7 +5118,7 @@ func (x *WorkloadsServiceWatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceWatchRequest.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceWatchRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{81}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{85}
 }
 
 type WorkloadsServiceWatchResponse struct {
@@ -4830,7 +5130,7 @@ type WorkloadsServiceWatchResponse struct {
 
 func (x *WorkloadsServiceWatchResponse) Reset() {
 	*x = WorkloadsServiceWatchResponse{}
-	mi := &file_homestead_v1_public_proto_msgTypes[82]
+	mi := &file_homestead_v1_public_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4842,7 +5142,7 @@ func (x *WorkloadsServiceWatchResponse) String() string {
 func (*WorkloadsServiceWatchResponse) ProtoMessage() {}
 
 func (x *WorkloadsServiceWatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_public_proto_msgTypes[82]
+	mi := &file_homestead_v1_public_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4855,7 +5155,7 @@ func (x *WorkloadsServiceWatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadsServiceWatchResponse.ProtoReflect.Descriptor instead.
 func (*WorkloadsServiceWatchResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_public_proto_rawDescGZIP(), []int{82}
+	return file_homestead_v1_public_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *WorkloadsServiceWatchResponse) GetView() *WorkloadsView {
@@ -5082,13 +5382,16 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\bprotocol\x18\x03 \x01(\tR\bprotocol\"5\n" +
 	"\vWorkloadEnv\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\xee\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xbf\x02\n" +
 	"\x0eWorkloadFields\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x120\n" +
 	"\x05ports\x18\x03 \x03(\v2\x1a.homestead.v1.WorkloadPortR\x05ports\x12;\n" +
-	"\venvironment\x18\x04 \x03(\v2\x19.homestead.v1.WorkloadEnvR\venvironment\x12=\n" +
-	"\tplacement\x18\x05 \x01(\x0e2\x1f.homestead.v1.WorkloadPlacementR\tplacement\"g\n" +
+	"\venvironment\x18\x04 \x03(\v2\x19.homestead.v1.WorkloadEnvR\venvironment\x12\x16\n" +
+	"\x06copies\x18\x06 \x01(\rR\x06copies\x12\x1b\n" +
+	"\tall_nodes\x18\a \x01(\bR\ballNodes\x12\x14\n" +
+	"\x05nodes\x18\b \x03(\tR\x05nodes\x122\n" +
+	"\bfailover\x18\t \x01(\x0e2\x16.homestead.v1.FailoverR\bfailoverJ\x04\b\x05\x10\x06R\tplacement\"g\n" +
 	"\x0fWorkloadSetting\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\rR\x04line\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x10\n" +
@@ -5110,7 +5413,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\rrunning_since\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\frunningSince\x12\x1a\n" +
 	"\brestarts\x18\a \x01(\rR\brestarts\x129\n" +
 	"\n" +
-	"next_start\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tnextStart\"\x91\x02\n" +
+	"next_start\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tnextStart\"\x9c\x04\n" +
 	"\bWorkload\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
@@ -5119,7 +5422,21 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\tfile_only\x18\x05 \x03(\v2\x1d.homestead.v1.WorkloadSettingR\bfileOnly\x12\x1d\n" +
 	"\n" +
 	"open_ports\x18\x06 \x03(\rR\topenPorts\x122\n" +
-	"\x05nodes\x18\a \x03(\v2\x1c.homestead.v1.WorkloadOnNodeR\x05nodes\"E\n" +
+	"\x05nodes\x18\a \x03(\v2\x1c.homestead.v1.WorkloadOnNodeR\x05nodes\x12<\n" +
+	"\tplatforms\x18\b \x03(\v2\x1e.homestead.v1.WorkloadPlatformR\tplatforms\x12'\n" +
+	"\x0fplatforms_error\x18\t \x01(\tR\x0eplatformsError\x12A\n" +
+	"\x0eplatforms_read\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\rplatformsRead\x12:\n" +
+	"\bunplaced\x18\v \x03(\v2\x1e.homestead.v1.WorkloadUnplacedR\bunplaced\x12#\n" +
+	"\rremoved_nodes\x18\f \x03(\tR\fremovedNodes\"P\n" +
+	"\x10WorkloadPlatform\x12\x0e\n" +
+	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +
+	"\avariant\x18\x03 \x01(\tR\avariant\"`\n" +
+	"\x10WorkloadUnplaced\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
+	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"E\n" +
 	"\rWorkloadsView\x124\n" +
 	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\"i\n" +
 	"\x1dWorkloadsServiceCreateRequest\x12\x12\n" +
@@ -5135,7 +5452,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"3\n" +
 	"\x1dWorkloadsServiceRemoveRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\" \n" +
-	"\x1eWorkloadsServiceRemoveResponse\";\n" +
+	"\x1eWorkloadsServiceRemoveResponse\"J\n" +
+	"\x1bWorkloadsServiceMoveRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\x1e\n" +
+	"\x1cWorkloadsServiceMoveResponse\";\n" +
 	"%WorkloadsServiceFieldsFromFileRequest\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\"\xd5\x01\n" +
 	"&WorkloadsServiceFieldsFromFileResponse\x124\n" +
@@ -5194,11 +5515,12 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x0eSecretsService\x12V\n" +
 	"\x03Set\x12&.homestead.v1.SecretsServiceSetRequest\x1a'.homestead.v1.SecretsServiceSetResponse\x12_\n" +
 	"\x06Delete\x12).homestead.v1.SecretsServiceDeleteRequest\x1a*.homestead.v1.SecretsServiceDeleteResponse\x12h\n" +
-	"\tListNames\x12,.homestead.v1.SecretsServiceListNamesRequest\x1a-.homestead.v1.SecretsServiceListNamesResponse2\xfe\x05\n" +
+	"\tListNames\x12,.homestead.v1.SecretsServiceListNamesRequest\x1a-.homestead.v1.SecretsServiceListNamesResponse2\xdd\x06\n" +
 	"\x10WorkloadsService\x12c\n" +
 	"\x06Create\x12+.homestead.v1.WorkloadsServiceCreateRequest\x1a,.homestead.v1.WorkloadsServiceCreateResponse\x12c\n" +
 	"\x06Update\x12+.homestead.v1.WorkloadsServiceUpdateRequest\x1a,.homestead.v1.WorkloadsServiceUpdateResponse\x12c\n" +
-	"\x06Remove\x12+.homestead.v1.WorkloadsServiceRemoveRequest\x1a,.homestead.v1.WorkloadsServiceRemoveResponse\x12{\n" +
+	"\x06Remove\x12+.homestead.v1.WorkloadsServiceRemoveRequest\x1a,.homestead.v1.WorkloadsServiceRemoveResponse\x12]\n" +
+	"\x04Move\x12).homestead.v1.WorkloadsServiceMoveRequest\x1a*.homestead.v1.WorkloadsServiceMoveResponse\x12{\n" +
 	"\x0eFieldsFromFile\x123.homestead.v1.WorkloadsServiceFieldsFromFileRequest\x1a4.homestead.v1.WorkloadsServiceFieldsFromFileResponse\x12{\n" +
 	"\x0eFileFromFields\x123.homestead.v1.WorkloadsServiceFileFromFieldsRequest\x1a4.homestead.v1.WorkloadsServiceFileFromFieldsResponse\x12]\n" +
 	"\x04List\x12).homestead.v1.WorkloadsServiceListRequest\x1a*.homestead.v1.WorkloadsServiceListResponse\x12b\n" +
@@ -5218,7 +5540,7 @@ func file_homestead_v1_public_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_public_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_public_proto_msgTypes = make([]protoimpl.MessageInfo, 83)
+var file_homestead_v1_public_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_homestead_v1_public_proto_goTypes = []any{
 	(TokenScope)(0),                                // 0: homestead.v1.TokenScope
 	(FixOutcome)(0),                                // 1: homestead.v1.FixOutcome
@@ -5290,51 +5612,55 @@ var file_homestead_v1_public_proto_goTypes = []any{
 	(*WorkloadSource)(nil),                         // 67: homestead.v1.WorkloadSource
 	(*WorkloadOnNode)(nil),                         // 68: homestead.v1.WorkloadOnNode
 	(*Workload)(nil),                               // 69: homestead.v1.Workload
-	(*WorkloadsView)(nil),                          // 70: homestead.v1.WorkloadsView
-	(*WorkloadsServiceCreateRequest)(nil),          // 71: homestead.v1.WorkloadsServiceCreateRequest
-	(*WorkloadsServiceCreateResponse)(nil),         // 72: homestead.v1.WorkloadsServiceCreateResponse
-	(*WorkloadsServiceUpdateRequest)(nil),          // 73: homestead.v1.WorkloadsServiceUpdateRequest
-	(*WorkloadsServiceUpdateResponse)(nil),         // 74: homestead.v1.WorkloadsServiceUpdateResponse
-	(*WorkloadsServiceRemoveRequest)(nil),          // 75: homestead.v1.WorkloadsServiceRemoveRequest
-	(*WorkloadsServiceRemoveResponse)(nil),         // 76: homestead.v1.WorkloadsServiceRemoveResponse
-	(*WorkloadsServiceFieldsFromFileRequest)(nil),  // 77: homestead.v1.WorkloadsServiceFieldsFromFileRequest
-	(*WorkloadsServiceFieldsFromFileResponse)(nil), // 78: homestead.v1.WorkloadsServiceFieldsFromFileResponse
-	(*WorkloadsServiceFileFromFieldsRequest)(nil),  // 79: homestead.v1.WorkloadsServiceFileFromFieldsRequest
-	(*WorkloadsServiceFileFromFieldsResponse)(nil), // 80: homestead.v1.WorkloadsServiceFileFromFieldsResponse
-	(*WorkloadsServiceListRequest)(nil),            // 81: homestead.v1.WorkloadsServiceListRequest
-	(*WorkloadsServiceListResponse)(nil),           // 82: homestead.v1.WorkloadsServiceListResponse
-	(*WorkloadsServiceWatchRequest)(nil),           // 83: homestead.v1.WorkloadsServiceWatchRequest
-	(*WorkloadsServiceWatchResponse)(nil),          // 84: homestead.v1.WorkloadsServiceWatchResponse
-	(*timestamppb.Timestamp)(nil),                  // 85: google.protobuf.Timestamp
-	(NodeState)(0),                                 // 86: homestead.v1.NodeState
-	(Priority)(0),                                  // 87: homestead.v1.Priority
-	(DiskEncryption)(0),                            // 88: homestead.v1.DiskEncryption
-	(*emptypb.Empty)(nil),                          // 89: google.protobuf.Empty
-	(WorkloadPlacement)(0),                         // 90: homestead.v1.WorkloadPlacement
-	(WorkloadState)(0),                             // 91: homestead.v1.WorkloadState
+	(*WorkloadPlatform)(nil),                       // 70: homestead.v1.WorkloadPlatform
+	(*WorkloadUnplaced)(nil),                       // 71: homestead.v1.WorkloadUnplaced
+	(*WorkloadsView)(nil),                          // 72: homestead.v1.WorkloadsView
+	(*WorkloadsServiceCreateRequest)(nil),          // 73: homestead.v1.WorkloadsServiceCreateRequest
+	(*WorkloadsServiceCreateResponse)(nil),         // 74: homestead.v1.WorkloadsServiceCreateResponse
+	(*WorkloadsServiceUpdateRequest)(nil),          // 75: homestead.v1.WorkloadsServiceUpdateRequest
+	(*WorkloadsServiceUpdateResponse)(nil),         // 76: homestead.v1.WorkloadsServiceUpdateResponse
+	(*WorkloadsServiceRemoveRequest)(nil),          // 77: homestead.v1.WorkloadsServiceRemoveRequest
+	(*WorkloadsServiceRemoveResponse)(nil),         // 78: homestead.v1.WorkloadsServiceRemoveResponse
+	(*WorkloadsServiceMoveRequest)(nil),            // 79: homestead.v1.WorkloadsServiceMoveRequest
+	(*WorkloadsServiceMoveResponse)(nil),           // 80: homestead.v1.WorkloadsServiceMoveResponse
+	(*WorkloadsServiceFieldsFromFileRequest)(nil),  // 81: homestead.v1.WorkloadsServiceFieldsFromFileRequest
+	(*WorkloadsServiceFieldsFromFileResponse)(nil), // 82: homestead.v1.WorkloadsServiceFieldsFromFileResponse
+	(*WorkloadsServiceFileFromFieldsRequest)(nil),  // 83: homestead.v1.WorkloadsServiceFileFromFieldsRequest
+	(*WorkloadsServiceFileFromFieldsResponse)(nil), // 84: homestead.v1.WorkloadsServiceFileFromFieldsResponse
+	(*WorkloadsServiceListRequest)(nil),            // 85: homestead.v1.WorkloadsServiceListRequest
+	(*WorkloadsServiceListResponse)(nil),           // 86: homestead.v1.WorkloadsServiceListResponse
+	(*WorkloadsServiceWatchRequest)(nil),           // 87: homestead.v1.WorkloadsServiceWatchRequest
+	(*WorkloadsServiceWatchResponse)(nil),          // 88: homestead.v1.WorkloadsServiceWatchResponse
+	(*timestamppb.Timestamp)(nil),                  // 89: google.protobuf.Timestamp
+	(NodeState)(0),                                 // 90: homestead.v1.NodeState
+	(Priority)(0),                                  // 91: homestead.v1.Priority
+	(DiskEncryption)(0),                            // 92: homestead.v1.DiskEncryption
+	(*emptypb.Empty)(nil),                          // 93: google.protobuf.Empty
+	(Failover)(0),                                  // 94: homestead.v1.Failover
+	(WorkloadState)(0),                             // 95: homestead.v1.WorkloadState
 }
 var file_homestead_v1_public_proto_depIdxs = []int32{
 	0,  // 0: homestead.v1.Token.scope:type_name -> homestead.v1.TokenScope
-	85, // 1: homestead.v1.Token.created:type_name -> google.protobuf.Timestamp
+	89, // 1: homestead.v1.Token.created:type_name -> google.protobuf.Timestamp
 	0,  // 2: homestead.v1.TokenServiceCreateRequest.scope:type_name -> homestead.v1.TokenScope
 	12, // 3: homestead.v1.TokenServiceCreateResponse.token:type_name -> homestead.v1.Token
 	12, // 4: homestead.v1.TokenServiceListResponse.tokens:type_name -> homestead.v1.Token
-	86, // 5: homestead.v1.Node.state:type_name -> homestead.v1.NodeState
-	87, // 6: homestead.v1.Node.priority:type_name -> homestead.v1.Priority
+	90, // 5: homestead.v1.Node.state:type_name -> homestead.v1.NodeState
+	91, // 6: homestead.v1.Node.priority:type_name -> homestead.v1.Priority
 	23, // 7: homestead.v1.Node.facts:type_name -> homestead.v1.NodeFacts
 	25, // 8: homestead.v1.Node.usage:type_name -> homestead.v1.NodeUsage
-	85, // 9: homestead.v1.Node.reported_time:type_name -> google.protobuf.Timestamp
-	85, // 10: homestead.v1.Node.last_heard:type_name -> google.protobuf.Timestamp
-	87, // 11: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
+	89, // 9: homestead.v1.Node.reported_time:type_name -> google.protobuf.Timestamp
+	89, // 10: homestead.v1.Node.last_heard:type_name -> google.protobuf.Timestamp
+	91, // 11: homestead.v1.Node.default_priority:type_name -> homestead.v1.Priority
 	22, // 12: homestead.v1.Node.checks:type_name -> homestead.v1.DoctorCheck
-	88, // 13: homestead.v1.Node.disk_encryption:type_name -> homestead.v1.DiskEncryption
+	92, // 13: homestead.v1.Node.disk_encryption:type_name -> homestead.v1.DiskEncryption
 	24, // 14: homestead.v1.NodeFacts.disks:type_name -> homestead.v1.NodeDisk
-	85, // 15: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
+	89, // 15: homestead.v1.NodeUsage.at:type_name -> google.protobuf.Timestamp
 	26, // 16: homestead.v1.NodeUsage.disks:type_name -> homestead.v1.NodeDiskUsage
 	28, // 17: homestead.v1.NodeUsage.gpu:type_name -> homestead.v1.GpuUsage
-	89, // 18: homestead.v1.NodeDiskUsage.unavailable:type_name -> google.protobuf.Empty
+	93, // 18: homestead.v1.NodeDiskUsage.unavailable:type_name -> google.protobuf.Empty
 	27, // 19: homestead.v1.NodeDiskUsage.measured:type_name -> homestead.v1.DiskMeasurement
-	89, // 20: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
+	93, // 20: homestead.v1.GpuUsage.unavailable:type_name -> google.protobuf.Empty
 	29, // 21: homestead.v1.GpuUsage.measured:type_name -> homestead.v1.GpuMeasurement
 	21, // 22: homestead.v1.NodesServiceListResponse.nodes:type_name -> homestead.v1.Node
 	21, // 23: homestead.v1.NodesServiceGetResponse.node:type_name -> homestead.v1.Node
@@ -5347,97 +5673,102 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	37, // 30: homestead.v1.ClusterSnapshot.skewed_pairs:type_name -> homestead.v1.SkewedPair
 	37, // 31: homestead.v1.SkewChange.pairs:type_name -> homestead.v1.SkewedPair
 	25, // 32: homestead.v1.UsageChange.usage:type_name -> homestead.v1.NodeUsage
-	85, // 33: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
+	89, // 33: homestead.v1.UsageChange.reported_time:type_name -> google.protobuf.Timestamp
 	25, // 34: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
-	87, // 35: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
-	87, // 36: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
+	91, // 35: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
+	91, // 36: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
 	1,  // 37: homestead.v1.NodesServiceRunFixResponse.outcome:type_name -> homestead.v1.FixOutcome
 	55, // 38: homestead.v1.NodesServiceFixRunResponse.run:type_name -> homestead.v1.FixRun
-	85, // 39: homestead.v1.FixRun.started:type_name -> google.protobuf.Timestamp
-	85, // 40: homestead.v1.FixRun.ended:type_name -> google.protobuf.Timestamp
+	89, // 39: homestead.v1.FixRun.started:type_name -> google.protobuf.Timestamp
+	89, // 40: homestead.v1.FixRun.ended:type_name -> google.protobuf.Timestamp
 	62, // 41: homestead.v1.WorkloadFields.ports:type_name -> homestead.v1.WorkloadPort
 	63, // 42: homestead.v1.WorkloadFields.environment:type_name -> homestead.v1.WorkloadEnv
-	90, // 43: homestead.v1.WorkloadFields.placement:type_name -> homestead.v1.WorkloadPlacement
+	94, // 43: homestead.v1.WorkloadFields.failover:type_name -> homestead.v1.Failover
 	64, // 44: homestead.v1.WorkloadSource.fields:type_name -> homestead.v1.WorkloadFields
-	91, // 45: homestead.v1.WorkloadOnNode.state:type_name -> homestead.v1.WorkloadState
-	85, // 46: homestead.v1.WorkloadOnNode.running_since:type_name -> google.protobuf.Timestamp
-	85, // 47: homestead.v1.WorkloadOnNode.next_start:type_name -> google.protobuf.Timestamp
+	95, // 45: homestead.v1.WorkloadOnNode.state:type_name -> homestead.v1.WorkloadState
+	89, // 46: homestead.v1.WorkloadOnNode.running_since:type_name -> google.protobuf.Timestamp
+	89, // 47: homestead.v1.WorkloadOnNode.next_start:type_name -> google.protobuf.Timestamp
 	64, // 48: homestead.v1.Workload.fields:type_name -> homestead.v1.WorkloadFields
 	65, // 49: homestead.v1.Workload.file_only:type_name -> homestead.v1.WorkloadSetting
 	68, // 50: homestead.v1.Workload.nodes:type_name -> homestead.v1.WorkloadOnNode
-	69, // 51: homestead.v1.WorkloadsView.workloads:type_name -> homestead.v1.Workload
-	67, // 52: homestead.v1.WorkloadsServiceCreateRequest.source:type_name -> homestead.v1.WorkloadSource
-	67, // 53: homestead.v1.WorkloadsServiceUpdateRequest.source:type_name -> homestead.v1.WorkloadSource
-	64, // 54: homestead.v1.WorkloadsServiceFieldsFromFileResponse.fields:type_name -> homestead.v1.WorkloadFields
-	65, // 55: homestead.v1.WorkloadsServiceFieldsFromFileResponse.file_only:type_name -> homestead.v1.WorkloadSetting
-	66, // 56: homestead.v1.WorkloadsServiceFieldsFromFileResponse.problems:type_name -> homestead.v1.WorkloadProblem
-	64, // 57: homestead.v1.WorkloadsServiceFileFromFieldsRequest.fields:type_name -> homestead.v1.WorkloadFields
-	66, // 58: homestead.v1.WorkloadsServiceFileFromFieldsResponse.problems:type_name -> homestead.v1.WorkloadProblem
-	70, // 59: homestead.v1.WorkloadsServiceListResponse.view:type_name -> homestead.v1.WorkloadsView
-	70, // 60: homestead.v1.WorkloadsServiceWatchResponse.view:type_name -> homestead.v1.WorkloadsView
-	2,  // 61: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
-	4,  // 62: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
-	6,  // 63: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
-	8,  // 64: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
-	10, // 65: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
-	13, // 66: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
-	15, // 67: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
-	17, // 68: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
-	19, // 69: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
-	30, // 70: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
-	32, // 71: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
-	34, // 72: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
-	41, // 73: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
-	43, // 74: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
-	45, // 75: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
-	47, // 76: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
-	49, // 77: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
-	51, // 78: homestead.v1.NodesService.RunFix:input_type -> homestead.v1.NodesServiceRunFixRequest
-	53, // 79: homestead.v1.NodesService.FixRun:input_type -> homestead.v1.NodesServiceFixRunRequest
-	56, // 80: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
-	58, // 81: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
-	60, // 82: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
-	71, // 83: homestead.v1.WorkloadsService.Create:input_type -> homestead.v1.WorkloadsServiceCreateRequest
-	73, // 84: homestead.v1.WorkloadsService.Update:input_type -> homestead.v1.WorkloadsServiceUpdateRequest
-	75, // 85: homestead.v1.WorkloadsService.Remove:input_type -> homestead.v1.WorkloadsServiceRemoveRequest
-	77, // 86: homestead.v1.WorkloadsService.FieldsFromFile:input_type -> homestead.v1.WorkloadsServiceFieldsFromFileRequest
-	79, // 87: homestead.v1.WorkloadsService.FileFromFields:input_type -> homestead.v1.WorkloadsServiceFileFromFieldsRequest
-	81, // 88: homestead.v1.WorkloadsService.List:input_type -> homestead.v1.WorkloadsServiceListRequest
-	83, // 89: homestead.v1.WorkloadsService.Watch:input_type -> homestead.v1.WorkloadsServiceWatchRequest
-	3,  // 90: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
-	5,  // 91: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
-	7,  // 92: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
-	9,  // 93: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
-	11, // 94: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
-	14, // 95: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
-	16, // 96: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
-	18, // 97: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
-	20, // 98: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
-	31, // 99: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
-	33, // 100: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
-	35, // 101: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
-	42, // 102: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
-	44, // 103: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
-	46, // 104: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
-	48, // 105: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
-	50, // 106: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
-	52, // 107: homestead.v1.NodesService.RunFix:output_type -> homestead.v1.NodesServiceRunFixResponse
-	54, // 108: homestead.v1.NodesService.FixRun:output_type -> homestead.v1.NodesServiceFixRunResponse
-	57, // 109: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
-	59, // 110: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
-	61, // 111: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
-	72, // 112: homestead.v1.WorkloadsService.Create:output_type -> homestead.v1.WorkloadsServiceCreateResponse
-	74, // 113: homestead.v1.WorkloadsService.Update:output_type -> homestead.v1.WorkloadsServiceUpdateResponse
-	76, // 114: homestead.v1.WorkloadsService.Remove:output_type -> homestead.v1.WorkloadsServiceRemoveResponse
-	78, // 115: homestead.v1.WorkloadsService.FieldsFromFile:output_type -> homestead.v1.WorkloadsServiceFieldsFromFileResponse
-	80, // 116: homestead.v1.WorkloadsService.FileFromFields:output_type -> homestead.v1.WorkloadsServiceFileFromFieldsResponse
-	82, // 117: homestead.v1.WorkloadsService.List:output_type -> homestead.v1.WorkloadsServiceListResponse
-	84, // 118: homestead.v1.WorkloadsService.Watch:output_type -> homestead.v1.WorkloadsServiceWatchResponse
-	90, // [90:119] is the sub-list for method output_type
-	61, // [61:90] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	70, // 51: homestead.v1.Workload.platforms:type_name -> homestead.v1.WorkloadPlatform
+	89, // 52: homestead.v1.Workload.platforms_read:type_name -> google.protobuf.Timestamp
+	71, // 53: homestead.v1.Workload.unplaced:type_name -> homestead.v1.WorkloadUnplaced
+	69, // 54: homestead.v1.WorkloadsView.workloads:type_name -> homestead.v1.Workload
+	67, // 55: homestead.v1.WorkloadsServiceCreateRequest.source:type_name -> homestead.v1.WorkloadSource
+	67, // 56: homestead.v1.WorkloadsServiceUpdateRequest.source:type_name -> homestead.v1.WorkloadSource
+	64, // 57: homestead.v1.WorkloadsServiceFieldsFromFileResponse.fields:type_name -> homestead.v1.WorkloadFields
+	65, // 58: homestead.v1.WorkloadsServiceFieldsFromFileResponse.file_only:type_name -> homestead.v1.WorkloadSetting
+	66, // 59: homestead.v1.WorkloadsServiceFieldsFromFileResponse.problems:type_name -> homestead.v1.WorkloadProblem
+	64, // 60: homestead.v1.WorkloadsServiceFileFromFieldsRequest.fields:type_name -> homestead.v1.WorkloadFields
+	66, // 61: homestead.v1.WorkloadsServiceFileFromFieldsResponse.problems:type_name -> homestead.v1.WorkloadProblem
+	72, // 62: homestead.v1.WorkloadsServiceListResponse.view:type_name -> homestead.v1.WorkloadsView
+	72, // 63: homestead.v1.WorkloadsServiceWatchResponse.view:type_name -> homestead.v1.WorkloadsView
+	2,  // 64: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
+	4,  // 65: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
+	6,  // 66: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
+	8,  // 67: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
+	10, // 68: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
+	13, // 69: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
+	15, // 70: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
+	17, // 71: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
+	19, // 72: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
+	30, // 73: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
+	32, // 74: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
+	34, // 75: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
+	41, // 76: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
+	43, // 77: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
+	45, // 78: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
+	47, // 79: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
+	49, // 80: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
+	51, // 81: homestead.v1.NodesService.RunFix:input_type -> homestead.v1.NodesServiceRunFixRequest
+	53, // 82: homestead.v1.NodesService.FixRun:input_type -> homestead.v1.NodesServiceFixRunRequest
+	56, // 83: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
+	58, // 84: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
+	60, // 85: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
+	73, // 86: homestead.v1.WorkloadsService.Create:input_type -> homestead.v1.WorkloadsServiceCreateRequest
+	75, // 87: homestead.v1.WorkloadsService.Update:input_type -> homestead.v1.WorkloadsServiceUpdateRequest
+	77, // 88: homestead.v1.WorkloadsService.Remove:input_type -> homestead.v1.WorkloadsServiceRemoveRequest
+	79, // 89: homestead.v1.WorkloadsService.Move:input_type -> homestead.v1.WorkloadsServiceMoveRequest
+	81, // 90: homestead.v1.WorkloadsService.FieldsFromFile:input_type -> homestead.v1.WorkloadsServiceFieldsFromFileRequest
+	83, // 91: homestead.v1.WorkloadsService.FileFromFields:input_type -> homestead.v1.WorkloadsServiceFileFromFieldsRequest
+	85, // 92: homestead.v1.WorkloadsService.List:input_type -> homestead.v1.WorkloadsServiceListRequest
+	87, // 93: homestead.v1.WorkloadsService.Watch:input_type -> homestead.v1.WorkloadsServiceWatchRequest
+	3,  // 94: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
+	5,  // 95: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
+	7,  // 96: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
+	9,  // 97: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
+	11, // 98: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
+	14, // 99: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
+	16, // 100: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
+	18, // 101: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
+	20, // 102: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
+	31, // 103: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
+	33, // 104: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
+	35, // 105: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
+	42, // 106: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
+	44, // 107: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
+	46, // 108: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
+	48, // 109: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
+	50, // 110: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
+	52, // 111: homestead.v1.NodesService.RunFix:output_type -> homestead.v1.NodesServiceRunFixResponse
+	54, // 112: homestead.v1.NodesService.FixRun:output_type -> homestead.v1.NodesServiceFixRunResponse
+	57, // 113: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
+	59, // 114: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
+	61, // 115: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
+	74, // 116: homestead.v1.WorkloadsService.Create:output_type -> homestead.v1.WorkloadsServiceCreateResponse
+	76, // 117: homestead.v1.WorkloadsService.Update:output_type -> homestead.v1.WorkloadsServiceUpdateResponse
+	78, // 118: homestead.v1.WorkloadsService.Remove:output_type -> homestead.v1.WorkloadsServiceRemoveResponse
+	80, // 119: homestead.v1.WorkloadsService.Move:output_type -> homestead.v1.WorkloadsServiceMoveResponse
+	82, // 120: homestead.v1.WorkloadsService.FieldsFromFile:output_type -> homestead.v1.WorkloadsServiceFieldsFromFileResponse
+	84, // 121: homestead.v1.WorkloadsService.FileFromFields:output_type -> homestead.v1.WorkloadsServiceFileFromFieldsResponse
+	86, // 122: homestead.v1.WorkloadsService.List:output_type -> homestead.v1.WorkloadsServiceListResponse
+	88, // 123: homestead.v1.WorkloadsService.Watch:output_type -> homestead.v1.WorkloadsServiceWatchResponse
+	94, // [94:124] is the sub-list for method output_type
+	64, // [64:94] is the sub-list for method input_type
+	64, // [64:64] is the sub-list for extension type_name
+	64, // [64:64] is the sub-list for extension extendee
+	0,  // [0:64] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_public_proto_init() }
@@ -5474,7 +5805,7 @@ func file_homestead_v1_public_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_public_proto_rawDesc), len(file_homestead_v1_public_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   83,
+			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   7,
 		},

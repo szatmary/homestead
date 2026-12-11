@@ -276,14 +276,15 @@ func TestStartLimit(t *testing.T) {
 	t.Run("the unit fails", func(t *testing.T) {
 		reconcile(t, func(x *harness) {
 			failed := func(next time.Time) workload.Status {
-				return workload.Status{Name: "a", State: workload.StateFailed, Detail: "exit-code", NextStart: next}
+				return workload.Status{Name: "a", State: workload.StateFailed, Detail: "failed: boom", NextStart: next}
 			}
-			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code"})
+			x.engine.Install(spec("a", 1), failedUnit(run1))
+			x.engine.SetJournal(run1, "boom")
 			x.engine.SetStartsTo("a", "failed")
 			x.r.SetChecks(workloadtest.CanRun)
 			x.r.SetList([]workload.Spec{spec("a", 1)})
 			x.start()
-			x.wantActions("Write a", "Reload", "Start a")
+			x.wantActions("Write a", "Reload", "Start a", "FailedRun a")
 			x.wantStatuses(failed(t0.Add(workload.StartLimit)))
 
 			for range workload.StartLimit/workload.PassInterval - 1 {
@@ -347,7 +348,7 @@ func TestStateMapping(t *testing.T) {
 		{"activating", workload.UnitState{Found: true, Active: "activating"}, "", workload.Status{State: workload.StateStarting}},
 		{"inactive", workload.UnitState{Found: true, Active: "inactive"}, "inactive", workload.Status{State: workload.StateStopped}},
 		{"deactivating", workload.UnitState{Found: true, Active: "deactivating"}, "", workload.Status{State: workload.StateStopped}},
-		{"failed", workload.UnitState{Found: true, Active: "failed", Result: "exit-code"}, "failed", workload.Status{State: workload.StateFailed, Detail: "exit-code", NextStart: t0.Add(workload.StartLimit)}},
+		{"failed", failedUnit(run1), "failed", workload.Status{State: workload.StateFailed, Detail: "failed: boom", NextStart: t0.Add(workload.StartLimit)}},
 		{"not found", workload.UnitState{Active: "inactive"}, "", workload.Status{State: workload.StateFailed, Detail: refused.Detail}},
 		{"unknown", workload.UnitState{Found: true, Active: "maintenance"}, "", workload.Status{State: workload.StateFailed, Detail: `systemd reports the unit's state as "maintenance"`}},
 	} {
@@ -357,6 +358,7 @@ func TestStateMapping(t *testing.T) {
 				if !tc.unit.Found {
 					x.engine.SetNoUnit("a", refused)
 				}
+				x.engine.SetJournal(run1, "boom")
 				if tc.startsTo != "" {
 					x.engine.SetStartsTo("a", tc.startsTo)
 				}
@@ -473,7 +475,8 @@ func TestRestarts(t *testing.T) {
 	// a run before the daemon started.
 	t.Run("a unit that never became active does not count", func(t *testing.T) {
 		reconcile(t, func(x *harness) {
-			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code", ActiveSince: before})
+			x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "failed", Result: "exit-code", ActiveSince: before, InvocationID: run1})
+			x.engine.SetJournal(run1, "boom")
 			x.engine.SetStartsTo("a", "failed")
 			x.r.SetChecks(workloadtest.CanRun)
 			x.r.SetList([]workload.Spec{spec("a", 1)})
@@ -481,8 +484,8 @@ func TestRestarts(t *testing.T) {
 			for range workload.StartLimit / workload.PassInterval {
 				x.after(workload.PassInterval)
 			}
-			x.wantActions("Write a", "Reload", "Start a", "Write a", "Write a", "Write a", "Write a", "Write a", "Write a", "Start a")
-			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "exit-code", NextStart: t0.Add(2 * workload.StartLimit)})
+			x.wantActions("Write a", "Reload", "Start a", "FailedRun a", "Write a", "Write a", "Write a", "Write a", "Write a", "Write a", "Start a")
+			x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "failed: boom", NextStart: t0.Add(2 * workload.StartLimit)})
 		})
 	})
 }
@@ -1018,4 +1021,111 @@ func TestNoListYetReloadsForAProblemElsewhere(t *testing.T) {
 		x.wantActions("Reload", "Start a")
 		x.wantStatuses(running("a", t0.Add(workload.PassInterval+workload.ReloadLimit), 0))
 	})
+}
+
+const (
+	run1 = "00000000000000000000000000000001" // an invocation ID
+	run2 = "00000000000000000000000000000002" // another
+)
+
+// failedUnit is a unit that failed in the run with the invocation ID.
+func failedUnit(invocation string) workload.UnitState {
+	return workload.UnitState{Found: true, Active: "failed", Result: "exit-code", InvocationID: invocation}
+}
+
+// A failed unit's detail is "failed: " and the last lines its run wrote to
+// the journal (spec §5.11).
+func TestFailedDetailFromJournal(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), failedUnit(run1))
+		x.engine.SetJournal(run1, "listening on :80", "bind: address already in use")
+		x.engine.SetStartsTo("a", "failed")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantStatuses(workload.Status{
+			Name: "a", State: workload.StateFailed, NextStart: t0.Add(workload.StartLimit),
+			Detail: "failed: listening on :80\nbind: address already in use",
+		})
+	})
+}
+
+// The journal is read once per run: again only for a new invocation ID, and
+// no more once the container is gone.
+func TestFailedReadOncePerRun(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), failedUnit(run1))
+		x.engine.SetJournal(run1, "first run")
+		x.engine.SetJournal(run2, "second run")
+		x.engine.SetStartsTo("a", "failed")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.start()
+		x.wantActions("Write a", "Reload", "Start a", "FailedRun a")
+		wantDetail := func(want string) {
+			x.t.Helper()
+			if got := x.r.Statuses()[0].Detail; got != want {
+				x.t.Errorf("detail = %q, want %q", got, want)
+			}
+		}
+		wantDetail("failed: first run")
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+		wantDetail("failed: first run")
+
+		x.engine.Update("a", func(u *workload.UnitState) { u.InvocationID = run2 })
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "FailedRun a")
+		wantDetail("failed: second run")
+
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
+
+		x.r.SetList(nil) // the container goes away, and with it what was read
+		x.settle()
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.settle()
+		x.engine.Take()
+		x.engine.Update("a", func(u *workload.UnitState) { u.Active, u.Result, u.InvocationID = "failed", "exit-code", run2 })
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "FailedRun a") // run2 again, read once more: the container was forgotten
+	})
+}
+
+// A journal that cannot be read, or a unit with no run to read, is said, with
+// systemd's result beside it.
+func TestFailedJournalUnreadable(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unit   workload.UnitState
+		cause  error  // what the journal read fails with, if it is read
+		detail string // what the detail starts with
+		reads  bool   // whether the journal is read
+	}{
+		{"the read fails", failedUnit(run1), errors.New("run journalctl for invocation " + run1 + ": exit status 1"), "failed; can't read its journal: run journalctl for invocation " + run1 + ": exit status 1", true},
+		{"no invocation ID", failedUnit(""), nil, "failed; can't read its journal: the unit has no invocation ID", false},
+		{"an all-zero invocation ID", failedUnit("00000000000000000000000000000000"), nil, "failed; can't read its journal: the unit has no invocation ID", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				x.engine.Install(spec("a", 1), tc.unit)
+				if tc.cause != nil {
+					x.engine.SetJournalError(run1, tc.cause)
+				}
+				x.engine.SetStartsTo("a", "failed")
+				x.r.SetChecks(workloadtest.CanRun)
+				x.r.SetList([]workload.Spec{spec("a", 1)})
+				x.start()
+				s := x.r.Statuses()[0]
+				if s.State != workload.StateFailed || !strings.HasPrefix(s.Detail, tc.detail) || !strings.Contains(s.Detail, "exit-code") {
+					x.t.Errorf("status = %v %q, want failed, starting %q and naming the result exit-code", s.State, s.Detail, tc.detail)
+				}
+				read := slices.Contains(x.engine.Take(), "FailedRun a")
+				if read != tc.reads {
+					x.t.Errorf("journal read = %v, want %v", read, tc.reads)
+				}
+			})
+		})
+	}
 }

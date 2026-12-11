@@ -2,6 +2,7 @@ package workload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -97,6 +98,16 @@ type container struct {
 	// the unit too, so finding it ends the container's, and a later refusal
 	// is read afresh (spec §6.12).
 	refusal *Refusal
+	// failure is the journal of the failed run last read, so that each run is
+	// read once; nil if none was, or its read failed. It lasts as long as the
+	// container is in the list (spec §5.11).
+	failure *failure
+}
+
+// failure is the journal of one run of a container's unit that failed.
+type failure struct {
+	invocation string // the run's invocation ID
+	detail     string // Status.Detail for it
 }
 
 // NewReconciler returns the Reconciler of e. It logs the failures of e's
@@ -341,22 +352,22 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container) (St
 	}
 	if !c.needsStart(u) {
 		c.startErr = nil // the unit needs no start now: a failed one is over
-		return c.status(name, u, nil)
+		return r.status(ctx, name, c, u, nil)
 	}
 	now := r.clock.Now()
 	if !c.mayStart(now) {
-		return c.status(name, u, nil)
+		return r.status(ctx, name, c, u, nil)
 	}
 	restart := c.restartDue
 	err = r.engine.Start(ctx, name, restart)
 	if err != nil && ctx.Err() != nil {
 		// Cut short because the node stops: no failure, and no start that
 		// holds the next back. The next pass reads the unit and decides.
-		return c.status(name, u, nil)
+		return r.status(ctx, name, c, u, nil)
 	}
 	c.lastStart, c.startErr = now, err
 	if c.startErr != nil {
-		return c.status(name, u, nil)
+		return r.status(ctx, name, c, u, nil)
 	}
 	c.started(restart)
 	u, err = r.read(ctx, name, c)
@@ -370,7 +381,7 @@ func (r *Reconciler) unitStatus(ctx context.Context, name string, c *container, 
 	if err == nil && !u.Found {
 		return r.refused(ctx, name, c, u)
 	}
-	return c.status(name, u, err)
+	return r.status(ctx, name, c, u, err)
 }
 
 // refused returns the status of a container whose unit is not found, u:
@@ -394,6 +405,42 @@ func (r *Reconciler) refused(ctx context.Context, name string, c *container, u U
 		c.refusal = &refusal
 	}
 	return c.failed(name, c.refusal.Detail, time.Time{}), nil
+}
+
+// status is the container's status (container.status), with the journal of
+// a failed unit's run as its detail (spec §5.11).
+func (r *Reconciler) status(ctx context.Context, name string, c *container, u UnitState, err error) (Status, error) {
+	s, err := c.status(name, u, err)
+	if err == nil && c.startErr == nil && u.Active == "failed" {
+		s.Detail = r.failedDetail(ctx, name, c, u)
+	}
+	return s, err
+}
+
+// failedDetail says why the container's unit, u, which failed, did: "failed: "
+// and the last lines its run wrote to the journal. The journal is read once
+// per run, which the invocation ID tells apart. A journal that cannot be
+// read, or a unit with no run, is said, with systemd's result beside it, and
+// is tried again on the next pass.
+func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
+	if strings.Trim(u.InvocationID, "0") == "" {
+		return unreadable(errors.New("the unit has no invocation ID"), u)
+	}
+	if c.failure != nil && c.failure.invocation == u.InvocationID {
+		return c.failure.detail
+	}
+	lines, err := r.engine.FailedRun(ctx, name, u.InvocationID)
+	if err != nil {
+		return unreadable(err, u)
+	}
+	c.failure = &failure{invocation: u.InvocationID, detail: "failed: " + strings.Join(lines, "\n")}
+	return c.failure.detail
+}
+
+// unreadable is the detail of a failed unit whose run's journal cannot be
+// read, for the reason err.
+func unreadable(err error, u UnitState) string {
+	return fmt.Sprintf("failed; can't read its journal: %v (systemd's result: %s)", err, u.Result)
 }
 
 // read reads the container's unit, and takes in what it says. A unit found

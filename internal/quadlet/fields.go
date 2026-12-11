@@ -3,8 +3,12 @@ package quadlet
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // Port publishes a container port on a host port.
@@ -22,7 +26,14 @@ type Fields struct {
 	Command     string // Exec= as written, quoting and all
 	Ports       []Port
 	Environment []EnvVar
-	Placement   Placement
+	Copies      uint32   // how many copies run, from 1; 0 when AllNodes
+	AllNodes    bool     // one copy on every node that can run it
+	Nodes       []string // the IDs of the nodes that may run it; none for any node
+	// Failover is what a copy does when its node goes away, for a number of
+	// copies: read from the file's Failover=, FailoverMove with none. With
+	// AllNodes, where nothing moves, FileFromFields does not use it, and
+	// writes no Failover=.
+	Failover Failover
 }
 
 // Setting is one line only in the file.
@@ -38,15 +49,25 @@ const (
 
 // model is a file read as fields, with where each field's lines are.
 type model struct {
-	lines    []line
-	image    int // index in lines of the Image= line; -1 if none
-	exec     int // likewise for Exec=
-	ports    []modelPort
-	portAt   []int // every PublishPort= line in [Container], modelled or not
-	env      []modelVar
-	envAt    []int // every Environment= line in [Container]
-	settings []Setting
-	fields   Fields
+	lines     []line
+	image     int // index in lines of the Image= line; -1 if none
+	exec      int // likewise for Exec=
+	ports     []modelPort
+	portAt    []int // every PublishPort= line in [Container], modelled or not
+	env       []modelVar
+	envAt     []int // every Environment= line in [Container]
+	settings  []Setting
+	fields    Fields
+	homestead homesteadLines
+}
+
+// homesteadLines are where the [Homestead] section's modelled keys are.
+type homesteadLines struct {
+	header   int   // index in lines of the section's first header; -1 if none
+	last     int   // index of its last assignment; -1 if none
+	copies   int   // index of the Copies= line; -1 if none
+	failover int   // index of the Failover= line; -1 if none
+	nodes    []int // every Nodes= line
 }
 
 type modelPort struct {
@@ -62,10 +83,17 @@ type modelVar struct {
 // readModel reads file as fields. It applies the file rules of Check, then
 // the rules only the form needs. Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, placement, problems := checkFile(file)
-	m := &model{lines: lines, image: -1, exec: -1}
-	m.fields.Placement = placement
+	lines, def, problems := checkFile(file)
+	placement := def.Placement
+	m := &model{lines: lines, image: -1, exec: -1, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1}}
+	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
+	for _, id := range placement.Nodes {
+		m.fields.Nodes = append(m.fields.Nodes, id.String())
+	}
 	for i, l := range lines {
+		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
+			m.homestead.header = i
+		}
 		if l.kind != kindAssignment {
 			continue
 		}
@@ -74,7 +102,16 @@ func readModel(file []byte) (*model, error) {
 		}
 		switch {
 		case l.section == homesteadSection:
-			// Placement= is modelled; checkFile refuses any other key.
+			// Its keys are modelled; checkFile refuses any other.
+			m.homestead.last = i
+			switch l.key {
+			case "Copies":
+				m.homestead.copies = i
+			case "Failover":
+				m.homestead.failover = i
+			case "Nodes":
+				m.homestead.nodes = append(m.homestead.nodes, i)
+			}
 		case l.section != containerSection:
 			setting()
 		case l.key == "Image":
@@ -191,11 +228,24 @@ func checkFields(f Fields) error {
 		}
 		return true
 	}
-	if f.Placement != PlacementEveryNode {
-		add("the placement must be every-node, the only one")
+	switch {
+	case f.AllNodes && f.Copies != 0:
+		add("a container runs on all nodes or in a number of copies, not both")
+	case !f.AllNodes && f.Copies < 1:
+		add("a container needs at least one copy, or all nodes")
 	}
-	if f.Image == "" {
+	for _, n := range f.Nodes {
+		if id, err := uuid.Parse(n); err != nil || id.String() != n {
+			add("%q is not a node ID", n)
+		}
+	}
+	switch {
+	case f.Image == "":
 		add("a container needs an image")
+	default:
+		if err := registry.CheckReference(f.Image); err != nil {
+			add("%v; write it as in docker.io/library/busybox:1.37", err)
+		}
 	}
 	oneLine := func(what, s string) {
 		switch {
@@ -245,6 +295,7 @@ func FileFromFields(f Fields, current []byte) ([]byte, error) {
 	if err := checkFields(f); err != nil {
 		return nil, err
 	}
+	f.Nodes = withoutDuplicates(f.Nodes)
 	if current == nil {
 		return newFile(f), nil
 	}
@@ -258,7 +309,14 @@ func FileFromFields(f Fields, current []byte) ([]byte, error) {
 // newFile writes the file for f from scratch.
 func newFile(f Fields) []byte {
 	var b strings.Builder
-	b.WriteString("[Homestead]\nPlacement=every-node\n\n[Container]\nImage=" + f.Image + "\n")
+	b.WriteString("[Homestead]\n" + copiesLine(f) + "\n")
+	if len(f.Nodes) > 0 {
+		b.WriteString(nodesLine(f) + "\n")
+	}
+	if !f.AllNodes && f.Failover == FailoverStay {
+		b.WriteString(failoverStayLine + "\n")
+	}
+	b.WriteString("\n[Container]\nImage=" + f.Image + "\n")
 	if f.Command != "" {
 		b.WriteString("Exec=" + f.Command + "\n")
 	}
@@ -269,6 +327,29 @@ func newFile(f Fields) []byte {
 		b.WriteString("Environment=" + formatVar(v) + "\n")
 	}
 	return []byte(b.String())
+}
+
+const failoverStayLine = "Failover=stay"
+
+func copiesLine(f Fields) string {
+	if f.AllNodes {
+		return "Copies=all"
+	}
+	return "Copies=" + strconv.FormatUint(uint64(f.Copies), 10)
+}
+
+func nodesLine(f Fields) string { return "Nodes=" + strings.Join(f.Nodes, " ") }
+
+// withoutDuplicates returns items without the second and later copies of
+// any item, in order.
+func withoutDuplicates(items []string) []string {
+	var out []string
+	for _, item := range items {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // editor collects the changes to a file's lines.
@@ -288,6 +369,7 @@ func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert
 // edit returns m's file changed to hold f.
 func (m *model) edit(f Fields) []byte {
 	e := newEditor(m.lines)
+	m.editHomestead(e, f)
 
 	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image
@@ -339,6 +421,67 @@ func (m *model) edit(f Fields) []byte {
 	}
 
 	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
+}
+
+// editHomestead changes the [Homestead] section to hold f's placement. A
+// key f leaves as the file has it is not touched; a key the file lacks is
+// added after the section's last key, or, with no section, in a new one at
+// the file's end.
+func (m *model) editHomestead(e *editor, f Fields) {
+	h := m.homestead
+	var added []string
+	if m.fields.Copies != f.Copies || m.fields.AllNodes != f.AllNodes {
+		if h.copies >= 0 {
+			e.replace[h.copies] = copiesLine(f)
+		} else {
+			added = append(added, copiesLine(f))
+		}
+	}
+	if !slices.Equal(m.fields.Nodes, f.Nodes) {
+		for k, at := range h.nodes {
+			if k == 0 && len(f.Nodes) > 0 {
+				e.replace[at] = nodesLine(f)
+			} else {
+				e.remove[at] = true
+			}
+		}
+		if len(h.nodes) == 0 {
+			added = append(added, nodesLine(f))
+		}
+	}
+	switch {
+	case f.AllNodes:
+		// Failover= has no meaning with Copies=all, where nothing moves.
+		if h.failover >= 0 {
+			e.remove[h.failover] = true
+		}
+	case m.fields.Failover == f.Failover:
+	case f.Failover == FailoverStay && h.failover >= 0:
+		e.replace[h.failover] = failoverStayLine
+	case f.Failover == FailoverStay:
+		added = append(added, failoverStayLine)
+	default:
+		// The file's Failover= line says stay, as the fields read it.
+		e.remove[h.failover] = true
+	}
+	switch {
+	case len(added) == 0:
+	case h.last >= 0:
+		for _, text := range added {
+			e.add(h.last, text)
+		}
+	case h.header >= 0:
+		for _, text := range added {
+			e.add(h.header, text)
+		}
+	default:
+		last := len(m.lines) - 1
+		e.add(last, "")
+		e.add(last, "["+homesteadSection+"]")
+		for _, text := range added {
+			e.add(last, text)
+		}
+	}
 }
 
 // rewriteEnvironment rewrites every Environment= line that holds a changed

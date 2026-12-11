@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HELLO_WORLD from "../../../examples/hello.container?raw";
 import App from "../App.svelte";
 import {
+  WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceWatchResponseSchema,
+  type WorkloadFields,
   type WorkloadsServiceCreateRequest,
   type WorkloadsServiceFieldsFromFileRequest,
   type WorkloadsServiceFieldsFromFileResponseSchema,
@@ -16,12 +18,20 @@ import {
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadPlacement, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { held, type Held } from "../testing/dialog";
 import { Feed } from "../testing/feed";
-import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
-import { container, viewOf } from "../testing/workloads";
+import {
+  ELIGIBLE_ID,
+  fixtureTransport,
+  LEADER_ID,
+  REMOVED_ID,
+  UNKNOWN_ID,
+  WORKER_ID,
+  type FixtureOverrides,
+} from "../testing/fixtures";
+import { container, copiesOf, viewOf } from "../testing/workloads";
 
 const { RUNNING } = WorkloadState;
 
@@ -50,7 +60,7 @@ function watchMessage(view: WorkloadsView): WorkloadsServiceWatchResponse {
 }
 
 function fieldsWith(image: string): FieldsAnswer {
-  return { fields: { image, placement: WorkloadPlacement.EVERY_NODE } };
+  return { fields: { image, allNodes: true, failover: Failover.MOVE } };
 }
 
 function tab(name: "Form" | "File"): HTMLElement {
@@ -273,7 +283,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("Save on new calls Create with name and source, then shows the container page", async () => {
-    const text = "[Homestead]\nPlacement=every-node\n[Container]\nImage=nginx\n";
+    const text = "[Homestead]\nCopies=all\n[Container]\nImage=nginx\n";
     let feed: Feed<WorkloadsServiceWatchResponse> | undefined;
     const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => {
       feed?.push(watchMessage(viewOf(container("web", "nginx", [RUNNING]))));
@@ -464,6 +474,134 @@ describe("WorkloadEditor", () => {
       image: "nginx",
       ports: [{ host: 8080, container: 80, protocol: "udp" }],
       environment: [{ key: "MODE", value: "a b" }],
+    });
+  });
+
+  describe("where it runs", () => {
+    const IMAGE = "docker.io/traefik/whoami:v1.10";
+
+    // The editor of whoami, a container with fields, and with the IDs of its
+    // node list that the leader found removed, whose FileFromFields the
+    // returned mock answers.
+    async function editing(fields: WorkloadFields, removedNodes: string[] = []) {
+      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
+        fileFromFields,
+      });
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      return fileFromFields;
+    }
+
+    // The fields the form sends, once the File tab shows.
+    async function sent(fileFromFields: ReturnType<typeof vi.fn>): Promise<WorkloadFields | undefined> {
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+      return (fileFromFields.mock.calls[0]?.[0] as WorkloadsServiceFileFromFieldsRequest).fields;
+    }
+
+    function copiesBox(): HTMLInputElement {
+      return screen.getByLabelText("Number of copies") as HTMLInputElement;
+    }
+
+    // A choice of Copies, or of what a copy does when its node goes away.
+    function radio(name: "A number" | "Every node" | "Move to another node" | "Wait for it"): HTMLInputElement {
+      return screen.getByRole("radio", { name }) as HTMLInputElement;
+    }
+
+    function nodeList(): HTMLElement {
+      return screen.getByRole("group", { name: "Only on these nodes" });
+    }
+
+    function nodeBox(name: string): HTMLInputElement {
+      return within(nodeList()).getByRole("checkbox", { name }) as HTMLInputElement;
+    }
+
+    it("Copies is a number, and If its node goes away says whether a copy waits or moves", async () => {
+      const fileFromFields = await editing(copiesOf(IMAGE, 2));
+      expect(radio("A number").checked).toBe(true);
+      expect(copiesBox().value).toBe("2");
+      const failover = within(screen.getByRole("group", { name: "If its node goes away" }));
+      expect(failover.getAllByRole("radio")).toHaveLength(2);
+      expect(failover.getByRole("radio", { name: "Move to another node" })).toBeTruthy();
+      expect(failover.getByRole("radio", { name: "Wait for it" })).toBeTruthy();
+      expect(radio("Move to another node").checked).toBe(true);
+      await fireEvent.input(copiesBox(), { target: { value: "3" } });
+      await fireEvent.click(radio("Wait for it"));
+      expect(await sent(fileFromFields)).toMatchObject({ copies: 3, allNodes: false, failover: Failover.STAY });
+    });
+
+    it("Copies may be every node instead, which has no number and no If its node goes away", async () => {
+      const fileFromFields = await editing(copiesOf(IMAGE, 2, Failover.STAY));
+      await fireEvent.click(radio("Every node"));
+      expect(radio("Every node").checked).toBe(true);
+      expect(copiesBox().disabled).toBe(true);
+      // Only the number is disabled: the card stays a live choice. (jsdom does
+      // not evaluate the CSS that would dim a disabled form's cards.)
+      expect(radio("A number").disabled).toBe(false);
+      expect(screen.queryByRole("group", { name: "If its node goes away" })).toBeNull();
+      expect(await sent(fileFromFields)).toMatchObject({ copies: 0, allNodes: true, failover: Failover.UNSPECIFIED });
+    });
+
+    it("a container on every node shows every node chosen, and a number to choose from 1 that moves", async () => {
+      const fileFromFields = await editing(create(WorkloadFieldsSchema, { image: IMAGE, allNodes: true, failover: Failover.MOVE }));
+      expect(radio("Every node").checked).toBe(true);
+      expect(screen.queryByRole("group", { name: "If its node goes away" })).toBeNull();
+      await fireEvent.click(radio("A number"));
+      expect(copiesBox().disabled).toBe(false);
+      expect(copiesBox().value).toBe("1");
+      expect(radio("Move to another node").checked).toBe(true);
+      expect(await sent(fileFromFields)).toMatchObject({ copies: 1, allNodes: false, failover: Failover.MOVE });
+    });
+
+    it("Only on these nodes offers each approved node by name, none pending, and writes the checked ones' IDs", async () => {
+      const fileFromFields = await editing(copiesOf(IMAGE, 1));
+      const boxes = within(nodeList()).getAllByRole("checkbox") as HTMLInputElement[];
+      expect(boxes.map((b) => b.labels?.[0]?.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+        "nuc-office linux/amd64",
+        "pi-attic linux/arm64",
+        "pi-garage linux/arm64",
+      ]);
+      expect(boxes.some((b) => b.checked)).toBe(false);
+      await fireEvent.click(nodeBox("pi-garage"));
+      await fireEvent.click(nodeBox("nuc-office"));
+      expect(nodeBox("pi-garage").checked).toBe(true);
+      expect((await sent(fileFromFields))?.nodes).toEqual([ELIGIBLE_ID, LEADER_ID]);
+    });
+
+    it("unchecking a node takes its ID out of the list", async () => {
+      const fileFromFields = await editing(
+        create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: [LEADER_ID, WORKER_ID] }),
+      );
+      expect(nodeBox("nuc-office").checked).toBe(true);
+      expect(nodeBox("pi-attic").checked).toBe(true);
+      expect(nodeBox("pi-garage").checked).toBe(false);
+      await fireEvent.click(nodeBox("nuc-office"));
+      expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
+    });
+
+    it("shows a node of the list the leader found removed by the start of its ID, and unchecking it takes it out", async () => {
+      const fileFromFields = await editing(
+        create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: [WORKER_ID, REMOVED_ID] }),
+        [REMOVED_ID],
+      );
+      const removed = nodeBox("removed node 5e0c93d1…");
+      expect(removed.checked).toBe(true);
+      expect(nodeBox("pi-attic").checked).toBe(true);
+      await fireEvent.click(removed);
+      expect(within(nodeList()).queryByRole("checkbox", { name: "removed node 5e0c93d1…" })).toBeNull();
+      expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
+    });
+
+    it("shows an ID of the list it cannot name by its start, without calling it removed, and unchecking it takes it out", async () => {
+      const fileFromFields = await editing(
+        create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: [WORKER_ID, UNKNOWN_ID] }),
+      );
+      const unknown = nodeBox("node 0a1b2c3d…");
+      expect(unknown.checked).toBe(true);
+      expect(within(nodeList()).queryByText(/removed/)).toBeNull();
+      await fireEvent.click(unknown);
+      expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
+      expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
     });
   });
 

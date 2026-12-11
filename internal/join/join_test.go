@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -57,6 +58,14 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
+// noRegistry is an image registry these tests never reach: they run no
+// container.
+type noRegistry struct{}
+
+func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error) {
+	return nil, errNoNetwork
+}
+
 // newLeader returns a new cluster's first node, closed when the test ends,
 // and its clock.
 func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
@@ -80,6 +89,7 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(fake),
+		Registry:   noRegistry{},
 		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(log),
 	})
@@ -315,6 +325,65 @@ func TestFalseRevealRejected(t *testing.T) {
 	}
 	_, err = core.Joins().JoinReveal(t.Context(), j.revealRequest())
 	wantCode(t, err, connect.CodeNotFound, "JoinStart")
+}
+
+// wantRemovedKey fails the test unless err is the refusal of a join that
+// presents a removed node's key: AlreadyExists, saying just that, and
+// join.ErrRemovedKey.
+func wantRemovedKey(t *testing.T, err error) {
+	t.Helper()
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok || ce.Code() != connect.CodeAlreadyExists || ce.Message() != "this machine's key belongs to a removed node" || !errors.Is(err, join.ErrRemovedKey) {
+		t.Fatalf("got %v, want AlreadyExists saying %q, which is join.ErrRemovedKey", err, "this machine's key belongs to a removed node")
+	}
+}
+
+// A join that presents a public key of a removed node, under an ID of its
+// own, is refused before it becomes pending (spec §5.5): JoinStart refuses
+// it, whichever of the three keys it is, and so does JoinReveal, once the
+// node whose key it presents was removed since its JoinStart. Neither writes
+// a record of the joining node.
+func TestJoinRefusesRemovedKey(t *testing.T) {
+	core, _ := newLeader(t)
+	gone := newJoiner(t)
+	putNode(t, core, recordstest.NodeOf(t, gone.id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+	if err := core.RemoveNode(gone.id.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, reuse := range map[string]func(keys *nodefiles.PublicKeys){
+		"certificate": func(keys *nodefiles.PublicKeys) { keys.Cert = gone.keys.Cert },
+		"wrapping":    func(keys *nodefiles.PublicKeys) { keys.Wrap = gone.keys.Wrap },
+		"web":         func(keys *nodefiles.PublicKeys) { keys.Web = gone.keys.Web },
+	} {
+		t.Run("JoinStart with the removed node's "+name+" key", func(t *testing.T) {
+			j := newJoiner(t)
+			reuse(&j.keys)
+			_, err := core.Joins().JoinStart(t.Context(), j.startRequest())
+			wantRemovedKey(t, err)
+			if r, ok := lookup(t, core, nodeKey(j.id.ID)); ok {
+				t.Fatalf("the refused join wrote %+v", r)
+			}
+		})
+	}
+
+	t.Run("JoinReveal once the node whose key it presents is removed", func(t *testing.T) {
+		member := newJoiner(t)
+		putNode(t, core, recordstest.NodeOf(t, member.id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
+		j := newJoiner(t)
+		j.keys.Web = member.keys.Web
+		if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
+			t.Fatal(err)
+		}
+		if err := core.RemoveNode(member.id.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err := core.Joins().JoinReveal(t.Context(), j.revealRequest())
+		wantRemovedKey(t, err)
+		if r, ok := lookup(t, core, nodeKey(j.id.ID)); ok {
+			t.Fatalf("the refused reveal wrote %+v", r)
+		}
+	})
 }
 
 // A JoinStart or JoinReveal for the ID of a node the store holds, or held, is

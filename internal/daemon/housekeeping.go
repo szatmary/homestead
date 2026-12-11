@@ -22,7 +22,9 @@ const housekeepingInterval = 60 * time.Second
 //   - pending-join expiry deletes each pending join an hour old
 //     (join.Server.ExpirePending, spec §11);
 //   - session sweep deletes the record of each session that has expired
-//     (auth.Service.SweepSessions, spec §15).
+//     (auth.Service.SweepSessions, spec §15);
+//   - removed-node trim trims each REMOVED record written before removal
+//     trimmed records (Core.trimOldRemoved, spec §5.5).
 //
 // It runs every job when this node begins leading and every
 // housekeepingInterval, and wrap housekeeping after every store change to a
@@ -87,13 +89,14 @@ type housekeepingJob struct {
 }
 
 // newHousekeeping returns the housekeeping of c, which holds h. Its jobs
-// write through c's own write path, Write and Delete.
+// write through c's own write path: Write, Delete and UpdateNode.
 func newHousekeeping(c *Core, h *holding) *housekeeping {
 	wraps := &secrets.Housekeeper{Store: h.store, Keyring: h.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete}
 	return &housekeeping{core: c, jobs: []*housekeepingJob{
 		c.newHousekeepingJob("wrap housekeeping", true, wraps.Run),
 		c.newHousekeepingJob("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
 		c.newHousekeepingJob("session sweep", false, func(context.Context) error { return c.auth.SweepSessions() }),
+		c.newHousekeepingJob("removed-node trim", false, func(context.Context) error { return c.trimOldRemoved(h.store) }),
 	}}
 }
 
