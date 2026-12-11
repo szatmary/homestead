@@ -71,10 +71,16 @@ describe("NodeRow", () => {
     expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("warns of a CA on an unencrypted disk, and only that", () => {
+  it("warns of a CA on an unencrypted disk, in a sentence that describes the box, and only that", () => {
     const flag = CA_ON_PLAIN_DISK_WARNING;
+    expect(flag).toBe(
+      "The CA is stored on a disk that isn't encrypted: anyone who takes the disk can read the CA key and secrets.",
+    );
     const { unmount } = render(NodeRow, { props: { node: checkedNode(eligibleNode()), history: [], nodes } });
-    expect(screen.getByText(flag)).toBeTruthy();
+    expect(cell("Disk encryption: not encrypted")).toBeTruthy();
+    const box = screen.getByRole("checkbox", { name: "Store CA" });
+    const described = (box.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(described.map((id) => document.getElementById(id)?.textContent?.trim())).toEqual(["pi-garage", `⚠ ${flag}`]);
     unmount();
     const encrypted = render(NodeRow, { props: { node: checkedNode(leaderNode()), history: [], nodes } });
     expect(screen.queryByText(flag)).toBeNull();

@@ -72,7 +72,12 @@
   </span>
   <span class="store-ca">
     {#if node.state === NodeState.APPROVED}
-      <StoreCaBox id="{uid}-store-ca" {node} {nodes} describedby="{uid}-name" />
+      <StoreCaBox
+        id="{uid}-store-ca"
+        {node}
+        {nodes}
+        describedby={plainCa ? `${uid}-name ${uid}-ca-warning` : `${uid}-name`}
+      />
       <!-- Beside the box, not around it (StoreCaBox). -->
       <label class="cell-label" for="{uid}-store-ca">Store CA</label>
     {/if}
@@ -93,9 +98,11 @@
   {:else}
     <span class="instead">no usage reported yet</span>
   {/if}
-  {#if plainCa}<p class="warning">{CA_ON_PLAIN_DISK_WARNING}</p>{/if}
-  {#if node.missingDataKey}<p class="warning">{MISSING_DATA_KEY_WARNING}</p>{/if}
-  {#if node.skewed}<p class="warning">{SKEWED_WARNING}</p>{/if}
+  {#if plainCa}
+    <p class="warning" id="{uid}-ca-warning"><span aria-hidden="true">⚠</span> {CA_ON_PLAIN_DISK_WARNING}</p>
+  {/if}
+  {#if node.missingDataKey}<p class="warning"><span aria-hidden="true">⚠</span> {MISSING_DATA_KEY_WARNING}</p>{/if}
+  {#if node.skewed}<p class="warning"><span aria-hidden="true">⚠</span> {SKEWED_WARNING}</p>{/if}
 </div>
 
 <style>
@@ -163,8 +170,9 @@
     color: var(--warn-text);
   }
 
-  .encryption.warn .value::before,
-  .warning::before {
+  /* Read out with the value, unlike the warnings' ⚠: here it is the one
+     sign besides the colour. */
+  .encryption.warn .value::before {
     content: "⚠ ";
   }
 
@@ -181,7 +189,8 @@
     color: var(--warn-text);
   }
 
-  /* Hidden, but read by a screen reader, while the header names the column. */
+  /* Hidden, but read by a screen reader, while the header names the column:
+     App's .visually-hidden, which the narrow list below undoes. */
   .cell-label {
     position: absolute;
     width: 1px;
@@ -191,7 +200,9 @@
     white-space: nowrap;
   }
 
+  /* The box's aria-label names it already: shown only on a narrow list. */
   label.cell-label {
+    display: none;
     margin: 0;
     font-weight: normal;
   }
@@ -226,6 +237,16 @@
 
     .trend {
       width: 4rem;
+    }
+
+    /* The warnings stay under the line with the box and the encryption. */
+    .usage,
+    .instead {
+      order: 1;
+    }
+
+    label.cell-label {
+      display: inline;
     }
 
     .cell-label {

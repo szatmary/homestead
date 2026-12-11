@@ -32,10 +32,11 @@
 <style>
   /* The columns of the header and of every row (NodeRow): state dot, name,
      role, version, disk encryption, Store CA, CPU and its trend, memory, disk
-     use and GPU. 58rem in all, with the gaps: a narrower list wraps each row
-     (NodeRow's container query, at 60rem with the rows' padding). */
+     use and GPU. 58rem in all with the gaps, 59.5rem with the rows' padding:
+     a list under 60rem wraps each row (NodeRow's container query). Memory
+     fits "999M of 999M" and "100G of 128G" on one line. */
   ul {
-    --node-columns: 0.75rem minmax(6rem, 1fr) 6.75rem 7.5rem 8rem 4.25rem 3rem 3.5rem 6.5rem 3.75rem 3rem;
+    --node-columns: 0.75rem minmax(6rem, 1fr) 6.75rem 7rem 8rem 4.25rem 3rem 3.5rem 7rem 3.75rem 3rem;
     --node-gap: 0.5rem;
     container: nodes / inline-size;
     margin: 0;

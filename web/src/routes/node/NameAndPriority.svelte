@@ -58,10 +58,21 @@
   <!-- The label is beside the box, not around it: the box's dialog must sit
        outside any label (StoreCaBox). A click on it clicks the box. -->
   <div class="store-ca">
-    <StoreCaBox id="{uid}-store-ca" {node} {nodes} disabled={call.running} />
+    <StoreCaBox
+      id="{uid}-store-ca"
+      {node}
+      {nodes}
+      describedby={caOnPlainDisk(node) ? `${uid}-ca-warning` : undefined}
+      disabled={call.running}
+    />
     <label for="{uid}-store-ca">Store CA</label>
   </div>
-  {#if caOnPlainDisk(node)}<p class="warning">{CA_ON_PLAIN_DISK_WARNING}</p>{/if}
+  {#if caOnPlainDisk(node)}
+    <div class="banner" id="{uid}-ca-warning">
+      <span aria-hidden="true">⚠</span>
+      <p>{CA_ON_PLAIN_DISK_WARNING}</p>
+    </div>
+  {/if}
   {#if stores}
     <label for="{uid}-priority">Priority</label>
     <select
@@ -93,19 +104,5 @@
 
   .store-ca label {
     display: inline;
-  }
-
-  .warning {
-    max-width: 40rem;
-    margin: 0.25rem 0 0.5rem;
-    padding: 0.4rem 0.75rem;
-    background: var(--warn-bg);
-    border-left: 3px solid var(--warn);
-    border-radius: var(--radius);
-    font-size: 0.875rem;
-  }
-
-  .warning::before {
-    content: "⚠ ";
   }
 </style>

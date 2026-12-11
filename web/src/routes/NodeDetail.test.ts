@@ -136,8 +136,11 @@ describe("NodeDetail", () => {
     cleanup();
     await renderNode(ELIGIBLE_ID);
     expect(encryption()).toBe("not encrypted");
+    // The warning describes the box, and comes right after it.
     const box = screen.getByRole("checkbox", { name: "Store CA" });
-    expect(screen.getByText(CA_ON_PLAIN_DISK_WARNING).previousElementSibling?.contains(box)).toBe(true);
+    const warning = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    expect(warning?.textContent?.trim()).toBe(`⚠ ${CA_ON_PLAIN_DISK_WARNING}`);
+    expect(warning?.previousElementSibling?.contains(box)).toBe(true);
   });
 
   it("does not warn for a worker, whose disk the CA is not on, and says why it can't tell", async () => {
