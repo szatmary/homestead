@@ -274,6 +274,24 @@ func TestHostPorts(t *testing.T) {
 	}
 }
 
+// Every port of a range counts, once, in the order the file first publishes
+// it: a range of every port among them.
+func TestHostPortsOfEveryPort(t *testing.T) {
+	file := "[Container]\nImage=r.io/x\nPublishPort=1-65535:1-65535\nPublishPort=80:80\nPublishPort=1-2:1-2/udp\n"
+	def, err := Check("x", []byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []HostPort
+	for p := 1; p <= 65535; p++ {
+		want = append(want, HostPort{uint16(p), "tcp"})
+	}
+	want = append(want, HostPort{1, "udp"}, HostPort{2, "udp"})
+	if !slices.Equal(def.Ports, want) {
+		t.Errorf("Check gives %d ports, want %d: every TCP port once, in order, then UDP 1 and 2", len(def.Ports), len(want))
+	}
+}
+
 func TestPublishPortRefusals(t *testing.T) {
 	for _, in := range []string{"abc:80", "8080:abc", "8080:80/icmp", "0:80", "9000-8000:80", "::1:8080:80", "65536:80", "", "1:2:3:4"} {
 		problemAt(t, []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"), 3, "PublishPort=")

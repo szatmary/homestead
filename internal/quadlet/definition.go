@@ -149,6 +149,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	var image string
 	var sawImage, sawExec bool
 	var ports []HostPort
+	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for _, l := range lines {
 		switch {
 		case l.kind != kindAssignment:
@@ -172,7 +173,8 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
 			}
 			for _, hp := range taken {
-				if !slices.Contains(ports, hp) {
+				if !published[hp] {
+					published[hp] = true
 					ports = append(ports, hp)
 				}
 			}
