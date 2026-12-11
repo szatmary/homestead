@@ -474,6 +474,30 @@ func TestCheckAcceptsTrimmedRemoved(t *testing.T) {
 	})
 }
 
+// RemovedNode keeps of a node's record what removal keeps (spec §5.5): its
+// id, its three public keys, the state REMOVED and removed_at; its name,
+// facts and settings go. What it returns passes Check, sticky.
+func TestRemovedNode(t *testing.T) {
+	id := uuid.New()
+	full := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	got := RemovedNode(full, at)
+	want := &pb.NodeRecord{
+		Id:            full.GetId(),
+		CertPublicKey: full.GetCertPublicKey(),
+		WrapPublicKey: full.GetWrapPublicKey(),
+		WebPublicKey:  full.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_REMOVED,
+		RemovedAt:     timestamppb.New(at),
+	}
+	if !proto.Equal(got, want) {
+		t.Errorf("RemovedNode = %v, want %v", got, want)
+	}
+	if err := Check(store.Record{Key: store.Key{Kind: store.KindNode, ID: id.String()}, Value: encode(t, got), Sticky: true}); err != nil {
+		t.Errorf("the removed record fails Check: %v", err)
+	}
+}
+
 func TestCheckSettings(t *testing.T) {
 	setting := func(name, value string) store.Record {
 		return store.Record{Key: store.Key{Kind: store.KindSetting, ID: name}, Value: encode(t, &pb.SettingRecord{Name: name, Value: value})}

@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -121,7 +122,7 @@ func TestMemberViewOwnStatus(t *testing.T) {
 			return recordstest.Node(t, self, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL)
 		}, pb.Priority_PRIORITY_NEVER, false},
 		{"removed, trimmed", func(self uuid.UUID) *pb.NodeRecord {
-			return trimRemoved(recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL), start)
+			return records.RemovedNode(recordstest.Node(t, self, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL), start)
 		}, pb.Priority_PRIORITY_NEVER, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

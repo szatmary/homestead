@@ -458,10 +458,26 @@ func checkNode(id string, n *pb.NodeRecord) error {
 	return fmt.Errorf("invalid state %v", n.GetState())
 }
 
+// RemovedNode returns the record of rec's node as removal leaves it, removed
+// at at (spec §5.5): its ID, its three public keys, which refuse the machine
+// for good, the state REMOVED, and removed_at. Its name, facts and settings
+// go. A REMOVED record is written sticky (Check).
+func RemovedNode(rec *pb.NodeRecord, at time.Time) *pb.NodeRecord {
+	return &pb.NodeRecord{
+		Id:            rec.GetId(),
+		CertPublicKey: rec.GetCertPublicKey(),
+		WrapPublicKey: rec.GetWrapPublicKey(),
+		WebPublicKey:  rec.GetWebPublicKey(),
+		State:         pb.NodeState_NODE_STATE_REMOVED,
+		RemovedAt:     timestamppb.New(at),
+	}
+}
+
 // checkTrimmed applies Check's rules of a trimmed record, as removal leaves
 // it (spec §5.5), to n, a node record with removed_at: n is REMOVED, its
 // removed_at is a valid time, and it carries nothing but its id, its three
-// public keys, each parsing as its kind, its state and removed_at.
+// public keys, each parsing as its kind, its state and removed_at: it is
+// what RemovedNode makes of it.
 func checkTrimmed(n *pb.NodeRecord) error {
 	if n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
 		return fmt.Errorf("it is %v, and carries removed_at, which only a REMOVED record carries", n.GetState())
@@ -469,15 +485,7 @@ func checkTrimmed(n *pb.NodeRecord) error {
 	if err := checkTime("removed_at", n.GetRemovedAt()); err != nil {
 		return err
 	}
-	trimmed := &pb.NodeRecord{
-		Id:            n.GetId(),
-		CertPublicKey: n.GetCertPublicKey(),
-		WrapPublicKey: n.GetWrapPublicKey(),
-		WebPublicKey:  n.GetWebPublicKey(),
-		State:         n.GetState(),
-		RemovedAt:     n.GetRemovedAt(),
-	}
-	if !proto.Equal(n, trimmed) {
+	if !proto.Equal(n, RemovedNode(n, n.GetRemovedAt().AsTime())) {
 		return errors.New("it is REMOVED, with removed_at, and carries more than removal leaves of a record: its id, its three public keys, its state and removed_at")
 	}
 	return checkNodeKeys(n)

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/join"
@@ -141,12 +140,12 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 
 // RemoveNode records node id, an APPROVED member, as REMOVED, if this node
 // leads (spec §12, "Leaving and removal"). Its record is trimmed
-// (trimRemoved), and sticky, as records.Check requires of every REMOVED
-// record and of no other: it wins against every version that is not REMOVED,
-// whatever its stamp (store.Wins), so only a later REMOVED version replaces
-// it, as trimOldRemoved's does. Every peer then refuses the node as removed,
-// the node deletes its cluster files as it finds out (removed), and the
-// leader's housekeeping deletes its wrap.
+// (records.RemovedNode), and sticky, as records.Check requires of every
+// REMOVED record and of no other: it wins against every version that is not
+// REMOVED, whatever its stamp (store.Wins), so only a later REMOVED version
+// replaces it, as trimOldRemoved's does. Every peer then refuses the node as
+// removed, the node deletes its cluster files as it finds out (removed), and
+// the leader's housekeeping deletes its wrap.
 //
 // It is under both rules of spec §12, as UpdateMember's NEVER is. A node that
 // is not an APPROVED member is refused with ErrNotApproved, as UpdateMember
@@ -171,7 +170,7 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 		}
 		switch current.GetState() {
 		case pb.NodeState_NODE_STATE_APPROVED:
-			return trimRemoved(current, at), nil
+			return records.RemovedNode(current, at), nil
 		case pb.NodeState_NODE_STATE_REMOVED:
 			return nil, fmt.Errorf("%w: remove node %s: %w", ErrNotApproved, id, join.ErrRemovedAlready)
 		case pb.NodeState_NODE_STATE_PENDING:
@@ -181,25 +180,10 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// trimRemoved returns the record of rec's node as removal leaves it, removed
-// at at (spec §5.5): its ID, its three public keys, which refuse the machine
-// for good, the state REMOVED, and removed_at. Its name, facts and settings
-// go.
-func trimRemoved(rec *pb.NodeRecord, at time.Time) *pb.NodeRecord {
-	return &pb.NodeRecord{
-		Id:            rec.GetId(),
-		CertPublicKey: rec.GetCertPublicKey(),
-		WrapPublicKey: rec.GetWrapPublicKey(),
-		WebPublicKey:  rec.GetWebPublicKey(),
-		State:         pb.NodeState_NODE_STATE_REMOVED,
-		RemovedAt:     timestamppb.New(at),
-	}
-}
-
 // trimOldRemoved trims each REMOVED record of s written before removal
 // trimmed records, which carries no removed_at (records.Check), as
-// RemoveNode now does (trimRemoved), with removed_at the wall time of the
-// record's stamp, when its removal was written. The leader's housekeeping
+// RemoveNode now does (records.RemovedNode), with removed_at the wall time of
+// the record's stamp, when its removal was written. The leader's housekeeping
 // runs it; a record trimmed already is left as it is, so a run that finds
 // none writes nothing. It tries every one, and returns the errors of the
 // writes that failed. A node record that records.Check refuses, which no
@@ -225,7 +209,7 @@ func (c *Core) trimOldRemoved(s *store.Store) error {
 			if !untrimmed(current) {
 				return current, nil // trimmed since the look: left as it is
 			}
-			return trimRemoved(current, at), nil
+			return records.RemovedNode(current, at), nil
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("daemon: trim the record of removed node %s: %w", n.GetId(), err))
