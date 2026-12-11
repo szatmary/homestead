@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
@@ -491,7 +489,8 @@ type pairedCalls interface {
 }
 
 // pairedServiceOf returns the paired storage calls of node id: this node's
-// own storage server, or a StorageService client over the node client.
+// own storage server, or a StorageService client over the node client
+// (storage.NewServiceClient).
 func (c *Core) pairedServiceOf(id uuid.UUID) (pairedCalls, error) {
 	if id == c.id.ID {
 		return c.storageServer, nil
@@ -500,5 +499,5 @@ func (c *Core) pairedServiceOf(id uuid.UUID) (pairedCalls, error) {
 	if !ok {
 		return nil, fmt.Errorf("daemon: the address of %s isn't known", c.nodeLabel(id))
 	}
-	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(client, baseURL))), nil
+	return storage.NewServiceClient(client, baseURL), nil
 }

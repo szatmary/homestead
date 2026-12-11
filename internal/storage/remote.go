@@ -133,10 +133,11 @@ func newNodeClients(cert transport.CertSource, verify transport.PeerVerifier) *n
 	return &nodeClients{quic: transport.NodeH3Client(cert, verify), tcp: transport.NodeClient(&net.Dialer{}, cert, verify)}
 }
 
-// storageService is the StorageService at address, called with h, without
+// NewServiceClient returns a client of the StorageService at baseURL, called
+// with h. Every StorageService client is made here, so that none uses
 // compression: on a Pi, the CPU is what's short.
-func storageService(h *http.Client, address string) pbconnect.StorageServiceClient {
-	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, "https://"+address, connecthttp.WithCompressors())))
+func NewServiceClient(h *http.Client, baseURL string) pbconnect.StorageServiceClient {
+	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, baseURL, connecthttp.WithCompressors())))
 }
 
 // holdStatus is how a remote's hold on its record stands.
@@ -284,7 +285,7 @@ func (r *remote) hold(ctx context.Context, address string, paths []string) {
 func (r *remote) open(ctx context.Context, address string, req *pb.StorageServiceHoldRequest) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, pbconnect.StorageServiceClient, error) {
 	overQUIC, stopQUIC := context.WithCancelCause(ctx)
 	slow := time.AfterFunc(quicWait, func() { stopQUIC(fmt.Errorf("storage: no answer over QUIC within %v", quicWait)) })
-	service := storageService(r.clients.quic, address)
+	service := NewServiceClient(r.clients.quic, "https://"+address)
 	stream, first, quicErr := r.openHold(overQUIC, service, req)
 	inTime := slow.Stop()
 	if inTime && answered(quicErr) {
@@ -310,7 +311,7 @@ func (r *remote) open(ctx context.Context, address string, req *pb.StorageServic
 	// after the call that began it gives up, keeping its failure for the
 	// next call. Drop it, so the next Hold tries QUIC afresh.
 	r.clients.quic.CloseIdleConnections()
-	service = storageService(r.clients.tcp, address)
+	service = NewServiceClient(r.clients.tcp, "https://"+address)
 	stream, first, err := r.openHold(ctx, service, req)
 	if answered(err) {
 		r.useTCP(ctx, address, quicErr)

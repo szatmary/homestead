@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"syscall"
 	"testing"
@@ -58,6 +60,36 @@ func (r *remoteTest) waitHeld(t *testing.T) holdStatus {
 // lstat is an LSTAT of the /data folder itself, as its mount makes one.
 func (r *remoteTest) lstat(ctx context.Context) *pb.StorageServiceCallResponse {
 	return r.remote.folder("/data").call(ctx, &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: "."})
+}
+
+// A StorageService client asks for no compression, on a unary call or a
+// stream: on a Pi, the CPU is what's short.
+func TestServiceClientAsksForNoCompression(t *testing.T) {
+	headers := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Clone()
+		http.Error(w, "the test answers nothing", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	service := NewServiceClient(srv.Client(), srv.URL)
+	if _, err := service.Prepare(t.Context(), &pb.StorageServicePrepareRequest{}); err == nil {
+		t.Fatal("Prepare = nil, want the test server's refusal")
+	}
+	stream, err := service.Hold(t.Context(), &pb.StorageServiceHoldRequest{})
+	if err == nil {
+		_, err = stream.Receive()
+	}
+	if err == nil {
+		t.Fatal("Hold = nil, want the test server's refusal")
+	}
+	for range 2 {
+		h := <-headers
+		for _, key := range []string{"Accept-Encoding", "Connect-Accept-Encoding", "Grpc-Accept-Encoding", "Content-Encoding", "Connect-Content-Encoding"} {
+			if v := h.Get(key); strings.Contains(v, "gzip") {
+				t.Errorf("a call has %s: %s, want no compression", key, v)
+			}
+		}
+	}
 }
 
 func TestHoldUsesQUIC(t *testing.T) {

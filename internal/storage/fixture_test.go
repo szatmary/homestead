@@ -239,7 +239,7 @@ func portOf(t *testing.T, addr string) string {
 // HTTP/2.
 func (c *testCluster) storageClient(n *testNode, addr string) pbconnect.StorageServiceClient {
 	h := transport.NodeClient(&net.Dialer{}, n.source, c.verify)
-	return pbconnect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(h, "https://"+addr)))
+	return NewServiceClient(h, "https://"+addr)
 }
 
 // patience bounds a wait for something done in the background.
