@@ -94,19 +94,24 @@ func TestRulesOnlyAddACL(t *testing.T) {
 }
 
 // A share whose device this machine refuses, as the fix reads it, gets no
-// rule, whatever the daemon says.
+// rule, whatever the daemon says; nor does a share that fails Check, though
+// a device here reports its values.
 func TestPlanFixRefusesRefusedDevice(t *testing.T) {
 	disk := Device{Kind: KindOther, Name: "mmc0:aaaa", Path: "platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:aaaa", Refused: "a disk"}
 	keyboard := Device{Kind: KindUSB, Name: "USB Keyboard", Path: "platform/soc/3f980000.usb/usb1/1-1/1-1.5", Vendor: "046d", Product: "c31c", Port: "1-1.5", Refused: "a keyboard or mouse"}
+	quoted := sdr
+	quoted.Serial = `0001"`
+	bad := Share{Name: "sdr", Node: nodeA, Vendor: "0bda", Product: "2838", Serial: `0001"`}
 	shares := []Share{
 		{Name: "disk", Node: nodeA, Path: disk.Path},
 		{Name: "keys", Node: nodeA, Vendor: "046d", Product: "c31c", Port: "1-1.5"},
+		bad,
 	}
-	f := PlanFix(shares, []Device{disk, keyboard}, noACLs(), nil)
+	f := PlanFix(shares, []Device{disk, keyboard, quoted}, noACLs(), nil)
 	if f.Rules != nil || f.Trigger != nil {
 		t.Errorf("a refused device got rules %q, triggers %q", f.Rules, f.Trigger)
 	}
-	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse"}; !slices.Equal(f.Lines, want) {
+	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse", bad.Check().Error()}; !slices.Equal(f.Lines, want) {
 		t.Errorf("Lines = %q, want %q", f.Lines, want)
 	}
 }
