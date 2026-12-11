@@ -106,6 +106,15 @@ func TestAllowVolumeSources(t *testing.T) {
 	}
 }
 
+// A source in /dev is refused, pointing at Device=, which gives a container
+// a shared device; a path that only starts with /dev is not in it.
+func TestAllowRefusesDev(t *testing.T) {
+	for _, l := range []string{"Volume=/dev/dri:/dev/dri", "Volume=/dev:/x", "Mount=type=bind,source=/dev/ttyUSB0,destination=/x"} {
+		wantRefused(t, l, containerWith(l), 3, l+" is not allowed: a source under /dev: use Device=", dataDir)
+	}
+	wantAllowed(t, "/dev-data", containerWith("Volume=/dev-data:/d"), dataDir)
+}
+
 func TestAllowSeveralDataDirs(t *testing.T) {
 	wantRefused(t, "second data dir", containerWith("Volume=/srv/hs/x:/x"), 3, "Volume=", "/var/lib/homestead", "/srv/hs")
 }

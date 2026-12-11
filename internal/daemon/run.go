@@ -151,6 +151,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		return nil
 	})
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
+	tasks.start("devices", func() error { return c.sampleDevices(ctx) })
 	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
@@ -476,15 +477,16 @@ func (c *Core) selfStatus() membership.Status {
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
+	s.Devices = c.latestDevices()
 	return s
 }
 
 // watchStore takes in every record stored while the node runs (applied),
 // until ctx ends. It wakes housekeeping after each change to a node,
 // workload or paired record, or a key wrap, and the placer after each change
-// to a workload, node or assignment record. A record it cannot take in is an
-// error: the node's member view, keyring, or probation period would no longer
-// match its store.
+// to a workload, node, assignment or device record. A record it cannot take
+// in is an error: the node's member view, keyring, or probation period would
+// no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
 		select {
@@ -506,7 +508,7 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindWorkload:
 				c.wakeHousekeeping()
 				c.wakePlacer()
-			case store.KindAssignment:
+			case store.KindAssignment, store.KindDevice:
 				c.wakePlacer()
 			}
 		}

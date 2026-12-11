@@ -120,7 +120,7 @@ func (p *placementReader) pairedProblems(mounts []mount) Problems {
 	case len(p.pairedPaths) == 0 && p.pairedNodeLine != 0:
 		problems = append(problems, Problem{p.pairedNodeLine, "PairedStorageNode= needs PairedStorage="})
 	}
-	if len(p.pairedPaths) > 0 && p.copies != 0 && (p.placement.All || p.placement.Copies != 1) {
+	if len(p.pairedPaths) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "PairedStorage= needs Copies=1"})
 	}
 	for _, kept := range p.pairedPaths {

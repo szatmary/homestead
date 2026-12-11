@@ -326,12 +326,16 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //   - assignment: its value is at most 64 KiB (maxAssignmentRecordBytes) and
 //     decodes; it is stored under its name, which follows quadlet.CheckName;
 //     its nodes, its unplaced nodes and its removed nodes are each a UUID,
-//     its nodes none twice; and each unplaced node has a reason.
+//     its nodes none twice; each unplaced node has a reason; and each of
+//     its devices is a share that devices.ShareFromProto takes.
 //   - paired: its value is at most quadlet.MaxFileBytes plus 1 KiB
 //     (maxPairedRecordBytes) and decodes; it is stored under a canonical
 //     UUID; its container follows quadlet.CheckName; its node is a
 //     canonical UUID other than the nil UUID; and each created path is
 //     absolute, clean, not /, and listed once.
+//   - device: its value is at most 8 KiB (maxDeviceRecordBytes) and decodes;
+//     it is a share that devices.ShareFromProto takes; and it is stored
+//     under its name.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -361,6 +365,8 @@ func Check(r store.Record) error {
 		_, err = CheckedAssignment(r)
 	case store.KindPaired:
 		_, err = CheckedPaired(r)
+	case store.KindDevice:
+		_, err = CheckedDevice(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

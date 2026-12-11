@@ -262,7 +262,8 @@ func refuseMount(value string, dataDirs []string) string {
 }
 
 // refuseSource returns why src may not be the source of a volume or a bind
-// mount, or "".
+// mount, or "". A device node in /dev is given through Device=, which
+// shares it with containers.
 func refuseSource(src string, dataDirs []string) string {
 	switch {
 	case strings.ContainsAny(src, "%$"):
@@ -273,6 +274,9 @@ func refuseSource(src string, dataDirs []string) string {
 		return "a source must be an absolute path"
 	}
 	clean := filepath.Clean(src)
+	if clean == "/dev" || isInside(clean, "/dev") {
+		return "a source under /dev: use Device="
+	}
 	for _, dir := range dataDirs {
 		dir = filepath.Clean(dir)
 		if clean == dir || isInside(dir, clean) || isInside(clean, dir) {

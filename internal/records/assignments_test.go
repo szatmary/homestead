@@ -1,12 +1,14 @@
 package records
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -69,6 +71,28 @@ func TestAssignmentsSortedAndLive(t *testing.T) {
 	}
 	if want := []uuid.UUID{a, b}; len(got[0].Nodes) != 2 || got[0].Nodes[0] != want[0] || got[0].Nodes[1] != want[1] {
 		t.Fatalf("alpha's nodes = %v, want %v, in order", got[0].Nodes, want)
+	}
+}
+
+// An assignment carries the shares its container names, each checked as a
+// device record is.
+func TestAssignmentDevicesRoundTrip(t *testing.T) {
+	gpu := devices.Share{Name: "gpu", Node: uuid.New(), Path: "pci0000:00/0000:00:02.0", Many: true}
+	r, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{devices.ShareToProto(gpu), devices.ShareToProto(sdr)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := CheckedAssignment(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []devices.Share{gpu, sdr}; !slices.Equal(a.Devices, want) {
+		t.Errorf("the assignment's devices = %+v, want %+v, in order", a.Devices, want)
+	}
+	bad := devices.ShareToProto(sdr)
+	bad.Port = "1-1"
+	if _, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{bad}}); err == nil || !strings.Contains(err.Error(), "two kinds of identity") {
+		t.Errorf("AssignmentRecord of a share with two identities = %v, want Check's error", err)
 	}
 }
 

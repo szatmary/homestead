@@ -108,11 +108,12 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file, and what the file says. A definition
 // that breaks a rule, or whose Nodes= or PairedStorageNode= names a node that
-// is no APPROVED member, or whose PairedStorageNode= names a Mac, or that
-// uses a key or value quadlet.Allow refuses, is InvalidArgument.
-// The node check is made here, as the container is saved, and not by
-// records.Check: a node a container names may be removed later, and the
-// record must still be accepted from the other nodes then.
+// is no APPROVED member, or whose Device= names no share, or whose
+// PairedStorageNode= names a Mac, or that uses a key or value quadlet.Allow
+// refuses, is InvalidArgument. The node and share checks are made here, as
+// the container is saved, and not by records.Check: a node a container
+// names may be removed later, and a share unshared, and the record must
+// still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, quadlet.Definition, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
@@ -139,6 +140,15 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 	for _, id := range def.Placement.Nodes {
 		if _, err := approved(id); err != nil {
 			return nil, quadlet.Definition{}, err
+		}
+	}
+	for _, name := range def.Devices {
+		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: name})
+		if err != nil {
+			return nil, quadlet.Definition{}, err
+		}
+		if !ok {
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device is shared as %s", name)
 		}
 	}
 	if def.Paired.Node != uuid.Nil {
@@ -649,6 +659,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Copies:   f.GetCopies(),
 		AllNodes: f.GetAllNodes(),
 		Nodes:    f.GetNodes(),
+		Devices:  f.GetDevices(),
 
 		PairedPaths: f.GetPairedPaths(),
 		PairedNode:  f.GetPairedNode(),
@@ -690,7 +701,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, PairedPaths: f.PairedPaths, PairedNode: f.PairedNode}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, PairedPaths: f.PairedPaths, PairedNode: f.PairedNode}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

@@ -455,3 +455,49 @@ func TestMoveSpareMustBeHealthy(t *testing.T) {
 		})
 	}
 }
+
+// A container runs only where its device is: the other nodes say why.
+func TestPlaceFollowsDevice(t *testing.T) {
+	c := ctr("jellyfin", 0, 1)
+	c.Devices = []Device{{Share: "gpu", Node: id(2), Many: true}}
+	d := Place([]Node{node(1), node(2), node(3)}, []Container{c})["jellyfin"]
+	wantNodes(t, d, 2)
+	wantReason(t, d, 1, "doesn't have the device gpu")
+	wantReason(t, d, 3, "doesn't have the device gpu")
+}
+
+// A container whose device waits runs nowhere, and every node gives the
+// reason it waits.
+func TestPlaceWaitsForDevice(t *testing.T) {
+	c := ctr("adsb", 0, 1)
+	c.Assigned = ids(1)
+	c.Devices = []Device{{Share: "sdr", Waiting: "waiting for the device sdr"}}
+	d := Place([]Node{node(1), node(2)}, []Container{c})["adsb"]
+	wantNodes(t, d)
+	wantReason(t, d, 1, "waiting for the device sdr")
+	wantReason(t, d, 2, "waiting for the device sdr")
+}
+
+// A device one container may use at a time goes to the earliest created of
+// those that name it.
+func TestPlaceOneUseFirstCreated(t *testing.T) {
+	sdr := []Device{{Share: "sdr", Node: id(1)}}
+	adsb, radio := ctr("adsb", 0, 1), ctr("radio", 1, 1)
+	adsb.Devices, radio.Devices = sdr, sdr
+	radio.Assigned = ids(1)
+	d := Place([]Node{node(1), node(2)}, []Container{radio, adsb})
+	wantNodes(t, d["adsb"], 1)
+	wantNodes(t, d["radio"])
+	wantReason(t, d["radio"], 1, "sdr is used by adsb")
+	wantReason(t, d["radio"], 2, "doesn't have the device sdr")
+}
+
+// A device many containers may use runs them all.
+func TestPlaceManyShared(t *testing.T) {
+	gpu := []Device{{Share: "gpu", Node: id(1), Many: true}}
+	jellyfin, plex := ctr("jellyfin", 0, 1), ctr("plex", 1, 1)
+	jellyfin.Devices, plex.Devices = gpu, gpu
+	d := Place([]Node{node(1), node(2)}, []Container{jellyfin, plex})
+	wantNodes(t, d["jellyfin"], 1)
+	wantNodes(t, d["plex"], 1)
+}

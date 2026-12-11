@@ -54,6 +54,8 @@
 //     to nodes, and Move, which takes a waiting copy off its node;
 //   - platforms.go: the leader's reads of the platforms of the containers'
 //     images, which the placer places them by;
+//   - devices.go: this node's devices, as it reads them, and the devices
+//     the placer places containers by;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
 //   - paired.go: paired storage: the storage-client that mounts it for this
@@ -83,6 +85,7 @@ import (
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
@@ -400,6 +403,12 @@ type Core struct {
 	checksMu sync.Mutex
 	checks   []doctor.Check
 	checked  bool
+	// deviceList is this node's devices, as the latest read that worked
+	// found them, which the heartbeats carry: none before the first
+	// (readDevices). deviceReads logs the reads that fail.
+	deviceMu    sync.Mutex
+	deviceList  []devices.Device
+	deviceReads *failurelog.Log[struct{}]
 }
 
 // NewCore returns the Core for cfg.DataDir. With no identity there it is
@@ -444,6 +453,7 @@ func NewCore(cfg Config) (*Core, error) {
 		promotions:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
 		renewals:          failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		placements:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	c.paired = newPairedStorage(c)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.paired, cfg.Clock, cfg.Log)

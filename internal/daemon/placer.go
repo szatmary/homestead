@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/placement"
@@ -32,13 +33,13 @@ import (
 // by, are read apart from the passes (platforms.go).
 
 // runPlacer runs the placer's passes (placeOnce) until ctx ends: one at
-// once, then one after each store change to a workload, node or assignment
-// record, and after each read of an image's platforms (wakePlacer), after
-// each change of the Table, which brings a node's connection
+// once, then one after each store change to a workload, node, assignment or
+// device record, and after each read of an image's platforms (wakePlacer),
+// after each change of the Table, which brings a node's connection
 // (membership.Table.OnChange), and every membership.Interval, which brings
-// what the Table does not announce: the Doctor's results in the heartbeats,
-// and the time a node has been disconnected (spec §5.4). A pass on a node
-// that does not lead does nothing.
+// what the Table does not announce: the Doctor's results and the devices in
+// the heartbeats, and the time a node has been disconnected (spec §5.4). A
+// pass on a node that does not lead does nothing.
 //
 // Passes never overlap. Each answers every wake-up and tick before it
 // starts: those that come while it runs ask for one pass more, not one each.
@@ -199,6 +200,8 @@ type placementInput struct {
 	assignments map[string]records.Assignment // the assignment record of each container that has one, and of any that is gone, by name
 	nodes       []placement.Node              // the approved nodes (placementNodes)
 	removed     map[uuid.UUID]bool            // the IDs of the REMOVED nodes
+	shares      map[string]devices.Share      // every share, by name
+	listings    []devices.Listing             // the devices of the nodes (deviceListings)
 }
 
 // readPlacementInput returns what a pass places from now, if this node leads,
@@ -233,7 +236,18 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 	if err != nil {
 		return placementInput{}, err
 	}
-	return placementInput{now: now, workloads: ws, assignments: assignments, nodes: nodes, removed: removed}, nil
+	ds, err := records.Devices(s)
+	if err != nil {
+		return placementInput{}, fmt.Errorf("daemon: load the device records: %w", err)
+	}
+	shares := make(map[string]devices.Share, len(ds))
+	for _, d := range ds {
+		shares[d.Name] = d
+	}
+	return placementInput{
+		now: now, workloads: ws, assignments: assignments, nodes: nodes, removed: removed,
+		shares: shares, listings: c.deviceListings(nodes),
+	}, nil
 }
 
 // forgetLeading drops what this node knows only while it leads: when it began
@@ -318,10 +332,12 @@ type moveOff struct {
 // placeAll is one pass, from in (spec §5.2–§5.5). It places every container
 // (placement.Place), with move's copy left off its node, by the platforms its
 // assignment record holds, or by the read of its image's that is done since
-// (nextPlatforms); writes each container's assignment record whose content
-// changed; deletes each assignment record whose container is gone; and asks
-// for the reads of image platforms that are due (platformsDue), which it does
-// not wait for. It returns the decisions, by container name.
+// (nextPlatforms), and by where its devices are (placementDevices); writes
+// each container's assignment record whose content changed, with the shares
+// its Device= lines name; deletes each assignment record whose container is
+// gone; and asks for the reads of image platforms that are due
+// (platformsDue), which it does not wait for. It returns the decisions, by
+// container name.
 //
 // A write that fails, as one does once this node no longer leads, ends the
 // pass, with its error: the next pass writes what is left, the reads this one
@@ -354,6 +370,7 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			Platforms:      platformsFrom(rec.GetPlatforms()),
 			PlatformsKnown: rec.GetPlatformsRead() != nil,
 			Assigned:       current.Nodes,
+			Devices:        placementDevices(w.Devices, in.shares, in.listings, c.nodeLabel),
 		}
 		if w.Name == move.name {
 			containers[i].Exclude = move.from
@@ -379,6 +396,11 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 		for _, id := range w.Placement.Nodes {
 			if in.removed[id] {
 				rec.RemovedNodes = append(rec.RemovedNodes, id.String())
+			}
+		}
+		for _, name := range w.Devices {
+			if s, ok := in.shares[name]; ok {
+				rec.Devices = append(rec.Devices, devices.ShareToProto(s))
 			}
 		}
 		if current, ok := in.assignments[w.Name]; ok && proto.Equal(rec, current.Rec) {

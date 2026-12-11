@@ -583,6 +583,70 @@ func TestFieldsPairedRoundTrip(t *testing.T) {
 	}
 }
 
+// Device= lines are a field: read in order, left alone when unchanged, and
+// edited a line each. A new file has them after Failover=; fields that
+// break a rule of Device= are refused, as the file would be.
+func TestFieldsDevicesRoundTrip(t *testing.T) {
+	const file = "[Homestead]\nCopies=1\nDevice=gpu\n# keep\nDevice=sdr\n\n[Container]\nImage=r.io/x\n"
+	f, _, err := FieldsFromFile([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.Devices, []string{"gpu", "sdr"}) {
+		t.Fatalf("fields = %+v; want the devices gpu, sdr", f)
+	}
+	edit := func(names ...string) string {
+		g := f
+		g.Devices = names
+		got, err := FileFromFields(g, []byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if got := edit("gpu", "sdr"); got != file {
+		t.Errorf("no change: got %q", got)
+	}
+	if got, want := edit("gpu", "sdr", "zigbee"), "[Homestead]\nCopies=1\nDevice=gpu\n# keep\nDevice=sdr\nDevice=zigbee\n\n[Container]\nImage=r.io/x\n"; got != want {
+		t.Errorf("a device added: got %q; want %q", got, want)
+	}
+	if got, want := edit("sdr"), "[Homestead]\nCopies=1\n# keep\nDevice=sdr\n\n[Container]\nImage=r.io/x\n"; got != want {
+		t.Errorf("a device dropped: got %q; want %q", got, want)
+	}
+	if got, want := edit(), "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n"; got != want {
+		t.Errorf("no devices: got %q; want %q", got, want)
+	}
+
+	plain := "[Homestead]\nCopies=1\n[Container]\nImage=r.io/x\n"
+	g, _, err := FieldsFromFile([]byte(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Devices, g.Failover = []string{"gpu"}, FailoverStay
+	got, err := FileFromFields(g, []byte(plain))
+	if want := "[Homestead]\nCopies=1\nFailover=stay\nDevice=gpu\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
+		t.Errorf("keys added: got %q, %v; want %q", got, err, want)
+	}
+	fresh, err := FileFromFields(g, nil)
+	if want := "[Homestead]\nCopies=1\nFailover=stay\nDevice=gpu\n\n[Container]\nImage=r.io/x\n"; err != nil || string(fresh) != want {
+		t.Errorf("new file: got %q, %v; want %q", fresh, err, want)
+	}
+
+	for want, f := range map[string]Fields{
+		"Device=gpu is named twice":                    {Image: "r.io/x", Copies: 1, Devices: []string{"gpu", "gpu"}},
+		"Device= needs Copies=1":                       {Image: "r.io/x", Copies: 2, Devices: []string{"gpu"}},
+		"Device=Bad_Name: container name \"Bad_Name\"": {Image: "r.io/x", Copies: 1, Devices: []string{"Bad_Name"}},
+	} {
+		if _, err := FileFromFields(f, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("FileFromFields(%+v) = %v; want a problem saying %q", f, err, want)
+		}
+	}
+	all := Fields{Image: "r.io/x", AllNodes: true, Devices: []string{"gpu"}}
+	if _, err := FileFromFields(all, nil); err == nil || !strings.Contains(err.Error(), "Device= needs Copies=1") {
+		t.Errorf("FileFromFields(%+v) = %v; want Device= needs Copies=1", all, err)
+	}
+}
+
 func TestCheckFieldsPaired(t *testing.T) {
 	base := Fields{Image: "r.io/x", Copies: 1}
 	for name, f := range map[string]Fields{
