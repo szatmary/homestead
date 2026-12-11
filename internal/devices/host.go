@@ -196,21 +196,14 @@ func (h Host) Lacks(d Device) (Lack, error) {
 }
 
 // NamespaceID returns the ID that the host's group gid has in a user
-// namespace whose gid_map is gidMap, lines of "inside host count". ok is
-// false when the map doesn't hold gid.
+// namespace whose gid_map is gidMap, lines of "inside host count"; any other
+// line, as a warning on stderr, is skipped. ok is false when the map doesn't
+// hold gid.
 func NamespaceID(gidMap []byte, gid uint32) (id uint32, ok bool) {
 	for line := range strings.Lines(string(gidMap)) {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
+		n, ok := mapLine(line)
+		if !ok {
 			continue
-		}
-		var n [3]uint64
-		for i, f := range fields {
-			v, err := strconv.ParseUint(f, 10, 32)
-			if err != nil {
-				return 0, false
-			}
-			n[i] = v
 		}
 		inside, host, count := n[0], n[1], n[2]
 		if uint64(gid) >= host && uint64(gid) < host+count {
@@ -218,4 +211,21 @@ func NamespaceID(gidMap []byte, gid uint32) (id uint32, ok bool) {
 		}
 	}
 	return 0, false
+}
+
+// mapLine returns the three numbers of a gid_map line; ok is false for a line
+// that isn't one.
+func mapLine(line string) (n [3]uint64, ok bool) {
+	fields := strings.Fields(line)
+	if len(fields) != 3 {
+		return n, false
+	}
+	for i, f := range fields {
+		v, err := strconv.ParseUint(f, 10, 32)
+		if err != nil {
+			return n, false
+		}
+		n[i] = v
+	}
+	return n, true
 }

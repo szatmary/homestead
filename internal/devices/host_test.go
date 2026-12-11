@@ -132,6 +132,13 @@ func TestNamespaceID(t *testing.T) {
 	if _, ok := NamespaceID(gidMap, 991); ok {
 		t.Error("NamespaceID found a group the map doesn't hold")
 	}
+
+	// Lines that aren't the map's, as a warning on stderr, are skipped,
+	// whatever their number of words.
+	warned := append([]byte("WARN[0000] cgroupv2 missing\nWARN[0000] no systemd user session here\n"), gidMap...)
+	if id, ok := NamespaceID(warned, 990); id != 1 || !ok {
+		t.Errorf("after a warning, NamespaceID(990) = %d, %v; want 1, true", id, ok)
+	}
 }
 
 func TestReadHost(t *testing.T) {
