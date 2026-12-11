@@ -126,6 +126,16 @@ func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 	}
 }
 
+// The account owns the data directory, so root never acts, by name, on a path
+// in it: a symlink planted there is not followed, and no command names it.
+func TestInstallOnAMacLeavesAnExistingDataDirectoryAlone(t *testing.T) {
+	f := newFakeMac(t)
+	f.users[macAccount] = "250 /usr/bin/false"
+	trap := setSymlinkTrap(t, f.Host, macDataDir)
+	f.install(t)
+	trap.check(t, f.Host, f.commands)
+}
+
 func TestInstallRefusesAMacAccountWithAShell(t *testing.T) {
 	f := newFakeMac(t)
 	f.users[macAccount] = "250 /bin/zsh"

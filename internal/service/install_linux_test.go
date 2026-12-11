@@ -101,8 +101,7 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 	}
 	want := []string{
 		useradd,
-		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead /var/lib/homestead/.config /var/lib/homestead/.config/containers",
-		"chown homestead:homestead /var/lib/homestead/.config/containers/containers.conf",
+		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead",
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl is-active user@999.service",
@@ -122,13 +121,6 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 	wantUnit := strings.Replace(string(golden), "/usr/local/bin/homestead", binary, 1)
 	if got := f.read(unitPath); got != wantUnit {
 		t.Errorf("the unit is\n%s\nwant\n%s", got, wantUnit)
-	}
-	const conf = "/var/lib/homestead/.config/containers/containers.conf"
-	if got := f.read(conf); got != "# Written by homestead install.\n[containers]\nlog_driver = \"k8s-file\"\nlog_size_max = 1048576\n" {
-		t.Errorf("containers.conf is %q", got)
-	}
-	if info, err := os.Stat(f.path(conf)); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("containers.conf: %v, %v; want mode 0600", info, err)
 	}
 }
 
@@ -152,6 +144,15 @@ func TestInstallTwice(t *testing.T) {
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+// The account owns the data directory, so root never acts, by name, on a path
+// in it: a symlink planted there is not followed, and no command names it.
+func TestInstallLeavesAnExistingDataDirectoryAlone(t *testing.T) {
+	f := newFakeHost(t, "homestead:x:999:999::/var/lib/homestead:/usr/sbin/nologin\n")
+	trap := setSymlinkTrap(t, f.Host, dataDir)
+	f.installed(t)
+	trap.check(t, f.Host, f.commands)
 }
 
 // An account named homestead that Install did not make is not used: it may

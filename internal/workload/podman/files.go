@@ -84,10 +84,12 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // render is the content of a container's file: the Header, then q, the
 // stored quadlet, without the lines that decide when it starts
 // (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
-// own user namespace, and logs that the account can read, in dataDir. It has
-// TimeoutStartSec=900 in its [Service] section unless q sets one there
-// (quadlet.WithDefault). q must pass quadlet.Allow. The Header ends with q's
-// own line ending, as the lines added do: CRLF if q's first line ends so.
+// own user namespace, and logs that the account can read, in dataDir, the
+// container's own capped at a mebibyte (Podman reads max-size=1mb as
+// 1,048,576 bytes). It has TimeoutStartSec=900 in its [Service] section
+// unless q sets one there (quadlet.WithDefault). q must pass quadlet.Allow.
+// The Header ends with q's own line ending, as the lines added do: CRLF if
+// q's first line ends so.
 func render(q []byte, name, dataDir string) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
@@ -97,7 +99,7 @@ func render(q []byte, name, dataDir string) []byte {
 	file := quadlet.WithoutIgnored(q)
 	file = quadlet.WithKey(file, "Container", "UserNS", "auto")
 	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
-	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name))
+	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb")
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)

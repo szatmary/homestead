@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -16,15 +15,6 @@ const (
 	unitName = "homestead.service"
 	unitPath = "/etc/systemd/system/" + unitName
 )
-
-// containersConf is what the account's Podman reads: its container logs go
-// to files, which the daemon reads back for a failed container (spec §5.11),
-// at most a mebibyte each.
-const containersConf = `# Written by homestead install.
-[containers]
-log_driver = "k8s-file"
-log_size_max = 1048576
-`
 
 const (
 	// managerPoll and managerWait are how often, and for how long, install
@@ -40,7 +30,7 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := prepareDataDir(ctx, h, dataDir); err != nil {
+	if err := h.makeDirs(ctx, accountName, dataDir); err != nil {
 		return err
 	}
 	if err := h.run(ctx, "loginctl", "enable-linger", accountName); err != nil {
@@ -62,23 +52,6 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 		return err
 	}
 	return h.run(ctx, "systemctl", "restart", unitName)
-}
-
-// prepareDataDir makes the account's home, the data directory, and the
-// directories and the file of its Podman configuration, which are the
-// account's alone: mode 0700 and 0600.
-func prepareDataDir(ctx context.Context, h Host, dataDir string) error {
-	config := filepath.Join(dataDir, ".config")
-	containers := filepath.Join(config, "containers")
-	if err := h.makeDirs(ctx, accountName, dataDir, config, containers); err != nil {
-		return err
-	}
-	conf := filepath.Join(containers, "containers.conf")
-	changed, err := writeIfChanged(h.path(conf), containersConf, 0o600)
-	if err != nil || !changed {
-		return err
-	}
-	return h.run(ctx, "chown", accountName+":"+accountName, conf)
 }
 
 // awaitManager waits until the account's systemd user manager runs, which

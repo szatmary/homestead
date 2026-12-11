@@ -1,6 +1,9 @@
 package service
 
 import (
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +74,87 @@ func TestUnitFileQuotesPaths(t *testing.T) {
 			t.Errorf("the %s unit for %q and %q is\n%s\nwant it to hold\n%s", c.goos, binary, dataDir, got, c.want)
 		}
 	}
+}
+
+// symlinkTrap is what a daemon that was taken over could leave in its data
+// directory, which its account owns, for root to follow:
+// .config/containers/containers.conf, a symlink to a file of root's outside
+// the directory.
+type symlinkTrap struct {
+	dataDir string            // the data directory, under the host's root
+	target  string            // the file the symlink points to
+	before  map[string]string // what the data directory held, as tree reads it
+}
+
+const targetText = "root's file\n"
+
+func setSymlinkTrap(t *testing.T, h Host, dataDir string) symlinkTrap {
+	t.Helper()
+	dir := filepath.Join(h.path(dataDir), ".config", "containers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := h.path("/target")
+	if err := os.WriteFile(target, []byte(targetText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "containers.conf")); err != nil {
+		t.Fatal(err)
+	}
+	return symlinkTrap{dataDir: dataDir, target: target, before: tree(t, h.path(dataDir))}
+}
+
+// check fails t if install changed anything in the data directory, or the
+// file the symlink points to, or ran a command that names a path in the
+// directory.
+func (s symlinkTrap) check(t *testing.T, h Host, commands []string) {
+	t.Helper()
+	if after := tree(t, h.path(s.dataDir)); !maps.Equal(after, s.before) {
+		t.Errorf("the data directory held\n%v\nbefore install, and\n%v\nafter", s.before, after)
+	}
+	if text, err := os.ReadFile(s.target); err != nil || string(text) != targetText {
+		t.Errorf("the symlink's target holds %q (%v), want %q", text, err, targetText)
+	}
+	for _, c := range commands {
+		if strings.Contains(c, s.dataDir+"/") {
+			t.Errorf("ran %q, which names a path in the data directory", c)
+		}
+	}
+}
+
+// tree describes each entry in dir, symlinks unfollowed, by its path: its
+// mode, and a symlink's target or a file's content.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var what []byte
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			what = []byte(target)
+		case info.Mode().IsRegular():
+			if what, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+		entries[path] = fmt.Sprintf("%v %q", info.Mode(), what)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 // binaryIn makes a homestead binary in a directory of its own inside a

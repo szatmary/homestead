@@ -50,7 +50,7 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 	for _, line := range []string{
 		"UserNS=auto",
 		"LogDriver=k8s-file",
-		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/hello.log",
+		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/hello.log --log-opt=max-size=1mb",
 		"StandardOutput=append:/var/lib/homestead/logs/hello.podman.log",
 		"StandardError=append:/var/lib/homestead/logs/hello.podman.log",
 		"TimeoutStartSec=900",
