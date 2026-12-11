@@ -401,8 +401,11 @@
       justify-self: end;
     }
 
+    /* Under its figure, with room before the next, so that it reads as
+       the line of the figure above it. */
     .line {
       grid-column: 1 / -1;
+      margin-bottom: 0.4rem;
     }
   }
 
