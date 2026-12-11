@@ -96,7 +96,7 @@
           <span class="value">none yet</span>
         {:else}
           <span class="value">{view.workloads.length}</span>
-          <span class="sub">{needing === 0 ? "none need attention" :`${needing} ${needing === 1 ? "needs" : "need"} attention`}</span>
+          <span class="sub">{needing === 0 ? "none need attention" : `${needing} ${needing === 1 ? "needs" : "need"} attention`}</span>
         {/if}
       </a>
     </li>
