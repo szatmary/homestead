@@ -371,6 +371,33 @@ func TestRemoteCallOutlastsAnInterrupt(t *testing.T) {
 	}
 }
 
+// A remote that stops, as its storage-client does, ends at once, with EIO, a
+// file operation still waiting on a storage node that doesn't answer, and
+// any made after: it would otherwise hold its mount's end, and the client's,
+// until RetryFor.
+func TestRemoteStopEndsCallsAtOnce(t *testing.T) {
+	r := newRemoteTest(t, true)
+	r.waitHeld(t)
+	r.port.stop()
+	answer := make(chan *pb.StorageServiceCallResponse, 1)
+	go func() { answer <- r.lstat() }()
+	time.Sleep(retryPause) // the call waits for its storage node
+
+	r.remote.stop()
+	select {
+	case resp := <-answer:
+		if resp.GetErrno() != uint32(syscall.EIO) {
+			t.Errorf("a call waiting as the remote stopped = %v, want errno EIO", resp)
+		}
+	case <-time.After(retryPause):
+		t.Fatalf("a call waiting as the remote stopped hasn't ended within %v", retryPause)
+	}
+	start := time.Now()
+	if resp := r.lstat(); resp.GetErrno() != uint32(syscall.EIO) || time.Since(start) >= retryPause {
+		t.Errorf("a call after the remote stopped = %v after %v, want errno EIO at once", resp, time.Since(start))
+	}
+}
+
 // Each end of a hold has its state, and a few words for the page: the raw
 // error never reaches it. A storage node that refuses the hold because its
 // records lag the assignment reads as waiting, not failed.

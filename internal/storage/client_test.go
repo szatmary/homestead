@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,14 +19,14 @@ import (
 )
 
 // startClient runs the storage-client of the node whose data directory is
-// dir until the end of the test, and returns its client, which may not
-// answer yet.
-func startClient(t *testing.T, dir string) pbconnect.StorageClientServiceClient {
+// dir until stop, which returns once it has ended, or the end of the test.
+// It returns its client, which may not answer yet.
+func startClient(t *testing.T, dir string) (client pbconnect.StorageClientServiceClient, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
 	go func() { ended <- RunClient(ctx, dir, &net.Dialer{}, slog.New(slog.DiscardHandler)) }()
-	t.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-ended; err != nil {
 			t.Errorf("RunClient = %v", err)
@@ -34,18 +35,25 @@ func startClient(t *testing.T, dir string) pbconnect.StorageClientServiceClient 
 			t.Errorf("after RunClient, its socket is %v; want it gone", err)
 		}
 	})
-	return NewLocalClient(dir)
+	t.Cleanup(stop)
+	return NewLocalClient(dir), stop
+}
+
+// awaitAnswer waits until client, a storage-client's, answers.
+func awaitAnswer(t *testing.T, client pbconnect.StorageClientServiceClient) {
+	t.Helper()
+	eventually(t, "the storage-client answers", func() bool {
+		_, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{})
+		return err == nil
+	})
 }
 
 // runClient runs node n's storage-client until the end of the test, and
 // returns its client, once it answers.
 func runClient(t *testing.T, n *testNode) pbconnect.StorageClientServiceClient {
 	t.Helper()
-	client := startClient(t, n.dir)
-	eventually(t, "the storage-client answers", func() bool {
-		_, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{})
-		return err == nil
-	})
+	client, _ := startClient(t, n.dir)
+	awaitAnswer(t, client)
 	return client
 }
 
@@ -61,7 +69,7 @@ func TestRunClientNotifiesReadyOnceItAnswers(t *testing.T) {
 	defer systemd.Close()
 	t.Setenv("NOTIFY_SOCKET", notify)
 
-	client := startClient(t, shortDir(t))
+	client, _ := startClient(t, shortDir(t))
 	if err := systemd.SetReadDeadline(time.Now().Add(patience)); err != nil {
 		t.Fatal(err)
 	}

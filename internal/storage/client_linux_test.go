@@ -212,6 +212,38 @@ func TestSyncKeepsMountAcrossABrokenStream(t *testing.T) {
 	}
 }
 
+// A storage-client that stops ends at once, with EIO, a file operation
+// through its mount still waiting on a storage node that doesn't answer: the
+// mount's end, and the client's, don't wait out RetryFor.
+func TestClientStopEndsWaitingCalls(t *testing.T) {
+	needFUSE(t)
+	s := newServerTestOver(t, true)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	client, stop := startClient(t, s.a.dir)
+	awaitAnswer(t, client)
+	syncMounts(t, client, s.mountOf(s.port.addr, "/data"))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+
+	s.port.stop()
+	s.waitBroken(t)
+	looked := make(chan error, 1)
+	go func() {
+		_, err := os.Lstat(filepath.Join(nodefiles.PairedMountPoint(s.a.dir, "db", "/data"), "absent"))
+		looked <- err
+	}()
+	time.Sleep(retryPause) // the lookup waits for its storage node
+	go stop()
+	select {
+	case err := <-looked:
+		if !errors.Is(err, syscall.EIO) {
+			t.Errorf("a lookup waiting as the client stopped = %v, want EIO", err)
+		}
+	case <-time.After(2 * retryPause):
+		t.Fatalf("a lookup waiting as the client stopped hasn't ended within %v", 2*retryPause)
+	}
+}
+
 // crash restarts the storage node, as after it lost power: a new gate, which
 // keeps no hold, and a new server serve its port again.
 func (s *serverTest) crash(t *testing.T) {

@@ -24,11 +24,12 @@ const maxRead = 1 << 20
 // node, or a remote one. A call's file error is its response's errno.
 //
 // A call takes no context, and runs to its own end: a remote one within
-// RetryFor. The context it would get is a FUSE request's, which go-fuse
-// cancels when the kernel interrupts the request, as the kernel does for any
-// signal the caller takes, the Go runtime's own preemption signals included.
-// A call ended then would fail with EINTR, which Go's system calls, Podman's
-// statfs among them, don't retry.
+// RetryFor, or until the storage-client stops (remote.stop). The context it
+// would get is a FUSE request's, which go-fuse cancels when the kernel
+// interrupts the request, as the kernel does for any signal the caller takes,
+// the Go runtime's own preemption signals included. A call ended then would
+// fail with EINTR, which Go's system calls, Podman's statfs among them, don't
+// retry.
 type fileServer interface {
 	call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse
 }
