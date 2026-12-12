@@ -228,8 +228,9 @@ type Engine interface {
 	// unit, reloading if it changed, starts it if it isn't running, and
 	// starts it anew if it runs another program than this one, as after an
 	// update, stopping each container bound to it. It returns once the
-	// client that runs this program answers: what the client says is then
-	// never an old one's, whose mounts are going.
+	// client that runs this program answers, or at once for a unit already
+	// activating, which it leaves to systemd: either way, what the client
+	// says is then never an old one's, whose mounts are going.
 	StartStorageClient(ctx context.Context) error
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which

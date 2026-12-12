@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -426,6 +427,48 @@ func TestStorageOfflineOnlyWhileTheNodeIs(t *testing.T) {
 		if g := got[name]; g.Ready || g.Detail != w {
 			t.Errorf("%s's storage is %+v, want the detail %q", name, g, w)
 		}
+	}
+}
+
+// A start of the storage-client that fails is logged, and its recovery only
+// once a start succeeds and the client answers: the engine leaves a unit
+// that is activating to systemd, as one restarting after a crash, and such a
+// start says nothing of the client.
+func TestStorageClientRecoversOnceItAnswers(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	list := []workload.Spec{{Name: "web", Paired: &workload.Paired{Node: keeper, Record: uuid.New(), Paths: []string{"/data"}, Prepared: true}}}
+	startFailed := errors.New(`start homestead_storage.service: systemd's job ended "failed"`)
+	engineOf(core).During("StartStorageClient", func(context.Context) error { return startFailed })
+	lines.Take()
+
+	if _, err := core.paired.Hold(t.Context(), list); err == nil {
+		t.Fatal("Hold with no storage-client succeeded")
+	}
+	if got := lines.Take(); !slices.Contains(got, "WARN starting the storage-client failed err="+startFailed.Error()) {
+		t.Errorf("after a failed start, logged %q; want the failure", got)
+	}
+
+	engineOf(core).During("StartStorageClient", nil) // the unit is activating: left to systemd
+	if _, err := core.paired.Hold(t.Context(), list); err == nil {
+		t.Fatal("Hold with no storage-client succeeded")
+	}
+	if got := lines.Take(); slices.ContainsFunc(got, func(line string) bool { return strings.Contains(line, "works again") }) {
+		t.Errorf("with the client still not answering, logged %q; want no recovery", got)
+	}
+
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"},
+	}})
+	if _, err := core.paired.Hold(t.Context(), list); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines.Take(); !slices.Contains(got, "INFO starting the storage-client works again") {
+		t.Errorf("once the client answers, logged %q; want the recovery", got)
 	}
 }
 

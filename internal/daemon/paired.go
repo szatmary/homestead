@@ -91,11 +91,14 @@ func newPairedStorage(c *Core) *pairedStorage {
 // which returns once the client that runs now answers, never an old one whose
 // mounts are going; and the gate learns what it holds first, if it hasn't
 // (seed). A start that fails is logged, and the client asked all the same:
-// the containers wait on its answer alone. A container is not asked of the
-// client while its storage node was removed or isn't known, its record isn't
-// prepared, or, kept on another node, that node's address isn't known; one
-// kept on this node is first claimed from the gate. The gate is then told
-// every record the client holds.
+// the containers wait on its answer alone. The recovery is logged once a
+// start succeeds and the client answers: the engine leaves a unit that is
+// activating to systemd, as one restarting after a crash, and its start then
+// says nothing of the client. A container is not asked of the client while
+// its storage node was removed or isn't known, its record isn't prepared,
+// or, kept on another node, that node's address isn't known; one kept on
+// this node is first claimed from the gate. The gate is then told every
+// record the client holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,10 +113,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 			return nil, err
 		}
 	}
-	if err := p.c.cfg.Engine.StartStorageClient(ctx); err != nil {
-		p.starts.Failed(struct{}{}, "starting the storage-client failed", err)
-	} else {
-		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
+	startErr := p.c.cfg.Engine.StartStorageClient(ctx)
+	if startErr != nil {
+		p.starts.Failed(struct{}{}, "starting the storage-client failed", startErr)
 	}
 	if err := p.seedLocked(ctx); err != nil {
 		return nil, err
@@ -133,6 +135,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	resp, err := callClient(ctx, p.c, p.client.Sync, req)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: sync the storage-client: %w", err)
+	}
+	if startErr == nil {
+		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
