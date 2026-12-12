@@ -128,7 +128,15 @@ func (o *openFiles[F]) takeAll() map[uint64]F {
 // it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
 type folder struct {
 	root  *os.Root
-	files *openFiles[*os.File]
+	files *openFiles[*openFile]
+}
+
+// openFile is a file open in a folder. One opened to append is written at
+// its end as the folder has it, whatever offset a write gives: on a share,
+// another node may have written past the end this node's kernel knows.
+type openFile struct {
+	*os.File
+	append bool
 }
 
 func openFolder(dir string, handles *handleSource) (*folder, error) {
@@ -136,7 +144,7 @@ func openFolder(dir string, handles *handleSource) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &folder{root: root, files: newOpenFiles[*os.File](handles)}, nil
+	return &folder{root: root, files: newOpenFiles[*openFile](handles)}, nil
 }
 
 // problem is nil: a folder on this node is always there to serve.
@@ -276,6 +284,9 @@ func openFlags(flags *pb.FileOpenFlags) int {
 	if flags.GetWrite() {
 		f = os.O_RDWR
 	}
+	if flags.GetAppend() {
+		f |= os.O_APPEND
+	}
 	if flags.GetTruncate() {
 		f |= os.O_TRUNC
 	}
@@ -293,7 +304,7 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return f.files.keep(file), nil
+	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), nil
 }
 
 // fileMode is the os.FileMode of mode bits: os.Root and os.File spell
@@ -334,7 +345,7 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint
 	if err != nil {
 		return 0, nil, errors.Join(err, file.Close())
 	}
-	return f.files.keep(file), attrOf(info), nil
+	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), attrOf(info), nil
 }
 
 func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
@@ -353,10 +364,14 @@ func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
 	return buf[:n], nil
 }
 
+// write writes data at offset, or, in a file opened to append, at its end.
 func (f *folder) write(fh uint64, offset int64, data []byte) (int, error) {
 	file, err := f.files.get(fh)
 	if err != nil {
 		return 0, err
+	}
+	if file.append {
+		return file.Write(data)
 	}
 	return file.WriteAt(data, offset)
 }
@@ -397,7 +412,7 @@ func (f *folder) setattr(path string, fh uint64, sa *pb.FileSetattr) (*pb.FileAt
 		if err != nil {
 			return nil, err
 		}
-		if err := setOpenAttr(file, sa); err != nil {
+		if err := setOpenAttr(file.File, sa); err != nil {
 			return nil, err
 		}
 		return f.fstat(fh)

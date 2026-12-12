@@ -1,0 +1,173 @@
+package storage
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+)
+
+// remoteMedia is Media as node a mounts it from hub1, at the shareTest's
+// port.
+func (s *shareTest) remoteMedia() *pb.StorageShare {
+	return &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: s.hub.id.String(), NodeName: s.nodeName, At: &pb.StorageShare_Address{Address: s.port.addr}}
+}
+
+// openRemote opens node a's session of Media until the end of the test, and
+// returns it, and a count of its breaks.
+func (s *shareTest) openRemote(t *testing.T) (*remoteShare, *atomic.Int32) {
+	t.Helper()
+	breaks := &atomic.Int32{}
+	r, err := openRemoteShare(s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() { breaks.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r, breaks
+}
+
+// mustCall runs req in r, and fails the test unless it succeeds.
+func mustCall(t *testing.T, r fileServer, req *pb.FileCallRequest) *pb.FileCallResponse {
+	t.Helper()
+	resp := r.call(req)
+	if resp.GetErrno() != 0 {
+		t.Fatalf("%v = %v", req.GetOp(), syscall.Errno(resp.GetErrno()))
+	}
+	return resp
+}
+
+// A share on another node serves its folder there: what is written through
+// it is in the folder, and what another writes appends at its end.
+func TestRemoteShareServesTheFolder(t *testing.T) {
+	s := newShareTest(t)
+	r, _ := s.openRemote(t)
+	created := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "log", Flags: &pb.FileOpenFlags{Write: true, Append: true}, Mode: 0o644})
+	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: created.GetHandle(), Data: []byte("one ")})
+	// Another node writes past the end this node knows.
+	if err := os.WriteFile(filepath.Join(s.folder, "log"), []byte("one two "), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: created.GetHandle(), Offset: 4, Data: []byte("three")})
+	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "log", NewPath: "kept"})
+	if data, err := os.ReadFile(filepath.Join(s.folder, "kept")); err != nil || string(data) != "one two three" {
+		t.Errorf("the share's folder holds %q, %v; want \"one two three\"", data, err)
+	}
+	if got := r.problem(); got != nil {
+		t.Errorf("problem() = %v, want nil", got)
+	}
+}
+
+// A session that doesn't open says why, in a few words that name the node.
+func TestOpenRemoteShareSaysWhyNot(t *testing.T) {
+	for want, change := range map[string]func(s *shareTest){
+		"hub1 is offline": func(s *shareTest) { s.port.stop() },
+		"waiting for hub1": func(s *shareTest) {
+			s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.b.id}}})
+		},
+		"no such folder on hub1": func(s *shareTest) { os.Remove(s.folder) },
+	} {
+		t.Run(want, func(t *testing.T) {
+			s := newShareTest(t)
+			change(s)
+			_, err := openRemoteShare(s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() {})
+			if err == nil || err.Error() != want {
+				t.Errorf("openRemoteShare = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// A call made while the share's node is away waits for it, and goes on in
+// the same session once the node is back: the files open stay open.
+func TestRemoteShareWaitsOutABlip(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	created := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
+	s.port.stop()
+	done := make(chan *pb.FileCallResponse, 1)
+	go func() {
+		done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: created.GetHandle(), Data: []byte("later")})
+	}()
+	time.Sleep(2 * retryPause)
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
+	if resp := <-done; resp.GetErrno() != 0 {
+		t.Fatalf("WRITE across the blip = %v", syscall.Errno(resp.GetErrno()))
+	}
+	if data, err := os.ReadFile(filepath.Join(s.folder, "file")); err != nil || string(data) != "later" {
+		t.Errorf("the share's folder holds %q, %v; want the write made across the blip", data, err)
+	}
+	if r.problem() != nil || breaks.Load() != 0 {
+		t.Errorf("after the blip, problem() = %v, with %d breaks; want none", r.problem(), breaks.Load())
+	}
+}
+
+// A node that comes back having lost the session, as one restarted, breaks
+// it: the call fails with EIO, and the share is to be mounted afresh.
+func TestRemoteShareBreaksOnANodeRestarted(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	s.port.stop()
+	restarted := NewShareServer(slog.New(slog.DiscardHandler))
+	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
+	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {
+		t.Fatalf("LSTAT on a node restarted = %v, want EIO", syscall.Errno(resp.GetErrno()))
+	}
+	if got := r.problem(); got == nil || got.Error() != "lost the connection to hub1" || breaks.Load() != 1 {
+		t.Errorf("problem() = %v, with %d breaks; want \"lost the connection to hub1\", once", got, breaks.Load())
+	}
+}
+
+// A node that stays away past the retries breaks the session, which says
+// the node is offline; a call made after fails at once.
+func TestRemoteShareBreaksOnANodeAway(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	r.retryFor = 3 * retryPause
+	s.port.stop()
+	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {
+		t.Fatalf("LSTAT with the node away = %v, want EIO", syscall.Errno(resp.GetErrno()))
+	}
+	if got := r.problem(); got == nil || got.Error() != "hub1 is offline" || breaks.Load() != 1 {
+		t.Errorf("problem() = %v, with %d breaks; want \"hub1 is offline\", once", got, breaks.Load())
+	}
+	start := time.Now()
+	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO || time.Since(start) > retryPause {
+		t.Errorf("LSTAT once broken = %v after %v, want EIO at once", syscall.Errno(resp.GetErrno()), time.Since(start))
+	}
+}
+
+// Closing the share ends a call that waits for its node, with EIO.
+func TestRemoteShareCloseEndsCalls(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	s.port.stop()
+	done := make(chan *pb.FileCallResponse, 1)
+	go func() { done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}) }()
+	time.Sleep(retryPause)
+	if err := r.close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case resp := <-done:
+		if syscall.Errno(resp.GetErrno()) != syscall.EIO {
+			t.Errorf("a call ended by close = %v, want EIO", syscall.Errno(resp.GetErrno()))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("close didn't end a call waiting for the node")
+	}
+	if breaks.Load() != 0 {
+		t.Errorf("close broke the session %d times, want none", breaks.Load())
+	}
+}

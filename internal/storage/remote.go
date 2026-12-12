@@ -1,0 +1,294 @@
+package storage
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// A share on another node is mounted over one session (ShareServer.Open),
+// whose calls go to that node over HTTP/3. A call is tried again while the
+// node doesn't answer, for retryFor in all, each attempt for at most
+// attemptTimeout: a brief blip does no harm. Then the call fails with EIO,
+// and the session is broken: the share is mounted afresh, once its
+// containers have let go of it. A session the node has ended, as it does
+// when it restarts, is broken at once. A keepalive call every
+// shareKeepalive finds either while no container calls.
+const (
+	retryFor       = 30 * time.Second
+	attemptTimeout = 10 * time.Second
+	shareKeepalive = 20 * time.Second
+)
+
+// credentials are the TLS credentials the storage-client calls other nodes
+// with, read from the node's data directory: its node certificate, read
+// again whenever node.crt changes, as after a renewal, with the cluster CA
+// beside it.
+type credentials struct {
+	dir string
+
+	mu      sync.Mutex
+	modTime time.Time // node.crt's, when read
+	cert    *tls.Certificate
+	current func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
+}
+
+// refresh reads the credentials again if node.crt has changed since they
+// were read.
+func (c *credentials) refresh() error {
+	info, err := os.Stat(nodefiles.NodeCertPath(c.dir))
+	if err != nil {
+		return fmt.Errorf("storage: the node certificate: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cert != nil && info.ModTime().Equal(c.modTime) {
+		return nil
+	}
+	id, err := nodefiles.LoadIdentity(c.dir)
+	if err != nil {
+		return err
+	}
+	certs, err := nodefiles.LoadCerts(c.dir)
+	if err != nil {
+		return err
+	}
+	cert, err := nodefiles.KeyPair(certs.Node, id.CertKey, "node.crt")
+	if err != nil {
+		return err
+	}
+	current, err := ca.VerifyServer(certs.CA, time.Now)
+	if err != nil {
+		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
+	}
+	c.modTime, c.cert, c.current = info.ModTime(), cert, current
+	return nil
+}
+
+// certificate is the transport.CertSource of the node certificate.
+func (c *credentials) certificate() (*tls.Certificate, error) {
+	if err := c.refresh(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cert, nil
+}
+
+// verifier is the transport.PeerVerifier of the storage-client, which has no
+// member list: a node certificate from the cluster CA, unexpired, passes. The
+// storage-client serves no node, and only a server excuses expiry: asking it
+// to is a programming error.
+func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error {
+	if allowExpired {
+		panic("storage: the storage-client's verifier was asked to excuse expiry, which only a server does")
+	}
+	return func(rawCerts [][]byte) error {
+		if err := c.refresh(); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		check := c.current
+		c.mu.Unlock()
+		return check(rawCerts)
+	}
+}
+
+// NewShareClient returns a client of the ShareService at baseURL, called
+// with h. Every ShareService client is made here, so that none uses
+// compression: on a Pi, the CPU is what's short.
+func NewShareClient(h *http.Client, baseURL string) pbconnect.ShareServiceClient {
+	return pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(h, baseURL, connecthttp.WithCompressors())))
+}
+
+// shareProblem is why a share can't be used, in a few words for the page,
+// wrapping its cause.
+type shareProblem struct {
+	words string
+	cause error
+}
+
+func (p *shareProblem) Error() string { return p.words }
+func (p *shareProblem) Unwrap() error { return p.cause }
+
+// offline is the problem of a share whose node doesn't answer.
+func offline(node string, cause error) error {
+	return &shareProblem{words: node + " is offline", cause: cause}
+}
+
+// nodeRefused reports whether a call that failed with err reached its node,
+// which refused it, and isn't a node that wasn't ready: one that answers
+// Unavailable or DeadlineExceeded is as one that doesn't answer.
+func nodeRefused(err error) bool {
+	e, ok := errors.AsType[*connect.Error](err)
+	if !ok || !e.IsRemote() {
+		return false
+	}
+	return e.Code() != connect.CodeUnavailable && e.Code() != connect.CodeDeadlineExceeded
+}
+
+// remoteShare is a share on another node, over one session: the backend of
+// the share's mount on this node.
+type remoteShare struct {
+	service  pbconnect.ShareServiceClient
+	node     uuid.UUID
+	nodeName string // what the page calls the node
+	share    string // its ID
+	session  string
+	log      *slog.Logger
+	onBreak  func()        // called once, as the session breaks
+	retryFor time.Duration // retryFor, but in tests
+
+	// calls is the context of every call. It ends as the session breaks, or
+	// the share closes, and so does every call, with EIO.
+	calls    context.Context
+	endCalls context.CancelFunc
+
+	mu     sync.Mutex
+	broken error // why the session broke, in a few words: nil while it works
+}
+
+var _ fileServer = (*remoteShare)(nil)
+
+// openRemoteShare opens a session of share sh at its node, at address, with
+// h, a NodeH3Client, and returns the share. A failure is a few words for the
+// page, wrapping its cause. onBreak is called once the session breaks.
+func openRemoteShare(h *http.Client, sh *pb.StorageShare, log *slog.Logger, onBreak func()) (*remoteShare, error) {
+	node := uuid.MustParse(sh.GetNodeId())
+	service := NewShareClient(h, "https://"+sh.GetAddress())
+	ctx, cancel := context.WithTimeout(transport.WithPeer(context.Background(), node), attemptTimeout)
+	defer cancel()
+	resp, err := service.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: sh.GetId()})
+	if err != nil {
+		return nil, openProblem(sh.GetNodeName(), err)
+	}
+	calls, endCalls := context.WithCancel(context.Background())
+	r := &remoteShare{
+		service: service, node: node, nodeName: sh.GetNodeName(), share: sh.GetId(), session: resp.GetSession(),
+		log: log.With("share", sh.GetName()), onBreak: onBreak, retryFor: retryFor,
+		calls: calls, endCalls: endCalls,
+	}
+	go r.keepAlive()
+	return r, nil
+}
+
+// openProblem is why a session of a share on node, by name, didn't open,
+// with err, in a few words.
+func openProblem(node string, err error) error {
+	if !nodeRefused(err) {
+		return offline(node, err)
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeNotFound, connect.CodePermissionDenied:
+		// The node's records lag this node's, as for a container just
+		// placed here.
+		return &shareProblem{words: "waiting for " + node, cause: err}
+	case connect.CodeFailedPrecondition:
+		return &shareProblem{words: "no such folder on " + node, cause: err}
+	}
+	return &shareProblem{words: node + " refused the share", cause: err}
+}
+
+// keepAlive makes a call every shareKeepalive, which breaks the session if
+// the node no longer answers, or has ended it, until the share is broken
+// or closed.
+func (r *remoteShare) keepAlive() {
+	tick := time.NewTicker(shareKeepalive)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.calls.Done():
+			return
+		case <-tick.C:
+		}
+		r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."})
+	}
+}
+
+// call runs req in the share, in the session. It tries again while the node
+// doesn't answer, for retryFor in all; then, or after a refusal, the session
+// breaks, and the call fails with EIO, as every call does once the session
+// is broken or the share closed. A kernel interrupt doesn't end it
+// (fileServer).
+func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	giveUp := time.Now().Add(r.retryFor)
+	for {
+		attempt, cancel := context.WithTimeout(transport.WithPeer(r.calls, r.node), min(attemptTimeout, time.Until(giveUp)))
+		resp, err := r.service.Call(attempt, &pb.ShareServiceCallRequest{ShareId: r.share, Session: r.session, Call: req})
+		cancel()
+		switch {
+		case r.calls.Err() != nil:
+			return errnoResponse(syscall.EIO)
+		case err == nil && resp.GetResult() == nil:
+			r.breakWith(&shareProblem{words: "lost the connection to " + r.nodeName, cause: errors.New("storage: the node answered a call with no result")})
+			return errnoResponse(syscall.EIO)
+		case err == nil:
+			return resp.GetResult()
+		case nodeRefused(err):
+			// The session has ended: the node restarted, or no longer
+			// serves this node the share.
+			r.breakWith(&shareProblem{words: "lost the connection to " + r.nodeName, cause: err})
+			return errnoResponse(syscall.EIO)
+		}
+		select {
+		case <-r.calls.Done():
+			return errnoResponse(syscall.EIO)
+		case <-time.After(min(retryPause, time.Until(giveUp))):
+		}
+		if !time.Now().Before(giveUp) {
+			r.breakWith(offline(r.nodeName, fmt.Errorf("no answer for %v: %w", r.retryFor, err)))
+			return errnoResponse(syscall.EIO)
+		}
+	}
+}
+
+func errnoResponse(errno syscall.Errno) *pb.FileCallResponse {
+	return &pb.FileCallResponse{Errno: uint32(errno)}
+}
+
+// breakWith breaks the session, as problem says, unless it is broken
+// already or the share closed: every call waiting ends at once.
+func (r *remoteShare) breakWith(problem error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.broken != nil || r.calls.Err() != nil {
+		return
+	}
+	r.broken = problem
+	r.log.Warn("storage: a share's session broke: "+problem.Error(), "err", errors.Unwrap(problem))
+	r.endCalls()
+	r.onBreak()
+}
+
+func (r *remoteShare) problem() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.broken
+}
+
+// close ends every call, and the keepalive. The node ends the session as
+// the next one opens, or as this node no longer may call it: the files
+// opened in it are closed then.
+func (r *remoteShare) close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.endCalls()
+	return nil
+}

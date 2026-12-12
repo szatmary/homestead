@@ -47,16 +47,17 @@ message FileCallRequest {
 
 // FileOpenFlags are the open flags the backend applies. Linux numbers some
 // open flags differently on each architecture, so each is a field. A file
-// opened to write is opened to read too: the kernel's write-back cache reads
-// around partial writes.
+// opened to write is opened to read too: the flags don't say whether it is
+// read as well.
 message FileOpenFlags {
   bool write = 1;
   bool truncate = 2; // O_TRUNC
   bool exclusive = 3; // O_EXCL, with CREATE
   bool sync = 4; // O_SYNC
   bool dsync = 5; // O_DSYNC
-  // O_APPEND: each write goes to the end of the file. A backend whose mount
-  // has a write-back cache ignores it: the kernel appends itself.
+  // O_APPEND: each write goes to the end of the file as the folder has it,
+  // whatever its offset: on a share, another node may have written past the
+  // end the kernel knows.
   bool append = 6;
 }
 
@@ -108,6 +109,79 @@ message FileStatfs {
   uint32 bsize = 6;
   uint32 name_len = 7;
   uint32 frsize = 8;
+}
+
+// ShareService serves the shares a node keeps: each a folder on the node,
+// which the Remote folders of containers on other nodes use. It is served
+// behind transport.RequireNode, and names the calling node from its
+// certificate; a node mounting a share calls it over QUIC (HTTP/3).
+//
+// A share is served only to the nodes assigned a container whose file
+// names it, as this node's records say, each over a session of its own: a
+// node's new session of a share ends its old one, and so does the node
+// losing the last such container, or the share leaving this node or
+// changing its folder. A session's end closes every file opened in it.
+service ShareService {
+  // Open starts the caller's session of a share, and answers its ID. It
+  // ends the caller's earlier session of the share, if any.
+  //
+  //   Refusal                                                Code
+  //   a share ID that isn't a canonical UUID                 InvalidArgument
+  //   this node keeps no share of that ID                    NotFound
+  //   the caller is assigned no container that names it      PermissionDenied
+  //   the share's folder doesn't open                        FailedPrecondition
+  rpc Open(ShareServiceOpenRequest) returns (ShareServiceOpenResponse);
+  // Call runs one file operation in a share, in the caller's session. A
+  // file error is the result's errno; a Connect error means the operation
+  // didn't run: NotFound once the session has ended, or for a share this
+  // node doesn't keep.
+  rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
+  // Check checks that a folder on this node can be a share's: it is a
+  // folder, and the homestead account can make and remove a file in it.
+  //
+  //   Refusal                                                Code
+  //   a path that isn't absolute and clean                   InvalidArgument
+  //   no folder at the path                                  NotFound
+  //   no file can be made and removed there                  PermissionDenied
+  rpc Check(ShareServiceCheckRequest) returns (ShareServiceCheckResponse);
+}
+
+message ShareServiceOpenRequest {
+  string share_id = 1; // canonical UUID text
+}
+
+message ShareServiceOpenResponse {
+  string session = 1;
+}
+
+message ShareServiceCallRequest {
+  string share_id = 1; // canonical UUID text
+  string session = 2; // as Open answered it
+  FileCallRequest call = 3;
+}
+
+message ShareServiceCallResponse {
+  FileCallResponse result = 1;
+}
+
+message ShareServiceCheckRequest {
+  string path = 1; // the folder on this node
+}
+
+message ShareServiceCheckResponse {}
+
+// StorageShare is a share as a node mounts it: a folder on the share's node.
+message StorageShare {
+  string id = 1; // canonical UUID text
+  string name = 2; // what the page calls it
+  string node_id = 3; // the share's node, canonical UUID text
+  string node_name = 4; // what the page calls the node
+  // Where its folder is: on this node, or on the share's node, which
+  // serves it (ShareService).
+  oneof at {
+    string folder = 5; // the folder, on this node
+    string address = 6; // the share's node's host:port
+  }
 }
 
 // StorageClientService is the storage-client's local socket, storage.sock in

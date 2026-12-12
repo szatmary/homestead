@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	// ShareServiceName is the fully-qualified name of the ShareService service.
+	ShareServiceName = "homestead.v1.ShareService"
 	// StorageClientServiceName is the fully-qualified name of the StorageClientService service.
 	StorageClientServiceName = "homestead.v1.StorageClientService"
 )
@@ -24,9 +26,189 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// ShareServiceOpenProcedure is the procedure name of the ShareService's Open RPC.
+	ShareServiceOpenProcedure = "/homestead.v1.ShareService/Open"
+	// ShareServiceCallProcedure is the procedure name of the ShareService's Call RPC.
+	ShareServiceCallProcedure = "/homestead.v1.ShareService/Call"
+	// ShareServiceCheckProcedure is the procedure name of the ShareService's Check RPC.
+	ShareServiceCheckProcedure = "/homestead.v1.ShareService/Check"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
 )
+
+var (
+	shareServiceOpenSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Open"),
+			Procedure:  ShareServiceOpenProcedure,
+		}
+	})
+	shareServiceCallSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Call"),
+			Procedure:  ShareServiceCallProcedure,
+		}
+	})
+	shareServiceCheckSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Check"),
+			Procedure:  ShareServiceCheckProcedure,
+		}
+	})
+)
+
+// ShareServiceClient is a client for the homestead.v1.ShareService service.
+type ShareServiceClient interface {
+	// Open starts the caller's session of a share, and answers its ID. It
+	// ends the caller's earlier session of the share, if any.
+	//
+	//   Refusal                                                Code
+	//   a share ID that isn't a canonical UUID                 InvalidArgument
+	//   this node keeps no share of that ID                    NotFound
+	//   the caller is assigned no container that names it      PermissionDenied
+	//   the share's folder doesn't open                        FailedPrecondition
+	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
+	// Call runs one file operation in a share, in the caller's session. A
+	// file error is the result's errno; a Connect error means the operation
+	// didn't run: NotFound once the session has ended, or for a share this
+	// node doesn't keep.
+	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
+	// Check checks that a folder on this node can be a share's: it is a
+	// folder, and the homestead account can make and remove a file in it.
+	//
+	//   Refusal                                                Code
+	//   a path that isn't absolute and clean                   InvalidArgument
+	//   no folder at the path                                  NotFound
+	//   no file can be made and removed there                  PermissionDenied
+	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+}
+
+// NewShareServiceClient constructs a client for the homestead.v1.ShareService service. Multiple
+// service clients may share a single connect.Client.
+func NewShareServiceClient(client *connect.Client) ShareServiceClient {
+	return &shareServiceClient{client: client}
+}
+
+// ShareServiceHandler is an implementation of the homestead.v1.ShareService service.
+type ShareServiceHandler interface {
+	// Open starts the caller's session of a share, and answers its ID. It
+	// ends the caller's earlier session of the share, if any.
+	//
+	//   Refusal                                                Code
+	//   a share ID that isn't a canonical UUID                 InvalidArgument
+	//   this node keeps no share of that ID                    NotFound
+	//   the caller is assigned no container that names it      PermissionDenied
+	//   the share's folder doesn't open                        FailedPrecondition
+	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
+	// Call runs one file operation in a share, in the caller's session. A
+	// file error is the result's errno; a Connect error means the operation
+	// didn't run: NotFound once the session has ended, or for a share this
+	// node doesn't keep.
+	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
+	// Check checks that a folder on this node can be a share's: it is a
+	// folder, and the homestead account can make and remove a file in it.
+	//
+	//   Refusal                                                Code
+	//   a path that isn't absolute and clean                   InvalidArgument
+	//   no folder at the path                                  NotFound
+	//   no file can be made and removed there                  PermissionDenied
+	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+}
+
+// RegisterShareServiceHandler registers svc as the homestead.v1.ShareService implementation on
+// server.
+func RegisterShareServiceHandler(server *connect.Server, svc ShareServiceHandler) {
+	adapter := shareServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: shareServiceOpenSpec(), Handler: adapter.open},
+		connect.Method{Spec: shareServiceCallSpec(), Handler: adapter.call},
+		connect.Method{Spec: shareServiceCheckSpec(), Handler: adapter.check},
+	)
+}
+
+// UnimplementedShareServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedShareServiceHandler struct{}
+
+func (UnimplementedShareServiceHandler) Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Open is not implemented")
+}
+
+func (UnimplementedShareServiceHandler) Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Call is not implemented")
+}
+
+func (UnimplementedShareServiceHandler) Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Check is not implemented")
+}
+
+type shareServiceClient struct {
+	client *connect.Client
+}
+
+func (c *shareServiceClient) Open(ctx context.Context, req *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error) {
+	var res v1.ShareServiceOpenResponse
+	if err := c.client.CallUnary(ctx, shareServiceOpenSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *shareServiceClient) Call(ctx context.Context, req *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error) {
+	var res v1.ShareServiceCallResponse
+	if err := c.client.CallUnary(ctx, shareServiceCallSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *shareServiceClient) Check(ctx context.Context, req *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
+	var res v1.ShareServiceCheckResponse
+	if err := c.client.CallUnary(ctx, shareServiceCheckSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type shareServiceHandler struct{ svc ShareServiceHandler }
+
+func (h shareServiceHandler) open(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceOpenRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Open(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h shareServiceHandler) call(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceCallRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Call(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h shareServiceHandler) check(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceCheckRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Check(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
 
 var (
 	storageClientServiceSyncSpec = sync.OnceValue(func() connect.Spec {
