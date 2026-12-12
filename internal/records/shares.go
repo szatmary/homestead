@@ -12,12 +12,14 @@ import (
 )
 
 // maxShareRecordBytes is the most bytes a share record's value may hold:
-// room for its longest fields and its sealed password.
+// room for its longest fields.
 const maxShareRecordBytes = 2 << 10
 
-// Share is a live share record: its ID, and its fields.
+// Share is a live share record: its ID, the node its folder is on, and its
+// fields.
 type Share struct {
-	ID string
+	ID   string
+	Node uuid.UUID // node_id, parsed
 	*pb.ShareRecord
 }
 
@@ -28,9 +30,9 @@ func Shares(s *store.Store) ([]Share, error) {
 }
 
 // CheckedShare decodes r, a live share record, and returns its share if it
-// passes Check: stored under a canonical UUID, with fields that follow the
-// rules of shares (shares.CheckName and the others), a data key ID, and a
-// sealed password of at least one byte.
+// passes Check: stored under a canonical UUID, with a name and a folder that
+// follow the rules of shares (shares.CheckName, shares.CheckPath), on a node
+// named by a canonical UUID.
 func CheckedShare(r store.Record) (Share, error) {
 	if err := checkEncodedSize(r, maxShareRecordBytes); err != nil {
 		return Share{}, err
@@ -39,38 +41,41 @@ func CheckedShare(r store.Record) (Share, error) {
 	if err := proto.Unmarshal(r.Value, rec); err != nil {
 		return Share{}, fmt.Errorf("decode share record %q: %w", r.Key.ID, err)
 	}
-	if err := checkShare(r.Key.ID, rec); err != nil {
+	node, err := checkShare(r.Key.ID, rec)
+	if err != nil {
 		return Share{}, fmt.Errorf("records: share record %q: %w", r.Key.ID, err)
 	}
-	return Share{ID: r.Key.ID, ShareRecord: rec}, nil
+	return Share{ID: r.Key.ID, Node: node, ShareRecord: rec}, nil
 }
 
-// checkShare applies Check's rules of shares to rec, stored under id.
-func checkShare(id string, rec *pb.ShareRecord) error {
-	parsed, err := uuid.Parse(id)
-	switch {
-	case err != nil:
-		return fmt.Errorf("its ID is not a UUID: %w", err)
-	case parsed.String() != id:
-		return fmt.Errorf("its ID is not a canonical UUID, %s", parsed)
-	case parsed == uuid.Nil:
-		return fmt.Errorf("its ID is the nil UUID")
+// checkShare applies Check's rules of shares to rec, stored under id, and
+// returns the node its folder is on.
+func checkShare(id string, rec *pb.ShareRecord) (uuid.UUID, error) {
+	if err := checkShareUUID("its ID", id); err != nil {
+		return uuid.Nil, err
 	}
-	for _, err := range []error{
-		shares.CheckName(rec.GetName()),
-		shares.CheckMachine(rec.GetMachine()),
-		shares.CheckShare(rec.GetShare()),
-		shares.CheckUser(rec.GetUser()),
-	} {
+	if err := checkShareUUID("node_id", rec.GetNodeId()); err != nil {
+		return uuid.Nil, err
+	}
+	for _, err := range []error{shares.CheckName(rec.GetName()), shares.CheckPath(rec.GetPath())} {
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 	}
-	if err := CheckDataKeyID(rec.GetDataKeyId()); err != nil {
-		return fmt.Errorf("data_key_id: %w", err)
-	}
-	if len(rec.GetPassword()) <= sealOverhead {
-		return fmt.Errorf("it seals no password: %d bytes is no more than sealing adds", len(rec.GetPassword()))
+	return uuid.MustParse(rec.GetNodeId()), nil
+}
+
+// checkShareUUID returns an error naming what unless s is a canonical UUID
+// other than the nil UUID.
+func checkShareUUID(what, s string) error {
+	parsed, err := uuid.Parse(s)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s is not a UUID: %w", what, err)
+	case parsed.String() != s:
+		return fmt.Errorf("%s is not a canonical UUID, %s", what, parsed)
+	case parsed == uuid.Nil:
+		return fmt.Errorf("%s is the nil UUID", what)
 	}
 	return nil
 }

@@ -403,7 +403,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 		}
 		view.Workloads = append(view.Workloads, out)
 	}
-	if view.Shares, err = sharesView(st, ws, problems); err != nil {
+	if view.Shares, err = sharesView(st, ws, nodes, problems); err != nil {
 		return nil, err
 	}
 	return view, nil

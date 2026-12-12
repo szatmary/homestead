@@ -3447,12 +3447,10 @@ func (x *SecretsServiceListNamesResponse) GetNames() []string {
 
 type SharesServiceSaveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`             // the share to change; empty for a new one
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`         // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
-	Machine       string                 `protobuf:"bytes,3,opt,name=machine,proto3" json:"machine,omitempty"`   // a host name, or an IP address
-	Share         string                 `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`       // 1 to 80 characters, with no control character and none of \ / : * ? " < > |
-	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`         // 1 to 256 bytes of UTF-8 with no control character
-	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"` // at most 256 bytes; empty keeps a share's password, and is refused for a new one, or for an edit of the machine or the user
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                       // the share to change; empty for a new one
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                   // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
+	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node the folder is on, an approved member
+	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                   // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3501,30 +3499,16 @@ func (x *SharesServiceSaveRequest) GetName() string {
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetMachine() string {
+func (x *SharesServiceSaveRequest) GetNodeId() string {
 	if x != nil {
-		return x.Machine
+		return x.NodeId
 	}
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetShare() string {
+func (x *SharesServiceSaveRequest) GetPath() string {
 	if x != nil {
-		return x.Share
-	}
-	return ""
-}
-
-func (x *SharesServiceSaveRequest) GetUser() string {
-	if x != nil {
-		return x.User
-	}
-	return ""
-}
-
-func (x *SharesServiceSaveRequest) GetPassword() string {
-	if x != nil {
-		return x.Password
+		return x.Path
 	}
 	return ""
 }
@@ -4726,16 +4710,16 @@ func (x *WorkloadsView) GetShares() []*Share {
 	return nil
 }
 
-// Share is a share as SharesService keeps it, with no password.
+// Share is a share as SharesService keeps it: a folder on a node.
 type Share struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // a canonical UUID
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Machine       string                 `protobuf:"bytes,3,opt,name=machine,proto3" json:"machine,omitempty"`
-	Share         string                 `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`
-	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
-	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"` // the containers whose Remote folders use it, sorted
-	Problems      []*ShareProblem        `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`           // the connected nodes that use it and can't now, ordered by node name
+	NodeId        string                 `protobuf:"bytes,8,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	NodeName      string                 `protobuf:"bytes,9,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"` // empty for a node the store holds no record of
+	Path          string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                        // the folder on that node
+	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`       // the containers whose Remote folders use it, sorted
+	Problems      []*ShareProblem        `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`                 // the connected nodes that use it and can't now, ordered by node name
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4784,23 +4768,23 @@ func (x *Share) GetName() string {
 	return ""
 }
 
-func (x *Share) GetMachine() string {
+func (x *Share) GetNodeId() string {
 	if x != nil {
-		return x.Machine
+		return x.NodeId
 	}
 	return ""
 }
 
-func (x *Share) GetShare() string {
+func (x *Share) GetNodeName() string {
 	if x != nil {
-		return x.Share
+		return x.NodeName
 	}
 	return ""
 }
 
-func (x *Share) GetUser() string {
+func (x *Share) GetPath() string {
 	if x != nil {
-		return x.User
+		return x.Path
 	}
 	return ""
 }
@@ -4824,7 +4808,7 @@ type ShareProblem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	NodeName      string                 `protobuf:"bytes,2,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
-	Problem       string                 `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"` // in a few words, such as "can't reach nas.local"
+	Problem       string                 `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"` // in a few words, such as "hub1 is offline"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5974,14 +5958,12 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x1cSecretsServiceDeleteResponse\" \n" +
 	"\x1eSecretsServiceListNamesRequest\"7\n" +
 	"\x1fSecretsServiceListNamesResponse\x12\x14\n" +
-	"\x05names\x18\x01 \x03(\tR\x05names\"\x9e\x01\n" +
+	"\x05names\x18\x01 \x03(\tR\x05names\"\x91\x01\n" +
 	"\x18SharesServiceSaveRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
-	"\amachine\x18\x03 \x01(\tR\amachine\x12\x14\n" +
-	"\x05share\x18\x04 \x01(\tR\x05share\x12\x12\n" +
-	"\x04user\x18\x05 \x01(\tR\x04user\x12\x1a\n" +
-	"\bpassword\x18\x06 \x01(\tR\bpassword\"+\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
+	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x03\x10\aR\amachineR\x05shareR\x04userR\bpassword\"+\n" +
 	"\x19SharesServiceSaveResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\",\n" +
 	"\x1aSharesServiceRemoveRequest\x12\x0e\n" +
@@ -6065,15 +6047,16 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"~\n" +
 	"\rWorkloadsView\x124\n" +
 	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\x12+\n" +
-	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\xc0\x01\n" +
+	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\xe2\x01\n" +
 	"\x05Share\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
-	"\amachine\x18\x03 \x01(\tR\amachine\x12\x14\n" +
-	"\x05share\x18\x04 \x01(\tR\x05share\x12\x12\n" +
-	"\x04user\x18\x05 \x01(\tR\x04user\x12\x17\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
+	"\anode_id\x18\b \x01(\tR\x06nodeId\x12\x1b\n" +
+	"\tnode_name\x18\t \x01(\tR\bnodeName\x12\x12\n" +
+	"\x04path\x18\n" +
+	" \x01(\tR\x04path\x12\x17\n" +
 	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x126\n" +
-	"\bproblems\x18\a \x03(\v2\x1a.homestead.v1.ShareProblemR\bproblems\"^\n" +
+	"\bproblems\x18\a \x03(\v2\x1a.homestead.v1.ShareProblemR\bproblemsJ\x04\b\x03\x10\x06R\amachineR\x05shareR\x04user\"^\n" +
 	"\fShareProblem\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x18\n" +

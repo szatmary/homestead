@@ -231,17 +231,19 @@ type StorageClientServiceClient interface {
 	// mounted afresh, once the old mount has ended, and then READY with a new
 	// ready_since: the files open before are gone.
 	//
-	// A Remote folder connects to its share as it is mounted. One that can't,
-	// or whose connection breaks, makes the mount FAILED, "waiting for" the
-	// share's name, with the share's problem, until it connects afresh, once
-	// the old mount has ended; a share that failed is tried again a minute
-	// later. A share's new password or name is used as it is next connected
-	// to.
+	// A share is mounted once, for every container that uses it: on this
+	// node, its folder; on another, a session of it at its node
+	// (ShareService), opened as it is mounted. A share that can't be mounted,
+	// or whose session breaks, makes the mounts that use it FAILED, with the
+	// share's problem as their detail, until it is mounted afresh, once the
+	// old mount has ended; one that failed is tried again a second later. A
+	// share's new name or address is used as it is next mounted.
 	//
 	//   Refusal                                                Code
 	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, or a
-	//     container has two mounts
+	//     valid, a mount names no path or one twice, a
+	//     container has two mounts, or a share is given two
+	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 }
@@ -264,17 +266,19 @@ type StorageClientServiceHandler interface {
 	// mounted afresh, once the old mount has ended, and then READY with a new
 	// ready_since: the files open before are gone.
 	//
-	// A Remote folder connects to its share as it is mounted. One that can't,
-	// or whose connection breaks, makes the mount FAILED, "waiting for" the
-	// share's name, with the share's problem, until it connects afresh, once
-	// the old mount has ended; a share that failed is tried again a minute
-	// later. A share's new password or name is used as it is next connected
-	// to.
+	// A share is mounted once, for every container that uses it: on this
+	// node, its folder; on another, a session of it at its node
+	// (ShareService), opened as it is mounted. A share that can't be mounted,
+	// or whose session breaks, makes the mounts that use it FAILED, with the
+	// share's problem as their detail, until it is mounted afresh, once the
+	// old mount has ended; one that failed is tried again a second later. A
+	// share's new name or address is used as it is next mounted.
 	//
 	//   Refusal                                                Code
 	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, or a
-	//     container has two mounts
+	//     valid, a mount names no path or one twice, a
+	//     container has two mounts, or a share is given two
+	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 }

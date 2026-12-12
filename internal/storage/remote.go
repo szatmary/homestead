@@ -128,6 +128,14 @@ type shareProblem struct {
 func (p *shareProblem) Error() string { return p.words }
 func (p *shareProblem) Unwrap() error { return p.cause }
 
+// LogValue is the problem as a log shows it: its words, and its cause.
+func (p *shareProblem) LogValue() slog.Value {
+	if p.cause == nil {
+		return slog.StringValue(p.words)
+	}
+	return slog.StringValue(p.words + ": " + p.cause.Error())
+}
+
 // offline is the problem of a share whose node doesn't answer.
 func offline(node string, cause error) error {
 	return &shareProblem{words: node + " is offline", cause: cause}

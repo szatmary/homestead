@@ -687,19 +687,18 @@ message SecretsServiceListNamesResponse {
   repeated string names = 1; // every secret's name, sorted, the system secrets left out; empty when there are none
 }
 
-// SharesService keeps the shares on other machines that containers'
-// Remote folders use: SMB shares, as a NAS or a Mac offers them. The
-// shares are in WorkloadsView. A share's password travels only inward: no
-// call returns it.
+// SharesService keeps the shares that containers' Remote folders use: each
+// a folder on a node, which that node serves to the containers on any node.
+// The shares are in WorkloadsView.
 service SharesService {
-  // Save adds a share, or changes one, once it has tested it from the node
-  // that saves it: it connects to the machine, logs in and opens the share.
-  // Access: write. InvalidArgument for a field that breaks its rule, or a
-  // new share with no password, or "password needed" for an edit of the
-  // machine or the user with none; AlreadyExists for a name another share has,
-  // in any case; NotFound for an ID no share has; FailedPrecondition, with
-  // the reason in a few words, when the test fails; Aborted when the share
-  // changed while it was tested.
+  // Save adds a share, or changes one, once the share's node has checked
+  // its folder: it is a folder, and the homestead account can make and
+  // remove a file in it. Access: write. InvalidArgument for a field that
+  // breaks its rule, or a node that isn't an approved member; AlreadyExists
+  // for a name another share has, in any case; NotFound for an ID no share
+  // has; FailedPrecondition, with the reason in a few words, when the check
+  // fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
+  // can't write there".
   rpc Save(SharesServiceSaveRequest) returns (SharesServiceSaveResponse);
   // Remove removes a share. Access: write. NotFound for an ID no share has;
   // FailedPrecondition, naming them, while containers use it.
@@ -707,12 +706,12 @@ service SharesService {
 }
 
 message SharesServiceSaveRequest {
+  reserved 3 to 6;
+  reserved "machine", "share", "user", "password";
   string id = 1; // the share to change; empty for a new one
   string name = 2; // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
-  string machine = 3; // a host name, or an IP address
-  string share = 4; // 1 to 80 characters, with no control character and none of \ / : * ? " < > |
-  string user = 5; // 1 to 256 bytes of UTF-8 with no control character
-  string password = 6; // at most 256 bytes; empty keeps a share's password, and is refused for a new one, or for an edit of the machine or the user
+  string node_id = 7; // the node the folder is on, an approved member
+  string path = 8; // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
 }
 
 message SharesServiceSaveResponse {
@@ -971,13 +970,15 @@ message WorkloadsView {
   repeated Share shares = 3; // ordered by name
 }
 
-// Share is a share as SharesService keeps it, with no password.
+// Share is a share as SharesService keeps it: a folder on a node.
 message Share {
+  reserved 3 to 5;
+  reserved "machine", "share", "user";
   string id = 1; // a canonical UUID
   string name = 2;
-  string machine = 3;
-  string share = 4;
-  string user = 5;
+  string node_id = 8;
+  string node_name = 9; // empty for a node the store holds no record of
+  string path = 10; // the folder on that node
   repeated string used_by = 6; // the containers whose Remote folders use it, sorted
   repeated ShareProblem problems = 7; // the connected nodes that use it and can't now, ordered by node name
 }
@@ -986,7 +987,7 @@ message Share {
 message ShareProblem {
   string node_id = 1;
   string node_name = 2;
-  string problem = 3; // in a few words, such as "can't reach nas.local"
+  string problem = 3; // in a few words, such as "hub1 is offline"
 }
 
 message WorkloadsServiceCreateRequest {

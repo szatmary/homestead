@@ -40,7 +40,6 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/secrets"
-	"github.com/szatmary/homestead/internal/shares"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -138,9 +137,9 @@ type Config struct {
 	// Port is the port this node's own web page is at, which Node.address
 	// names.
 	Port string
-	// TestShare connects to a share from this node, as shares.Test does,
-	// and says why it can't in a few words: SharesService.Save's test.
-	TestShare func(context.Context, shares.Login) error
+	// CheckShareFolder has node check that path, a folder there, can be a
+	// share's, and says why not in a few words: SharesService.Save's check.
+	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string) error
 	// ImageFolders reads the folders an image's configuration names from its
 	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
 	ImageFolders func(ctx context.Context, image string) ([]string, error)
@@ -176,7 +175,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
-	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, test: cfg.TestShare})
+	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: dataDirs(cfg.DataDir), imageFolders: cfg.ImageFolders})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

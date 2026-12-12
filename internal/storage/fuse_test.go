@@ -73,7 +73,7 @@ func TestAttrCacheKeepsNoOwner(t *testing.T) {
 	}
 }
 
-// A shared folder, which other machines change too, keeps no attributes:
+// A shared folder, which other nodes change too, keeps no attributes:
 // each Getattr asks the backend.
 func TestSharedFolderKeepsNoAttributes(t *testing.T) {
 	files := &countedFiles{}

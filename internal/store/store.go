@@ -38,7 +38,7 @@ const (
 	// KindDevice is the kind of a shared device, stored under the name
 	// containers give it in Device= and written only by the leader.
 	KindDevice Kind = "device"
-	// KindShare is the kind of a share on another machine that containers'
+	// KindShare is the kind of a share, a folder on a node, that containers'
 	// Remote folders use, stored under its ID.
 	KindShare Kind = "share"
 )

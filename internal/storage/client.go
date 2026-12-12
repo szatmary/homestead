@@ -28,6 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/shares"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // The storage-client mounts the folders of a node's containers, in a process
@@ -38,17 +39,13 @@ import (
 // a container's file binds the mount point of each Local folder, and the
 // subfolder of each share it uses. Every file operation passes through the
 // FUSE layer (fuse.go) to a backend, its fileServer: for a Local folder, a
-// folder in the data directory (folder); for a share, the share, over one
-// connection (shareFolder).
+// folder in the data directory (folder); for a share, its folder, if it is
+// on this node, or else a session of it at its node, over HTTP/3
+// (remoteShare).
 
 // retryPause is the pause before a step of a mount that failed is tried
 // again.
 const retryPause = time.Second
-
-// shareRetryPause is how long after a share fails to connect it is tried
-// again: a NAS may lock a user out, or block a machine, after a few failed
-// logins within minutes.
-const shareRetryPause = time.Minute
 
 // RunClient runs the storage-client of the node whose data directory is
 // dataDir until ctx ends. Then it unmounts everything, and returns once the
@@ -58,8 +55,8 @@ const shareRetryPause = time.Minute
 // starts (clearDeadMounts). Once its socket listens, it tells systemd it is
 // ready, if systemd runs it: its unit is Type=notify, so a start of the unit
 // ends only once the client answers.
-// Shares are dialed with dial.
-func RunClient(ctx context.Context, dataDir string, dial shares.Dialer, log *slog.Logger) error {
+// The nodes of shares are dialed with dial.
+func RunClient(ctx context.Context, dataDir string, dial transport.Dialer, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
 	}
@@ -164,7 +161,7 @@ func readDirIfAny(dir string) ([]string, error) {
 // container, and the shares they use.
 type client struct {
 	dir     string
-	dial    shares.Dialer
+	h3      *http.Client // calls the nodes of shares (transport.NodeH3Client)
 	log     *slog.Logger
 	handles *handleSource // of the files open in the folders
 
@@ -173,57 +170,30 @@ type client struct {
 	shares  map[string]*shareMount // by share ID
 	closing bool                   // releaseAll has begun: Sync is refused
 	running sync.WaitGroup
-
-	triesMu sync.Mutex
-	tries   map[string]shareTry // the last failure of each share, by ID
 }
 
 var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
-func newClient(dir string, dial shares.Dialer, log *slog.Logger) *client {
+// newClient returns the client of the node whose data directory is dir,
+// which calls the nodes of shares with the node certificate there, dialing
+// them with dial.
+func newClient(dir string, dial transport.Dialer, log *slog.Logger) *client {
+	creds := &credentials{dir: dir}
 	return &client{
-		dir: dir, dial: dial, log: log, handles: newHandleSource(),
-		mounts: map[string]*mount{}, shares: map[string]*shareMount{}, tries: map[string]shareTry{},
+		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier), log: log, handles: newHandleSource(),
+		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}
-}
-
-// shareTry is the last failure to connect to a share.
-type shareTry struct {
-	login *pb.ShareLogin // as it was tried
-	at    time.Time
-	err   error
-}
-
-// connectShare connects to the share l logs in to, as openShare does, unless
-// it failed with the same login less than shareRetryPause ago: then it fails
-// again at once, as it did.
-func (c *client) connectShare(l *pb.ShareLogin, onBreak func()) (*shareFolder, error) {
-	c.triesMu.Lock()
-	t, tried := c.tries[l.GetId()]
-	c.triesMu.Unlock()
-	if tried && proto.Equal(t.login, l) && time.Since(t.at) < shareRetryPause {
-		return nil, t.err
-	}
-	f, err := openShare(c.dial, l, c.handles, c.log, onBreak)
-	c.triesMu.Lock()
-	defer c.triesMu.Unlock()
-	if err != nil {
-		c.tries[l.GetId()] = shareTry{login: l, at: time.Now(), err: err}
-		return nil, err
-	}
-	delete(c.tries, l.GetId())
-	return f, nil
 }
 
 // Sync sets the mounts wanted, and answers with every mount's status at once.
 // A container's mount left out is released; a container whose mount is
 // releasing gets its new one from a Sync after it has let go. A share is
 // mounted while any mount wanted uses it; a share whose mount is released,
-// or is to be connected to elsewhere, is mounted anew by a Sync after its
-// old mount has let go.
+// or is now on another node or in another folder, is mounted anew by a Sync
+// after its old mount has let go.
 func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
 	wanted := map[string]wantedMount{}
-	logins := map[string]*pb.ShareLogin{}
+	shares := map[string]*pb.StorageShare{}
 	for _, m := range req.GetMounts() {
 		w, err := checkMount(m)
 		if err != nil {
@@ -237,11 +207,11 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 			if f.remote == nil {
 				continue
 			}
-			l := f.remote.GetShare()
-			if other, ok := logins[l.GetId()]; ok && !proto.Equal(other, l) {
-				return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: share %s has two logins", l.GetId())
+			sh := f.remote.GetShare()
+			if other, ok := shares[sh.GetId()]; ok && !proto.Equal(other, sh) {
+				return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: share %s is given two ways", sh.GetId())
 			}
-			logins[l.GetId()] = l
+			shares[sh.GetId()] = sh
 		}
 	}
 	c.mu.Lock()
@@ -251,15 +221,15 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 	}
 	var left []string
 	for id, s := range c.shares {
-		if l, ok := logins[id]; ok && s.want(l) {
+		if sh, ok := shares[id]; ok && s.want(sh) {
 			continue
 		}
 		s.leave()
 		left = append(left, id)
 	}
-	for id, l := range logins {
+	for id, sh := range shares {
 		if _, ok := c.shares[id]; !ok {
-			c.startShare(l)
+			c.startShare(sh)
 		}
 	}
 	for name, m := range c.mounts {
@@ -297,9 +267,9 @@ func (c *client) startMount(w wantedMount) {
 	})
 }
 
-// startShare starts the mount of the share l logs in to. c.mu is held.
-func (c *client) startShare(l *pb.ShareLogin) {
-	s := c.newShareMount(l)
+// startShare starts the mount of share sh. c.mu is held.
+func (c *client) startShare(sh *pb.StorageShare) {
+	s := c.newShareMount(sh)
 	c.shares[s.id] = s
 	c.running.Go(func() {
 		s.run()
@@ -357,14 +327,14 @@ type wantedFolder struct {
 }
 
 // sameFolder reports whether a and b are the same folder, the same share's
-// login included.
+// name and place included.
 func sameFolder(a, b wantedFolder) bool {
 	return a.path == b.path && proto.Equal(a.remote, b.remote)
 }
 
 // sameMount reports whether what is mounted for a serves b too: the same
-// Local folder, or the same share's same subfolder. A share's new login is
-// its mount's to use.
+// Local folder, or the same share's same subfolder. Whether the share's
+// mount serves it is the share's to say (shareMount.want).
 func sameMount(a, b wantedFolder) bool {
 	if a.path != b.path || (a.remote == nil) != (b.remote == nil) {
 		return false
@@ -407,19 +377,48 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	return wantedMount{container: m.GetContainer(), folders: folders}, nil
 }
 
-// checkRemote returns why r is no Remote folder, or nil.
+// checkRemote returns why r is no Remote folder, or nil: its share needs a
+// canonical ID, a name by the rules of shares, a node's canonical ID and
+// name, and either its folder, by the rules of shares, or its node's
+// address (transport.ParseNodeAddr); its subfolder, if any, follows
+// quadlet.CheckSubfolder.
 func checkRemote(r *pb.StorageRemote) error {
-	l := r.GetShare()
-	if _, err := uuid.Parse(l.GetId()); err != nil {
-		return fmt.Errorf("the share's ID %q: %w", l.GetId(), err)
+	sh := r.GetShare()
+	if err := checkCanonical("the share's ID", sh.GetId()); err != nil {
+		return err
 	}
-	for _, err := range []error{shares.CheckName(l.GetName()), shares.CheckMachine(l.GetMachine()), shares.CheckShare(l.GetShare()), shares.CheckUser(l.GetUser()), shares.CheckPassword(l.GetPassword())} {
-		if err != nil {
+	if err := shares.CheckName(sh.GetName()); err != nil {
+		return err
+	}
+	if err := checkCanonical("the share's node", sh.GetNodeId()); err != nil {
+		return err
+	}
+	if sh.GetNodeName() == "" {
+		return errors.New("the share's node has no name")
+	}
+	switch at := sh.GetAt().(type) {
+	case *pb.StorageShare_Folder:
+		if err := shares.CheckPath(at.Folder); err != nil {
 			return err
 		}
+	case *pb.StorageShare_Address:
+		if _, err := transport.ParseNodeAddr(at.Address); err != nil {
+			return err
+		}
+	default:
+		return errors.New("the share has neither a folder nor an address")
 	}
 	if sub := r.GetSubfolder(); sub != "" {
 		return quadlet.CheckSubfolder(sub)
+	}
+	return nil
+}
+
+// checkCanonical returns an error naming what unless s is a UUID in
+// canonical form.
+func checkCanonical(what, s string) error {
+	if id, err := uuid.Parse(s); err != nil || id.String() != s {
+		return fmt.Errorf("%s %q is no UUID in canonical form", what, s)
 	}
 	return nil
 }
@@ -432,18 +431,19 @@ type failure struct {
 	err    error
 }
 
-// shareFailure is the failure of the share l logs in to, which fails with
-// err, a few words for the page: its containers wait for it.
-func shareFailure(l *pb.ShareLogin, err error) *failure {
+// shareFailure is the failure of share sh, which fails with err, a few
+// words for the page, as it says for the share and for the containers that
+// wait for it.
+func shareFailure(sh *pb.StorageShare, err error) *failure {
 	return &failure{
-		detail: "waiting for " + l.GetName(),
-		share:  &pb.StorageShareProblem{ShareId: l.GetId(), Problem: err.Error()},
+		detail: err.Error(),
+		share:  &pb.StorageShareProblem{ShareId: sh.GetId(), Problem: err.Error()},
 		err:    err,
 	}
 }
 
 // mountAt makes the mount point, 0700, and mounts files there, shared if
-// other machines change them too.
+// other nodes change them too.
 func mountAt(point string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if err := os.MkdirAll(point, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: %w", err)

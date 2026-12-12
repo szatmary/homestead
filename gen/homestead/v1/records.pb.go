@@ -1592,19 +1592,14 @@ func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
-// ShareRecord is a share on another machine that containers' Remote folders
-// name, stored under its ID, a canonical UUID: renaming it changes no
-// container. Its password is sealed under the data key data_key_id names,
-// bound to the share's ID (secrets.SealSharePassword), so it opens only
-// with that key, and only as this share's.
+// ShareRecord is a share that containers' Remote folders name: a folder on
+// a node, which that node serves to the containers on any node. It is
+// stored under its ID, a canonical UUID: renaming it changes no container.
 type ShareRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                              // what the page shows; no other share has it, in any case
-	Machine       string                 `protobuf:"bytes,2,opt,name=machine,proto3" json:"machine,omitempty"`                        // a host name or an IP address
-	Share         string                 `protobuf:"bytes,3,opt,name=share,proto3" json:"share,omitempty"`                            // the share's name on the machine
-	User          string                 `protobuf:"bytes,4,opt,name=user,proto3" json:"user,omitempty"`                              // the user name it logs in as
-	Password      []byte                 `protobuf:"bytes,5,opt,name=password,proto3" json:"password,omitempty"`                      // sealed
-	DataKeyId     string                 `protobuf:"bytes,6,opt,name=data_key_id,json=dataKeyId,proto3" json:"data_key_id,omitempty"` // the data key the password is sealed under
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                   // what the page shows; no other share has it, in any case
+	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node the folder is on, a canonical UUID
+	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                   // the folder, absolute and clean, as on that node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1646,37 +1641,16 @@ func (x *ShareRecord) GetName() string {
 	return ""
 }
 
-func (x *ShareRecord) GetMachine() string {
+func (x *ShareRecord) GetNodeId() string {
 	if x != nil {
-		return x.Machine
+		return x.NodeId
 	}
 	return ""
 }
 
-func (x *ShareRecord) GetShare() string {
+func (x *ShareRecord) GetPath() string {
 	if x != nil {
-		return x.Share
-	}
-	return ""
-}
-
-func (x *ShareRecord) GetUser() string {
-	if x != nil {
-		return x.User
-	}
-	return ""
-}
-
-func (x *ShareRecord) GetPassword() []byte {
-	if x != nil {
-		return x.Password
-	}
-	return nil
-}
-
-func (x *ShareRecord) GetDataKeyId() string {
-	if x != nil {
-		return x.DataKeyId
+		return x.Path
 	}
 	return ""
 }
@@ -1903,14 +1877,11 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04path\x18\a \x01(\tR\x04path\x12\x12\n" +
 	"\x04many\x18\b \x01(\bR\x04many\"C\n" +
 	"\vEraseRecord\x124\n" +
-	"\acreated\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\xa1\x01\n" +
+	"\acreated\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x81\x01\n" +
 	"\vShareRecord\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\amachine\x18\x02 \x01(\tR\amachine\x12\x14\n" +
-	"\x05share\x18\x03 \x01(\tR\x05share\x12\x12\n" +
-	"\x04user\x18\x04 \x01(\tR\x04user\x12\x1a\n" +
-	"\bpassword\x18\x05 \x01(\fR\bpassword\x12\x1e\n" +
-	"\vdata_key_id\x18\x06 \x01(\tR\tdataKeyId\"H\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
+	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"H\n" +
 	"\bPlatform\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +

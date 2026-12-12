@@ -26,11 +26,10 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// memberListOf returns the member list that core serves to node to
-// (join.Server.Members): its APPROVED and REMOVED node records and its live
-// workload, assignment and erase records, with their stamps, and the logins
-// of the shares to's containers use.
-func memberListOf(t *testing.T, core *Core, to uuid.UUID) join.MemberList {
+// memberListOf returns the member list that core serves (join.Server.Members):
+// its APPROVED and REMOVED node records and its live workload, assignment,
+// erase and share records, with their stamps.
+func memberListOf(t *testing.T, core *Core) join.MemberList {
 	t.Helper()
 	recs, err := core.Store().List(store.KindNode)
 	if err != nil {
@@ -43,7 +42,7 @@ func memberListOf(t *testing.T, core *Core, to uuid.UUID) join.MemberList {
 			t.Fatal(err)
 		}
 		if s := n.GetState(); s == pb.NodeState_NODE_STATE_APPROVED || s == pb.NodeState_NODE_STATE_REMOVED {
-			list.Members = append(list.Members, nodefiles.Member{ID: uuid.MustParse(n.GetId()), CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
+			list.Members = append(list.Members, nodefiles.Member{ID: uuid.MustParse(n.GetId()), Name: n.GetName(), CertPublicKey: n.GetCertPublicKey(), State: s, Priority: n.GetPriority()})
 			list.Records = append(list.Records, r)
 		}
 	}
@@ -56,13 +55,8 @@ func memberListOf(t *testing.T, core *Core, to uuid.UUID) join.MemberList {
 	if list.Erase, err = core.Store().List(store.KindErase); err != nil {
 		t.Fatal(err)
 	}
-	logins, err := core.ShareLoginsFor(to)
-	if err != nil {
+	if list.Shares, err = core.Store().List(store.KindShare); err != nil {
 		t.Fatal(err)
-	}
-	list.Shares = map[string]*pb.ShareLogin{}
-	for _, l := range logins {
-		list.Shares[l.GetId()] = l
 	}
 	return list
 }
@@ -76,7 +70,7 @@ func promotion(t *testing.T, first, worker *Core) *roleChange {
 		t.Fatal(err)
 	}
 	var change *roleChange
-	if err := worker.takeMembers(memberListOf(t, first, worker.ID())); !errors.As(err, &change) {
+	if err := worker.takeMembers(memberListOf(t, first)); !errors.As(err, &change) {
 		t.Fatalf("the worker took a member list that ranks it with %v, want the promotion", err)
 	}
 	return change
@@ -202,7 +196,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 	// demotion, and crashed in a compaction of its store, which ran first.
 	demotedThenCompacting := func(t *testing.T, fake *clock.Fake) string {
 		first, dir := bootstrapped(t, fake)
-		members := memberListOf(t, first, uuid.Nil).Members
+		members := memberListOf(t, first).Members
 		for i := range members {
 			members[i].Priority = pb.Priority_PRIORITY_NEVER
 		}
@@ -232,7 +226,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 		{"promotion, after creating the store", func(t *testing.T, fake *clock.Fake) string {
 			first, _ := bootstrapped(t, fake)
 			worker, dir := newWorker(t, first, fake)
-			list := memberListOf(t, first, worker.ID())
+			list := memberListOf(t, first)
 			if err := createStore(nodefiles.StorePath(dir), hlc.New(worker.ID(), fake, hlc.Stamp{}), list.Records); err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +240,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 		}, false, nodefiles.MembersPath},
 		{"demotion, after saving the member list", func(t *testing.T, fake *clock.Fake) string {
 			first, dir := bootstrapped(t, fake)
-			if err := nodefiles.SaveMembers(dir, memberListOf(t, first, uuid.Nil).Members); err != nil {
+			if err := nodefiles.SaveMembers(dir, memberListOf(t, first).Members); err != nil {
 				t.Fatal(err)
 			}
 			if err := first.Close(); err != nil {
@@ -256,7 +250,7 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 		}, false, nodefiles.MembersPath},
 		{"demotion, after saving NEVER", func(t *testing.T, fake *clock.Fake) string {
 			first, dir := bootstrapped(t, fake)
-			members := memberListOf(t, first, uuid.Nil).Members
+			members := memberListOf(t, first).Members
 			for i := range members {
 				members[i].Priority = pb.Priority_PRIORITY_NEVER
 			}
@@ -655,7 +649,7 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 		}
 		want[i] = r
 	}
-	if _, err := worker.promote(memberListOf(t, first, worker.ID()), pb.Priority_PRIORITY_AVOID); err != nil {
+	if _, err := worker.promote(memberListOf(t, first), pb.Priority_PRIORITY_AVOID); err != nil {
 		t.Fatal(err)
 	}
 	s, err := store.Open(nodefiles.StorePath(worker.cfg.DataDir))

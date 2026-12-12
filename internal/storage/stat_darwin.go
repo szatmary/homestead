@@ -13,6 +13,13 @@ import (
 // report.
 const nameMax = 255
 
+// deviceOf is the device of the file system that holds info, a file's as
+// os.Lstat and os.File.Stat give them.
+func deviceOf(info os.FileInfo) uint64 {
+	st := info.Sys().(*syscall.Stat_t)
+	return uint64(st.Dev)
+}
+
 // attrOf is the attributes of info, a file's as os.Lstat and os.File.Stat
 // give them.
 func attrOf(info os.FileInfo) *pb.FileAttr {

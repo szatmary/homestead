@@ -26,7 +26,7 @@ import (
 // The folders of this node's containers: folderStorage is the reconciler's
 // workload.Storage. Each pass, it has the storage-client, a process of its
 // own, mount the folders of this node's containers, Remote folders with
-// their shares' logins, and deletes the Local folders of the containers
+// where their shares are, and deletes the Local folders of the containers
 // removed with their data (the erase records) that it no longer mounts. The
 // shares the client can't use, and why, go into this node's heartbeats.
 //
@@ -57,20 +57,19 @@ const creationMark = ".created"
 
 // folderStorage is the Core's workload.Storage: the storage-client on its
 // socket in the data directory, the containers whose Local folders are
-// marked for deletion, and how this node logs in to each share.
+// marked for deletion, and the shares.
 type folderStorage struct {
-	c        *Core
-	client   pbconnect.StorageClientServiceClient
-	starts   *failurelog.Log[struct{}] // of Mount's starts of the storage-client
-	erases   *failurelog.Log[string]   // of the deletions of folders, by container
-	claims   *failurelog.Log[string]   // of the making ready of Local folders, by container
-	unopened *failurelog.Log[string]   // of the shares whose password this node can't open, by ID
+	c      *Core
+	client pbconnect.StorageClientServiceClient
+	starts *failurelog.Log[struct{}] // of Mount's starts of the storage-client
+	erases *failurelog.Log[string]   // of the deletions of folders, by container
+	claims *failurelog.Log[string]   // of the making ready of Local folders, by container
 
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
 	mu       sync.Mutex
 	erased   []records.Erase           // the marks of the Local folders to delete
-	logins   map[string]*pb.ShareLogin // by share ID
+	shares   map[string]records.Share  // by ID
 	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
 }
 
@@ -78,12 +77,11 @@ var _ workload.Storage = (*folderStorage)(nil)
 
 func newFolderStorage(c *Core) *folderStorage {
 	return &folderStorage{
-		c:        c,
-		client:   storage.NewLocalClient(c.cfg.DataDir),
-		starts:   failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
-		erases:   failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
-		claims:   failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
-		unopened: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "share"),
+		c:      c,
+		client: storage.NewLocalClient(c.cfg.DataDir),
+		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		erases: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
+		claims: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
 	}
 }
 
@@ -95,15 +93,15 @@ func (f *folderStorage) setErased(marks []records.Erase) {
 	f.erased = marks
 }
 
-// setLogins sets how this node logs in to each share, by ID, for the Remote
-// folders the next Mount mounts. unopened are the shares whose password this
-// node can't open, as a node that holds no key that sealed one yet can't:
-// they are logged, and the containers that use them wait.
-func (f *folderStorage) setLogins(logins map[string]*pb.ShareLogin, unopened map[string]error) {
-	f.unopened.Settle(unopened, "a share's password doesn't open on this node: its containers wait", "a share's password opens on this node again")
+// setShares sets the shares, for the Remote folders the next Mount mounts.
+func (f *folderStorage) setShares(shares []records.Share) {
+	byID := make(map[string]records.Share, len(shares))
+	for _, sh := range shares {
+		byID[sh.ID] = sh
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.logins = logins
+	f.shares = byID
 }
 
 // shareProblems returns the shares the storage-client can't use, and why, by
@@ -117,8 +115,8 @@ func (f *folderStorage) shareProblems() []membership.ShareProblem {
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
 // each such container. A container whose Local folders aren't ready to mount
-// (claimLocal), or with a Remote folder whose share this node has no login
-// for, isn't mounted: it waits. It then deletes the Local folders marked for
+// (claimLocal), or with a Remote folder whose share can't be found
+// (mountOf), isn't mounted: it waits. It then deletes the Local folders marked for
 // deletion that the client doesn't mount (erase). A node with no
 // folders and no storage-client runs no client. Otherwise the client is
 // started, unless it runs this program, which returns once the client that
@@ -148,10 +146,10 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 				continue
 			}
 		}
-		if m, ok := f.mountOf(s); ok {
+		if m, wait := f.mountOf(s); wait == "" {
 			req.Mounts = append(req.Mounts, m)
 		} else {
-			states[s.Name] = workload.StorageState{Detail: waitsShare}
+			states[s.Name] = workload.StorageState{Detail: wait}
 		}
 	}
 	f.claims.Settle(failing, "a container's Local folders can't be made ready: it waits", "a container's Local folders can be made ready again")
@@ -277,18 +275,41 @@ func markCreation(dir string, created time.Time) error {
 	return nil
 }
 
-// mountOf returns the mount of the folders of s, each Remote folder with its
-// share's login, and true; false if this node has no login for a share.
-func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, bool) {
+// mountOf returns the mount of the folders of s, each Remote folder with
+// where its share is (storageShare), or why s waits: for a share this node
+// has no record of, or one whose node has no address known.
+func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	m := &pb.StorageMount{Container: s.Name, Local: s.Local}
 	for _, r := range s.Remote {
-		login, ok := f.logins[r.Share]
+		sh, ok := f.shares[r.Share]
 		if !ok {
-			return nil, false
+			return nil, waitsShare
 		}
-		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: login, Subfolder: r.Sub})
+		share, wait := f.storageShare(sh)
+		if wait != "" {
+			return nil, wait
+		}
+		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: share, Subfolder: r.Sub})
 	}
-	return m, true
+	return m, ""
+}
+
+// storageShare returns sh as this node mounts it: its folder, if sh is on
+// this node, or else the address of its node, which serves it; or, if no
+// address of that node is known, why the containers that use it wait.
+func (f *folderStorage) storageShare(sh records.Share) (*pb.StorageShare, string) {
+	node := f.c.nodeLabel(sh.Node)
+	out := &pb.StorageShare{Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: node}
+	if sh.Node == f.c.id.ID {
+		out.At = &pb.StorageShare_Folder{Folder: sh.GetPath()}
+		return out, ""
+	}
+	addr, ok := f.c.addressOf(sh.Node)
+	if !ok {
+		return nil, node + " is offline"
+	}
+	out.At = &pb.StorageShare_Address{Address: addr}
+	return out, ""
 }
 
 // problemsOf returns the shares that mounts, the storage-client's statuses,

@@ -271,11 +271,11 @@ func put(s *store.Store, stamps *hlc.Clock, r store.Record) (store.Record, error
 
 // applied brings what this node keeps in memory up to date with r, a record
 // now in its store, from this node's own write or from a peer: the member
-// view for a node record, the keyring and the store's sealer, then the
-// shares' logins, for a key wrap or the setting that names the current data
-// key (keysChanged), the probation period for its setting, and the
-// reconciler's list, the folders marked for deletion and the shares' logins
-// for a workload, assignment, erase or share record.
+// view for a node record, the keyring and the store's sealer for a key wrap
+// or the setting that names the current data key, the probation period for
+// its setting, and the reconciler's list, the folders marked for deletion,
+// and the shares mounted and served for a workload, assignment, erase or
+// share record.
 // Records of any other kind change nothing here. It is safe to call more
 // than once for the same record.
 func (c *Core) applied(r store.Record) error {
@@ -283,7 +283,7 @@ func (c *Core) applied(r store.Record) error {
 	case store.KindNode:
 		return c.reloadMembers()
 	case store.KindKeyWrap:
-		return c.keysChanged()
+		return c.refreshKeyring()
 	case store.KindWorkload, store.KindAssignment, store.KindErase, store.KindShare:
 		return c.reloadWorkloads()
 	case store.KindSetting:
@@ -291,7 +291,7 @@ func (c *Core) applied(r store.Record) error {
 		case records.SettingProbationSeconds:
 			return c.reloadProbation()
 		case records.SettingCurrentDataKey:
-			return c.keysChanged()
+			return c.refreshKeyring()
 		}
 	}
 	return nil
@@ -302,7 +302,7 @@ func (c *Core) reload() error {
 	if err := c.reloadMembers(); err != nil {
 		return err
 	}
-	if _, err := c.refreshKeyring(); err != nil {
+	if err := c.refreshKeyring(); err != nil {
 		return err
 	}
 	if err := c.reloadProbation(); err != nil {
@@ -311,47 +311,27 @@ func (c *Core) reload() error {
 	return c.reloadWorkloads()
 }
 
-// keysChanged brings the keyring up to date after a change to the keys
-// (refreshKeyring), then, if this node holds the current data key, the
-// shares' logins with the rest (reloadWorkloads): passwords that didn't open
-// may open now, as on a node just promoted, whose own wrap comes after its
-// store's records. Without the key, the node can't open what its store keeps
-// sealed, so nothing more is loaded.
-func (c *Core) keysChanged() error {
-	holds, err := c.refreshKeyring()
-	if err != nil || !holds {
-		return err
-	}
-	return c.reloadWorkloads()
-}
-
-// RefreshKeyring is join.Deps.RefreshKeyring: refreshKeyring.
-func (c *Core) RefreshKeyring() error {
-	_, err := c.refreshKeyring()
-	return err
-}
-
 // refreshKeyring refreshes the keyring from the store, reports the wraps for
 // this node that do not unwrap (reportUnusable), tells eligibility whether
 // this node holds the current data key (spec §12), and has the store seal
 // what it keeps under that key while this node holds it, and keep it plain
 // while it does not (spec §7.6). It then wakes the sealing task (sealStore),
-// which seals in place what the store kept plain meanwhile, and returns
-// whether this node holds the key. Unusable wraps are not an error: only the
-// addressee can tell a wrap is bad, so one bad wrap from a faulty leader
-// would otherwise stop the node, and stop it again at every start.
-func (c *Core) refreshKeyring() (holds bool, err error) {
+// which seals in place what the store kept plain meanwhile. Unusable wraps
+// are not an error: only the addressee can tell a wrap is bad, so one bad
+// wrap from a faulty leader would otherwise stop the node, and stop it again
+// at every start.
+func (c *Core) refreshKeyring() error {
 	c.keyringMu.Lock()
 	defer c.keyringMu.Unlock()
 	h := c.heldStore("refreshKeyring")
 	unusable, err := h.keyring.Refresh(h.store)
 	if err != nil {
-		return false, err
+		return err
 	}
 	c.reportUnusable(unusable)
 	dk, holds, err := h.keyring.HeldCurrent(h.store)
 	if err != nil {
-		return false, err
+		return err
 	}
 	c.eligibility.SetHoldsKey(holds)
 	if holds {
@@ -360,7 +340,7 @@ func (c *Core) refreshKeyring() (holds bool, err error) {
 		h.store.SetSealer(nil)
 	}
 	wake(c.sealDue)
-	return holds, nil
+	return nil
 }
 
 // reportUnusable logs, at Error, each wrap for this node that does not

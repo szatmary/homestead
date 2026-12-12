@@ -218,7 +218,8 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // handler is the handler of this node's port, which routes each request by
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
-//     checks (transport.RequireNode): PeerService, and then the public
+//     checks (transport.RequireNode): PeerService, ShareService, which
+//     serves the shares on this node (c.shares), and then the public
 //     services, which a member reaches the leader's through, to
 //     relay a joining node's calls (join.Server), and to forward a public
 //     API call (api.Forwarder).
@@ -247,6 +248,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
+	pbconnect.RegisterShareServiceHandler(node, c.shares)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node)
 	services.Handle("/", publicMux)

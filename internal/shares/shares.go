@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path"
 	"strings"
 	"time"
 	"unicode"
@@ -30,6 +31,7 @@ const (
 	maxPasswordBytes = 256
 	maxMachineBytes  = 253
 	maxLabelBytes    = 63
+	maxPathBytes     = 1024
 )
 
 // CheckName returns an error, in a few words, unless name is a share's
@@ -37,6 +39,23 @@ const (
 // either end.
 func CheckName(name string) error {
 	return checkText("the name", name, maxNameBytes, true)
+}
+
+// CheckPath returns an error, in a few words, unless p is the folder of a
+// share on its node: an absolute, clean path, with / between names, of at
+// most 1024 bytes of UTF-8 with no control character, and no space at
+// either end.
+func CheckPath(p string) error {
+	if err := checkText("the folder", p, maxPathBytes, true); err != nil {
+		return err
+	}
+	if !path.IsAbs(p) {
+		return errors.New("the folder doesn't start with /")
+	}
+	if clean := path.Clean(p); clean != p {
+		return fmt.Errorf("write the folder as %s", clean)
+	}
+	return nil
 }
 
 // CheckUser returns an error, in a few words, unless user is a user name:

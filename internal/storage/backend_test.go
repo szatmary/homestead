@@ -229,3 +229,24 @@ func TestFsyncdir(t *testing.T) {
 		t.Errorf("fsyncdir of a missing folder = %v, want ENOENT", err)
 	}
 }
+
+// A file on the folder's own file system has its inode number; one on
+// another, as under a mount point in the folder, has none, as its number may
+// be another file's here.
+func TestFileOnAnotherFileSystemIsUnnumbered(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.attrOf(info).GetIno(); got == 0 {
+		t.Error("a file on the folder's file system has no inode number")
+	}
+	elsewhere := &folder{dev: deviceOf(info) + 1}
+	if got := elsewhere.attrOf(info).GetIno(); got != 0 {
+		t.Errorf("a file on another file system has the inode number %d, want none", got)
+	}
+}

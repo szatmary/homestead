@@ -24,24 +24,24 @@ import (
 // there, and removes it.
 const testShareVar = "HOMESTEAD_TEST_SHARE"
 
-// testRemote returns the Remote folder of the whole share testShareVar
-// names, at /media, or skips the test if it names none.
-func testRemote(t *testing.T) *pb.StorageRemote {
+// testLogin returns the login of the share testShareVar names, or skips
+// the test if it names none.
+func testLogin(t *testing.T) *pb.ShareLogin {
 	t.Helper()
 	login := strings.Fields(os.Getenv(testShareVar))
 	if len(login) != 4 {
 		t.Skipf("%s isn't set to \"machine share user password\"", testShareVar)
 	}
-	return &pb.StorageRemote{Path: "/media", Share: &pb.ShareLogin{
+	return &pb.ShareLogin{
 		Id: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Name: "Test", Machine: login[0], Share: login[1], User: login[2], Password: login[3],
-	}}
+	}
 }
 
 // openTestShare connects to the share testShareVar names until the end of
 // the test, and returns its folder.
 func openTestShare(t *testing.T) *shareFolder {
 	t.Helper()
-	f, err := openShare(&net.Dialer{}, testRemote(t).GetShare(), newHandleSource(), slog.New(slog.DiscardHandler), func() {})
+	f, err := openShare(&net.Dialer{}, testLogin(t), newHandleSource(), slog.New(slog.DiscardHandler), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

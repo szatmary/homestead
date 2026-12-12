@@ -334,8 +334,8 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     it is a share that devices.ShareFromProto takes; and it is stored
 //     under its name.
 //   - share: its value is at most 2 KiB (maxShareRecordBytes) and decodes;
-//     it is stored under a canonical UUID; its fields follow the rules of
-//     shares; and it names a data key and seals a password.
+//     it is stored under a canonical UUID; its name and its folder follow
+//     the rules of shares; and its node is a canonical UUID.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {

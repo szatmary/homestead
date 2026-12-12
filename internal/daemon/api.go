@@ -8,7 +8,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
-	"github.com/szatmary/homestead/internal/shares"
 )
 
 // mountAPI serves the public API (api.Mount) on mux, the public mux of a run
@@ -29,11 +28,9 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			HandoffTimeout:     ErrHandoffTimeout,
 			HandoffUnconfirmed: ErrHandoffUnconfirmed,
 		},
-		DataDir: c.cfg.DataDir,
-		Port:    c.port,
-		TestShare: func(ctx context.Context, l shares.Login) error {
-			return shares.Test(ctx, c.cfg.Dialer, l)
-		},
+		DataDir:          c.cfg.DataDir,
+		Port:             c.port,
+		CheckShareFolder: c.checkShareFolder,
 		ImageFolders: func(ctx context.Context, image string) ([]string, error) {
 			ctx, cancel := context.WithTimeout(ctx, registryTimeout)
 			defer cancel()

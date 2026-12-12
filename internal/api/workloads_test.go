@@ -67,7 +67,6 @@ type fakeNode struct {
 	stamp *hlc.Clock
 	clk   *clock.Fake
 	table *membership.Table
-	keys  *secrets.Keyring // nil until holdKey
 
 	mu       sync.Mutex // the write lock
 	reportMu sync.Mutex
@@ -88,11 +87,10 @@ func newFakeNode(t *testing.T) *fakeNode {
 	return n
 }
 
-func (n *fakeNode) ID() uuid.UUID             { return n.id }
-func (n *fakeNode) Store() *store.Store       { return n.st }
-func (n *fakeNode) Table() *membership.Table  { return n.table }
-func (n *fakeNode) Clock() clock.Clock        { return n.clk }
-func (n *fakeNode) Keyring() *secrets.Keyring { return n.keys }
+func (n *fakeNode) ID() uuid.UUID            { return n.id }
+func (n *fakeNode) Store() *store.Store      { return n.st }
+func (n *fakeNode) Table() *membership.Table { return n.table }
+func (n *fakeNode) Clock() clock.Clock       { return n.clk }
 func (n *fakeNode) SelfReport() membership.Report {
 	n.reportMu.Lock()
 	defer n.reportMu.Unlock()

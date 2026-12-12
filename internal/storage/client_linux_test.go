@@ -3,7 +3,6 @@
 package storage
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -11,11 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -74,7 +73,7 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(written, "data")); err != nil {
 		t.Errorf("the file in the mount point a unit wrote to: %v; want it kept", err)
 	}
-	if mountedDev, parentDev := deviceOf(t, mounted), deviceOf(t, filepath.Dir(mounted)); mountedDev == parentDev {
+	if mountedDev, parentDev := deviceAt(t, mounted), deviceAt(t, filepath.Dir(mounted)); mountedDev == parentDev {
 		t.Errorf("the mount point still mounted is on its parent's device: want it left mounted")
 	}
 	got := lines.Take()
@@ -83,8 +82,8 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	}
 }
 
-// deviceOf returns the device of the file system path is on.
-func deviceOf(t *testing.T, path string) uint64 {
+// deviceAt returns the device of the file system path is on.
+func deviceAt(t *testing.T, path string) uint64 {
 	t.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
@@ -131,7 +130,7 @@ func TestSyncMountsLocal(t *testing.T) {
 	wantKept(t, dir)
 
 	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, localMount("/data", "/logs"))
-	if mountedDev, parentDev := deviceOf(t, nodefiles.MountPoint(dir, "db", "/logs")), deviceOf(t, nodefiles.MountsDir(dir)); mountedDev == parentDev {
+	if mountedDev, parentDev := deviceAt(t, nodefiles.MountPoint(dir, "db", "/logs")), deviceAt(t, nodefiles.MountsDir(dir)); mountedDev == parentDev {
 		t.Error("the path added isn't mounted")
 	}
 }
@@ -189,93 +188,10 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 	wantKept(t, dir)
 }
 
-// cuttingDialer dials as net.Dialer does, counts its dials, and cuts every
-// connection it has made at cut, as a machine that drops off the network.
-type cuttingDialer struct {
-	mu    sync.Mutex
-	conns []net.Conn
-	dials int
-}
-
-func (d *cuttingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.dials++
-	if err == nil {
-		d.conns = append(d.conns, conn)
-	}
-	return conn, err
-}
-
-func (d *cuttingDialer) cut(t *testing.T) {
-	t.Helper()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, conn := range d.conns {
-		if err := conn.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	d.conns = nil
-}
-
-func (d *cuttingDialer) count() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.dials
-}
-
-// shareSubfolders makes a folder of the test's own on the share
-// testShareVar names, with the subfolders subs, until the end of the test,
-// and returns its path in the share.
-func shareSubfolders(t *testing.T, subs ...string) string {
-	t.Helper()
-	f := openTestShare(t)
-	work := "homestead-test-" + time.Now().Format("150405.000000")
-	paths := []string{work}
-	for _, sub := range subs {
-		paths = append(paths, work+"/"+sub)
-	}
-	for _, p := range paths {
-		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: p}); resp.GetErrno() != 0 {
-			t.Fatalf("making %s: %v", p, syscall.Errno(resp.GetErrno()))
-		}
-	}
-	t.Cleanup(func() {
-		for _, p := range slices.Backward(paths) {
-			removeTestTree(t, f, p)
-		}
-	})
-	return work
-}
-
-// removeTestTree removes the folder p in the share, the files in it first:
-// its subfolders are removed already.
-func removeTestTree(t *testing.T, f *shareFolder, p string) {
-	t.Helper()
-	resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: p})
-	if resp.GetErrno() != 0 {
-		t.Errorf("listing %s: %v", p, syscall.Errno(resp.GetErrno()))
-		return
-	}
-	for _, e := range resp.GetEntries() {
-		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p + "/" + e.GetName()}); resp.GetErrno() != 0 {
-			t.Errorf("removing %s/%s: %v", p, e.GetName(), syscall.Errno(resp.GetErrno()))
-		}
-	}
-	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p}); resp.GetErrno() != 0 {
-		t.Errorf("removing %s: %v", p, syscall.Errno(resp.GetErrno()))
-	}
-}
-
-// onTestShare is container's mount of the subfolder sub of the share
-// testShareVar names, at /media.
-func onTestShare(t *testing.T, container, sub string) *pb.StorageMount {
-	t.Helper()
-	r := testRemote(t)
-	r.Subfolder = sub
-	return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{r}}
+// onMedia is container's mount of the subfolder sub of Media, at /media, as
+// node a mounts it from hub1.
+func (s *shareTest) onMedia(container, sub string) *pb.StorageMount {
+	return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{{Path: "/media", Share: s.remoteMedia(), Subfolder: sub}}}
 }
 
 // waitAll syncs mounts until client reports every one of them in state, and
@@ -290,28 +206,38 @@ func waitAll(t *testing.T, client pbconnect.StorageClientServiceClient, state pb
 	return got
 }
 
-// Two containers on subfolders of one share use one mount of it, over one
-// connection, which is let go, with its mount point, once neither does.
+// wantInFolder fails the test unless the file name in folder holds want.
+func wantInFolder(t *testing.T, folder, name, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(data) != want {
+		t.Errorf("the share's folder holds %s as %q, %v; want %q", name, data, err, want)
+	}
+}
+
+// Two containers on subfolders of a share on another node use one mount of
+// it, whose files are the folder's on that node. The mount is let go, with
+// its mount point, once neither uses it.
 func TestContainersShareTheMountOfAShare(t *testing.T) {
 	needFUSE(t)
-	work := shareSubfolders(t, "movies", "shows")
-	dir, dial := shortDir(t), &cuttingDialer{}
-	client := runClient(t, dir, dial)
-	mounts := []*pb.StorageMount{onTestShare(t, "web", work+"/movies"), onTestShare(t, "tv", work+"/shows")}
-	waitAll(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mounts...)
-	if n := dial.count(); n != 1 {
-		t.Errorf("two containers on one share dialed %d times, want once", n)
+	s := newShareTest(t)
+	for _, sub := range []string{"movies", "shows"} {
+		if err := os.Mkdir(filepath.Join(s.folder, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	point := nodefiles.ShareMountPoint(dir, testRemote(t).GetShare().GetId())
-	if deviceOf(t, point) == deviceOf(t, nodefiles.SharesDir(dir)) {
+	client := runClient(t, s.a.dir, &net.Dialer{})
+	waitAll(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", "movies"), s.onMedia("tv", "shows"))
+	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
+	if deviceAt(t, point) == deviceAt(t, nodefiles.SharesDir(s.a.dir)) {
 		t.Fatal("the share isn't mounted at its mount point")
 	}
 	for _, sub := range []string{"movies", "shows"} {
-		if err := os.WriteFile(filepath.Join(point, work, sub, "file"), []byte(sub), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(point, sub, "file"), []byte(sub), 0o644); err != nil {
 			t.Error(err)
 		}
+		wantInFolder(t, s.folder, sub+"/file", sub)
 	}
-	if _, err := os.Lstat(nodefiles.MountPoint(dir, "web", "/media")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(nodefiles.MountPoint(s.a.dir, "web", "/media")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a container's own mount point of a Remote folder is %v; want none", err)
 	}
 
@@ -322,48 +248,148 @@ func TestContainersShareTheMountOfAShare(t *testing.T) {
 	})
 }
 
-// A share whose connection breaks is unmounted at once: its containers'
-// mounts are FAILED, waiting for it, until they have let go of it. It is
-// then mounted afresh, over a new connection, and they are READY since then.
-func TestShareMountedAfreshAfterItsConnectionBreaks(t *testing.T) {
+// A container on one node writes a file it holds open in a share on
+// another, renames it over another file, and deletes it, still open: the
+// share's folder, on its node, shows each step, and the file open still
+// writes and reads.
+func TestShareFollowsAnOpenFile(t *testing.T) {
 	needFUSE(t)
-	work := shareSubfolders(t, "movies")
-	dir, dial := shortDir(t), &cuttingDialer{}
-	client := runClient(t, dir, dial)
-	mount := onTestShare(t, "web", work+"/movies")
-	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mount).GetReadySince().AsTime()
-	l := testRemote(t).GetShare()
-	held := filepath.Join(nodefiles.ShareMountPoint(dir, l.GetId()), work, "movies", "held")
-	if err := os.WriteFile(held, []byte("held"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Held open, as its container would hold it, the old mount stays until
-	// it is closed.
-	open, err := os.Open(held)
+	s := newShareTest(t)
+	client := runClient(t, s.a.dir, &net.Dialer{})
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", ""))
+	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
+
+	draft, err := os.OpenFile(filepath.Join(point, "draft"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer draft.Close()
+	if _, err := draft.Write([]byte("one ")); err != nil {
+		t.Fatal(err)
+	}
+	wantInFolder(t, s.folder, "draft", "one ")
 
-	dial.cut(t)
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(held), "provoke")); err == nil {
-		t.Fatal("a name looked up on a connection cut is there")
+	if err := os.WriteFile(filepath.Join(point, "final"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(point, "draft"), filepath.Join(point, "final")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := draft.Write([]byte("two ")); err != nil {
+		t.Fatal(err)
+	}
+	wantInFolder(t, s.folder, "final", "one two ")
+	if _, err := os.Lstat(filepath.Join(s.folder, "draft")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the rename, the share's folder holds draft: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(point, "final")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(s.folder); err != nil || len(entries) != 0 {
+		t.Errorf("after the removal, the share's folder holds %v, %v; want nothing", entries, err)
+	}
+	if _, err := draft.Write([]byte("three")); err != nil {
+		t.Fatalf("a write to the file removed, still open: %v", err)
+	}
+	buf := make([]byte, 64)
+	if n, err := draft.ReadAt(buf, 0); string(buf[:n]) != "one two three" {
+		t.Errorf("the file removed, still open, reads %q, %v; want \"one two three\"", buf[:n], err)
+	}
+	if err := draft.Close(); err != nil {
+		t.Errorf("closing the file removed: %v", err)
+	}
+}
+
+// A share's node that is away for a moment holds the containers' calls
+// until it is back: the mount stays, its files open, READY as it was. One
+// that comes back having lost the session, as a node restarted, breaks it:
+// the mount is FAILED, saying so, until its containers let go of it, and is
+// then mounted afresh, READY since then.
+func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
+	needFUSE(t)
+	s := newShareTest(t)
+	client := runClient(t, s.a.dir, &net.Dialer{})
+	mount := s.onMedia("web", "")
+	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mount).GetReadySince().AsTime()
+	held, err := os.OpenFile(filepath.Join(nodefiles.ShareMountPoint(s.a.dir, mediaID), "held"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	s.port.stop()
+	written := make(chan error, 1)
+	go func() {
+		_, err := held.Write([]byte("across"))
+		written <- err
+	}()
+	time.Sleep(2 * retryPause)
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
+	if err := <-written; err != nil {
+		t.Fatalf("a write as the node was away: %v", err)
+	}
+	wantInFolder(t, s.folder, "held", "across")
+	if got := status(t, syncMounts(t, client, mount)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !got.GetReadySince().AsTime().Equal(first) {
+		t.Errorf("after the node was away a moment, the mount is %v since %v; want READY since %v", got.GetState(), got.GetReadySince().AsTime(), first)
+	}
+
+	s.port.stop()
+	restarted := NewShareServer(slog.New(slog.DiscardHandler))
+	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
+	if _, err := held.Write([]byte(" lost")); err == nil {
+		t.Fatal("a write in the session the node lost succeeded")
 	}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, mount)
-	want := []*pb.StorageShareProblem{{ShareId: l.GetId(), Problem: "lost the connection to " + l.GetMachine()}}
-	if got.GetDetail() != "waiting for Test" || !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
-		t.Errorf("after the break, the mount is %q, %v; want \"waiting for Test\", %v", got.GetDetail(), got.GetShares(), want)
+	want := []*pb.StorageShareProblem{{ShareId: mediaID, Problem: "lost the connection to hub1"}}
+	if got.GetDetail() != "lost the connection to hub1" || !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
+		t.Errorf("after the node restarted, the mount is %q, %v; want \"lost the connection to hub1\", %v", got.GetDetail(), got.GetShares(), want)
 	}
-	// Its connection is gone, so its release fails: the error is the break's.
-	_ = open.Close()
+	// The session is gone, so its release fails: the error is the break's.
+	_ = held.Close()
 
 	eventually(t, "the mount is READY anew", func() bool {
 		got := status(t, syncMounts(t, client, mount))
 		return got.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && got.GetReadySince().AsTime().After(first)
 	})
-	if n := dial.count(); n != 2 {
-		t.Errorf("a break and a new mount dialed %d times, want twice", n)
+	if data, err := os.ReadFile(filepath.Join(nodefiles.ShareMountPoint(s.a.dir, mediaID), "held")); err != nil || string(data) != "across" {
+		t.Errorf("the file through the new mount holds %q, %v; want \"across\"", data, err)
 	}
-	if data, err := os.ReadFile(held); err != nil || string(data) != "held" {
-		t.Errorf("the file through the new mount holds %q, %v; want \"held\"", data, err)
+	// Let go while the node is there: the unmount checks the mount point,
+	// which would wait out the retries with the node gone.
+	eventually(t, "the mount is let go", func() bool { return len(syncMounts(t, client)) == 0 })
+}
+
+// A share on this node is mounted from its folder, which needs no node
+// certificate; a subfolder that isn't there keeps its container's mount
+// FAILED, saying so.
+func TestShareOnThisNodeIsItsFolder(t *testing.T) {
+	needFUSE(t)
+	dir, folder := shortDir(t), t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "movies"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	client := runClient(t, dir, failingDialer{})
+	onFolder := func(container, sub string) *pb.StorageMount {
+		r := remoteFolder("/media", sub)
+		r.Share.At = &pb.StorageShare_Folder{Folder: folder}
+		return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{r}}
+	}
+	web := onFolder("web", "movies")
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, web)
+	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(dir, mediaID), "movies", "file"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantInFolder(t, folder, "movies/file", "kept")
+
+	tv := onFolder("tv", "shows")
+	eventually(t, "the mount of a subfolder that isn't there fails", func() bool {
+		for _, st := range syncMounts(t, client, web, tv) {
+			if st.GetContainer() == "tv" {
+				return st.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && st.GetDetail() == "no folder shows in Media"
+			}
+		}
+		return false
+	})
 }

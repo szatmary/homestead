@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -25,7 +27,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -513,7 +515,7 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	worker, _ := newWorker(t, first, fake)
 	old := localData(t, worker.cfg.DataDir, "old", start)
 	writeErase(t, first, "old", start)
-	if err := worker.takeMembers(memberListOf(t, first, worker.ID())); err != nil {
+	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := worker.folders.Mount(t.Context(), nil); err != nil {
@@ -617,19 +619,11 @@ func TestContainerMadeAgainTakesKeptFolders(t *testing.T) {
 	}
 }
 
-// writeShare has core, which leads, store share Media, of ID id, on
-// nas.example, with password pw.
-func writeShare(t *testing.T, core *Core, id string) {
+// writeShare has core, which leads, store share name, of ID id, the folder
+// path on node.
+func writeShare(t *testing.T, core *Core, id, name string, node uuid.UUID, path string) {
 	t.Helper()
-	dk, err := core.Keyring().Current(core.Store())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := secrets.SealSharePassword(dk, id, "pw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: dk.ID}})
+	value, err := records.ShareValue(records.Share{ID: id, Node: node, ShareRecord: &pb.ShareRecord{Name: name, NodeId: node.String(), Path: path}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +632,10 @@ func writeShare(t *testing.T, core *Core, id string) {
 	}
 }
 
-const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
+const (
+	mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
+	filmsID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
+)
 
 // remoteSpec is the container name, whose /media is the subfolder movies of
 // the share of ID share.
@@ -646,67 +643,58 @@ func remoteSpec(name, share string) workload.Spec {
 	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Remote: []quadlet.Remote{{Share: share, Sub: "movies", Path: "/media"}}}
 }
 
-// mediaLogin is how a node logs in to the share writeShare stores.
-var mediaLogin = &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
-
-// A Remote folder is mounted with its share's login, its password opened. A
-// container whose share this node has no login for waits, unmounted. The
-// shares the storage-client can't use go into this node's report, each once.
-func TestMountGivesRemoteFoldersTheirLogins(t *testing.T) {
-	core, dir := folderCore(t, clock.NewFake(start))
-	writeShare(t, core, mediaID)
-	problem := []*pb.StorageShareProblem{{ShareId: mediaID, Problem: "can't reach nas.example"}}
-	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
-		"films":  {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "waiting for Media", Shares: problem},
-		"photos": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "waiting for Media", Shares: problem},
-	}}
-	serveStorageClient(t, dir, f)
-	got, err := core.folders.Mount(t.Context(), []workload.Spec{remoteSpec("films", mediaID), remoteSpec("photos", mediaID), remoteSpec("lost", "0b7e3c1d-5a2f-4e86-b1c4-9d0f6a3e2b57")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["lost"].Detail != waitsShare || got["films"].Detail != "waiting for Media" {
-		t.Errorf("states %+v, want lost waiting for its share, films for Media", got)
-	}
-	want := &pb.StorageMount{Container: "films", Remote: []*pb.StorageRemote{{Path: "/media", Share: mediaLogin, Subfolder: "movies"}}}
-	if synced := f.synced[len(f.synced)-1]; len(synced) != 2 || !proto.Equal(synced[0], want) {
-		t.Errorf("synced %v, want films as %v, and photos", synced, want)
-	}
-	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: mediaID, Problem: "can't reach nas.example"}}) {
-		t.Errorf("the report's shares %+v, want Media's problem once", shares)
-	}
+// onShare is the mount of the container name, whose /media is the subfolder
+// movies of share.
+func onShare(name string, share *pb.StorageShare) *pb.StorageMount {
+	return &pb.StorageMount{Container: name, Remote: []*pb.StorageRemote{{Path: "/media", Share: share, Subfolder: "movies"}}}
 }
 
-// A share whose password is sealed under a key this node gets after it gets
-// the share is logged in to as the key's wrap comes, with no other record
-// changed: a node just promoted gets its own wrap last.
-func TestShareOpensAsItsKeyComes(t *testing.T) {
-	core, _ := folderCore(t, clock.NewFake(start))
-	later := secrets.NewDataKey()
-	sealed, err := secrets.SealSharePassword(later, mediaID, "pw")
+// A Remote folder is mounted from its share's folder, if the share is on
+// this node, or else from its node, at the address known for it. A container
+// whose share has no record, or whose share's node has no address known,
+// waits, unmounted, saying why. The shares the storage-client can't use go
+// into this node's report, each once.
+func TestMountGivesRemoteFoldersWhereTheirShareIs(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	worker, _ := newWorker(t, core, fake)
+	writeShare(t, core, mediaID, "Media", core.ID(), "/srv/media")
+	writeShare(t, core, filmsID, "Films", worker.ID(), "/srv/films")
+	problem := []*pb.StorageShareProblem{{ShareId: filmsID, Problem: "lost the connection to worker"}}
+	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"media": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
+		"films": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "lost the connection to worker", Shares: problem},
+		"shows": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "lost the connection to worker", Shares: problem},
+	}}
+	serveStorageClient(t, dir, f)
+	specs := []workload.Spec{remoteSpec("media", mediaID), remoteSpec("films", filmsID), remoteSpec("shows", filmsID), remoteSpec("lost", "0b7e3c1d-5a2f-4e86-b1c4-9d0f6a3e2b57")}
+	got, err := core.folders.Mount(t.Context(), specs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := records.ShareValue(records.Share{ID: mediaID, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: later.ID}})
-	if err != nil {
+	if got["films"].Detail != "worker is offline" || got["lost"].Detail != waitsShare {
+		t.Errorf("states %+v, want films waiting for the worker, lost for its share", got)
+	}
+	media := onShare("media", &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: core.ID().String(), NodeName: "first", At: &pb.StorageShare_Folder{Folder: "/srv/media"}})
+	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], media) {
+		t.Errorf("synced %v, want %v alone", synced, media)
+	}
+
+	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(records.ShareKey(mediaID), value); err != nil {
+	if got, err = core.folders.Mount(t.Context(), specs); err != nil {
 		t.Fatal(err)
 	}
-	if m, ok := core.folders.mountOf(remoteSpec("films", mediaID)); ok {
-		t.Fatalf("before its key comes, the share has a login: %v", m)
+	if got["films"].Detail != "lost the connection to worker" {
+		t.Errorf("films is %+v, want it waiting as the storage-client says", got["films"])
 	}
-	k, wrap, err := secrets.WrapRecord(later, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
-	if err != nil {
-		t.Fatal(err)
+	films := onShare("films", &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Address{Address: "worker.local:7443"}})
+	if synced := f.synced[len(f.synced)-1]; len(synced) != 3 || !proto.Equal(synced[0], media) || !proto.Equal(synced[1], films) {
+		t.Errorf("synced %v, want %v, %v, and shows", synced, media, films)
 	}
-	if err := core.Write(k, wrap); err != nil {
-		t.Fatal(err)
-	}
-	m, ok := core.folders.mountOf(remoteSpec("films", mediaID))
-	if !ok || !proto.Equal(m.GetRemote()[0].GetShare(), mediaLogin) {
-		t.Errorf("once its key comes, mountOf = %v, %v; want films with %v", m, ok, mediaLogin)
+	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: filmsID, Problem: "lost the connection to worker"}}) {
+		t.Errorf("the report's shares %+v, want Films' problem once", shares)
 	}
 }
 
@@ -716,31 +704,88 @@ func remoteFile(share string) []byte {
 	return []byte("[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 }
 
-// A worker logs in to shares with the logins of its member list, which
-// carries those of the shares its containers use, and no other's password.
-func TestWorkerTakesItsListsShareLogins(t *testing.T) {
+// A worker takes the shares of its member list: one on the worker is its
+// folder, and one on another node is at that node's address. It serves its
+// own shares to the nodes whose containers use them.
+func TestWorkerTakesItsListsShares(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
-	const elsewhereID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
-	writeShare(t, first, mediaID)
-	writeShare(t, first, elsewhereID)
-	writeWorkload(t, first, "films", remoteFile(mediaID))
-	writeWorkload(t, first, "music", remoteFile(elsewhereID))
-	writeAssignment(t, first, "music", first.ID())
-	if got := memberListOf(t, first, worker.ID()).Shares; len(got) != 0 {
-		t.Errorf("before films is assigned to the worker, its list carries %v; want no share", got)
-	}
-	writeAssignment(t, first, "films", worker.ID())
-	list := memberListOf(t, first, worker.ID())
-	if _, ok := list.Shares[elsewhereID]; ok || len(list.Shares) != 1 {
-		t.Errorf("the worker's list carries %v; want Media's login alone", list.Shares)
-	}
-	if err := worker.takeMembers(list); err != nil {
+	writeShare(t, first, mediaID, "Media", first.ID(), "/srv/media")
+	writeShare(t, first, filmsID, "Films", worker.ID(), "/srv/films")
+	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
 		t.Fatal(err)
 	}
-	m, ok := worker.folders.mountOf(remoteSpec("films", mediaID))
-	if !ok || !proto.Equal(m.GetRemote()[0].GetShare(), mediaLogin) {
-		t.Errorf("mountOf = %v, %v; want films with %v", m, ok, mediaLogin)
+	for _, tc := range []struct {
+		spec workload.Spec
+		want *pb.StorageShare
+	}{
+		{remoteSpec("media", mediaID), &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: first.ID().String(), NodeName: "first", At: &pb.StorageShare_Address{Address: firstAddr}}},
+		{remoteSpec("films", filmsID), &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Folder{Folder: "/srv/films"}}},
+	} {
+		m, wait := worker.folders.mountOf(tc.spec)
+		if want := onShare(tc.spec.Name, tc.want); wait != "" || !proto.Equal(m, want) {
+			t.Errorf("mountOf %s = %v, %q; want %v", tc.spec.Name, m, wait, want)
+		}
+	}
+}
+
+// A node serves each share on it to the nodes assigned a container that
+// uses it, each once, and no share on another node.
+func TestServedShares(t *testing.T) {
+	self, a, b := uuid.New(), uuid.New(), uuid.New()
+	share := func(id string, node uuid.UUID, path string) records.Share {
+		return records.Share{ID: id, Node: node, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path}}
+	}
+	uses := func(name, share string) records.Workload {
+		return records.Workload{Name: name, Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}
+	}
+	const idleID = "0b7e3c1d-5a2f-4e86-b1c4-9d0f6a3e2b57"
+	got := servedShares(self,
+		[]records.Workload{uses("films", mediaID), uses("shows", mediaID), uses("music", filmsID), {Name: "db"}},
+		[]records.Assignment{{Name: "films", Nodes: []uuid.UUID{a, b}}, {Name: "shows", Nodes: []uuid.UUID{a}}, {Name: "music", Nodes: []uuid.UUID{a}}, {Name: "db", Nodes: []uuid.UUID{b}}},
+		[]records.Share{share(mediaID, self, "/srv/media"), share(filmsID, a, "/srv/films"), share(idleID, self, "/srv/idle")},
+	)
+	want := storage.ShareView{
+		mediaID: {Folder: "/srv/media", Callers: []uuid.UUID{a, b}},
+		idleID:  {Folder: "/srv/idle"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("servedShares = %+v, want %+v", got, want)
+	}
+}
+
+// A share's folder on this node is checked here, and each failure is a few
+// words that name the node; a folder on a node with no address known can't
+// be checked, which says the node is offline.
+func TestCheckShareFolder(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := folderCore(t, fake)
+	worker, _ := newWorker(t, core, fake)
+	folder := t.TempDir()
+	if err := core.checkShareFolder(t.Context(), core.ID(), folder); err != nil {
+		t.Errorf("checkShareFolder of a folder here = %v", err)
+	}
+	locked := filepath.Join(folder, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		node uuid.UUID
+		path string
+	}{
+		"no such folder on first": {core.ID(), filepath.Join(folder, "gone")},
+		"worker is offline":       {worker.ID(), folder},
+	}
+	if os.Geteuid() != 0 {
+		cases["Homestead can't write there"] = struct {
+			node uuid.UUID
+			path string
+		}{core.ID(), locked}
+	}
+	for want, tc := range cases {
+		if err := core.checkShareFolder(t.Context(), tc.node, tc.path); err == nil || err.Error() != want {
+			t.Errorf("checkShareFolder(%s) = %v, want %q", tc.path, err, want)
+		}
 	}
 }

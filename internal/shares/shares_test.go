@@ -23,6 +23,19 @@ func TestCheckName(t *testing.T) {
 	}
 }
 
+func TestCheckPath(t *testing.T) {
+	for _, ok := range []string{"/", "/srv/media", "/Volumes/Photos 2024", "/" + strings.Repeat("a", 1023)} {
+		if err := CheckPath(ok); err != nil {
+			t.Errorf("CheckPath(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "srv/media", "/srv/media/", "/srv//media", "/srv/./media", "/srv/../media", "/srv/media ", "/srv/me\tdia", "/\xff", "/" + strings.Repeat("a", 1024)} {
+		if err := CheckPath(bad); err == nil {
+			t.Errorf("CheckPath(%q) = nil, want an error", bad)
+		}
+	}
+}
+
 func TestCheckMachine(t *testing.T) {
 	for _, ok := range []string{"nas.local", "nas", "NAS-1.example", "192.0.2.10", "2001:db8::1"} {
 		if err := CheckMachine(ok); err != nil {

@@ -1397,14 +1397,14 @@ var (
 
 // SharesServiceClient is a client for the homestead.v1.SharesService service.
 type SharesServiceClient interface {
-	// Save adds a share, or changes one, once it has tested it from the node
-	// that saves it: it connects to the machine, logs in and opens the share.
-	// Access: write. InvalidArgument for a field that breaks its rule, or a
-	// new share with no password, or "password needed" for an edit of the
-	// machine or the user with none; AlreadyExists for a name another share has,
-	// in any case; NotFound for an ID no share has; FailedPrecondition, with
-	// the reason in a few words, when the test fails; Aborted when the share
-	// changed while it was tested.
+	// Save adds a share, or changes one, once the share's node has checked
+	// its folder: it is a folder, and the homestead account can make and
+	// remove a file in it. Access: write. InvalidArgument for a field that
+	// breaks its rule, or a node that isn't an approved member; AlreadyExists
+	// for a name another share has, in any case; NotFound for an ID no share
+	// has; FailedPrecondition, with the reason in a few words, when the check
+	// fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
+	// can't write there".
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
 	// Remove removes a share. Access: write. NotFound for an ID no share has;
 	// FailedPrecondition, naming them, while containers use it.
@@ -1419,14 +1419,14 @@ func NewSharesServiceClient(client *connect.Client) SharesServiceClient {
 
 // SharesServiceHandler is an implementation of the homestead.v1.SharesService service.
 type SharesServiceHandler interface {
-	// Save adds a share, or changes one, once it has tested it from the node
-	// that saves it: it connects to the machine, logs in and opens the share.
-	// Access: write. InvalidArgument for a field that breaks its rule, or a
-	// new share with no password, or "password needed" for an edit of the
-	// machine or the user with none; AlreadyExists for a name another share has,
-	// in any case; NotFound for an ID no share has; FailedPrecondition, with
-	// the reason in a few words, when the test fails; Aborted when the share
-	// changed while it was tested.
+	// Save adds a share, or changes one, once the share's node has checked
+	// its folder: it is a folder, and the homestead account can make and
+	// remove a file in it. Access: write. InvalidArgument for a field that
+	// breaks its rule, or a node that isn't an approved member; AlreadyExists
+	// for a name another share has, in any case; NotFound for an ID no share
+	// has; FailedPrecondition, with the reason in a few words, when the check
+	// fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
+	// can't write there".
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
 	// Remove removes a share. Access: write. NotFound for an ID no share has;
 	// FailedPrecondition, naming them, while containers use it.

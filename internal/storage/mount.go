@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
@@ -167,7 +168,7 @@ func (m *mount) ready(gen uint64) {
 
 // run mounts and unmounts as the mount is wanted, until it has been left
 // out and let go: every Local folder's server has ended. A Remote folder
-// whose share's connection breaks makes the mount FAILED until the share is
+// whose share's session breaks makes the mount FAILED until the share is
 // mounted afresh, once its containers have let go of it.
 func (m *mount) run() {
 	for {
@@ -257,7 +258,7 @@ func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 		return false, st.failure
 	}
 	if sub := w.remote.GetSubfolder(); sub != "" {
-		if err := st.files.checkFolder(sub); err != nil {
+		if err := checkSubfolder(st.files, w.remote.GetShare(), sub); err != nil {
 			return false, shareFailure(w.remote.GetShare(), err)
 		}
 	}
@@ -266,6 +267,24 @@ func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 		m.mountedAnew = true
 	}
 	return true, nil
+}
+
+// checkSubfolder returns nil if sub, a path in share sh with / between
+// names, is a folder there, as files, its backend, has it, and otherwise why
+// not, in a few words for the page.
+func checkSubfolder(files fileServer, sh *pb.StorageShare, sub string) error {
+	resp := files.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: sub})
+	errno := syscall.Errno(resp.GetErrno())
+	switch {
+	case errno == 0 && resp.GetAttr().GetMode()&syscall.S_IFMT == syscall.S_IFDIR:
+		return nil
+	case errno == 0 || errno == syscall.ENOENT || errno == syscall.ENOTDIR:
+		return &shareProblem{words: "no folder " + sub + " in " + sh.GetName(), cause: fmt.Errorf("storage: LSTAT %s: %v", sub, errno)}
+	}
+	if broken := files.problem(); broken != nil {
+		return broken
+	}
+	return &shareProblem{words: "can't open " + sub + " in " + sh.GetName(), cause: fmt.Errorf("storage: LSTAT %s: %w", sub, errno)}
 }
 
 // failed makes the mount FAILED, as f says. f's error is logged whenever

@@ -1363,7 +1363,7 @@ func (x *StorageMount) GetRemote() []*StorageRemote {
 type StorageRemote struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // in the container
-	Share         *ShareLogin            `protobuf:"bytes,2,opt,name=share,proto3" json:"share,omitempty"`
+	Share         *StorageShare          `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`
 	Subfolder     string                 `protobuf:"bytes,3,opt,name=subfolder,proto3" json:"subfolder,omitempty"` // in the share; empty for the whole share
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1406,7 +1406,7 @@ func (x *StorageRemote) GetPath() string {
 	return ""
 }
 
-func (x *StorageRemote) GetShare() *ShareLogin {
+func (x *StorageRemote) GetShare() *StorageShare {
 	if x != nil {
 		return x.Share
 	}
@@ -1727,11 +1727,11 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\fStorageMount\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
-	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\"q\n" +
+	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\"y\n" +
 	"\rStorageRemote\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +
-	"\x05share\x18\x02 \x01(\v2\x18.homestead.v1.ShareLoginR\x05share\x12\x1c\n" +
-	"\tsubfolder\x18\x03 \x01(\tR\tsubfolder\"\x90\x01\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x120\n" +
+	"\x05share\x18\x04 \x01(\v2\x1a.homestead.v1.StorageShareR\x05share\x12\x1c\n" +
+	"\tsubfolder\x18\x03 \x01(\tR\tsubfolderJ\x04\b\x02\x10\x03\"\x90\x01\n" +
 	"\n" +
 	"ShareLogin\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1837,7 +1837,7 @@ var file_homestead_v1_storage_proto_depIdxs = []int32{
 	18, // 8: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
 	22, // 9: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
 	19, // 10: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
-	20, // 11: homestead.v1.StorageRemote.share:type_name -> homestead.v1.ShareLogin
+	15, // 11: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
 	1,  // 12: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
 	23, // 13: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
 	21, // 14: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem

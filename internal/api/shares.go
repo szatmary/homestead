@@ -11,41 +11,38 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/shares"
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// sharesService is SharesService: the shares on other machines that
-// containers' Remote folders use. A password goes in, sealed, and never
-// comes out.
+// sharesService is SharesService: the shares that containers' Remote
+// folders use, each a folder on a node.
 type sharesService struct {
 	node Node
-	// test connects to a share from this node, as shares.Test does, and
-	// says why it can't in a few words.
-	test func(context.Context, shares.Login) error
+	// checkFolder has node check that path, a folder there, can be a
+	// share's, and says why not in a few words.
+	checkFolder func(ctx context.Context, node uuid.UUID, path string) error
 }
 
-// Save checks the share a request gives, tests it from this node, and
-// stores it, as public.proto states. An edit with no password tests and
-// keeps the share's own, unless it changes the machine or the user: the
-// password never goes to another. Whether the name is taken is checked
-// before the test, so that a clash is told at once, and again under the
-// node's write lock, with the write, which also refuses the edit of a share
-// that changed while it was tested.
+// Save checks the share a request gives, has its node check its folder, and
+// stores it, as public.proto states. Whether the name is taken is checked
+// before the folder, so that a clash is told at once, and again under the
+// node's write lock, with the write.
 func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveRequest) (*pb.SharesServiceSaveResponse, error) {
-	rec := &pb.ShareRecord{Name: req.GetName(), Machine: req.GetMachine(), Share: req.GetShare(), User: req.GetUser()}
-	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckMachine(rec.Machine), shares.CheckShare(rec.Share), shares.CheckUser(rec.User)} {
+	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath()}
+	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckPath(rec.Path)} {
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 		}
 	}
-	id, password, editing := req.GetId(), req.GetPassword(), req.GetId() != ""
-	var read store.Record // the share as it was before the test, for an edit
+	node, err := s.approvedNode(rec.NodeId)
+	if err != nil {
+		return nil, err
+	}
+	id, editing := req.GetId(), req.GetId() != ""
 	if editing {
-		var ok bool
-		var err error
-		if read, ok, err = s.node.Store().Get(records.ShareKey(id)); err != nil {
+		_, ok, err := s.node.Store().Get(records.ShareKey(id))
+		if err != nil {
 			return nil, err
 		}
 		if !ok {
@@ -57,44 +54,16 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	if err := s.nameFree(id, rec.Name); err != nil {
 		return nil, err
 	}
-	if password == "" && editing {
-		old, err := records.CheckedShare(read)
-		if err != nil {
-			return nil, err
-		}
-		if old.GetMachine() != rec.Machine || old.GetUser() != rec.User {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "password needed")
-		}
-		if password, err = s.node.Keyring().OpenSharePassword(old); err != nil {
-			return nil, err
-		}
-		rec.Password, rec.DataKeyId = old.GetPassword(), old.GetDataKeyId()
-	} else if err := shares.CheckPassword(password); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
-	}
-	if err := s.test(ctx, shares.Login{Machine: rec.Machine, Share: rec.Share, User: rec.User, Password: password}); err != nil {
+	if err := s.checkFolder(ctx, node, rec.Path); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	}
-	if rec.Password == nil {
-		dk, err := s.node.Keyring().Current(s.node.Store())
-		if err != nil {
-			return nil, err
-		}
-		if rec.Password, err = secrets.SealSharePassword(dk, id, password); err != nil {
-			return nil, err
-		}
-		rec.DataKeyId = dk.ID
-	}
-	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
+	value, err := records.ShareValue(records.Share{ID: id, Node: node, ShareRecord: rec})
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.node.WriteIf(records.ShareKey(id), value, func(current store.Record, ok bool) error {
-		switch {
-		case editing && !ok:
+	_, err = s.node.WriteIf(records.ShareKey(id), value, func(_ store.Record, ok bool) error {
+		if editing && !ok {
 			return noShare(id)
-		case editing && current.Stamp != read.Stamp:
-			return connect.Errorf(connect.CodeAborted, "the share changed while it was tested: save again")
 		}
 		return s.nameFree(id, rec.Name)
 	})
@@ -102,6 +71,23 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		return nil, err
 	}
 	return &pb.SharesServiceSaveResponse{Id: id}, nil
+}
+
+// approvedNode returns the node whose ID is id, a canonical UUID, if it is
+// an approved member, and InvalidArgument otherwise.
+func (s sharesService) approvedNode(id string) (uuid.UUID, error) {
+	node, err := uuid.Parse(id)
+	if err != nil || node.String() != id {
+		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "no node has the ID %q", id)
+	}
+	rec, ok, err := records.Node(s.node.Store(), node)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "node %s isn't a member", id)
+	}
+	return node, nil
 }
 
 // Remove removes the share a request names, as public.proto states: the
@@ -170,11 +156,12 @@ func (sp shareProblems) add(nodes map[string]*pb.NodeRecord, id uuid.UUID, repor
 	}
 }
 
-// sharesView returns every share in st as the page shows it, with no
-// password, ordered by name, in any case, with the containers among ws,
-// sorted by name, that use it, and the problems of problems with it,
-// ordered as the Nodes list is.
-func sharesView(st *store.Store, ws []records.Workload, problems shareProblems) ([]*pb.Share, error) {
+// sharesView returns every share in st as the page shows it, ordered by
+// name, in any case, with the name of its node, as nodes, which holds every
+// node record by ID, has it, the containers among ws, sorted by name, that
+// use it, and the problems of problems with it, ordered as the Nodes list
+// is.
+func sharesView(st *store.Store, ws []records.Workload, nodes map[string]*pb.NodeRecord, problems shareProblems) ([]*pb.Share, error) {
 	all, err := records.Shares(st)
 	if err != nil {
 		return nil, err
@@ -186,7 +173,10 @@ func sharesView(st *store.Store, ws []records.Workload, problems shareProblems) 
 		slices.SortFunc(ps, func(a, b *pb.ShareProblem) int {
 			return nodeOrder(a.GetNodeName(), a.GetNodeId(), b.GetNodeName(), b.GetNodeId())
 		})
-		out[i] = &pb.Share{Id: sh.ID, Name: sh.GetName(), Machine: sh.GetMachine(), Share: sh.GetShare(), User: sh.GetUser(), UsedBy: users[sh.ID], Problems: ps}
+		out[i] = &pb.Share{
+			Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: nodes[sh.GetNodeId()].GetName(), Path: sh.GetPath(),
+			UsedBy: users[sh.ID], Problems: ps,
+		}
 	}
 	slices.SortFunc(out, func(a, b *pb.Share) int {
 		return strings.Compare(strings.ToLower(a.GetName()), strings.ToLower(b.GetName()))

@@ -59,8 +59,8 @@ func mountAs(t *testing.T, files fileServer, shared bool) string {
 	return dir
 }
 
-// unnumbered serves its folder's files with no inode numbers, as a share
-// does.
+// unnumbered serves its folder's files with no inode numbers, as a folder
+// does those on another file system in it.
 type unnumbered struct{ fileServer }
 
 func (u unnumbered) call(req *pb.FileCallRequest) *pb.FileCallResponse {
@@ -108,9 +108,9 @@ func TestWritesReachTheFolderAtOnce(t *testing.T) {
 	}
 }
 
-// In a folder that gives no inode numbers, as a share, each name opens its
-// own file after the names are moved round as logs are rotated, and a file
-// keeps its inode number as the kernel looks its name up again.
+// In a folder that gives no inode numbers, each name opens its own file
+// after the names are moved round as logs are rotated, and a file keeps its
+// inode number as the kernel looks its name up again.
 func TestUnnumberedFilesFollowTheirNames(t *testing.T) {
 	f, _ := testFolder(t, 1)
 	mnt := mountAs(t, unnumbered{f}, true)

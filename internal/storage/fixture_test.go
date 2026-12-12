@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,22 +67,22 @@ func wantCode(t *testing.T, what string, err error, code connect.Code) {
 	}
 }
 
-// failingDialer refuses every dial, as a machine that isn't there, and
-// counts them.
-type failingDialer struct{ dials *atomic.Int32 }
+// failingDialer refuses every dial, as a node that isn't there.
+type failingDialer struct{}
 
-func (d failingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
-	if d.dials != nil {
-		d.dials.Add(1)
-	}
+func (failingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
 	return nil, errors.New("no route to host")
 }
 
+// hubID is the ID of node hub1, which keeps share Media in the tests that
+// make no node of it.
+const hubID = "3e5f8a2c-9d14-4b6e-8f07-1a2b3c4d5e6f"
+
 // remoteFolder is a Remote folder at path in the container: the subfolder
-// sub of share Media on nas.example.
+// sub of share Media, on node hub1, at hub1.local:7443.
 func remoteFolder(path, sub string) *pb.StorageRemote {
-	return &pb.StorageRemote{Path: path, Subfolder: sub, Share: &pb.ShareLogin{
-		Id: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw",
+	return &pb.StorageRemote{Path: path, Subfolder: sub, Share: &pb.StorageShare{
+		Id: mediaID, Name: "Media", NodeId: hubID, NodeName: "hub1", At: &pb.StorageShare_Address{Address: "hub1.local:7443"},
 	}}
 }
 

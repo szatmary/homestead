@@ -128,6 +128,7 @@ func (o *openFiles[F]) takeAll() map[uint64]F {
 // it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
 type folder struct {
 	root  *os.Root
+	dev   uint64 // the device of the folder's own file system
 	files *openFiles[*openFile]
 }
 
@@ -144,7 +145,23 @@ func openFolder(dir string, handles *handleSource) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &folder{root: root, files: newOpenFiles[*openFile](handles)}, nil
+	info, err := root.Stat(".")
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	return &folder{root: root, dev: deviceOf(info), files: newOpenFiles[*openFile](handles)}, nil
+}
+
+// attrOf is the attributes of info, a file in the folder. A file on a file
+// system other than the folder's own, as under a mount point in a share's
+// folder, is given no inode number: the number may be one the folder's own
+// file system gives another file, which the FUSE layer would take it for.
+func (f *folder) attrOf(info os.FileInfo) *pb.FileAttr {
+	a := attrOf(info)
+	if deviceOf(info) != f.dev {
+		a.Ino = 0
+	}
+	return a
 }
 
 // problem is nil: a folder on this node is always there to serve.
@@ -226,7 +243,7 @@ func (f *folder) lstat(path string) (*pb.FileAttr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return attrOf(info), nil
+	return f.attrOf(info), nil
 }
 
 func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
@@ -238,7 +255,7 @@ func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return attrOf(info), nil
+	return f.attrOf(info), nil
 }
 
 func (f *folder) readdir(path string) ([]*pb.FileDirEntry, error) {
@@ -345,7 +362,7 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint
 	if err != nil {
 		return 0, nil, errors.Join(err, file.Close())
 	}
-	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), attrOf(info), nil
+	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), f.attrOf(info), nil
 }
 
 func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {

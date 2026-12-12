@@ -30,11 +30,11 @@ import (
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
 // to no node runs nowhere. The erase records beside them say which removed
-// containers' Local folders the node deletes (setWorkloads), and the share
-// records, or a worker's list's logins, how it logs in to the shares of
-// their Remote folders (folderStorage.setLogins). Stopping the
-// daemon stops no container; leaving the cluster removes them all, and has
-// the storage-client let go of their folders (removeWorkloads).
+// containers' Local folders the node deletes, and the share records where
+// the shares of their Remote folders are, and which shares the node serves,
+// to which nodes (setWorkloads). Stopping the daemon stops no container;
+// leaving the cluster removes them all, and has the storage-client let go
+// of their folders (removeWorkloads).
 
 // doctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.
@@ -106,10 +106,9 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 }
 
 // reloadWorkloads takes in the workload, assignment, erase and share records
-// of the store this node holds (setWorkloads), the shares with their
-// passwords opened by its keyring. It serializes the reloads (listMu), so
-// that the last taken in are the store's latest: each record stored is
-// taken in after it is (applied). A record the store holds that
+// of the store this node holds (setWorkloads). It serializes the reloads
+// (listMu), so that the last taken in are the store's latest: each record
+// stored is taken in after it is (applied). A record the store holds that
 // records.Check refuses is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
@@ -128,41 +127,57 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the erase records: %w", err)
 	}
-	logins, unopened, err := h.keyring.ShareLogins(s)
+	shares, err := records.Shares(s)
 	if err != nil {
 		return fmt.Errorf("daemon: load the share records: %w", err)
 	}
-	c.folders.setLogins(logins, unopened)
-	c.setWorkloads(ws, as, erased)
+	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares})
 	return nil
 }
 
-// setWorkloads gives the folder storage the marks of the Local folders to
-// delete, erased, and the reconciler, as its list, the containers of ws that
-// as assigns to this node (assignedTo).
-func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, erased []records.Erase) {
-	c.folders.setErased(erased)
-	c.reconciler.SetList(assignedTo(c.id.ID, ws, as))
+// listed is what a node's list of containers is made from: the workload,
+// assignment, erase and share records, each checked, of its store, or of a
+// worker's member list.
+type listed struct {
+	workloads   []records.Workload
+	assignments []records.Assignment
+	erased      []records.Erase
+	shares      []records.Share
 }
 
-// listedWorkloads returns the workload records of the member list list, its
-// assignment records, and the marks of its erase records, each checked. A
-// record that records.Check refuses is an error, which join's check of each
-// list it receives rules out.
-func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []records.Erase, error) {
+// setWorkloads gives the folder storage the marks of the Local folders to
+// delete and the shares, the share server the shares on this node and the
+// nodes that use each (servedShares), and the reconciler, as its list, the
+// containers that l assigns to this node (assignedTo).
+func (c *Core) setWorkloads(l listed) {
+	c.folders.setErased(l.erased)
+	c.folders.setShares(l.shares)
+	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
+	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
+}
+
+// listedWorkloads returns the workload, assignment, erase and share records
+// of the member list list, each checked. A record that records.Check
+// refuses is an error, which join's check of each list it receives rules
+// out.
+func listedWorkloads(list join.MemberList) (listed, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
+		return listed{}, fmt.Errorf("daemon: the member list's workload records: %w", err)
 	}
 	as, err := checkedAll(list.Assignments, records.CheckedAssignment)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("daemon: the member list's assignment records: %w", err)
+		return listed{}, fmt.Errorf("daemon: the member list's assignment records: %w", err)
 	}
 	erased, err := checkedAll(list.Erase, records.CheckedErase)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("daemon: the member list's erase records: %w", err)
+		return listed{}, fmt.Errorf("daemon: the member list's erase records: %w", err)
 	}
-	return ws, as, erased, nil
+	shares, err := checkedAll(list.Shares, records.CheckedShare)
+	if err != nil {
+		return listed{}, fmt.Errorf("daemon: the member list's share records: %w", err)
+	}
+	return listed{workloads: ws, assignments: as, erased: erased, shares: shares}, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.

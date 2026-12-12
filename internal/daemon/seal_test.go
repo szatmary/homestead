@@ -77,7 +77,7 @@ func TestRefreshKeyringSetsSealer(t *testing.T) {
 	case <-worker.sealDue: // the wake of the last refresh
 	default:
 	}
-	if _, err := worker.refreshKeyring(); err != nil {
+	if err := worker.refreshKeyring(); err != nil {
 		t.Fatal(err)
 	}
 	if worker.Store().Sealing() {

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -24,7 +23,6 @@ import (
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -314,7 +312,7 @@ type withWorkloads struct {
 	workloads   []*pb.Record
 	assignments []*pb.Record
 	erase       []*pb.Record
-	shares      []*pb.ShareLogin
+	shares      []*pb.Record
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -544,26 +542,11 @@ func TestMemberListCarriesErase(t *testing.T) {
 
 const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 
-// writeShare has core write share Media, of ID id, with password pw sealed
-// under the current data key.
+// writeShare has core write share Media, of ID id, the folder /srv/media on
+// core's own node.
 func writeShare(t *testing.T, core *daemon.Core, id string) {
 	t.Helper()
-	dk, err := core.Keyring().Current(core.Store())
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeShareUnder(t, core, id, dk)
-}
-
-// writeShareUnder has core write share Media, of ID id, with password pw
-// sealed under dk.
-func writeShareUnder(t *testing.T, core *daemon.Core, id string, dk secrets.DataKey) {
-	t.Helper()
-	sealed, err := secrets.SealSharePassword(dk, id, "pw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: dk.ID}})
+	value, err := records.ShareValue(records.Share{ID: id, Node: core.ID(), ShareRecord: &pb.ShareRecord{Name: "Media", NodeId: core.ID().String(), Path: "/srv/media"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,121 +555,39 @@ func writeShareUnder(t *testing.T, core *daemon.Core, id string, dk secrets.Data
 	}
 }
 
-// writeRemoteWorkload has core write the container name, whose /media is
-// the subfolder movies of the share of ID share, and assign it to node.
-func writeRemoteWorkload(t *testing.T, core *daemon.Core, name, share string, node uuid.UUID) {
-	t.Helper()
-	file := "[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
-	value, err := records.WorkloadValue(name, []byte(file), start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Write(workloadKey(name), value); err != nil {
-		t.Fatal(err)
-	}
-	writeAssignment(t, core, name, node)
-}
-
-// sharesOf returns the share logins of the member list the leader of l
-// serves the worker now.
-func (l *listing) sharesOf(t *testing.T) map[string]*pb.ShareLogin {
-	t.Helper()
-	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return list.Shares
-}
-
-// The member list carries how to log in to each share a container assigned
-// to the caller uses, its password opened, and no other share's password,
-// and is sent again when a share changes.
-func TestMemberListCarriesShareLogins(t *testing.T) {
+// The member list carries the live share records, with their stamps, and
+// wakes a Members stream when one changes; a malformed one fails the list as
+// a malformed workload does.
+func TestMemberListCarriesShares(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	stream := l.members(t, t.Context())
 	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
 		t.Fatalf("the first list: %v, %v; want no shares", msg.GetShares(), err)
 	}
 	writeShare(t, l.core, mediaID)
-	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
-		t.Fatalf("the list after a share's write: %v, %v; want no share, as no container of the caller uses it", msg.GetShares(), err)
+	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 1 {
+		t.Fatalf("the list after a share's write: %v, %v; want the share", msg.GetShares(), err)
 	}
-	const elsewhereID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
-	writeShare(t, l.core, elsewhereID)
-	writeRemoteWorkload(t, l.core, "music", elsewhereID, l.core.ID())
-	writeRemoteWorkload(t, l.core, "films", mediaID, l.worker.ID)
-	want := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
-	if got := l.sharesOf(t); len(got) != 1 || !proto.Equal(got[mediaID], want) {
-		t.Errorf("MemberList.Shares = %v, want %v alone", got, want)
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	want, err := l.core.Store().List(store.KindShare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 1 || !reflect.DeepEqual(list.Shares, want) {
+		t.Fatalf("MemberList.Shares = %+v, want the one live record, with its stamp, %+v", list.Shares, want)
+	}
 
-// The member list is sent again when a key wrap changes, with the passwords
-// the new key opens: as a node just promoted gets its own wrap last.
-func TestMemberListOpensSharesAsTheirKeyComes(t *testing.T) {
-	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	later := secrets.NewDataKey()
-	writeShareUnder(t, l.core, mediaID, later)
-	writeRemoteWorkload(t, l.core, "films", mediaID, l.worker.ID)
-	// A list that never comes fails the test, not hangs it.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	stream := l.members(t, ctx)
-	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
-		t.Fatalf("the first list: %v, %v; want no share, as its key isn't here", msg.GetShares(), err)
-	}
-	nodes, err := records.Nodes(l.core.Store())
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(nodes, func(n *pb.NodeRecord) bool { return n.GetId() == l.core.ID().String() })
-	if i < 0 {
-		t.Fatal("the leader has no node record")
-	}
-	to, err := records.WrapPublicKey(nodes[i])
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, wrap, err := secrets.WrapRecord(later, l.core.ClusterFingerprint(), l.core.ID(), to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.core.Write(k, wrap); err != nil {
-		t.Fatal(err)
-	}
-	msg, err := stream.Receive()
-	if err != nil || len(msg.GetShares()) != 1 || msg.GetShares()[0].GetPassword() != "pw" {
-		t.Fatalf("the list after the key's wrap: %v, %v; want Media's login, its password opened", msg.GetShares(), err)
-	}
-}
-
-// FollowMembers ends with an error at a list with a share login that breaks
-// the rules, or one named twice.
-func TestCheckListRefusesBadShareLogins(t *testing.T) {
-	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	login := func(change func(*pb.ShareLogin)) *pb.ShareLogin {
-		sh := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
-		change(sh)
-		return sh
-	}
-	same := func(*pb.ShareLogin) {}
-	for name, tc := range map[string]struct {
-		shares []*pb.ShareLogin
-		want   string
-	}{
-		"an ID in upper case": {[]*pb.ShareLogin{login(func(s *pb.ShareLogin) { s.Id = strings.ToUpper(mediaID) })}, "canonical"},
-		"no password":         {[]*pb.ShareLogin{login(func(s *pb.ShareLogin) { s.Password = "" })}, "password is empty"},
-		"a share named twice": {[]*pb.ShareLogin{login(same), login(same)}, "twice"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			addr := servePeer(t, l.server, withWorkloads{core: l.core, shares: tc.shares})
-			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
-				t.Error("FollowMembers applied a list with a bad share login")
-				return nil
-			})
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("FollowMembers = %v, want an error containing %q", err, tc.want)
-			}
-		})
+	bad := replication.ToProto(want[0])
+	bad.Value = []byte{0xff, 0xff, 0xff}
+	addr := servePeer(t, l.server, withWorkloads{core: l.core, shares: []*pb.Record{bad}})
+	err = join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+		t.Error("FollowMembers applied a list with a malformed share record")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), mediaID) {
+		t.Fatalf("FollowMembers = %v, want an error naming the record %s", err, mediaID)
 	}
 }

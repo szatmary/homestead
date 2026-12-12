@@ -31,8 +31,8 @@ import (
 // not per caller, so a second user would see the first one's ownership. A
 // Local folder's file system keeps them itself instead, never the owner,
 // which is safe because the storage-client alone changes a Local folder. A
-// shared one, a Remote folder, which other machines change too, keeps
-// nothing: each stat asks its share.
+// shared one, a share's, which other nodes change too, keeps nothing: each
+// stat asks its share.
 //
 // The kernel holds back no writes either: it has no write-back cache, so
 // each write reaches the folder before write(2) returns.
@@ -41,12 +41,12 @@ import (
 var errNotLinux = errors.New("storage: folders mount only on Linux")
 
 // sharedEntryTimeout is how long the kernel keeps a name of a shared
-// folder, or that a name isn't there: what another machine makes or removes
-// is seen within it.
+// folder, or that a name isn't there: what another node makes or removes is
+// seen within it.
 const sharedEntryTimeout = time.Second
 
 // mountFUSE mounts files at dir, an empty folder, and serves it until it is
-// unmounted. A shared folder, which other machines change too, has its names
+// unmounted. A shared folder, which other nodes change too, has its names
 // kept only for sharedEntryTimeout. go-fuse's own complaints go to log.
 func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
@@ -107,7 +107,7 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 type fsNode struct {
 	fs.Inode
 	files  fileServer
-	shared bool // other machines change the folder too: no attributes are kept
+	shared bool // other nodes change the folder too: no attributes are kept
 
 	mu     sync.Mutex
 	cached *pb.FileAttr       // never changed: replaced
@@ -254,11 +254,11 @@ func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 }
 
 // newChild returns the inode of n's child called name, whose attributes are
-// a, and remembers a on it. A file the folder numbers, as a Local one, is the
-// inode go-fuse holds for its number, if any. One it gives no number, as a
-// share's, is the inode n holds under name already, if it is of the same
-// type, so that it keeps its number while the kernel knows it; otherwise a
-// new one, which go-fuse numbers. A name's file is never the inode of
+// a, and remembers a on it. A file the folder numbers is the inode go-fuse
+// holds for its number, if any. One it gives no number, as one on another
+// file system in the folder (folder.attrOf), is the inode n holds under name
+// already, if it is of the same type, so that it keeps its number while the
+// kernel knows it; otherwise a new one, which go-fuse numbers. A name's file is never the inode of
 // another name's, as a number made from the path would be after a rename.
 func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fs.Inode {
 	typ := a.GetMode() & syscall.S_IFMT

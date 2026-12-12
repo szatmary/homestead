@@ -60,6 +60,8 @@
 //     its list, and the removal of every container as the node leaves;
 //   - folders.go: the folders of this node's containers, which the
 //     storage-client mounts, and the deletion of a removed container's;
+//   - shares.go: the shares this node serves, and the check of a share's
+//     folder as it is saved;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -95,6 +97,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload"
@@ -257,6 +260,7 @@ type Core struct {
 	chain       transport.ChainVerifier
 	verify      transport.PeerVerifier
 	client      *http.Client // the node client, transport.NodeClient
+	h3          *http.Client // the node client over QUIC, transport.NodeH3Client
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
 
@@ -391,6 +395,10 @@ type Core struct {
 	// folders is the reconciler's storage: the storage-client, which mounts
 	// the containers' folders.
 	folders *folderStorage
+	// shares serves the shares on this node to the nodes whose containers
+	// use them (ShareService), for the Core's life: the sessions open
+	// outlast a role change.
+	shares *storage.ShareServer
 	// listMu serializes the reloads of the reconciler's list from the store
 	// (reloadWorkloads), so that the last is of the store's latest records.
 	listMu sync.Mutex
@@ -454,6 +462,7 @@ func NewCore(cfg Config) (*Core, error) {
 		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	c.folders = newFolderStorage(c)
+	c.shares = storage.NewShareServer(cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -554,8 +563,7 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 // a new keyring of node id's, which it fills from s (refreshKeyring).
 func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) error {
 	c.held.Store(&holding{store: s, hlc: stamps, keyring: secrets.NewKeyring(id, c.fingerprint)})
-	_, err := c.refreshKeyring()
-	return err
+	return c.refreshKeyring()
 }
 
 // loadWorker sets up the state of a worker, which holds no store, from its
@@ -620,6 +628,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
+	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
