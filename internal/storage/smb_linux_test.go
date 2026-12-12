@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -206,6 +207,45 @@ func TestRemoteFolderRemovesAndRenamesOpenFiles(t *testing.T) {
 	}
 	if want := []string{"renamed.moved", "replaced", "streaming"}; !slices.Equal(names, want) {
 		t.Errorf("the folder holds %q, want %q", names, want)
+	}
+}
+
+// A rename the machine refuses keeps the file it would have replaced, under
+// its own name, as on Linux: here, of a folder with a file open below it,
+// which a machine won't move, as Windows won't. Linux itself refuses to
+// rename a folder over a file, so the share is called directly.
+func TestRemoteFolderRenameRefusedKeepsTheFileItWouldReplace(t *testing.T) {
+	work, f := mountTestShare(t)
+	if err := os.Mkdir(filepath.Join(work, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open, err := os.Open(writeTest(t, filepath.Join(work, "folder"), "file", "below"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	writeTest(t, work, "kept", "kept")
+	onShare := func(p string) string { return path.Join(filepath.Base(work), p) }
+	if err := f.rename(onShare("folder"), onShare("kept")); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("rename = %v, want a refusal", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(work, "kept")); err != nil || string(got) != "kept" {
+		t.Errorf("the file it would have replaced holds %q, %v; want \"kept\"", got, err)
+	}
+	if got := readOpen(t, open); got != "below" {
+		t.Errorf("the file below the folder reads %q, want \"below\"", got)
+	}
+	entries, err := f.conn.Share.ReadDir(filepath.Base(work))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"folder", "kept"}; !slices.Equal(names, want) {
+		t.Errorf("the share's folder holds %q, want %q", names, want)
 	}
 }
 

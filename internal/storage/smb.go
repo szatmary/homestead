@@ -434,9 +434,9 @@ func (f *shareFolder) mkdir(p string) (*pb.FileAttr, error) {
 const removedPrefix = ".homestead-removed-"
 
 // remove removes the file or empty folder at p. A file is given a name of
-// its own first (removedPrefix), so that its name is free at once, as on
-// Linux, even while it is open: the machine removes it once it is closed.
-// If it isn't removed then, it gets its name back.
+// its own first (hide), so that its name is free at once, as on Linux, even
+// while it is open: the machine removes it once it is closed. If it isn't
+// removed then, it gets its name back.
 func (f *shareFolder) remove(p string) error {
 	at, err := f.at(p)
 	if err != nil {
@@ -449,20 +449,23 @@ func (f *shareFolder) remove(p string) error {
 	if info.IsDir() {
 		return f.conn.Share.Remove(at)
 	}
-	removed := path.Join(path.Dir(at), removedPrefix+rand.Text())
-	if err := f.conn.Share.Rename(at, removed); err != nil {
+	hidden, err := f.hide(at)
+	if err != nil {
 		return err
 	}
-	if err := f.conn.Share.Remove(removed); err != nil {
-		return errors.Join(err, f.conn.Share.Rename(removed, at))
+	if err := f.conn.Share.Remove(hidden); err != nil {
+		return f.unhide(err, hidden, at)
 	}
 	return nil
 }
 
 // rename renames, replacing a file at the new path. A machine refuses to
-// replace a file that is open, as Windows does: the file is removed then, as
-// remove does, and the rename made again. Unlike Linux's, that replacement
-// isn't atomic: for a moment, nothing has the new name.
+// replace a file that is open, as Windows does: that file is given a name of
+// its own then (hide), the rename made again, and, once it is, the file
+// removed, as remove does. If the rename fails again, as it does for a file
+// or folder the machine won't move, the file to replace gets its name back:
+// both are kept, as on Linux. Unlike Linux's, that replacement isn't atomic:
+// for a moment, nothing has the new name.
 func (f *shareFolder) rename(oldPath, newPath string) error {
 	from, err := f.at(oldPath)
 	if err != nil {
@@ -479,10 +482,37 @@ func (f *shareFolder) rename(oldPath, newPath string) error {
 	if info, statErr := f.conn.Share.Lstat(to); statErr != nil || info.IsDir() {
 		return err
 	}
-	if err := f.remove(newPath); err != nil {
+	hidden, hideErr := f.hide(to)
+	if hideErr != nil {
+		return errors.Join(err, hideErr)
+	}
+	if err := f.conn.Share.Rename(from, to); err != nil {
+		return f.unhide(err, hidden, to)
+	}
+	if err := f.conn.Share.Remove(hidden); err != nil {
+		// The rename is made: the file it replaced is only left over.
+		f.log.Error("storage: a file a rename replaced on a share is left under a hidden name", "path", to, "hidden", hidden, "err", err)
+	}
+	return nil
+}
+
+// hide gives the file at at a name of its own in its folder, and returns
+// that name: removedPrefix, which Readdir leaves out, and a random text.
+func (f *shareFolder) hide(at string) (string, error) {
+	hidden := path.Join(path.Dir(at), removedPrefix+rand.Text())
+	return hidden, f.conn.Share.Rename(at, hidden)
+}
+
+// unhide gives the file hide named hidden its name at back, after err. If
+// it can't, the file keeps the hidden name, which the error names and the
+// log keeps, since Readdir leaves it out.
+func (f *shareFolder) unhide(err error, hidden, at string) error {
+	backErr := f.conn.Share.Rename(hidden, at)
+	if backErr == nil {
 		return err
 	}
-	return f.conn.Share.Rename(from, to)
+	f.log.Error("storage: a file on a share is left under a hidden name", "path", at, "hidden", hidden, "err", backErr)
+	return fmt.Errorf("%w, and %s is left as %s: %w", err, at, hidden, backErr)
 }
 
 // readlink returns the text of the symbolic link at p, as a Windows machine
