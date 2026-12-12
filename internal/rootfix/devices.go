@@ -2,6 +2,7 @@ package rootfix
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/szatmary/homestead/internal/devices"
 )
@@ -47,7 +48,11 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 			fix.Commands = append(fix.Commands, []string{"udevadm", "trigger", "--action=change", "--parent-match=" + path})
 		}
 		for _, node := range f.Revoke {
-			fix.Commands = append(fix.Commands, []string{"setfacl", "-x", "g:" + devices.Group, node})
+			if slices.Contains(f.Bare, node) {
+				fix.Commands = append(fix.Commands, []string{"setfacl", "-b", node})
+			} else {
+				fix.Commands = append(fix.Commands, []string{"setfacl", "-x", "g:" + devices.Group, node})
+			}
 		}
 		acts = append(acts, fix)
 	}

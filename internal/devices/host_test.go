@@ -15,6 +15,7 @@ import (
 const (
 	tagUserObj  = 0x01
 	tagGroupObj = 0x04
+	tagUser     = 0x02
 	tagGroup    = 0x08
 	tagMask     = 0x10
 	tagOther    = 0x20
