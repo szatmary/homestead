@@ -1,17 +1,15 @@
 <!-- One APPROVED node on the Nodes page, on one line, in the columns of
-     Nodes' header: its state, name, role and version; its disk encryption
-     and Store CA box side by side; then its live usage, one figure a column,
-     or when it was last heard from. Under the line, one sentence for each
-     thing that needs the owner, starting under the disk encryption, so that
-     the warning about the CA sits under the cells it is about. Only the name
-     is a link: the box beside it must not follow it.
+     Nodes' header: its state, name, role, version and disk encryption; then
+     its live usage, one figure a column, or when it was last heard from.
+     Under the line, one sentence for each thing that needs the owner,
+     starting under the disk encryption, so that the warning about the CA
+     sits under the cell it is about. The name links to the node's page,
+     where its Store CA box is; here the role says whether it stores the CA.
 
      Each cell carries its own label ("CPU:"), hidden while the header row
      names the columns, and shown when the list is too narrow for them
-     (under 60rem), where the row wraps onto several lines. -->
+     (under 55rem), where the row wraps onto several lines. -->
 <script lang="ts">
-  import type { Client } from "@connectrpc/connect";
-  import type { NodesService } from "../gen/homestead/v1/public_pb";
   import {
     bytes,
     CA_ON_PLAIN_DISK_DETAIL,
@@ -30,18 +28,11 @@
   import { nodeHref } from "../lib/route";
   import type { HeldNode, Usage } from "../lib/state.svelte";
   import Sparkline from "./Sparkline.svelte";
-  import StoreCaBox from "./StoreCaBox.svelte";
 
   // The row's sparkline shows the last ten minutes of samples.
   const ROW_SAMPLES = 120;
 
-  let {
-    node,
-    nodes,
-    history,
-  }: { node: HeldNode; nodes: Client<typeof NodesService>; history: readonly Usage[] } = $props();
-
-  const uid = $props.id();
+  let { node, history }: { node: HeldNode; history: readonly Usage[] } = $props();
 
   const cpu = $derived(history.slice(-ROW_SAMPLES).map((s) => s.cpuPercent));
   const built = $derived(version(node.version));
@@ -58,7 +49,7 @@
     role="img"
     aria-label={node.connected ? "online" : "offline"}
   ></span>
-  <a class="name" id="{uid}-name" href={nodeHref(node.id)}><bdi>{node.name}</bdi></a>
+  <a class="name" href={nodeHref(node.id)}><bdi>{node.name}</bdi></a>
   <span class="facts">
     <span class="role">{role(node)}</span>
     <span class="version"><span class="cell-label">Homestead</span> <span title={built.title}>{built.text}</span></span>
@@ -66,16 +57,6 @@
       <span class="cell-label">Disk encryption:</span>
       <span class="value" title={disk.title}>{disk.text}</span>
     </span>
-  </span>
-  <span class="store-ca">
-    <StoreCaBox
-      id="{uid}-store-ca"
-      {node}
-      {nodes}
-      describedby={plainCa ? `${uid}-name ${uid}-ca-warning` : `${uid}-name`}
-    />
-    <!-- Beside the box, not around it (StoreCaBox). -->
-    <label class="cell-label" for="{uid}-store-ca">Store CA</label>
   </span>
   {#if !node.connected}
     {@const since = offline(node.lastHeard)}
@@ -94,7 +75,7 @@
     <span class="instead">no usage reported yet</span>
   {/if}
   {#if plainCa}
-    <p class="warning" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+    <p class="warning" title={CA_ON_PLAIN_DISK_DETAIL}>
       <span aria-hidden="true">⚠</span>
       {CA_ON_PLAIN_DISK_WARNING}
     </p>
@@ -177,7 +158,7 @@
   /* When it was last heard from, or that it has no usage yet: in place of
      the usage columns. */
   .instead {
-    grid-column: 7 / -1;
+    grid-column: 6 / -1;
   }
 
   .warning {
@@ -198,24 +179,9 @@
     white-space: nowrap;
   }
 
-  /* The box's aria-label names it already: shown only on a narrow list. */
-  label.cell-label {
-    display: none;
-    margin: 0;
-    font-weight: normal;
-  }
-
-  @container nodes (max-width: 60rem) {
+  @container nodes (max-width: 55rem) {
     .row {
-      grid-template-columns: 0.75rem 1fr auto;
-    }
-
-    .store-ca {
-      grid-row: 1;
-      grid-column: 3;
-      display: flex;
-      align-items: center;
-      gap: 0.35rem;
+      grid-template-columns: 0.75rem 1fr;
     }
 
     .facts,
@@ -237,14 +203,10 @@
       width: 4rem;
     }
 
-    /* The warnings stay under the line with the box and the encryption. */
+    /* The warnings stay under the line with the encryption. */
     .usage,
     .instead {
       order: 1;
-    }
-
-    label.cell-label {
-      display: inline;
     }
 
     .cell-label {
