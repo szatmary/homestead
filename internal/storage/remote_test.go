@@ -21,11 +21,12 @@ import (
 )
 
 // remoteTest is node a holding the serverTest's record, its folder for /data
-// made, as a's storage-client holds it.
+// made, as a's storage-client holds it, until stop.
 type remoteTest struct {
 	*serverTest
 	remote *remote
 	lines  *logtest.Lines
+	stop   func()
 }
 
 func newRemoteTest(t *testing.T, withQUIC bool) *remoteTest {
@@ -42,11 +43,12 @@ func newRemoteTest(t *testing.T, withQUIC bool) *remoteTest {
 		defer close(ended)
 		r.run(ctx)
 	}()
-	t.Cleanup(func() {
+	stop := func() {
 		cancel()
 		<-ended
-	})
-	return &remoteTest{serverTest: s, remote: r, lines: lines}
+	}
+	t.Cleanup(stop)
+	return &remoteTest{serverTest: s, remote: r, lines: lines, stop: stop}
 }
 
 // waitHeld waits until the remote holds the record, and returns the hold's
@@ -139,19 +141,84 @@ func TestHoldTriesQUICAgain(t *testing.T) {
 	}
 }
 
-// restart stops the storage node's port, and serves it again, with QUIC if
-// withQUIC, once the hold has ended. It returns the hold that follows the
-// one before.
+// restart stops the storage node's port, which breaks the hold's stream, and
+// serves it again, with QUIC if withQUIC, once the remote has seen the break.
+// It returns the hold that follows: the one before, resumed.
 func (r *remoteTest) restart(t *testing.T, before holdStatus, withQUIC bool) holdStatus {
 	t.Helper()
 	r.port.stop()
-	eventually(t, "the hold ends", func() bool { return r.remote.status().state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY })
+	eventually(t, "the remote sees the break", func() bool { return r.remote.status().state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY })
 	r.port = r.cluster.serveAt(t, r.port.addr, r.storage, r.server, withQUIC)
 	again := r.waitHeld(t)
-	if again.generation == before.generation {
-		t.Fatalf("held again: %+v, after %+v; want a new hold", again, before)
+	if again.generation != before.generation {
+		t.Fatalf("held again: %+v, after %+v; want the hold resumed", again, before)
 	}
 	return again
+}
+
+// create creates file in the /data folder over the remote, open to write,
+// writes data to it, and returns its handle.
+func (r *remoteTest) create(t *testing.T, file, data string) uint64 {
+	t.Helper()
+	folder := r.remote.folder("/data")
+	created := folder.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_CREATE, Path: file, Flags: writable, Mode: 0o644})
+	if created.GetErrno() != 0 {
+		t.Fatalf("CREATE = %v", created)
+	}
+	if written := folder.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_WRITE, Handle: created.GetHandle(), Data: []byte(data)}); written.GetErrno() != 0 {
+		t.Fatalf("WRITE = %v", written)
+	}
+	return created.GetHandle()
+}
+
+// read reads the file open under handle in the /data folder over the remote.
+func (r *remoteTest) read(t *testing.T, handle uint64) *pb.StorageServiceCallResponse {
+	t.Helper()
+	return r.remote.folder("/data").call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READ, Handle: handle, Size: 10})
+}
+
+// A hold whose stream breaks, and comes back inside the grace, is resumed: it
+// keeps its generation, and the files opened under it, as when a renewed
+// certificate closes the client's connections.
+func TestHoldResumesInsideGrace(t *testing.T) {
+	r := newRemoteTest(t, true)
+	first := r.waitHeld(t)
+	handle := r.create(t, "file", "kept")
+	r.restart(t, first, true)
+	if read := r.read(t, handle); read.GetErrno() != 0 || string(read.GetData()) != "kept" {
+		t.Fatalf("READ with the handle from before the break = %v; want %q", read, "kept")
+	}
+}
+
+// A hold whose stream comes back after the grace is a new hold: the files
+// opened under the one before are closed.
+func TestHoldAfterGraceIsNew(t *testing.T) {
+	r := newRemoteTest(t, true)
+	first := r.waitHeld(t)
+	handle := r.create(t, "file", "kept")
+	r.port.stop()
+	r.waitBroken(t)
+	r.clock.Advance(holdGrace)
+	eventually(t, "the hold ends", func() bool { _, held := r.gate.callable(r.record, r.a.id); return !held })
+	r.port = r.cluster.serveAt(t, r.port.addr, r.storage, r.server, true)
+	eventually(t, "a new hold", func() bool {
+		st := r.remote.status()
+		return st.state == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && st.generation == first.generation+1
+	})
+	if read := r.read(t, handle); read.GetErrno() != uint32(syscall.EIO) {
+		t.Fatalf("READ with a handle from the hold before = %v, want errno EIO", read)
+	}
+}
+
+// A remote that stops lets its record go: the storage node ends the hold at
+// once, with no grace.
+func TestRemoteLetsGoAsItStops(t *testing.T) {
+	r := newRemoteTest(t, true)
+	r.waitHeld(t)
+	r.stop()
+	if _, held := r.gate.callable(r.record, r.a.id); held {
+		t.Fatal("once the remote stopped, the storage node still keeps its hold")
+	}
 }
 
 // With the storage node gone, a file operation is retried for RetryFor, then
@@ -172,8 +239,8 @@ func TestRemoteRetriesThenEIO(t *testing.T) {
 	}
 }
 
-// A storage node back within RetryFor is held again, and the operation
-// waiting for it succeeds.
+// A storage node back within RetryFor, and the hold's grace, is held again,
+// the hold resumed, and the operation waiting for it succeeds.
 func TestRemoteSurvivesBlip(t *testing.T) {
 	r := newRemoteTest(t, true)
 	first := r.waitHeld(t)
@@ -189,8 +256,8 @@ func TestRemoteSurvivesBlip(t *testing.T) {
 	if took := time.Since(start); resp.GetErrno() != 0 || took >= RetryFor {
 		t.Fatalf("LSTAT across a 3-second outage = %v after %v, want success", resp, took)
 	}
-	if again := r.remote.status(); again.generation == first.generation {
-		t.Errorf("the record wasn't held again after the outage: %+v", again)
+	if again := r.remote.status(); again.generation != first.generation {
+		t.Errorf("after the outage, the hold is %+v; want the one before, %+v, resumed", again, first)
 	}
 }
 

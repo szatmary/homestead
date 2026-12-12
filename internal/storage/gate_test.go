@@ -34,20 +34,21 @@ func (g *gateTest) assign(node uuid.UUID) {
 	})
 }
 
-// held claims the record for node, and fails the test unless it is granted.
-func (g *gateTest) held(t *testing.T, node uuid.UUID) *hold {
+// held claims the record for node, and fails the test unless it is granted
+// a hold of its own, not one resumed.
+func (g *gateTest) held(t *testing.T, node uuid.UUID) grant {
 	t.Helper()
-	got, err := g.gate.claim(g.record, node)
-	if err != nil || got.hold == nil {
-		t.Fatalf("claim by the assigned node = %+v, %v; want it granted", got, err)
+	got, err := g.gate.claim(g.record, node, false)
+	if err != nil || got.hold == nil || got.resumed {
+		t.Fatalf("claim by the assigned node = %+v, %v; want a new hold granted", got, err)
 	}
-	return got.hold
+	return got
 }
 
 // waits fails the test unless node's claim waits for holder.
 func (g *gateTest) waits(t *testing.T, node, holder uuid.UUID) {
 	t.Helper()
-	got, err := g.gate.claim(g.record, node)
+	got, err := g.gate.claim(g.record, node, false)
 	if err != nil || got.hold != nil || got.holder != holder {
 		t.Fatalf("claim = %+v, %v; want it to wait for %s", got, err, holder)
 	}
@@ -57,10 +58,10 @@ func TestGateServesAssignedOnly(t *testing.T) {
 	g := newGateTest(t)
 	g.gate.SetLocal(nil)
 	g.assign(g.a)
-	if _, err := g.gate.claim(g.record, g.b); !errors.Is(err, errNotAssigned) {
+	if _, err := g.gate.claim(g.record, g.b, false); !errors.Is(err, errNotAssigned) {
 		t.Fatalf("claim by a node not assigned = %v, want %v", err, errNotAssigned)
 	}
-	if _, err := g.gate.claim(uuid.New(), g.a); !errors.Is(err, errNotAssigned) {
+	if _, err := g.gate.claim(uuid.New(), g.a, false); !errors.Is(err, errNotAssigned) {
 		t.Fatalf("claim of a record this node doesn't keep = %v, want %v", err, errNotAssigned)
 	}
 	h := g.held(t, g.a)
@@ -154,7 +155,7 @@ func TestGateNeverForcesLocalHolder(t *testing.T) {
 func TestGateRefusesUntilLocalKnown(t *testing.T) {
 	g := newGateTest(t)
 	g.assign(g.b)
-	if _, err := g.gate.claim(g.record, g.b); !errors.Is(err, errNotReady) {
+	if _, err := g.gate.claim(g.record, g.b, false); !errors.Is(err, errNotReady) {
 		t.Fatalf("claim before SetLocal = %v, want %v", err, errNotReady)
 	}
 	g.assign(g.self)
@@ -176,7 +177,110 @@ func TestGateFolderLeavingViewEndsHolds(t *testing.T) {
 	if err := g.gate.holding(h); !errors.Is(err, errLeft) {
 		t.Fatalf("a hold on a record that left the view = %v, want %v", err, errLeft)
 	}
-	if _, err := g.gate.claim(g.record, g.a); !errors.Is(err, errNotAssigned) {
+	if _, err := g.gate.claim(g.record, g.a, false); !errors.Is(err, errNotAssigned) {
 		t.Fatalf("claim of a record that left the view = %v, want %v", err, errNotAssigned)
 	}
+}
+
+// A hold whose stream broke is kept for its node for holdGrace: no other node
+// is admitted, its node may still call, and a claim of its node that asks to
+// resume takes it up again, under a stream of its own. The stream that broke
+// holds it no more.
+func TestGateKeepsBrokenHoldForGrace(t *testing.T) {
+	g := newGateTest(t)
+	g.gate.SetLocal(nil)
+	g.assign(g.a)
+	first := g.held(t, g.a)
+	g.gate.broke(first)
+	g.assign(g.b)
+	g.clock.Advance(holdGrace - time.Second)
+	g.waits(t, g.b, g.a)
+	if _, ok := g.gate.callable(g.record, g.a); !ok {
+		t.Fatal("during the grace, the node whose stream broke may not call")
+	}
+
+	g.assign(g.a)
+	again, err := g.gate.claim(g.record, g.a, true)
+	if err != nil || again.hold != first.hold || !again.resumed {
+		t.Fatalf("a claim to resume inside the grace = %+v, %v; want the hold resumed", again, err)
+	}
+	if err := g.gate.holding(first); !errors.Is(err, errResumed) {
+		t.Errorf("the stream that broke = %v, want %v", err, errResumed)
+	}
+	if g.gate.release(first) {
+		t.Error("the stream that broke ended the hold another stream resumed")
+	}
+	g.clock.Advance(holdGrace)
+	if err := g.gate.holding(again); err != nil {
+		t.Errorf("the resumed hold, its stream unbroken, = %v; want it held", err)
+	}
+}
+
+// After holdGrace, a hold whose stream broke has ended: another node is
+// admitted, its own node may no longer call, and its claim is a new hold.
+func TestGateBrokenHoldEndsAfterGrace(t *testing.T) {
+	g := newGateTest(t)
+	g.gate.SetLocal(nil)
+	g.assign(g.a)
+	first := g.held(t, g.a)
+	g.gate.broke(first)
+
+	changed := g.gate.changes()
+	g.clock.Advance(holdGrace)
+	select {
+	case <-changed:
+	case <-time.After(patience):
+		t.Fatal("the end of the grace did not signal a change")
+	}
+	if err := g.gate.holding(first); !errors.Is(err, errBroken) {
+		t.Fatalf("after the grace, the hold = %v, want %v", err, errBroken)
+	}
+	if _, ok := g.gate.callable(g.record, g.a); ok {
+		t.Error("after the grace, the node whose stream broke may call")
+	}
+	second, err := g.gate.claim(g.record, g.a, true)
+	if err != nil || second.hold == nil || second.hold == first.hold || second.resumed {
+		t.Fatalf("a claim to resume after the grace = %+v, %v; want a new hold", second, err)
+	}
+
+	g.assign(g.b)
+	g.gate.broke(second)
+	g.waits(t, g.b, g.a)
+	g.clock.Advance(holdGrace)
+	g.held(t, g.b)
+}
+
+// A claim that doesn't ask to resume, as a storage-client's first, ends the
+// hold of its node, broken or not: the files opened under it are no one's.
+func TestGateClaimAnewEndsOldHold(t *testing.T) {
+	g := newGateTest(t)
+	g.gate.SetLocal(nil)
+	g.assign(g.a)
+	first := g.held(t, g.a)
+	second := g.held(t, g.a)
+	if second.hold == first.hold {
+		t.Fatal("a claim that doesn't ask to resume got the old hold")
+	}
+	if err := g.gate.holding(first); !errors.Is(err, errHeldAnew) {
+		t.Errorf("the old hold = %v, want %v", err, errHeldAnew)
+	}
+}
+
+// A node that lets a record go ends its hold at once, broken or not: no grace.
+func TestGateLetGoHasNoGrace(t *testing.T) {
+	g := newGateTest(t)
+	g.gate.SetLocal(nil)
+	g.assign(g.a)
+	h := g.held(t, g.a)
+	g.gate.broke(h)
+	g.assign(g.b)
+	g.waits(t, g.b, g.a)
+
+	g.gate.letGo(g.record, g.b) // not the holder: nothing changes
+	g.waits(t, g.b, g.a)
+	g.gate.letGo(g.record, g.a)
+	if err := g.gate.holding(h); !errors.Is(err, errReleased) {
+		t.Errorf("the hold let go = %v, want %v", err, errReleased)
+	}
+	g.held(t, g.b)
 }

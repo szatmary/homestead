@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +49,7 @@ func newServerTestOver(t *testing.T, withQUIC bool) *serverTest {
 	s := &serverTest{cluster: c, storage: c.node(t), a: c.node(t), b: c.node(t), clock: clock.NewFake(time.Now()), record: uuid.New()}
 	s.gate = NewGate(s.storage.id, s.clock)
 	s.gate.SetLocal(nil)
-	s.server = NewServer(s.storage.dir, s.gate)
+	s.server = NewServer(s.storage.dir, s.gate, slog.New(slog.DiscardHandler))
 	s.port = c.serve(t, s.storage, s.server, withQUIC)
 	return s
 }
@@ -87,13 +88,58 @@ func (s *serverTest) client(t *testing.T, n *testNode) (pbconnect.StorageService
 // first message.
 func (s *serverTest) hold(t *testing.T, ctx context.Context, n *testNode, paths ...string) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, error) {
 	t.Helper()
+	return s.holdWith(t, ctx, n, &pb.StorageServiceHoldRequest{RecordId: s.record.String(), Paths: paths})
+}
+
+// holdWith opens the Hold req from node n until ctx ends, and returns the
+// stream and its first message.
+func (s *serverTest) holdWith(t *testing.T, ctx context.Context, n *testNode, req *pb.StorageServiceHoldRequest) (pbconnect.StorageServiceHoldClientStream, *pb.StorageServiceHoldResponse, error) {
+	t.Helper()
 	client, _ := s.client(t, n)
-	stream, err := client.Hold(transport.WithPeer(ctx, s.storage.id), &pb.StorageServiceHoldRequest{RecordId: s.record.String(), Paths: paths})
+	stream, err := client.Hold(transport.WithPeer(ctx, s.storage.id), req)
 	if err != nil {
 		return stream, nil, err
 	}
 	first, err := stream.Receive()
 	return stream, first, err
+}
+
+// release has node n let the record go.
+func (s *serverTest) release(t *testing.T, n *testNode) {
+	t.Helper()
+	client, ctx := s.client(t, n)
+	if _, err := client.Release(ctx, &pb.StorageServiceReleaseRequest{RecordId: s.record.String()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitBroken waits until the storage node has seen the stream of the record's
+// hold break: it keeps the hold for holdGrace.
+func (s *serverTest) waitBroken(t *testing.T) {
+	t.Helper()
+	eventually(t, "the storage node sees the hold's stream break", func() bool {
+		s.gate.mu.Lock()
+		defer s.gate.mu.Unlock()
+		h := s.gate.holds[s.record]
+		return h != nil && !h.brokenAt.IsZero()
+	})
+}
+
+// create creates file in the /data folder as node n, open to write, and
+// returns its handle.
+func (s *serverTest) create(t *testing.T, n *testNode, file string) uint64 {
+	t.Helper()
+	created, err := s.call(t, n, &pb.StorageServiceCallRequest{Folder: "/data", Op: pb.StorageOp_STORAGE_OP_CREATE, Path: file, Flags: writable, Mode: 0o644})
+	if err != nil || created.GetErrno() != 0 {
+		t.Fatalf("CREATE = %v, %v", created, err)
+	}
+	return created.GetHandle()
+}
+
+// read reads the file open under handle in the /data folder as node n.
+func (s *serverTest) read(t *testing.T, n *testNode, handle uint64) (*pb.StorageServiceCallResponse, error) {
+	t.Helper()
+	return s.call(t, n, &pb.StorageServiceCallRequest{Folder: "/data", Op: pb.StorageOp_STORAGE_OP_READ, Handle: handle, Size: 10})
 }
 
 // held opens a Hold from n that the test ends, and fails unless it is held.
@@ -148,7 +194,7 @@ func TestHoldNotAssigned(t *testing.T) {
 func TestHoldUnavailableUntilLocalKnown(t *testing.T) {
 	s := newServerTest(t)
 	s.gate = NewGate(s.storage.id, s.clock)
-	s.port = s.cluster.serve(t, s.storage, NewServer(s.storage.dir, s.gate), false)
+	s.port = s.cluster.serve(t, s.storage, NewServer(s.storage.dir, s.gate, slog.New(slog.DiscardHandler)), false)
 	s.assign(s.a.id, "/data")
 	s.made(t, "/data")
 	_, _, err := s.hold(t, t.Context(), s.a, "/data")
@@ -173,41 +219,83 @@ func TestCallRefusedWithoutHold(t *testing.T) {
 	wantCode(t, "Call by another node", err, connect.CodePermissionDenied)
 }
 
+// A hold its node lets go ends, and closes the files opened under it: its
+// node's next Hold is a new hold, even one that asks to resume.
 func TestHoldEndClosesHandles(t *testing.T) {
 	s := newServerTest(t)
 	s.assign(s.a.id, "/data")
 	s.made(t, "/data")
-	_, end := s.held(t, s.a, "/data")
-	created, err := s.call(t, s.a, &pb.StorageServiceCallRequest{Folder: "/data", Op: pb.StorageOp_STORAGE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
-	if err != nil || created.GetErrno() != 0 {
-		t.Fatalf("CREATE = %v, %v", created, err)
-	}
-	end()
-
 	s.held(t, s.a, "/data")
-	read, err := s.call(t, s.a, &pb.StorageServiceCallRequest{Folder: "/data", Op: pb.StorageOp_STORAGE_OP_READ, Handle: created.GetHandle(), Size: 10})
-	if err != nil || read.GetErrno() != uint32(syscall.EIO) {
+	handle := s.create(t, s.a, "file")
+	s.release(t, s.a)
+
+	_, first, err := s.holdWith(t, t.Context(), s.a, &pb.StorageServiceHoldRequest{RecordId: s.record.String(), Paths: []string{"/data"}, Resume: true})
+	if err != nil || !first.GetHeld() || first.GetResumed() {
+		t.Fatalf("Hold after the release = %v, %v; want a new hold", first, err)
+	}
+	if read, err := s.read(t, s.a, handle); err != nil || read.GetErrno() != uint32(syscall.EIO) {
 		t.Fatalf("READ with a handle from the ended hold = %v, %v; want errno EIO", read, err)
 	}
 }
 
+// A hold whose stream breaks is kept for holdGrace: a Hold of its node that
+// asks to resume takes it up again, with the files opened under it.
+func TestHoldResumedKeepsHandles(t *testing.T) {
+	s := newServerTest(t)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	_, broken := s.held(t, s.a, "/data")
+	handle := s.create(t, s.a, "file")
+	broken()
+	s.waitBroken(t)
+
+	_, first, err := s.holdWith(t, t.Context(), s.a, &pb.StorageServiceHoldRequest{RecordId: s.record.String(), Paths: []string{"/data"}, Resume: true})
+	if err != nil || !first.GetHeld() || !first.GetResumed() {
+		t.Fatalf("Hold to resume inside the grace = %v, %v; want the hold resumed", first, err)
+	}
+	if read, err := s.read(t, s.a, handle); err != nil || read.GetErrno() != 0 {
+		t.Fatalf("READ with a handle from before the break = %v, %v; want it read", read, err)
+	}
+}
+
 // A node that asks for a record held by the node it moved from waits, and is
-// served once that hold ends.
+// served at once when that node lets it go.
 func TestHoldWaitsForTheOldHolder(t *testing.T) {
 	s := newServerTest(t)
 	s.assign(s.a.id, "/data")
 	s.made(t, "/data")
-	_, endA := s.held(t, s.a, "/data")
+	s.held(t, s.a, "/data")
 	s.assign(s.b.id, "/data")
 
 	stream, first, err := s.hold(t, t.Context(), s.b, "/data")
 	if err != nil || first.GetWaitingFor() != s.a.id.String() || first.GetHeld() {
 		t.Fatalf("Hold by the new node = %v, %v; want it waiting for %s", first, err, s.a.id)
 	}
-	endA()
+	s.release(t, s.a)
 	next, err := stream.Receive()
 	if err != nil || !next.GetHeld() {
-		t.Fatalf("after the old hold ended, Hold sent %v, %v; want held", next, err)
+		t.Fatalf("after the old holder let go, Hold sent %v, %v; want held", next, err)
+	}
+}
+
+// While the old holder's hold is kept after its stream broke, the node the
+// container moved to waits; it is served once holdGrace has passed.
+func TestHoldWaitsOutTheGrace(t *testing.T) {
+	s := newServerTest(t)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	_, broken := s.held(t, s.a, "/data")
+	broken()
+	s.waitBroken(t)
+	s.assign(s.b.id, "/data")
+
+	stream, first, err := s.hold(t, t.Context(), s.b, "/data")
+	if err != nil || first.GetWaitingFor() != s.a.id.String() {
+		t.Fatalf("Hold by the new node during the grace = %v, %v; want it waiting for %s", first, err, s.a.id)
+	}
+	s.clock.Advance(holdGrace)
+	if next, err := stream.Receive(); err != nil || !next.GetHeld() {
+		t.Fatalf("after the grace, Hold sent %v, %v; want held", next, err)
 	}
 }
 
@@ -299,12 +387,11 @@ func TestEraseOnlyMarkedAndFree(t *testing.T) {
 	s.made(t, "/data")
 	wantCode(t, "Erase of a record not marked", erase(), connect.CodeFailedPrecondition)
 
-	_, end := s.held(t, s.a, "/data")
+	s.held(t, s.a, "/data")
 	s.markErased = true
 	s.assign(s.a.id, "/data")
 	wantCode(t, "Erase of a record a node holds", erase(), connect.CodeFailedPrecondition)
-	end()
-	eventually(t, "the hold ends", func() bool { _, held := s.gate.callable(s.record, s.a.id); return !held })
+	s.release(t, s.a)
 
 	s.gate.SetLocal([]uuid.UUID{s.record})
 	wantCode(t, "Erase of a record this node's client holds", erase(), connect.CodeFailedPrecondition)

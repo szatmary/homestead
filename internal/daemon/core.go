@@ -615,7 +615,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 	c.gate = storage.NewGate(id.ID, c.cfg.Clock)
-	c.storageServer = storage.NewServer(c.cfg.DataDir, c.gate)
+	c.storageServer = storage.NewServer(c.cfg.DataDir, c.gate, c.cfg.Log)
 }
 
 // requireMember returns c if it is a member, and panics with a message naming

@@ -161,3 +161,34 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		t.Errorf("after the refusals, Held = %v, %v; want no mounts", resp, err)
 	}
 }
+
+// A mount READY again under the hold it was READY under before, as one
+// resumed after its stream broke, keeps its held_since: its container is not
+// restarted. Under a new hold, or with a path mounted anew, it is READY since
+// now.
+func TestReadyKeepsHeldSinceOfAResumedHold(t *testing.T) {
+	m := &mount{st: &pb.StorageMountStatus{}, mountedAnew: true}
+	m.ready(1)
+	since := m.status().GetHeldSince()
+	if since == nil {
+		t.Fatal("READY with no held_since")
+	}
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "", "no answer")
+	time.Sleep(time.Millisecond)
+	m.ready(1)
+	if got := m.status().GetHeldSince(); !got.AsTime().Equal(since.AsTime()) {
+		t.Errorf("READY again under the same hold since %v, want %v", got.AsTime(), since.AsTime())
+	}
+	m.ready(2)
+	if got := m.status().GetHeldSince(); !got.AsTime().After(since.AsTime()) {
+		t.Errorf("READY under a new hold since %v, want after %v", got.AsTime(), since.AsTime())
+	}
+	since = m.status().GetHeldSince()
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "", "the FUSE mount failed")
+	time.Sleep(time.Millisecond)
+	m.mountedAnew = true
+	m.ready(2)
+	if got := m.status().GetHeldSince(); !got.AsTime().After(since.AsTime()) {
+		t.Errorf("READY with a path mounted anew since %v, want after %v", got.AsTime(), since.AsTime())
+	}
+}

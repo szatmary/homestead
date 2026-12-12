@@ -279,11 +279,14 @@ type mount struct {
 	paths   []string // the paths wanted
 	leaving bool
 	st      *pb.StorageMountStatus
-	// readyGeneration is the hold's generation when the mount last became
-	// READY.
+	// readyGeneration is the generation of the hold the mount was last READY
+	// under.
 	readyGeneration uint64
 
 	mounted map[string]*mountedPath // by path; only run uses it
+	// mountedAnew is whether a path has been mounted since the mount was
+	// last READY. Only run uses it.
+	mountedAnew bool
 }
 
 // mountedPath is the FUSE mount of one path.
@@ -359,18 +362,19 @@ func (m *mount) set(state pb.StorageMountState, holder, detail string) {
 	m.st.State, m.st.Holder, m.st.Detail = state, holder, detail
 }
 
-// ready makes the mount READY under the hold of generation, since now if it
-// wasn't READY under it, unless it is leaving.
+// ready makes the mount READY under the hold of generation, unless it is
+// leaving: since now, unless it was READY under that hold before, as one
+// resumed after its stream broke, with no path mounted anew since.
 func (m *mount) ready(generation uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.leaving {
 		return
 	}
-	if m.st.State != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || m.readyGeneration != generation {
+	if m.mountedAnew || m.readyGeneration != generation {
 		m.st.HeldSince = timestamppb.Now()
 	}
-	m.readyGeneration = generation
+	m.readyGeneration, m.mountedAnew = generation, false
 	m.st.State, m.st.Holder, m.st.Detail = pb.StorageMountState_STORAGE_MOUNT_STATE_READY, "", ""
 }
 
@@ -502,6 +506,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, string, error) {
 	}
 	p := &mountedPath{point: point, server: server, local: local, ended: make(chan struct{})}
 	m.mounted[path] = p
+	m.mountedAnew = true
 	go func() {
 		server.Wait()
 		close(p.ended)

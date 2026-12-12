@@ -19,9 +19,13 @@ service StorageService {
   // Hold claims a record for the caller, and keeps it while the stream
   // lasts. The first message comes at once: waiting_for, the node that holds
   // the record now, or held. A waiting stream sends held once the record is
-  // granted, and a held stream stays open, sending nothing more. The end of
-  // the stream ends the hold, and closes every file the caller opened in
-  // the record's folders.
+  // granted, and a held stream stays open, sending nothing more. A held
+  // stream that ends leaves the hold kept for 10 seconds, for a renewed
+  // certificate or a network blip: a Hold from the caller within them that
+  // asks to resume takes it up again, with the files the caller opened, and
+  // answers held and resumed. Then, or at once at Release, the hold ends,
+  // and closes every file the caller opened in the record's folders. A Hold
+  // that doesn't ask to resume ends the caller's hold before it.
   //
   //   Refusal                                                Code
   //   the caller isn't the node the assignment names, or     PermissionDenied
@@ -35,6 +39,10 @@ service StorageService {
   //   the record left this node's records (ends a held       FailedPrecondition
   //     stream)
   rpc Hold(StorageServiceHoldRequest) returns (stream StorageServiceHoldResponse);
+  // Release ends the caller's hold on a record at once, as the caller lets
+  // the record go: a Hold stream's end alone leaves the hold kept for 10
+  // seconds. A caller that holds nothing there is answered all the same.
+  rpc Release(StorageServiceReleaseRequest) returns (StorageServiceReleaseResponse);
   // Call runs one file operation in one of a held record's folders. A file
   // error is the response's errno; a Connect error means the operation
   // didn't run: PermissionDenied for a caller that doesn't hold the record,
@@ -56,12 +64,20 @@ service StorageService {
 message StorageServiceHoldRequest {
   string record_id = 1; // canonical UUID text
   repeated string paths = 2; // the paths in the container whose folders must be there
+  bool resume = 3; // the caller held the record, and its stream ended: take that hold up again, if it is kept
 }
 
 message StorageServiceHoldResponse {
   string waiting_for = 1; // canonical UUID text of the node that holds the record now; empty once held
   bool held = 2;
+  bool resumed = 3; // with held: the hold is the caller's before, with the files it opened
 }
+
+message StorageServiceReleaseRequest {
+  string record_id = 1; // canonical UUID text
+}
+
+message StorageServiceReleaseResponse {}
 
 // StorageOp is a file operation of StorageService.Call. Each names the
 // request fields it reads and the response fields it sets.
@@ -193,8 +209,9 @@ service StorageClientService {
   // once, and is RELEASING until the kernel has let go of every path; only
   // then is its record released, so that cached writes reach the storage
   // node. A container given another record gets it from a Sync after the
-  // old one is released. A record held again, as after its storage node
+  // old one is released. A record held anew, as after its storage node
   // restarts, is READY with a new held_since: the files open before are gone.
+  // A hold resumed after its stream broke keeps its held_since.
   //
   //   Refusal                                                Code
   //   a container name, ID, address or path isn't valid,     InvalidArgument
@@ -247,5 +264,5 @@ message StorageMountStatus {
   StorageMountState state = 3;
   string holder = 4; // WAITING: the node that holds the record, canonical UUID text
   string detail = 5; // why, in a few words
-  google.protobuf.Timestamp held_since = 6; // when it last became READY; unset until then
+  google.protobuf.Timestamp held_since = 6; // since when it is READY under the same hold and mounts; unset until READY
 }

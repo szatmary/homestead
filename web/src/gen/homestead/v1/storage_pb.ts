@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/storage.proto.
  */
 export const file_homestead_v1_storage: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIj0KGVN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg0KBXBhdGhzGAIgAygJIj8KGlN0b3JhZ2VTZXJ2aWNlSG9sZFJlc3BvbnNlEhMKC3dhaXRpbmdfZm9yGAEgASgJEgwKBGhlbGQYAiABKAgiuwIKGVN0b3JhZ2VTZXJ2aWNlQ2FsbFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCRIjCgJvcBgDIAEoDjIXLmhvbWVzdGVhZC52MS5TdG9yYWdlT3ASDAoEcGF0aBgEIAEoCRIQCghuZXdfcGF0aBgFIAEoCRIOCgZ0YXJnZXQYBiABKAkSDgoGaGFuZGxlGAcgASgEEi0KBWZsYWdzGAggASgLMh4uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VPcGVuRmxhZ3MSDAoEbW9kZRgJIAEoDRIOCgZvZmZzZXQYCiABKAMSDAoEc2l6ZRgLIAEoDRIMCgRkYXRhGAwgASgMEi0KB3NldGF0dHIYDSABKAsyHC5ob21lc3RlYWQudjEuU3RvcmFnZVNldGF0dHIiYwoQU3RvcmFnZU9wZW5GbGFncxINCgV3cml0ZRgBIAEoCBIQCgh0cnVuY2F0ZRgCIAEoCBIRCglleGNsdXNpdmUYAyABKAgSDAoEc3luYxgEIAEoCBINCgVkc3luYxgFIAEoCCKsAQoOU3RvcmFnZVNldGF0dHISEQoEbW9kZRgBIAEoDUgAiAEBEhEKBHNpemUYAiABKARIAYgBARIcCg9hdGltZV91bml4X25hbm8YAyABKANIAogBARIcCg9tdGltZV91bml4X25hbm8YBCABKANIA4gBAUIHCgVfbW9kZUIHCgVfc2l6ZUISChBfYXRpbWVfdW5peF9uYW5vQhIKEF9tdGltZV91bml4X25hbm8i8AEKGlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlc3BvbnNlEg0KBWVycm5vGAEgASgNEicKBGF0dHIYAiABKAsyGS5ob21lc3RlYWQudjEuU3RvcmFnZUF0dHISDgoGaGFuZGxlGAMgASgEEg8KB3dyaXR0ZW4YBCABKA0SDAoEZGF0YRgFIAEoDBIuCgdlbnRyaWVzGAYgAygLMh0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VEaXJFbnRyeRIOCgZ0YXJnZXQYByABKAkSKwoGc3RhdGZzGAggASgLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTdGF0ZnMioAEKC1N0b3JhZ2VBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIi0KD1N0b3JhZ2VEaXJFbnRyeRIMCgRuYW1lGAEgASgJEgwKBG1vZGUYAiABKA0ijQEKDVN0b3JhZ2VTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iZAocU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkSEQoJY29udGFpbmVyGAIgASgJEg0KBXBhdGhzGAMgAygJEg8KB2NyZWF0ZWQYBCADKAkiMAodU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVzcG9uc2USDwoHY3JlYXRlZBgBIAMoCSIvChpTdG9yYWdlU2VydmljZUVyYXNlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkiHQobU3RvcmFnZVNlcnZpY2VFcmFzZVJlc3BvbnNlIk0KH1N0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QSKgoGbW91bnRzGAEgAygLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudCJUCiBTdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzIiEKH1N0b3JhZ2VDbGllbnRTZXJ2aWNlSGVsZFJlcXVlc3QiVAogU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVzcG9uc2USMAoGbW91bnRzGAEgAygLMiAuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXR1cyJlCgxTdG9yYWdlTW91bnQSEQoJY29udGFpbmVyGAEgASgJEhEKCXJlY29yZF9pZBgCIAEoCRIPCgdub2RlX2lkGAMgASgJEg8KB2FkZHJlc3MYBCABKAkSDQoFcGF0aHMYBSADKAkiugEKElN0b3JhZ2VNb3VudFN0YXR1cxIRCgljb250YWluZXIYASABKAkSEQoJcmVjb3JkX2lkGAIgASgJEi4KBXN0YXRlGAMgASgOMh8uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXRlEg4KBmhvbGRlchgEIAEoCRIOCgZkZXRhaWwYBSABKAkSLgoKaGVsZF9zaW5jZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqwgMKCVN0b3JhZ2VPcBIaChZTVE9SQUdFX09QX1VOU1BFQ0lGSUVEEAASFAoQU1RPUkFHRV9PUF9MU1RBVBABEhQKEFNUT1JBR0VfT1BfRlNUQVQQAhIWChJTVE9SQUdFX09QX1NFVEFUVFIQAxIWChJTVE9SQUdFX09QX1JFQURESVIQBBITCg9TVE9SQUdFX09QX09QRU4QBRIVChFTVE9SQUdFX09QX0NSRUFURRAGEhMKD1NUT1JBR0VfT1BfUkVBRBAHEhQKEFNUT1JBR0VfT1BfV1JJVEUQCBIUChBTVE9SQUdFX09QX0ZTWU5DEAkSFwoTU1RPUkFHRV9PUF9GU1lOQ0RJUhAKEhYKElNUT1JBR0VfT1BfUkVMRUFTRRALEhQKEFNUT1JBR0VfT1BfTUtESVIQDBIVChFTVE9SQUdFX09QX1JFTU9WRRANEhUKEVNUT1JBR0VfT1BfUkVOQU1FEA4SEwoPU1RPUkFHRV9PUF9MSU5LEA8SFgoSU1RPUkFHRV9PUF9TWU1MSU5LEBASFwoTU1RPUkFHRV9PUF9SRUFETElOSxAREhUKEVNUT1JBR0VfT1BfU1RBVEZTEBIqoQIKEVN0b3JhZ2VNb3VudFN0YXRlEiMKH1NUT1JBR0VfTU9VTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIdChlTVE9SQUdFX01PVU5UX1NUQVRFX1JFQURZEAESHwobU1RPUkFHRV9NT1VOVF9TVEFURV9PRkZMSU5FEAISHwobU1RPUkFHRV9NT1VOVF9TVEFURV9XQUlUSU5HEAMSHwobU1RPUkFHRV9NT1VOVF9TVEFURV9NSVNTSU5HEAQSIgoeU1RPUkFHRV9NT1VOVF9TVEFURV9VTlBSRVBBUkVEEAUSHgoaU1RPUkFHRV9NT1VOVF9TVEFURV9GQUlMRUQQBhIhCh1TVE9SQUdFX01PVU5UX1NUQVRFX1JFTEVBU0lORxAHMooDCg5TdG9yYWdlU2VydmljZRJbCgRIb2xkEicuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QaKC5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VIb2xkUmVzcG9uc2UwARJZCgRDYWxsEicuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlcXVlc3QaKC5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VDYWxsUmVzcG9uc2USYgoHUHJlcGFyZRIqLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZVByZXBhcmVSZXF1ZXN0GisuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlUHJlcGFyZVJlc3BvbnNlElwKBUVyYXNlEiguaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlRXJhc2VSZXF1ZXN0GikuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlRXJhc2VSZXNwb25zZTLkAQoUU3RvcmFnZUNsaWVudFNlcnZpY2USZQoEU3luYxItLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXF1ZXN0Gi4uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1Jlc3BvbnNlEmUKBEhlbGQSLS5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVxdWVzdBouLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZUhlbGRSZXNwb25zZUKtAQoQY29tLmhvbWVzdGVhZC52MUIMU3RvcmFnZVByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIk0KGVN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg0KBXBhdGhzGAIgAygJEg4KBnJlc3VtZRgDIAEoCCJQChpTdG9yYWdlU2VydmljZUhvbGRSZXNwb25zZRITCgt3YWl0aW5nX2ZvchgBIAEoCRIMCgRoZWxkGAIgASgIEg8KB3Jlc3VtZWQYAyABKAgiMQocU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkiHwodU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVzcG9uc2UiuwIKGVN0b3JhZ2VTZXJ2aWNlQ2FsbFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCRIjCgJvcBgDIAEoDjIXLmhvbWVzdGVhZC52MS5TdG9yYWdlT3ASDAoEcGF0aBgEIAEoCRIQCghuZXdfcGF0aBgFIAEoCRIOCgZ0YXJnZXQYBiABKAkSDgoGaGFuZGxlGAcgASgEEi0KBWZsYWdzGAggASgLMh4uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VPcGVuRmxhZ3MSDAoEbW9kZRgJIAEoDRIOCgZvZmZzZXQYCiABKAMSDAoEc2l6ZRgLIAEoDRIMCgRkYXRhGAwgASgMEi0KB3NldGF0dHIYDSABKAsyHC5ob21lc3RlYWQudjEuU3RvcmFnZVNldGF0dHIiYwoQU3RvcmFnZU9wZW5GbGFncxINCgV3cml0ZRgBIAEoCBIQCgh0cnVuY2F0ZRgCIAEoCBIRCglleGNsdXNpdmUYAyABKAgSDAoEc3luYxgEIAEoCBINCgVkc3luYxgFIAEoCCKsAQoOU3RvcmFnZVNldGF0dHISEQoEbW9kZRgBIAEoDUgAiAEBEhEKBHNpemUYAiABKARIAYgBARIcCg9hdGltZV91bml4X25hbm8YAyABKANIAogBARIcCg9tdGltZV91bml4X25hbm8YBCABKANIA4gBAUIHCgVfbW9kZUIHCgVfc2l6ZUISChBfYXRpbWVfdW5peF9uYW5vQhIKEF9tdGltZV91bml4X25hbm8i8AEKGlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlc3BvbnNlEg0KBWVycm5vGAEgASgNEicKBGF0dHIYAiABKAsyGS5ob21lc3RlYWQudjEuU3RvcmFnZUF0dHISDgoGaGFuZGxlGAMgASgEEg8KB3dyaXR0ZW4YBCABKA0SDAoEZGF0YRgFIAEoDBIuCgdlbnRyaWVzGAYgAygLMh0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VEaXJFbnRyeRIOCgZ0YXJnZXQYByABKAkSKwoGc3RhdGZzGAggASgLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTdGF0ZnMioAEKC1N0b3JhZ2VBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIi0KD1N0b3JhZ2VEaXJFbnRyeRIMCgRuYW1lGAEgASgJEgwKBG1vZGUYAiABKA0ijQEKDVN0b3JhZ2VTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iZAocU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkSEQoJY29udGFpbmVyGAIgASgJEg0KBXBhdGhzGAMgAygJEg8KB2NyZWF0ZWQYBCADKAkiMAodU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVzcG9uc2USDwoHY3JlYXRlZBgBIAMoCSIvChpTdG9yYWdlU2VydmljZUVyYXNlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkiHQobU3RvcmFnZVNlcnZpY2VFcmFzZVJlc3BvbnNlIk0KH1N0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QSKgoGbW91bnRzGAEgAygLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudCJUCiBTdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzIiEKH1N0b3JhZ2VDbGllbnRTZXJ2aWNlSGVsZFJlcXVlc3QiVAogU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVzcG9uc2USMAoGbW91bnRzGAEgAygLMiAuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXR1cyJlCgxTdG9yYWdlTW91bnQSEQoJY29udGFpbmVyGAEgASgJEhEKCXJlY29yZF9pZBgCIAEoCRIPCgdub2RlX2lkGAMgASgJEg8KB2FkZHJlc3MYBCABKAkSDQoFcGF0aHMYBSADKAkiugEKElN0b3JhZ2VNb3VudFN0YXR1cxIRCgljb250YWluZXIYASABKAkSEQoJcmVjb3JkX2lkGAIgASgJEi4KBXN0YXRlGAMgASgOMh8uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXRlEg4KBmhvbGRlchgEIAEoCRIOCgZkZXRhaWwYBSABKAkSLgoKaGVsZF9zaW5jZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqwgMKCVN0b3JhZ2VPcBIaChZTVE9SQUdFX09QX1VOU1BFQ0lGSUVEEAASFAoQU1RPUkFHRV9PUF9MU1RBVBABEhQKEFNUT1JBR0VfT1BfRlNUQVQQAhIWChJTVE9SQUdFX09QX1NFVEFUVFIQAxIWChJTVE9SQUdFX09QX1JFQURESVIQBBITCg9TVE9SQUdFX09QX09QRU4QBRIVChFTVE9SQUdFX09QX0NSRUFURRAGEhMKD1NUT1JBR0VfT1BfUkVBRBAHEhQKEFNUT1JBR0VfT1BfV1JJVEUQCBIUChBTVE9SQUdFX09QX0ZTWU5DEAkSFwoTU1RPUkFHRV9PUF9GU1lOQ0RJUhAKEhYKElNUT1JBR0VfT1BfUkVMRUFTRRALEhQKEFNUT1JBR0VfT1BfTUtESVIQDBIVChFTVE9SQUdFX09QX1JFTU9WRRANEhUKEVNUT1JBR0VfT1BfUkVOQU1FEA4SEwoPU1RPUkFHRV9PUF9MSU5LEA8SFgoSU1RPUkFHRV9PUF9TWU1MSU5LEBASFwoTU1RPUkFHRV9PUF9SRUFETElOSxAREhUKEVNUT1JBR0VfT1BfU1RBVEZTEBIqoQIKEVN0b3JhZ2VNb3VudFN0YXRlEiMKH1NUT1JBR0VfTU9VTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIdChlTVE9SQUdFX01PVU5UX1NUQVRFX1JFQURZEAESHwobU1RPUkFHRV9NT1VOVF9TVEFURV9PRkZMSU5FEAISHwobU1RPUkFHRV9NT1VOVF9TVEFURV9XQUlUSU5HEAMSHwobU1RPUkFHRV9NT1VOVF9TVEFURV9NSVNTSU5HEAQSIgoeU1RPUkFHRV9NT1VOVF9TVEFURV9VTlBSRVBBUkVEEAUSHgoaU1RPUkFHRV9NT1VOVF9TVEFURV9GQUlMRUQQBhIhCh1TVE9SQUdFX01PVU5UX1NUQVRFX1JFTEVBU0lORxAHMu4DCg5TdG9yYWdlU2VydmljZRJbCgRIb2xkEicuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QaKC5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VIb2xkUmVzcG9uc2UwARJiCgdSZWxlYXNlEiouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlUmVsZWFzZVJlcXVlc3QaKy5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVzcG9uc2USWQoEQ2FsbBInLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUNhbGxSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlc3BvbnNlEmIKB1ByZXBhcmUSKi5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVxdWVzdBorLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZVByZXBhcmVSZXNwb25zZRJcCgVFcmFzZRIoLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUVyYXNlUmVxdWVzdBopLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUVyYXNlUmVzcG9uc2Uy5AEKFFN0b3JhZ2VDbGllbnRTZXJ2aWNlEmUKBFN5bmMSLS5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VTeW5jUmVxdWVzdBouLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRJlCgRIZWxkEi0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlSGVsZFJlcXVlc3QaLi5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVzcG9uc2VCrQEKEGNvbS5ob21lc3RlYWQudjFCDFN0b3JhZ2VQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message homestead.v1.StorageServiceHoldRequest
@@ -31,6 +31,13 @@ export type StorageServiceHoldRequest = Message<"homestead.v1.StorageServiceHold
    * @generated from field: repeated string paths = 2;
    */
   paths: string[];
+
+  /**
+   * the caller held the record, and its stream ended: take that hold up again, if it is kept
+   *
+   * @generated from field: bool resume = 3;
+   */
+  resume: boolean;
 };
 
 /**
@@ -55,6 +62,13 @@ export type StorageServiceHoldResponse = Message<"homestead.v1.StorageServiceHol
    * @generated from field: bool held = 2;
    */
   held: boolean;
+
+  /**
+   * with held: the hold is the caller's before, with the files it opened
+   *
+   * @generated from field: bool resumed = 3;
+   */
+  resumed: boolean;
 };
 
 /**
@@ -63,6 +77,38 @@ export type StorageServiceHoldResponse = Message<"homestead.v1.StorageServiceHol
  */
 export const StorageServiceHoldResponseSchema: GenMessage<StorageServiceHoldResponse> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 1);
+
+/**
+ * @generated from message homestead.v1.StorageServiceReleaseRequest
+ */
+export type StorageServiceReleaseRequest = Message<"homestead.v1.StorageServiceReleaseRequest"> & {
+  /**
+   * canonical UUID text
+   *
+   * @generated from field: string record_id = 1;
+   */
+  recordId: string;
+};
+
+/**
+ * Describes the message homestead.v1.StorageServiceReleaseRequest.
+ * Use `create(StorageServiceReleaseRequestSchema)` to create a new message.
+ */
+export const StorageServiceReleaseRequestSchema: GenMessage<StorageServiceReleaseRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 2);
+
+/**
+ * @generated from message homestead.v1.StorageServiceReleaseResponse
+ */
+export type StorageServiceReleaseResponse = Message<"homestead.v1.StorageServiceReleaseResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.StorageServiceReleaseResponse.
+ * Use `create(StorageServiceReleaseResponseSchema)` to create a new message.
+ */
+export const StorageServiceReleaseResponseSchema: GenMessage<StorageServiceReleaseResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 3);
 
 /**
  * @generated from message homestead.v1.StorageServiceCallRequest
@@ -155,7 +201,7 @@ export type StorageServiceCallRequest = Message<"homestead.v1.StorageServiceCall
  * Use `create(StorageServiceCallRequestSchema)` to create a new message.
  */
 export const StorageServiceCallRequestSchema: GenMessage<StorageServiceCallRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 2);
+  messageDesc(file_homestead_v1_storage, 4);
 
 /**
  * StorageOpenFlags are the open flags the storage node applies. Linux numbers
@@ -206,7 +252,7 @@ export type StorageOpenFlags = Message<"homestead.v1.StorageOpenFlags"> & {
  * Use `create(StorageOpenFlagsSchema)` to create a new message.
  */
 export const StorageOpenFlagsSchema: GenMessage<StorageOpenFlags> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 3);
+  messageDesc(file_homestead_v1_storage, 5);
 
 /**
  * StorageSetattr changes a file's attributes; each field that is set is
@@ -243,7 +289,7 @@ export type StorageSetattr = Message<"homestead.v1.StorageSetattr"> & {
  * Use `create(StorageSetattrSchema)` to create a new message.
  */
 export const StorageSetattrSchema: GenMessage<StorageSetattr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 4);
+  messageDesc(file_homestead_v1_storage, 6);
 
 /**
  * @generated from message homestead.v1.StorageServiceCallResponse
@@ -299,7 +345,7 @@ export type StorageServiceCallResponse = Message<"homestead.v1.StorageServiceCal
  * Use `create(StorageServiceCallResponseSchema)` to create a new message.
  */
 export const StorageServiceCallResponseSchema: GenMessage<StorageServiceCallResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 5);
+  messageDesc(file_homestead_v1_storage, 7);
 
 /**
  * StorageAttr is a file's attributes, without an owner: every file is shown
@@ -358,7 +404,7 @@ export type StorageAttr = Message<"homestead.v1.StorageAttr"> & {
  * Use `create(StorageAttrSchema)` to create a new message.
  */
 export const StorageAttrSchema: GenMessage<StorageAttr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 6);
+  messageDesc(file_homestead_v1_storage, 8);
 
 /**
  * @generated from message homestead.v1.StorageDirEntry
@@ -382,7 +428,7 @@ export type StorageDirEntry = Message<"homestead.v1.StorageDirEntry"> & {
  * Use `create(StorageDirEntrySchema)` to create a new message.
  */
 export const StorageDirEntrySchema: GenMessage<StorageDirEntry> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 7);
+  messageDesc(file_homestead_v1_storage, 9);
 
 /**
  * @generated from message homestead.v1.StorageStatfs
@@ -434,7 +480,7 @@ export type StorageStatfs = Message<"homestead.v1.StorageStatfs"> & {
  * Use `create(StorageStatfsSchema)` to create a new message.
  */
 export const StorageStatfsSchema: GenMessage<StorageStatfs> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 8);
+  messageDesc(file_homestead_v1_storage, 10);
 
 /**
  * @generated from message homestead.v1.StorageServicePrepareRequest
@@ -474,7 +520,7 @@ export type StorageServicePrepareRequest = Message<"homestead.v1.StorageServiceP
  * Use `create(StorageServicePrepareRequestSchema)` to create a new message.
  */
 export const StorageServicePrepareRequestSchema: GenMessage<StorageServicePrepareRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 9);
+  messageDesc(file_homestead_v1_storage, 11);
 
 /**
  * @generated from message homestead.v1.StorageServicePrepareResponse
@@ -493,7 +539,7 @@ export type StorageServicePrepareResponse = Message<"homestead.v1.StorageService
  * Use `create(StorageServicePrepareResponseSchema)` to create a new message.
  */
 export const StorageServicePrepareResponseSchema: GenMessage<StorageServicePrepareResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 10);
+  messageDesc(file_homestead_v1_storage, 12);
 
 /**
  * @generated from message homestead.v1.StorageServiceEraseRequest
@@ -512,7 +558,7 @@ export type StorageServiceEraseRequest = Message<"homestead.v1.StorageServiceEra
  * Use `create(StorageServiceEraseRequestSchema)` to create a new message.
  */
 export const StorageServiceEraseRequestSchema: GenMessage<StorageServiceEraseRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 11);
+  messageDesc(file_homestead_v1_storage, 13);
 
 /**
  * @generated from message homestead.v1.StorageServiceEraseResponse
@@ -525,7 +571,7 @@ export type StorageServiceEraseResponse = Message<"homestead.v1.StorageServiceEr
  * Use `create(StorageServiceEraseResponseSchema)` to create a new message.
  */
 export const StorageServiceEraseResponseSchema: GenMessage<StorageServiceEraseResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 12);
+  messageDesc(file_homestead_v1_storage, 14);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceSyncRequest
@@ -542,7 +588,7 @@ export type StorageClientServiceSyncRequest = Message<"homestead.v1.StorageClien
  * Use `create(StorageClientServiceSyncRequestSchema)` to create a new message.
  */
 export const StorageClientServiceSyncRequestSchema: GenMessage<StorageClientServiceSyncRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 13);
+  messageDesc(file_homestead_v1_storage, 15);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceSyncResponse
@@ -559,7 +605,7 @@ export type StorageClientServiceSyncResponse = Message<"homestead.v1.StorageClie
  * Use `create(StorageClientServiceSyncResponseSchema)` to create a new message.
  */
 export const StorageClientServiceSyncResponseSchema: GenMessage<StorageClientServiceSyncResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 14);
+  messageDesc(file_homestead_v1_storage, 16);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceHeldRequest
@@ -572,7 +618,7 @@ export type StorageClientServiceHeldRequest = Message<"homestead.v1.StorageClien
  * Use `create(StorageClientServiceHeldRequestSchema)` to create a new message.
  */
 export const StorageClientServiceHeldRequestSchema: GenMessage<StorageClientServiceHeldRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 15);
+  messageDesc(file_homestead_v1_storage, 17);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceHeldResponse
@@ -589,7 +635,7 @@ export type StorageClientServiceHeldResponse = Message<"homestead.v1.StorageClie
  * Use `create(StorageClientServiceHeldResponseSchema)` to create a new message.
  */
 export const StorageClientServiceHeldResponseSchema: GenMessage<StorageClientServiceHeldResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 16);
+  messageDesc(file_homestead_v1_storage, 18);
 
 /**
  * StorageMount is one container's paired storage, as a node mounts it.
@@ -636,7 +682,7 @@ export type StorageMount = Message<"homestead.v1.StorageMount"> & {
  * Use `create(StorageMountSchema)` to create a new message.
  */
 export const StorageMountSchema: GenMessage<StorageMount> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 17);
+  messageDesc(file_homestead_v1_storage, 19);
 
 /**
  * @generated from message homestead.v1.StorageMountStatus
@@ -672,7 +718,7 @@ export type StorageMountStatus = Message<"homestead.v1.StorageMountStatus"> & {
   detail: string;
 
   /**
-   * when it last became READY; unset until then
+   * since when it is READY under the same hold and mounts; unset until READY
    *
    * @generated from field: google.protobuf.Timestamp held_since = 6;
    */
@@ -684,7 +730,7 @@ export type StorageMountStatus = Message<"homestead.v1.StorageMountStatus"> & {
  * Use `create(StorageMountStatusSchema)` to create a new message.
  */
 export const StorageMountStatusSchema: GenMessage<StorageMountStatus> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 18);
+  messageDesc(file_homestead_v1_storage, 20);
 
 /**
  * StorageOp is a file operation of StorageService.Call. Each names the
@@ -916,9 +962,13 @@ export const StorageService: GenService<{
    * Hold claims a record for the caller, and keeps it while the stream
    * lasts. The first message comes at once: waiting_for, the node that holds
    * the record now, or held. A waiting stream sends held once the record is
-   * granted, and a held stream stays open, sending nothing more. The end of
-   * the stream ends the hold, and closes every file the caller opened in
-   * the record's folders.
+   * granted, and a held stream stays open, sending nothing more. A held
+   * stream that ends leaves the hold kept for 10 seconds, for a renewed
+   * certificate or a network blip: a Hold from the caller within them that
+   * asks to resume takes it up again, with the files the caller opened, and
+   * answers held and resumed. Then, or at once at Release, the hold ends,
+   * and closes every file the caller opened in the record's folders. A Hold
+   * that doesn't ask to resume ends the caller's hold before it.
    *
    *   Refusal                                                Code
    *   the caller isn't the node the assignment names, or     PermissionDenied
@@ -938,6 +988,18 @@ export const StorageService: GenService<{
     methodKind: "server_streaming";
     input: typeof StorageServiceHoldRequestSchema;
     output: typeof StorageServiceHoldResponseSchema;
+  },
+  /**
+   * Release ends the caller's hold on a record at once, as the caller lets
+   * the record go: a Hold stream's end alone leaves the hold kept for 10
+   * seconds. A caller that holds nothing there is answered all the same.
+   *
+   * @generated from rpc homestead.v1.StorageService.Release
+   */
+  release: {
+    methodKind: "unary";
+    input: typeof StorageServiceReleaseRequestSchema;
+    output: typeof StorageServiceReleaseResponseSchema;
   },
   /**
    * Call runs one file operation in one of a held record's folders. A file
@@ -998,8 +1060,9 @@ export const StorageClientService: GenService<{
    * once, and is RELEASING until the kernel has let go of every path; only
    * then is its record released, so that cached writes reach the storage
    * node. A container given another record gets it from a Sync after the
-   * old one is released. A record held again, as after its storage node
+   * old one is released. A record held anew, as after its storage node
    * restarts, is READY with a new held_since: the files open before are gone.
+   * A hold resumed after its stream broke keeps its held_since.
    *
    *   Refusal                                                Code
    *   a container name, ID, address or path isn't valid,     InvalidArgument

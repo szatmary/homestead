@@ -145,8 +145,9 @@ type holdStatus struct {
 	state  pb.StorageMountState // READY while held
 	holder string               // while WAITING, the node that holds the record
 	detail string               // why it isn't held, if it isn't
-	// generation counts the holds granted. Each is new: the files opened
-	// under the one before are closed.
+	// generation counts the holds granted anew: under each, the files opened
+	// under the one before are closed. A hold resumed after its stream broke
+	// keeps its generation, and its files.
 	generation uint64
 	overTCP    bool // the hold goes over TCP: UDP doesn't get through
 }
@@ -217,14 +218,16 @@ func (r *remote) retarget(address string, paths []string) {
 	}
 }
 
-// run holds the record until ctx ends. A hold that ends, or fails, is tried
-// again after retryPause; one ended by retarget at once.
+// run holds the record until ctx ends, and then lets it go (release). A hold
+// that ends, or fails, is tried again after retryPause; one ended by retarget
+// at once.
 func (r *remote) run(ctx context.Context) {
 	defer func() {
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		r.stopped, r.service = true, nil
 		r.signal()
+		r.mu.Unlock()
+		r.release()
 	}()
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithCancel(ctx)
@@ -245,10 +248,11 @@ func (r *remote) run(ctx context.Context) {
 }
 
 // hold holds the record at address, with paths, until the hold ends, or ctx
-// does.
+// does. Once the record has been held, it asks to resume that hold, whose
+// stream may have broken.
 func (r *remote) hold(ctx context.Context, address string, paths []string) {
 	ctx = transport.WithPeer(ctx, r.node)
-	req := &pb.StorageServiceHoldRequest{RecordId: r.record.String(), Paths: paths}
+	req := &pb.StorageServiceHoldRequest{RecordId: r.record.String(), Paths: paths, Resume: r.status().generation > 0}
 	stream, resp, service, err := r.open(ctx, address, req)
 	if err != nil {
 		r.ended(ctx, err, false)
@@ -261,7 +265,11 @@ func (r *remote) hold(ctx context.Context, address string, paths []string) {
 		case resp.GetHeld():
 			held = true
 			r.update(ctx, func(st *holdStatus) {
-				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, generation: st.generation + 1, overTCP: st.overTCP}
+				generation := st.generation
+				if !resp.GetResumed() {
+					generation++
+				}
+				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, generation: generation, overTCP: st.overTCP}
 				r.service = service
 			})
 		case resp.GetWaitingFor() != "":
@@ -367,6 +375,28 @@ func (r *remote) useTCP(ctx context.Context, address string, quicErr error) {
 		panic("storage: the address " + address + ", which Sync accepted, names no port: " + err.Error())
 	}
 	r.log.Warn("storage traffic to "+address+" uses TCP: UDP "+port+" doesn't get through", "container", r.container, "err", quicErr)
+}
+
+// release tells the storage node, once run has stopped, that this node lets
+// the record go, if it ever held it: the storage node then ends the hold at
+// once, rather than keep it for a Hold to resume (holdGrace). It gives up
+// after holdGrace, by when the storage node has ended the hold itself.
+func (r *remote) release() {
+	r.mu.Lock()
+	address, st := r.address, r.st
+	r.mu.Unlock()
+	if st.generation == 0 {
+		return
+	}
+	h := r.clients.quic
+	if st.overTCP {
+		h = r.clients.tcp
+	}
+	ctx, cancel := context.WithTimeout(transport.WithPeer(context.Background(), r.node), holdGrace)
+	defer cancel()
+	if _, err := NewServiceClient(h, "https://"+address).Release(ctx, &pb.StorageServiceReleaseRequest{RecordId: r.record.String()}); err != nil {
+		r.log.Info("storage: the storage node didn't hear the record let go: it lets it go "+holdGrace.String()+" after the hold's stream ended", "container", r.container, "err", err)
+	}
 }
 
 // update changes the status with change, unless ctx, the attempt's, has
