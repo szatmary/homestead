@@ -36,7 +36,7 @@ func ReadHost(sys fs.FS, acl func(path string) ([]byte, error)) (Host, error) {
 	if err != nil {
 		return Host{}, fmt.Errorf("devices: read /etc/group: %w", err)
 	}
-	if h.Group, err = groupID(groups); err != nil {
+	if h.Group, err = GroupID(groups); err != nil {
 		return Host{}, err
 	}
 	for _, dir := range []string{"etc/cdi", "var/run/cdi"} {
@@ -75,9 +75,9 @@ func ReadHost(sys fs.FS, acl func(path string) ([]byte, error)) (Host, error) {
 	return h, nil
 }
 
-// groupID returns Group's ID in groups, the text of /etc/group: 0 when it
+// GroupID returns Group's ID in groups, the text of /etc/group: 0 when it
 // has none.
-func groupID(groups []byte) (uint32, error) {
+func GroupID(groups []byte) (uint32, error) {
 	for line := range strings.Lines(string(groups)) {
 		fields := strings.Split(strings.TrimSpace(line), ":")
 		if len(fields) < 3 || fields[0] != Group {

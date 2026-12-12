@@ -184,8 +184,9 @@ func (r *Reconciler) Ports() []uint16 {
 }
 
 // Shares returns the shares the current list names, sorted by name, each
-// once: the first spec's that names it.
-func (r *Reconciler) Shares() []devices.Share {
+// once: the first spec's that names it; and whether there is a list, which
+// there is not until SetList is first called.
+func (r *Reconciler) Shares() ([]devices.Share, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var shares []devices.Share
@@ -197,7 +198,7 @@ func (r *Reconciler) Shares() []devices.Share {
 		}
 	}
 	slices.SortFunc(shares, func(a, b devices.Share) int { return strings.Compare(a.Name, b.Name) })
-	return shares
+	return shares, r.listed
 }
 
 // LowPortsCheck is the Doctor's check of the current list's ports against

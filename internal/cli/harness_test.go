@@ -527,15 +527,18 @@ func stubDaemon(t *testing.T, local stubLocal) string {
 // stubLocal is the LocalService of stubDaemon: its Leave answers as leave
 // says; its Join sends join, and then waits for the caller to go away; and
 // its Status reports states, one a call, and the last of them from then on;
-// and its Ports lists ports, or fails with portsErr.
+// its Ports lists ports, or fails with portsErr; and its Devices lists
+// shares, or fails with devicesErr.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
-	leave    func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
-	join     []*pb.LocalServiceJoinResponse
-	states   []pb.DaemonState
-	statuses *atomic.Int32 // the Status calls taken
-	ports    []uint32      // what Ports lists
-	portsErr error         // what Ports fails with, if anything
+	leave      func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
+	join       []*pb.LocalServiceJoinResponse
+	states     []pb.DaemonState
+	statuses   *atomic.Int32      // the Status calls taken
+	ports      []uint32           // what Ports lists
+	portsErr   error              // what Ports fails with, if anything
+	shares     []*pb.DeviceRecord // what Devices lists
+	devicesErr error              // what Devices fails with, if anything
 }
 
 // sendsCode is what the Join of a stubLocal sends that is waiting for its
@@ -566,6 +569,13 @@ func (s stubLocal) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.Loc
 		return nil, s.portsErr
 	}
 	return &pb.LocalServicePortsResponse{Ports: s.ports}, nil
+}
+
+func (s stubLocal) Devices(context.Context, *pb.LocalServiceDevicesRequest) (*pb.LocalServiceDevicesResponse, error) {
+	if s.devicesErr != nil {
+		return nil, s.devicesErr
+	}
+	return &pb.LocalServiceDevicesResponse{Shares: s.shares}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

@@ -168,7 +168,9 @@ type LocalServiceClient interface {
 	// Devices lists the shared devices that the node's containers name, for
 	// `homestead fix` to give them access to. The fix checks every value
 	// itself before it writes a rule. It answers in every state: a node that
-	// is not a member runs no container, and lists none.
+	// is not a member runs no container, and lists none. Unavailable on a
+	// member that has no list of its containers yet, as just after the daemon
+	// starts: an empty list then would have the fix take back every device.
 	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
 }
 
@@ -274,7 +276,9 @@ type LocalServiceHandler interface {
 	// Devices lists the shared devices that the node's containers name, for
 	// `homestead fix` to give them access to. The fix checks every value
 	// itself before it writes a rule. It answers in every state: a node that
-	// is not a member runs no container, and lists none.
+	// is not a member runs no container, and lists none. Unavailable on a
+	// member that has no list of its containers yet, as just after the daemon
+	// starts: an empty list then would have the fix take back every device.
 	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
 }
 

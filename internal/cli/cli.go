@@ -33,6 +33,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
 	"github.com/szatmary/homestead/internal/transport"
@@ -67,9 +68,9 @@ Local commands call this machine's daemon, with sudo. Each takes
   homestead reset-password             print a new setup code, which sets a new admin
                                        password at the web page's setup form
   homestead fix                        show the commands that install what this node
-                                       is missing, and lower its lowest unprivileged
-                                       port for its containers' ports, and run them
-                                       once you agree
+                                       is missing, lower its lowest unprivileged port
+                                       for its containers' ports, and let them open
+                                       their shared devices, and run them once you agree
 
 Remote commands call the cluster's API with the token that login saves.
   homestead login URL [--ca-fingerprint FINGERPRINT]
@@ -123,12 +124,17 @@ type Env struct {
 	// Run runs a command, an argument list, writing its output to out, and
 	// returns its error. homestead fix runs the commands it shows through it.
 	Run func(ctx context.Context, args []string, out io.Writer) error
-	// ReadFile and LookPath are os.ReadFile and exec.LookPath, by which
-	// homestead fix looks at the machine: it reads /etc/os-release and the
-	// lowest port a process without root may listen on, and looks for
-	// Podman and newuidmap.
-	ReadFile func(path string) ([]byte, error)
+	// FS is the machine's files, rooted at /, ACL reads a device node's
+	// access ACL (devices.ReadACL), and LookPath is exec.LookPath, by which
+	// homestead fix looks at the machine: it reads /etc/os-release, the
+	// lowest port a process without root may listen on, the devices and the
+	// rules file, and looks for Podman, newuidmap, setfacl and nvidia-ctk.
+	FS       fs.FS
+	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
+	// WriteFile is os.WriteFile, by which homestead fix writes the files its
+	// fixes hold.
+	WriteFile func(path string, text []byte, mode fs.FileMode) error
 }
 
 // Run runs the tool's command that args name, with stdin as its standard

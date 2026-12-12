@@ -2,16 +2,21 @@ package podman
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -427,6 +432,184 @@ func TestPairedReadsTheWrittenFile(t *testing.T) {
 		if got, err := e.Paired(t.Context(), s.Name); err != nil || got != (s.Paired != nil) {
 			t.Errorf("Paired(%s) = %v, %v; want %v", s.Name, got, err, s.Paired != nil)
 		}
+	}
+}
+
+// deviceRoot returns the root of a host as Write reads it: /etc/group, which
+// gives the device group the ID 990, and no device yet.
+func deviceRoot() fstest.MapFS {
+	return fstest.MapFS{"etc/group": {Data: []byte("root:x:0:\nhomestead-devices:x:990:\n")}}
+}
+
+// addNode adds a device node to root, as sysfs shows it: its entry under
+// sys/dev, entry, as char/MAJOR:MINOR or block/MAJOR:MINOR, which leads to
+// its directory dir, under sys/devices; its uevent, which names it devname in
+// /dev; and its subsystem.
+func addNode(root fstest.MapFS, entry, dir, devname, subsystem string) {
+	dir = "sys/devices/" + dir
+	root["sys/dev/"+entry] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/" + dir)}
+	root[dir+"/uevent"] = &fstest.MapFile{Data: []byte("DEVNAME=" + devname + "\n")}
+	root[dir+"/subsystem"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/class/" + subsystem)}
+}
+
+// addAttrs adds the files of attrs, each "name=text", to the directory dir,
+// under sys/devices.
+func addAttrs(root fstest.MapFS, dir string, attrs ...string) {
+	for _, a := range attrs {
+		name, text, _ := strings.Cut(a, "=")
+		root["sys/devices/"+dir+"/"+name] = &fstest.MapFile{Data: []byte(text + "\n")}
+	}
+}
+
+// sdrPort is the USB port of the RTL-SDR that addSDR adds, and sdrShare
+// shares it by its serial number.
+const sdrPort = "1-1.2"
+
+var sdrShare = devices.Share{Name: "sdr", Node: uuid.MustParse("00000000-0000-4000-8000-00000000000a"), Vendor: "0bda", Product: "2838", Serial: "00000001"}
+
+// addSDR adds an RTL-SDR, serial number 00000001, to root, at USB port port,
+// as /dev/bus/usb/001/<num>.
+func addSDR(root fstest.MapFS, port, num string) {
+	dir := "platform/soc/3f980000.usb/usb1/" + port
+	addNode(root, "char/189:"+port, dir, "bus/usb/001/"+num, "usb")
+	addAttrs(root, dir, "idVendor=0bda", "idProduct=2838", "busnum=1", "serial=00000001", "product=RTL2838UHIDIR", "bDeviceClass=00")
+}
+
+// gpuShare shares the Intel GPU that addGPU adds, by its path.
+var gpuShare = devices.Share{Name: "gpu", Node: sdrShare.Node, Path: "pci0000:00/0000:00:02.0", Many: true}
+
+// addGPU adds an Intel GPU to root, with its render node, renderD128.
+func addGPU(root fstest.MapFS) {
+	addNode(root, "char/226:128", gpuShare.Path+"/drm/renderD128", "dri/renderD128", "drm")
+	root["sys/devices/"+gpuShare.Path+"/drm/renderD128/device"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/devices/" + gpuShare.Path)}
+	root["sys/devices/"+gpuShare.Path+"/subsystem"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/bus/pci")}
+	addAttrs(root, gpuShare.Path, "vendor=0x8086", "device=0x3184")
+}
+
+// granted is the ACL of a node that gives the device group, 990, read and
+// write; notGranted that of a node without one.
+func granted(string) ([]byte, error) {
+	acl := binary.LittleEndian.AppendUint32(nil, 2)   // the version
+	acl = binary.LittleEndian.AppendUint16(acl, 0x08) // a named group's entry
+	acl = binary.LittleEndian.AppendUint16(acl, 6)    // read and write
+	return binary.LittleEndian.AppendUint32(acl, 990), nil
+}
+
+func notGranted(string) ([]byte, error) { return nil, nil }
+
+// deviceEngine is a test engine whose host's root is root, whose nodes'
+// ACLs acl reads, and whose account's namespace maps the device group at
+// 5000.
+func deviceEngine(t *testing.T, dir string, sd *fakeSystemd, root fstest.MapFS, acl func(string) ([]byte, error)) *engine {
+	t.Helper()
+	e := testEngine(t, dir, sd)
+	e.sys, e.acl = root, acl
+	e.h.Store(5000)
+	return e
+}
+
+// A device that a replug renumbers changes the container's file, which
+// restarts it, with the device at its new path.
+func TestWriteFollowsReplug(t *testing.T) {
+	dir, root := t.TempDir(), deviceRoot()
+	addSDR(root, sdrPort, "002")
+	e := deviceEngine(t, dir, &fakeSystemd{}, root, granted)
+	s := workload.Spec{Name: "adsb", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{sdrShare}}
+	if changed, err := e.Write(t.Context(), s); err != nil || !changed {
+		t.Fatalf("the first Write = %v, %v; want the file written", changed, err)
+	}
+	addSDR(root, sdrPort, "004")
+	if changed, err := e.Write(t.Context(), s); err != nil || !changed {
+		t.Fatalf("Write after the replug = %v, %v; want the file changed", changed, err)
+	}
+	file, err := os.ReadFile(filepath.Join(dir, "homestead-adsb.container"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"UserNS=auto:gidmapping=1023:5000:1",
+		"PodmanArgs=--log-opt=path=" + e.logDir + "/adsb.log --log-opt=max-size=1mb --group-add=1023",
+		"AddDevice=/dev/bus/usb/001/004",
+	}
+	if keys := containerKeys(file); !slices.Equal(keys, want) {
+		t.Errorf("the file's [Container] keys are %q, want %q", keys, want)
+	}
+}
+
+// A container whose device isn't here is refused, as a definition the
+// allowlist refuses is: its file goes, its unit stops, and the error says
+// what it waits for.
+func TestWriteWaitsForAbsentDevice(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-adsb.container", Header+"\n[Container]\nImage=x\nAddDevice=/dev/bus/usb/001/002\n")
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-adsb.service": loadedUnit("active", "success")}}
+	e := deviceEngine(t, dir, sd, deviceRoot(), granted)
+	_, err := e.Write(t.Context(), workload.Spec{Name: "adsb", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{sdrShare}})
+	if err == nil || err.Error() != "waiting for the device sdr" {
+		t.Fatalf("Write = %v, want \"waiting for the device sdr\"", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-adsb.container")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old file after the refused Write: %v, want it gone", err)
+	}
+	if !slices.Contains(sd.calls, "stop homestead-adsb.service replace") {
+		t.Errorf("calls = %v, want a stop of homestead-adsb.service", sd.calls)
+	}
+}
+
+// A device whose nodes don't give the device group access is refused, with
+// the command that gives it.
+func TestWriteNotOpen(t *testing.T) {
+	root := deviceRoot()
+	addGPU(root)
+	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, notGranted)
+	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	if err == nil || err.Error() != "can't open gpu: sudo homestead fix" {
+		t.Errorf("Write = %v, want \"can't open gpu: sudo homestead fix\"", err)
+	}
+}
+
+// A node whose account's namespace doesn't map the device group refuses a
+// container with a device; one without is written as ever.
+func TestWriteNoGroup(t *testing.T) {
+	root := deviceRoot()
+	addGPU(root)
+	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, granted)
+	e.h.Store(0)
+	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	if err == nil || err.Error() != "no device group here: sudo homestead install" {
+		t.Errorf("Write = %v, want \"no device group here: sudo homestead install\"", err)
+	}
+	if _, err := e.Write(t.Context(), workload.Spec{Name: "hello", Quadlet: []byte("[Container]\nImage=x\n")}); err != nil {
+		t.Errorf("Write of a container without devices = %v", err)
+	}
+}
+
+// A share that matches two devices here, or a device that can't be shared,
+// is refused: neither is given.
+func TestWriteRefusesAmbiguousOrRefusedDevice(t *testing.T) {
+	two := deviceRoot()
+	addSDR(two, sdrPort, "002")
+	addSDR(two, "1-1.3", "003")
+	disk := deviceRoot()
+	const sda = "pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda"
+	addNode(disk, "block/8:0", sda, "sda", "block")
+	diskShare := devices.Share{Name: "disk", Node: sdrShare.Node, Path: sda}
+	for _, tc := range []struct {
+		name  string
+		root  fstest.MapFS
+		share devices.Share
+		want  string
+	}{
+		{"two matches", two, sdrShare, "sdr matches 2 devices here"},
+		{"a disk", disk, diskShare, "disk: can't be shared: a disk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, granted)
+			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{tc.share}})
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("Write = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

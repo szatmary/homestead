@@ -31,7 +31,7 @@ func count(file []byte, line string) int {
 
 func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 	in := "[Unit]\nDescription=x\nAfter=network-online.target\n[Container]\nImage=x\n[Install]\nWantedBy=default.target\n"
-	got := string(render([]byte(in), "a", testDataDir, nil))
+	got := string(render([]byte(in), "a", testDataDir, nil, nil, 0))
 	for _, gone := range []string{"After=", "[Install]", "WantedBy="} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s: %q", gone, got)
@@ -43,7 +43,7 @@ func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 }
 
 func TestRenderAddsTheEnginesKeys(t *testing.T) {
-	got := render(examples.Hello(), "hello", testDataDir, nil)
+	got := render(examples.Hello(), "hello", testDataDir, nil, nil, 0)
 	if !bytes.HasPrefix(got, []byte(Header+"\n")) {
 		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
 	}
@@ -62,28 +62,28 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 }
 
 func TestRenderAddsTimeoutToExistingService(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n"), "a", testDataDir, nil)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n"), "a", testDataDir, nil, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 || count(got, "Restart=always") != 1 || count(got, "[Service]") != 1 {
 		t.Errorf("render = %q, want one [Service] with Restart and the timeout", got)
 	}
 }
 
 func TestRenderKeepsFilesTimeout(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"), "a", testDataDir, nil)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"), "a", testDataDir, nil, nil, 0)
 	if count(got, "TimeoutStartSec=30") != 1 || count(got, "TimeoutStartSec=900") != 0 {
 		t.Errorf("render = %q, want the file's timeout alone", got)
 	}
 }
 
 func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n"), "a", testDataDir, nil)
+	got := render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n"), "a", testDataDir, nil, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 {
 		t.Errorf("render = %q, want the timeout in a [Service] section", got)
 	}
 }
 
 func TestRenderKeepsCRLF(t *testing.T) {
-	got := string(render([]byte("[Container]\r\nImage=x"), "a", testDataDir, nil))
+	got := string(render([]byte("[Container]\r\nImage=x"), "a", testDataDir, nil, nil, 0))
 	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 		t.Errorf("render has a bare LF: %q", got)
 	}
@@ -96,7 +96,7 @@ func TestRenderKeepsCRLF(t *testing.T) {
 // bound to the storage-client's: a client that stops stops the container
 // first, and one that starts is started before it.
 func TestRenderPaired(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"), "web", testDataDir, []string{"/data", "/var/lib/my-app"})
+	got := render([]byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"), "web", testDataDir, []string{"/data", "/var/lib/my-app"}, nil, 0)
 	for _, line := range []string{
 		"Volume=/srv/cache:/cache",
 		"Volume=/var/lib/homestead/mounts/web/2f64617461:/data",
@@ -117,10 +117,56 @@ func TestRenderPaired(t *testing.T) {
 // A container without paired storage is rendered as ever: no mount point,
 // and nothing bound to the storage-client.
 func TestRenderWithoutPaired(t *testing.T) {
-	got := string(render(examples.Hello(), "hello", testDataDir, nil))
+	got := string(render(examples.Hello(), "hello", testDataDir, nil, nil, 0))
 	for _, gone := range []string{"/mounts/", "homestead_storage"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s:\n%s", gone, got)
+		}
+	}
+}
+
+// containerKeys returns the lines of file's [Container] section that set
+// UserNS=, PodmanArgs= or AddDevice=, in order.
+func containerKeys(file []byte) []string {
+	var keys []string
+	section := ""
+	for l := range strings.Lines(string(file)) {
+		l = strings.TrimSuffix(l, "\n")
+		if strings.HasPrefix(l, "[") {
+			section = l
+			continue
+		}
+		if key, _, _ := strings.Cut(l, "="); section == "[Container]" && (key == "UserNS" || key == "PodmanArgs" || key == "AddDevice") {
+			keys = append(keys, l)
+		}
+	}
+	return keys
+}
+
+// A container with devices has the device group mapped in, at 1023, which
+// its processes have too, and an AddDevice= line for each value, in order.
+func TestRenderDevices(t *testing.T) {
+	const gpu = "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+	got := render([]byte("[Container]\nImage=x\n"), "a", testDataDir, nil, []string{gpu, "/dev/dri/renderD128"}, 1)
+	want := []string{
+		"UserNS=auto:gidmapping=1023:1:1",
+		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb --group-add=1023",
+		"AddDevice=" + gpu,
+		"AddDevice=/dev/dri/renderD128",
+	}
+	if keys := containerKeys(got); !slices.Equal(keys, want) {
+		t.Errorf("render's [Container] keys are\n%s\nwant\n%s\nin:\n%s", strings.Join(keys, "\n"), strings.Join(want, "\n"), got)
+	}
+}
+
+// A container without devices is rendered as ever, whatever the group's ID
+// in the account's namespace.
+func TestRenderWithoutDevices(t *testing.T) {
+	for _, h := range []uint32{0, 1} {
+		got := render([]byte("[Container]\nImage=x\n"), "a", testDataDir, nil, nil, h)
+		want := []string{"UserNS=auto", "PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb"}
+		if keys := containerKeys(got); !slices.Equal(keys, want) {
+			t.Errorf("with h %d, render's [Container] keys are %q, want %q", h, keys, want)
 		}
 	}
 }
@@ -136,7 +182,7 @@ func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
 	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
 		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
 	}
-	if got := render(quadlet.Quadlet(file), "a", testDataDir, nil); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+	if got := render(quadlet.Quadlet(file), "a", testDataDir, nil, nil, 0); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
 		t.Errorf("render holds a BOM: %q", got)
 	}
 }
@@ -277,7 +323,7 @@ func TestBindsStorage(t *testing.T) {
 		name   string
 		paired []string
 	}{{"web", []string{"/data"}}, {"hello", nil}} {
-		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.paired)); err != nil {
+		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.paired, nil, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}

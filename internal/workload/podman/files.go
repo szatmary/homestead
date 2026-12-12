@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -118,16 +119,25 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // point, which the storage-client mounts (nodefiles.PairedMountPoint). A
 // container with any is bound to the storage-client's unit, and starts after
 // it: a client that stops stops the container first.
-func render(q []byte, name, dataDir string, paired []string) []byte {
+//
+// Each of devs, the AddDevice= values that give the container its devices,
+// is a line of its own. A container with any has the device group, whose ID
+// in the account's namespace is h, mapped in at devices.G (deviceUserNS),
+// and its processes have G among their groups.
+func render(q []byte, name, dataDir string, paired []string, devs []string, h uint32) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
 	}
 	dir := logDir(dataDir)
+	userNS, podmanArgs := "auto", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb"
+	if len(devs) > 0 {
+		userNS, podmanArgs = deviceUserNS(h), podmanArgs+fmt.Sprintf(" --group-add=%d", devices.G)
+	}
 	file := quadlet.WithoutIgnored(q)
-	file = quadlet.WithKey(file, "Container", "UserNS", "auto")
+	file = quadlet.WithKey(file, "Container", "UserNS", userNS)
 	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
-	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb")
+	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
 	for _, p := range paired {
@@ -137,7 +147,17 @@ func render(q []byte, name, dataDir string, paired []string) []byte {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
+	for _, d := range devs {
+		file = quadlet.WithLine(file, "Container", "AddDevice", d)
+	}
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
+}
+
+// deviceUserNS is the user namespace of a container that holds the device
+// group, whose ID in the account's namespace is h: Podman's own range, with h
+// at devices.G.
+func deviceUserNS(h uint32) string {
+	return fmt.Sprintf("auto:gidmapping=%d:%d:1", devices.G, h)
 }
 
 // bindsStorage says whether the file of the container name in dir binds it to

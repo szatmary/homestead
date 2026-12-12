@@ -2,14 +2,19 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"connectrpc.com/connect/v2"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
 const (
@@ -19,20 +24,31 @@ const (
 
 // machine is the machine that a test runs homestead fix on.
 type machine struct {
-	files    map[string]string // by path
-	programs []string          // the programs on the PATH
-	ran      []string          // the commands run, as shown
-	failing  string            // the command, as shown, that fails
+	files    map[string]string  // by path; /etc/group, unless given here, holds the device group, 990
+	links    map[string]string  // the symlinks, by path: where each leads
+	acls     map[string][]byte  // the ACLs of device nodes, by path
+	shares   []*pb.DeviceRecord // what the daemon lists as the shares its containers use
+	programs []string           // the programs on the PATH
+	fsys     fstest.MapFS       // its root: files and links, as setUp makes it, and the files fix writes
+	ran      []string           // the files written, as "write PATH", and the commands run, as shown, in order
+	failing  string             // the command, as shown, that fails
 }
 
 func (m *machine) setUp(u *user, root, terminal bool) {
 	u.env.Linux, u.env.Root, u.env.IsTerminal = true, root, terminal
-	u.env.ReadFile = func(path string) ([]byte, error) {
-		text, ok := m.files[path]
-		if !ok {
-			return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
-		}
-		return []byte(text), nil
+	m.fsys = fstest.MapFS{"etc/group": {Data: []byte("root:x:0:\nhomestead-devices:x:990:\n")}}
+	for path, text := range m.files {
+		m.fsys[strings.TrimPrefix(path, "/")] = &fstest.MapFile{Data: []byte(text)}
+	}
+	for path, target := range m.links {
+		m.fsys[strings.TrimPrefix(path, "/")] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte(target)}
+	}
+	u.env.FS = m.fsys
+	u.env.ACL = func(path string) ([]byte, error) { return m.acls[path], nil }
+	u.env.WriteFile = func(path string, text []byte, mode fs.FileMode) error {
+		m.ran = append(m.ran, "write "+path)
+		m.fsys[strings.TrimPrefix(path, "/")] = &fstest.MapFile{Data: text, Mode: mode}
+		return nil
 	}
 	u.env.LookPath = func(program string) (string, error) {
 		for _, p := range m.programs {
@@ -63,14 +79,162 @@ var (
 	installUidmap  = []string{"apt-get update", "env DEBIAN_FRONTEND=noninteractive apt-get install -y uidmap"}
 	lowerPort80    = []string{"sh -c printf 'net.ipv4.ip_unprivileged_port_start = 80\\n' > /etc/sysctl.d/60-homestead.conf", "sysctl -w net.ipv4.ip_unprivileged_port_start=80"}
 	everythingHere = func() *machine {
-		return &machine{files: map[string]string{osRelease: debian13, portStart: "1024\n"}, programs: []string{"podman", "newuidmap"}}
+		return &machine{files: map[string]string{osRelease: debian13, portStart: "1024\n"}, programs: []string{"podman", "newuidmap", "/usr/bin/setfacl"}}
 	}
 )
 
 func fixUser(t *testing.T, m *machine, ports []uint32, root, terminal bool) *user {
-	u := userOn(t, stubDaemon(t, stubLocal{ports: ports}))
+	u := userOn(t, stubDaemon(t, stubLocal{ports: ports, shares: m.shares}))
 	m.setUp(u, root, terminal)
 	return u
+}
+
+// link adds to m a symlink at path, which leads to target.
+func (m *machine) link(path, target string) {
+	if m.links == nil {
+		m.links = map[string]string{}
+	}
+	m.links[path] = target
+}
+
+// gpuDir is the directory under /sys/devices of the Intel GPU that withGPU
+// adds, and gpuShare the daemon's share of it.
+const gpuDir = "pci0000:00/0000:00:02.0"
+
+var gpuShare = &pb.DeviceRecord{Name: "gpu", NodeId: "00000000-0000-4000-8000-00000000000a", Path: gpuDir, Many: true}
+
+// withGPU adds an Intel GPU to m's sysfs, with its render node,
+// /dev/dri/renderD128.
+func (m *machine) withGPU() *machine {
+	const dir, node = "/sys/devices/" + gpuDir, "/sys/devices/" + gpuDir + "/drm/renderD128"
+	m.link("/sys/dev/char/226:128", node)
+	m.link(node+"/subsystem", "/sys/class/drm")
+	m.link(node+"/device", dir)
+	m.link(dir+"/subsystem", "/sys/bus/pci")
+	m.files[node+"/uevent"] = "DEVNAME=dri/renderD128\n"
+	m.files[dir+"/vendor"] = "0x8086\n"
+	m.files[dir+"/device"] = "0x3184\n"
+	return m
+}
+
+// diskDir is the directory under /sys/devices of the disk that withDisk
+// adds.
+const diskDir = "pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda"
+
+// withDisk adds a disk to m's sysfs, /dev/sda.
+func (m *machine) withDisk() *machine {
+	const dir = "/sys/devices/" + diskDir
+	m.link("/sys/dev/block/8:0", dir)
+	m.link(dir+"/subsystem", "/sys/class/block")
+	m.files[dir+"/uevent"] = "DEVNAME=sda\nDEVTYPE=disk\n"
+	return m
+}
+
+// grantedACL is the ACL of a node that gives the device group, 990, read and
+// write.
+func grantedACL() []byte {
+	acl := binary.LittleEndian.AppendUint32(nil, 2)   // the version
+	acl = binary.LittleEndian.AppendUint16(acl, 0x08) // a named group's entry
+	acl = binary.LittleEndian.AppendUint16(acl, 6)    // read and write
+	return binary.LittleEndian.AppendUint32(acl, 990)
+}
+
+const rulesFile = "etc/udev/rules.d/70-homestead-devices.rules"
+
+// The fix gives a shared GPU's render node the device group's entry: it says
+// so, shows the rules file it writes and the commands, and once agreed to,
+// writes the file, root's and 0644, before udev reads it again. Run again,
+// with the entry there, it has nothing to do: it says what it gives, and
+// asks nothing.
+func TestFixDevices(t *testing.T) {
+	m := everythingHere().withGPU()
+	m.shares = []*pb.DeviceRecord{gpuShare}
+	u := fixUser(t, m, nil, true, true)
+	r := u.run("y\n", "fix")
+	const give = "Devices: gpu: give Homestead's containers the Intel GPU (pci0000:00/0000:00:02.0)\n"
+	want := give +
+		"Devices: rules for 1 shared devices\n" +
+		"  write /etc/udev/rules.d/70-homestead-devices.rules\n" +
+		"  udevadm control --reload\n" +
+		"  udevadm trigger --action=change --parent-match=/sys/devices/pci0000:00/0000:00:02.0\n" +
+		"Run these? [y/N] "
+	if r.code != 0 || !strings.HasPrefix(r.stdout, want) {
+		t.Errorf("homestead fix = %v, want exit 0 starting %q", r, want)
+	}
+	wantRan := []string{
+		"write /etc/udev/rules.d/70-homestead-devices.rules",
+		"udevadm control --reload",
+		"udevadm trigger --action=change --parent-match=/sys/devices/pci0000:00/0000:00:02.0",
+	}
+	if !slices.Equal(m.ran, wantRan) {
+		t.Errorf("ran %q, want %q in order", m.ran, wantRan)
+	}
+	rules := m.fsys[rulesFile]
+	if rules == nil || rules.Mode != 0o644 || !strings.Contains(string(rules.Data), `DEVPATH=="/devices/`+gpuDir+`|/devices/`+gpuDir+`/*", RUN+="/usr/bin/setfacl -m g:homestead-devices:rw $devnode"`) {
+		t.Fatalf("the rules file is %+v, want the GPU's rule, 0644", rules)
+	}
+
+	m.ran = nil
+	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
+	if r := u.run("", "fix"); r.code != 0 || r.stdout != give || len(m.ran) != 0 {
+		t.Errorf("homestead fix, again = %v, ran %q; want exit 0, saying %q alone, nothing run", r, m.ran, give)
+	}
+}
+
+// What a daemon asks for that this machine refuses gets no rule: a disk, by
+// what the fix reads itself, and a serial number with a quote in it, which
+// is not echoed. The fix says why for each, and gives the rest.
+func TestFixDevicesRefused(t *testing.T) {
+	m := everythingHere().withGPU().withDisk()
+	m.shares = []*pb.DeviceRecord{
+		gpuShare,
+		{Name: "disk", NodeId: gpuShare.NodeId, Path: diskDir},
+		{Name: "sdr", NodeId: gpuShare.NodeId, Vendor: "0bda", Product: "2838", Serial: `0001"`},
+	}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	wantIn(t, "the output", r.stdout,
+		"Devices: a share the daemon sent: sdr: a bad serial number\n",
+		"Devices: disk: can't be shared: a disk\n",
+		"Devices: gpu: give Homestead's containers the Intel GPU",
+	)
+	if r.code != 0 || strings.Contains(r.stdout, `0001"`) {
+		t.Errorf("homestead fix = %v, want exit 0, the serial number not shown", r)
+	}
+	rules := m.fsys[rulesFile]
+	if rules == nil || !strings.Contains(string(rules.Data), "# gpu\n") {
+		t.Fatalf("the rules file is %+v, want the GPU's rule", rules)
+	}
+	for _, refused := range []string{"disk", "sda", "0bda", "0001"} {
+		if strings.Contains(string(rules.Data), refused) {
+			t.Errorf("the rules file holds %q:\n%s", refused, rules.Data)
+		}
+	}
+}
+
+// A machine without the device group is set up again by install, which makes
+// it: the fix says so, and runs nothing for devices.
+func TestFixNamesAMissingDeviceGroup(t *testing.T) {
+	m := everythingHere().withGPU()
+	m.files["/etc/group"] = "root:x:0:\n"
+	m.shares = []*pb.DeviceRecord{gpuShare}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	if want := "Devices: no group homestead-devices\n  sudo homestead install\n"; r.code != 1 || r.stdout != want || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 1 printing %q, nothing run", r, m.ran, want)
+	}
+}
+
+// A daemon that has no list of its containers yet answers Devices with
+// Unavailable: the fix says so, and takes back nothing, though the GPU here
+// has the device group's entry, which an empty list would revoke.
+func TestFixWaitsForTheDaemonsList(t *testing.T) {
+	m := everythingHere().withGPU()
+	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
+	u := userOn(t, stubDaemon(t, stubLocal{devicesErr: connect.NewError(connect.CodeUnavailable, "no list of containers yet")}))
+	m.setUp(u, true, true)
+	r := u.run("y\n", "fix")
+	if want := "This machine's daemon didn't list its devices (unavailable), so none are fixed.\n" + nothingToFix + "\n"; r.code != 0 || r.stdout != want || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0 printing %q, nothing run", r, m.ran, want)
+	}
 }
 
 func TestFixNeedsRoot(t *testing.T) {
@@ -189,7 +353,10 @@ func TestFixGoesOnWhenTheDaemonDoesNotAnswer(t *testing.T) {
 	u := userOn(t, shortDir(t)) // no daemon
 	m.setUp(u, true, true)
 	r := u.run("y\n", "fix")
-	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (\"unavailable: dial unix ", "\"), so they aren't checked.\n", "apt-get install -y podman")
+	wantIn(t, "the output", r.stdout,
+		"This machine's daemon didn't list its containers' ports (\"unavailable: dial unix ", "\"), so they aren't checked.\n",
+		"This machine's daemon didn't list its devices (\"unavailable: dial unix ", "\"), so none are fixed.\n",
+		"apt-get install -y podman")
 	if r.code != 0 || strings.Join(m.ran, "|") != strings.Join(installPodman, "|") {
 		t.Errorf("homestead fix = %v, ran %q; want the package fix run", r, m.ran)
 	}
@@ -199,10 +366,15 @@ func TestFixGoesOnWhenTheDaemonDoesNotAnswer(t *testing.T) {
 // for root's terminal.
 func TestFixShowsOnlyTheCodeOfTheDaemonsError(t *testing.T) {
 	m := &machine{files: map[string]string{osRelease: debian13}, programs: []string{"newuidmap"}}
-	u := userOn(t, stubDaemon(t, stubLocal{portsErr: connect.NewError(connect.CodeInternal, "\x1b]0;owned\x07 text")}))
+	u := userOn(t, stubDaemon(t, stubLocal{
+		portsErr:   connect.NewError(connect.CodeInternal, "\x1b]0;owned\x07 text"),
+		devicesErr: connect.NewError(connect.CodeFailedPrecondition, "\x1b]0;owned\x07 text"),
+	}))
 	m.setUp(u, true, true)
 	r := u.run("y\n", "fix")
-	wantIn(t, "the output", r.stdout, "This machine's daemon didn't list its containers' ports (internal), so they aren't checked.\n")
+	wantIn(t, "the output", r.stdout,
+		"This machine's daemon didn't list its containers' ports (internal), so they aren't checked.\n",
+		"This machine's daemon didn't list its devices (failed_precondition), so none are fixed.\n")
 	if strings.Contains(r.stdout, "owned") || r.code != 0 {
 		t.Errorf("homestead fix = %v; want the code alone, and the package fix run", r)
 	}

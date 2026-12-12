@@ -2,7 +2,10 @@ package rootfix
 
 import (
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/szatmary/homestead/internal/devices"
 )
 
 func TestInstallCommands(t *testing.T) {
@@ -40,6 +43,91 @@ func TestInstallCommands(t *testing.T) {
 			if ok != (p.want != nil) || !reflect.DeepEqual(got, p.want) {
 				t.Errorf("%s, package %d: InstallCommands = %q, %v; want %q", tc.name, p.pkg, got, ok, p.want)
 			}
+		}
+	}
+}
+
+// setfacl is in the acl package on both families; elsewhere there is no
+// command.
+func TestInstallCommandsAcl(t *testing.T) {
+	for _, tc := range []struct {
+		name, release string
+		want          [][]string
+	}{
+		{"Debian", "ID=debian\nVERSION_ID=\"12\"\n", [][]string{
+			{"apt-get", "update"},
+			{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "acl"},
+		}},
+		{"Fedora", "ID=fedora\nVERSION_ID=39\n", [][]string{{"dnf", "install", "-y", "acl"}}},
+		{"elsewhere", "ID=arch\n", nil},
+	} {
+		got, ok := InstallCommands([]byte(tc.release), Acl)
+		if ok != (tc.want != nil) || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: InstallCommands = %q, %v; want %q", tc.name, got, ok, tc.want)
+		}
+	}
+}
+
+func TestDeviceFixes(t *testing.T) {
+	const (
+		debian  = "ID=debian\nVERSION_ID=\"13\"\n"
+		arch    = "ID=arch\n"
+		gpu     = "/sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0"
+		uuid    = "GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+		toolkit = "install NVIDIA's container toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
+	)
+	full := devices.Fix{
+		Lines:    []string{"gpu: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)", "sdr: not plugged in here"},
+		Rules:    []byte("# the rules\n"),
+		Trigger:  []string{gpu},
+		Revoke:   []string{"/dev/bus/usb/001/004"},
+		CDI:      []string{uuid},
+		Booleans: []string{"container_use_devices", "container_use_dri_devices"},
+		Given:    1,
+	}
+	lines := []Fix{{Check: "Devices", Found: full.Lines[0]}, {Check: "Devices", Found: full.Lines[1]}}
+	aclByApt := Fix{Check: "Devices", Found: "setfacl is not installed", Commands: [][]string{
+		{"apt-get", "update"},
+		{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "acl"},
+	}}
+	aclByHand := Fix{Check: "Devices", Found: "setfacl is not installed", ByHand: "install your distribution's acl package"}
+	rules := Fix{
+		Check: "Devices", Found: "rules for 1 shared devices",
+		Files: []File{{Path: "/etc/udev/rules.d/70-homestead-devices.rules", Text: full.Rules, Mode: 0o644}},
+		Commands: [][]string{
+			{"udevadm", "control", "--reload"},
+			{"udevadm", "trigger", "--action=change", "--parent-match=" + gpu},
+			{"setfacl", "-x", "g:homestead-devices", "/dev/bus/usb/001/004"},
+		},
+	}
+	cdi := Fix{Check: "Devices", Found: "no CDI spec names " + uuid, Commands: [][]string{{"nvidia-ctk", "cdi", "generate", "--output=/etc/cdi/nvidia.yaml"}}}
+	cdiByHand := Fix{Check: "Devices", Found: "no CDI spec names " + uuid, ByHand: toolkit}
+	selinux := Fix{Check: "Devices", Found: "SELinux keeps containers from devices: applies to every container here", Commands: [][]string{
+		{"setsebool", "-P", "container_use_devices", "on"},
+		{"setsebool", "-P", "container_use_dri_devices", "on"},
+	}}
+	for _, tc := range []struct {
+		name                string
+		f                   devices.Fix
+		release             string
+		group, setfacl, ctk bool
+		want                []Fix
+	}{
+		{"no group", full, debian, false, false, false, []Fix{{Check: "Devices", Found: "no group homestead-devices", ByHand: "sudo homestead install"}}},
+		{"everything", full, debian, true, false, true, slices.Concat(lines, []Fix{aclByApt, rules, cdi, selinux})},
+		{"by hand", full, arch, true, false, false, slices.Concat(lines, []Fix{aclByHand, rules, cdiByHand, selinux})},
+		{"setfacl here", full, debian, true, true, true, slices.Concat(lines, []Fix{rules, cdi, selinux})},
+		{"lines alone", devices.Fix{Lines: full.Lines}, debian, true, false, false, lines},
+		{"the rules file right", devices.Fix{Trigger: full.Trigger, Given: 1}, debian, true, true, true, []Fix{{
+			Check: "Devices", Found: "rules for 1 shared devices", Commands: rules.Commands[:2],
+		}}},
+		{"a revoke without setfacl", devices.Fix{Revoke: full.Revoke}, debian, true, false, true, []Fix{aclByApt, {
+			Check: "Devices", Found: "rules for 0 shared devices", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
+		}}},
+		{"nothing", devices.Fix{}, debian, true, false, false, nil},
+	} {
+		if got := DeviceFixes(tc.f, []byte(tc.release), tc.group, tc.setfacl, tc.ctk); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: DeviceFixes =\n%+v\nwant\n%+v", tc.name, got, tc.want)
 		}
 	}
 }

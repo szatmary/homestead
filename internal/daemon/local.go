@@ -92,8 +92,12 @@ func (l localService) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.
 }
 
 func (l localService) Devices(context.Context, *pb.LocalServiceDevicesRequest) (*pb.LocalServiceDevicesResponse, error) {
+	list, listed := l.d.shares()
+	if !listed {
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
+	}
 	var shares []*pb.DeviceRecord
-	for _, s := range l.d.shares() {
+	for _, s := range list {
 		shares = append(shares, devices.ShareToProto(s))
 	}
 	return &pb.LocalServiceDevicesResponse{Shares: shares}, nil

@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -655,5 +656,21 @@ func TestLocalDevicesListsShares(t *testing.T) {
 	})
 	if got, want := shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
 		t.Errorf("Devices = %+v, want %+v", got, want)
+	}
+}
+
+// A member that has no list of its containers yet, as just after the daemon
+// starts, answers Devices with Unavailable: an empty list would have the fix
+// take back every device. Once it has a list, an empty one included, it
+// answers.
+func TestLocalDevicesWaitsForTheList(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(time.Now()))
+	l := localService{&Daemon{state: Member, core: core}}
+	if _, err := l.Devices(t.Context(), &pb.LocalServiceDevicesRequest{}); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Errorf("Devices before the list = %v, want Unavailable", err)
+	}
+	core.reconciler.SetList(nil)
+	if resp, err := l.Devices(t.Context(), &pb.LocalServiceDevicesRequest{}); err != nil || len(resp.GetShares()) != 0 {
+		t.Errorf("Devices after an empty list = %v, %v; want no shares", resp, err)
 	}
 }
