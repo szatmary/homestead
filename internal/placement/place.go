@@ -82,9 +82,9 @@ type Decision struct {
 // Only later containers are checked, since an earlier one counts by its new
 // decision. A later container holds its ports on an assigned node only if
 // that node passes its own checks that do not depend on placement: the node
-// list, Linux and the image's platforms. Those drops are seen here. A node a
-// later container drops for other reasons (Copies lowered, Exclude) still
-// holds its ports for this pass; the next pass settles it.
+// list, Linux, the image's platforms and its devices. Those drops are seen
+// here. A node a later container drops for other reasons (Copies lowered,
+// Exclude) still holds its ports for this pass; the next pass settles it.
 //
 // A device that one container may use at a time goes to the first container,
 // in that order, that names it and is placed on a node: a later one that

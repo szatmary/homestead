@@ -142,13 +142,13 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 			return nil, quadlet.Definition{}, err
 		}
 	}
-	for _, name := range def.Devices {
-		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: name})
+	for _, share := range def.Devices {
+		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: share})
 		if err != nil {
 			return nil, quadlet.Definition{}, err
 		}
 		if !ok {
-			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device is shared as %s", name)
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device is shared as %s", share)
 		}
 	}
 	if def.Paired.Node != uuid.Nil {

@@ -67,10 +67,9 @@ Local commands call this machine's daemon, with sudo. Each takes
   homestead status                     print this node's state, role, leader and peers
   homestead reset-password             print a new setup code, which sets a new admin
                                        password at the web page's setup form
-  homestead fix                        show the commands that install what this node
-                                       is missing, lower its lowest unprivileged port
-                                       for its containers' ports, and let them open
-                                       their shared devices, and run them once you agree
+  homestead fix                        show the commands this node needs root for
+                                       (packages, low ports, devices); run them once
+                                       you agree
 
 Remote commands call the cluster's API with the token that login saves.
   homestead login URL [--ca-fingerprint FINGERPRINT]
