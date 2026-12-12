@@ -182,6 +182,11 @@ export class WorkloadDraft {
   // as the user types, and becomes the file once the Form tab shows. Null
   // when none waits.
   #left = $state.raw<{ file: string; ignored: readonly WorkloadProblem[] } | null>(null);
+  // The lines of the File tab's text that Homestead refuses, as it was last
+  // read: the File tab's problems, as a save of the text would be refused.
+  // Like fileProblems, they stay while the user types, until the next read;
+  // they go once the Form tab takes the file left.
+  #refused = $state.raw<readonly WorkloadProblem[]>([]);
   // What is wrong with the fields, as they were last written to a file.
   // While there is anything, the file is the last one written from fields
   // with none.
@@ -319,7 +324,7 @@ export class WorkloadDraft {
   // while it holds lines Homestead refuses, has those as its problems: a
   // save of it would be refused.
   #problemsOf(tab: Tab): readonly WorkloadProblem[] {
-    if (tab === "file" && this.#left !== null) return this.leftOut;
+    if (tab === "file" && this.#refused.length > 0) return this.#refused;
     if (tab === "file" || this.fileProblems.length > 0) return this.fileProblems;
     return this.formProblems;
   }
@@ -331,6 +336,7 @@ export class WorkloadDraft {
     this.file = this.#left.file;
     this.ignored = this.#left.ignored;
     this.#left = null;
+    this.#refused = [];
   }
 
   #edited(tab: Tab): void {
@@ -356,6 +362,7 @@ export class WorkloadDraft {
     this.ignored = [];
     this.leftOut = [];
     this.#left = null;
+    this.#refused = [];
     this.error = null;
   }
 
@@ -395,6 +402,7 @@ export class WorkloadDraft {
     this.fileProblems = answer.problems;
     this.formProblems = [];
     this.leftOut = answer.leftOut;
+    this.#refused = answer.leftOut;
     if (answer.leftOut.length > 0) {
       this.#left = { file: answer.file, ignored: answer.ignored };
       this.ignored = [];

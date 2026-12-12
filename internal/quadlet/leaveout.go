@@ -1,9 +1,6 @@
 package quadlet
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // LeaveOut returns file without the lines Allow refuses, so that the form
 // can read a file from elsewhere, and leftOut, a Problem for each line it
@@ -86,13 +83,13 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 	return e.assemble(lines[len(lines)-1].eol != nil), leftOut
 }
 
-// namedVolumePath returns the path in the container of l, if r refuses it
-// as a named volume, Volume=<name>:<path>[:<options>], and the path is one
-// paired storage can keep.
+// namedVolumePath returns the path in the container of l, as mountOf reads
+// it, if r refuses l as a named volume, Volume=<name>:<path>[:<options>],
+// and the path is one paired storage can keep.
 func namedVolumePath(l line, r refusal) (path string, ok bool) {
 	if l.key != "Volume" || r.reason != namedVolume {
 		return "", false
 	}
-	path = strings.Split(l.value, ":")[1]
-	return path, checkPairedPath(path) == ""
+	m, _ := mountOf(l) // every Volume= mounts something
+	return m.destination, checkPairedPath(m.destination) == ""
 }
