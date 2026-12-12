@@ -1061,8 +1061,10 @@ export const StorageClientService: GenService<{
    * then is its record released, so that cached writes reach the storage
    * node. A container given another record gets it from a Sync after the
    * old one is released. A record held anew, as after its storage node
-   * restarts, is READY with a new held_since: the files open before are gone.
-   * A hold resumed after its stream broke keeps its held_since.
+   * restarts, is OFFLINE until it is mounted afresh, once the old mount has
+   * ended, and then READY with a new held_since: the files open before are
+   * gone, and nothing the kernel kept of them is seen. A hold resumed after
+   * its stream broke keeps its mounts and its held_since.
    *
    *   Refusal                                                Code
    *   a container name, ID, address or path isn't valid,     InvalidArgument

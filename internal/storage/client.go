@@ -279,9 +279,6 @@ type mount struct {
 	paths   []string // the paths wanted
 	leaving bool
 	st      *pb.StorageMountStatus
-	// readyGeneration is the generation of the hold the mount was last READY
-	// under.
-	readyGeneration uint64
 
 	mounted map[string]*mountedPath // by path; only run uses it
 	// mountedAnew is whether a path has been mounted since the mount was
@@ -294,16 +291,20 @@ type mountedPath struct {
 	point      string
 	server     *fuse.Server
 	local      *folder // the folder it serves, if on this node: closed once the server ends
+	generation uint64  // of the hold it was mounted under; 0 on this node
 	unmounting bool
 	ended      chan struct{} // closed once the server has ended
 }
+
+// notMounted is the detail of a mount OFFLINE as a path isn't mounted.
+const notMounted = "not mounted yet"
 
 func (c *client) newMount(w wantedMount) *mount {
 	m := &mount{
 		c: c, container: w.container, record: w.record,
 		wake:    make(chan struct{}, 1),
 		paths:   w.paths,
-		st:      &pb.StorageMountStatus{Container: w.container, RecordId: w.record.String(), State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"},
+		st:      &pb.StorageMountStatus{Container: w.container, RecordId: w.record.String(), State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: notMounted},
 		mounted: map[string]*mountedPath{},
 	}
 	if w.address != "" {
@@ -362,19 +363,19 @@ func (m *mount) set(state pb.StorageMountState, holder, detail string) {
 	m.st.State, m.st.Holder, m.st.Detail = state, holder, detail
 }
 
-// ready makes the mount READY under the hold of generation, unless it is
-// leaving: since now, unless it was READY under that hold before, as one
-// resumed after its stream broke, with no path mounted anew since.
-func (m *mount) ready(generation uint64) {
+// ready makes the mount READY, unless it is leaving: since now if a path has
+// been mounted anew, as every path is under a hold granted anew; otherwise
+// since it was before, as under a hold resumed after its stream broke.
+func (m *mount) ready() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.leaving {
 		return
 	}
-	if m.mountedAnew || m.readyGeneration != generation {
+	if m.mountedAnew {
 		m.st.HeldSince = timestamppb.Now()
 	}
-	m.readyGeneration, m.mountedAnew = generation, false
+	m.mountedAnew = false
 	m.st.State, m.st.Holder, m.st.Detail = pb.StorageMountState_STORAGE_MOUNT_STATE_READY, "", ""
 }
 
@@ -417,6 +418,12 @@ func (m *mount) step() (done, again bool) {
 	m.mu.Lock()
 	paths, leaving := m.paths, m.leaving
 	m.mu.Unlock()
+	held, generation := true, uint64(0)
+	var st holdStatus
+	if m.remote != nil {
+		st = m.remote.status()
+		held, generation = st.state == pb.StorageMountState_STORAGE_MOUNT_STATE_READY, st.generation
+	}
 	for path, p := range m.mounted {
 		select {
 		case <-p.ended:
@@ -424,7 +431,11 @@ func (m *mount) step() (done, again bool) {
 			continue
 		default:
 		}
-		if p.unmounting || (!leaving && slices.Contains(paths, path)) {
+		// A path mounted under an older hold is mounted afresh under a hold
+		// granted anew: what the kernel kept of the folder may be gone, as
+		// after its storage node lost power.
+		stale := held && p.generation != generation
+		if p.unmounting || (!leaving && !stale && slices.Contains(paths, path)) {
 			continue
 		}
 		if err := unmountLazily(p.point); err != nil {
@@ -437,31 +448,26 @@ func (m *mount) step() (done, again bool) {
 	if leaving {
 		return len(m.mounted) == 0, again
 	}
-	var generation uint64
-	if m.remote != nil {
-		st := m.remote.status()
-		if st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
-			m.set(st.state, st.holder, st.detail)
-			return false, again
-		}
-		generation = st.generation
+	if !held {
+		m.set(st.state, st.holder, st.detail)
+		return false, again
 	}
 	for _, path := range paths {
-		if m.mounted[path] != nil {
+		p := m.mounted[path]
+		if p != nil && p.unmounting {
+			// Mounted again once the old mount has ended.
+			m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, "", notMounted)
+			return false, again
+		}
+		if p != nil {
 			continue
 		}
-		if state, detail, err := m.mountPath(path); err != nil {
+		if state, detail, err := m.mountPath(path, generation); err != nil {
 			m.failed(state, detail, err)
 			return false, true
 		}
 	}
-	for _, path := range paths {
-		if m.mounted[path].unmounting {
-			// Mounted again once the old mount has ended.
-			return false, again
-		}
-	}
-	m.ready(generation)
+	m.ready()
 	return false, again
 }
 
@@ -477,9 +483,10 @@ func (m *mount) failed(state pb.StorageMountState, detail string, err error) {
 	m.set(state, "", detail)
 }
 
-// mountPath mounts the folder of path at its mount point. If it can't, it
-// returns why, and the state that is, with a few words for the page.
-func (m *mount) mountPath(path string) (pb.StorageMountState, string, error) {
+// mountPath mounts the folder of path at its mount point, under the hold of
+// generation. If it can't, it returns why, and the state that is, with a few
+// words for the page.
+func (m *mount) mountPath(path string, generation uint64) (pb.StorageMountState, string, error) {
 	var files fileServer
 	var local *folder
 	if m.remote != nil {
@@ -504,7 +511,7 @@ func (m *mount) mountPath(path string) (pb.StorageMountState, string, error) {
 		}
 		return pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "the FUSE mount failed", err
 	}
-	p := &mountedPath{point: point, server: server, local: local, ended: make(chan struct{})}
+	p := &mountedPath{point: point, server: server, local: local, generation: generation, ended: make(chan struct{})}
 	m.mounted[path] = p
 	m.mountedAnew = true
 	go func() {
