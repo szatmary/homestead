@@ -39,7 +39,7 @@ type countedFiles struct {
 	calls int
 }
 
-func (f *countedFiles) call(context.Context, *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f *countedFiles) call(*pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

@@ -16,6 +16,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
@@ -86,14 +87,18 @@ func newPairedStorage(c *Core) *pairedStorage {
 // Hold has the storage-client hold the paired storage of each container in
 // list that has some, and let go of every other mount, and returns the state
 // of each such container. A node with no paired storage and no storage-client
-// does nothing. Otherwise the client is started, unless it runs, and the gate
-// learns what it holds first, if it hasn't (seed). A start that fails is
-// logged, and the client asked all the same: the containers wait on its
-// answer alone. A container is not asked of the client while its storage
-// node was removed or isn't known, its record isn't prepared, or, kept on
-// another node, that node's address isn't known; one kept on this node is
-// first claimed from the gate. The gate is then told every record the client
-// holds.
+// does nothing. Otherwise the client is started, unless it runs this program,
+// which returns once the client that runs now answers, never an old one whose
+// mounts are going; and the gate learns what it holds first, if it hasn't
+// (seed). A start that fails is logged, and the client asked all the same:
+// the containers wait on its answer alone. The recovery is logged once a
+// start succeeds and the client answers: the engine leaves a unit that is
+// activating to systemd, as one restarting after a crash, and its start then
+// says nothing of the client. A container is not asked of the client while
+// its storage node was removed or isn't known, its record isn't prepared,
+// or, kept on another node, that node's address isn't known; one kept on
+// this node is first claimed from the gate. The gate is then told every
+// record the client holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -108,10 +113,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 			return nil, err
 		}
 	}
-	if err := p.c.cfg.Engine.StartStorageClient(ctx); err != nil {
-		p.starts.Failed(struct{}{}, "starting the storage-client failed", err)
-	} else {
-		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
+	startErr := p.c.cfg.Engine.StartStorageClient(ctx)
+	if startErr != nil {
+		p.starts.Failed(struct{}{}, "starting the storage-client failed", startErr)
 	}
 	if err := p.seedLocked(ctx); err != nil {
 		return nil, err
@@ -131,6 +135,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	resp, err := callClient(ctx, p.c, p.client.Sync, req)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: sync the storage-client: %w", err)
+	}
+	if startErr == nil {
+		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
@@ -153,10 +160,15 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	return states, nil
 }
 
-// waitsOffline is the detail of a container whose paired storage waits for
-// node, which is offline.
-func waitsOffline(node string) string {
-	return fmt.Sprintf("waiting for its storage on %s: offline", node)
+// waitsOn is the detail of a container whose paired storage waits to be
+// mounted from node, its storage node: offline only while node isn't
+// connected, as the page shows it. This node never is.
+func (c *Core) waitsOn(node uuid.UUID) string {
+	detail := "waiting for its storage on " + c.nodeLabel(node)
+	if node != c.id.ID && !slices.ContainsFunc(c.table.Connected(), func(p membership.Peer) bool { return p.From == node }) {
+		detail += ": offline"
+	}
+	return detail
 }
 
 // waitsPreparing is the detail of a container whose paired storage waits for
@@ -204,7 +216,7 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	}
 	addr, ok := c.addressOf(sp.Node)
 	if !ok {
-		return nil, waitsOffline(node)
+		return nil, c.waitsOn(sp.Node)
 	}
 	m.Address = addr
 	return m, ""
@@ -229,7 +241,7 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 		}
 		return workload.StorageState{Ready: true, Since: st.GetHeldSince().AsTime()}, nil
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE:
-		return waits(waitsOffline(c.nodeLabel(node)))
+		return waits(c.waitsOn(node))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING:
 		holder, err := uuid.Parse(st.GetHolder())
 		if err != nil {
@@ -514,7 +526,9 @@ func (c *Core) preparePaired(ctx context.Context, p records.Paired, paths []stri
 	return nil
 }
 
-// erasePaired has p's node delete its folders, and then deletes p.
+// erasePaired has p's node delete its folders, and then deletes p. The node
+// waits for p's mark for deletion, which reaches it a moment after this
+// node wrote it (storage.Server.Erase).
 func (c *Core) erasePaired(ctx context.Context, p records.Paired) error {
 	service, err := c.pairedServiceOf(p.Node)
 	if err != nil {

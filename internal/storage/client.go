@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/google/uuid"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"google.golang.org/protobuf/proto"
@@ -38,10 +39,15 @@ import (
 // read directly.
 
 // RunClient runs the storage-client of the node whose data directory is
-// dataDir, which reaches other nodes through d, until ctx ends. Then it
-// unmounts everything, and lets each record go once nothing uses its mounts.
+// dataDir, which reaches other nodes through d, until ctx ends. Then it ends
+// every file operation on another node, unmounts everything, and lets each
+// record go once nothing uses its mounts. systemd stops every container
+// bound to the client first, and a container's writes reach its storage node
+// as it closes its files, so no operation is needed by then.
 // The mounts and mount points an earlier client left are cleared as it
-// starts (clearDeadMounts).
+// starts (clearDeadMounts). Once its socket listens, it tells systemd it is
+// ready, if systemd runs it: its unit is Type=notify, so a start of the unit
+// ends only once the client answers.
 func RunClient(ctx context.Context, dataDir string, d transport.Dialer, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
@@ -49,6 +55,9 @@ func RunClient(ctx context.Context, dataDir string, d transport.Dialer, log *slo
 	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dataDir))
 	if err != nil {
 		return err
+	}
+	if _, err := daemon.SdNotify(false, daemon.SdNotifyReady); err != nil {
+		return errors.Join(fmt.Errorf("storage: tell systemd the storage-client is ready: %w", err), ln.Close())
 	}
 	c := newClient(dataDir, d, log)
 	rpc := connect.NewServer()
@@ -212,11 +221,16 @@ func (c *client) statuses() []*pb.StorageMountStatus {
 }
 
 // releaseAll releases every mount, and returns once each has let its record
-// go.
+// go. It first ends the file operations of each mount on another node
+// (remote.stop), so that none waiting on a storage node that doesn't answer
+// holds up the end of its mount.
 func (c *client) releaseAll() {
 	c.mu.Lock()
 	c.closing = true
 	for _, m := range c.mounts {
+		if m.remote != nil {
+			m.remote.stop()
+		}
 		m.leave()
 	}
 	c.mu.Unlock()

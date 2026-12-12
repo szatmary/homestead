@@ -376,6 +376,35 @@ func TestPrepareRefusesBadNames(t *testing.T) {
 	}
 }
 
+// The leader asks for an erasure as soon as it has written the mark, which
+// reaches the storage node a moment later: the Erase waits for the mark, and
+// succeeds on its first try.
+func TestEraseWaitsForTheMark(t *testing.T) {
+	s := newServerTest(t)
+	client, ctx := s.client(t, s.a)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+
+	erased := make(chan error, 1)
+	go func() {
+		_, err := client.Erase(ctx, &pb.StorageServiceEraseRequest{RecordId: s.record.String()})
+		erased <- err
+	}()
+	select {
+	case err := <-erased:
+		t.Fatalf("Erase before the mark arrived = %v at once; want it to wait for the mark", err)
+	case <-time.After(retryPause):
+	}
+	s.markErased = true
+	s.assign(s.a.id, "/data")
+	if err := <-erased; err != nil {
+		t.Fatalf("Erase, once the mark arrived = %v", err)
+	}
+	if _, err := os.Lstat(nodefiles.PairedRecordDir(s.storage.dir, "db", s.record)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after Erase, the record's folder is %v; want it gone", err)
+	}
+}
+
 func TestEraseOnlyMarkedAndFree(t *testing.T) {
 	s := newServerTest(t)
 	client, ctx := s.client(t, s.a)
@@ -385,7 +414,19 @@ func TestEraseOnlyMarkedAndFree(t *testing.T) {
 	}
 	s.assign(s.a.id, "/data")
 	s.made(t, "/data")
-	wantCode(t, "Erase of a record not marked", erase(), connect.CodeFailedPrecondition)
+	unmarked := make(chan error, 1)
+	go func() { unmarked <- erase() }()
+	var err error
+	eventually(t, "the Erase of a record not marked gives up", func() bool {
+		s.clock.Advance(markWait)
+		select {
+		case err = <-unmarked:
+			return true
+		default:
+			return false
+		}
+	})
+	wantCode(t, "Erase of a record not marked", err, connect.CodeFailedPrecondition)
 
 	s.held(t, s.a, "/data")
 	s.markErased = true

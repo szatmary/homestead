@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -257,13 +258,26 @@ func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientService
 	return nil, ctx.Err()
 }
 
-// serveStorageClient serves f on the storage-client's socket in dir until the
-// test ends.
-func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) {
+// serveStorageClient serves f on the storage-client's socket in dir until
+// stop, which removes the socket, or the end of the test.
+func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func()) {
 	t.Helper()
-	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	stop, err := listenStorageClient(t, dir, f)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return stop
+}
+
+// listenStorageClient is serveStorageClient for a goroutine other than the
+// test's, which may not call t.Fatal: it returns the failure instead. Its
+// stop has removed the socket when it returns, so that another client may
+// listen there at once: the server closes the listener only once Serve has
+// taken it, which its goroutine may not have done yet.
+func listenStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func(), err error) {
+	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	if err != nil {
+		return nil, err
 	}
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, f)
@@ -271,11 +285,16 @@ func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServi
 	connecthttp.Mount(mux, rpc)
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
-	t.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		if err := srv.Close(); err != nil {
 			t.Error(err)
 		}
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
 	})
+	t.Cleanup(stop)
+	return stop, nil
 }
 
 // pairedCore returns a new cluster's first node, in a directory short enough
@@ -378,6 +397,97 @@ func TestStorageDetails(t *testing.T) {
 	}
 }
 
+// A container whose storage isn't mounted yet says its storage node is
+// offline only while that node is: not while the node is connected, or is
+// this node, nor while its address is unknown and it is connected.
+func TestStorageOfflineOnlyWhileTheNodeIs(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := pairedCore(t, fake)
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED) // hinted, never heard
+	near := peerNamed(t, core, "near", pb.NodeState_NODE_STATE_APPROVED)
+	unaddressed, err := nodefiles.NewIdentity("unaddressed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putNode(t, core, recordstest.NodeOf(t, unaddressed, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)) // never hinted
+	for _, id := range []uuid.UUID{near, unaddressed.ID} {
+		core.Table().Observe(membership.Heartbeat{From: id, Report: membership.Report{Tier: 3}, Wall: fake.Now()})
+	}
+	local := localRecord(t, core, core.ID())
+	notMounted := func() *pb.StorageMountStatus {
+		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"}
+	}
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"far": notMounted(), "nearby": notMounted(), "web": notMounted(),
+	}})
+
+	spec := func(name string, node, record uuid.UUID) workload.Spec {
+		return workload.Spec{Name: name, Paired: &workload.Paired{Node: node, Record: record, Paths: []string{"/data"}, Prepared: true}}
+	}
+	got, err := core.paired.Hold(t.Context(), []workload.Spec{
+		spec("far", keeper, uuid.New()),
+		spec("nearby", near, uuid.New()),
+		spec("unaddressed", unaddressed.ID, uuid.New()),
+		spec("web", core.ID(), local),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"far":         "waiting for its storage on keeper: offline",
+		"nearby":      "waiting for its storage on near",
+		"unaddressed": "waiting for its storage on unaddressed",
+		"web":         "waiting for its storage on first",
+	}
+	for name, w := range want {
+		if g := got[name]; g.Ready || g.Detail != w {
+			t.Errorf("%s's storage is %+v, want the detail %q", name, g, w)
+		}
+	}
+}
+
+// A start of the storage-client that fails is logged, and its recovery only
+// once a start succeeds and the client answers: the engine leaves a unit
+// that is activating to systemd, as one restarting after a crash, and such a
+// start says nothing of the client.
+func TestStorageClientRecoversOnceItAnswers(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	list := []workload.Spec{{Name: "web", Paired: &workload.Paired{Node: keeper, Record: uuid.New(), Paths: []string{"/data"}, Prepared: true}}}
+	startFailed := errors.New(`start homestead_storage.service: systemd's job ended "failed"`)
+	engineOf(core).During("StartStorageClient", func(context.Context) error { return startFailed })
+	lines.Take()
+
+	if _, err := core.paired.Hold(t.Context(), list); err == nil {
+		t.Fatal("Hold with no storage-client succeeded")
+	}
+	if got := lines.Take(); !slices.Contains(got, "WARN starting the storage-client failed err="+startFailed.Error()) {
+		t.Errorf("after a failed start, logged %q; want the failure", got)
+	}
+
+	engineOf(core).During("StartStorageClient", nil) // the unit is activating: left to systemd
+	if _, err := core.paired.Hold(t.Context(), list); err == nil {
+		t.Fatal("Hold with no storage-client succeeded")
+	}
+	if got := lines.Take(); slices.ContainsFunc(got, func(line string) bool { return strings.Contains(line, "works again") }) {
+		t.Errorf("with the client still not answering, logged %q; want no recovery", got)
+	}
+
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"},
+	}})
+	if _, err := core.paired.Hold(t.Context(), list); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines.Take(); !slices.Contains(got, "INFO starting the storage-client works again") {
+		t.Errorf("once the client answers, logged %q; want the recovery", got)
+	}
+}
+
 // A storage-client that never answers holds no pass up for long: each call of
 // it has a deadline, so a hung client blocks the containers with paired
 // storage alone, and every other container still runs. Before the gate is
@@ -473,6 +583,69 @@ func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
 		}
 	}
 	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
+}
+
+// A pass that starts the storage-client anew, as after an update, starts no
+// container with paired storage. The engine's start returns once the new
+// client answers, and Hold syncs only then: the answer is the new client's,
+// which has mounted nothing yet, never the old one's READY. The container
+// starts once the new client reads READY.
+func TestPairedWaitsForTheNewStorageClient(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := pairedCore(t, fake)
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	ready := func() *pb.StorageMountStatus {
+		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(start)}
+	}
+	stopOld := serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{"web": ready()}})
+	fresh := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"},
+	}}
+	engine := engineOf(core)
+	engine.During("StartStorageClient", func(context.Context) error {
+		stopOld()
+		if _, err := listenStorageClient(t, dir, fresh); err != nil {
+			return err
+		}
+		engine.During("StartStorageClient", nil) // it runs this program now
+		return nil
+	})
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{
+		{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Paired: &workload.Paired{Node: keeper, Paths: []string{"/data"}, Record: uuid.New(), Prepared: true}},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+	webIs := func(state workload.State, detail string) {
+		t.Helper()
+		const wait = 10 * time.Second
+		for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+			if s := r.Statuses(); len(s) == 1 && s[0].State == state && s[0].Detail == detail {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("web's status is %+v, want %v %q", r.Statuses(), state, detail)
+			}
+		}
+	}
+
+	webIs(workload.StateBlocked, "waiting for its storage on keeper: offline")
+	if calls := engine.Take(); slices.Contains(calls, "Start web") || slices.Contains(calls, "Restart web") {
+		t.Fatalf("as the storage-client started anew, the engine's calls are %q, want web not started", calls)
+	}
+
+	fresh.mu.Lock()
+	fresh.statuses["web"] = ready()
+	fresh.mu.Unlock()
+	fake.Advance(workload.PassInterval)
+	webIs(workload.StateRunning, "")
 }
 
 // A node with no paired storage and no storage-client does nothing for it: it
@@ -663,6 +836,54 @@ func TestTendPairedPreparesAndRecordsCreated(t *testing.T) {
 	}
 	if ps := pairedOf(t, core); ps[0].Stamp != stamp {
 		t.Errorf("a record with every folder made was written again: %+v", ps[0])
+	}
+}
+
+// The leader asks a record's node to delete its folders as soon as it has
+// written the mark, which reaches the node a moment later: the node waits
+// for the mark, and the deletion succeeds on its first try, logging nothing.
+func TestTendPairedErasesOnceTheMarkArrives(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.paired.seed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	rec := &pb.PairedRecord{Container: "web", NodeId: core.ID().String(), Created: []string{"/data"}}
+	writePaired(t, core, id, rec)
+	unmarked := pairedView(core.ID(), nil, pairedOf(t, core))
+	if err := os.MkdirAll(nodefiles.PairedFolder(dir, "web", id, "/data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec.Erase = true
+	writePaired(t, core, id, rec)
+	core.gate.SetView(unmarked) // the mark hasn't reached the node yet
+
+	job := core.newHousekeepingJob("paired storage", true, func(ctx context.Context) error { return core.tendPaired(ctx, core.Store()) })
+	lines.Take()
+	ran := make(chan struct{})
+	go func() {
+		job.runOnce(t.Context())
+		close(ran)
+	}()
+	select {
+	case <-ran:
+		t.Fatalf("the erasure ended before the mark reached the node; logged %q", lines.Take())
+	case <-time.After(time.Second):
+	}
+	if err := core.reloadWorkloads(); err != nil { // the mark arrives
+		t.Fatal(err)
+	}
+	<-ran
+	lines.Want(t)
+	if ps := pairedOf(t, core); len(ps) != 0 {
+		t.Errorf("after the erasure, the paired records are %+v, want none", ps)
+	}
+	if _, err := os.Stat(nodefiles.PairedRecordDir(dir, "web", id)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the erasure, the record's folder: %v; want it gone", err)
 	}
 }
 

@@ -52,16 +52,19 @@ const storageUnitName = "homestead_storage.service"
 
 // storageUnit is the content of the storage-client's unit: binary, the
 // homestead program, holding the paired storage of the node whose data
-// directory is dataDir, both of which checkUnitPath passed. systemd starts it
-// again 2 seconds after it ends, however it ends, and it makes its files
-// readable by the account alone. It has no [Install]: the engine starts it
-// (StartStorageClient), as the first container with paired storage needs it.
+// directory is dataDir, both of which checkUnitPath passed. It is started
+// once the client answers on its socket, which it tells systemd (Type=notify).
+// systemd starts it again 2 seconds after it ends, however it ends, and it
+// makes its files readable by the account alone. It has no [Install]: the
+// engine starts it (StartStorageClient), as the first container with paired
+// storage needs it.
 func storageUnit(binary, dataDir string) []byte {
 	return []byte(Header + "\n" +
 		"[Unit]\n" +
 		"Description=Homestead paired storage\n" +
 		"\n" +
 		"[Service]\n" +
+		"Type=notify\n" +
 		"ExecStart=" + binary + " storage-client --data-dir " + dataDir + "\n" +
 		"Restart=always\n" +
 		"RestartSec=2s\n" +
@@ -118,7 +121,9 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // Each of paired, the container's paired storage, is bound from its mount
 // point, which the storage-client mounts (nodefiles.PairedMountPoint). A
 // container with any is bound to the storage-client's unit, and starts after
-// it: a client that stops stops the container first.
+// it: a client that stops stops the container first. A restart of the client
+// would restart the container too, so the engine never restarts it
+// (StartStorageClient).
 //
 // Each of devs, the AddDevice= values that give the container its devices,
 // is a line of its own. A container with any has the device group, whose ID

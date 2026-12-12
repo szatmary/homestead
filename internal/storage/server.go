@@ -227,7 +227,7 @@ func (s *Server) Call(ctx context.Context, req *pb.StorageServiceCallRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	return f.call(ctx, req), nil
+	return f.call(req), nil
 }
 
 // folder returns the folder of path, in the record g holds, which it opens at
@@ -282,12 +282,15 @@ func (s *Server) Prepare(_ context.Context, req *pb.StorageServicePrepareRequest
 	return &pb.StorageServicePrepareResponse{Created: created}, nil
 }
 
-func (s *Server) Erase(_ context.Context, req *pb.StorageServiceEraseRequest) (*pb.StorageServiceEraseResponse, error) {
+// Erase deletes the folders of a record marked for deletion that no node
+// holds, waiting for the mark if it hasn't reached this node yet
+// (Gate.awaitErasable).
+func (s *Server) Erase(ctx context.Context, req *pb.StorageServiceEraseRequest) (*pb.StorageServiceEraseResponse, error) {
 	id, err := parseID("record ID", req.GetRecordId())
 	if err != nil {
 		return nil, err
 	}
-	f, err := s.gate.erasable(id)
+	f, err := s.gate.awaitErasable(ctx, id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

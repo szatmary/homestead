@@ -158,24 +158,39 @@ type remote struct {
 	record    uuid.UUID
 	node      uuid.UUID // the storage node
 
+	// calls is the context each file operation's attempts are made under. It
+	// ends once the remote stops (stop), and so does every operation.
+	calls    context.Context
+	endCalls context.CancelFunc
+
 	mu      sync.Mutex
 	address string
 	paths   []string
 	again   context.CancelFunc // ends the current attempt, to hold the record again
 	st      holdStatus
 	service pbconnect.StorageServiceClient // the hold's, while held
-	stopped bool                           // run has returned
 	changed chan struct{}                  // closed, and replaced, at every change
 }
 
 func newRemote(clients *nodeClients, log *slog.Logger, container string, record, node uuid.UUID, address string, paths []string) *remote {
+	calls, endCalls := context.WithCancel(context.Background())
 	return &remote{
 		clients: clients, log: log, container: container, record: record, node: node,
+		calls: calls, endCalls: endCalls,
 		address: address, paths: paths,
 		st:      holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, detail: "no answer yet"},
 		changed: make(chan struct{}),
 	}
 }
+
+// stop ends every file operation, and any made after, with EIO at once:
+// those waiting for the hold, or between attempts, and the attempt each is
+// making. The record stays held until run ends. The storage-client stops its
+// remotes as it stops, before it waits for its mounts to end, which a call
+// waiting on a storage node that doesn't answer would hold up until RetryFor.
+// Nothing needs the calls by then: systemd stops every container bound to
+// the client first. run stops the remote as it returns, too.
+func (r *remote) stop() { r.endCalls() }
 
 func (r *remote) status() holdStatus {
 	r.mu.Lock()
@@ -215,13 +230,14 @@ func (r *remote) retarget(address string, paths []string) {
 	}
 }
 
-// run holds the record until ctx ends, and then lets it go (release). A hold
-// that ends, or fails, is tried again after retryPause; one ended by retarget
-// at once.
+// run holds the record until ctx ends, and then stops the remote, and lets
+// the record go (release). A hold that ends, or fails, is tried again after
+// retryPause; one ended by retarget at once.
 func (r *remote) run(ctx context.Context) {
 	defer func() {
+		r.stop()
 		r.mu.Lock()
-		r.stopped, r.service = true, nil
+		r.service = nil
 		r.signal()
 		r.mu.Unlock()
 		r.release()
@@ -478,26 +494,25 @@ func holdOutcome(err error, wasHeld bool) (pb.StorageMountState, string) {
 }
 
 // errStopped is why a file operation fails at once once the remote has
-// stopped holding its record.
-var errStopped = errors.New("storage: the mount has let its storage go")
+// stopped (stop).
+var errStopped = errors.New("storage: the mount has stopped")
 
 // awaitHold returns the service of the hold, once the record is held, or an
-// error if ctx ends, giveUp passes, or the remote stops first.
-func (r *remote) awaitHold(ctx context.Context, giveUp time.Time) (pbconnect.StorageServiceClient, error) {
+// error if giveUp passes, or the remote stops, first.
+func (r *remote) awaitHold(giveUp time.Time) (pbconnect.StorageServiceClient, error) {
 	for {
 		r.mu.Lock()
-		service, stopped, changed := r.service, r.stopped, r.changed
+		service, changed := r.service, r.changed
 		r.mu.Unlock()
 		switch {
-		case stopped:
+		case r.calls.Err() != nil:
 			return nil, errStopped
 		case service != nil:
 			return service, nil
 		}
 		select {
 		case <-changed:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-r.calls.Done():
 		case <-time.After(time.Until(giveUp)):
 			return nil, fmt.Errorf("storage: not held within %v", RetryFor)
 		}
@@ -521,14 +536,15 @@ func retryable(err error) bool {
 
 // call runs req, a file operation, in the record's folder over the hold. It
 // waits for the hold, and tries again after a failure that retryable allows,
-// for RetryFor in all; then, or after any other failure, the operation fails
-// with EIO. An operation the kernel interrupts fails with EINTR.
-func (r *remote) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+// for RetryFor in all; then, or after any other failure, or once the remote
+// has stopped (stop), the operation fails with EIO. A kernel interrupt
+// doesn't end it (fileServer).
+func (r *remote) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	giveUp := time.Now().Add(RetryFor)
 	for {
-		service, err := r.awaitHold(ctx, giveUp)
+		service, err := r.awaitHold(giveUp)
 		if err == nil {
-			attempt, cancel := context.WithTimeout(transport.WithPeer(ctx, r.node), min(AttemptTimeout, time.Until(giveUp)))
+			attempt, cancel := context.WithTimeout(transport.WithPeer(r.calls, r.node), min(AttemptTimeout, time.Until(giveUp)))
 			var resp *pb.StorageServiceCallResponse
 			resp, err = service.Call(attempt, req)
 			cancel()
@@ -540,15 +556,12 @@ func (r *remote) call(ctx context.Context, req *pb.StorageServiceCallRequest) *p
 				return errnoResponse(syscall.EIO)
 			}
 		}
-		switch {
-		case ctx.Err() != nil:
-			return errnoResponse(syscall.EINTR)
-		case errors.Is(err, errStopped):
-			return errnoResponse(syscall.EIO)
-		}
+		// Once the remote has stopped, both the wait for the hold
+		// (errStopped) and an attempt the stop ended (cancelled, which
+		// retryable allows) end here.
 		select {
-		case <-ctx.Done():
-			return errnoResponse(syscall.EINTR)
+		case <-r.calls.Done():
+			return errnoResponse(syscall.EIO)
 		case <-time.After(min(retryPause, time.Until(giveUp))):
 		}
 		if !time.Now().Before(giveUp) {
@@ -571,7 +584,7 @@ type remoteFolder struct {
 	path string
 }
 
-func (f remoteFolder) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f remoteFolder) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	req.RecordId, req.Folder = f.r.record.String(), f.path
-	return f.r.call(ctx, req)
+	return f.r.call(req)
 }
