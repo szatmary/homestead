@@ -91,6 +91,7 @@ func TestShareDevice(t *testing.T) {
 	}
 
 	wantCode(t, "a bad name", share(self, camera.Path, "Bad_Name"), connect.CodeInvalidArgument, "Bad_Name")
+	wantCode(t, "a name /dev takes", share(self, zigbee.Path, "tty"), connect.CodeInvalidArgument, "tty: taken in /dev")
 	wantCode(t, "a bad node ID", share("worker", camera.Path, "camera"), connect.CodeInvalidArgument, "")
 	wantCode(t, "no such device", share(self, camera.Path, "camera"), connect.CodeNotFound, "no device at "+camera.Path+" on this node")
 	wantCode(t, "a node not heard", share(uuid.NewString(), camera.Path, "camera"), connect.CodeNotFound, "no device at "+camera.Path+" on this node")

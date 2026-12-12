@@ -12,7 +12,6 @@ import (
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/placement"
-	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -24,7 +23,7 @@ import (
 // checked under the node's write lock, with the write.
 func (s nodesService) ShareDevice(_ context.Context, req *pb.NodesServiceShareDeviceRequest) (*pb.NodesServiceShareDeviceResponse, error) {
 	name := req.GetName()
-	if err := quadlet.CheckName(name); err != nil {
+	if err := devices.CheckName(name); err != nil {
 		return nil, badName(err)
 	}
 	node, err := nodeID(req.GetNodeId())

@@ -2,6 +2,7 @@ package devices
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -94,6 +95,20 @@ func TestShareCheck(t *testing.T) {
 		if err := tc.share.Check(); err == nil || err.Error() != tc.want {
 			t.Errorf("for %s, Check = %v, want %q", tc.name, err, tc.want)
 		}
+	}
+	// A serial port is put at /dev/<name> in a container, so no share takes a
+	// name that Podman gives an entry of a container's /dev.
+	for _, name := range []string{"null", "zero", "full", "random", "urandom", "tty", "console", "ptmx", "pts", "shm", "mqueue", "fd"} {
+		want := name + ": taken in /dev"
+		if err := with(byPort, func(s *Share) { s.Name = name }).Check(); err == nil || err.Error() != want {
+			t.Errorf("Check of a share named %s = %v, want %q", name, err, want)
+		}
+		if err := CheckName(name); err == nil || err.Error() != want {
+			t.Errorf("CheckName(%q) = %v, want %q", name, err, want)
+		}
+	}
+	if err := CheckName("Bad_Name"); err == nil || !strings.Contains(err.Error(), "Bad_Name") {
+		t.Errorf("CheckName of a name that is no container name = %v, want quadlet's error", err)
 	}
 }
 

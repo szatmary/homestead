@@ -95,12 +95,30 @@ func (s Share) Check() error {
 // it names no share, as the name is what fails.
 var errBadName = errors.New("a bad name")
 
-// checkName returns errBadName unless s's name is a container name.
+// devNames are the entries Podman makes in a container's /dev itself. A
+// serial port is put at /dev/<share>, so no share takes one of these names.
+var devNames = []string{"null", "zero", "full", "random", "urandom", "tty", "console", "ptmx", "pts", "shm", "mqueue", "fd"}
+
+// CheckName returns an error unless name may name a share: quadlet.CheckName's
+// for one that is no container name, and one that says so for a name of
+// devNames.
+func CheckName(name string) error {
+	if err := quadlet.CheckName(name); err != nil {
+		return err
+	}
+	if slices.Contains(devNames, name) {
+		return fmt.Errorf("%s: taken in /dev", name)
+	}
+	return nil
+}
+
+// checkName returns CheckName's error for s's name, but errBadName for one
+// that is no container name.
 func (s Share) checkName() error {
 	if quadlet.CheckName(s.Name) != nil {
 		return errBadName
 	}
-	return nil
+	return CheckName(s.Name)
 }
 
 // fail returns Check's error for s, whose name passes: the name, then what
