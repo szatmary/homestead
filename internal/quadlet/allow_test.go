@@ -3,7 +3,10 @@ package quadlet
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/szatmary/homestead/examples"
@@ -113,6 +116,52 @@ func TestAllowRefusesDev(t *testing.T) {
 		wantRefused(t, l, containerWith(l), 3, l+" is not allowed: a source under /dev: use Device=", dataDir)
 	}
 	wantAllowed(t, "/dev-data", containerWith("Volume=/dev-data:/d"), dataDir)
+}
+
+// A bind source whose symlinks lead into /dev, as the node resolves them, is
+// refused as one written so is; one that leads elsewhere, or that is
+// missing, is left to Podman; one that can't be resolved is refused, with
+// why. Only the sources of binds are resolved.
+func TestAllowResolved(t *testing.T) {
+	var asked []string
+	resolve := func(p string) (string, error) {
+		asked = append(asked, p)
+		switch p {
+		case "/proc/self/root/dev":
+			return "/dev", nil
+		case "/srv/null":
+			return "/dev/null", nil
+		case "/srv/data":
+			return "/srv/data", nil
+		case "/locked/x":
+			return "", &fs.PathError{Op: "lstat", Path: "/locked", Err: syscall.EACCES}
+		}
+		return "", &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
+	}
+	file := containerWith(
+		"Volume=/proc/self/root/dev:/dev",
+		"Mount=type=bind,source=/srv/null,destination=/x",
+		"Volume=/srv/data:/data",
+		"Volume=/srv/missing:/m",
+		"Volume=/locked/x:/l",
+		"Volume=/anonymous",
+		"Mount=type=tmpfs,destination=/t",
+	)
+	err := AllowResolved(file, resolve)
+	want := Problems{
+		{3, "Volume=/proc/self/root/dev:/dev is not allowed: a source under /dev: use Device="},
+		{4, "Mount=type=bind,source=/srv/null,destination=/x is not allowed: a source under /dev: use Device="},
+		{7, "Volume=/locked/x:/l is not allowed: lstat /locked: permission denied"},
+	}
+	if got, ok := errors.AsType[Problems](err); !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("AllowResolved = %v, want %v", err, want)
+	}
+	if want := []string{"/proc/self/root/dev", "/srv/null", "/srv/data", "/srv/missing", "/locked/x"}; !slices.Equal(asked, want) {
+		t.Errorf("resolved %q, want %q", asked, want)
+	}
+	if err := AllowResolved(containerWith("Volume=/srv/data:/data"), resolve); err != nil {
+		t.Errorf("AllowResolved of a data path = %v, want nil", err)
+	}
 }
 
 func TestAllowSeveralDataDirs(t *testing.T) {

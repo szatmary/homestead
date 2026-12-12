@@ -2,7 +2,9 @@ package quadlet
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -261,9 +263,12 @@ func refuseMount(value string, dataDirs []string) string {
 	return "Mount= may only be type=tmpfs or type=bind"
 }
 
+// devSource is why a source in /dev is refused: a device node there is given
+// through Device=, which shares it with containers.
+const devSource = "a source under /dev: use Device="
+
 // refuseSource returns why src may not be the source of a volume or a bind
-// mount, or "". A device node in /dev is given through Device=, which
-// shares it with containers.
+// mount, or "".
 func refuseSource(src string, dataDirs []string) string {
 	switch {
 	case strings.ContainsAny(src, "%$"):
@@ -274,8 +279,8 @@ func refuseSource(src string, dataDirs []string) string {
 		return "a source must be an absolute path"
 	}
 	clean := filepath.Clean(src)
-	if clean == "/dev" || isInside(clean, "/dev") {
-		return "a source under /dev: use Device="
+	if inDev(clean) {
+		return devSource
 	}
 	for _, dir := range dataDirs {
 		dir = filepath.Clean(dir)
@@ -286,7 +291,68 @@ func refuseSource(src string, dataDirs []string) string {
 	return ""
 }
 
+// inDev reports whether path, clean and absolute, is /dev or lies inside it.
+func inDev(path string) bool { return path == "/dev" || isInside(path, "/dev") }
+
 // isInside reports whether path lies inside dir, both clean and absolute.
 func isInside(path, dir string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// AllowResolved checks the bind sources of file, which Allow accepts, as
+// resolve finds them on this node, through their symlinks: one that resolves
+// to /dev, or under it, is refused, as Allow refuses one written so. A source
+// that resolve finds missing is left to Podman, which says so; any other
+// error of resolve refuses it. It returns Problems, one for each line it
+// refuses, or nil.
+func AllowResolved(file []byte, resolve func(path string) (string, error)) error {
+	lines, _ := parse(file)
+	var refused Problems
+	for _, l := range lines {
+		src, ok := bindSource(l)
+		if !ok {
+			continue
+		}
+		var reason string
+		switch path, err := resolve(src); {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			reason = err.Error()
+		case inDev(path):
+			reason = devSource
+		}
+		if reason != "" {
+			refused = append(refused, Problem{l.number, fmt.Sprintf("%s=%s is not allowed: %s", l.key, l.value, reason)})
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	return refused
+}
+
+// bindSource returns the host path that l, a line Allow accepts, binds into
+// the container: the source of a Volume= with more than one field, or of a
+// Mount=type=bind. ok is false for any other line.
+func bindSource(l line) (src string, ok bool) {
+	if l.kind != kindAssignment || l.section != containerSection {
+		return "", false
+	}
+	switch l.key {
+	case "Volume":
+		src, _, ok = strings.Cut(l.value, ":")
+		return src, ok
+	case "Mount":
+		var typ string
+		for _, opt := range strings.Split(l.value, ",") {
+			switch k, v, _ := strings.Cut(opt, "="); k {
+			case "type":
+				typ = v
+			case "source", "src":
+				src = v
+			}
+		}
+		return src, typ == "bind"
+	}
+	return "", false
 }

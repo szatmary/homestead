@@ -201,12 +201,17 @@ func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
 }
 
 // Write writes the container's file, with the engine's keys (render), once
-// the definition passes the allowlist, and its devices are here for it
+// the definition passes the allowlist, with its bind sources resolved on this
+// host (quadlet.AllowResolved), and its devices are here for it
 // (deviceLines). One that does not is refused: the container's earlier file
 // is removed, as Remove does, so that it does not go on running a definition
 // the node would now refuse, or with a device that isn't there.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
-	if err := quadlet.Allow(s.Quadlet, e.dataDir); err != nil {
+	err := quadlet.Allow(s.Quadlet, e.dataDir)
+	if err == nil {
+		err = quadlet.AllowResolved(s.Quadlet, filepath.EvalSymlinks)
+	}
+	if err != nil {
 		return false, e.refuse(ctx, s.Name, fmt.Errorf("refused on this node: %w", err))
 	}
 	h := e.h.Load()

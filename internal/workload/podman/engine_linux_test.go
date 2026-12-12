@@ -733,6 +733,37 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	}
 }
 
+// A bind source whose symlinks lead into /dev is refused, as one written so
+// is: /proc/self/root/dev, or a link to /dev/null. One that leads elsewhere,
+// or that isn't there, is written.
+func TestWriteResolvesBindSources(t *testing.T) {
+	dir := t.TempDir()
+	null := filepath.Join(dir, "null")
+	if err := os.Symlink("/dev/null", null); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, line string
+		refused    bool
+	}{
+		{"proc-root", "Volume=/proc/self/root/dev:/dev", true},
+		{"link-to-null", "Mount=type=bind,source=" + null + ",destination=/null", true},
+		{"data", "Volume=" + dir + ":/data", false},
+		{"missing", "Volume=" + filepath.Join(dir, "missing") + ":/data", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEngine(t, t.TempDir(), &fakeSystemd{})
+			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n" + tc.line + "\n")})
+			switch {
+			case tc.refused && (err == nil || !strings.HasPrefix(err.Error(), "refused on this node: line 3: ") || !strings.HasSuffix(err.Error(), "a source under /dev: use Device=")):
+				t.Errorf("Write of %s = %v, want it refused: a source under /dev", tc.line, err)
+			case !tc.refused && err != nil:
+				t.Errorf("Write of %s = %v, want it written", tc.line, err)
+			}
+		})
+	}
+}
+
 // The engine's quadlet directory, its generator and its
 // log directory, which Write creates 0700.
 func TestEngineDirectories(t *testing.T) {
