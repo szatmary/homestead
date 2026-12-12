@@ -116,6 +116,7 @@ func (e *entry) peer() Peer {
 	hb.Workloads = slices.Clone(hb.Workloads)
 	hb.Devices = slices.Clone(hb.Devices)
 	hb.Shares = slices.Clone(hb.Shares)
+	hb.Mirrors = slices.Clone(hb.Mirrors)
 	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed}
 }
 

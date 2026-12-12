@@ -1655,6 +1655,75 @@ func (x *ShareRecord) GetPath() string {
 	return ""
 }
 
+// SyncedRecord is which node writes the Synced folders of a container: its
+// owner, the node that runs it, from which every other node of its list
+// takes each change to its own copy. It is stored under the container's
+// name, and only the leader writes it, as it assigns the container to a node
+// other than its owner: the generation goes up by one, and previous becomes
+// the old owner. With no record yet, the first owner's generation is 1. A
+// copy applies only the changes of the current generation, sent by the
+// current owner. It stays when its container is removed, so a container made
+// again under the name goes on from the generations its copies know.
+type SyncedRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Owner         string                 `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"`            // the owner's node ID, canonical UUID text
+	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"` // from 1
+	Previous      string                 `protobuf:"bytes,3,opt,name=previous,proto3" json:"previous,omitempty"`      // the owner before, as a node ID; empty for none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncedRecord) Reset() {
+	*x = SyncedRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncedRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncedRecord) ProtoMessage() {}
+
+func (x *SyncedRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncedRecord.ProtoReflect.Descriptor instead.
+func (*SyncedRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SyncedRecord) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *SyncedRecord) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *SyncedRecord) GetPrevious() string {
+	if x != nil {
+		return x.Previous
+	}
+	return ""
+}
+
 // Platform is one build of an image: an operating system and architecture,
 // and a variant where the architecture has them (as v8 of arm64).
 type Platform struct {
@@ -1668,7 +1737,7 @@ type Platform struct {
 
 func (x *Platform) Reset() {
 	*x = Platform{}
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +1749,7 @@ func (x *Platform) String() string {
 func (*Platform) ProtoMessage() {}
 
 func (x *Platform) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +1762,7 @@ func (x *Platform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Platform.ProtoReflect.Descriptor instead.
 func (*Platform) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Platform) GetOs() string {
@@ -1729,7 +1798,7 @@ type Unplaced struct {
 
 func (x *Unplaced) Reset() {
 	*x = Unplaced{}
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1741,7 +1810,7 @@ func (x *Unplaced) String() string {
 func (*Unplaced) ProtoMessage() {}
 
 func (x *Unplaced) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1754,7 +1823,7 @@ func (x *Unplaced) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unplaced.ProtoReflect.Descriptor instead.
 func (*Unplaced) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Unplaced) GetNodeId() string {
@@ -1881,7 +1950,13 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\vShareRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"H\n" +
+	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"`\n" +
+	"\fSyncedRecord\x12\x14\n" +
+	"\x05owner\x18\x01 \x01(\tR\x05owner\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x04R\n" +
+	"generation\x12\x1a\n" +
+	"\bprevious\x18\x03 \x01(\tR\bprevious\"H\n" +
 	"\bPlatform\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +
@@ -1951,7 +2026,7 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -1975,9 +2050,10 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*DeviceRecord)(nil),          // 19: homestead.v1.DeviceRecord
 	(*EraseRecord)(nil),           // 20: homestead.v1.EraseRecord
 	(*ShareRecord)(nil),           // 21: homestead.v1.ShareRecord
-	(*Platform)(nil),              // 22: homestead.v1.Platform
-	(*Unplaced)(nil),              // 23: homestead.v1.Unplaced
-	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(*SyncedRecord)(nil),          // 22: homestead.v1.SyncedRecord
+	(*Platform)(nil),              // 23: homestead.v1.Platform
+	(*Unplaced)(nil),              // 24: homestead.v1.Unplaced
+	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
 	6,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
@@ -1985,20 +2061,20 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
 	7,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	24, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	24, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
-	24, // 7: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	24, // 8: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	24, // 9: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	22, // 10: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	24, // 11: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	24, // 12: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	23, // 13: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	25, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	25, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	25, // 7: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	25, // 8: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	25, // 9: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	23, // 10: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	25, // 11: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	25, // 12: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	24, // 13: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
 	19, // 14: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
 	16, // 15: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
 	5,  // 16: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
 	17, // 17: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	24, // 18: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	25, // 18: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
 	19, // [19:19] is the sub-list for method output_type
 	19, // [19:19] is the sub-list for method input_type
 	19, // [19:19] is the sub-list for extension type_name
@@ -2017,7 +2093,7 @@ func file_homestead_v1_records_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

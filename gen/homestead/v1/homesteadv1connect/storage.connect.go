@@ -329,9 +329,12 @@ type StorageClientServiceClient interface {
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.
 	//
+	// A Synced folder's log is opened as it is mounted; its senders call the
+	// other nodes of its list at the mirrors' latest addresses.
+	//
 	//   Refusal                                                Code
-	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, a
+	//   a container name, path, share, subfolder or mirror     InvalidArgument
+	//     isn't valid, a mount names no path or one twice, a
 	//     container has two mounts, or a share is given two
 	//     ways
 	//   the client is stopping                                 Unavailable
@@ -364,9 +367,12 @@ type StorageClientServiceHandler interface {
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.
 	//
+	// A Synced folder's log is opened as it is mounted; its senders call the
+	// other nodes of its list at the mirrors' latest addresses.
+	//
 	//   Refusal                                                Code
-	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, a
+	//   a container name, path, share, subfolder or mirror     InvalidArgument
+	//     isn't valid, a mount names no path or one twice, a
 	//     container has two mounts, or a share is given two
 	//     ways
 	//   the client is stopping                                 Unavailable

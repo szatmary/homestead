@@ -91,12 +91,28 @@ type Report struct {
 	// Shares are the shares the node's containers use that it can't use
 	// now, and why, in order of ID. Like Checks, they are no table change.
 	Shares []ShareProblem
+	// Mirrors are how far the node's copies of Synced folders have come, in
+	// order of container, then folder. Like Checks, they are no table
+	// change.
+	Mirrors []MirrorPosition
 }
 
 // ShareProblem is why a node can't use a share now.
 type ShareProblem struct {
 	Share   string // its ID
 	Problem string // in a few words
+}
+
+// MirrorPosition is how far a node's copy of a Synced folder has come: on
+// its owner, the node that runs its container, the folder's log; on any
+// other node of the container's list, the calls its copy has applied.
+type MirrorPosition struct {
+	Container, Folder string // the folder is its path in the container
+	Generation        uint64 // of the last call
+	Applied           uint64 // the sequence of the last call; 0 for none
+	// NotSynced is the owner's alone: no other node of the list is
+	// connected, and a sync returns once its own copy alone is synced.
+	NotSynced bool
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -196,6 +212,9 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	}
 	for _, sh := range hb.Shares {
 		m.Shares = append(m.Shares, &pb.HeartbeatShare{ShareId: sh.Share, Problem: sh.Problem})
+	}
+	for _, p := range hb.Mirrors {
+		m.Mirrors = append(m.Mirrors, &pb.HeartbeatMirror{Container: p.Container, Folder: p.Folder, Generation: p.Generation, Applied: p.Applied, NotSynced: p.NotSynced})
 	}
 	return m, nil
 }
@@ -365,6 +384,15 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 			return Heartbeat{}, nil, fieldError(fmt.Sprintf("shares[%d].problem", i), errors.New("empty"))
 		}
 		hb.Shares = append(hb.Shares, ShareProblem{Share: sh.GetShareId(), Problem: sh.GetProblem()})
+	}
+	for i, p := range m.GetMirrors() {
+		switch {
+		case p.GetContainer() == "":
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].container", i), errors.New("empty"))
+		case p.GetFolder() == "":
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].folder", i), errors.New("empty"))
+		}
+		hb.Mirrors = append(hb.Mirrors, MirrorPosition{Container: p.GetContainer(), Folder: p.GetFolder(), Generation: p.GetGeneration(), Applied: p.GetApplied(), NotSynced: p.GetNotSynced()})
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err

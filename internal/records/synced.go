@@ -1,0 +1,97 @@
+package records
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// maxSyncedRecordBytes is the most bytes a synced record's value may hold:
+// two node IDs and a number, and room for some more fields.
+const maxSyncedRecordBytes = 1 << 10
+
+// Synced is a live synced record: which node writes the Synced folders of
+// the container Name, its Owner, since which Generation, and the owner
+// before it, Previous, uuid.Nil for none.
+type Synced struct {
+	Name       string
+	Owner      uuid.UUID
+	Generation uint64
+	Previous   uuid.UUID
+}
+
+// SyncedAll returns every live synced record, sorted by container name (the
+// store lists a kind in key order). A record that Check refuses is an error
+// naming it.
+func SyncedAll(s *store.Store) ([]Synced, error) {
+	return checkedList(s, store.KindSynced, CheckedSynced)
+}
+
+// CheckedSynced decodes r, a live synced record, and returns it if it passes
+// Check: it is stored under a container's name, its owner is a node ID, its
+// generation counts from 1, and its previous owner is a node ID or empty.
+func CheckedSynced(r store.Record) (Synced, error) {
+	if err := checkEncodedSize(r, maxSyncedRecordBytes); err != nil {
+		return Synced{}, err
+	}
+	var rec pb.SyncedRecord
+	if err := proto.Unmarshal(r.Value, &rec); err != nil {
+		return Synced{}, fmt.Errorf("decode synced record %q: %w", r.Key.ID, err)
+	}
+	s, err := checkSynced(r.Key.ID, &rec)
+	if err != nil {
+		return Synced{}, fmt.Errorf("records: synced record %q: %w", r.Key.ID, err)
+	}
+	return s, nil
+}
+
+// checkSynced applies Check's rules of synced records to rec, stored under
+// name, and returns what it says.
+func checkSynced(name string, rec *pb.SyncedRecord) (Synced, error) {
+	if err := quadlet.CheckName(name); err != nil {
+		return Synced{}, err
+	}
+	owner, err := uuid.Parse(rec.GetOwner())
+	if err != nil {
+		return Synced{}, fmt.Errorf("its owner %q is not a node ID: %w", rec.GetOwner(), err)
+	}
+	if rec.GetGeneration() == 0 {
+		return Synced{}, errors.New("its generation is 0: generations count from 1")
+	}
+	s := Synced{Name: name, Owner: owner, Generation: rec.GetGeneration()}
+	if p := rec.GetPrevious(); p != "" {
+		if s.Previous, err = uuid.Parse(p); err != nil {
+			return Synced{}, fmt.Errorf("its previous owner %q is not a node ID: %w", p, err)
+		}
+	}
+	return s, nil
+}
+
+// NextSynced returns the synced record that makes node owner of the Synced
+// folders of the container name, after current, its record now, if ok: one
+// more generation, with current's owner as the previous one. With no record
+// yet, it is the first generation, with no previous owner.
+func NextSynced(name string, current Synced, ok bool, owner uuid.UUID) (store.Record, error) {
+	rec := &pb.SyncedRecord{Owner: owner.String(), Generation: 1}
+	if ok {
+		rec.Generation, rec.Previous = current.Generation+1, current.Owner.String()
+	}
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		return store.Record{}, fmt.Errorf("encode synced record %q: %w", name, err)
+	}
+	r := store.Record{Key: SyncedKey(name), Value: value}
+	if _, err := CheckedSynced(r); err != nil {
+		return store.Record{}, err
+	}
+	return r, nil
+}
+
+// SyncedKey is the store key of the synced record of the container name.
+func SyncedKey(name string) store.Key { return store.Key{Kind: store.KindSynced, ID: name} }

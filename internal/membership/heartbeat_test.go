@@ -177,6 +177,44 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 	}
 }
 
+// A heartbeat carries how far the sender's copies of Synced folders have
+// come, which the table hands out as copies of its own; one that names no
+// container or no folder is refused.
+func TestHeartbeatCarriesMirrors(t *testing.T) {
+	r := idle
+	r.Mirrors = []MirrorPosition{
+		{Container: "db", Folder: "/config", Generation: 3, Applied: 42},
+		{Container: "db", Folder: "/data", Generation: 3, Applied: 7, NotSynced: true},
+	}
+	hb := heartbeat(a, r, start)
+	got, _, err := decodeHeartbeat(wire(hb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, hb) {
+		t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+	}
+	for field, change := range map[string]func(*pb.HeartbeatMirror){
+		"mirrors[0].container": func(p *pb.HeartbeatMirror) { p.Container = "" },
+		"mirrors[0].folder":    func(p *pb.HeartbeatMirror) { p.Folder = "" },
+	} {
+		m := wire(hb)
+		change(m.GetMirrors()[0])
+		if _, _, err := decodeHeartbeat(m); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("an empty %s: err = %v, want one naming it", field, err)
+		}
+	}
+
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	p, _ := tb.Peer(a)
+	p.Mirrors[0].Applied = 0
+	if again, _ := tb.Peer(a); again.Mirrors[0].Applied != 42 {
+		t.Fatalf("changing a returned Peer's mirrors changed the table: %+v", again.Mirrors)
+	}
+}
+
 func TestEncodeRefusesBadWorkload(t *testing.T) {
 	for name, st := range map[string]workload.Status{
 		"state 0":        {Name: "web"},

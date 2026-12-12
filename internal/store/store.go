@@ -41,9 +41,12 @@ const (
 	// KindShare is the kind of a share, a folder on a node, that containers'
 	// Remote folders use, stored under its ID.
 	KindShare Kind = "share"
+	// KindSynced is the kind of the owner of a container's Synced folders,
+	// stored under the container's name and written only by the leader.
+	KindSynced Kind = "synced"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindSynced}
 
 // errSuperseded is returned by Put and Delete when the stored record wins
 // against the new one, because it is sticky or carries a later stamp.

@@ -53,12 +53,15 @@ const (
 )
 
 // The folders of containers' storage in the data directory: the Local folders
-// the node keeps for containers, and the mount points of the storage-client:
-// of containers' Local folders, and of shares.
+// the node keeps for containers, its copies of their Synced folders and
+// those folders' logs, and the mount points of the storage-client: of
+// containers' Local and Synced folders, and of shares.
 const (
-	localDir  = "local"
-	mountsDir = "mounts"
-	sharesDir = "shares"
+	localDir     = "local"
+	syncedDir    = "synced"
+	syncedLogDir = "synced-log"
+	mountsDir    = "mounts"
+	sharesDir    = "shares"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -204,12 +207,37 @@ func LocalFolder(dir, container, path string) string {
 	return filepath.Join(LocalDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
+// SyncedDir is the folder, in dir, of this node's copies of the Synced
+// folders of container, marked with the creation of the container they are
+// of, as LocalDir is.
+func SyncedDir(dir, container string) string {
+	return filepath.Join(dir, syncedDir, container)
+}
+
+// SyncedFolder is this node's copy, in dir, of path, a Synced path in
+// container, escaped as LocalFolder escapes a Local path.
+func SyncedFolder(dir, container, path string) string {
+	return filepath.Join(SyncedDir(dir, container), unit.UnitNamePathEscape(path))
+}
+
+// SyncedLogDir is the folder, in dir, of the logs of the Synced folders of
+// container: it goes with SyncedDir, and holds no mark of its own.
+func SyncedLogDir(dir, container string) string {
+	return filepath.Join(dir, syncedLogDir, container)
+}
+
+// SyncedLog is the folder, in dir, of the log of path, a Synced path in
+// container, and of how far this node's copy of it has come.
+func SyncedLog(dir, container, path string) string {
+	return filepath.Join(SyncedLogDir(dir, container), unit.UnitNamePathEscape(path))
+}
+
 // MountsDir is the folder, in dir, of the storage-client's mount points: a
 // folder for each container, holding one for each path.
 func MountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
 
-// MountPoint is where the storage-client, in dir, mounts path, a Local path
-// in container: its name is the path's bytes in hex.
+// MountPoint is where the storage-client, in dir, mounts path, a Local or
+// Synced path in container: its name is the path's bytes in hex.
 func MountPoint(dir, container, path string) string {
 	return filepath.Join(MountsDir(dir), container, hex.EncodeToString([]byte(path)))
 }

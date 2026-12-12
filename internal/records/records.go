@@ -369,6 +369,8 @@ func Check(r store.Record) error {
 		_, err = CheckedDevice(r)
 	case store.KindShare:
 		_, err = CheckedShare(r)
+	case store.KindSynced:
+		_, err = CheckedSynced(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

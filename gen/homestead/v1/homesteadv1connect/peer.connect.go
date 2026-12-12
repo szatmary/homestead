@@ -14,6 +14,8 @@ import (
 const (
 	// PeerServiceName is the fully-qualified name of the PeerService service.
 	PeerServiceName = "homestead.v1.PeerService"
+	// MirrorServiceName is the fully-qualified name of the MirrorService service.
+	MirrorServiceName = "homestead.v1.MirrorService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -40,6 +42,8 @@ const (
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
 	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
+	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
+	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 )
 
 var (
@@ -140,11 +144,11 @@ type PeerServiceClient interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase or share record changes. Every end of
-	// the stream carries a code: PermissionDenied once the caller is no longer
-	// an approved member, Unavailable when the responder's store closes or the
-	// responder stops, and FailedPrecondition from a worker, which holds no
-	// list to serve.
+	// a node, workload, assignment, erase, share or synced record changes.
+	// Every end of the stream carries a code: PermissionDenied once the caller
+	// is no longer an approved member, Unavailable when the responder's store
+	// closes or the responder stops, and FailedPrecondition from a worker,
+	// which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest) (PeerServiceMembersClientStream, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
@@ -254,11 +258,11 @@ type PeerServiceHandler interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase or share record changes. Every end of
-	// the stream carries a code: PermissionDenied once the caller is no longer
-	// an approved member, Unavailable when the responder's store closes or the
-	// responder stops, and FailedPrecondition from a worker, which holds no
-	// list to serve.
+	// a node, workload, assignment, erase, share or synced record changes.
+	// Every end of the stream carries a code: PermissionDenied once the caller
+	// is no longer an approved member, Unavailable when the responder's store
+	// closes or the responder stops, and FailedPrecondition from a worker,
+	// which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
@@ -520,4 +524,166 @@ func (h peerServiceHandler) issueSetupCode(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	return stream.Send(res)
+}
+
+var (
+	mirrorServiceApplySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Apply"),
+			Procedure:  MirrorServiceApplyProcedure,
+		}
+	})
+)
+
+// MirrorServiceClient is a client for the homestead.v1.MirrorService service.
+type MirrorServiceClient interface {
+	// Apply streams the changing calls of one Synced folder's log, in order,
+	// from the caller, its owner, to the responder's copy, which applies each
+	// through the same backend as the owner's. Every request names the same
+	// container and folder; the first may carry no call. The first response
+	// is the sequence the copy has applied, which the caller sends the calls
+	// after. The copy skips a call at or below that sequence of the same
+	// generation, applies the next, and answers again after each request's
+	// calls, and after each FSYNC or FSYNCDIR once it has synced the copy and
+	// saved its position: a sequence at or past a sync's has that sync on the
+	// copy's disk.
+	//
+	//   Refusal                                                Code
+	//   a request names another container or folder, or a      InvalidArgument
+	//     call that is no changing call
+	//   the caller is not the container's owner                PermissionDenied
+	//   this node keeps no copy of that Synced folder          NotFound
+	//   a call's generation isn't the current one, a call      FailedPrecondition
+	//     doesn't follow the copy's position, or applying it
+	//     fails: the copy differs from the owner's
+	//   the copy waits for the old data of its name to be      Unavailable
+	//     deleted, or the node is stopping
+	Apply(context.Context) (MirrorServiceApplyClientStream, error)
+}
+
+// NewMirrorServiceClient constructs a client for the homestead.v1.MirrorService service. Multiple
+// service clients may share a single connect.Client.
+func NewMirrorServiceClient(client *connect.Client) MirrorServiceClient {
+	return &mirrorServiceClient{client: client}
+}
+
+// MirrorServiceApplyClientStream is the client stream for the MirrorService's Apply RPC.
+type MirrorServiceApplyClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s MirrorServiceApplyClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s MirrorServiceApplyClientStream) Send(req *v1.MirrorServiceApplyRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s MirrorServiceApplyClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s MirrorServiceApplyClientStream) Receive() (*v1.MirrorServiceApplyResponse, error) {
+	var res v1.MirrorServiceApplyResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MirrorServiceApplyClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// MirrorServiceHandler is an implementation of the homestead.v1.MirrorService service.
+type MirrorServiceHandler interface {
+	// Apply streams the changing calls of one Synced folder's log, in order,
+	// from the caller, its owner, to the responder's copy, which applies each
+	// through the same backend as the owner's. Every request names the same
+	// container and folder; the first may carry no call. The first response
+	// is the sequence the copy has applied, which the caller sends the calls
+	// after. The copy skips a call at or below that sequence of the same
+	// generation, applies the next, and answers again after each request's
+	// calls, and after each FSYNC or FSYNCDIR once it has synced the copy and
+	// saved its position: a sequence at or past a sync's has that sync on the
+	// copy's disk.
+	//
+	//   Refusal                                                Code
+	//   a request names another container or folder, or a      InvalidArgument
+	//     call that is no changing call
+	//   the caller is not the container's owner                PermissionDenied
+	//   this node keeps no copy of that Synced folder          NotFound
+	//   a call's generation isn't the current one, a call      FailedPrecondition
+	//     doesn't follow the copy's position, or applying it
+	//     fails: the copy differs from the owner's
+	//   the copy waits for the old data of its name to be      Unavailable
+	//     deleted, or the node is stopping
+	Apply(context.Context, MirrorServiceApplyServerStream) error
+}
+
+// RegisterMirrorServiceHandler registers svc as the homestead.v1.MirrorService implementation on
+// server.
+func RegisterMirrorServiceHandler(server *connect.Server, svc MirrorServiceHandler) {
+	adapter := mirrorServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: mirrorServiceApplySpec(), Handler: adapter.apply},
+	)
+}
+
+// MirrorServiceApplyServerStream is the server stream for the MirrorService's Apply RPC.
+type MirrorServiceApplyServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s MirrorServiceApplyServerStream) Receive() (*v1.MirrorServiceApplyRequest, error) {
+	var req v1.MirrorServiceApplyRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MirrorServiceApplyServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MirrorServiceApplyServerStream) Send(res *v1.MirrorServiceApplyResponse) error {
+	return s.stream.Send(res)
+}
+
+// UnimplementedMirrorServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedMirrorServiceHandler struct{}
+
+func (UnimplementedMirrorServiceHandler) Apply(context.Context, MirrorServiceApplyServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Apply is not implemented")
+}
+
+type mirrorServiceClient struct {
+	client *connect.Client
+}
+
+func (c *mirrorServiceClient) Apply(ctx context.Context) (MirrorServiceApplyClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, mirrorServiceApplySpec())
+	if err != nil {
+		return MirrorServiceApplyClientStream{}, err
+	}
+	return MirrorServiceApplyClientStream{stream: stream}, nil
+}
+
+type mirrorServiceHandler struct{ svc MirrorServiceHandler }
+
+func (h mirrorServiceHandler) apply(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.Apply(ctx, MirrorServiceApplyServerStream{stream: stream})
 }
