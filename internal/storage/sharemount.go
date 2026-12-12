@@ -39,8 +39,9 @@ type shareState struct {
 	// files is the share while it is mounted and its connection works; nil
 	// otherwise.
 	files *shareFolder
-	// gen counts the mounts made: a container on an earlier one is mounted
-	// anew.
+	// gen counts the mounts made, and the leave: a container on an earlier
+	// mount is mounted anew, and what step found before a change isn't
+	// stored.
 	gen uint64
 	// failure is why the share isn't mounted, while files is nil; nil while
 	// it is still to be mounted.
@@ -90,33 +91,42 @@ func (s *shareMount) want(l *pb.ShareLogin) bool {
 	return true
 }
 
-// leave unmounts the share: its run ends once the mount has let go.
+// leave unmounts the share: its run ends once the mount has let go. It
+// counts as a change (gen), so a connection step makes meanwhile isn't
+// stored.
 func (s *shareMount) leave() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.leaving = true
-	s.st = shareState{gen: s.st.gen}
+	s.st = shareState{gen: s.st.gen + 1}
 	s.poke()
 }
 
-// set sets how the share's mount stands, and tells the containers' mounts.
-func (s *shareMount) set(st shareState) {
+// set sets how the share's mount stands, and tells the containers' mounts,
+// unless it has changed since gen, when step read it: then leave has poked
+// run to step again.
+func (s *shareMount) set(gen uint64, st shareState) {
 	s.mu.Lock()
+	if s.st.gen != gen {
+		s.mu.Unlock()
+		return
+	}
 	s.st = st
 	s.mu.Unlock()
 	s.c.pokeMounts()
 }
 
-// failed records f, why the share isn't mounted, keeping the count of its
-// mounts. f's error is logged whenever the detail or the problem changes.
-func (s *shareMount) failed(f *failure) {
+// failed records f, why the share isn't mounted, keeping gen, the count of
+// its mounts when step read it, as set does. f's error is logged whenever
+// the detail or the problem changes.
+func (s *shareMount) failed(gen uint64, f *failure) {
 	s.mu.Lock()
-	old, gen := s.st.failure, s.st.gen
+	old := s.st.failure
 	s.mu.Unlock()
 	if old == nil || old.detail != f.detail || !proto.Equal(old.share, f.share) {
 		s.c.log.Warn("storage: a share isn't mounted: "+f.detail, "share", s.id, "err", f.err)
 	}
-	s.set(shareState{gen: gen, failure: f})
+	s.set(gen, shareState{gen: gen, failure: f})
 }
 
 // run mounts and unmounts the share as it is wanted, until it is left out
@@ -153,7 +163,7 @@ func (s *shareMount) step() (done, again bool) {
 			}
 			if !p.unmounting {
 				// Unmounted from outside: its containers wait for a new mount.
-				s.set(shareState{gen: gen})
+				s.set(gen, shareState{gen: gen})
 			}
 		default:
 			if p.unmounting {
@@ -169,7 +179,7 @@ func (s *shareMount) step() (done, again bool) {
 			}
 			p.unmounting = true
 			if broken != nil {
-				s.failed(shareFailure(login, broken))
+				s.failed(gen, shareFailure(login, broken))
 			}
 			return false, false
 		}
@@ -179,12 +189,12 @@ func (s *shareMount) step() (done, again bool) {
 	}
 	files, err := s.c.connectShare(login, s.poke)
 	if err != nil {
-		s.failed(shareFailure(login, err))
+		s.failed(gen, shareFailure(login, err))
 		return false, true
 	}
 	server, err := mountAt(s.point, files, true, s.c.log)
 	if err != nil {
-		s.failed(&failure{detail: "can't set up " + login.GetName(), err: errors.Join(err, files.close())})
+		s.failed(gen, &failure{detail: "can't set up " + login.GetName(), err: errors.Join(err, files.close())})
 		return false, true
 	}
 	p := &mountedShare{files: files, ended: make(chan struct{})}
@@ -194,6 +204,6 @@ func (s *shareMount) step() (done, again bool) {
 		close(p.ended)
 		s.poke()
 	}()
-	s.set(shareState{files: files, gen: gen + 1})
+	s.set(gen, shareState{files: files, gen: gen + 1})
 	return false, false
 }

@@ -272,15 +272,35 @@ func TestSubfoldersOfAShareShareItsLogin(t *testing.T) {
 }
 
 // A mount isn't READY by the folders step found ready if want has changed
-// them since: its new folder isn't mounted yet.
+// them since, or the mount of their share has been released: its new folder
+// isn't mounted yet, or its share's mount is going.
 func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
-	m := &mount{wake: make(chan struct{}, 1), folders: []wantedFolder{{path: "/data"}}, st: &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}}
-	m.mu.Lock()
-	gen := m.gen
-	m.mu.Unlock()
-	m.want(wantedMount{folders: []wantedFolder{{path: "/data"}, {path: "/logs"}}})
-	m.ready(gen)
-	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
-		t.Errorf("READY by the folders before a want: the mount is %v, want PENDING", got)
+	media := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	for change, do := range map[string]func(m *mount){
+		"a folder is wanted":    func(m *mount) { m.want(wantedMount{folders: []wantedFolder{media, {path: "/logs"}}}) },
+		"its share is released": func(m *mount) { m.sharesLeft([]string{media.remote.GetShare().GetId()}) },
+	} {
+		m := &mount{wake: make(chan struct{}, 1), folders: []wantedFolder{media}, st: &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY}}
+		m.mu.Lock()
+		gen := m.gen
+		m.mu.Unlock()
+		do(m)
+		m.ready(gen)
+		if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
+			t.Errorf("READY by the folders found before %s: the mount is %v, want PENDING", change, got)
+		}
+	}
+}
+
+// A share's mount that has been left isn't set by what step found before:
+// a connection made meanwhile isn't given to the containers.
+func TestShareLeftKeepsNoConnectionMadeBefore(t *testing.T) {
+	c := newClient(shortDir(t), failingDialer{}, slog.New(slog.DiscardHandler))
+	s := c.newShareMount(remoteFolder("/media", "movies").GetShare())
+	gen := s.status().gen
+	s.leave()
+	s.set(gen, shareState{files: &shareFolder{}, gen: gen + 1})
+	if s.status().files != nil {
+		t.Error("a connection made as the share was left is stored")
 	}
 }

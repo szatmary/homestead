@@ -28,7 +28,7 @@ type mount struct {
 
 	mu      sync.Mutex
 	folders []wantedFolder // the folders wanted
-	gen     uint64         // counts the changes of folders
+	gen     uint64         // counts the changes of folders, and of their shares' mounts
 	leaving bool
 	st      *pb.StorageMountStatus
 
@@ -104,7 +104,8 @@ func (m *mount) want(w wantedMount) {
 
 // sharesLeft makes the mount PENDING if a folder of it is on one of the
 // shares whose IDs are ids, whose mounts are released: as want does, the
-// answer to the Sync that releases them doesn't say READY.
+// answer to the Sync that releases them doesn't say READY, and nor does a
+// step that found them ready before.
 func (m *mount) sharesLeft(ids []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,6 +115,7 @@ func (m *mount) sharesLeft(ids []string) {
 	for _, f := range m.folders {
 		if f.remote != nil && slices.Contains(ids, f.remote.GetShare().GetId()) {
 			m.pend()
+			m.gen++
 			m.poke()
 			return
 		}
@@ -145,10 +147,11 @@ func (m *mount) set(state pb.StorageMountState, detail string, shares []*pb.Stor
 	m.st.State, m.st.Detail, m.st.Shares = state, detail, shares
 }
 
-// ready makes the mount READY, unless it is leaving, or its folders have
-// changed since gen, when step read the ones it found ready: want has poked
-// run to step again. It is READY since now if a folder has been mounted
-// anew, as every folder is at first; otherwise since it was before.
+// ready makes the mount READY, unless it is leaving, or its folders or
+// their shares' mounts have changed since gen, when step read the ones it
+// found ready: want or sharesLeft has poked run to step again. It is READY
+// since now if a folder has been mounted anew, as every folder is at first;
+// otherwise since it was before.
 func (m *mount) ready(gen uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
