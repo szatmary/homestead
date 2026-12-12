@@ -367,7 +367,13 @@ func TestHasLine(t *testing.T) {
 
 func TestCheckPairedStorage(t *testing.T) {
 	const node = "PairedStorageNode=" + nodeA + "\n"
+	// A path names a mount point, the path in hex, and a folder, the path
+	// escaped as systemd escapes one into a unit name ('-' as \x2d): each name
+	// may be 255 bytes at most.
+	hexLimit, escapeLimit := "/"+strings.Repeat("a", 126), "/"+strings.Repeat("-", 63)
 	ok := map[string]Paired{
+		"[Homestead]\nPairedStorage=" + hexLimit + "\n" + node:                              {uuid.MustParse(nodeA), []string{hexLimit}},
+		"[Homestead]\nPairedStorage=" + escapeLimit + "\n" + node:                           {uuid.MustParse(nodeA), []string{escapeLimit}},
 		"[Homestead]\nCopies=1\nPairedStorage=/data\n" + node:                               {uuid.MustParse(nodeA), []string{"/data"}},
 		"[Homestead]\nPairedStorage=/data\nPairedStorage=/data/db\n" + node:                 {uuid.MustParse(nodeA), []string{"/data", "/data/db"}},
 		"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/srv/x:/other\n": {uuid.MustParse(nodeA), []string{"/data"}},
@@ -396,6 +402,8 @@ func TestCheckPairedStorage(t *testing.T) {
 		{"[Homestead]\nPairedStorage=/data:x\n" + node, 2, "PairedStorage=/data:x has a colon, which Volume= would split"},
 		{"[Homestead]\nPairedStorage=/data/%h\n" + node, 2, "PairedStorage=/data/%h has a % or $, which systemd would expand"},
 		{"[Homestead]\nPairedStorage=/data/${HOME}\n" + node, 2, "PairedStorage=/data/${HOME} has a % or $, which systemd would expand"},
+		{"[Homestead]\nPairedStorage=" + hexLimit + "a\n" + node, 2, "PairedStorage=" + hexLimit + "a is too long"},
+		{"[Homestead]\nPairedStorage=" + escapeLimit + "-\n" + node, 2, "PairedStorage=" + escapeLimit + "- is too long"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorage=/data\n" + node, 3, "PairedStorage=/data is set twice"},
 		{"[Homestead]\nPairedStorage=/data\n" + node + node, 4, "PairedStorageNode= is set twice"},
 		{"[Homestead]\nPairedStorage=/data\nPairedStorageNode=abc\n", 3, `PairedStorageNode= has "abc", which is not a node ID`},

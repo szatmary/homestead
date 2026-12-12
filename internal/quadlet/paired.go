@@ -5,8 +5,12 @@ import (
 	"path"
 	"strings"
 
+	"github.com/coreos/go-systemd/v22/unit"
 	"github.com/google/uuid"
 )
+
+// maxNameBytes is the most bytes a file name may hold, on Linux and macOS.
+const maxNameBytes = 255
 
 // Paired is the folder a container keeps its paths in on one node: the node,
 // and the container paths kept there, in file order. The zero Paired is a
@@ -31,7 +35,10 @@ type mount struct {
 // checkPairedPath returns why value, a PairedStorage= path, is no path to
 // keep, or "". The path ends up in the Volume= line that binds its mount
 // point, whose fields ':' separates, and in whose value systemd expands '%'
-// and '$' (%h, ${HOME}).
+// and '$' (%h, ${HOME}). It also names two files on a node, each of at most
+// maxNameBytes: its mount point, the path in hex, and its folder, the path
+// escaped as systemd escapes one into a unit name (nodefiles.PairedMountPoint
+// and PairedFolder).
 func checkPairedPath(value string) string {
 	switch {
 	case !path.IsAbs(value):
@@ -44,6 +51,8 @@ func checkPairedPath(value string) string {
 		return fmt.Sprintf("PairedStorage=%s has a colon, which Volume= would split", value)
 	case strings.ContainsAny(value, "%$"):
 		return fmt.Sprintf("PairedStorage=%s has a %% or $, which systemd would expand", value)
+	case 2*len(value) > maxNameBytes || len(unit.UnitNamePathEscape(value)) > maxNameBytes:
+		return fmt.Sprintf("PairedStorage=%s is too long", value)
 	}
 	return ""
 }
