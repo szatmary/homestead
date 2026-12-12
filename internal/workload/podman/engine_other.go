@@ -41,8 +41,8 @@ func (engine) FailedRun(context.Context, string, int) ([]string, error) {
 }
 
 // DevicesCheck shows nothing: no container runs, so none uses a device.
-func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, bool) {
-	return doctor.Check{}, false
+func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, []string, bool) {
+	return doctor.Check{}, nil, false
 }
 
 // PortStart returns 0: there is no low-port limit where no container runs.

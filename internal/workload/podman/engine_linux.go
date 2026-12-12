@@ -315,20 +315,21 @@ func (e *engine) deviceLines(shares []devices.Share, h uint32) (lines []string, 
 // deviceLines' verdict on each, so that it fails when a container would be
 // refused. Found says the first that applies: no device group is mapped; a
 // device the group can't open, with the fix; a device not here; any other
-// refusal; a host that can't be read.
-func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doctor.Check, bool) {
+// refusal; a host that can't be read. failing names the shares that fail, in
+// order: all of them, if the host has no device group or can't be read.
+func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (c doctor.Check, failing []string, shown bool) {
 	if len(shares) == 0 {
-		return doctor.Check{}, false
+		return doctor.Check{}, nil, false
 	}
-	c := doctor.Check{Name: "Devices"}
+	c = doctor.Check{Name: "Devices"}
 	if e.h.Load() == 0 {
 		c.Found, c.Fix = "no device group", doctor.InstallCommand
-		return c, true
+		return c, shareNames(shares), true
 	}
 	verdicts, err := e.judge(shares)
 	if err != nil {
 		c.Found = err.Error()
-		return c, true
+		return c, shareNames(shares), true
 	}
 	var closed, absent []string
 	var other error
@@ -341,7 +342,10 @@ func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doct
 			other = cmp.Or(other, v.find)
 		case !v.lack.None():
 			closed = append(closed, s.Name)
+		default:
+			continue
 		}
+		failing = append(failing, s.Name)
 	}
 	switch {
 	case len(closed) > 0:
@@ -354,7 +358,7 @@ func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doct
 		c.OK = true
 		c.Found = strings.Join(shareNames(shares), ", ")
 	}
-	return c, true
+	return c, failing, true
 }
 
 func shareNames(shares []devices.Share) []string {

@@ -36,20 +36,21 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 type Engine struct {
 	clock clock.Clock
 
-	mu        sync.Mutex
-	checks    []doctor.Check
-	files     map[string][]byte             // by container
-	paired    map[string]bool               // the containers whose files bind paired storage
-	units     map[string]workload.UnitState // by container
-	foreign   map[string]bool               // the containers whose files Homestead did not write
-	noUnit    map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
-	startsTo  map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
-	failures  map[string]failedRun          // by container
-	portStart uint16
-	portErr   error    // what PortStart returns besides
-	calls     []string // since the last Take: "Checks", "Installed", "Paired a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
-	during    map[string]func(ctx context.Context) error
-	devices   []devices.Device // what Devices returns
+	mu            sync.Mutex
+	checks        []doctor.Check
+	files         map[string][]byte             // by container
+	paired        map[string]bool               // the containers whose files bind paired storage
+	units         map[string]workload.UnitState // by container
+	foreign       map[string]bool               // the containers whose files Homestead did not write
+	noUnit        map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
+	startsTo      map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
+	failures      map[string]failedRun          // by container
+	portStart     uint16
+	failingShares []string // the shares DevicesCheck fails
+	portErr       error    // what PortStart returns besides
+	calls         []string // since the last Take: "Checks", "Installed", "Paired a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
+	during        map[string]func(ctx context.Context) error
+	devices       []devices.Device // what Devices returns
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -260,14 +261,30 @@ func (e *Engine) PortStart(ctx context.Context) (uint16, error) {
 	return e.portStart, e.portErr
 }
 
-// DevicesCheck is OK, and shows the names of shares, if there are any. It is
-// not recorded: it only reads.
-func (e *Engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doctor.Check, bool) {
-	names := make([]string, len(shares))
-	for i, s := range shares {
-		names[i] = s.Name
+// DevicesCheck is OK, and shows the names of shares, if there are any, unless
+// SetFailingShares names one of them: then it fails, saying it can't open
+// those. It is not recorded: it only reads.
+func (e *Engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doctor.Check, []string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var names, failing []string
+	for _, s := range shares {
+		names = append(names, s.Name)
+		if slices.Contains(e.failingShares, s.Name) {
+			failing = append(failing, s.Name)
+		}
 	}
-	return doctor.Check{Name: "Devices", OK: true, Found: strings.Join(names, ", ")}, len(shares) > 0
+	if failing != nil {
+		return doctor.Check{Name: "Devices", Found: "can't open " + strings.Join(failing, ", "), Fix: doctor.FixCommand}, failing, true
+	}
+	return doctor.Check{Name: "Devices", OK: true, Found: strings.Join(names, ", ")}, nil, len(shares) > 0
+}
+
+// SetFailingShares makes DevicesCheck fail the shares named, from now on.
+func (e *Engine) SetFailingShares(names ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.failingShares = names
 }
 
 // Devices returns what SetDevices set; none until then. It is not recorded:
