@@ -72,7 +72,7 @@ type Node struct {
 type Device struct {
 	Kind Kind
 	// Name is the USB product string, the GPU's maker, or the sysfs name,
-	// with control characters dropped.
+	// with control and format characters dropped.
 	Name string
 	// Path is its directory in sysfs, relative to /sys/devices.
 	Path string

@@ -500,6 +500,22 @@ func TestReadRefused(t *testing.T) {
 	}
 }
 
+// A name from the hardware loses its control and format characters, as a
+// right-to-left override, and the space around it, so that it shows safely
+// at root's prompt.
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		" \x1b[2JUPS\t":         "[2JUPS",
+		"USB\u202Egnp.exe":      "USBgnp.exe",
+		"zero\u200Bwidth\uFEFF": "zerowidth",
+		"Ultra Fit":             "Ultra Fit",
+	} {
+		if got := printable(in); got != want {
+			t.Errorf("printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // An entry whose device goes as it is read is left out; the rest are listed.
 func TestReadSkipsVanished(t *testing.T) {
 	got := read(t,

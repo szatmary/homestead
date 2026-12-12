@@ -700,11 +700,12 @@ func field(uevent, key string) string {
 	return ""
 }
 
-// printable returns s, a name from the hardware, without its control
-// characters and the space around it, so that it shows safely in a terminal.
+// printable returns s, a name from the hardware, without its control and
+// format characters, as a right-to-left override, and the space around it,
+// so that it shows safely in a terminal.
 func printable(s string) string {
 	return strings.TrimSpace(strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
 			return -1
 		}
 		return c
