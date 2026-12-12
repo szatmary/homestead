@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/transport"
@@ -322,6 +323,32 @@ func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 		return Peer{}, false
 	}
 	return e.peer(), true
+}
+
+// DeviceListings returns the devices that count of each of nodes, in order
+// (the devices design, 7.6): this node's are own, and count as connected;
+// a peer's are those its latest heartbeat reports, if it is connected, or
+// was last heard from less than away ago, marked connected or not. A peer
+// heard from longer ago, or never, lists none.
+func (t *Table) DeviceListings(nodes []uuid.UUID, own []devices.Device, away time.Duration) []devices.Listing {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	var ls []devices.Listing
+	for _, id := range nodes {
+		if id == t.self {
+			ls = append(ls, devices.Listing{Node: id, Connected: true, Devices: own})
+			continue
+		}
+		e := t.peers[id]
+		if e == nil || !e.seen {
+			continue
+		}
+		if connected := e.connected(now); connected || now.Sub(e.lastSeen) < away {
+			ls = append(ls, devices.Listing{Node: id, Connected: connected, Devices: slices.Clone(e.hb.Devices)})
+		}
+	}
+	return ls
 }
 
 // Forget removes node id, its address and the usage samples its heartbeats

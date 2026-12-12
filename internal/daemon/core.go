@@ -380,9 +380,12 @@ type Core struct {
 	wroteLeading atomic.Bool
 	// listening happens once this node's port first listens, in its first
 	// run of its tasks (runRole, awaitPort); sampled, once it has its first
-	// usage sample (setUsage), which its heartbeats wait for.
-	listening *event
-	sampled   *event
+	// usage sample (setUsage); devicesRead, once its first read of its
+	// devices has worked or failed (readDevices). Its heartbeats wait for
+	// both (heartbeatReady).
+	listening   *event
+	sampled     *event
+	devicesRead *event
 
 	// reconciler runs this node's containers, one for the Core's life, which
 	// each run of the node's tasks runs (runWorkloads): what it reports, and
@@ -446,6 +449,7 @@ func NewCore(cfg Config) (*Core, error) {
 		sealDue:           make(chan struct{}, 1),
 		listening:         newEvent(),
 		sampled:           newEvent(),
+		devicesRead:       newEvent(),
 		samples:           failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		unreadable:        newUnreadableLog(cfg.Log),
 		keyFailures:       failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),

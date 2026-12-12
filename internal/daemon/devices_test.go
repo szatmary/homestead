@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -11,8 +13,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/logtest"
@@ -46,7 +51,8 @@ func writeDevice(t *testing.T, core *Core, s devices.Share) {
 }
 
 // The listings a pass places by are this node's, each connected peer's, and
-// each that has been away for less than placement.MoveAfter, marked so.
+// each that has been away for less than placement.MoveAfter, marked so; a
+// node never heard from lists none.
 func TestDeviceListingsAway(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -54,20 +60,22 @@ func TestDeviceListingsAway(t *testing.T) {
 	core.readDevices(t.Context())
 	worker := addWorker(t, core, "worker")
 	core.Table().Observe(membership.Heartbeat{From: worker, Report: membership.Report{Tier: 3, Devices: []devices.Device{rtlSDR}}, Wall: fake.Now()})
+	nodes := []placement.Node{{ID: core.ID()}, {ID: worker}, {ID: uuid.New()}}
 
-	self := placement.Node{ID: core.ID(), Connected: true}
 	mine := devices.Listing{Node: core.ID(), Connected: true, Devices: []devices.Device{intelGPU}}
-	for name, tc := range map[string]struct {
-		peer placement.Node
-		want []devices.Listing
+	theirs := devices.Listing{Node: worker, Connected: true, Devices: []devices.Device{rtlSDR}}
+	for _, step := range []struct {
+		name    string
+		advance time.Duration
+		want    []devices.Listing
 	}{
-		"connected":     {placement.Node{ID: worker, Connected: true}, []devices.Listing{mine, {Node: worker, Connected: true, Devices: []devices.Device{rtlSDR}}}},
-		"away a while":  {placement.Node{ID: worker, DisconnectedFor: placement.MoveAfter - time.Second}, []devices.Listing{mine, {Node: worker, Devices: []devices.Device{rtlSDR}}}},
-		"away too long": {placement.Node{ID: worker, DisconnectedFor: placement.MoveAfter}, []devices.Listing{mine}},
-		"never heard":   {placement.Node{ID: uuid.New(), Connected: true}, []devices.Listing{mine}},
+		{"connected", 0, []devices.Listing{mine, theirs}},
+		{"away a while", placement.MoveAfter - time.Second, []devices.Listing{mine, {Node: worker, Devices: []devices.Device{rtlSDR}}}},
+		{"away for MoveAfter", time.Second, []devices.Listing{mine}},
 	} {
-		if got := core.deviceListings([]placement.Node{self, tc.peer}); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: deviceListings = %+v, want %+v", name, got, tc.want)
+		fake.Advance(step.advance)
+		if got := core.deviceListings(nodes); !reflect.DeepEqual(got, step.want) {
+			t.Errorf("%s: deviceListings = %+v, want %+v", step.name, got, step.want)
 		}
 	}
 }
@@ -151,29 +159,38 @@ func (e *flakyDevices) Devices(ctx context.Context) ([]devices.Device, error) {
 	return e.Engine.Devices(ctx)
 }
 
+// flakyCore returns a Core that has bootstrapped a cluster, whose engine's
+// Devices fails while the returned engine's fail is set, and which logs to
+// the returned lines, from after the bootstrap.
+func flakyCore(t *testing.T, fake *clock.Fake) (*Core, *flakyDevices, *logtest.Lines) {
+	t.Helper()
+	lines := &logtest.Lines{}
+	cfg := testConfig(t.TempDir(), fake)
+	e := &flakyDevices{Engine: workloadtest.New(fake)}
+	cfg.Engine, cfg.Log = e, slog.New(lines)
+	core, err := NewCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := core.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	lines.Take()
+	return core, e, lines
+}
+
 // This node's report carries the devices of its latest read that worked: a
 // read that fails keeps them, and is logged once, at Warn; the next that
 // works, at Info.
 func TestSelfStatusDevices(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
-		lines := &logtest.Lines{}
-		cfg := testConfig(t.TempDir(), fake)
-		e := &flakyDevices{Engine: workloadtest.New(fake)}
-		cfg.Engine, cfg.Log = e, slog.New(lines)
-		core, err := NewCore(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := core.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-		if err := core.Bootstrap("first"); err != nil {
-			t.Fatal(err)
-		}
-		lines.Take()
+		core, e, lines := flakyCore(t, fake)
 
 		e.SetDevices([]devices.Device{intelGPU})
 		startTask(t, "sampleDevices", core.sampleDevices)
@@ -199,5 +216,63 @@ func TestSelfStatusDevices(t *testing.T) {
 			t.Errorf("SelfReport().Devices = %+v, want %+v", got, want)
 		}
 		lines.Want(t, "INFO reading this node's devices works again")
+	})
+}
+
+// countingPeer is a peer's PeerServiceClient that counts the heartbeats sent
+// to it, and answers none. A heartbeat runner calls nothing else.
+type countingPeer struct {
+	pbconnect.PeerServiceClient
+	sent *atomic.Int32
+}
+
+func (p countingPeer) Heartbeat(context.Context, *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+	p.sent.Add(1)
+	return nil, connect.Errorf(connect.CodeUnavailable, "the peer is not there")
+}
+
+// No heartbeat goes out before this node has tried its first read of its
+// devices, which its heartbeats carry: neither the runner's own
+// (sendHeartbeats), nor the answer to a peer's (afterHeartbeatReady). A read
+// that fails counts as tried.
+func TestHeartbeatsWaitForTheFirstDeviceRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, e, _ := flakyCore(t, fake)
+		worker := addWorker(t, core, "worker")
+		if err := core.Table().Hint(membership.PeerAddr{ID: worker, Addr: "worker.test:7443"}); err != nil {
+			t.Fatal(err)
+		}
+		var sent atomic.Int32
+		clients := func(string) pbconnect.PeerServiceClient { return countingPeer{sent: &sent} }
+		runner := membership.NewRunner(core.Table(), fake, 7443, clients, core.heartbeatStatus, slog.New(slog.DiscardHandler))
+		core.setUsage(nodeinfo.Usage{At: start})
+
+		startTask(t, "sendHeartbeats", func(ctx context.Context) error { return core.sendHeartbeats(ctx, runner) })
+		answered := make(chan struct{})
+		peers := core.afterHeartbeatReady(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { close(answered) }))
+		go peers.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))
+		fake.Advance(2 * membership.Interval)
+		synctest.Wait()
+		if n := sent.Load(); n != 0 {
+			t.Errorf("before the first read of the devices, %d heartbeats went out", n)
+		}
+		select {
+		case <-answered:
+			t.Error("before the first read of the devices, a peer's heartbeat was answered")
+		default:
+		}
+
+		e.fail.Store(true)
+		core.readDevices(t.Context())
+		synctest.Wait()
+		if sent.Load() == 0 {
+			t.Error("once the first read of the devices failed, no heartbeat went out")
+		}
+		select {
+		case <-answered:
+		default:
+			t.Error("once the first read of the devices failed, a peer's heartbeat was not answered")
+		}
 	})
 }

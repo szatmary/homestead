@@ -119,10 +119,10 @@ type sight struct {
 
 // deviceSight is what a view's rows of devices are made from (deviceRows).
 type deviceSight struct {
-	listings map[uuid.UUID][]devices.Device // the devices each node reported last (reportedDevices)
-	shares   []devices.Share                // every share, by name
-	users    map[string][]string            // the containers whose definition names each share, by name
-	names    map[uuid.UUID]string           // the name of each node
+	listings []devices.Listing    // the devices that count (deviceListings)
+	shares   []devices.Share      // every share, by name
+	users    map[string][]string  // the containers whose definition names each share, by name
+	names    map[uuid.UUID]string // the name of each node
 }
 
 // deviceSight returns what the rows of the devices of recs' nodes are made
@@ -137,7 +137,7 @@ func (s nodesService) deviceSight(recs []*pb.NodeRecord, self membership.Report)
 	if err != nil {
 		return deviceSight{}, err
 	}
-	d := deviceSight{listings: s.reportedDevices(recs, self), shares: shares, users: map[string][]string{}, names: map[uuid.UUID]string{}}
+	d := deviceSight{listings: s.deviceListings(recs, self), shares: shares, users: map[string][]string{}, names: map[uuid.UUID]string{}}
 	for _, w := range ws {
 		for _, name := range w.Devices {
 			d.users[name] = append(d.users[name], w.Name)

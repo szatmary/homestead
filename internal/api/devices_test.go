@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -98,6 +100,9 @@ func TestShareDevice(t *testing.T) {
 	if got := len(n.shares(t)); got != 3 {
 		t.Errorf("after the refusals, the store holds %d shares, want 3", got)
 	}
+
+	n.clk.Advance(placement.MoveAfter)
+	wantCode(t, "a node away for MoveAfter", share(worker.String(), camera.Path, "camera"), connect.CodeNotFound, "no device at "+camera.Path+" on this node")
 }
 
 // UnshareDevice deletes a share; a name no share has is NotFound.
@@ -162,11 +167,16 @@ func wantRows(t *testing.T, what string, got, want []*pb.NodeDevice) {
 
 // A node's rows are its devices, each with the share that matches it there
 // and the containers that name it, and a note where one applies; then each
-// share made there that matches no device anywhere.
+// share made there that matches no device anywhere. An away node's report
+// of a device loses to a connected one's.
 func TestDeviceRows(t *testing.T) {
-	a, b := uuid.New(), uuid.New()
-	label := func(id uuid.UUID) string { return map[uuid.UUID]string{a: "node-a", b: "node-b"}[id] }
-	listings := map[uuid.UUID][]devices.Device{a: {intelGPU, zigbee, dog, rtlSDR}, b: {rtlSDR}}
+	a, b, away := uuid.New(), uuid.New(), uuid.New()
+	label := func(id uuid.UUID) string { return map[uuid.UUID]string{a: "node-a", b: "node-b", away: "away"}[id] }
+	listings := []devices.Listing{
+		{Node: a, Connected: true, Devices: []devices.Device{intelGPU, zigbee, dog, rtlSDR}},
+		{Node: b, Connected: true, Devices: []devices.Device{rtlSDR}},
+		{Node: away, Devices: []devices.Device{rtlSDR}},
+	}
 	shares := []devices.Share{
 		{Name: "camera", Node: b, Path: camera.Path, Many: true},
 		devices.NewShare("gpu", a, intelGPU, nil),
@@ -211,4 +221,43 @@ func TestViewShowsDevices(t *testing.T) {
 	wantRows(t, "the rows of this node", v.nodes[0].GetDevices(), []*pb.NodeDevice{
 		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"jellyfin", "plex"}},
 	})
+}
+
+// A node's devices count while it is connected, or away for less than
+// placement.MoveAfter. A board that dies holding a stick, which is then
+// plugged into another node, lists none once it has been away that long:
+// the connected node's report of the stick has no rival, shared or not.
+func TestViewCountsAwayNodes(t *testing.T) {
+	n := newFakeNode(t)
+	dead, live := uuid.New(), uuid.New()
+	n.addNode(t, dead, "dead", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, live, "live", pb.NodeState_NODE_STATE_APPROVED)
+	n.hear(dead, membership.Report{Devices: []devices.Device{rtlSDR}})
+	s := nodesService{node: n, history: nodeinfo.NewHistory()}
+	rowsOf := func(node uuid.UUID) []*pb.NodeDevice {
+		t.Helper()
+		v, err := s.view()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, nd := range v.nodes {
+			if nd.GetId() == node.String() {
+				return nd.GetDevices()
+			}
+		}
+		t.Fatalf("the view has no node %s", node)
+		return nil
+	}
+
+	n.clk.Advance(placement.MoveAfter - time.Second)
+	wantRows(t, "a node away for less than MoveAfter", rowsOf(dead), []*pb.NodeDevice{{Device: devices.DeviceToProto(rtlSDR)}})
+
+	n.clk.Advance(time.Second)
+	n.hear(live, membership.Report{Devices: []devices.Device{rtlSDR}})
+	wantRows(t, "a node away for MoveAfter", rowsOf(dead), nil)
+	wantRows(t, "the connected node, its stick not shared", rowsOf(live), []*pb.NodeDevice{{Device: devices.DeviceToProto(rtlSDR)}})
+
+	n.writeShare(t, devices.Share{Name: "sdr", Node: dead, Vendor: "0bda", Product: "2838", Serial: "00000001"})
+	wantRows(t, "a node away for MoveAfter, where the stick was shared", rowsOf(dead), nil)
+	wantRows(t, "the connected node, its stick shared", rowsOf(live), []*pb.NodeDevice{{Device: devices.DeviceToProto(rtlSDR), Share: "sdr"}})
 }
