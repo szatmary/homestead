@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -66,24 +67,15 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 			f.Lines = append(f.Lines, err.Error())
 			continue
 		}
-		var found []Device
-		for _, d := range list {
-			if s.Matches(d) {
-				found = append(found, d)
-			}
-		}
+		d, err := s.Find(list)
 		switch {
-		case len(found) == 0:
-			f.Lines = append(f.Lines, fmt.Sprintf("%s: not plugged in here", s.Name))
+		case errors.Is(err, ErrAbsent):
+			f.Lines = append(f.Lines, s.Name+": not plugged in here")
 			continue
-		case len(found) > 1:
-			f.Lines = append(f.Lines, fmt.Sprintf("%s matches %d devices here", s.Name, len(found)))
-			continue
-		case found[0].Refused != "":
-			f.Lines = append(f.Lines, fmt.Sprintf("%s: can't be shared: %s", s.Name, found[0].Refused))
+		case err != nil:
+			f.Lines = append(f.Lines, err.Error())
 			continue
 		}
-		d := found[0]
 		given[d.Path] = true
 		for _, n := range d.Nodes {
 			held[n.Path] = true

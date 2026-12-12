@@ -258,28 +258,21 @@ func (e *engine) deviceLines(shares []devices.Share, h uint32) (lines []string, 
 		return nil, nil, err
 	}
 	for _, s := range shares {
-		var found []devices.Device
-		for _, d := range list {
-			if s.Matches(d) {
-				found = append(found, d)
-			}
-		}
+		d, find := s.Find(list)
 		switch {
-		case len(found) == 0:
+		case errors.Is(find, devices.ErrAbsent):
 			return nil, fmt.Errorf("waiting for the device %s", s.Name), nil
-		case len(found) > 1:
-			return nil, fmt.Errorf("%s matches %d devices here", s.Name, len(found)), nil
-		case found[0].Refused != "":
-			return nil, fmt.Errorf("%s: can't be shared: %s", s.Name, found[0].Refused), nil
+		case find != nil:
+			return nil, find, nil
 		}
-		lack, err := host.Lacks(found[0])
+		lack, err := host.Lacks(d)
 		if err != nil {
 			return nil, nil, err
 		}
 		if !lack.None() {
 			return nil, fmt.Errorf("can't open %s: sudo homestead fix", s.Name), nil
 		}
-		lines = append(lines, devices.Lines(s, found[0])...)
+		lines = append(lines, devices.Lines(s, d)...)
 	}
 	return lines, nil, nil
 }
