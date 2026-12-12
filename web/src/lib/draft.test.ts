@@ -329,6 +329,32 @@ describe("WorkloadDraft", () => {
       expect(h.draft.problems).toEqual([]);
     });
 
+    it("keeps the File tab's problems while the user types, until the next answer replaces them", async () => {
+      vi.useFakeTimers();
+      const h = harness();
+      h.draft.show("file");
+      h.draft.editFile(RAW);
+      await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+      nth(h.fileCalls, 0).answer.resolve(answer);
+      await vi.advanceTimersByTimeAsync(0);
+
+      const typed = RAW.replace("AddDevice=/dev/dri/renderD128\n", "");
+      h.draft.editFile(typed);
+      expect(h.draft.problems.map((p) => p.message)).toEqual(LEFT_OUT);
+      expect(await h.draft.fileToSave()).toBeNull();
+      await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+      nth(h.fileCalls, 1).answer.resolve({ ...answer, leftOut: [{ line: 3, message: MOVED }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.draft.problems.map((p) => p.message)).toEqual([MOVED]);
+      expect(h.draft.file).toBe(typed);
+
+      h.draft.editFile("[Container]\nImage=nginx\n");
+      await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+      nth(h.fileCalls, 2).answer.resolve(fieldsWith("nginx"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.draft.problems).toEqual([]);
+    });
+
     it("takes the file left at once while the Form tab shows", async () => {
       const h = harness();
       h.draft.loadFile(RAW);

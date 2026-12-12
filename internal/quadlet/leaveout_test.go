@@ -146,6 +146,22 @@ func TestLeaveOutANamedVolumeWithNoPathToKeep(t *testing.T) {
 	}
 }
 
+// A named volume's path is read as mountOf reads every mount: a value of one
+// field, which refuseVolume never calls a named volume now, has that field
+// as its path, and reading it never panics.
+func TestNamedVolumePathIsMountOfs(t *testing.T) {
+	lines, _ := parse([]byte("[Container]\nVolume=/data\nVolume=data\n"))
+	for i, want := range map[int]struct {
+		path string
+		ok   bool
+	}{1: {"/data", true}, 2: {"data", false}} {
+		path, ok := namedVolumePath(lines[i], refusal{i, "Volume=" + lines[i].value, namedVolume})
+		if path != want.path || ok != want.ok {
+			t.Errorf("namedVolumePath(%s) = %q, %v; want %q, %v", lines[i].value, path, ok, want.path, want.ok)
+		}
+	}
+}
+
 func TestLeaveOutKeepsAFileWithNothingRefused(t *testing.T) {
 	for _, file := range []string{string(containerWith("Volume=/srv/media:/media")), withStartOrder} {
 		out, leftOut := leftFile(t, file)
