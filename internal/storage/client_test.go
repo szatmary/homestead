@@ -226,3 +226,21 @@ func TestConnectShareWaitsBeforeTryingAgain(t *testing.T) {
 		t.Errorf("a new password dialed %d times in all, want twice", n)
 	}
 }
+
+// A folder to mount anew makes a mount PENDING at once, so that the Sync
+// that asks for it never answers READY before it is mounted; a share's new
+// password, used at its next connection, doesn't.
+func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
+	media := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	m := &mount{wake: make(chan struct{}, 1), folders: []wantedFolder{media}, st: &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY}}
+	repassed := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	repassed.remote.Share.Password = "new"
+	m.want(wantedMount{folders: []wantedFolder{repassed}})
+	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
+		t.Errorf("after a new password, the mount is %v, want READY", got)
+	}
+	m.want(wantedMount{folders: []wantedFolder{{path: "/data"}, repassed}})
+	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
+		t.Errorf("after a path is added, the mount is %v, want PENDING", got)
+	}
+}

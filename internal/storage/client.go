@@ -290,6 +290,16 @@ func sameFolder(a, b wantedFolder) bool {
 	return a.path == b.path && proto.Equal(a.remote, b.remote)
 }
 
+// sameMount reports whether a mount of a serves b too: the same Local
+// folder, or the same share's same subfolder. A share's new password or
+// name makes no new mount: it is used as the share is next connected to.
+func sameMount(a, b wantedFolder) bool {
+	if a.path != b.path || (a.remote == nil) != (b.remote == nil) {
+		return false
+	}
+	return a.remote == nil || sameShare(a.remote, b.remote)
+}
+
 // checkMount returns m, checked: a container name, and its folders' paths in
 // the container, each once, and each Remote folder's share and subfolder by
 // the rules of shares and quadlet.
@@ -370,20 +380,10 @@ type mountedPath struct {
 	ended      chan struct{} // closed once the server has ended
 }
 
-// serves reports whether p serves the folder that folders want at its path,
-// and can: the same Local folder, or the same share's same subfolder, whose
-// connection works. A share's new password or name makes no new folder: it
-// is used as the share is next connected to.
+// serves reports whether p serves a folder that folders want (sameMount),
+// and can: its backend has no problem.
 func (p *mountedPath) serves(folders []wantedFolder) bool {
-	i := slices.IndexFunc(folders, func(w wantedFolder) bool { return w.path == p.folder.path })
-	if i < 0 || p.files.problem() != nil {
-		return false
-	}
-	w := folders[i]
-	if w.remote == nil || p.folder.remote == nil {
-		return w.remote == nil && p.folder.remote == nil
-	}
-	return sameShare(w.remote, p.folder.remote)
+	return p.files.problem() == nil && slices.ContainsFunc(folders, func(w wantedFolder) bool { return sameMount(p.folder, w) })
 }
 
 func (c *client) newMount(w wantedMount) *mount {
@@ -411,12 +411,20 @@ func (m *mount) poke() {
 }
 
 // want sets the folders w asks for, unless the mount is leaving or has them
-// already.
+// already. A folder to mount anew makes the mount PENDING at once: the
+// answer to the Sync that asks for it never says READY before it is mounted,
+// so its container isn't started without it.
 func (m *mount) want(w wantedMount) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.leaving || slices.EqualFunc(m.folders, w.folders, sameFolder) {
 		return
+	}
+	for _, f := range w.folders {
+		if !slices.ContainsFunc(m.folders, func(old wantedFolder) bool { return sameMount(old, f) }) {
+			m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil
+			break
+		}
 	}
 	m.folders = w.folders
 	m.poke()
