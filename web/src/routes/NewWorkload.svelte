@@ -7,8 +7,8 @@
   import type { ClusterStore } from "../lib/state.svelte";
   import type { HeldView } from "../lib/workloads.svelte";
 
-  // store gives the nodes a container may be limited to, and view, once it
-  // arrives, the shares its folders may be kept on.
+  // store gives the nodes a container may be limited to, and view the shares
+  // its folders may be kept on: the editor waits for the first view.
   let {
     view,
     workloads,
@@ -18,7 +18,11 @@
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
 <h1>New container</h1>
-<WorkloadEditor {workloads} approved={store.approved} shares={view?.shares ?? []} workload={null} />
+{#if view === undefined}
+  <p class="hint">Loading…</p>
+{:else}
+  <WorkloadEditor {workloads} approved={store.approved} shares={view.shares} workload={null} />
+{/if}
 
 <style>
   .back {

@@ -323,6 +323,7 @@
         <select aria-label="Folder {i + 1} kept on" bind:value={folder.share} onchange={onedit}>
           <option value="">Local</option>
           {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+          {#if shares.length === 0}<option value="remote" disabled>Remote</option>{/if}
           {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
         {#if folder.share !== ""}
@@ -338,8 +339,12 @@
       </div>
     {/each}
     <button type="button" onclick={addFolder}>Add a folder</button>
-    <p class="hint">Local stays on the node it runs on. A new node starts empty.</p>
-    {#if shares.length > 0}<p class="hint">Keep databases Local.</p>{/if}
+    <p class="hint">Local: on this node only</p>
+    {#if shares.length > 0}
+      <p class="hint">Remote: not for databases</p>
+    {:else if fields.folders.length > 0}
+      <p class="hint"><a href="#/storage">Add a share in Storage</a></p>
+    {/if}
   </fieldset>
 </fieldset>
 

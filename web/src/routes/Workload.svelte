@@ -58,7 +58,7 @@
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
 
-{#if workload === undefined}
+{#if view === undefined || workload === undefined}
   <NoContainer loading={view === undefined} {name} />
 {:else}
   {@const fields = workload.fields}
@@ -136,7 +136,7 @@
     <p class="hint">reading the image's platforms</p>
   {/if}
 
-  {#if !removed}<WorkloadEditor {workloads} approved={store.approved} shares={view?.shares ?? []} {workload} />{/if}
+  {#if !removed}<WorkloadEditor {workloads} approved={store.approved} shares={view.shares} {workload} />{/if}
 {/if}
 
 {#if moving}

@@ -1,7 +1,8 @@
 <!-- The Storage tab: the shares on other machines that containers' folders
      use (public.proto, SharesService), which it adds, edits and removes, with
      the containers that use each, and why a node can't, if so. A share in
-     use can't be removed. -->
+     use can't be removed: its Remove button is greyed, and described by the
+     containers that use it. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
@@ -12,6 +13,8 @@
   // view is undefined until the first view arrives.
   let { view, shares }: { view: HeldView | undefined; shares: Client<typeof SharesService> } = $props();
 
+  const uid = $props.id();
+
   // The share the dialog edits, or "new" while it adds one.
   let editing = $state.raw<Share | "new" | null>(null);
   let removing = $state.raw<Share | null>(null);
@@ -21,7 +24,7 @@
   <h1>Storage</h1>
   <button type="button" class="primary" onclick={() => (editing = "new")}>Add a share</button>
 </div>
-<p class="hint">SMB shares on a NAS or a Mac, for containers' folders.</p>
+<p class="hint">Shares on a NAS or Mac</p>
 
 {#if view === undefined}
   <p class="hint">Loading…</p>
@@ -31,23 +34,27 @@
   <table>
     <thead>
       <tr>
-        <th scope="col">Name</th><th scope="col">Where</th><th scope="col">User</th><th scope="col">Used by</th><th></th>
+        <th scope="col">Name</th>
+        <th scope="col">Where</th>
+        <th scope="col">User</th>
+        <th scope="col" id="{uid}-used-by">Used by</th>
+        <th scope="col"><span class="visually-hidden">Actions</span></th>
       </tr>
     </thead>
     <tbody>
-      {#each view.shares as s (s.id)}
+      {#each view.shares as s, i (s.id)}
         <tr>
           <td><bdi>{s.name}</bdi></td>
           <td><bdi>{s.machine}/{s.share}</bdi></td>
           <td><bdi>{s.user}</bdi></td>
-          <td><bdi>{s.usedBy.join(", ")}</bdi></td>
+          <td id="{uid}-users-{i}"><bdi>{s.usedBy.join(", ")}</bdi></td>
           <td class="actions">
             <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
             <button
               type="button"
               class="danger"
               aria-label="Remove {s.name}"
-              title={s.usedBy.length > 0 ? "In use" : undefined}
+              aria-describedby={s.usedBy.length > 0 ? `${uid}-used-by ${uid}-users-${i}` : undefined}
               disabled={s.usedBy.length > 0}
               onclick={() => (removing = s)}
             >

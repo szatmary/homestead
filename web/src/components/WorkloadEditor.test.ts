@@ -771,7 +771,7 @@ describe("WorkloadEditor", () => {
 
   describe("folders", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
-    const HINT = "Local stays on the node it runs on. A new node starts empty.";
+    const HINT = "Local: on this node only";
     const MEDIA_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
     const MEDIA = create(ShareSchema, { id: MEDIA_ID, name: "Media", machine: "nas.example", share: "media", user: "alice" });
 
@@ -798,12 +798,28 @@ describe("WorkloadEditor", () => {
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: ["/data"] });
     });
 
-    it("offers no share and no database hint while there is none", async () => {
+    it("waits for the view, whose shares a folder may be kept on, before the new container's editor", async () => {
+      const feed = renderEditor("#/workloads/new", undefined);
+      expect(await screen.findByText("Loading…")).toBeTruthy();
+      expect(screen.queryByLabelText("Image")).toBeNull();
+      const view = viewOf();
+      view.shares = [MEDIA];
+      feed.push(watchMessage(view));
+      await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
+      const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
+      expect([...where.options].map((o) => o.text)).toEqual(["Local", "Media"]);
+    });
+
+    it("offers Remote greyed, with a way to add a share, while there is none", async () => {
       renderEditor("#/workloads/new", viewOf());
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
-      expect([...where.options].map((o) => o.text)).toEqual(["Local"]);
-      expect(screen.queryByText("Keep databases Local.")).toBeNull();
+      expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
+        ["Local", false],
+        ["Remote", true],
+      ]);
+      expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
+      expect(screen.queryByText("Remote: not for databases")).toBeNull();
     });
 
     it("keeps a folder on a share's subfolder, which the next file carries", async () => {
@@ -813,7 +829,8 @@ describe("WorkloadEditor", () => {
       renderEditor("#/workloads/new", view, { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-      expect(screen.getByText("Keep databases Local.")).toBeTruthy();
+      expect(screen.getByText("Remote: not for databases")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
       expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
       await fireEvent.input(folderBox(1), { target: { value: "/media" } });
       await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: MEDIA_ID } });

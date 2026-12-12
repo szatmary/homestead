@@ -45,6 +45,12 @@ function box(label: string): HTMLInputElement {
   return within(dialog()).getByLabelText(label) as HTMLInputElement;
 }
 
+// passwordHint returns the text the password box is described by.
+function passwordHint(): string | null {
+  const id = box("Password").getAttribute("aria-describedby");
+  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+}
+
 afterEach(() => {
   location.hash = "";
 });
@@ -53,6 +59,21 @@ describe("Storage", () => {
   it("says when there are no shares", async () => {
     renderStorage(create(WorkloadsViewSchema, {}));
     expect(await screen.findByText("No shares yet.")).toBeTruthy();
+  });
+
+  it("says what shares are for, and names SMB only in the Add dialog's title", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
+    expect(await screen.findByText("Shares on a NAS or Mac")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("SMB");
+    await fireEvent.click(screen.getByRole("button", { name: "Add a share" }));
+    expect(within(dialog()).getByRole("heading", { name: "Add an SMB share" })).toBeTruthy();
+  });
+
+  it("gives the column of buttons a header, which only a screen reader reads", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
+    const headers = await screen.findAllByRole("columnheader");
+    expect(headers.map((h) => h.textContent)).toEqual(["Name", "Where", "User", "Used by", "Actions"]);
+    expect(headers[4]?.querySelector(".visually-hidden")?.textContent).toBe("Actions");
   });
 
   it("lists each share with where it is and its user", async () => {
@@ -68,10 +89,10 @@ describe("Storage", () => {
     const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
-    expect(within(dialog()).queryByText("Leave empty to keep it.")).toBeNull();
+    expect(passwordHint()).toBeNull();
     await fireEvent.input(box("Name"), { target: { value: "Media" } });
-    await fireEvent.input(box("Machine"), { target: { value: "nas.example" } });
-    await fireEvent.input(box("Share"), { target: { value: "media" } });
+    await fireEvent.input(box("Computer name or address"), { target: { value: "nas.example" } });
+    await fireEvent.input(box("Shared folder name"), { target: { value: "media" } });
     await fireEvent.input(box("User"), { target: { value: "alice" } });
     await fireEvent.input(box("Password"), { target: { value: "pw" } });
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
@@ -101,13 +122,24 @@ describe("Storage", () => {
     const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
-    expect(box("Machine").value).toBe("nas.example");
+    expect(box("Computer name or address").value).toBe("nas.example");
     expect(box("Password").value).toBe("");
-    expect(within(dialog()).getByText("Leave empty to keep it.")).toBeTruthy();
-    await fireEvent.input(box("Machine"), { target: { value: "192.0.2.20" } });
+    expect(passwordHint()).toBe("Empty keeps it");
+    await fireEvent.input(box("Shared folder name"), { target: { value: "films" } });
+    expect(passwordHint()).toBe("Empty keeps it");
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", machine: "192.0.2.20", password: "" });
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", share: "films", password: "" });
+  });
+
+  it("asks for the password again for another computer or user", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
+    await fireEvent.input(box("Computer name or address"), { target: { value: "192.0.2.20" } });
+    expect(passwordHint()).toBe("Password needed");
+    await fireEvent.input(box("Computer name or address"), { target: { value: "nas.example" } });
+    await fireEvent.input(box("User"), { target: { value: "bob" } });
+    expect(passwordHint()).toBe("Password needed");
   });
 
   it("shows the containers that use a share, which can't be removed then, and each node's problem", async () => {
@@ -124,7 +156,10 @@ describe("Storage", () => {
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("jellyfin, sonarr");
     expect(rows[1]?.textContent).toBe("hub1: wrong user or password");
-    expect((screen.getByRole("button", { name: "Remove Media" }) as HTMLButtonElement).disabled).toBe(true);
+    const remove = screen.getByRole("button", { name: "Remove Media" }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    // Why it can't be removed is on the page, and is the button's description.
+    expect(screen.getByRole("button", { name: "Remove Media", description: "Used by jellyfin, sonarr" })).toBe(remove);
   });
 
   it("removes a share once asked", async () => {
