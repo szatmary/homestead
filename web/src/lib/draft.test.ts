@@ -284,6 +284,81 @@ describe("WorkloadDraft", () => {
     expect(h.draft.ignored).toEqual([]);
   });
 
+  describe("a file with lines Homestead refuses", () => {
+    const RAW = "[Container]\nImage=nginx\nVolume=data:/data\nAddDevice=/dev/dri/renderD128\n\n[Install]\nWantedBy=default.target\n";
+    const LEFT = "[Container]\nImage=nginx\n\n[Install]\nWantedBy=default.target\n\n[Homestead]\nPairedStorage=/data\n";
+    const MOVED = "Volume=data:/data: moved to Storage";
+    const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
+    const LEFT_OUT = [MOVED, PICK];
+    const answer: FieldsAnswer = {
+      fields: { image: "nginx", copies: 1, failover: Failover.MOVE, pairedPaths: ["/data"] },
+      ignored: [{ line: 4, message: "[Install] is ignored" }],
+      leftOut: [
+        { line: 3, message: MOVED },
+        { line: 4, message: PICK },
+      ],
+      file: LEFT,
+    };
+
+    it("keeps the File tab's text while it shows, and takes the file left when the Form tab shows", async () => {
+      vi.useFakeTimers();
+      const h = harness();
+      h.draft.show("file");
+      h.draft.editFile(RAW);
+      await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
+      nth(h.fileCalls, 0).answer.resolve(answer);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.draft.form.pairedPaths).toEqual(["/data"]);
+      expect(h.draft.file).toBe(RAW);
+      // The text holds the lines, so saving it would be refused; the ignored
+      // lines are the file left's, which the File tab does not hold yet.
+      expect(h.draft.problems.map((p) => [p.line, p.message])).toEqual([
+        [3, MOVED],
+        [4, PICK],
+      ]);
+      expect(h.draft.ignored).toEqual([]);
+
+      h.draft.show("form");
+      expect(h.draft.file).toBe(LEFT);
+      expect(h.draft.leftOut.map((p) => p.message)).toEqual(LEFT_OUT);
+      expect(h.draft.ignored.map((p) => p.line)).toEqual([4]);
+      expect(h.draft.problems).toEqual([]);
+      expect(await h.draft.fileToSave()).toBe(LEFT);
+      h.draft.show("file");
+      expect(h.draft.file).toBe(LEFT);
+      expect(h.draft.problems).toEqual([]);
+    });
+
+    it("takes the file left at once while the Form tab shows", async () => {
+      const h = harness();
+      h.draft.loadFile(RAW);
+      (await asked(h.fileCalls, 0)).answer.resolve(answer);
+      await vi.waitFor(() => expect(h.draft.file).toBe(LEFT));
+      expect(h.draft.leftOut.map((p) => p.message)).toEqual(LEFT_OUT);
+      expect(await h.draft.fileToSave()).toBe(LEFT);
+    });
+
+    it("forgets the lines left out once the file is edited again, and keeps the text an answer without any gives", async () => {
+      const h = harness();
+      h.draft.loadFile(RAW);
+      (await asked(h.fileCalls, 0)).answer.resolve(answer);
+      await vi.waitFor(() => expect(h.draft.leftOut).toHaveLength(2));
+      h.draft.form.image = "nginx:1";
+      h.draft.formEdited();
+      expect(h.draft.leftOut).toHaveLength(2);
+      (await asked(h.formCalls, 0)).answer.resolve({ file: LEFT.replace("nginx", "nginx:1") });
+      await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+      h.draft.show("file");
+      h.draft.editFile("[Container]\nImage=nginx:2\n");
+      expect(h.draft.leftOut).toEqual([]);
+      h.draft.show("form");
+      (await asked(h.fileCalls, 1)).answer.resolve(fieldsWith("nginx:2"));
+      await vi.waitFor(() => expect(h.draft.form.image).toBe("nginx:2"));
+      expect(h.draft.file).toBe("[Container]\nImage=nginx:2\n");
+      expect(h.draft.leftOut).toEqual([]);
+    });
+  });
+
   it("saves the File tab's text as it is", async () => {
     const h = harness();
     h.draft.show("file");

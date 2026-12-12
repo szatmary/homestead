@@ -202,18 +202,23 @@
   {/if}
 {/snippet}
 
-<!-- A note, not an error: the file saves as it is. -->
-{#snippet ignoredList(ignored: readonly WorkloadProblem[])}
-  {#if ignored.length > 0}
-    <div class="ignored" role="status">
-      <p class="hint">Homestead ignores these lines:</p>
-      <ul>
-        {#each ignored as note}
-          <li><bdi>{problemText(note)}</bdi></li>
+<!-- Notes, not errors, under their heading: the lines Homestead ignores, which
+     the file saves with, and those it left out of the file the form shows. -->
+{#snippet noteList(id: string, heading: string, notes: readonly string[])}
+  {#if notes.length > 0}
+    <div class="notes" role="status">
+      <p class="hint" {id}>{heading}</p>
+      <ul aria-labelledby={id}>
+        {#each notes as note}
+          <li><bdi>{note}</bdi></li>
         {/each}
       </ul>
     </div>
   {/if}
+{/snippet}
+
+{#snippet ignoredList()}
+  {@render noteList(`${uid}-ignored`, "Homestead ignores these lines:", draft.ignored.map(problemText))}
 {/snippet}
 
 {#if name === null}
@@ -253,7 +258,8 @@
           {@render problemList(draft.fileProblems)}
         {:else}
           {@render problemList(draft.formProblems)}
-          {@render ignoredList(draft.ignored)}
+          {@render noteList(`${uid}-left-out`, "Left out", draft.leftOut.map((entry) => entry.message))}
+          {@render ignoredList()}
           <WorkloadForm
             bind:fields={draft.form}
             approved={store.approved}
@@ -282,9 +288,9 @@
         ></textarea>
         <!-- Announced as they change, and read with the File box. -->
         <div id="{uid}-file-problems" aria-live="polite">
-          {@render problemList(draft.fileProblems)}
+          {@render problemList(draft.problems)}
         </div>
-        {@render ignoredList(draft.ignored)}
+        {@render ignoredList()}
         {#if dropError}<p class="error" role="alert"><bdi>{dropError}</bdi></p>{/if}
         <p class="hint">Drop a .container file here to load it.</p>
       {/if}
@@ -335,7 +341,7 @@
     color: var(--bad-text);
   }
 
-  .ignored ul {
+  .notes ul {
     margin: 0.25rem 0 0.75rem;
     padding-left: 1.25rem;
   }

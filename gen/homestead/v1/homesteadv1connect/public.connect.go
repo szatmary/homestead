@@ -1473,7 +1473,8 @@ type WorkloadsServiceClient interface {
 	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
 	// FieldsFromFile reads the form's fields out of a file. A file with
 	// problems is not an error: the problems come back, and the fields are
-	// empty. Access: read.
+	// empty. Lines Homestead refuses are no problem: they are taken out, and
+	// the fields come back with the file they leave. Access: read.
 	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
 	// FileFromFields makes the file for the form's fields, by editing
 	// current_file when it is given, so that every line the fields do not
@@ -1553,7 +1554,8 @@ type WorkloadsServiceHandler interface {
 	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
 	// FieldsFromFile reads the form's fields out of a file. A file with
 	// problems is not an error: the problems come back, and the fields are
-	// empty. Access: read.
+	// empty. Lines Homestead refuses are no problem: they are taken out, and
+	// the fields come back with the file they leave. Access: read.
 	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
 	// FileFromFields makes the file for the form's fields, by editing
 	// current_file when it is given, so that every line the fields do not

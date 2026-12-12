@@ -69,28 +69,50 @@ func setOf(keys ...string) map[string]bool {
 // where Homestead keeps its own files: no volume or mount may reach one, or a
 // directory above it.
 func Allow(file []byte, dataDirs ...string) error {
-	lines, problems := parse(file)
-	var refused Problems
-	refused = append(refused, problems...)
-	refusedSection := map[string]bool{}
-	for _, l := range lines {
-		switch l.kind {
-		case kindHeader:
-			if l.section == homesteadSection || l.section == "Container" || l.section == installSection || otherKeys[l.section] != nil || refusedSection[l.section] {
-				continue
-			}
-			refusedSection[l.section] = true
-			refused = append(refused, Problem{l.number, fmt.Sprintf("[%s] is not allowed: a container definition may only have [Unit], [Service], [Container] and [Homestead]", l.section)})
-		case kindAssignment:
-			if reason := refuseKey(l, dataDirs); reason != "" {
-				refused = append(refused, Problem{l.number, reason})
-			}
-		}
+	lines, refused := parse(file)
+	for _, r := range refusals(lines, dataDirs) {
+		refused = append(refused, r.problem(lines))
 	}
 	if len(refused) == 0 {
 		return nil
 	}
 	slices.SortStableFunc(refused, func(a, b Problem) int { return a.Line - b.Line })
+	return refused
+}
+
+// refusal is a line Allow refuses: what it refuses there, and why.
+type refusal struct {
+	at     int    // the index of the line in its file's lines
+	what   string // its key, as K=, with its value, as K=V, when the value is refused, or its section's header
+	reason string
+}
+
+func (r refusal) problem(lines []line) Problem {
+	return Problem{lines[r.at].number, notAllowed(r.what, r.reason)}
+}
+
+func notAllowed(what, reason string) string { return what + " is not allowed: " + reason }
+
+// refusals returns the lines of lines that Allow refuses, in order: each
+// assignment it refuses, and the first header of each section it refuses,
+// whose lines go with that header.
+func refusals(lines []line, dataDirs []string) []refusal {
+	var refused []refusal
+	refusedSection := map[string]bool{}
+	for i, l := range lines {
+		switch l.kind {
+		case kindHeader:
+			if l.section == homesteadSection || l.section == containerSection || l.section == installSection || otherKeys[l.section] != nil || refusedSection[l.section] {
+				continue
+			}
+			refusedSection[l.section] = true
+			refused = append(refused, refusal{i, "[" + l.section + "]", "a container definition may only have [Unit], [Service], [Container] and [Homestead]"})
+		case kindAssignment:
+			if what, reason := refuseKey(l, dataDirs); reason != "" {
+				refused = append(refused, refusal{i, what, reason})
+			}
+		}
+	}
 	return refused
 }
 
@@ -129,28 +151,36 @@ func WithoutIgnored(file []byte) []byte {
 	return out
 }
 
-// refuseKey returns the message for the assignment l, or "" if it is allowed.
-func refuseKey(l line, dataDirs []string) string {
+// useDevice is why AddDevice= is refused: a container is given a device by
+// the name it is shared as, with Device=.
+const useDevice = "use Device="
+
+// refuseKey returns why Allow refuses the assignment l, and what it refuses:
+// the key, as K=, or the key with its value, as K=V, when the value is
+// refused. reason is "" if l is allowed.
+func refuseKey(l line, dataDirs []string) (what, reason string) {
+	key := l.key + "="
 	switch l.section {
 	case homesteadSection:
-		return ""
-	case "Container":
-		if !containerKeys[l.key] {
-			if idMapKeys[l.key] {
-				return fmt.Sprintf("%s= is not allowed: it conflicts with UserNS=auto, which Homestead sets", l.key)
-			}
-			return fmt.Sprintf("%s= is not allowed: Homestead does not let a container use it without root", l.key)
+	case containerSection:
+		switch {
+		case l.key == "AddDevice":
+			return key, useDevice
+		case idMapKeys[l.key]:
+			return key, "it conflicts with UserNS=auto, which Homestead sets"
+		case !containerKeys[l.key]:
+			return key, "Homestead does not let a container use it without root"
 		}
 		if reason := refuseValue(l.key, l.value, dataDirs); reason != "" {
-			return fmt.Sprintf("%s=%s is not allowed: %s", l.key, l.value, reason)
+			return key + l.value, reason
 		}
 	default:
 		// Sections that are not allowed are refused at their header.
 		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] && !ignoredUnitKey(l) {
-			return fmt.Sprintf("%s= is not allowed: only %s may be set in [%s]", l.key, strings.Join(sortedKeys(keys), ", "), l.section)
+			return key, fmt.Sprintf("only %s may be set in [%s]", strings.Join(sortedKeys(keys), ", "), l.section)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -267,6 +297,10 @@ func refuseMount(value string, dataDirs []string) string {
 // through Device=, which shares it with containers.
 const devSource = "a source under /dev: use Device="
 
+// namedVolume is why a source that is no path, the name of a volume, is
+// refused: paired storage keeps a container's data instead.
+const namedVolume = "a named volume is not supported: use PairedStorage="
+
 // refuseSource returns why src may not be the source of a volume or a bind
 // mount, or "".
 func refuseSource(src string, dataDirs []string) string {
@@ -274,7 +308,7 @@ func refuseSource(src string, dataDirs []string) string {
 	case strings.ContainsAny(src, "%$"):
 		return "a source may not hold % or $"
 	case !strings.Contains(src, "/"):
-		return "a named volume is not supported: use an absolute path"
+		return namedVolume
 	case !strings.HasPrefix(src, "/"):
 		return "a source must be an absolute path"
 	}
@@ -322,7 +356,7 @@ func AllowResolved(file []byte, resolve func(path string) (string, error)) error
 			reason = devSource
 		}
 		if reason != "" {
-			refused = append(refused, Problem{l.number, fmt.Sprintf("%s=%s is not allowed: %s", l.key, l.value, reason)})
+			refused = append(refused, Problem{l.number, notAllowed(l.key+"="+l.value, reason)})
 		}
 	}
 	if len(refused) == 0 {

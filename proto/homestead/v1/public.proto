@@ -741,7 +741,8 @@ service WorkloadsService {
   rpc Move(WorkloadsServiceMoveRequest) returns (WorkloadsServiceMoveResponse);
   // FieldsFromFile reads the form's fields out of a file. A file with
   // problems is not an error: the problems come back, and the fields are
-  // empty. Access: read.
+  // empty. Lines Homestead refuses are no problem: they are taken out, and
+  // the fields come back with the file they leave. Access: read.
   rpc FieldsFromFile(WorkloadsServiceFieldsFromFileRequest) returns (WorkloadsServiceFieldsFromFileResponse);
   // FileFromFields makes the file for the form's fields, by editing
   // current_file when it is given, so that every line the fields do not
@@ -791,8 +792,8 @@ message WorkloadFields {
   // with all_nodes: the failover a number of copies would have.
   Failover failover = 9;
   // The container paths kept in a folder on one node, and that node's ID
-  // (paired_node, empty without paths). The container stops while that node
-  // is down.
+  // (paired_node, empty without paths, and read from a file that names no
+  // node yet). The container stops while that node is down.
   repeated string paired_paths = 10;
   string paired_node = 11;
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
@@ -961,6 +962,15 @@ message WorkloadsServiceFieldsFromFileResponse {
   repeated WorkloadSetting file_only = 2;
   repeated WorkloadProblem problems = 3; // in line order, the whole file's last; empty when the file is read
   repeated WorkloadProblem ignored = 4; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
+  // The lines taken out of the file, as Homestead refuses them, in line
+  // order: each at its line in the file as sent, its message the line's text
+  // and what became of it, such as "Volume=data:/config: moved to Storage".
+  // A section Homestead refuses goes whole, with one entry, at its header.
+  repeated WorkloadProblem left_out = 5;
+  // The file without the lines left_out lists, with a PairedStorage= line in
+  // [Homestead] for each named volume's path; set only when left_out is not
+  // empty. fields, file_only and ignored are this file's.
+  string file = 6;
 }
 
 message WorkloadsServiceFileFromFieldsRequest {

@@ -3,7 +3,9 @@
 // either. The page has no quadlet code of its own: WorkloadsService reads
 // the fields out of a file (FieldsFromFile), and writes the file for the
 // fields (FileFromFields) by editing the file the editor holds, so that every
-// line no field names stays as it was.
+// line no field names stays as it was. FieldsFromFile reads a file with lines
+// Homestead refuses without them, and gives the file they leave: the Form
+// tab is that file's, so the editor takes it once the Form tab shows.
 
 import { create } from "@bufbuild/protobuf";
 import type { Client } from "@connectrpc/connect";
@@ -172,6 +174,14 @@ export class WorkloadDraft {
   // file was last read, or as the API gave them for the stored container or the
   // file the fields made. Not problems: they never stop a save.
   ignored = $state.raw<readonly WorkloadProblem[]>([]);
+  // The lines the latest read of the file took out, as Homestead refuses
+  // them, each with what became of it, until the File tab is edited again.
+  leftOut = $state.raw<readonly WorkloadProblem[]>([]);
+  // The file those lines leave, which the fields are of, and its ignored
+  // lines: it waits while the File tab shows, whose text is never replaced
+  // as the user types, and becomes the file once the Form tab shows. Null
+  // when none waits.
+  #left = $state.raw<{ file: string; ignored: readonly WorkloadProblem[] } | null>(null);
   // What is wrong with the fields, as they were last written to a file.
   // While there is anything, the file is the last one written from fields
   // with none.
@@ -211,15 +221,19 @@ export class WorkloadDraft {
     return this.#problemsOf(this.tab);
   }
 
-  // Shows tab, and converts at once if it is out of date.
+  // Shows tab, and converts at once if it is out of date. The Form tab takes
+  // the file its fields are of.
   show(tab: Tab): void {
     this.tab = tab;
+    if (tab === "form") this.#takeLeft();
     if (this.outOfDate) void this.#convert();
   }
 
   // The user typed in the File tab, which now holds text.
   editFile(text: string): void {
     this.file = text;
+    this.leftOut = [];
+    this.#left = null;
     this.#edited("file");
     this.dirty = true;
   }
@@ -301,10 +315,22 @@ export class WorkloadDraft {
   }
 
   // What is wrong with the definition on tab: the file's problems, which
-  // leave the form no fields either, then the form's.
+  // leave the form no fields either, then the form's. The File tab's text,
+  // while it holds lines Homestead refuses, has those as its problems: a
+  // save of it would be refused.
   #problemsOf(tab: Tab): readonly WorkloadProblem[] {
+    if (tab === "file" && this.#left !== null) return this.leftOut;
     if (tab === "file" || this.fileProblems.length > 0) return this.fileProblems;
     return this.formProblems;
+  }
+
+  // The file the fields are of, without the lines Homestead refuses, becomes
+  // the file, if one waits.
+  #takeLeft(): void {
+    if (this.#left === null) return;
+    this.file = this.#left.file;
+    this.ignored = this.#left.ignored;
+    this.#left = null;
   }
 
   #edited(tab: Tab): void {
@@ -328,6 +354,8 @@ export class WorkloadDraft {
     this.fileProblems = [];
     this.formProblems = [];
     this.ignored = [];
+    this.leftOut = [];
+    this.#left = null;
     this.error = null;
   }
 
@@ -359,17 +387,26 @@ export class WorkloadDraft {
 
   // Reads the form's fields out of the file. The file replaces the form, so
   // the form's problems go, whether the file has problems of its own or not.
+  // The fields of a file with lines Homestead refuses are of the file they
+  // leave, which the Form tab takes.
   async #readFields(revision: number): Promise<void> {
     const answer = await this.#client.fieldsFromFile({ file: this.file });
     if (!this.#current(revision)) return;
     this.fileProblems = answer.problems;
     this.formProblems = [];
-    this.ignored = answer.ignored;
+    this.leftOut = answer.leftOut;
+    if (answer.leftOut.length > 0) {
+      this.#left = { file: answer.file, ignored: answer.ignored };
+      this.ignored = [];
+    } else {
+      this.ignored = answer.ignored;
+    }
     if (answer.problems.length === 0) {
       this.form = formOf(required(answer.fields, "the fields of a file with no problems"));
       this.fileOnly = answer.fileOnly;
     }
     this.edited = null;
+    if (this.tab === "form") this.#takeLeft();
   }
 
   // Writes the file for the form's fields, by editing the file the editor

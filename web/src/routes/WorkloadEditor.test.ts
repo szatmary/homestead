@@ -818,6 +818,61 @@ describe("WorkloadEditor", () => {
     });
   });
 
+  describe("a file with lines Homestead refuses", () => {
+    const IMAGE = "docker.io/jellyfin/jellyfin:latest";
+    const RAW = `[Container]\nImage=${IMAGE}\nVolume=jellyfin-config:/config\nAddDevice=/dev/dri/renderD128\n`;
+    const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nPairedStorage=/config\n`;
+    const MOVED = "Volume=jellyfin-config:/config: moved to Storage";
+    const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
+    const answer = (): FieldsAnswer => ({
+      fields: { image: IMAGE, copies: 1, failover: Failover.MOVE, pairedPaths: ["/config"] },
+      leftOut: [
+        { line: 3, message: MOVED },
+        { line: 4, message: PICK },
+      ],
+      file: LEFT,
+    });
+
+    it("keeps the File tab's text while it shows, listing the lines as its problems", async () => {
+      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer });
+      await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+      await typeFile(RAW);
+      expect(await screen.findByText(`line 3: ${MOVED}`)).toBeTruthy();
+      expect(screen.getByText(`line 4: ${PICK}`)).toBeTruthy();
+      expect(fileBox().value).toBe(RAW);
+      expect(saveButton().disabled).toBe(true);
+    });
+
+    it("opens the form on the file left, listing what was left out, and the File tab shows that file", async () => {
+      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer });
+      await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+      await typeFile(RAW);
+      await fireEvent.click(tab("Form"));
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      expect(screen.queryByText("Fix the file first:")).toBeNull();
+      expect((screen.getByLabelText("Path 1") as HTMLInputElement).value).toBe("/config");
+      const list = screen.getByRole("list", { name: "Left out" });
+      expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([MOVED, PICK]);
+      expect(saveButton().disabled).toBe(false);
+      await fireEvent.click(tab("File"));
+      expect(fileBox().value).toBe(LEFT);
+      expect(screen.queryByText(`line 3: ${MOVED}`)).toBeNull();
+    });
+
+    it("saves the file left from the form", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer, create: createCall });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.click(tab("File"));
+      await typeFile(RAW);
+      await fireEvent.click(tab("Form"));
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+      expect(createCall.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: LEFT });
+    });
+  });
+
   it("notes the ignored lines of the container it opens", async () => {
     renderEditor(
       "#/workloads/whoami/edit",

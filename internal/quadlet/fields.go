@@ -36,7 +36,8 @@ type Fields struct {
 	Failover Failover
 	Devices  []string // the shares it names in Device=, in order
 	// PairedPaths are the container paths kept in a folder on PairedNode, the
-	// ID of that node; both are empty for none.
+	// ID of that node; both are empty for none. PairedNode is empty too,
+	// read from a file that names no node yet (FieldsFromFile).
 	PairedPaths []string
 	PairedNode  string
 }
@@ -89,10 +90,11 @@ type modelVar struct {
 	env EnvVar
 }
 
-// readModel reads file as fields. It applies the file rules of Check, then
-// the rules only the form needs. Its error is Problems.
+// readModel reads file as fields. It applies the file rules of Check, but
+// lets paired storage name no node yet, as the form's Kept on chooses one
+// (nodeOptional), then the rules only the form needs. Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, def, problems := checkFile(file)
+	lines, def, problems := checkFile(file, nodeOptional)
 	placement := def.Placement
 	m := &model{lines: lines, image: -1, exec: -1, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1, pairedNode: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
@@ -100,8 +102,9 @@ func readModel(file []byte) (*model, error) {
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
-	if len(def.Paired.Paths) > 0 {
-		m.fields.PairedPaths, m.fields.PairedNode = def.Paired.Paths, def.Paired.Node.String()
+	m.fields.PairedPaths = def.Paired.Paths
+	if def.Paired.Node != uuid.Nil {
+		m.fields.PairedNode = def.Paired.Node.String()
 	}
 	for i, l := range lines {
 		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
@@ -169,8 +172,9 @@ func readModel(file []byte) (*model, error) {
 }
 
 // FieldsFromFile reads the form's fields out of file, with the settings
-// that exist only in the file. Its error is Problems; on error the fields
-// are zero.
+// that exist only in the file. It reads paired storage that names no node
+// yet, which Check refuses, as the form chooses one. Its error is Problems;
+// on error the fields are zero.
 func FieldsFromFile(file []byte) (Fields, []Setting, error) {
 	m, err := readModel(file)
 	if err != nil {
@@ -542,22 +546,30 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editPaired(e, f)...)
+	e.addToHomestead(h.header, h.last, added)
+}
+
+// addToHomestead adds the lines texts to the [Homestead] section: after
+// last, the index of the section's last assignment, or else after header,
+// that of its first header; with neither, both -1, into a new section at
+// the file's end, after a blank line.
+func (e *editor) addToHomestead(header, last int, texts []string) {
 	switch {
-	case len(added) == 0:
-	case h.last >= 0:
-		for _, text := range added {
-			e.add(h.last, text)
+	case len(texts) == 0:
+	case last >= 0:
+		for _, text := range texts {
+			e.add(last, text)
 		}
-	case h.header >= 0:
-		for _, text := range added {
-			e.add(h.header, text)
+	case header >= 0:
+		for _, text := range texts {
+			e.add(header, text)
 		}
 	default:
-		last := len(m.lines) - 1
-		e.add(last, "")
-		e.add(last, "["+homesteadSection+"]")
-		for _, text := range added {
-			e.add(last, text)
+		end := len(e.lines) - 1
+		e.add(end, "")
+		e.add(end, "["+homesteadSection+"]")
+		for _, text := range texts {
+			e.add(end, text)
 		}
 	}
 }
