@@ -38,10 +38,11 @@ import (
 // read directly.
 
 // RunClient runs the storage-client of the node whose data directory is
-// dataDir until ctx ends. Then it unmounts everything, and lets each record
-// go once nothing uses its mounts. The mounts and mount points an earlier
-// client left are cleared as it starts (clearDeadMounts).
-func RunClient(ctx context.Context, dataDir string, log *slog.Logger) error {
+// dataDir, which reaches other nodes through d, until ctx ends. Then it
+// unmounts everything, and lets each record go once nothing uses its mounts.
+// The mounts and mount points an earlier client left are cleared as it
+// starts (clearDeadMounts).
+func RunClient(ctx context.Context, dataDir string, d transport.Dialer, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func RunClient(ctx context.Context, dataDir string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	c := newClient(dataDir, log)
+	c := newClient(dataDir, d, log)
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
 	mux := http.NewServeMux()
@@ -135,13 +136,13 @@ type client struct {
 
 var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
-func newClient(dir string, log *slog.Logger) *client {
+func newClient(dir string, d transport.Dialer, log *slog.Logger) *client {
 	creds := &credentials{dir: dir}
 	return &client{
 		dir:     dir,
 		log:     log,
 		handles: newHandleSource(),
-		nodes:   newNodeClients(creds.certificate, creds.verifier),
+		nodes:   newNodeClients(d, creds.certificate, creds.verifier),
 		mounts:  map[string]*mount{},
 	}
 }

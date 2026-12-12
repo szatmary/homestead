@@ -129,8 +129,8 @@ func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error 
 // over HTTP/2 on TCP, which every remote shares.
 type nodeClients struct{ quic, tcp *http.Client }
 
-func newNodeClients(cert transport.CertSource, verify transport.PeerVerifier) *nodeClients {
-	return &nodeClients{quic: transport.NodeH3Client(cert, verify), tcp: transport.NodeClient(&net.Dialer{}, cert, verify)}
+func newNodeClients(d transport.Dialer, cert transport.CertSource, verify transport.PeerVerifier) *nodeClients {
+	return &nodeClients{quic: transport.NodeH3Client(d, cert, verify), tcp: transport.NodeClient(d, cert, verify)}
 }
 
 // NewServiceClient returns a client of the StorageService at baseURL, called

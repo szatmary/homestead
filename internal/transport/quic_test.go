@@ -1,13 +1,16 @@
 package transport
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,7 +80,7 @@ func TestQUICRefusesClassicalKeyExchange(t *testing.T) {
 	waitForRecords(t, logged)
 	wantRefusalsLogged(t, logged, 1, reasonNoHybridMLKEM)
 
-	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(c.join(t, c.now).source, c.verifier(t)), srv.url+"/node")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(&net.Dialer{}, c.join(t, c.now).source, c.verifier(t)), srv.url+"/node")
 	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 3 {
 		t.Fatalf("after the refusal, GET /node = %d %q over HTTP/%d, want 200 over HTTP/3", resp.StatusCode, body, resp.ProtoMajor)
 	}
@@ -87,7 +90,7 @@ func TestNodeH3ClientChecksPeer(t *testing.T) {
 	c := newCluster(t)
 	serverNode, caller, other := c.join(t, c.now), c.join(t, c.now), c.join(t, c.now)
 	srv, _ := c.quicDaemon(t, serverNode)
-	client := NodeH3Client(caller.source, c.verifier(t))
+	client := NodeH3Client(&net.Dialer{}, caller.source, c.verifier(t))
 
 	resp, body := get(t, WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
 	if resp.StatusCode != http.StatusOK || body != caller.id.String() || resp.TLS.CurveID != tls.X25519MLKEM768 {
@@ -115,5 +118,48 @@ func TestNodeH3ClientChecksPeer(t *testing.T) {
 
 	if _, _, err := fetch(t.Context(), client, srv.url+"/node"); err == nil || !strings.Contains(err.Error(), "transport.WithPeer") {
 		t.Fatalf("a call that names no node = %v, want an error saying to use transport.WithPeer", err)
+	}
+}
+
+// namedDialer dials the network as net.Dialer does, but finds the host name
+// node.test, which no resolver knows, at loopback, as a discovery.Dialer
+// finds a .local name by mDNS; it records each network it dials.
+type namedDialer struct {
+	mu       sync.Mutex
+	networks []string
+}
+
+func (d *namedDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d.mu.Lock()
+	d.networks = append(d.networks, network)
+	d.mu.Unlock()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if host == "node.test" {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, network, addr)
+}
+
+// NodeH3Client finds the address of a host name through its dialer, as
+// NodeClient dials through it: a .local name is resolved by mDNS.
+func TestNodeH3ClientResolvesThroughItsDialer(t *testing.T) {
+	c := newCluster(t)
+	serverNode := c.join(t, c.now)
+	srv, _ := c.quicDaemon(t, serverNode)
+	_, port, err := net.SplitHostPort(srv.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &namedDialer{}
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(d, c.join(t, c.now).source, c.verifier(t)), "https://node.test:"+port+"/node")
+	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 3 {
+		t.Fatalf("GET /node at node.test = %d %q over HTTP/%d, want 200 over HTTP/3", resp.StatusCode, body, resp.ProtoMajor)
+	}
+	if !slices.Equal(d.networks, []string{"udp"}) {
+		t.Errorf("the dialer dialed %q, want one UDP dial", d.networks)
 	}
 }

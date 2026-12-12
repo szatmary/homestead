@@ -22,7 +22,7 @@ func runClient(t *testing.T, n *testNode) pbconnect.StorageClientServiceClient {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- RunClient(ctx, n.dir, slog.New(slog.DiscardHandler)) }()
+	go func() { ended <- RunClient(ctx, n.dir, &net.Dialer{}, slog.New(slog.DiscardHandler)) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-ended; err != nil {

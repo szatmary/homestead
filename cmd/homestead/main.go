@@ -204,8 +204,9 @@ func runDaemon(args []string) (err error) {
 
 // runStorageClient is `homestead storage-client`: it runs the storage-client
 // of the node whose data directory --data-dir names until it is interrupted
-// or terminated (storage.RunClient). The daemon starts it, as a systemd user
-// service of its own, and talks to it on its socket.
+// or terminated (storage.RunClient), on the network on which a .local name
+// is resolved by mDNS (discovery.Dialer). The daemon starts it, as a systemd
+// user service of its own, and talks to it on its socket.
 func runStorageClient(args []string) error {
 	var dataDir string
 	if err := parse("storage-client", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
@@ -217,7 +218,7 @@ func runStorageClient(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return storage.RunClient(ctx, dataDir, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	return storage.RunClient(ctx, dataDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
 }
 
 // install is `homestead install`: it sets up the homestead account, and makes

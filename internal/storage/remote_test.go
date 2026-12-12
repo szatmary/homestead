@@ -18,6 +18,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // remoteTest is node a holding the serverTest's record, its folder for /data
@@ -31,12 +32,20 @@ type remoteTest struct {
 
 func newRemoteTest(t *testing.T, withQUIC bool) *remoteTest {
 	t.Helper()
+	return newRemoteTestVia(t, withQUIC, &net.Dialer{}, "127.0.0.1")
+}
+
+// newRemoteTestVia is newRemoteTest, the remote dialing through d, and
+// finding the storage node at host.
+func newRemoteTestVia(t *testing.T, withQUIC bool, d transport.Dialer, host string) *remoteTest {
+	t.Helper()
 	s := newServerTestOver(t, withQUIC)
 	s.assign(s.a.id, "/data")
 	s.made(t, "/data")
 	lines := &logtest.Lines{}
 	creds := &credentials{dir: s.a.dir}
-	r := newRemote(newNodeClients(creds.certificate, creds.verifier), slog.New(lines), "db", s.record, s.storage.id, s.port.addr, []string{"/data"})
+	address := net.JoinHostPort(host, portOf(t, s.port.addr))
+	r := newRemote(newNodeClients(d, creds.certificate, creds.verifier), slog.New(lines), "db", s.record, s.storage.id, address, []string{"/data"})
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() {
@@ -91,6 +100,31 @@ func TestServiceClientAsksForNoCompression(t *testing.T) {
 				t.Errorf("a call has %s: %s, want no compression", key, v)
 			}
 		}
+	}
+}
+
+// namedNetwork dials as net.Dialer does, but finds the host name node.test,
+// which no resolver knows, at loopback, as a discovery.Dialer finds a .local
+// name by mDNS.
+type namedNetwork struct{ net.Dialer }
+
+func (d *namedNetwork) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if host, port, err := net.SplitHostPort(addr); err == nil && host == "node.test" {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	return d.Dialer.DialContext(ctx, network, addr)
+}
+
+// The storage-client finds a storage node's host name through its dialer,
+// over QUIC and over TCP: a discovery.Dialer resolves a .local name by mDNS.
+func TestHoldDialsThroughItsDialer(t *testing.T) {
+	for _, withQUIC := range []bool{true, false} {
+		t.Run(fmt.Sprintf("QUIC=%v", withQUIC), func(t *testing.T) {
+			r := newRemoteTestVia(t, withQUIC, &namedNetwork{}, "node.test")
+			if st := r.waitHeld(t); st.overTCP == withQUIC {
+				t.Errorf("the hold at node.test is over TCP: %v, want %v", st.overTCP, !withQUIC)
+			}
+		})
 	}
 }
 
