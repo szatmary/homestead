@@ -481,14 +481,15 @@ func TestCheckListRefusesBadAssignment(t *testing.T) {
 	}
 }
 
-// writeErase has core write the erase record of the container name.
+// writeErase has core write the erase record of the container name created
+// at start.
 func writeErase(t *testing.T, core *daemon.Core, name string) {
 	t.Helper()
-	value, err := records.EraseValue()
+	value, err := records.EraseValue(start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(records.EraseKey(name), value); err != nil {
+	if err := core.Write(records.EraseKey(name, start), value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -500,7 +501,7 @@ func TestMemberListCarriesErase(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	writeErase(t, l.core, "db")
 	writeErase(t, l.core, "old")
-	if err := l.core.Delete(records.EraseKey("old")); err != nil {
+	if err := l.core.Delete(records.EraseKey("old", start)); err != nil {
 		t.Fatal(err)
 	}
 	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))

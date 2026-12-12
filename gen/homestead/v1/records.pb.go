@@ -1541,13 +1541,16 @@ func (x *DeviceRecord) GetMany() bool {
 	return false
 }
 
-// EraseRecord marks the Local folders of a removed container for deletion,
-// stored under the container's name: each node deletes its folders of that
-// name while no copy of a container of the name runs there. Removing a
-// container with its data writes it; creating a container of the name
-// deletes it.
+// EraseRecord marks the Local folders of a removed container for deletion:
+// those of the container of its name created at created. It is stored under
+// "<name>@<created, in Unix nanoseconds>", one for each creation of a name,
+// so a node away while two were removed deletes the folders of both. Each
+// node deletes its folders of that creation while no container of the name
+// is mounted there; a container made again under the name waits for them to
+// go, and never takes them. Removing a container with its data writes it.
 type EraseRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Created       *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=created,proto3" json:"created,omitempty"` // when the container removed was created
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1580,6 +1583,13 @@ func (x *EraseRecord) ProtoReflect() protoreflect.Message {
 // Deprecated: Use EraseRecord.ProtoReflect.Descriptor instead.
 func (*EraseRecord) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
 }
 
 // ShareRecord is a share on another machine that containers' Remote folders
@@ -1891,8 +1901,9 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x06serial\x18\x05 \x01(\tR\x06serial\x12\x12\n" +
 	"\x04port\x18\x06 \x01(\tR\x04port\x12\x12\n" +
 	"\x04path\x18\a \x01(\tR\x04path\x12\x12\n" +
-	"\x04many\x18\b \x01(\bR\x04many\"\r\n" +
-	"\vEraseRecord\"\xa1\x01\n" +
+	"\x04many\x18\b \x01(\bR\x04many\"C\n" +
+	"\vEraseRecord\x124\n" +
+	"\acreated\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\xa1\x01\n" +
 	"\vShareRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\amachine\x18\x02 \x01(\tR\amachine\x12\x14\n" +
@@ -2016,11 +2027,12 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	16, // 15: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
 	5,  // 16: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
 	17, // 17: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	24, // 18: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }

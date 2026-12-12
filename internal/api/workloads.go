@@ -63,9 +63,6 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	if err := s.keepFolders(name); err != nil {
-		return nil, err
-	}
 	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
@@ -187,45 +184,59 @@ func noContainer(name string) error {
 // Remove deletes the container's record, only if the container exists: the
 // check and the delete are one step under the node's write lock. Its Local
 // folders stay; with delete_data, they are marked for deletion on every node
-// (an erase record), and if that write fails, the container is gone and its
-// folders stay.
+// (an erase record of the container's creation). The mark is written first:
+// no node then sees a container made again under the name without it, and
+// takes the folders it deletes. If the container then can't be deleted, the
+// mark is taken back.
 func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	name := req.GetName()
-	err := s.node.DeleteIf(store.Key{Kind: store.KindWorkload, ID: name}, func(_ store.Record, ok bool) error {
+	key := store.Key{Kind: store.KindWorkload, ID: name}
+	if !req.GetDeleteData() {
+		if err := s.node.DeleteIf(key, func(_ store.Record, ok bool) error {
+			if !ok {
+				return noContainer(name)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		return &pb.WorkloadsServiceRemoveResponse{}, nil
+	}
+	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, noContainer(name)
+	}
+	mark := records.EraseKey(name, w.Created)
+	value, err := records.EraseValue(w.Created)
+	if err == nil {
+		err = s.node.Write(mark, value)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("container %s is not removed: its folders can't be marked for deletion: %w", name, err)
+	}
+	err = s.node.DeleteIf(key, func(current store.Record, ok bool) error {
 		if !ok {
 			return noContainer(name)
+		}
+		now, err := records.CheckedWorkload(current)
+		if err != nil {
+			return err
+		}
+		if !now.Created.Equal(w.Created) {
+			return errChanged
 		}
 		return nil
 	})
 	if err != nil {
+		if undo := s.node.Delete(mark); undo != nil {
+			return nil, errors.Join(err, fmt.Errorf("container %s's folders stay marked for deletion: %w", name, undo))
+		}
 		return nil, err
 	}
-	if !req.GetDeleteData() {
-		return &pb.WorkloadsServiceRemoveResponse{}, nil
-	}
-	value, err := records.EraseValue()
-	if err == nil {
-		err = s.node.Write(records.EraseKey(name), value)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("container %s is removed, but its folders are not marked for deletion: %w", name, err)
-	}
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
-}
-
-// keepFolders deletes the erase record of the container name, created just
-// now, if there is one: left, it would delete the new container's folders on
-// each node the container leaves. A node that hasn't deleted the old folders
-// by then keeps them, for the new container.
-func (s workloadsService) keepFolders(name string) error {
-	_, ok, err := s.node.Store().Get(records.EraseKey(name))
-	if err == nil && ok {
-		err = s.node.Delete(records.EraseKey(name))
-	}
-	if err != nil {
-		return fmt.Errorf("container %s is created, but the deletion of its old folders isn't called off: %w", name, err)
-	}
-	return nil
 }
 
 // Move takes the copy of a container with Failover=stay off its node, which

@@ -3510,8 +3510,10 @@ export const WorkloadsService: GenService<{
    * Remove removes a container: each node that runs a copy of it stops and
    * removes the copy, and the leader deletes its assignment. Access: write.
    * NotFound when no container has the name. With delete_data, its Local
-   * folders are deleted on every node, as each can; without, they stay, and
-   * a container made again with the name finds them.
+   * folders are deleted on every node, as each can, and a container made
+   * again with the name never finds them; Aborted if one is made as it is
+   * removed. Without, they stay, and a container made again with the name
+   * finds them.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Remove
    */

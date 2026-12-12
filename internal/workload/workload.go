@@ -80,6 +80,7 @@ type Spec struct {
 	Devices []devices.Share    // the shares its file names in Device=
 	Local   []string           // the paths in the container of its Local folders, in file order
 	Remote  []quadlet.Remote   // its Remote folders, in file order
+	Created time.Time          // when the container was created: its Local folders are this creation's
 }
 
 // Folders returns the paths in the container of every folder s has, Local

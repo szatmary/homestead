@@ -31,14 +31,14 @@ import (
 )
 
 // writeErase has core, which leads, store the erase record of the container
-// name.
-func writeErase(t *testing.T, core *Core, name string) {
+// name created at created.
+func writeErase(t *testing.T, core *Core, name string, created time.Time) {
 	t.Helper()
-	value, err := records.EraseValue()
+	value, err := records.EraseValue(created)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(records.EraseKey(name), value); err != nil {
+	if err := core.Write(records.EraseKey(name, created), value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -135,9 +135,10 @@ func folderCore(t *testing.T, c clock.Clock) (*Core, string) {
 	return core, dir
 }
 
-// folderSpec is the container name, whose /data is a Local folder.
+// folderSpec is the container name, created at start, whose /data is a
+// Local folder.
 func folderSpec(name string) workload.Spec {
-	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Local: []string{"/data"}}
+	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Local: []string{"/data"}, Created: start}
 }
 
 // Each state of a container's folders is shown in a few words. The
@@ -411,12 +412,16 @@ func TestMountWithoutFoldersDoesNothing(t *testing.T) {
 	}
 }
 
-// localData makes the Local folder /data of the container name in dir, with
-// a file in it, and returns the folder of the container's Local folders.
-func localData(t *testing.T, dir, name string) string {
+// localData makes the Local folder /data of the container name created at
+// created in dir, with a file in it, and returns the folder of the
+// container's Local folders.
+func localData(t *testing.T, dir, name string, created time.Time) string {
 	t.Helper()
+	if err := makeLocalDir(nodefiles.LocalDir(dir, name), created); err != nil {
+		t.Fatal(err)
+	}
 	folder := nodefiles.LocalFolder(dir, name, "/data")
-	if err := os.MkdirAll(folder, 0o700); err != nil {
+	if err := os.Mkdir(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(folder, "file"), []byte("x"), 0o600); err != nil {
@@ -473,10 +478,10 @@ func TestMountErasesMarkedFolders(t *testing.T) {
 	if err := core.Bootstrap("first"); err != nil {
 		t.Fatal(err)
 	}
-	old, web, closing, kept := localData(t, dir, "old"), localData(t, dir, "web"), localData(t, dir, "closing"), localData(t, dir, "kept")
+	old, web, closing, kept := localData(t, dir, "old", start), localData(t, dir, "web", start), localData(t, dir, "closing", start), localData(t, dir, "kept", start)
 	readOnly(t, nodefiles.LocalFolder(dir, "old", "/data"))
 	for _, name := range []string{"old", "web", "closing", "gone"} {
-		writeErase(t, core, name)
+		writeErase(t, core, name, start)
 	}
 	f := &fakeStorageClient{
 		statuses: map[string]*pb.StorageMountStatus{"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}},
@@ -506,8 +511,8 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
-	old := localData(t, worker.cfg.DataDir, "old")
-	writeErase(t, first, "old")
+	old := localData(t, worker.cfg.DataDir, "old", start)
+	writeErase(t, first, "old", start)
 	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
 		t.Fatal(err)
 	}
@@ -515,6 +520,101 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFolders(t, false, old)
+}
+
+// creationIn returns the creation the Local folders in dir are marked with.
+func creationIn(t *testing.T, dir string) time.Time {
+	t.Helper()
+	created, ok, err := creationOf(dir)
+	if err != nil || !ok {
+		t.Fatalf("the creation of %s: %v, %v", dir, ok, err)
+	}
+	return created
+}
+
+// A container made again under a name whose old Local folders are marked
+// for deletion waits until they are deleted, then gets new ones, marked with
+// its creation. The mark of the old creation never deletes the new folders.
+func TestContainerMadeAgainWaitsForItsOldDataToGo(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	old := localData(t, dir, "db", start)
+	writeErase(t, core, "db", start)
+	again := folderSpec("db")
+	again.Created = start.Add(time.Hour)
+	f := &fakeStorageClient{
+		statuses: map[string]*pb.StorageMountStatus{"db": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}},
+		others:   []*pb.StorageMountStatus{{Container: "db", State: pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING}},
+	}
+	serveStorageClient(t, dir, f)
+	lines.Take()
+	got, err := core.folders.Mount(t.Context(), []workload.Spec{again})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["db"].Detail != waitsErasing {
+		t.Errorf("while the old folders are mounted, db is %+v; want %q", got["db"], waitsErasing)
+	}
+	wantFolders(t, true, old)
+
+	f.mu.Lock()
+	f.others = nil
+	f.mu.Unlock()
+	if got, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
+		t.Fatal(err)
+	}
+	if got["db"].Detail != waitsErasing {
+		t.Errorf("as the old folders are deleted, db is %+v; want %q", got["db"], waitsErasing)
+	}
+	if _, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
+		t.Fatal(err)
+	}
+	if created := creationIn(t, old); !created.Equal(again.Created) {
+		t.Errorf("db's folders are of the creation %v, want new ones of %v", created, again.Created)
+	}
+	if _, err := os.Stat(filepath.Join(nodefiles.LocalFolder(dir, "db", "/data"), "file")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old data: %v; want it gone", err)
+	}
+	f.mu.Lock()
+	synced := f.synced[len(f.synced)-1]
+	f.mu.Unlock()
+	if len(synced) != 1 || synced[0].GetContainer() != "db" {
+		t.Errorf("the last Sync asked for %v, want db's folders", synced)
+	}
+	if _, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
+		t.Fatal(err)
+	}
+	wantFolders(t, true, old)
+}
+
+// A container made again under a name whose old Local folders were kept
+// takes them, marked anew with its creation.
+func TestContainerMadeAgainTakesKeptFolders(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	kept := localData(t, dir, "db", start)
+	again := folderSpec("db")
+	again.Created = start.Add(time.Hour)
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{"db": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}}})
+	lines.Take()
+	if _, err := core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
+		t.Fatal(err)
+	}
+	if created := creationIn(t, kept); !created.Equal(again.Created) {
+		t.Errorf("db's folders are of the creation %v, want %v", created, again.Created)
+	}
+	if _, err := os.Stat(filepath.Join(nodefiles.LocalFolder(dir, "db", "/data"), "file")); err != nil {
+		t.Errorf("the kept data: %v; want it there", err)
+	}
+	if got := lines.Take(); !slices.Contains(got, "INFO a container takes the folders kept from an earlier one of its name container=db") {
+		t.Errorf("logged %q; want the folders taken", got)
+	}
 }
 
 // writeShare has core, which leads, store share Media, of ID id, on

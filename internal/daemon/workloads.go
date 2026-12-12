@@ -137,19 +137,19 @@ func (c *Core) reloadWorkloads() error {
 	return nil
 }
 
-// setWorkloads gives the folder storage the containers whose Local folders
-// are marked for deletion, erased, and the reconciler, as its list, the
-// containers of ws that as assigns to this node (assignedTo).
-func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, erased []string) {
+// setWorkloads gives the folder storage the marks of the Local folders to
+// delete, erased, and the reconciler, as its list, the containers of ws that
+// as assigns to this node (assignedTo).
+func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, erased []records.Erase) {
 	c.folders.setErased(erased)
 	c.reconciler.SetList(assignedTo(c.id.ID, ws, as))
 }
 
 // listedWorkloads returns the workload records of the member list list, its
-// assignment records, and the names of its erase records, each checked. A
+// assignment records, and the marks of its erase records, each checked. A
 // record that records.Check refuses is an error, which join's check of each
 // list it receives rules out.
-func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []string, error) {
+func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []records.Erase, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
@@ -181,7 +181,8 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
 // [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
-// devices its assignment holds, and its Local and Remote folders. A
+// devices its assignment holds, its Local and Remote folders, and when it
+// was created. A
 // container with no assignment runs nowhere, and an assignment for a
 // container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
@@ -194,7 +195,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Created: w.Created})
 		}
 	}
 	return specs

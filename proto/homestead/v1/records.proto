@@ -224,12 +224,16 @@ message DeviceRecord {
   bool many = 8; // many containers may use it at once; otherwise one, the earliest created
 }
 
-// EraseRecord marks the Local folders of a removed container for deletion,
-// stored under the container's name: each node deletes its folders of that
-// name while no copy of a container of the name runs there. Removing a
-// container with its data writes it; creating a container of the name
-// deletes it.
-message EraseRecord {}
+// EraseRecord marks the Local folders of a removed container for deletion:
+// those of the container of its name created at created. It is stored under
+// "<name>@<created, in Unix nanoseconds>", one for each creation of a name,
+// so a node away while two were removed deletes the folders of both. Each
+// node deletes its folders of that creation while no container of the name
+// is mounted there; a container made again under the name waits for them to
+// go, and never takes them. Removing a container with its data writes it.
+message EraseRecord {
+  google.protobuf.Timestamp created = 1; // when the container removed was created
+}
 
 // ShareRecord is a share on another machine that containers' Remote folders
 // name, stored under its ID, a canonical UUID: renaming it changes no

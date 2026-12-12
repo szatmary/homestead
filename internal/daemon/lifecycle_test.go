@@ -644,8 +644,8 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 	worker, _ := newWorker(t, first, fake)
 	writeWorkload(t, first, "hello", examples.Hello())
 	writeAssignment(t, first, "hello", worker.ID())
-	writeErase(t, first, "old")
-	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}, records.EraseKey("old")}
+	writeErase(t, first, "old", start)
+	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}, records.EraseKey("old", start)}
 	want := make([]store.Record, len(keys))
 	for i, key := range keys {
 		r, ok, err := first.Store().Get(key)

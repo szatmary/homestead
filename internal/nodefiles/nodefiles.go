@@ -189,9 +189,10 @@ func SocketPath(dir string) string { return socketFile.in(dir) }
 func StorageSocketPath(dir string) string { return storageSocketFile.in(dir) }
 
 // LocalDir is the folder, in dir, of the Local folders of container: one for
-// each of its Local paths. Its name is the container's, so a container
-// removed and made again with the same name finds its data, unless the
-// removal erased it.
+// each of its Local paths. Its name is the container's: the daemon marks it
+// with the creation of the container it is of, so a container made again
+// under the name takes the data an earlier one kept, and never data marked
+// for deletion.
 func LocalDir(dir, container string) string {
 	return filepath.Join(dir, localDir, container)
 }
