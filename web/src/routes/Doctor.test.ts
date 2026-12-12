@@ -148,8 +148,8 @@ describe("Doctor, a fix to type at the node", () => {
       found: "not installed",
       fix: "sudo homestead fix",
     });
-    const linger = create(DoctorCheckSchema, { name: "Linger", ok: false, found: "off", fix: "sudo homestead install" });
-    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman, linger])));
+    const boot = create(DoctorCheckSchema, { name: "Starts at boot", ok: false, found: "no", fix: "sudo homestead install" });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman, boot])));
     await screen.findByRole("heading", { name: "Doctor" });
     expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
     const on = within(garage()).getAllByText((_, el) => el?.tagName === "SPAN" && el.textContent === "on pi-garage");
@@ -159,7 +159,7 @@ describe("Doctor, a fix to type at the node", () => {
     await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Podman fix for pi-garage" }));
     expect(writeText).toHaveBeenLastCalledWith("sudo homestead fix");
     expect((await within(garage()).findByRole("status")).textContent).toBe("Copied.");
-    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Linger fix for pi-garage" }));
+    await fireEvent.click(within(garage()).getByRole("button", { name: "Copy the Starts at boot fix for pi-garage" }));
     expect(writeText).toHaveBeenLastCalledWith("sudo homestead install");
   });
 
