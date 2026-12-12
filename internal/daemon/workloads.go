@@ -181,9 +181,9 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
 // [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
-// shares its assignment holds, and its Local folders. A container with no
-// assignment runs nowhere, and an assignment for a container that has no
-// workload is ignored.
+// devices its assignment holds, and its Local and Remote folders. A
+// container with no assignment runs nowhere, and an assignment for a
+// container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {

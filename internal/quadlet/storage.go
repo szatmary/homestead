@@ -54,7 +54,7 @@ func parseRemote(value string) (Remote, string) {
 			return Remote{}, fmt.Sprintf("Remote=%s: %v", value, err)
 		}
 	}
-	if message := checkFolderPath("Remote", p); message != "" {
+	if message := checkFolderPath("Remote="+value, p); message != "" {
 		return Remote{}, message
 	}
 	return Remote{Share: share, Sub: sub, Path: p}, ""
@@ -90,27 +90,28 @@ type mount struct {
 	line        int
 }
 
-// checkFolderPath returns why value, the path in the container of a folder
-// given by key, is no path a folder can be kept for, or "". The path ends up
-// in the Volume= line that binds its mount point, whose fields ':'
-// separates, and in whose value systemd expands '%' and '$' (%h, ${HOME}).
-// It also names two files on a node, each of at most maxNameBytes: its mount
-// point, the path in hex, and its folder, the path escaped as systemd
-// escapes one into a unit name (nodefiles.FolderMountPoint and LocalFolder).
-func checkFolderPath(key, value string) string {
+// checkFolderPath returns why p, the path in the container of the folder
+// that assignment gives, as "Local=/data", is no path a folder can be kept
+// for, or "". The path ends up in the Volume= line that binds the folder,
+// whose fields ':' separates, and in whose value systemd expands '%' and '$'
+// (%h, ${HOME}). A Local folder's path also names two files on a node, each
+// of at most maxNameBytes: its mount point, the path in hex, and its folder,
+// the path escaped as systemd escapes one into a unit name
+// (nodefiles.MountPoint and LocalFolder).
+func checkFolderPath(assignment, p string) string {
 	switch {
-	case !path.IsAbs(value):
-		return fmt.Sprintf("%s=%s is not an absolute path", key, value)
-	case value == "/":
-		return key + "= can't be /"
-	case path.Clean(value) != value:
-		return fmt.Sprintf("%s=%s is not a clean path: write %s", key, value, path.Clean(value))
-	case strings.Contains(value, ":"):
-		return fmt.Sprintf("%s=%s has a colon, which Volume= would split", key, value)
-	case strings.ContainsAny(value, "%$"):
-		return fmt.Sprintf("%s=%s has a %% or $, which systemd would expand", key, value)
-	case 2*len(value) > maxNameBytes || len(unit.UnitNamePathEscape(value)) > maxNameBytes:
-		return fmt.Sprintf("%s=%s is too long", key, value)
+	case !path.IsAbs(p):
+		return assignment + " is not an absolute path"
+	case p == "/":
+		return assignment + ": the path can't be /"
+	case path.Clean(p) != p:
+		return fmt.Sprintf("%s is not a clean path: write %s", assignment, strings.TrimSuffix(assignment, p)+path.Clean(p))
+	case strings.Contains(p, ":"):
+		return assignment + " has a colon in its path, which Volume= would split"
+	case strings.ContainsAny(p, "%$"):
+		return assignment + " has a % or $ in its path, which systemd would expand"
+	case 2*len(p) > maxNameBytes || len(unit.UnitNamePathEscape(p)) > maxNameBytes:
+		return assignment + " has too long a path"
 	}
 	return ""
 }
@@ -142,7 +143,7 @@ func mountOf(l line) (m mount, ok bool) {
 
 // readLocal applies one Local= line.
 func (p *placementReader) readLocal(l line) (Problem, bool) {
-	if message := checkFolderPath("Local", l.value); message != "" {
+	if message := checkFolderPath("Local="+l.value, l.value); message != "" {
 		return Problem{l.number, message}, true
 	}
 	return p.addFolder(folderLine{path: l.value, line: l.number})

@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
+	"path"
 	"slices"
 )
 
 // Folders returns the folders image's configuration lists as its volumes,
-// sorted, as a Dockerfile's VOLUME lines give them. An image published for
-// several platforms is read as built for the first its index lists: each is
-// built from the same Dockerfile.
+// as a Dockerfile's VOLUME lines give them: each path cleaned, once, and
+// sorted. A volume that isn't an absolute path is left out: it names no
+// folder in the container. An image published for several platforms is read
+// as built for the first its index lists: each is built from the same
+// Dockerfile.
 func (c *Client) Folders(ctx context.Context, image string) ([]string, error) {
 	return readImage(ctx, c, image, "folders", foldersOf)
 }
@@ -51,5 +53,12 @@ func foldersOf(ctx context.Context, r repository, tagOrDigest string) ([]string,
 	if err := json.Unmarshal(blob, &config); err != nil {
 		return nil, fmt.Errorf("decoding the configuration blob: %w", err)
 	}
-	return slices.Sorted(maps.Keys(config.Config.Volumes)), nil
+	var folders []string
+	for v := range config.Config.Volumes {
+		if p := path.Clean(v); path.IsAbs(p) {
+			folders = append(folders, p)
+		}
+	}
+	slices.Sort(folders)
+	return slices.Compact(folders), nil
 }

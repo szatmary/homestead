@@ -395,14 +395,14 @@ func TestCheckLocal(t *testing.T) {
 	}
 	for _, tc := range []refusal{
 		{"[Homestead]\nLocal=data\n", 2, "Local=data is not an absolute path"},
-		{"[Homestead]\nLocal=/data/\n", 2, "Local=/data/ is not a clean path: write /data"},
-		{"[Homestead]\nLocal=/data/../x\n", 2, "Local=/data/../x is not a clean path: write /x"},
-		{"[Homestead]\nLocal=/\n", 2, "Local= can't be /"},
-		{"[Homestead]\nLocal=/data:x\n", 2, "Local=/data:x has a colon, which Volume= would split"},
-		{"[Homestead]\nLocal=/data/%h\n", 2, "Local=/data/%h has a % or $, which systemd would expand"},
-		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $, which systemd would expand"},
-		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a is too long"},
-		{"[Homestead]\nLocal=" + escapeLimit + "-\n", 2, "Local=" + escapeLimit + "- is too long"},
+		{"[Homestead]\nLocal=/data/\n", 2, "Local=/data/ is not a clean path: write Local=/data"},
+		{"[Homestead]\nLocal=/data/../x\n", 2, "Local=/data/../x is not a clean path: write Local=/x"},
+		{"[Homestead]\nLocal=/\n", 2, "Local=/: the path can't be /"},
+		{"[Homestead]\nLocal=/data:x\n", 2, "Local=/data:x has a colon in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data/%h\n", 2, "Local=/data/%h has a % or $ in its path, which systemd would expand"},
+		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $ in its path, which systemd would expand"},
+		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a has too long a path"},
+		{"[Homestead]\nLocal=" + escapeLimit + "-\n", 2, "Local=" + escapeLimit + "- has too long a path"},
 		{"[Homestead]\nLocal=/data\nLocal=/data\n", 3, "/data is a folder twice"},
 		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/srv/x:/data\n", 2, "/data is a folder, and also mounted by line 4"},
 		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/data\n", 2, "/data is a folder, and also mounted by line 4"},
@@ -443,7 +443,8 @@ func TestCheckRemote(t *testing.T) {
 		"Remote=" + share + "/a*b:/media":              "has one of",
 		"Remote=" + share + "/50%:/media":              "has a % or $, which systemd would expand",
 		"Remote=" + share + "/a/$HOME:/media":          "has a % or $, which systemd would expand",
-		"Remote=" + share + ":media":                   "Remote=media is not an absolute path",
+		"Remote=" + share + ":media":                   "Remote=" + share + ":media is not an absolute path",
+		"Remote=" + share + "/tv:/media/":              "Remote=" + share + "/tv:/media/ is not a clean path: write Remote=" + share + "/tv:/media",
 		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
 	} {
 		file := container("[Homestead]\n" + in + "\n")

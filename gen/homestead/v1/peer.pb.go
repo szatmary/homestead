@@ -704,7 +704,7 @@ func (x *ReplicateResponse) GetRecords() []*Record {
 // Record is one versioned store record.
 type Record struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase or device
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device or share
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`       // never empty
 	Value         []byte                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"` // the record's protobuf encoding; empty for a deleted record
 	Stamp         *Stamp                 `protobuf:"bytes,4,opt,name=stamp,proto3" json:"stamp,omitempty"`

@@ -330,7 +330,7 @@ export const ReplicateResponseSchema: GenMessage<ReplicateResponse> = /*@__PURE_
  */
 export type Record = Message<"homestead.v1.Record"> & {
   /**
-   * the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase or device
+   * the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device or share
    *
    * @generated from field: string kind = 1;
    */

@@ -52,8 +52,9 @@ const storageUnitName = "homestead_storage.service"
 
 // storageUnit is the content of the storage-client's unit: binary, the
 // homestead program, holding the mounts of the containers' folders on the
-// node whose data directory is dataDir, both of which checkUnitPath passed. It is started
-// once the client answers on its socket, which it tells systemd (Type=notify).
+// node whose data directory is dataDir, both of which checkUnitPath passed.
+// It is started once the client answers on its socket, which it tells
+// systemd (Type=notify).
 // systemd starts it again 2 seconds after it ends, however it ends, and it
 // makes its files readable by the account alone. It has no [Install]: the
 // engine starts it (StartStorageClient), as the first container with folders
@@ -171,8 +172,9 @@ func deviceUserNS(h uint32) string {
 	return fmt.Sprintf("auto:gidmapping=%d:%d:1", devices.G, h)
 }
 
-// bindsStorage says whether the file of the container name in dir binds it to
-// the storage-client's unit, as render does for a container with folders. A missing file binds nothing; one Homestead did not write is a
+// bindsStorage says whether the file of the container name in dir binds it
+// to the storage-client's unit, as render does for a container with folders.
+// A missing file binds nothing; one Homestead did not write is a
 // foreignFileError, and not read.
 func bindsStorage(dir, name string) (bool, error) {
 	path := filepath.Join(dir, fileName(name))

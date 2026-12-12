@@ -17,15 +17,16 @@ func configWith(volumes ...string) map[string]any {
 	return map[string]any{"os": "linux", "architecture": "amd64", "config": map[string]any{"Volumes": listed}}
 }
 
-// The folders of a single image are its configuration's volumes, sorted; an
-// image with none has none.
+// The folders of a single image are its configuration's volumes, cleaned,
+// sorted, and each once; a volume that isn't an absolute path is left out.
+// An image with none has none.
 func TestFoldersSingleManifest(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/app/manifests/1":
 			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
 		case "/v2/app/blobs/sha256:abc123":
-			writeJSON(w, "application/octet-stream", configWith("/config", "/cache"))
+			writeJSON(w, "application/octet-stream", configWith("/config", "/cache/", "/cache", "data/", "/srv/../logs"))
 		case "/v2/plain/manifests/1":
 			writeJSON(w, dockerManifest, map[string]any{"config": map[string]any{"digest": "sha256:def456"}})
 		case "/v2/plain/blobs/sha256:def456":
@@ -35,7 +36,7 @@ func TestFoldersSingleManifest(t *testing.T) {
 		}
 	})
 	got, err := c.Folders(context.Background(), "example.test/app:1")
-	if want := []string{"/cache", "/config"}; err != nil || !reflect.DeepEqual(got, want) {
+	if want := []string{"/cache", "/config", "/logs"}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}
 	if got, err := c.Folders(context.Background(), "example.test/plain:1"); err != nil || len(got) != 0 {
