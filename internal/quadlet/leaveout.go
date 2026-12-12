@@ -37,7 +37,7 @@ func LeaveOut(file []byte, dataDirs ...string) (out []byte, leftOut Problems, er
 // Allow refuses in it, and a Problem for each, as LeaveOut says.
 func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 	header, last := -1, -1 // the indexes of the first [Homestead] header, and of its last assignment
-	var kept []string      // the paths with folders: the file's Local= and Remote=, then those added
+	var kept []string      // the paths with folders: the file's Local=, Remote= and Synced=, then those added
 	for i, l := range lines {
 		switch {
 		case l.section != homesteadSection:
@@ -46,7 +46,7 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 		case l.kind == kindAssignment:
 			last = i
 			switch l.key {
-			case "Local":
+			case "Local", "Synced":
 				kept = append(kept, l.value)
 			case "Remote":
 				if r, message := parseRemote(l.value); message == "" {

@@ -101,6 +101,15 @@ func TestLeaveOutAddsAPathOnce(t *testing.T) {
 	}
 }
 
+// A named volume at the path of a Synced folder adds no Local folder there.
+func TestLeaveOutKeepsASyncedPath(t *testing.T) {
+	file := "[Homestead]\n" + twoNodes + "Synced=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\n"
+	out, _ := leftFile(t, file)
+	if want := "[Homestead]\n" + twoNodes + "Synced=/config\n\n[Container]\nImage=r.io/x\n"; out != want {
+		t.Errorf("LeaveOut = %q, want %q", out, want)
+	}
+}
+
 // A section Allow refuses goes whole, with one entry at its header; a key
 // Allow refuses goes with its reason, as a source under /dev does, to be
 // chosen under Devices.

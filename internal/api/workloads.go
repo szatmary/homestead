@@ -112,12 +112,13 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file, and the definition's Remote folders,
 // whose shares the write checks (sharesExist). A definition that breaks a
-// rule, or whose Nodes= names a node that is no APPROVED member, or whose
-// Device= names no share, or that uses a key or value quadlet.Allow refuses,
-// is InvalidArgument. The node and device checks are made here, as the
-// container is saved, and not by records.Check: a node a container names may
-// be removed later, and a device unshared, and the record must still be
-// accepted from the other nodes then.
+// rule, or whose Nodes= names a node that is no APPROVED member, or one that
+// isn't Linux for a Synced folder, which only the storage-client of a Linux
+// node keeps, or whose Device= names no share, or that uses a key or value
+// quadlet.Allow refuses, is InvalidArgument. The node and device checks are
+// made here, as the container is saved, and not by records.Check: a node a
+// container names may be removed later, and a device unshared, and the
+// record must still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, []quadlet.Remote, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
@@ -133,10 +134,14 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 		return nil, nil, err
 	}
 	for _, id := range def.Placement.Nodes {
-		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
+		i := slices.IndexFunc(nodes, func(n *pb.NodeRecord) bool {
 			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
-		}) {
+		})
+		switch {
+		case i < 0:
 			return nil, nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+		case len(def.Synced) > 0 && nodes[i].GetFacts().GetOs() != "linux":
+			return nil, nil, connect.NewError(connect.CodeInvalidArgument, "Synced needs Linux nodes")
 		}
 	}
 	for _, share := range def.Devices {

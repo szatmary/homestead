@@ -1230,6 +1230,33 @@ func TestSaveRefusesUnknownNode(t *testing.T) {
 	wantCode(t, "Update with Nodes= naming a removed node", err, connect.CodeInvalidArgument, "no approved node has the ID "+removed.String())
 }
 
+// Every node of a Synced folder's list keeps a copy of it through the
+// storage-client, which mounts folders only on Linux: a list that names
+// another node is refused.
+func TestSaveRefusesSyncedOnANonLinuxNode(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	hub1, hub2, mini := uuid.New(), uuid.New(), uuid.New()
+	for id, os := range map[uuid.UUID]string{hub1: "linux", hub2: "linux", mini: "darwin"} {
+		rec := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+		rec.Facts = &pb.Facts{Os: os, Arch: "arm64"}
+		n.putNode(t, rec)
+	}
+	file := func(nodes ...uuid.UUID) string {
+		ids := make([]string, len(nodes))
+		for i, id := range nodes {
+			ids[i] = id.String()
+		}
+		return "[Homestead]\nNodes=" + strings.Join(ids, " ") + "\nSynced=/data\n[Container]\nImage=r.io/x\n"
+	}
+
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "db", Source: fileSource(file(hub1, mini))})
+	wantCode(t, "Create with a Mac in a Synced folder's list", err, connect.CodeInvalidArgument, "Synced needs Linux nodes")
+	version := create(t, s, "db", file(hub1, hub2))
+	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "db", Version: version, Source: fileSource(file(hub1, hub2, mini))})
+	wantCode(t, "Update with a Mac in a Synced folder's list", err, connect.CodeInvalidArgument, "Synced needs Linux nodes")
+}
+
 func TestFieldsRoundTrip(t *testing.T) {
 	s := newFakeNode(t).service(t)
 	for name, f := range map[string]*pb.WorkloadFields{

@@ -14,12 +14,13 @@ import (
 // maxNameBytes is the most bytes a file name may hold, on Linux and macOS.
 const maxNameBytes = 255
 
-// folderLine is one Local= or Remote= line: the path in the container it
-// gives a folder, and for Remote=, the share's folder.
+// folderLine is one Local=, Remote= or Synced= line: the path in the
+// container it gives a folder, and for Remote=, the share's folder.
 type folderLine struct {
 	path   string
 	line   int
-	remote *Remote // nil for Local=
+	remote *Remote // nil for Local= and Synced=
+	synced bool    // a Synced= line
 }
 
 // Remote is a Remote folder: the folder Sub of the share whose ID is Share,
@@ -94,10 +95,10 @@ type mount struct {
 // that assignment gives, as "Local=/data", is no path a folder can be kept
 // for, or "". The path ends up in the Volume= line that binds the folder,
 // whose fields ':' separates, and in whose value systemd expands '%' and '$'
-// (%h, ${HOME}). A Local folder's path also names two files on a node, each
-// of at most maxNameBytes: its mount point, the path in hex, and its folder,
-// the path escaped as systemd escapes one into a unit name
-// (nodefiles.MountPoint and LocalFolder).
+// (%h, ${HOME}). A Local or Synced folder's path also names two files on a
+// node, each of at most maxNameBytes: its mount point, the path in hex, and
+// its folder, the path escaped as systemd escapes one into a unit name
+// (nodefiles.MountPoint, LocalFolder and SyncedFolder).
 func checkFolderPath(assignment, p string) string {
 	switch {
 	case !path.IsAbs(p):
@@ -149,6 +150,17 @@ func (p *placementReader) readLocal(l line) (Problem, bool) {
 	return p.addFolder(folderLine{path: l.value, line: l.number})
 }
 
+// readSynced applies one Synced= line.
+func (p *placementReader) readSynced(l line) (Problem, bool) {
+	if message := checkFolderPath("Synced="+l.value, l.value); message != "" {
+		return Problem{l.number, message}, true
+	}
+	if p.synced == 0 {
+		p.synced = l.number
+	}
+	return p.addFolder(folderLine{path: l.value, line: l.number, synced: true})
+}
+
 // readRemote applies one Remote= line.
 func (p *placementReader) readRemote(l line) (Problem, bool) {
 	r, message := parseRemote(l.value)
@@ -187,11 +199,39 @@ func (p *placementReader) folderProblems(mounts []mount) Problems {
 func (p *placementReader) localPaths() []string {
 	var out []string
 	for _, f := range p.folders {
-		if f.remote == nil {
+		if f.remote == nil && !f.synced {
 			out = append(out, f.path)
 		}
 	}
 	return out
+}
+
+// syncedPaths returns the paths of the file's Synced folders, in file order.
+func (p *placementReader) syncedPaths() []string {
+	var out []string
+	for _, f := range p.folders {
+		if f.synced {
+			out = append(out, f.path)
+		}
+	}
+	return out
+}
+
+// syncedProblems returns why the file's placement can't keep its Synced
+// folders, once every line is read: the container runs one copy, and every
+// other node of its list, two nodes at least, keeps a copy of each folder.
+func (p *placementReader) syncedProblems() Problems {
+	if p.synced == 0 {
+		return nil
+	}
+	var problems Problems
+	if p.manyCopies() {
+		problems = append(problems, Problem{p.copies, "Synced needs one copy"})
+	}
+	if len(p.placement.Nodes) < 2 {
+		problems = append(problems, Problem{p.synced, "Synced needs two or more nodes"})
+	}
+	return problems
 }
 
 // remotes returns the file's Remote folders, in file order.

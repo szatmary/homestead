@@ -120,6 +120,7 @@ type Definition struct {
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
 	Local     []string   // the paths of its Local folders, in file order
 	Remote    []Remote   // its Remote folders, in file order
+	Synced    []string   // the paths of its Synced folders, in file order
 	Devices   []string   // the shares it names in Device=, in file order
 }
 
@@ -201,6 +202,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
 	problems = append(problems, p.folderProblems(mounts)...)
+	problems = append(problems, p.syncedProblems()...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
@@ -208,7 +210,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Devices: p.devices}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -217,7 +219,8 @@ type placementReader struct {
 	copies    int          // the line of Copies=, or 0
 	failover  int          // the line of Failover=, or 0
 	devices   []string     // the Device= values, in order
-	folders   []folderLine // the Local= and Remote= lines, in order
+	folders   []folderLine // the Local=, Remote= and Synced= lines, in order
+	synced    int          // the line of the first Synced=, or 0
 }
 
 // read applies one assignment of the [Homestead] section; bad is true, and
@@ -276,10 +279,12 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		return p.readLocal(l)
 	case "Remote":
 		return p.readRemote(l)
+	case "Synced":
+		return p.readSynced(l)
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device=, Local= and Remote=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device=, Local=, Remote= and Synced=", l.key)
 	}
 	return Problem{}, false
 }

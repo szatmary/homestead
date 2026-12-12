@@ -462,7 +462,38 @@ func TestCheckRemote(t *testing.T) {
 }
 
 func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
-	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device=, Local= and Remote=")
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device=, Local=, Remote= and Synced=")
+}
+
+// twoNodes is a Nodes= line naming two nodes, as a Synced folder needs.
+const twoNodes = "Nodes=2f0e3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b 3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n"
+
+// Synced= is a folder kept the same on every node of the container's list:
+// a path in the container, which no other folder has, as Local='s is.
+func TestCheckSynced(t *testing.T) {
+	def, err := Check("x", container("[Homestead]\n"+twoNodes+"Local=/cache\nSynced=/config\nSynced=/data\n"))
+	if err != nil || !slices.Equal(def.Synced, []string{"/config", "/data"}) || !slices.Equal(def.Local, []string{"/cache"}) {
+		t.Errorf("Check = %+v, %v; want Synced /config, /data and Local /cache", def, err)
+	}
+	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=data\n"), 3, "Synced=data is not an absolute path")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"Local=/data\nSynced=/data\n"), 4, "/data is a folder twice")
+}
+
+// A Synced folder's container runs one copy, which the other nodes of its
+// list keep a copy of the folder for.
+func TestSyncedNeedsOneCopy(t *testing.T) {
+	problemAt(t, container("[Homestead]\nCopies=2\n"+twoNodes+"Synced=/data\n"), 2, "Synced needs one copy")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=/data\nCopies=all\n"), 4, "Synced needs one copy")
+	if _, err := Check("x", container("[Homestead]\nCopies=1\n"+twoNodes+"Synced=/data\n")); err != nil {
+		t.Errorf("Check of one copy = %v; want none", err)
+	}
+}
+
+// Every node of a Synced folder's list keeps a copy of it, so the list names
+// two nodes at least.
+func TestSyncedNeedsTwoNodes(t *testing.T) {
+	problemAt(t, container("[Homestead]\nSynced=/data\n"), 2, "Synced needs two or more nodes")
+	problemAt(t, container("[Homestead]\nNodes=2f0e3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b\nSynced=/data\n"), 3, "Synced needs two or more nodes")
 }
 
 // Device= names a shared device. It repeats, each value a container name

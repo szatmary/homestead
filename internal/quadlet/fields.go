@@ -110,7 +110,8 @@ func readModel(file []byte) (*model, error) {
 		}
 		switch {
 		case l.section == homesteadSection:
-			// Its keys are modelled; checkFile refuses any other.
+			// Its keys are modelled, but Synced=, which the form doesn't
+			// show, and so keeps as it is; checkFile refuses any other.
 			m.homestead.last = i
 			switch l.key {
 			case "Copies":
