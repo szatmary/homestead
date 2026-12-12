@@ -5,7 +5,6 @@
 package storage
 
 import (
-	"context"
 	"errors"
 	"io"
 	"math/rand/v2"
@@ -23,8 +22,15 @@ const maxRead = 1 << 20
 
 // fileServer serves the file operations of a mounted path: a folder on this
 // node, or a remote one. A call's file error is its response's errno.
+//
+// A call takes no context, and runs to its own end: a remote one within
+// RetryFor. The context it would get is a FUSE request's, which go-fuse
+// cancels when the kernel interrupts the request, as the kernel does for any
+// signal the caller takes, the Go runtime's own preemption signals included.
+// A call ended then would fail with EINTR, which Go's system calls, Podman's
+// statfs among them, don't retry.
 type fileServer interface {
-	call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse
+	call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse
 }
 
 // handleSource numbers the files a process opens in its folders. A handle's
@@ -95,7 +101,7 @@ func errnoOf(err error) syscall.Errno {
 }
 
 // call runs req's operation in f.
-func (f *folder) call(_ context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f *folder) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	resp := &pb.StorageServiceCallResponse{}
 	var err error
 	switch req.GetOp() {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/hanwen/go-fuse/v2/fuse"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/logtest"
@@ -69,8 +70,8 @@ func (r *remoteTest) waitHeld(t *testing.T) holdStatus {
 }
 
 // lstat is an LSTAT of the /data folder itself, as its mount makes one.
-func (r *remoteTest) lstat(ctx context.Context) *pb.StorageServiceCallResponse {
-	return r.remote.folder("/data").call(ctx, &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: "."})
+func (r *remoteTest) lstat() *pb.StorageServiceCallResponse {
+	return r.remote.folder("/data").call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: "."})
 }
 
 // A StorageService client asks for no compression, on a unary call or a
@@ -133,7 +134,7 @@ func TestHoldUsesQUIC(t *testing.T) {
 	if st := r.waitHeld(t); st.overTCP {
 		t.Errorf("the hold is over TCP, want QUIC")
 	}
-	if resp := r.lstat(t.Context()); resp.GetErrno() != 0 || resp.GetAttr().GetMode()&syscall.S_IFMT != syscall.S_IFDIR {
+	if resp := r.lstat(); resp.GetErrno() != 0 || resp.GetAttr().GetMode()&syscall.S_IFMT != syscall.S_IFDIR {
 		t.Fatalf("LSTAT of the folder = %v", resp)
 	}
 	if served := r.port.served(); served["HTTP/3.0"] != 2 || len(served) != 1 {
@@ -160,7 +161,7 @@ func TestHoldFallsBackToTCP(t *testing.T) {
 	if !again.overTCP {
 		t.Fatalf("held again: %+v; want it over TCP", again)
 	}
-	if resp := r.lstat(t.Context()); resp.GetErrno() != 0 {
+	if resp := r.lstat(); resp.GetErrno() != 0 {
 		t.Fatalf("LSTAT over TCP = %v", resp)
 	}
 	r.lines.Want(t)
@@ -225,11 +226,11 @@ func (r *remoteTest) restart(t *testing.T, before holdStatus, withQUIC bool) hol
 func (r *remoteTest) create(t *testing.T, file, data string) uint64 {
 	t.Helper()
 	folder := r.remote.folder("/data")
-	created := folder.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_CREATE, Path: file, Flags: writable, Mode: 0o644})
+	created := folder.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_CREATE, Path: file, Flags: writable, Mode: 0o644})
 	if created.GetErrno() != 0 {
 		t.Fatalf("CREATE = %v", created)
 	}
-	if written := folder.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_WRITE, Handle: created.GetHandle(), Data: []byte(data)}); written.GetErrno() != 0 {
+	if written := folder.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_WRITE, Handle: created.GetHandle(), Data: []byte(data)}); written.GetErrno() != 0 {
 		t.Fatalf("WRITE = %v", written)
 	}
 	return created.GetHandle()
@@ -238,7 +239,7 @@ func (r *remoteTest) create(t *testing.T, file, data string) uint64 {
 // read reads the file open under handle in the /data folder over the remote.
 func (r *remoteTest) read(t *testing.T, handle uint64) *pb.StorageServiceCallResponse {
 	t.Helper()
-	return r.remote.folder("/data").call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READ, Handle: handle, Size: 10})
+	return r.remote.folder("/data").call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READ, Handle: handle, Size: 10})
 }
 
 // A hold whose stream breaks, and comes back inside the grace, is resumed: it
@@ -308,7 +309,7 @@ func TestRemoteRetriesThenEIO(t *testing.T) {
 	r.port.stop()
 
 	start := time.Now()
-	resp := r.lstat(t.Context())
+	resp := r.lstat()
 	took := time.Since(start)
 	if resp.GetErrno() != uint32(syscall.EIO) {
 		t.Fatalf("LSTAT with the storage node gone = %v, want errno EIO", resp)
@@ -327,7 +328,7 @@ func TestRemoteSurvivesBlip(t *testing.T) {
 
 	answer := make(chan *pb.StorageServiceCallResponse, 1)
 	start := time.Now()
-	go func() { answer <- r.lstat(context.Background()) }()
+	go func() { answer <- r.lstat() }()
 	time.Sleep(3 * time.Second)
 	r.port = r.cluster.serveAt(t, r.port.addr, r.storage, r.server, true)
 
@@ -337,6 +338,36 @@ func TestRemoteSurvivesBlip(t *testing.T) {
 	}
 	if again := r.remote.status(); again.generation != first.generation {
 		t.Errorf("after the outage, the hold is %+v; want the one before, %+v, resumed", again, first)
+	}
+}
+
+// The kernel interrupts a FUSE request whenever a signal reaches its caller,
+// as the Go runtime's own signals do all the time, and go-fuse then cancels
+// the request's context. A remote call runs on to its answer: Go's statfs,
+// like most of its system calls, doesn't retry EINTR, so Podman would fail.
+func TestRemoteCallOutlastsAnInterrupt(t *testing.T) {
+	r := newRemoteTest(t, true)
+	r.waitHeld(t)
+	r.port.stop()
+	eventually(t, "the remote sees the break", func() bool { return !r.remote.status().brokenAt.IsZero() })
+
+	interrupt := make(chan struct{})
+	ctx := &fuse.Context{Cancel: interrupt} // as go-fuse makes it for a request
+	n := &fsNode{files: r.remote.folder("/data")}
+	var out fuse.StatfsOut
+	answer := make(chan syscall.Errno, 1)
+	go func() { answer <- n.Statfs(ctx, &out) }()
+	time.Sleep(retryPause / 2) // the call waits for its storage node
+	close(interrupt)
+	select {
+	case errno := <-answer:
+		t.Fatalf("an interrupted Statfs = %v at once; want it to wait for its storage node", errno)
+	case <-time.After(2 * retryPause):
+	}
+
+	r.port = r.cluster.serveAt(t, r.port.addr, r.storage, r.server, true)
+	if errno := <-answer; errno != 0 || out.Bsize == 0 {
+		t.Fatalf("an interrupted Statfs = %v, %+v; want the storage node's answer", errno, out)
 	}
 }
 

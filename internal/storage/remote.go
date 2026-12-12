@@ -482,8 +482,8 @@ func holdOutcome(err error, wasHeld bool) (pb.StorageMountState, string) {
 var errStopped = errors.New("storage: the mount has let its storage go")
 
 // awaitHold returns the service of the hold, once the record is held, or an
-// error if ctx ends, giveUp passes, or the remote stops first.
-func (r *remote) awaitHold(ctx context.Context, giveUp time.Time) (pbconnect.StorageServiceClient, error) {
+// error if giveUp passes, or the remote stops, first.
+func (r *remote) awaitHold(giveUp time.Time) (pbconnect.StorageServiceClient, error) {
 	for {
 		r.mu.Lock()
 		service, stopped, changed := r.service, r.stopped, r.changed
@@ -496,8 +496,6 @@ func (r *remote) awaitHold(ctx context.Context, giveUp time.Time) (pbconnect.Sto
 		}
 		select {
 		case <-changed:
-		case <-ctx.Done():
-			return nil, ctx.Err()
 		case <-time.After(time.Until(giveUp)):
 			return nil, fmt.Errorf("storage: not held within %v", RetryFor)
 		}
@@ -521,14 +519,14 @@ func retryable(err error) bool {
 
 // call runs req, a file operation, in the record's folder over the hold. It
 // waits for the hold, and tries again after a failure that retryable allows,
-// for RetryFor in all; then, or after any other failure, the operation fails
-// with EIO. An operation the kernel interrupts fails with EINTR.
-func (r *remote) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+// for RetryFor in all; then, or after any other failure, or once the remote
+// has stopped, the operation fails with EIO. Nothing else ends it (fileServer).
+func (r *remote) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	giveUp := time.Now().Add(RetryFor)
 	for {
-		service, err := r.awaitHold(ctx, giveUp)
+		service, err := r.awaitHold(giveUp)
 		if err == nil {
-			attempt, cancel := context.WithTimeout(transport.WithPeer(ctx, r.node), min(AttemptTimeout, time.Until(giveUp)))
+			attempt, cancel := context.WithTimeout(transport.WithPeer(context.Background(), r.node), min(AttemptTimeout, time.Until(giveUp)))
 			var resp *pb.StorageServiceCallResponse
 			resp, err = service.Call(attempt, req)
 			cancel()
@@ -540,17 +538,10 @@ func (r *remote) call(ctx context.Context, req *pb.StorageServiceCallRequest) *p
 				return errnoResponse(syscall.EIO)
 			}
 		}
-		switch {
-		case ctx.Err() != nil:
-			return errnoResponse(syscall.EINTR)
-		case errors.Is(err, errStopped):
+		if errors.Is(err, errStopped) {
 			return errnoResponse(syscall.EIO)
 		}
-		select {
-		case <-ctx.Done():
-			return errnoResponse(syscall.EINTR)
-		case <-time.After(min(retryPause, time.Until(giveUp))):
-		}
+		time.Sleep(min(retryPause, time.Until(giveUp)))
 		if !time.Now().Before(giveUp) {
 			r.log.Debug("storage: a file operation failed for "+RetryFor.String(), "container", r.container, "folder", req.GetFolder(), "op", req.GetOp(), "err", err)
 			return errnoResponse(syscall.EIO)
@@ -571,7 +562,7 @@ type remoteFolder struct {
 	path string
 }
 
-func (f remoteFolder) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f remoteFolder) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	req.RecordId, req.Folder = f.r.record.String(), f.path
-	return f.r.call(ctx, req)
+	return f.r.call(req)
 }

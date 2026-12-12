@@ -3,7 +3,6 @@
 package storage
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -150,11 +149,11 @@ type recordedFiles struct {
 	ops []pb.StorageOp
 }
 
-func (f *recordedFiles) call(ctx context.Context, req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f *recordedFiles) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
 	f.mu.Lock()
 	f.ops = append(f.ops, req.GetOp())
 	f.mu.Unlock()
-	return f.folder.call(ctx, req)
+	return f.folder.call(req)
 }
 
 func (f *recordedFiles) made(op pb.StorageOp) bool {

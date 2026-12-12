@@ -227,7 +227,7 @@ func (s *Server) Call(ctx context.Context, req *pb.StorageServiceCallRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	return f.call(ctx, req), nil
+	return f.call(req), nil
 }
 
 // folder returns the folder of path, in the record g holds, which it opens at

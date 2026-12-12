@@ -137,7 +137,7 @@ func TestStaleHandleFails(t *testing.T) {
 	if _, err := before.read(stale, 0, 10); !errors.Is(err, syscall.EIO) {
 		t.Errorf("a read with a released handle = %v, want EIO", err)
 	}
-	if resp := after.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: stale}); resp.GetErrno() != uint32(syscall.EIO) {
+	if resp := after.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: stale}); resp.GetErrno() != uint32(syscall.EIO) {
 		t.Errorf("an fstat call with another epoch's handle answered errno %d, want EIO", resp.GetErrno())
 	}
 }
@@ -221,7 +221,7 @@ func TestFsyncdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{".", "sub"} {
-		if resp := f.call(t.Context(), &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: path}); resp.GetErrno() != 0 {
+		if resp := f.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: path}); resp.GetErrno() != 0 {
 			t.Errorf("fsyncdir %s answered errno %d", path, resp.GetErrno())
 		}
 	}
