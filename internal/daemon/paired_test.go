@@ -257,9 +257,9 @@ func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientService
 	return nil, ctx.Err()
 }
 
-// serveStorageClient serves f on the storage-client's socket in dir until the
-// test ends.
-func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) {
+// serveStorageClient serves f on the storage-client's socket in dir until
+// stop, which removes the socket, or the end of the test.
+func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func()) {
 	t.Helper()
 	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
 	if err != nil {
@@ -271,11 +271,13 @@ func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServi
 	connecthttp.Mount(mux, rpc)
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
-	t.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		if err := srv.Close(); err != nil {
 			t.Error(err)
 		}
 	})
+	t.Cleanup(stop)
+	return stop
 }
 
 // pairedCore returns a new cluster's first node, in a directory short enough
@@ -473,6 +475,67 @@ func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
 		}
 	}
 	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
+}
+
+// A pass that starts the storage-client anew, as after an update, starts no
+// container with paired storage. The engine's start returns once the new
+// client answers, and Hold syncs only then: the answer is the new client's,
+// which has mounted nothing yet, never the old one's READY. The container
+// starts once the new client reads READY.
+func TestPairedWaitsForTheNewStorageClient(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := pairedCore(t, fake)
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	ready := func() *pb.StorageMountStatus {
+		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(start)}
+	}
+	stopOld := serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{"web": ready()}})
+	fresh := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"},
+	}}
+	engine := engineOf(core)
+	engine.During("StartStorageClient", func(context.Context) error {
+		stopOld()
+		serveStorageClient(t, dir, fresh)
+		engine.During("StartStorageClient", nil) // it runs this program now
+		return nil
+	})
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{
+		{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Paired: &workload.Paired{Node: keeper, Paths: []string{"/data"}, Record: uuid.New(), Prepared: true}},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+	webIs := func(state workload.State, detail string) {
+		t.Helper()
+		const wait = 10 * time.Second
+		for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+			if s := r.Statuses(); len(s) == 1 && s[0].State == state && s[0].Detail == detail {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("web's status is %+v, want %v %q", r.Statuses(), state, detail)
+			}
+		}
+	}
+
+	webIs(workload.StateBlocked, "waiting for its storage on keeper: offline")
+	if calls := engine.Take(); slices.Contains(calls, "Start web") || slices.Contains(calls, "Restart web") {
+		t.Fatalf("as the storage-client started anew, the engine's calls are %q, want web not started", calls)
+	}
+
+	fresh.mu.Lock()
+	fresh.statuses["web"] = ready()
+	fresh.mu.Unlock()
+	fake.Advance(workload.PassInterval)
+	webIs(workload.StateRunning, "")
 }
 
 // A node with no paired storage and no storage-client does nothing for it: it

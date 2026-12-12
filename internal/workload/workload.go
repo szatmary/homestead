@@ -226,8 +226,10 @@ type Engine interface {
 	// StartStorageClient makes the storage-client run as a unit of its own,
 	// which holds the mounts of paired storage (Storage): it writes the
 	// unit, reloading if it changed, starts it if it isn't running, and
-	// restarts it if it runs another program than this one, as after an
-	// update.
+	// starts it anew if it runs another program than this one, as after an
+	// update, stopping each container bound to it. It returns once the
+	// client that runs this program answers: what the client says is then
+	// never an old one's, whose mounts are going.
 	StartStorageClient(ctx context.Context) error
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which

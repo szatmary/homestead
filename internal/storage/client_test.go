@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,28 +17,62 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
-// runClient runs node n's storage-client until the end of the test, and
-// returns its client, once it answers.
-func runClient(t *testing.T, n *testNode) pbconnect.StorageClientServiceClient {
+// startClient runs the storage-client of the node whose data directory is
+// dir until the end of the test, and returns its client, which may not
+// answer yet.
+func startClient(t *testing.T, dir string) pbconnect.StorageClientServiceClient {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- RunClient(ctx, n.dir, &net.Dialer{}, slog.New(slog.DiscardHandler)) }()
+	go func() { ended <- RunClient(ctx, dir, &net.Dialer{}, slog.New(slog.DiscardHandler)) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-ended; err != nil {
 			t.Errorf("RunClient = %v", err)
 		}
-		if _, err := os.Lstat(nodefiles.StorageSocketPath(n.dir)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(nodefiles.StorageSocketPath(dir)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("after RunClient, its socket is %v; want it gone", err)
 		}
 	})
-	client := NewLocalClient(n.dir)
+	return NewLocalClient(dir)
+}
+
+// runClient runs node n's storage-client until the end of the test, and
+// returns its client, once it answers.
+func runClient(t *testing.T, n *testNode) pbconnect.StorageClientServiceClient {
+	t.Helper()
+	client := startClient(t, n.dir)
 	eventually(t, "the storage-client answers", func() bool {
 		_, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{})
 		return err == nil
 	})
 	return client
+}
+
+// The storage-client tells systemd it is ready once it answers on its socket:
+// its unit is Type=notify, so the engine's start of it, which it waits for,
+// ends only then, and what the client says is the new client's.
+func TestRunClientNotifiesReadyOnceItAnswers(t *testing.T) {
+	notify := filepath.Join(shortDir(t), "notify")
+	systemd, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: notify, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer systemd.Close()
+	t.Setenv("NOTIFY_SOCKET", notify)
+
+	client := startClient(t, shortDir(t))
+	if err := systemd.SetReadDeadline(time.Now().Add(patience)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	n, err := systemd.Read(buf)
+	if err != nil || string(buf[:n]) != "READY=1" {
+		t.Fatalf("the storage-client told systemd %q, %v; want READY=1", buf[:n], err)
+	}
+	if _, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{}); err != nil {
+		t.Errorf("once ready, the storage-client's Held = %v", err)
+	}
 }
 
 // freeAddr returns a loopback address, host:port, that nothing listened on

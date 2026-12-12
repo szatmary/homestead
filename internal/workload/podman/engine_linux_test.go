@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -23,6 +24,7 @@ type fakeSystemd struct {
 	version string
 	props   map[string]map[string]any // unit -> "Interface.Property" -> value; a unit not here is not loaded
 	calls   []string                  // "start homestead-a.service replace", "reset-failed homestead-a.service"
+	result  string                    // how each job ends, sent on its channel: "done" if ""
 	closed  bool
 	reloads int
 }
@@ -56,7 +58,7 @@ func (f *fakeSystemd) read(unit, iface, prop string) (*dbus.Property, error) {
 func (f *fakeSystemd) job(verb string, unit, mode string, ch chan<- string) (int, error) {
 	f.calls = append(f.calls, verb+" "+unit+" "+mode)
 	if ch != nil {
-		ch <- "done"
+		ch <- cmp.Or(f.result, "done")
 	}
 	return 1, nil
 }
@@ -623,6 +625,7 @@ func TestStartStorageClientWritesUnit(t *testing.T) {
 		"Description=Homestead paired storage\n" +
 		"\n" +
 		"[Service]\n" +
+		"Type=notify\n" +
 		"ExecStart=" + testBinary + " storage-client --data-dir " + e.dataDir + "\n" +
 		"Restart=always\n" +
 		"RestartSec=2s\n" +
@@ -680,17 +683,45 @@ func runningClient(t *testing.T, e *engine, exe string) {
 	}
 }
 
-// A storage-client that runs another program than this one, as after an
-// update replaced it, is restarted.
-func TestStartStorageClientRestartsStale(t *testing.T) {
-	sd := &fakeSystemd{props: map[string]map[string]any{storageUnitName: {"Unit.ActiveState": "active", "Service.MainPID": uint32(4242)}}}
+// staleClient is the fake systemd of a running storage-client whose program,
+// as after an update replaced it, is gone.
+func staleClient(t *testing.T, sd *fakeSystemd) *engine {
+	t.Helper()
+	sd.props = map[string]map[string]any{storageUnitName: {"Unit.ActiveState": "active", "Service.MainPID": uint32(4242)}}
 	e := testEngine(t, t.TempDir(), sd)
 	runningClient(t, e, testBinary+" (deleted)")
+	return e
+}
+
+// A storage-client that runs another program than this one, as after an
+// update replaced it, is stopped, and then started: never restarted, which
+// would restart the containers bound to it, and start each before the new
+// client had mounted anything.
+func TestStartStorageClientRestartsStale(t *testing.T) {
+	sd := &fakeSystemd{}
+	e := staleClient(t, sd)
 	if err := e.StartStorageClient(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"restart " + storageUnitName + " replace"}; !slices.Equal(sd.calls, want) {
+	if want := []string{"stop " + storageUnitName + " replace", "start " + storageUnitName + " replace"}; !slices.Equal(sd.calls, want) {
 		t.Errorf("systemd was asked to %q, want %q", sd.calls, want)
+	}
+}
+
+// Each job on the storage-client's unit is waited for: one that doesn't end
+// "done" fails the start, and a stop that fails starts nothing.
+func TestStartStorageClientWaitsForItsJobs(t *testing.T) {
+	inactive := &fakeSystemd{props: map[string]map[string]any{}, result: "timeout"}
+	if err := testEngine(t, t.TempDir(), inactive).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `start homestead_storage.service: systemd's job ended "timeout"`) {
+		t.Errorf("with its start timing out, StartStorageClient = %v, want the job's end", err)
+	}
+
+	stale := &fakeSystemd{result: "failed"}
+	if err := staleClient(t, stale).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `stop homestead_storage.service: systemd's job ended "failed"`) {
+		t.Errorf("with its stop failing, StartStorageClient = %v, want the job's end", err)
+	}
+	if want := []string{"stop " + storageUnitName + " replace"}; !slices.Equal(stale.calls, want) {
+		t.Errorf("with its stop failing, systemd was asked to %q, want %q", stale.calls, want)
 	}
 }
 

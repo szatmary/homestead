@@ -86,14 +86,15 @@ func newPairedStorage(c *Core) *pairedStorage {
 // Hold has the storage-client hold the paired storage of each container in
 // list that has some, and let go of every other mount, and returns the state
 // of each such container. A node with no paired storage and no storage-client
-// does nothing. Otherwise the client is started, unless it runs, and the gate
-// learns what it holds first, if it hasn't (seed). A start that fails is
-// logged, and the client asked all the same: the containers wait on its
-// answer alone. A container is not asked of the client while its storage
-// node was removed or isn't known, its record isn't prepared, or, kept on
-// another node, that node's address isn't known; one kept on this node is
-// first claimed from the gate. The gate is then told every record the client
-// holds.
+// does nothing. Otherwise the client is started, unless it runs this program,
+// which returns once the client that runs now answers, never an old one whose
+// mounts are going; and the gate learns what it holds first, if it hasn't
+// (seed). A start that fails is logged, and the client asked all the same:
+// the containers wait on its answer alone. A container is not asked of the
+// client while its storage node was removed or isn't known, its record isn't
+// prepared, or, kept on another node, that node's address isn't known; one
+// kept on this node is first claimed from the gate. The gate is then told
+// every record the client holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

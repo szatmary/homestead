@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/google/uuid"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"google.golang.org/protobuf/proto"
@@ -41,7 +42,9 @@ import (
 // dataDir, which reaches other nodes through d, until ctx ends. Then it
 // unmounts everything, and lets each record go once nothing uses its mounts.
 // The mounts and mount points an earlier client left are cleared as it
-// starts (clearDeadMounts).
+// starts (clearDeadMounts). Once its socket listens, it tells systemd it is
+// ready, if systemd runs it: its unit is Type=notify, so a start of the unit
+// ends only once the client answers.
 func RunClient(ctx context.Context, dataDir string, d transport.Dialer, log *slog.Logger) error {
 	if err := clearDeadMounts(dataDir, log); err != nil {
 		return err
@@ -49,6 +52,9 @@ func RunClient(ctx context.Context, dataDir string, d transport.Dialer, log *slo
 	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dataDir))
 	if err != nil {
 		return err
+	}
+	if _, err := daemon.SdNotify(false, daemon.SdNotifyReady); err != nil {
+		return errors.Join(fmt.Errorf("storage: tell systemd the storage-client is ready: %w", err), ln.Close())
 	}
 	c := newClient(dataDir, d, log)
 	rpc := connect.NewServer()

@@ -260,23 +260,36 @@ func (e *engine) Stop(ctx context.Context, name string) error {
 func (e *engine) stop(ctx context.Context, name string) error {
 	unit := unitName(name)
 	return e.withSystemd(ctx, func(s systemd) error {
-		ch := make(chan string, 1)
-		if _, err := s.StopUnitContext(ctx, unit, jobMode, ch); err != nil {
-			return fmt.Errorf("stop %s: %w", unit, err)
-		}
-		select {
-		case result := <-ch:
-			if result != "done" {
-				return fmt.Errorf("stop %s: systemd's job ended %q", unit, result)
-			}
-		case <-ctx.Done():
-			return fmt.Errorf("stop %s: %w", unit, ctx.Err())
+		if err := runJob(ctx, "stop", s.StopUnitContext, unit); err != nil {
+			return err
 		}
 		if err := s.ResetFailedUnitContext(ctx, unit); err != nil && !isNoSuchUnit(err) {
 			return fmt.Errorf("reset the failed state of %s: %w", unit, err)
 		}
 		return nil
 	})
+}
+
+// queueJob is a systemd call that queues a job on a unit, such as
+// StartUnitContext: the job's result is sent on ch once it ends.
+type queueJob func(ctx context.Context, name, mode string, ch chan<- string) (int, error)
+
+// runJob has queue queue its job, named verb, on unit, and waits for the job
+// to end: it is an error unless the job ends "done".
+func runJob(ctx context.Context, verb string, queue queueJob, unit string) error {
+	ch := make(chan string, 1)
+	if _, err := queue(ctx, unit, jobMode, ch); err != nil {
+		return fmt.Errorf("%s %s: %w", verb, unit, err)
+	}
+	select {
+	case result := <-ch:
+		if result != "done" {
+			return fmt.Errorf("%s %s: systemd's job ended %q", verb, unit, result)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%s %s: %w", verb, unit, ctx.Err())
+	}
 }
 
 func (e *engine) Reload(ctx context.Context) error {
@@ -316,10 +329,15 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 
 // StartStorageClient writes the storage-client's unit (storageUnit) in the
 // account's unit directory, and reloads systemd if it changed. It starts the
-// unit if it isn't loaded, or is inactive or failed, and restarts it if its
-// main process runs another program than this one, as after an update: the
-// program it ran is then gone, and /proc names it "(deleted)". A unit in
-// another state, such as activating, is left to it.
+// unit if it isn't loaded, or is inactive or failed. If the unit's main
+// process runs another program than this one, as after an update, when the
+// program it ran is gone and /proc names it "(deleted)", it stops the unit,
+// and starts it once it has stopped. A restart job would restart each
+// container bound to the unit with it (render), and systemd would start the
+// container as soon as the new client runs, before it has mounted anything.
+// Each job is waited for: the client that answers on the socket is then the
+// one that runs now. A unit in another state, such as activating, is left to
+// it.
 func (e *engine) StartStorageClient(ctx context.Context) error {
 	if err := checkUnitPath("the homestead program", e.binary); err != nil {
 		return fmt.Errorf("start the storage-client: %w", err)
@@ -343,17 +361,16 @@ func (e *engine) StartStorageClient(ctx context.Context) error {
 		}
 		switch active {
 		case "inactive", "failed":
-			if _, err := s.StartUnitContext(ctx, storageUnitName, jobMode, nil); err != nil {
-				return fmt.Errorf("start %s: %w", storageUnitName, err)
-			}
+			return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
 		case "active":
 			current, err := e.runsThisProgram(ctx, s)
 			if err != nil || current {
 				return err
 			}
-			if _, err := s.RestartUnitContext(ctx, storageUnitName, jobMode, nil); err != nil {
-				return fmt.Errorf("restart %s: %w", storageUnitName, err)
+			if err := runJob(ctx, "stop", s.StopUnitContext, storageUnitName); err != nil {
+				return err
 			}
+			return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
 		}
 		return nil
 	})
