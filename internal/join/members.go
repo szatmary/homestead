@@ -28,8 +28,12 @@ import (
 // Members streams the member list to the calling node: see peer.proto. Only
 // a node that holds a store serves it; it must be served behind
 // transport.RequireNode. It sends the list when the call begins and again
-// after every change to a node, workload, assignment, erase or share record,
-// and checks before each send that the caller is still an approved member.
+// after every change to a node, workload, assignment, erase, share or key
+// wrap record, and checks before each send that the caller is still an
+// approved member. After a change to a key wrap, it brings this node's
+// keyring up to date first: the store tells of the change before the node
+// has applied it, and a password that opens with the new key would be left
+// out of the list.
 func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -46,21 +50,28 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 		if err := stream.Send(list); err != nil {
 			return err
 		}
-		if err := listChanged(ctx, stored); err != nil {
+		keys, err := listChanged(ctx, stored)
+		if err != nil {
 			return err
+		}
+		if keys {
+			if err := s.d.RefreshKeyring(); err != nil {
+				return connect.NewError(connect.CodeInternal, "join: Members: "+err.Error()).WithCause(err)
+			}
 		}
 	}
 }
 
 // listKinds holds the kinds of record whose change calls for the member list
 // again.
-var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true}
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindKeyWrap: true}
 
 // listChanged waits until stored announces a change to a node, workload,
-// assignment, erase or share record, and takes every other change announced by
-// then: the next list covers them. It returns Unavailable if ctx ends first,
-// as when this node stops, or the store closes.
-func listChanged(ctx context.Context, stored <-chan store.Record) error {
+// assignment, erase, share or key wrap record, and takes every other change
+// announced by then: the next list covers them. It reports whether a key
+// wrap changed. It returns Unavailable if ctx ends first, as when this node
+// stops, or the store closes.
+func listChanged(ctx context.Context, stored <-chan store.Record) (keys bool, err error) {
 	changed := false
 	for {
 		var r store.Record
@@ -69,27 +80,29 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 			select {
 			case r, open = <-stored:
 			default:
-				return nil
+				return keys, nil
 			}
 		} else {
 			select {
 			case <-ctx.Done():
-				return connect.NewError(connect.CodeUnavailable, "join: Members: this node is stopping, or the caller has gone: call again")
+				return false, connect.NewError(connect.CodeUnavailable, "join: Members: this node is stopping, or the caller has gone: call again")
 			case r, open = <-stored:
 			}
 		}
 		if !open {
-			return connect.NewError(connect.CodeUnavailable, "join: Members: this node's store closed")
+			return false, connect.NewError(connect.CodeUnavailable, "join: Members: this node's store closed")
 		}
 		changed = changed || listKinds[r.Key.Kind]
+		keys = keys || r.Key.Kind == store.KindKeyWrap
 	}
 }
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
-// assignment and erase record, with their stamps, and the login of every
-// share this node can open. A caller whose own record is not among them as
-// APPROVED is refused with PermissionDenied.
+// assignment and erase record, with their stamps, and the login of each
+// share a container assigned to caller uses, as this node can open it. A
+// caller whose own record is not among them as APPROVED is refused with
+// PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {
@@ -132,7 +145,7 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	for _, r := range erase {
 		list.Erase = append(list.Erase, replication.ToProto(r))
 	}
-	if list.Shares, err = s.d.ShareLogins(); err != nil {
+	if list.Shares, err = s.d.ShareLoginsFor(caller); err != nil {
 		return nil, storeError(err)
 	}
 	if !approved {

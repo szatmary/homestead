@@ -267,7 +267,7 @@ func TestWorkerRunsMemberListWorkloads(t *testing.T) {
 		writeWorkload(t, first, "elsewhere", examples.Hello())
 		writeAssignment(t, first, "hello", worker.ID())
 		writeAssignment(t, first, "elsewhere", first.ID())
-		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+		if err := worker.takeMembers(memberListOf(t, first, worker.ID())); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -562,7 +562,7 @@ func TestWorkerRunsNothingForAnAssignmentWithoutAWorkload(t *testing.T) {
 		runWorkloadTasks(t, worker)
 		writeWorkload(t, first, "hello", examples.Hello())
 		writeAssignment(t, first, "hello", worker.ID())
-		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+		if err := worker.takeMembers(memberListOf(t, first, worker.ID())); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -573,7 +573,7 @@ func TestWorkerRunsNothingForAnAssignmentWithoutAWorkload(t *testing.T) {
 		if err := first.Delete(store.Key{Kind: store.KindWorkload, ID: "hello"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+		if err := worker.takeMembers(memberListOf(t, first, worker.ID())); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()

@@ -98,10 +98,14 @@ type Deps interface {
 	Clock() clock.Clock
 	CACertificates() (caPEM, webCAPEM []byte)
 	ClusterFingerprint() string
-	// ShareLogins returns how a node logs in to each share in the store,
-	// with its password opened, in order of ID, but for the shares whose
-	// password this node can't open yet, which its own reload logs.
-	ShareLogins() ([]*pb.ShareLogin, error)
+	// ShareLoginsFor returns how node logs in to each share that a container
+	// assigned to it uses, with its password opened, in order of ID, but for
+	// the shares whose password this node can't open yet, which its own
+	// reload logs.
+	ShareLoginsFor(node uuid.UUID) ([]*pb.ShareLogin, error)
+	// RefreshKeyring brings this node's keyring up to date with the key
+	// wraps in its store.
+	RefreshKeyring() error
 }
 
 // Server is a member's JoinService, and the decisions on a pending join. On

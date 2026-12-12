@@ -367,7 +367,7 @@ type MembersResponse struct {
 	Workloads     []*Record              `protobuf:"bytes,2,rep,name=workloads,proto3" json:"workloads,omitempty"`     // live workload records
 	Assignments   []*Record              `protobuf:"bytes,3,rep,name=assignments,proto3" json:"assignments,omitempty"` // live assignment records
 	Erase         []*Record              `protobuf:"bytes,5,rep,name=erase,proto3" json:"erase,omitempty"`             // live erase records
-	Shares        []*ShareLogin          `protobuf:"bytes,6,rep,name=shares,proto3" json:"shares,omitempty"`           // every share, with its password opened
+	Shares        []*ShareLogin          `protobuf:"bytes,6,rep,name=shares,proto3" json:"shares,omitempty"`           // each share a container assigned to the caller uses, with its password opened
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

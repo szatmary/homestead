@@ -194,7 +194,7 @@ export type MembersResponse = Message<"homestead.v1.MembersResponse"> & {
   erase: Record[];
 
   /**
-   * every share, with its password opened
+   * each share a container assigned to the caller uses, with its password opened
    *
    * @generated from field: repeated homestead.v1.ShareLogin shares = 6;
    */
@@ -967,7 +967,8 @@ export const PeerService: GenService<{
    * included, so it learns its own priority. Any leader-eligible node
    * serves it, from its own store, to any approved member. The first
    * message carries the list as the responder holds it, and each later one
-   * the whole list again, after a node record changes. Every end of the
+   * the whole list again, after a node, workload, assignment, erase, share
+   * or key wrap record changes. Every end of the
    * stream carries a code: PermissionDenied once the caller is no longer an
    * approved member, Unavailable when the responder's store closes or the
    * responder stops, and FailedPrecondition from a worker, which holds no

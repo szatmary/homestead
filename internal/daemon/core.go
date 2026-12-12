@@ -554,7 +554,8 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 // a new keyring of node id's, which it fills from s (refreshKeyring).
 func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) error {
 	c.held.Store(&holding{store: s, hlc: stamps, keyring: secrets.NewKeyring(id, c.fingerprint)})
-	return c.refreshKeyring()
+	_, err := c.refreshKeyring()
+	return err
 }
 
 // loadWorker sets up the state of a worker, which holds no store, from its

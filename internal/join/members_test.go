@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -543,13 +544,21 @@ func TestMemberListCarriesErase(t *testing.T) {
 
 const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 
-// writeShare has core write share Media, of ID id, with password pw.
+// writeShare has core write share Media, of ID id, with password pw sealed
+// under the current data key.
 func writeShare(t *testing.T, core *daemon.Core, id string) {
 	t.Helper()
 	dk, err := core.Keyring().Current(core.Store())
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeShareUnder(t, core, id, dk)
+}
+
+// writeShareUnder has core write share Media, of ID id, with password pw
+// sealed under dk.
+func writeShareUnder(t *testing.T, core *daemon.Core, id string, dk secrets.DataKey) {
+	t.Helper()
 	sealed, err := secrets.SealSharePassword(dk, id, "pw")
 	if err != nil {
 		t.Fatal(err)
@@ -563,7 +572,34 @@ func writeShare(t *testing.T, core *daemon.Core, id string) {
 	}
 }
 
-// The member list carries how to log in to each share, its password opened,
+// writeRemoteWorkload has core write the container name, whose /media is
+// the subfolder movies of the share of ID share, and assign it to node.
+func writeRemoteWorkload(t *testing.T, core *daemon.Core, name, share string, node uuid.UUID) {
+	t.Helper()
+	file := "[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
+	value, err := records.WorkloadValue(name, []byte(file), start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(workloadKey(name), value); err != nil {
+		t.Fatal(err)
+	}
+	writeAssignment(t, core, name, node)
+}
+
+// sharesOf returns the share logins of the member list the leader of l
+// serves the worker now.
+func (l *listing) sharesOf(t *testing.T) map[string]*pb.ShareLogin {
+	t.Helper()
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list.Shares
+}
+
+// The member list carries how to log in to each share a container assigned
+// to the caller uses, its password opened, and no other share's password,
 // and is sent again when a share changes.
 func TestMemberListCarriesShareLogins(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
@@ -572,17 +608,55 @@ func TestMemberListCarriesShareLogins(t *testing.T) {
 		t.Fatalf("the first list: %v, %v; want no shares", msg.GetShares(), err)
 	}
 	writeShare(t, l.core, mediaID)
-	want := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
-	msg, err := stream.Receive()
-	if err != nil || len(msg.GetShares()) != 1 || !proto.Equal(msg.GetShares()[0], want) {
-		t.Fatalf("the list after a share's write: %v, %v; want %v", msg.GetShares(), err, want)
+	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
+		t.Fatalf("the list after a share's write: %v, %v; want no share, as no container of the caller uses it", msg.GetShares(), err)
 	}
-	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	const elsewhereID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
+	writeShare(t, l.core, elsewhereID)
+	writeRemoteWorkload(t, l.core, "music", elsewhereID, l.core.ID())
+	writeRemoteWorkload(t, l.core, "films", mediaID, l.worker.ID)
+	want := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
+	if got := l.sharesOf(t); len(got) != 1 || !proto.Equal(got[mediaID], want) {
+		t.Errorf("MemberList.Shares = %v, want %v alone", got, want)
+	}
+}
+
+// The member list is sent again when a key wrap changes, with the passwords
+// the new key opens: as a node just promoted gets its own wrap last.
+func TestMemberListOpensSharesAsTheirKeyComes(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	later := secrets.NewDataKey()
+	writeShareUnder(t, l.core, mediaID, later)
+	writeRemoteWorkload(t, l.core, "films", mediaID, l.worker.ID)
+	// A list that never comes fails the test, not hangs it.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stream := l.members(t, ctx)
+	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
+		t.Fatalf("the first list: %v, %v; want no share, as its key isn't here", msg.GetShares(), err)
+	}
+	nodes, err := records.Nodes(l.core.Store())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Shares) != 1 || !proto.Equal(list.Shares[mediaID], want) {
-		t.Errorf("MemberList.Shares = %v, want %v", list.Shares, want)
+	i := slices.IndexFunc(nodes, func(n *pb.NodeRecord) bool { return n.GetId() == l.core.ID().String() })
+	if i < 0 {
+		t.Fatal("the leader has no node record")
+	}
+	to, err := records.WrapPublicKey(nodes[i])
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, wrap, err := secrets.WrapRecord(later, l.core.ClusterFingerprint(), l.core.ID(), to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.core.Write(k, wrap); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := stream.Receive()
+	if err != nil || len(msg.GetShares()) != 1 || msg.GetShares()[0].GetPassword() != "pw" {
+		t.Fatalf("the list after the key's wrap: %v, %v; want Media's login, its password opened", msg.GetShares(), err)
 	}
 }
 

@@ -513,7 +513,7 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	worker, _ := newWorker(t, first, fake)
 	old := localData(t, worker.cfg.DataDir, "old", start)
 	writeErase(t, first, "old", start)
-	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+	if err := worker.takeMembers(memberListOf(t, first, worker.ID())); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := worker.folders.Mount(t.Context(), nil); err != nil {
@@ -677,13 +677,66 @@ func TestMountGivesRemoteFoldersTheirLogins(t *testing.T) {
 	}
 }
 
-// A worker logs in to shares with the logins of its member list.
+// A share whose password is sealed under a key this node gets after it gets
+// the share is logged in to as the key's wrap comes, with no other record
+// changed: a node just promoted gets its own wrap last.
+func TestShareOpensAsItsKeyComes(t *testing.T) {
+	core, _ := folderCore(t, clock.NewFake(start))
+	later := secrets.NewDataKey()
+	sealed, err := secrets.SealSharePassword(later, mediaID, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := records.ShareValue(records.Share{ID: mediaID, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: later.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(records.ShareKey(mediaID), value); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := core.folders.mountOf(remoteSpec("films", mediaID)); ok {
+		t.Fatalf("before its key comes, the share has a login: %v", m)
+	}
+	k, wrap, err := secrets.WrapRecord(later, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(k, wrap); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := core.folders.mountOf(remoteSpec("films", mediaID))
+	if !ok || !proto.Equal(m.GetRemote()[0].GetShare(), mediaLogin) {
+		t.Errorf("once its key comes, mountOf = %v, %v; want films with %v", m, ok, mediaLogin)
+	}
+}
+
+// remoteFile is a container whose /media is the subfolder movies of the
+// share of ID share.
+func remoteFile(share string) []byte {
+	return []byte("[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
+}
+
+// A worker logs in to shares with the logins of its member list, which
+// carries those of the shares its containers use, and no other's password.
 func TestWorkerTakesItsListsShareLogins(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
+	const elsewhereID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
 	writeShare(t, first, mediaID)
-	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+	writeShare(t, first, elsewhereID)
+	writeWorkload(t, first, "films", remoteFile(mediaID))
+	writeWorkload(t, first, "music", remoteFile(elsewhereID))
+	writeAssignment(t, first, "music", first.ID())
+	if got := memberListOf(t, first, worker.ID()).Shares; len(got) != 0 {
+		t.Errorf("before films is assigned to the worker, its list carries %v; want no share", got)
+	}
+	writeAssignment(t, first, "films", worker.ID())
+	list := memberListOf(t, first, worker.ID())
+	if _, ok := list.Shares[elsewhereID]; ok || len(list.Shares) != 1 {
+		t.Errorf("the worker's list carries %v; want Media's login alone", list.Shares)
+	}
+	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
 	m, ok := worker.folders.mountOf(remoteSpec("films", mediaID))
