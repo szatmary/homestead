@@ -35,9 +35,9 @@ import (
 // (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
 // holds in memory in step with its store, watches its own role (watchRole),
 // and seals its store once it holds the data key (sealStore); a worker
-// follows the member list instead (followMembers). Run returns nil once ctx has ended and everything it
-// started has stopped, the calls it was serving included; its containers run
-// on (spec §6.4, "Leaving").
+// follows the member list instead (followMembers). Run returns nil once ctx
+// has ended and everything it started has stopped, the calls it was serving
+// included; its containers run on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name

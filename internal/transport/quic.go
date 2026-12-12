@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -67,10 +66,11 @@ func QUICServer(config *tls.Config, handler http.Handler) *http3.Server {
 // every connection, and every connection is TLS 1.3 with a hybrid ML-KEM key
 // exchange. It fails with the same errors.
 //
-// It sends from one UDP socket of its own, and resolves a host name with the
-// system's resolver.
-func NodeH3Client(cert CertSource, verify PeerVerifier) *http.Client {
-	conns := &quicConnections{}
+// It sends from one UDP socket of its own, and finds the address of a host
+// name through d, as NodeClient dials through it: a discovery.Dialer
+// resolves a .local name by mDNS.
+func NodeH3Client(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
+	conns := &quicConnections{dialer: d}
 	return newClient(&nodeTransport{
 		base: &http3.Transport{
 			TLSClientConfig: postQuantum(nodeClientTLS(cert, verify)),
@@ -87,6 +87,8 @@ func NodeH3Client(cert CertSource, verify PeerVerifier) *http.Client {
 // records each, by the address dialled, until it closes, as connections does
 // for NodeClient.
 type quicConnections struct {
+	dialer Dialer // finds the address of a host name
+
 	socket sync.Once
 	udp    *quic.Transport
 	udpErr error
@@ -111,7 +113,7 @@ func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Con
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel() // once connected, the connection outlives the context
-	to, err := resolveUDP(ctx, addr)
+	to, err := c.resolve(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -132,21 +134,22 @@ func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Con
 	return conn, nil
 }
 
-// resolveUDP returns the address to dial for addr, host:port.
-func resolveUDP(ctx context.Context, addr string) (netip.AddrPort, error) {
-	host, portText, err := net.SplitHostPort(addr)
+// resolve returns the address to dial for addr, host:port: the one the
+// client's dialer reaches as it dials UDP there, which sends nothing.
+func (c *quicConnections) resolve(ctx context.Context, addr string) (netip.AddrPort, error) {
+	conn, err := c.dialer.DialContext(ctx, "udp", addr)
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: %w", addr, err)
 	}
-	port, err := strconv.ParseUint(portText, 10, 16)
-	if err != nil {
-		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: the port: %w", addr, err)
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
+	to, ok := conn.RemoteAddr().(*net.UDPAddr)
+	if err := conn.Close(); err != nil {
 		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: %w", addr, err)
 	}
-	return netip.AddrPortFrom(ips[0].Unmap(), uint16(port)), nil
+	if !ok {
+		return netip.AddrPort{}, fmt.Errorf("transport: dial %s: the dialer reached %v, which is no UDP address", addr, conn.RemoteAddr())
+	}
+	at := to.AddrPort()
+	return netip.AddrPortFrom(at.Addr().Unmap(), at.Port()), nil
 }
 
 // forgetWhenClosed stops recording conn once it has closed.

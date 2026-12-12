@@ -4,12 +4,14 @@ package storage
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -160,6 +162,102 @@ func TestSyncLocalMissing(t *testing.T) {
 	}
 	if _, err := os.Lstat(nodefiles.PairedMountPoint(s.storage.dir, "db", "/data")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mount point is %v, want nothing mounted", err)
+	}
+}
+
+// waitResumed waits until the storage node has seen the record's hold
+// resumed under a stream after its first.
+func (s *serverTest) waitResumed(t *testing.T) {
+	t.Helper()
+	eventually(t, "the hold resumed", func() bool {
+		s.gate.mu.Lock()
+		defer s.gate.mu.Unlock()
+		h := s.gate.holds[s.record]
+		return h != nil && h.stream > 1 && h.brokenAt.IsZero()
+	})
+}
+
+// A remote mount whose hold's stream breaks, and is resumed inside the
+// grace, stays mounted, and READY since it was before all the while, and a
+// file open through it reads on: its container runs on.
+func TestSyncKeepsMountAcrossABrokenStream(t *testing.T) {
+	needFUSE(t)
+	s := newServerTestOver(t, true)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	client := runClient(t, s.a)
+	syncMounts(t, client, s.mountOf(s.port.addr, "/data"))
+	before := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+	open, err := os.Open(writeThrough(t, s.a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+
+	s.port.stop()
+	s.waitBroken(t)
+	for end := time.Now().Add(2 * retryPause); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if st := heldState(t, client); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !st.GetHeldSince().AsTime().Equal(before.GetHeldSince().AsTime()) {
+			t.Fatalf("with its hold's stream broken, the mount is %v; want it READY since %v", st, before.GetHeldSince().AsTime())
+		}
+	}
+	s.port = s.cluster.serveAt(t, s.port.addr, s.storage, s.server, true)
+	s.waitResumed(t)
+	after := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+	if !after.GetHeldSince().AsTime().Equal(before.GetHeldSince().AsTime()) {
+		t.Errorf("after the resumed hold, the mount is READY since %v, want %v", after.GetHeldSince().AsTime(), before.GetHeldSince().AsTime())
+	}
+	if data, err := io.ReadAll(open); err != nil || string(data) != "kept" {
+		t.Errorf("a file open before the break reads %q, %v; want %q", data, err, "kept")
+	}
+}
+
+// crash restarts the storage node, as after it lost power: a new gate, which
+// keeps no hold, and a new server serve its port again.
+func (s *serverTest) crash(t *testing.T) {
+	t.Helper()
+	s.port.stop()
+	s.gate = NewGate(s.storage.id, s.clock)
+	s.gate.SetLocal(nil)
+	s.assign(s.a.id, s.created...)
+	s.server = NewServer(s.storage.dir, s.gate, slog.New(slog.DiscardHandler))
+	s.port = s.cluster.serveAt(t, s.port.addr, s.storage, s.server, true)
+}
+
+// A remote mount whose record is held anew, as after its storage node lost
+// power and lacks what it hadn't synced, is mounted afresh, and READY since
+// then: nothing the kernel kept from the old mount, of a file there or one
+// not there, is seen.
+func TestSyncRemountsARecordHeldAnew(t *testing.T) {
+	needFUSE(t)
+	s := newServerTestOver(t, true)
+	s.assign(s.a.id, "/data")
+	s.made(t, "/data")
+	client := runClient(t, s.a)
+	syncMounts(t, client, s.mountOf(s.port.addr, "/data"))
+	before := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)
+	gone := writeThrough(t, s.a)
+	found := filepath.Join(filepath.Dir(gone), "found")
+	if _, err := os.Stat(found); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a file not yet made is %v through the mount, want it not there", err)
+	}
+
+	if err := os.Remove(filepath.Join(s.folder("/data"), "file")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.folder("/data"), "found"), []byte("made"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.crash(t)
+	eventually(t, "the mount is READY under the new hold", func() bool {
+		st := heldState(t, client)
+		return st.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && st.GetHeldSince().AsTime().After(before.GetHeldSince().AsTime())
+	})
+	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file the storage node lost is %v through the mount, want it gone", err)
+	}
+	if data, err := os.ReadFile(found); err != nil || string(data) != "made" {
+		t.Errorf("a file the storage node made reads %q, %v through the mount; want %q", data, err, "made")
 	}
 }
 

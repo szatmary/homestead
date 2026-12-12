@@ -64,6 +64,7 @@ type pairedStorage struct {
 	c      *Core
 	client pbconnect.StorageClientServiceClient
 	seeds  *failurelog.Log[struct{}] // of the seed task's tries (seedPaired)
+	starts *failurelog.Log[struct{}] // of Hold's starts of the storage-client
 
 	// mu serializes Hold, seed and release, so that no SetLocal drops a
 	// record that a Hold has just claimed.
@@ -78,6 +79,7 @@ func newPairedStorage(c *Core) *pairedStorage {
 		c:      c,
 		client: storage.NewLocalClient(c.cfg.DataDir),
 		seeds:  failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
 	}
 }
 
@@ -85,11 +87,13 @@ func newPairedStorage(c *Core) *pairedStorage {
 // list that has some, and let go of every other mount, and returns the state
 // of each such container. A node with no paired storage and no storage-client
 // does nothing. Otherwise the client is started, unless it runs, and the gate
-// learns what it holds first, if it hasn't (seed). A container is not asked
-// of the client while its storage node was removed or isn't known, its
-// record isn't prepared, or, kept on another node, that node's address isn't
-// known; one kept on this node is first claimed from the gate. The gate is
-// then told every record the client holds.
+// learns what it holds first, if it hasn't (seed). A start that fails is
+// logged, and the client asked all the same: the containers wait on its
+// answer alone. A container is not asked of the client while its storage
+// node was removed or isn't known, its record isn't prepared, or, kept on
+// another node, that node's address isn't known; one kept on this node is
+// first claimed from the gate. The gate is then told every record the client
+// holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -105,7 +109,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 		}
 	}
 	if err := p.c.cfg.Engine.StartStorageClient(ctx); err != nil {
-		return nil, fmt.Errorf("daemon: start the storage-client: %w", err)
+		p.starts.Failed(struct{}{}, "starting the storage-client failed", err)
+	} else {
+		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	if err := p.seedLocked(ctx); err != nil {
 		return nil, err
@@ -147,6 +153,28 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	return states, nil
 }
 
+// waitsOffline is the detail of a container whose paired storage waits for
+// node, which is offline.
+func waitsOffline(node string) string {
+	return fmt.Sprintf("waiting for its storage on %s: offline", node)
+}
+
+// waitsPreparing is the detail of a container whose paired storage waits for
+// its folders to be made on node.
+func waitsPreparing(node string) string {
+	return fmt.Sprintf("waiting for its storage on %s: preparing", node)
+}
+
+// waitsStopping is the detail of a container whose paired storage waits for
+// the copy on holder, the node it ran on before, to stop.
+func waitsStopping(holder string) string {
+	return fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", holder)
+}
+
+// waitsClosing is the detail of a container whose paired storage waits for
+// its old mount to close.
+const waitsClosing = "waiting for its storage: the old mount is closing"
+
 // mountOf returns the mount of s, a container with paired storage, to ask of
 // the storage-client; or, if it isn't to be asked, nil, and why it waits.
 func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
@@ -158,7 +186,7 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 		return nil, "its storage node was removed"
 	}
 	if sp.Record == uuid.Nil || !sp.Prepared {
-		return nil, fmt.Sprintf("waiting for its storage on %s: preparing", node)
+		return nil, waitsPreparing(node)
 	}
 	m := &pb.StorageMount{Container: s.Name, RecordId: sp.Record.String(), NodeId: sp.Node.String(), Paths: sp.Paths}
 	if sp.Node == c.id.ID {
@@ -172,11 +200,11 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 			// only a newer list can say otherwise.
 			return nil, "waiting for its storage: not granted here"
 		}
-		return nil, fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", c.nodeLabel(holder))
+		return nil, waitsStopping(c.nodeLabel(holder))
 	}
 	addr, ok := c.addressOf(sp.Node)
 	if !ok {
-		return nil, fmt.Sprintf("waiting for its storage on %s: offline", node)
+		return nil, waitsOffline(node)
 	}
 	m.Address = addr
 	return m, ""
@@ -192,7 +220,7 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 	}
 	if st.GetRecordId() != s.Paired.Record.String() {
 		// The client lets the container's old record go first.
-		return waits("waiting for its storage: the old mount is closing")
+		return waits(waitsClosing)
 	}
 	switch st.GetState() {
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_READY:
@@ -201,21 +229,21 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 		}
 		return workload.StorageState{Ready: true, Since: st.GetHeldSince().AsTime()}, nil
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE:
-		return waits(fmt.Sprintf("waiting for its storage on %s: offline", c.nodeLabel(node)))
+		return waits(waitsOffline(c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING:
 		holder, err := uuid.Parse(st.GetHolder())
 		if err != nil {
 			return workload.StorageState{}, fmt.Errorf("daemon: the storage-client says the mount of %s waits for %q, which is no node ID", s.Name, st.GetHolder())
 		}
-		return waits(fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", c.nodeLabel(holder)))
+		return waits(waitsStopping(c.nodeLabel(holder)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING:
 		return waits(fmt.Sprintf("its stored data is missing on %s", c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED:
-		return waits(fmt.Sprintf("waiting for its storage on %s: preparing", c.nodeLabel(node)))
+		return waits(waitsPreparing(c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED:
 		return waits("can't mount its storage: " + st.GetDetail())
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING:
-		return waits("waiting for its storage: the old mount is closing")
+		return waits(waitsClosing)
 	}
 	return workload.StorageState{}, fmt.Errorf("daemon: the storage-client gives the mount of %s the state %v", s.Name, st.GetState())
 }
@@ -391,7 +419,8 @@ func pairedKey(id uuid.UUID) store.Key {
 //     forgets a removed node, and its data;
 //   - writes a record for each container that keeps paired storage on an
 //     approved node and has none there (records.LivePaired): a container
-//     saved again takes over the record kept for its name;
+//     saved again takes over the record kept for its name; one with more
+//     than one is logged (pairedDuplicates);
 //   - has each record in use made on its node, while its folders aren't all
 //     made, and records the paths made;
 //   - has the folders of each record marked for erasure deleted on its node,
@@ -408,6 +437,7 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 		return fmt.Errorf("daemon: load the workload records: %w", err)
 	}
 	var errs []error
+	duplicates := map[string]error{}
 	var live []records.Paired
 	for _, p := range ps {
 		if state, ok := c.view.state(p.Node); ok && state != pb.NodeState_NODE_STATE_REMOVED {
@@ -424,6 +454,9 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 			continue
 		}
 		p, ok := records.LivePaired(live, w.Name, w.Paired.Node)
+		if n := records.LivePairedCount(live, w.Name, w.Paired.Node); n > 1 {
+			duplicates[w.Name] = fmt.Errorf("%d records, %s used", n, p.ID)
+		}
 		switch {
 		case !ok:
 			errs = append(errs, c.writePaired(w))
@@ -431,6 +464,7 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 			errs = append(errs, c.preparePaired(ctx, p, w.Paired.Paths))
 		}
 	}
+	c.pairedDuplicates.Settle(duplicates, "duplicate paired records", "one paired record again")
 	for _, p := range live {
 		if p.Erase {
 			errs = append(errs, c.erasePaired(ctx, p))

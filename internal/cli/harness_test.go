@@ -215,18 +215,30 @@ func shortDir(t *testing.T) string {
 }
 
 // freeAddr returns a loopback address, host:port, that nothing listened on
-// when it was chosen.
+// when it was chosen, on TCP or on UDP: the daemon serves QUIC on the UDP port
+// of its TCP port.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 50 {
+		tcp, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := tcp.Addr().(*net.TCPAddr)
+		udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: addr.IP, Port: addr.Port})
+		if err := tcp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err != nil {
+			continue // UDP is taken at the TCP port: choose again
+		}
+		if err := udp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return addr.String()
 	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
+	t.Fatal("no loopback port was free on both TCP and UDP in 50 tries")
+	return ""
 }
 
 // dials is a Dialer that counts the connections it opens to each address.

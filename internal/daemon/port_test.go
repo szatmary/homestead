@@ -130,7 +130,7 @@ func TestPortServesQUIC(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
 	core := r.member(t)
-	client := transport.NodeH3Client(core.nodeCertificate, core.verify)
+	client := transport.NodeH3Client(&net.Dialer{}, core.nodeCertificate, core.verify)
 	defer client.CloseIdleConnections()
 	peer := pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(client, "https://"+r.cfg.ListenAddr)))
 	_, err := peer.Heartbeat(transport.WithPeer(t.Context(), core.ID()), &pb.HeartbeatRequest{})

@@ -144,7 +144,7 @@ func uninstall(ctx context.Context, h Host) error {
 		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %s is not in /etc/passwd", accountName)
 	}
 	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
-	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", entry.home}))
+	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", "--one-file-system", entry.home}))
 	fmt.Fprintf(h.Out, "Podman may also leave /dev/shm/libpod_rootless_lock_%d and /var/tmp/intermediate-mountpoint-%d.0.\n", entry.uid, entry.uid)
 	return nil
 }

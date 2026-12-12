@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -69,6 +70,33 @@ func TestLivePairedSkipsErase(t *testing.T) {
 	}
 	if _, ok := LivePaired([]Paired{erasing}, "db", node); ok {
 		t.Error("LivePaired returned a record marked for erasure")
+	}
+}
+
+// Two live records of one container on one node, as a leader change before
+// the first replicated can leave: the one with folders made is the
+// container's, and of those the oldest, whatever their key order.
+func TestLivePairedPrefersMadeThenOldest(t *testing.T) {
+	node := uuid.New()
+	at := func(wall int64, created ...string) Paired {
+		p := paired("db", node, false)
+		p.Stamp, p.Created = hlc.Stamp{Wall: wall}, created
+		return p
+	}
+	empty, made := at(2), at(1, "/data")
+	if got, _ := LivePaired([]Paired{empty, made}, "db", node); got.ID != made.ID {
+		t.Errorf("LivePaired = %v; want the record with folders made, %v", got.ID, made.ID)
+	}
+	newerMade := at(3, "/data")
+	if got, _ := LivePaired([]Paired{empty, newerMade}, "db", node); got.ID != newerMade.ID {
+		t.Errorf("LivePaired = %v; want the record with folders made, though newer, %v", got.ID, newerMade.ID)
+	}
+	older, newer := at(1, "/data"), at(2, "/data")
+	if got, _ := LivePaired([]Paired{newer, older}, "db", node); got.ID != older.ID {
+		t.Errorf("LivePaired = %v; want the oldest, %v", got.ID, older.ID)
+	}
+	if got, _ := LivePaired([]Paired{at(3), empty}, "db", node); got.ID != empty.ID {
+		t.Errorf("LivePaired = %v; of two with none made, want the oldest, %v", got.ID, empty.ID)
 	}
 }
 

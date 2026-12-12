@@ -323,7 +323,7 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	for _, line := range []string{
 		"sudo loginctl disable-linger homestead\n",
 		"sudo userdel homestead\n",
-		"sudo rm -rf /srv/homestead\n",
+		"sudo rm -rf --one-file-system /srv/homestead\n",
 		"/dev/shm/libpod_rootless_lock_999",
 		"/var/tmp/intermediate-mountpoint-999.0",
 	} {

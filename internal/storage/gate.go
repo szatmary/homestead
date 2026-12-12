@@ -18,6 +18,13 @@ import (
 // never at the same time as the new one.
 const TakeoverAfter = 30 * time.Second
 
+// holdGrace is how long a hold whose stream broke, rather than one its node
+// let go, is kept for that node: a Hold of its node within the grace that
+// asks to resume takes it up again, with the files opened under it. A stream
+// breaks as a renewed certificate closes the node's connections, or as its
+// network blips; neither restarts its containers.
+const holdGrace = 10 * time.Second
+
 // Folder is a paired storage record that this node keeps: one container's
 // folders, one for each path in the container.
 type Folder struct {
@@ -43,15 +50,18 @@ var (
 	errLeft        = errors.New("storage: the paired storage left this node's records")
 	errHeldAnew    = errors.New("storage: held anew by the same node")
 	errReleased    = errors.New("storage: released")
+	errResumed     = errors.New("storage: resumed by another Hold stream")
+	errBroken      = errors.New("storage: the hold's stream broke, and no Hold resumed it in time")
 )
 
 // Gate admits one node at a time to each paired storage record this node
 // keeps: the node the container is assigned to, once the node that held the
 // record before has let go, or TakeoverAfter has passed since this node's
-// view first showed the move. This node's own storage client is never taken
-// over: it holds a record until SetLocal leaves it out. Who holds a record is
-// kept in memory only, so after a restart the gate admits no one until
-// SetLocal has said what the client holds.
+// view first showed the move, or holdGrace since its hold's stream broke.
+// This node's own storage client is never taken over: it holds a record
+// until SetLocal leaves it out. Who holds a record is kept in memory only, so
+// after a restart the gate admits no one until SetLocal has said what the
+// client holds.
 type Gate struct {
 	self  uuid.UUID
 	clock clock.Clock
@@ -65,24 +75,32 @@ type Gate struct {
 }
 
 // hold is a node's hold on a record, from the claim that granted it until it
-// ends.
+// ends: under one Hold stream, and then under each that resumes it.
 type hold struct {
 	record uuid.UUID
 	node   uuid.UUID
 	// movedAt is when this node's view first showed the record's container
 	// assigned to another node; zero while it is assigned to node.
 	movedAt time.Time
+	// stream numbers the streams the hold has been held under, from 1: the
+	// latest holds it now.
+	stream int
+	// brokenAt is when the latest stream broke; zero while it lasts.
+	brokenAt time.Time
 	// ended is why the hold ended; nil until then. A hold past its takeover
-	// moment has ended once it is taken over.
+	// moment, or its grace, has ended once it is taken over.
 	ended error
 }
 
-// grant is the outcome of a claim: the hold granted, or the node that holds
-// the record now; and the record.
+// grant is the outcome of a claim: the hold granted, the number of the
+// stream it is granted under, and whether it is one resumed; or the node that
+// holds the record now. And the record.
 type grant struct {
-	hold   *hold
-	holder uuid.UUID
-	folder Folder
+	hold    *hold
+	stream  int
+	resumed bool
+	holder  uuid.UUID
+	folder  Folder
 }
 
 // NewGate returns the gate of node self, which admits no one until SetView
@@ -156,10 +174,11 @@ func (g *Gate) ClaimLocal(id uuid.UUID) (holder uuid.UUID, ok bool) {
 
 // claim claims record id for node, another node. It is granted a hold, or
 // told the node it waits for; it is refused with errNotReady before SetLocal,
-// and with errNotAssigned unless the container is assigned to node. A claim
-// by a node that holds the record already ends its old hold, with
-// errHeldAnew: the node has lost the stream that held it.
-func (g *Gate) claim(id, node uuid.UUID) (grant, error) {
+// and with errNotAssigned unless the container is assigned to node. A node
+// that holds the record already has lost the stream that held it: if resume
+// asks, its hold is resumed under a stream of its own, and the old stream
+// holds it no more; otherwise the old hold ends, with errHeldAnew.
+func (g *Gate) claim(id, node uuid.UUID, resume bool) (grant, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	f, waitFor, err := g.admit(id, node)
@@ -172,16 +191,22 @@ func (g *Gate) claim(id, node uuid.UUID) (grant, error) {
 	if waitFor != uuid.Nil {
 		return grant{holder: waitFor, folder: f}, nil
 	}
+	if h := g.holds[id]; resume && h != nil && h.node == node && !g.lapsed(h) {
+		h.stream++
+		h.brokenAt = time.Time{}
+		g.signal()
+		return grant{hold: h, stream: h.stream, resumed: true, folder: f}, nil
+	}
 	g.takeOver(id, node)
-	h := &hold{record: id, node: node}
+	h := &hold{record: id, node: node, stream: 1}
 	g.holds[id] = h
 	g.signal()
-	return grant{hold: h, folder: f}, nil
+	return grant{hold: h, stream: h.stream, folder: f}, nil
 }
 
 // admit checks a claim of record id by node, and returns the record, and the
 // node holding it that the claim waits for, if any. A hold past its takeover
-// moment, or node's own, doesn't make it wait.
+// moment, or its grace, or node's own, doesn't make it wait.
 func (g *Gate) admit(id, node uuid.UUID) (Folder, uuid.UUID, error) {
 	if !g.ready {
 		return Folder{}, uuid.Nil, errNotReady
@@ -193,7 +218,7 @@ func (g *Gate) admit(id, node uuid.UUID) (Folder, uuid.UUID, error) {
 	if assigned := g.view.Assigned[f.Container]; assigned != node {
 		return Folder{}, uuid.Nil, fmt.Errorf("%w: container %s is on node %s", errNotAssigned, f.Container, assigned)
 	}
-	if h := g.holds[id]; h != nil && h.node != node && !g.expired(h) {
+	if h := g.holds[id]; h != nil && h.node != node && !g.expired(h) && !g.lapsed(h) {
 		return f, h.node, nil
 	}
 	return f, uuid.Nil, nil
@@ -218,16 +243,28 @@ func (g *Gate) expired(h *hold) bool {
 	return !h.movedAt.IsZero() && g.clock.Now().Sub(h.movedAt) >= TakeoverAfter
 }
 
-// holding returns nil while h holds its record, and its node may call;
-// otherwise why not.
-func (g *Gate) holding(h *hold) error {
+// lapsed reports whether holdGrace has passed since h's stream broke, and no
+// stream has resumed it.
+func (g *Gate) lapsed(h *hold) bool {
+	return !h.brokenAt.IsZero() && g.clock.Now().Sub(h.brokenAt) >= holdGrace
+}
+
+// holding returns nil while the hold gr granted stands under gr's stream, its
+// grace included, and its node may call; otherwise why not: errResumed once
+// another stream holds it.
+func (g *Gate) holding(gr grant) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if h.ended != nil {
+	h := gr.hold
+	switch {
+	case h.ended != nil:
 		return h.ended
-	}
-	if g.expired(h) {
+	case h.stream != gr.stream:
+		return errResumed
+	case g.expired(h):
 		return errMoved
+	case g.lapsed(h):
+		return errBroken
 	}
 	return nil
 }
@@ -237,16 +274,35 @@ func (g *Gate) callable(id, node uuid.UUID) (grant, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	h := g.holds[id]
-	if h == nil || h.node != node || g.expired(h) {
+	if h == nil || h.node != node || g.expired(h) || g.lapsed(h) {
 		return grant{}, false
 	}
 	return grant{hold: h, folder: g.view.Folders[id]}, true
 }
 
-// release ends h, if it hasn't ended.
-func (g *Gate) release(h *hold) {
+// broke records that gr's stream broke: unless the hold has ended, or another
+// stream has resumed it, it is kept for holdGrace from now.
+func (g *Gate) broke(gr grant) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	h := gr.hold
+	if h.ended != nil || h.stream != gr.stream {
+		return
+	}
+	h.brokenAt = g.clock.Now()
+	g.signalAfter(holdGrace)
+}
+
+// release ends gr's hold, if it hasn't ended, unless another stream has
+// resumed it. It reports whether gr's stream was the hold's last: the files
+// opened under the hold are then its to close.
+func (g *Gate) release(gr grant) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h := gr.hold
+	if h.stream != gr.stream {
+		return false
+	}
 	if h.ended == nil {
 		h.ended = errReleased
 	}
@@ -254,6 +310,21 @@ func (g *Gate) release(h *hold) {
 		delete(g.holds, h.record)
 		g.signal()
 	}
+	return true
+}
+
+// letGo ends node's hold on record id at once, with no grace, if it has one:
+// the node lets the record go.
+func (g *Gate) letGo(id, node uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h := g.holds[id]
+	if h == nil || h.node != node {
+		return
+	}
+	h.ended = errReleased
+	delete(g.holds, id)
+	g.signal()
 }
 
 // erasable returns record id if this node may delete its folders now: the

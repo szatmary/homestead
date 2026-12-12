@@ -357,6 +357,9 @@ type Core struct {
 	// out of step with the leader-eligible nodes, or call for a paired
 	// record to be written, prepared or deleted (wakeHousekeeping).
 	housekeepingDue chan struct{}
+	// pairedDuplicates logs the containers that housekeeping finds with
+	// more than one live paired record (tendPaired).
+	pairedDuplicates *failurelog.Log[string]
 	// placerDue wakes the placer after a store change to a workload, node or
 	// assignment record, which may call for a container to be placed again
 	// (wakePlacer).
@@ -458,6 +461,7 @@ func NewCore(cfg Config) (*Core, error) {
 		renewals:          failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 		placements:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
 		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		pairedDuplicates:  failurelog.New[string](cfg.Log, slog.LevelWarn, "container"),
 	}
 	c.paired = newPairedStorage(c)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.paired, cfg.Clock, cfg.Log)
@@ -629,7 +633,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 	c.gate = storage.NewGate(id.ID, c.cfg.Clock)
-	c.storageServer = storage.NewServer(c.cfg.DataDir, c.gate)
+	c.storageServer = storage.NewServer(c.cfg.DataDir, c.gate, c.cfg.Log)
 }
 
 // requireMember returns c if it is a member, and panics with a message naming

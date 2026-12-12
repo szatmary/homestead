@@ -432,6 +432,49 @@ func TestHungStorageClientBlocksOnlyPairedContainers(t *testing.T) {
 	}
 }
 
+// A storage-client that can't be started, as when a D-Bus read fails, is
+// logged once, at Warn, and synced all the same: while it answers READY, the
+// container with paired storage runs.
+func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	engineOf(core).During("StartStorageClient", func(context.Context) error {
+		return errors.New("the test's D-Bus read failed")
+	})
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, HeldSince: timestamppb.New(start)},
+	}})
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{
+		{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Paired: &workload.Paired{Node: keeper, Paths: []string{"/data"}, Record: uuid.New(), Prepared: true}},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+
+	const wait = 10 * time.Second
+	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+		statuses := r.Statuses()
+		if len(statuses) == 1 && statuses[0].State == workload.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("with the storage-client not started, web's status is %+v, want running", statuses)
+		}
+	}
+	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
+}
+
 // A node with no paired storage and no storage-client does nothing for it: it
 // starts no client.
 func TestHoldWithoutPairedStorageDoesNothing(t *testing.T) {
@@ -503,14 +546,9 @@ func TestSeedSetsLocalHolds(t *testing.T) {
 
 // A member's run seeds the gate in a task of its own ("paired storage
 // seed"): a node that only keeps paired storage for others has no Hold to do
-// it. Here Hold can't, as the storage-client can't be started.
+// it, as here, with no container and no storage-client.
 func TestRunSeedsTheGate(t *testing.T) {
-	cfg := daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now()))
-	cfg.Engine.(*workloadtest.Engine).During("StartStorageClient", func(context.Context) error {
-		return errors.New("the test starts no storage-client")
-	})
-	serveStorageClient(t, cfg.DataDir, &fakeStorageClient{})
-	r := startDaemon(t, cfg)
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
 	core := r.member(t)
 	r.await(t, "the gate is seeded", func() bool {
@@ -553,6 +591,28 @@ func TestTendPairedReusesKeptRecord(t *testing.T) {
 	if got := pairedOf(t, core); !reflect.DeepEqual(got, before) {
 		t.Errorf("the paired records are %+v, want the kept one alone, unchanged: %+v", got, before)
 	}
+}
+
+// Two live records of one container on one node, as a leader change before
+// the first replicated can leave, are logged once, at Warn, naming the one
+// used: the one with folders made, though the other is newer.
+func TestTendPairedWarnsOfDuplicates(t *testing.T) {
+	core, lines := newLoggingCore(t, t.TempDir(), clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	made := uuid.New()
+	writePaired(t, core, made, &pb.PairedRecord{Container: "web", NodeId: keeper.String(), Created: []string{"/data"}})
+	writePaired(t, core, uuid.New(), &pb.PairedRecord{Container: "web", NodeId: keeper.String()})
+	writeWorkload(t, core, "web", pairedFile(keeper, "/data"))
+	lines.Take()
+	for range 2 {
+		if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantOneLogLine(t, lines, "WARN", made.String())
 }
 
 // The records of a node that was removed, or that the cluster no longer

@@ -51,11 +51,10 @@ const (
 type credentials struct {
 	dir string
 
-	mu         sync.Mutex
-	modTime    time.Time // node.crt's, when read
-	cert       *tls.Certificate
-	current    func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
-	expiredToo func(rawCerts [][]byte) error // the same, expiry excused
+	mu      sync.Mutex
+	modTime time.Time // node.crt's, when read
+	cert    *tls.Certificate
+	current func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
 }
 
 // refresh reads the credentials again if node.crt has changed since they
@@ -82,19 +81,11 @@ func (c *credentials) refresh() error {
 	if err != nil {
 		return err
 	}
-	chain, err := ca.VerifyChain(certs.CA, time.Now)
-	if err != nil {
-		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
-	}
 	current, err := ca.VerifyServer(certs.CA, time.Now)
 	if err != nil {
 		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
 	}
 	c.modTime, c.cert, c.current = info.ModTime(), cert, current
-	c.expiredToo = func(rawCerts [][]byte) error {
-		_, _, err := chain(rawCerts)
-		return err
-	}
 	return nil
 }
 
@@ -109,17 +100,19 @@ func (c *credentials) certificate() (*tls.Certificate, error) {
 }
 
 // verifier is the transport.PeerVerifier of the storage-client, which has no
-// member list: a node certificate from the cluster CA passes.
+// member list: a node certificate from the cluster CA, unexpired, passes. The
+// storage-client serves no node, and only a server excuses expiry: asking it
+// to is a programming error.
 func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error {
+	if allowExpired {
+		panic("storage: the storage-client's verifier was asked to excuse expiry, which only a server does")
+	}
 	return func(rawCerts [][]byte) error {
 		if err := c.refresh(); err != nil {
 			return err
 		}
 		c.mu.Lock()
 		check := c.current
-		if allowExpired {
-			check = c.expiredToo
-		}
 		c.mu.Unlock()
 		return check(rawCerts)
 	}
@@ -129,8 +122,8 @@ func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error 
 // over HTTP/2 on TCP, which every remote shares.
 type nodeClients struct{ quic, tcp *http.Client }
 
-func newNodeClients(cert transport.CertSource, verify transport.PeerVerifier) *nodeClients {
-	return &nodeClients{quic: transport.NodeH3Client(cert, verify), tcp: transport.NodeClient(&net.Dialer{}, cert, verify)}
+func newNodeClients(d transport.Dialer, cert transport.CertSource, verify transport.PeerVerifier) *nodeClients {
+	return &nodeClients{quic: transport.NodeH3Client(d, cert, verify), tcp: transport.NodeClient(d, cert, verify)}
 }
 
 // NewServiceClient returns a client of the StorageService at baseURL, called
@@ -142,13 +135,18 @@ func NewServiceClient(h *http.Client, baseURL string) pbconnect.StorageServiceCl
 
 // holdStatus is how a remote's hold on its record stands.
 type holdStatus struct {
-	state  pb.StorageMountState // READY while held
+	state  pb.StorageMountState // READY while held, its grace included
 	holder string               // while WAITING, the node that holds the record
-	detail string               // why it isn't held, if it isn't
-	// generation counts the holds granted. Each is new: the files opened
-	// under the one before are closed.
+	detail string               // why it isn't held, if it isn't, or why its stream broke
+	// generation counts the holds granted anew: under each, the files opened
+	// under the one before are closed. A hold resumed after its stream broke
+	// keeps its generation, and its files.
 	generation uint64
-	overTCP    bool // the hold goes over TCP: UDP doesn't get through
+	// brokenAt is when the hold's stream was seen to break, while it is
+	// resumed; zero while the stream lasts. The storage node keeps the hold
+	// for holdGrace, and the hold is READY till then (ended, lapse).
+	brokenAt time.Time
+	overTCP  bool // the hold goes over TCP: UDP doesn't get through
 }
 
 // remote is a node's hold on a record that another node keeps, and the file
@@ -217,14 +215,16 @@ func (r *remote) retarget(address string, paths []string) {
 	}
 }
 
-// run holds the record until ctx ends. A hold that ends, or fails, is tried
-// again after retryPause; one ended by retarget at once.
+// run holds the record until ctx ends, and then lets it go (release). A hold
+// that ends, or fails, is tried again after retryPause; one ended by retarget
+// at once.
 func (r *remote) run(ctx context.Context) {
 	defer func() {
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		r.stopped, r.service = true, nil
 		r.signal()
+		r.mu.Unlock()
+		r.release()
 	}()
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithCancel(ctx)
@@ -245,10 +245,11 @@ func (r *remote) run(ctx context.Context) {
 }
 
 // hold holds the record at address, with paths, until the hold ends, or ctx
-// does.
+// does. Once the record has been held, it asks to resume that hold, whose
+// stream may have broken.
 func (r *remote) hold(ctx context.Context, address string, paths []string) {
 	ctx = transport.WithPeer(ctx, r.node)
-	req := &pb.StorageServiceHoldRequest{RecordId: r.record.String(), Paths: paths}
+	req := &pb.StorageServiceHoldRequest{RecordId: r.record.String(), Paths: paths, Resume: r.status().generation > 0}
 	stream, resp, service, err := r.open(ctx, address, req)
 	if err != nil {
 		r.ended(ctx, err, false)
@@ -261,7 +262,11 @@ func (r *remote) hold(ctx context.Context, address string, paths []string) {
 		case resp.GetHeld():
 			held = true
 			r.update(ctx, func(st *holdStatus) {
-				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, generation: st.generation + 1, overTCP: st.overTCP}
+				generation := st.generation
+				if !resp.GetResumed() {
+					generation++
+				}
+				*st = holdStatus{state: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, generation: generation, overTCP: st.overTCP}
 				r.service = service
 			})
 		case resp.GetWaitingFor() != "":
@@ -369,6 +374,28 @@ func (r *remote) useTCP(ctx context.Context, address string, quicErr error) {
 	r.log.Warn("storage traffic to "+address+" uses TCP: UDP "+port+" doesn't get through", "container", r.container, "err", quicErr)
 }
 
+// release tells the storage node, once run has stopped, that this node lets
+// the record go, if it ever held it: the storage node then ends the hold at
+// once, rather than keep it for a Hold to resume (holdGrace). It gives up
+// after holdGrace, by when the storage node has ended the hold itself.
+func (r *remote) release() {
+	r.mu.Lock()
+	address, st := r.address, r.st
+	r.mu.Unlock()
+	if st.generation == 0 {
+		return
+	}
+	h := r.clients.quic
+	if st.overTCP {
+		h = r.clients.tcp
+	}
+	ctx, cancel := context.WithTimeout(transport.WithPeer(context.Background(), r.node), holdGrace)
+	defer cancel()
+	if _, err := NewServiceClient(h, "https://"+address).Release(ctx, &pb.StorageServiceReleaseRequest{RecordId: r.record.String()}); err != nil {
+		r.log.Info("storage: the storage node didn't hear the record let go: it lets it go "+holdGrace.String()+" after the hold's stream ended", "container", r.container, "err", err)
+	}
+}
+
 // update changes the status with change, unless ctx, the attempt's, has
 // ended: a status from an attempt retarget ended is stale.
 func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
@@ -384,18 +411,42 @@ func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
 // ended records the end of an attempt with err, after the record was held if
 // wasHeld. The status says it in a few words (holdOutcome); err itself is
 // logged as the hold starts to fail, which, unlike a storage node that is
-// away or not ready, nothing but a fix ends.
+// away or not ready, nothing but a fix ends. A hold whose stream breaks, or
+// whose resuming gets no answer, which leaves it OFFLINE, stays READY for
+// holdGrace from the break, as the storage node keeps it: its container runs
+// on, its file operations waiting for the hold (lapse).
 func (r *remote) ended(ctx context.Context, err error, wasHeld bool) {
 	state, detail := holdOutcome(err, wasHeld)
 	failing := false
 	r.update(ctx, func(st *holdStatus) {
 		failing = state == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && (st.state != state || st.detail != detail)
-		*st = holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
+		next := holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
+		if state == pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE && st.state == pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
+			next.state, next.brokenAt = st.state, st.brokenAt
+			if next.brokenAt.IsZero() {
+				next.brokenAt = time.Now()
+				time.AfterFunc(holdGrace, func() { r.lapse(next.brokenAt) })
+			}
+		}
+		*st = next
 		r.service = nil
 	})
 	if failing {
 		r.log.Warn("storage: a hold failed: "+detail, "container", r.container, "err", err)
 	}
+}
+
+// lapse ends the grace of the hold whose stream broke at brokenAt, unless a
+// Hold has resumed it since, or it ended otherwise: it is OFFLINE, as its
+// stream broke, or its resuming last failed.
+func (r *remote) lapse(brokenAt time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !r.st.brokenAt.Equal(brokenAt) {
+		return
+	}
+	r.st.state, r.st.brokenAt = pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, time.Time{}
+	r.signal()
 }
 
 // holdOutcome is the state of a hold that ended with err, and its detail, a

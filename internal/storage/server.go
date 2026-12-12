@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"slices"
@@ -28,6 +29,7 @@ type Server struct {
 	dir     string
 	gate    *Gate
 	handles *handleSource
+	log     *slog.Logger
 
 	mu sync.Mutex
 	// folders are the folders each hold has opened, by path in the
@@ -38,12 +40,15 @@ type Server struct {
 var _ pbconnect.StorageServiceHandler = (*Server)(nil)
 
 // NewServer returns the StorageService of the node whose data directory is
-// dataDir, admitting the nodes gate admits.
-func NewServer(dataDir string, gate *Gate) *Server {
-	return &Server{dir: dataDir, gate: gate, handles: newHandleSource(), folders: map[*hold]map[string]*folder{}}
+// dataDir, admitting the nodes gate admits, and logging to log.
+func NewServer(dataDir string, gate *Gate, log *slog.Logger) *Server {
+	return &Server{dir: dataDir, gate: gate, handles: newHandleSource(), log: log, folders: map[*hold]map[string]*folder{}}
 }
 
-func (s *Server) Hold(ctx context.Context, req *pb.StorageServiceHoldRequest, stream pbconnect.StorageServiceHoldServerStream) (err error) {
+// Hold grants a hold, and keeps it while the stream lasts. A stream that
+// breaks leaves the hold kept for holdGrace, for its node to resume: the hold
+// ends, and its files close, as the gate says (watch), not as the call does.
+func (s *Server) Hold(ctx context.Context, req *pb.StorageServiceHoldRequest, stream pbconnect.StorageServiceHoldServerStream) error {
 	node, err := caller(ctx)
 	if err != nil {
 		return err
@@ -57,60 +62,61 @@ func (s *Server) Hold(ctx context.Context, req *pb.StorageServiceHoldRequest, st
 			return err
 		}
 	}
-	h, err := s.await(ctx, id, node, req.GetPaths(), stream)
-	if err != nil || h == nil {
+	g, err := s.await(ctx, id, node, req.GetResume(), req.GetPaths(), stream)
+	if err != nil || g.hold == nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, s.end(h)) }()
-	if err := stream.Send(&pb.StorageServiceHoldResponse{Held: true}); err != nil {
+	ended := s.watch(g)
+	if err := stream.Send(&pb.StorageServiceHoldResponse{Held: true, Resumed: g.resumed}); err != nil {
+		s.gate.broke(g)
 		return err
 	}
-	for {
-		changed := s.gate.changes()
-		if why := s.gate.holding(h); why != nil {
-			return connect.NewError(connect.CodeFailedPrecondition, why.Error())
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-changed:
-		}
+	select {
+	case <-ctx.Done():
+		// The stream broke, or its node let the record go, which it then
+		// says with Release.
+		s.gate.broke(g)
+		return nil
+	case why := <-ended:
+		return connect.NewError(connect.CodeFailedPrecondition, why.Error())
 	}
 }
 
-// await claims record id for node until the claim is granted, with every
-// path's folder there, and returns the hold. While another node holds the
-// record, it sends waiting_for, again whenever the holder changes. It
-// returns no hold if ctx ends first.
-func (s *Server) await(ctx context.Context, id, node uuid.UUID, paths []string, stream pbconnect.StorageServiceHoldServerStream) (*hold, error) {
+// await claims record id for node until the claim is granted, or resumed if
+// resume asks, with every path's folder there, and returns the grant. While
+// another node holds the record, it sends waiting_for, again whenever the
+// holder changes. It returns no hold if ctx ends first.
+func (s *Server) await(ctx context.Context, id, node uuid.UUID, resume bool, paths []string, stream pbconnect.StorageServiceHoldServerStream) (grant, error) {
 	var waitingFor uuid.UUID
 	for {
 		changed := s.gate.changes()
-		g, err := s.gate.claim(id, node)
+		g, err := s.gate.claim(id, node, resume)
 		if err != nil {
-			return nil, claimError(err)
+			return grant{}, claimError(err)
 		}
 		if err := s.checkPaths(g.folder, paths); err != nil {
 			if g.hold != nil {
-				s.gate.release(g.hold)
+				err = errors.Join(err, s.end(g))
 			}
-			return nil, err
+			return grant{}, err
 		}
 		if g.hold != nil {
-			s.mu.Lock()
-			s.folders[g.hold] = map[string]*folder{}
-			s.mu.Unlock()
-			return g.hold, nil
+			if !g.resumed {
+				s.mu.Lock()
+				s.folders[g.hold] = map[string]*folder{}
+				s.mu.Unlock()
+			}
+			return g, nil
 		}
 		if g.holder != waitingFor {
 			waitingFor = g.holder
 			if err := stream.Send(&pb.StorageServiceHoldResponse{WaitingFor: waitingFor.String()}); err != nil {
-				return nil, err
+				return grant{}, err
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil
+			return grant{}, nil
 		case <-changed:
 		}
 	}
@@ -148,18 +154,60 @@ func (s *Server) checkPaths(f Folder, paths []string) error {
 	return nil
 }
 
-// end ends h, and closes the folders it opened, and every file open in them.
-func (s *Server) end(h *hold) error {
-	s.gate.release(h)
+// watch waits, in a goroutine of its own, until g's hold has ended, or
+// another stream has resumed it, and then sends why on the channel it
+// returns. Once the hold has ended, it closes the files opened under it
+// (end). It outlasts the Hold call, whose stream may break first.
+func (s *Server) watch(g grant) <-chan error {
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			changed := s.gate.changes()
+			why := s.gate.holding(g)
+			if why == nil {
+				<-changed
+				continue
+			}
+			if !errors.Is(why, errResumed) {
+				if err := s.end(g); err != nil {
+					s.log.Warn("storage: an ended hold's files didn't all close", "record", g.hold.record, "node", g.hold.node, "err", err)
+				}
+			}
+			ended <- why
+			return
+		}
+	}()
+	return ended
+}
+
+// end ends g's hold, and closes the folders opened under it, and every file
+// open in them, unless another stream has resumed it.
+func (s *Server) end(g grant) error {
+	if !s.gate.release(g) {
+		return nil
+	}
 	s.mu.Lock()
-	folders := s.folders[h]
-	delete(s.folders, h)
+	folders := s.folders[g.hold]
+	delete(s.folders, g.hold)
 	s.mu.Unlock()
 	var errs []error
 	for _, f := range folders {
 		errs = append(errs, f.close())
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Server) Release(ctx context.Context, req *pb.StorageServiceReleaseRequest) (*pb.StorageServiceReleaseResponse, error) {
+	node, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID("record ID", req.GetRecordId())
+	if err != nil {
+		return nil, err
+	}
+	s.gate.letGo(id, node)
+	return &pb.StorageServiceReleaseResponse{}, nil
 }
 
 func (s *Server) Call(ctx context.Context, req *pb.StorageServiceCallRequest) (*pb.StorageServiceCallResponse, error) {

@@ -168,7 +168,11 @@ func (p *testPort) served() map[string]int {
 // RequireNode, on a loopback port, until stop or the end of the test.
 func (c *testCluster) serve(t *testing.T, n *testNode, server *Server, withQUIC bool) *testPort {
 	t.Helper()
-	return c.serveAt(t, "127.0.0.1:0", n, server, withQUIC)
+	addr := "127.0.0.1:0"
+	if withQUIC {
+		addr = freeAddr(t) // QUIC takes the UDP port of the TCP port
+	}
+	return c.serveAt(t, addr, n, server, withQUIC)
 }
 
 // serveAt is serve on addr, as a restarted node serves its port again.

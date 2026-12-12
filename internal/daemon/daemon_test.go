@@ -68,18 +68,30 @@ func shortDir(t *testing.T) string {
 }
 
 // freeAddr returns a loopback address, host:port, that nothing listened on
-// when it was chosen.
+// when it was chosen, on TCP or on UDP: the daemon serves QUIC on the UDP port
+// of its TCP port.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 50 {
+		tcp, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := tcp.Addr().(*net.TCPAddr)
+		udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: addr.IP, Port: addr.Port})
+		if err := tcp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err != nil {
+			continue // UDP is taken at the TCP port: choose again
+		}
+		if err := udp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return addr.String()
 	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
+	t.Fatal("no loopback port was free on both TCP and UDP in 50 tries")
+	return ""
 }
 
 // daemonConfig is the configuration of a daemon in dir, named hostname,
@@ -1079,5 +1091,24 @@ func TestSocketPathTooLongRefused(t *testing.T) {
 	}
 	if err := d.Run(t.Context()); err == nil || !strings.Contains(err.Error(), nodefiles.SocketPath(dir)) || !strings.Contains(err.Error(), strconv.Itoa(len(nodefiles.SocketPath(dir)))) {
 		t.Errorf("Run with the socket path %s = %v, want an error naming it, and its length", nodefiles.SocketPath(dir), err)
+	}
+}
+
+// freeAddr's address can be bound on UDP as well as on TCP: the daemon serves
+// QUIC on the UDP port of its TCP port.
+func TestFreeAddrIsFreeOnTCPAndUDP(t *testing.T) {
+	for range 20 {
+		addr := freeAddr(t)
+		tcp, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		udp, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			t.Fatalf("freeAddr gave %s, whose UDP port is taken: %v", addr, err)
+		}
+		if err := errors.Join(tcp.Close(), udp.Close()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

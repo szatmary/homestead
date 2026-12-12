@@ -56,9 +56,9 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindPaired: true}
 
 // listChanged waits until stored announces a change to a node, workload,
-// assignment or paired record, and takes every other change announced by then: the
-// next list covers them. It returns Unavailable if ctx ends first, as when this node
-// stops, or the store closes.
+// assignment or paired record, and takes every other change announced by
+// then: the next list covers them. It returns Unavailable if ctx ends first,
+// as when this node stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
 	changed := false
 	for {
@@ -86,8 +86,8 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
-// assignment and paired record, with their stamps. A caller whose own record is not
-// among them as APPROVED is refused with PermissionDenied.
+// assignment and paired record, with their stamps. A caller whose own record
+// is not among them as APPROVED is refused with PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {

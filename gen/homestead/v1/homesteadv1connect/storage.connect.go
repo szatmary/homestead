@@ -28,6 +28,8 @@ const (
 const (
 	// StorageServiceHoldProcedure is the procedure name of the StorageService's Hold RPC.
 	StorageServiceHoldProcedure = "/homestead.v1.StorageService/Hold"
+	// StorageServiceReleaseProcedure is the procedure name of the StorageService's Release RPC.
+	StorageServiceReleaseProcedure = "/homestead.v1.StorageService/Release"
 	// StorageServiceCallProcedure is the procedure name of the StorageService's Call RPC.
 	StorageServiceCallProcedure = "/homestead.v1.StorageService/Call"
 	// StorageServicePrepareProcedure is the procedure name of the StorageService's Prepare RPC.
@@ -46,6 +48,13 @@ var (
 			StreamType: connect.StreamTypeServer,
 			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Hold"),
 			Procedure:  StorageServiceHoldProcedure,
+		}
+	})
+	storageServiceReleaseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Release"),
+			Procedure:  StorageServiceReleaseProcedure,
 		}
 	})
 	storageServiceCallSpec = sync.OnceValue(func() connect.Spec {
@@ -76,9 +85,13 @@ type StorageServiceClient interface {
 	// Hold claims a record for the caller, and keeps it while the stream
 	// lasts. The first message comes at once: waiting_for, the node that holds
 	// the record now, or held. A waiting stream sends held once the record is
-	// granted, and a held stream stays open, sending nothing more. The end of
-	// the stream ends the hold, and closes every file the caller opened in
-	// the record's folders.
+	// granted, and a held stream stays open, sending nothing more. A held
+	// stream that ends leaves the hold kept for 10 seconds, for a renewed
+	// certificate or a network blip: a Hold from the caller within them that
+	// asks to resume takes it up again, with the files the caller opened, and
+	// answers held and resumed. Then, or at once at Release, the hold ends,
+	// and closes every file the caller opened in the record's folders. A Hold
+	// that doesn't ask to resume ends the caller's hold before it.
 	//
 	//   Refusal                                                Code
 	//   the caller isn't the node the assignment names, or     PermissionDenied
@@ -92,6 +105,10 @@ type StorageServiceClient interface {
 	//   the record left this node's records (ends a held       FailedPrecondition
 	//     stream)
 	Hold(context.Context, *v1.StorageServiceHoldRequest) (StorageServiceHoldClientStream, error)
+	// Release ends the caller's hold on a record at once, as the caller lets
+	// the record go: a Hold stream's end alone leaves the hold kept for 10
+	// seconds. A caller that holds nothing there is answered all the same.
+	Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error)
 	// Call runs one file operation in one of a held record's folders. A file
 	// error is the response's errno; a Connect error means the operation
 	// didn't run: PermissionDenied for a caller that doesn't hold the record,
@@ -141,9 +158,13 @@ type StorageServiceHandler interface {
 	// Hold claims a record for the caller, and keeps it while the stream
 	// lasts. The first message comes at once: waiting_for, the node that holds
 	// the record now, or held. A waiting stream sends held once the record is
-	// granted, and a held stream stays open, sending nothing more. The end of
-	// the stream ends the hold, and closes every file the caller opened in
-	// the record's folders.
+	// granted, and a held stream stays open, sending nothing more. A held
+	// stream that ends leaves the hold kept for 10 seconds, for a renewed
+	// certificate or a network blip: a Hold from the caller within them that
+	// asks to resume takes it up again, with the files the caller opened, and
+	// answers held and resumed. Then, or at once at Release, the hold ends,
+	// and closes every file the caller opened in the record's folders. A Hold
+	// that doesn't ask to resume ends the caller's hold before it.
 	//
 	//   Refusal                                                Code
 	//   the caller isn't the node the assignment names, or     PermissionDenied
@@ -157,6 +178,10 @@ type StorageServiceHandler interface {
 	//   the record left this node's records (ends a held       FailedPrecondition
 	//     stream)
 	Hold(context.Context, *v1.StorageServiceHoldRequest, StorageServiceHoldServerStream) error
+	// Release ends the caller's hold on a record at once, as the caller lets
+	// the record go: a Hold stream's end alone leaves the hold kept for 10
+	// seconds. A caller that holds nothing there is answered all the same.
+	Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error)
 	// Call runs one file operation in one of a held record's folders. A file
 	// error is the response's errno; a Connect error means the operation
 	// didn't run: PermissionDenied for a caller that doesn't hold the record,
@@ -181,6 +206,7 @@ func RegisterStorageServiceHandler(server *connect.Server, svc StorageServiceHan
 	adapter := storageServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: storageServiceHoldSpec(), Handler: adapter.hold},
+		connect.Method{Spec: storageServiceReleaseSpec(), Handler: adapter.release},
 		connect.Method{Spec: storageServiceCallSpec(), Handler: adapter.call},
 		connect.Method{Spec: storageServicePrepareSpec(), Handler: adapter.prepare},
 		connect.Method{Spec: storageServiceEraseSpec(), Handler: adapter.erase},
@@ -209,6 +235,10 @@ func (UnimplementedStorageServiceHandler) Hold(context.Context, *v1.StorageServi
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Hold is not implemented")
 }
 
+func (UnimplementedStorageServiceHandler) Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Release is not implemented")
+}
+
 func (UnimplementedStorageServiceHandler) Call(context.Context, *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Call is not implemented")
 }
@@ -231,6 +261,14 @@ func (c *storageServiceClient) Hold(ctx context.Context, req *v1.StorageServiceH
 		return StorageServiceHoldClientStream{}, err
 	}
 	return StorageServiceHoldClientStream{stream: stream}, nil
+}
+
+func (c *storageServiceClient) Release(ctx context.Context, req *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error) {
+	var res v1.StorageServiceReleaseResponse
+	if err := c.client.CallUnary(ctx, storageServiceReleaseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *storageServiceClient) Call(ctx context.Context, req *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error) {
@@ -265,6 +303,18 @@ func (h storageServiceHandler) hold(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return h.svc.Hold(ctx, &req, StorageServiceHoldServerStream{stream: stream})
+}
+
+func (h storageServiceHandler) release(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StorageServiceReleaseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Release(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h storageServiceHandler) call(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -328,8 +378,13 @@ type StorageClientServiceClient interface {
 	// once, and is RELEASING until the kernel has let go of every path; only
 	// then is its record released, so that cached writes reach the storage
 	// node. A container given another record gets it from a Sync after the
-	// old one is released. A record held again, as after its storage node
-	// restarts, is READY with a new held_since: the files open before are gone.
+	// old one is released. A record held anew, as after its storage node
+	// restarts, is OFFLINE until it is mounted afresh, once the old mount has
+	// ended, and then READY with a new held_since: the files open before are
+	// gone, and nothing the kernel kept of them is seen. A mount whose hold's
+	// stream breaks stays READY for 10 seconds from the break, as the client
+	// resumes the hold, which keeps its mounts and its held_since; one not
+	// resumed by then is OFFLINE.
 	//
 	//   Refusal                                                Code
 	//   a container name, ID, address or path isn't valid,     InvalidArgument
@@ -357,8 +412,13 @@ type StorageClientServiceHandler interface {
 	// once, and is RELEASING until the kernel has let go of every path; only
 	// then is its record released, so that cached writes reach the storage
 	// node. A container given another record gets it from a Sync after the
-	// old one is released. A record held again, as after its storage node
-	// restarts, is READY with a new held_since: the files open before are gone.
+	// old one is released. A record held anew, as after its storage node
+	// restarts, is OFFLINE until it is mounted afresh, once the old mount has
+	// ended, and then READY with a new held_since: the files open before are
+	// gone, and nothing the kernel kept of them is seen. A mount whose hold's
+	// stream breaks stays READY for 10 seconds from the break, as the client
+	// resumes the hold, which keeps its mounts and its held_since; one not
+	// resumed by then is OFFLINE.
 	//
 	//   Refusal                                                Code
 	//   a container name, ID, address or path isn't valid,     InvalidArgument
