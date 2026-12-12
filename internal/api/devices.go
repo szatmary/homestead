@@ -36,7 +36,7 @@ func (s nodesService) ShareDevice(_ context.Context, req *pb.NodesServiceShareDe
 		return nil, err
 	}
 	ls := s.deviceListings(recs, s.node.SelfReport())
-	on := devicesOn(ls, node)
+	on := devices.On(ls, node)
 	i := slices.IndexFunc(on, func(d devices.Device) bool { return d.Path == req.GetPath() })
 	if i < 0 {
 		return nil, connect.Errorf(connect.CodeNotFound, "no device at %s on this node", req.GetPath())
@@ -99,15 +99,6 @@ func (s nodesService) deviceListings(recs []*pb.NodeRecord, self membership.Repo
 	return s.node.Table().DeviceListings(ids, self.Devices, placement.MoveAfter)
 }
 
-// devicesOn returns the devices ls lists on node: none if it has no listing
-// of node.
-func devicesOn(ls []devices.Listing, node uuid.UUID) []devices.Device {
-	if i := slices.IndexFunc(ls, func(l devices.Listing) bool { return l.Node == node }); i >= 0 {
-		return ls[i].Devices
-	}
-	return nil
-}
-
 // shareOf returns the share among shares that matches d, a device on node,
 // there: one that follows d, or stays on node (devices.Locate); ok is false
 // if none does.
@@ -130,7 +121,7 @@ func shareOf(shares []devices.Share, node uuid.UUID, d devices.Device) (devices.
 func deviceRows(node uuid.UUID, ls []devices.Listing, shares []devices.Share, users map[string][]string, names map[uuid.UUID]string) []*pb.NodeDevice {
 	label := func(id uuid.UUID) string { return names[id] }
 	var rows []*pb.NodeDevice
-	for _, d := range devicesOn(ls, node) {
+	for _, d := range devices.On(ls, node) {
 		row := &pb.NodeDevice{Device: devices.DeviceToProto(d)}
 		s, shared := shareOf(shares, node, d)
 		if shared {

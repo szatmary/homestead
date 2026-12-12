@@ -147,16 +147,24 @@ func Read(sys fs.FS) ([]Device, error) {
 		if err != nil {
 			return nil, err
 		}
-		if listed {
-			list = append(list, d)
+		if !listed {
+			continue
 		}
+		if d.Refused != "" {
+			for _, n := range g.nodes {
+				if !n.dropped {
+					d.Withheld = append(d.Withheld, n.Node)
+				}
+			}
+		}
+		list = append(list, d)
 	}
 	if list, err = r.nvidia(list); err != nil {
 		return nil, err
 	}
 	for i, d := range list {
 		if d.Kind == KindGPU && d.Refused == "" && d.CDI == "" && !slices.ContainsFunc(d.Nodes, isRender) {
-			list[i].Refused, list[i].Nodes = reasonNoRender, nil
+			list[i].Refused, list[i].Withheld, list[i].Nodes = reasonNoRender, d.Nodes, nil
 		}
 	}
 	slices.SortFunc(list, func(a, b Device) int { return strings.Compare(a.Path, b.Path) })

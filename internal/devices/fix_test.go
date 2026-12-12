@@ -160,6 +160,19 @@ func TestPlanFixRevokesUnshared(t *testing.T) {
 	}
 }
 
+// A device refused after its nodes got the entry, shared or not, has the
+// entry taken back from each of its nodes that has it.
+func TestPlanFixRevokesRefused(t *testing.T) {
+	keyboard := Device{Kind: KindUSB, Name: "USB Keyboard", Path: "platform/soc/3f980000.usb/usb1/1-1/1-1.5", Vendor: "046d", Product: "c31c", Port: "1-1.5", Refused: "a keyboard or mouse",
+		Withheld: []Node{{"/dev/bus/usb/001/006", "usb"}, {"/dev/input/event5", "input"}}}
+	console := Device{Kind: KindSerial, Name: "serial8250", Path: "platform/serial8250", Refused: "this machine's console", Withheld: []Node{{"/dev/ttyS1", "tty"}}}
+	h := Host{Group: devicesGID, acl: acls(map[string][]byte{"/dev/bus/usb/001/006": granted(), "/dev/ttyS1": granted()})}
+	f := PlanFix([]Share{{Name: "keys", Node: nodeA, Vendor: "046d", Product: "c31c", Port: "1-1.5"}}, []Device{keyboard, console}, h, nil)
+	if want := []string{"/dev/bus/usb/001/006", "/dev/ttyS1"}; !slices.Equal(f.Revoke, want) {
+		t.Errorf("Revoke = %q, want %q", f.Revoke, want)
+	}
+}
+
 // Only a device whose nodes lack the entry is triggered, at its path in
 // sysfs; /dev/kfd, which is no AMD GPU's own, at its own.
 func TestPlanFixTriggersOnlyLacking(t *testing.T) {

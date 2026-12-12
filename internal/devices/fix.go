@@ -50,7 +50,7 @@ type Fix struct {
 //   - each device given whose nodes lack the entry is triggered, and its
 //     CDI spec and SELinux booleans are made, if it lacks them;
 //   - each node that has the entry, of a device that no share gives, has it
-//     revoked.
+//     revoked: a refused device's withheld nodes too.
 //
 // A share that fails Check, or a node whose ACL can't be read, gets a line
 // that says so, and nothing more.
@@ -108,7 +108,7 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		if given[d.Path] {
 			continue
 		}
-		for _, n := range d.Nodes {
+		for _, n := range slices.Concat(d.Nodes, d.Withheld) {
 			if held[n.Path] {
 				continue
 			}

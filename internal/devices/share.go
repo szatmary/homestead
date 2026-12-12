@@ -116,6 +116,15 @@ type Listing struct {
 	Devices   []Device
 }
 
+// On returns the devices ls lists on node: none if it has no listing of
+// node.
+func On(ls []Listing, node uuid.UUID) []Device {
+	if i := slices.IndexFunc(ls, func(l Listing) bool { return l.Node == node }); i >= 0 {
+		return ls[i].Devices
+	}
+	return nil
+}
+
 // NewShare returns the share of d, a device on node, under name: by its
 // serial number, if it is a USB device with one of its own (OwnSerial); by
 // its port, if it is any other USB device; by its path otherwise. Many

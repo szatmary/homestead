@@ -209,7 +209,7 @@ func TestReadPi(t *testing.T) {
 		char("virtual/tty/tty1", "tty1", "tty", ""),
 	)
 	wantDevices(t, got, []Device{
-		{Kind: KindOther, Name: "mmc0:aaaa", Path: card, Driver: "mmcblk", Refused: "a disk"},
+		{Kind: KindOther, Name: "mmc0:aaaa", Path: card, Driver: "mmcblk", Refused: "a disk", Withheld: []Node{{"/dev/mmcblk0", "block"}}},
 		{Kind: KindGPU, Name: "vc4-drm GPU", Path: vc4, Driver: "vc4-drm", Refused: "no render node"},
 		{Kind: KindVideo, Name: "bcm2835-codec", Path: codec, Driver: "bcm2835-codec", Nodes: []Node{
 			{"/dev/video10", "video4linux"}, {"/dev/video11", "video4linux"}, {"/dev/video12", "video4linux"},
@@ -244,7 +244,7 @@ func TestReadSkipsPlaceholderPorts(t *testing.T) {
 		entries = append(entries, char(dir, fmt.Sprintf("ttyS%d", i), "tty", "platform/serial8250"), []string{attr(dir, "type", typ)})
 	}
 	wantDevices(t, read(t, entries...), []Device{
-		{Kind: KindSerial, Name: "serial8250", Path: "platform/serial8250", Driver: "serial8250", Refused: "this machine's console"},
+		{Kind: KindSerial, Name: "serial8250", Path: "platform/serial8250", Driver: "serial8250", Refused: "this machine's console", Withheld: []Node{{"/dev/ttyS1", "tty"}}},
 		{Kind: KindSerial, Name: "00:05", Path: "pnp0/00:05", Driver: "serial", Nodes: []Node{{"/dev/ttyS0", "tty"}}},
 	})
 }
@@ -349,11 +349,13 @@ func TestReadUSB(t *testing.T) {
 			Nodes: []Node{{"/dev/bus/usb/001/004", "usb"}}},
 		{Kind: KindUSB, Name: "WinTV", Path: tuner, Vendor: "2040", Product: "8268", Serial: "0011223344", Port: "1-1.3", Driver: "em28xx",
 			Nodes: []Node{{"/dev/bus/usb/001/005", "usb"}, {"/dev/dvb/adapter0/demux0", "dvb"}, {"/dev/dvb/adapter0/dvr0", "dvb"}, {"/dev/dvb/adapter0/frontend0", "dvb"}}},
-		{Kind: KindUSB, Name: "USB Keyboard", Path: keyboard, Vendor: "046d", Product: "c31c", Port: "1-1.4", Driver: "usbhid", Refused: "a keyboard or mouse"},
+		{Kind: KindUSB, Name: "USB Keyboard", Path: keyboard, Vendor: "046d", Product: "c31c", Port: "1-1.4", Driver: "usbhid", Refused: "a keyboard or mouse",
+			Withheld: []Node{{"/dev/bus/usb/001/006", "usb"}, {"/dev/input/event5", "input"}}},
 		{Kind: KindUSB, Name: "[2JUPS", Path: ups, Vendor: "0764", Product: "0501", Port: "1-1.5", Driver: "usbhid",
 			Nodes: []Node{{"/dev/bus/usb/001/007", "usb"}}},
 		// Its bus node would reach the disk past its driver.
-		{Kind: KindUSB, Name: "Ultra Fit", Path: stick, Vendor: "0781", Product: "5583", Serial: "4C530001", Port: "1-1.6", Driver: "usb-storage", Refused: "a disk"},
+		{Kind: KindUSB, Name: "Ultra Fit", Path: stick, Vendor: "0781", Product: "5583", Serial: "4C530001", Port: "1-1.6", Driver: "usb-storage", Refused: "a disk",
+			Withheld: []Node{{"/dev/bus/usb/001/008", "usb"}, {"/dev/sda", "block"}, {"/dev/sg0", "scsi_generic"}}},
 	})
 }
 
@@ -374,7 +376,7 @@ func TestReadOptical(t *testing.T) {
 		char(disk+"/scsi_generic/sg1", "sg1", "scsi_generic", disk),
 	)
 	wantDevices(t, got, []Device{
-		{Kind: KindOther, Name: "0:0:0:0", Path: disk, Driver: "sd", Refused: "a disk"},
+		{Kind: KindOther, Name: "0:0:0:0", Path: disk, Driver: "sd", Refused: "a disk", Withheld: []Node{{"/dev/sda", "block"}, {"/dev/sg1", "scsi_generic"}}},
 		{Kind: KindOptical, Name: "1:0:0:0", Path: drive, Driver: "sr", Nodes: []Node{{"/dev/sg0", "scsi_generic"}, {"/dev/sr0", "block"}}},
 	})
 }
@@ -456,7 +458,7 @@ func TestReadAccelAndOther(t *testing.T) {
 }
 
 // Each device that amounts to control of the host is listed, can't be
-// shared, and gives a container no node.
+// shared, and gives a container no node: its nodes are withheld.
 func TestReadRefused(t *testing.T) {
 	// A Raspberry Pi's firmware mailbox, and its key services.
 	const vcio = "platform/soc/soc:firmware/soc:firmware:vcio"
@@ -491,8 +493,8 @@ func TestReadRefused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := read(t, tc.entries)
-			if len(got) != 1 || got[0].Refused != tc.want || got[0].Nodes != nil {
-				t.Errorf("Read = %+v, want one device refused %q, with no node", got, tc.want)
+			if len(got) != 1 || got[0].Refused != tc.want || got[0].Nodes != nil || got[0].Withheld == nil {
+				t.Errorf("Read = %+v, want one device refused %q, with no node, its nodes withheld", got, tc.want)
 			}
 		})
 	}

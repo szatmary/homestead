@@ -94,6 +94,10 @@ type Device struct {
 	CDI string
 	// Refused is why it can't be shared, such as "a disk"; empty if it can be.
 	Refused string
+	// Withheld are a refused device's nodes, which no container is given:
+	// the fix takes back the entry of each that has it. Only Read gives
+	// them, on the node itself: the protocol doesn't carry them.
+	Withheld []Node
 }
 
 // compareNumbers compares a and b as text, but for runs of digits, which it

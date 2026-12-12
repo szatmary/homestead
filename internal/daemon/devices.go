@@ -123,8 +123,9 @@ func (c *Core) deleteStrandedShares(s *store.Store) error {
 // placementDevices returns the devices that a container whose file names
 // names in Device= is placed by, in order: each share, shares by name, with
 // the node of the one device in ls it matches (devices.Locate), or why it
-// waits: no share has the name, it matches no device, or it matches more
-// than one (devices.MatchesNote), whose nodes label names.
+// waits: no share has the name, it matches no device, it matches more than
+// one (devices.MatchesNote), whose nodes label names, or its device can't be
+// shared (devices.Share.Find).
 func placementDevices(names []string, shares map[string]devices.Share, ls []devices.Listing, label func(uuid.UUID) string) []placement.Device {
 	var out []placement.Device
 	for _, name := range names {
@@ -138,7 +139,11 @@ func placementDevices(names []string, shares map[string]devices.Share, ls []devi
 		case 0:
 			d.Waiting = fmt.Sprintf("waiting for the device %s", name)
 		case 1:
-			d.Node = where[0]
+			if _, err := s.Find(devices.On(ls, where[0])); err != nil {
+				d.Waiting = err.Error()
+			} else {
+				d.Node = where[0]
+			}
 		default:
 			d.Waiting = name + " " + devices.MatchesNote(where, label)
 		}

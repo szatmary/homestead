@@ -82,25 +82,28 @@ func TestDeviceListingsAway(t *testing.T) {
 }
 
 // A container's devices are placed by where their shares' devices are: a
-// share that matches one device gives its node, and any other name says
-// why it waits.
+// share that matches one device that can be shared gives its node, and any
+// other name says why it waits.
 func TestPlacementDevicesReasons(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
 	label := func(id uuid.UUID) string { return map[uuid.UUID]string{a: "node-a", b: "node-b"}[id] }
 	gpu := devices.NewShare("gpu", a, intelGPU, nil)
 	sdr := devices.NewShare("sdr", a, rtlSDR, []devices.Listing{{Node: a, Devices: []devices.Device{rtlSDR}}}) // by its serial number, before node-b reported one the same
 	tuner := devices.Share{Name: "tuner", Node: a, Path: "pci0000:00/0000:00:1c.0"}
-	shares := map[string]devices.Share{"gpu": gpu, "sdr": sdr, "tuner": tuner}
+	keyboard := devices.Device{Kind: devices.KindUSB, Name: "USB Keyboard", Path: "pci0000:00/0000:00:14.0/usb1/1-4", Vendor: "046d", Product: "c31c", Port: "1-4", Refused: "a keyboard or mouse"}
+	keys := devices.Share{Name: "keys", Node: b, Vendor: "046d", Product: "c31c", Port: "1-4"} // shared before it was refused
+	shares := map[string]devices.Share{"gpu": gpu, "sdr": sdr, "tuner": tuner, "keys": keys}
 	ls := []devices.Listing{
 		{Node: a, Connected: true, Devices: []devices.Device{intelGPU, rtlSDR}},
-		{Node: b, Connected: true, Devices: []devices.Device{rtlSDR}},
+		{Node: b, Connected: true, Devices: []devices.Device{rtlSDR, keyboard}},
 	}
-	got := placementDevices([]string{"gpu", "sdr", "tuner", "zigbee"}, shares, ls, label)
+	got := placementDevices([]string{"gpu", "sdr", "tuner", "zigbee", "keys"}, shares, ls, label)
 	want := []placement.Device{
 		{Share: "gpu", Node: a, Many: true},
 		{Share: "sdr", Waiting: "sdr matches 2 devices: node-a, node-b"},
 		{Share: "tuner", Waiting: "waiting for the device tuner"},
 		{Share: "zigbee", Waiting: "no device is shared as zigbee"},
+		{Share: "keys", Waiting: "keys: can't be shared: a keyboard or mouse"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("placementDevices =\n%+v\nwant\n%+v", got, want)
