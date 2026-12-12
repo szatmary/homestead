@@ -1189,7 +1189,7 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 }
 
 // Shares gives each share the list names once, sorted by name, however many
-// containers name it.
+// containers name it; before the first list, none, and says it has no list.
 func TestReconcilerShares(t *testing.T) {
 	c := clock.NewFake(t0)
 	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
@@ -1198,12 +1198,12 @@ func TestReconcilerShares(t *testing.T) {
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
 	a, b, d := spec("a", 1), spec("b", 1), spec("d", 1)
 	a.Devices, b.Devices = []devices.Share{sdr, gpu}, []devices.Share{gpu}
-	if got := r.Shares(); got != nil {
-		t.Errorf("before SetList, Shares = %+v, want none", got)
+	if got, listed := r.Shares(); got != nil || listed {
+		t.Errorf("before SetList, Shares = %+v, %v; want none, not listed", got, listed)
 	}
 	r.SetList([]workload.Spec{b, a, d})
-	if got, want := r.Shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
-		t.Errorf("Shares = %+v, want %+v", got, want)
+	if got, listed := r.Shares(); !slices.Equal(got, []devices.Share{gpu, sdr}) || !listed {
+		t.Errorf("Shares = %+v, %v; want %+v, listed", got, listed, []devices.Share{gpu, sdr})
 	}
 }
 

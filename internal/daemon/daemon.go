@@ -384,13 +384,14 @@ func (d *Daemon) ports() []uint16 {
 	return nil
 }
 
-// shares is LocalService.Devices: the shares a member's containers name
-// (Reconciler.Shares); a node that is not a member runs none.
-func (d *Daemon) shares() []devices.Share {
+// shares is LocalService.Devices: the shares a member's containers name, and
+// whether the member has its list of them yet (Reconciler.Shares); a node
+// that is not a member runs none.
+func (d *Daemon) shares() ([]devices.Share, bool) {
 	if r := d.reconciler(); r != nil {
 		return r.Shares()
 	}
-	return nil
+	return nil, true
 }
 
 // resetPassword is LocalService.ResetPassword: a member's new setup code

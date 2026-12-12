@@ -223,6 +223,20 @@ func TestFixNamesAMissingDeviceGroup(t *testing.T) {
 	}
 }
 
+// A daemon that has no list of its containers yet answers Devices with
+// Unavailable: the fix says so, and takes back nothing, though the GPU here
+// has the device group's entry, which an empty list would revoke.
+func TestFixWaitsForTheDaemonsList(t *testing.T) {
+	m := everythingHere().withGPU()
+	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
+	u := userOn(t, stubDaemon(t, stubLocal{devicesErr: connect.NewError(connect.CodeUnavailable, "no list of containers yet")}))
+	m.setUp(u, true, true)
+	r := u.run("y\n", "fix")
+	if want := "This machine's daemon didn't list its devices (unavailable), so none are fixed.\n" + nothingToFix + "\n"; r.code != 0 || r.stdout != want || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0 printing %q, nothing run", r, m.ran, want)
+	}
+}
+
 func TestFixNeedsRoot(t *testing.T) {
 	m := everythingHere()
 	r := fixUser(t, m, nil, false, true).run("", "fix")
