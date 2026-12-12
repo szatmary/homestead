@@ -1,6 +1,7 @@
-<!-- The devices a node lists, each with its share if it has one: Share… for
-     a device that can be shared, Unshare… for a share. A share whose device
-     is not plugged in has a row of its own. -->
+<!-- The devices a node lists, each with the name containers use it by, if
+     it has one (its share): Use in containers… for a device that can be
+     shared, Stop… for a share. A share whose device is not plugged in has a
+     row of its own. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodeDevice, NodesService } from "../gen/homestead/v1/public_pb";
@@ -42,10 +43,12 @@
       {#if d}<p class="hint"><bdi>{describe(d)}</bdi></p>{/if}
       <div class="status">
         {#if row.share !== ""}
-          <span>shared as {row.share}</span>
-          <button type="button" aria-label="Unshare… {row.share}" onclick={() => (unsharing = row)}>Unshare…</button>
+          <span>in containers as {row.share}</span>
+          <button type="button" aria-label="Stop… {row.share}" onclick={() => (unsharing = row)}>Stop…</button>
         {:else if d && d.refused === ""}
-          <button type="button" aria-label="Share… {d.name}" onclick={() => (sharing = d)}>Share…</button>
+          <button type="button" aria-label="Use in containers… {d.name}" onclick={() => (sharing = d)}>
+            Use in containers…
+          </button>
         {/if}
         {#if row.usedBy.length > 0}<span class="hint">used by {row.usedBy.join(", ")}</span>{/if}
       </div>

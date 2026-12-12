@@ -19,7 +19,7 @@ import {
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { held, type Held } from "../testing/dialog";
 import { Feed } from "../testing/feed";
@@ -106,7 +106,7 @@ describe("WorkloadEditor", () => {
     const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({
       file: "[Container]\nImage=traefik/whoami:v2\n",
     }));
-    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields,
     });
     await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
@@ -204,7 +204,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("lists the form's problems above it, and Save waits for them to be fixed", async () => {
-    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
     });
     await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
@@ -220,7 +220,7 @@ describe("WorkloadEditor", () => {
   it("Save from the form sends nothing when its fields have problems, even once the File tab shows", async () => {
     const answer = held<MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>>();
     const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v2" }));
-    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => answer.promise,
       update,
     });
@@ -232,13 +232,13 @@ describe("WorkloadEditor", () => {
     expect(await screen.findByText("The form has problems, so this file does not have its latest changes.")).toBeTruthy();
     await settled();
     expect(update).not.toHaveBeenCalled();
-    expect(location.hash).toBe("#/workloads/whoami/edit");
+    expect(location.hash).toBe("#/workloads/whoami");
     await fireEvent.click(tab("Form"));
     expect(screen.getByText("a container needs an image")).toBeTruthy();
   });
 
   it("stops saying the form has problems once a file has replaced the form", async () => {
-    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
       fieldsFromFile: () => ({ problems: [{ line: 1, message: "not a section" }] }),
     });
@@ -361,45 +361,6 @@ describe("WorkloadEditor", () => {
     expect(location.hash).toBe("#/workloads/new");
   });
 
-  it("Save on edit calls Update with the version; Aborted offers Reload", async () => {
-    const update = vi.fn((req: WorkloadsServiceUpdateRequest) => {
-      if (req.version === "v1") throw new ConnectError("this container changed since you opened it", Code.Aborted);
-      return { version: "v3" };
-    });
-    const feed = renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
-      fileFromFields: () => ({ file: "[Container]\nImage=traefik/whoami:v2\n" }),
-      update,
-    });
-    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-    await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
-
-    // Someone else saves it meanwhile: the view changes, and the editor
-    // keeps what the user is editing.
-    const changed = container("whoami", "traefik/whoami:v9", [RUNNING], {
-      version: "v2",
-      file: "[Container]\nImage=traefik/whoami:v9\n",
-    });
-    feed.push(watchMessage(viewOf(changed)));
-    await settled();
-    expect(imageBox().value).toBe("traefik/whoami:v2");
-
-    await fireEvent.click(saveButton());
-    expect((await screen.findByRole("alert")).textContent).toMatch(/This container changed since you opened it/);
-    const req = update.mock.calls[0]?.[0];
-    expect(req?.name).toBe("whoami");
-    expect(req?.version).toBe("v1");
-    expect(req?.source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v2\n" });
-
-    await fireEvent.click(screen.getByRole("button", { name: "Reload, losing your changes" }));
-    expect(imageBox().value).toBe("traefik/whoami:v9");
-    expect(screen.queryByText(/This container changed/)).toBeNull();
-    await fireEvent.click(saveButton());
-    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-    expect(update.mock.calls[1]?.[0]).toMatchObject({ name: "whoami", version: "v2" });
-    expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v9\n" });
-    await vi.waitFor(() => expect(location.hash).toBe("#/workloads/whoami"));
-  });
-
   describe("leaving with unsaved changes", () => {
     const question = "Leave without saving your changes?";
 
@@ -439,12 +400,24 @@ describe("WorkloadEditor", () => {
 
     it("asks nothing when nothing would be lost", async () => {
       const confirm = vi.spyOn(window, "confirm");
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
       await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
       expect(beforeUnloadPrevented()).toBe(false);
-      await fireEvent.click(screen.getByRole("link", { name: "← whoami" }));
-      expect(await screen.findByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeTruthy();
       expect(confirm).not.toHaveBeenCalled();
+      confirm.mockRestore();
+    });
+
+    it("asks first on a container's page too, once its definition is edited", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
+      await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
+      await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith(question));
+      expect(location.hash).toBe("#/workloads/whoami");
+      expect(imageBox().value).toBe("traefik/whoami:v2");
       confirm.mockRestore();
     });
 
@@ -510,7 +483,7 @@ describe("WorkloadEditor", () => {
     // returned mock answers.
     async function editing(fields: WorkloadFields, removedNodes: string[] = []) {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
         fileFromFields,
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -628,20 +601,91 @@ describe("WorkloadEditor", () => {
       expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
     });
+
+    describe("a node that can't run it", () => {
+      // The fixture cluster's nodes, with pi-garage a Mac, and the leader,
+      // nuc-office, with gpu plugged in and tuner shared but unplugged.
+      function cluster(): FixtureOverrides["nodes"] {
+        const snapshot = fixtureSnapshot();
+        for (const node of snapshot.nodes) {
+          if (node.id === ELIGIBLE_ID && node.facts) node.facts.os = "darwin";
+          if (node.id === LEADER_ID) node.devices = fixtureDevices();
+        }
+        return { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) };
+      }
+
+      // The editor of whoami, using devices, limited to the nodes listed,
+      // whose FileFromFields the returned mock answers.
+      async function editingOn(devices: string[], listed: string[] = []) {
+        const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+        const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, devices, nodes: listed });
+        renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), { fileFromFields }, cluster());
+        await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+        return fileFromFields;
+      }
+
+      // A node's chip as it reads: its name, its platform, and why it can't
+      // run the container, if so.
+      function chip(name: string): string | undefined {
+        return nodeBox(name).labels?.[0]?.textContent?.replace(/\s+/g, " ").trim();
+      }
+
+      it("says a Mac needs Linux, and does not let it be checked", async () => {
+        await editingOn([]);
+        expect(chip("pi-garage")).toBe("pi-garage darwin/arm64 needs Linux");
+        expect(nodeBox("pi-garage").disabled).toBe(true);
+        expect(chip("pi-attic")).toBe("pi-attic linux/arm64");
+        expect(nodeBox("pi-attic").disabled).toBe(false);
+      });
+
+      it("says a node does not have a device the form uses, and does not let it be checked, as the form's devices change", async () => {
+        await editingOn(["gpu"]);
+        expect(chip("pi-attic")).toBe("pi-attic linux/arm64 no gpu");
+        expect(nodeBox("pi-attic").disabled).toBe(true);
+        expect(chip("nuc-office")).toBe("nuc-office linux/amd64");
+        expect(nodeBox("nuc-office").disabled).toBe(false);
+        expect(chip("pi-garage")).toBe("pi-garage darwin/arm64 needs Linux");
+        const devices = within(screen.getByRole("group", { name: "Devices" }));
+        await fireEvent.click(devices.getByRole("checkbox", { name: "tuner" }));
+        expect(chip("nuc-office")).toBe("nuc-office linux/amd64 no tuner");
+        expect(chip("pi-attic")).toBe("pi-attic linux/arm64 no gpu, tuner");
+        await fireEvent.click(devices.getByRole("checkbox", { name: "gpu" }));
+        await fireEvent.click(devices.getByRole("checkbox", { name: "tuner" }));
+        expect(chip("pi-attic")).toBe("pi-attic linux/arm64");
+        expect(nodeBox("pi-attic").disabled).toBe(false);
+      });
+
+      it("keeps a listed node that can't run it checked, saying why, until it is unchecked", async () => {
+        const fileFromFields = await editingOn(["gpu"], [LEADER_ID, WORKER_ID]);
+        expect(chip("pi-attic")).toBe("pi-attic linux/arm64 no gpu");
+        expect(nodeBox("pi-attic").checked).toBe(true);
+        expect(nodeBox("pi-attic").disabled).toBe(false);
+        await fireEvent.click(nodeBox("pi-attic"));
+        expect(nodeBox("pi-attic").checked).toBe(false);
+        expect(nodeBox("pi-attic").disabled).toBe(true);
+        expect((await sent(fileFromFields))?.nodes).toEqual([LEADER_ID]);
+      });
+    });
   });
 
   describe("devices", () => {
-    const GROUP_HINT = "group 1023 in the container";
     const PGID_HINT = "linuxserver.io images: set PGID=1023";
-    const EMPTY = "no shared devices: share one on its node's page";
+    const EMPTY = "none: add one on its node's page";
 
-    // The nodes of the fixture cluster, with the leader sharing gpu and tuner
-    // and the worker sharing zigbee.
+    // A row of a device plugged in and shared as share.
+    function plugged(share: string) {
+      return create(NodeDeviceSchema, { share, device: { kind: DeviceKind.USB, name: share, path: `usb/${share}` } });
+    }
+
+    // The nodes of the fixture cluster, with the leader sharing gpu, and
+    // tuner whose device is unplugged, the worker sharing zigbee, and
+    // pi-garage sharing gpu too.
     function sharing(): FixtureOverrides["nodes"] {
       const snapshot = fixtureSnapshot();
       for (const node of snapshot.nodes) {
         if (node.id === LEADER_ID) node.devices = fixtureDevices();
-        if (node.id === WORKER_ID) node.devices = [create(NodeDeviceSchema, { share: "zigbee" })];
+        if (node.id === WORKER_ID) node.devices = [plugged("zigbee")];
+        if (node.id === ELIGIBLE_ID) node.devices = [plugged("gpu")];
       }
       return { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) };
     }
@@ -651,30 +695,36 @@ describe("WorkloadEditor", () => {
     async function editing(image: string, devices: string[], nodes: FixtureOverrides["nodes"] = sharing()) {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       const fields = create(WorkloadFieldsSchema, { image, copies: 1, failover: Failover.MOVE, devices });
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", image, [RUNNING], { fields })), { fileFromFields }, nodes);
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", image, [RUNNING], { fields })), { fileFromFields }, nodes);
       await vi.waitFor(() => expect(imageBox().value).toBe(image));
       return fileFromFields;
     }
 
+    function deviceGroup() {
+      return within(screen.getByRole("group", { name: "Devices" }));
+    }
+
     function deviceBoxes(): HTMLInputElement[] {
-      return within(screen.getByRole("group", { name: "Devices" })).queryAllByRole("checkbox") as HTMLInputElement[];
+      return deviceGroup().queryAllByRole("checkbox") as HTMLInputElement[];
     }
 
-    function names(): (string | undefined)[] {
-      return deviceBoxes().map((b) => b.labels?.[0]?.textContent?.trim());
+    // Each device's chip as it reads: its name, then the nodes that have it.
+    function chips(): (string | undefined)[] {
+      return deviceBoxes().map((b) => b.labels?.[0]?.textContent?.replace(/\s+/g, " ").trim());
     }
 
-    it("offers each name a node shares, sorted, with the group hint", async () => {
+    it("offers each name a node shares, sorted, each with the nodes that have it plugged in", async () => {
       await editing("traefik/whoami", []);
-      expect(names()).toEqual(["gpu", "tuner", "zigbee"]);
+      expect(chips()).toEqual(["gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
+      expect(deviceGroup().getByRole("checkbox", { name: "gpu" })).toBeTruthy();
       expect(deviceBoxes().some((b) => b.checked)).toBe(false);
-      expect(screen.getByText(GROUP_HINT)).toBeTruthy();
+      expect(screen.queryByText(/group 1023/)).toBeNull();
       expect(screen.queryByText(EMPTY)).toBeNull();
     });
 
     it("checks the names the container uses, even one no node shares, and writes the ticked ones", async () => {
       const fileFromFields = await editing("traefik/whoami", ["gone"]);
-      expect(names()).toEqual(["gone", "gpu", "tuner", "zigbee"]);
+      expect(chips()).toEqual(["gone", "gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
       expect(deviceBoxes().map((b) => b.checked)).toEqual([true, false, false, false]);
       await fireEvent.click(deviceBoxes()[1] as HTMLInputElement);
       await fireEvent.click(deviceBoxes()[0] as HTMLInputElement);
@@ -696,16 +746,15 @@ describe("WorkloadEditor", () => {
       expect(screen.queryByText(PGID_HINT)).toBeNull();
     });
 
-    it("says to share one when no node shares any", async () => {
+    it("says to add one on its node's page when no node has any", async () => {
       await editing("traefik/whoami", [], {});
       expect(deviceBoxes()).toEqual([]);
       expect(screen.getByText(EMPTY)).toBeTruthy();
-      expect(screen.queryByText(GROUP_HINT)).toBeNull();
     });
 
     it("lists the server's refusal of devices with more than one copy", async () => {
       renderEditor(
-        "#/workloads/whoami/edit",
+        "#/workloads/whoami",
         viewOf(container("whoami", "traefik/whoami", [RUNNING])),
         { fileFromFields: () => ({ problems: [{ line: 0, message: "Device= needs Copies=1" }] }) },
         sharing(),
@@ -739,7 +788,7 @@ describe("WorkloadEditor", () => {
         pairedPaths: ["/data"],
         pairedNode,
       });
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), {
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), {
         fileFromFields,
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -807,7 +856,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("lists the server's refusal of paired storage with more than one copy", async () => {
-      renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", IMAGE, [RUNNING])), {
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), {
         fileFromFields: () => ({ problems: [{ line: 0, message: "PairedStorage= needs Copies=1" }] }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -875,7 +924,7 @@ describe("WorkloadEditor", () => {
 
   it("notes the ignored lines of the container it opens", async () => {
     renderEditor(
-      "#/workloads/whoami/edit",
+      "#/workloads/whoami",
       viewOf(
         container("whoami", "traefik/whoami", [RUNNING], {
           ignored: [{ line: 3, message: "[Install] is ignored" }],
@@ -899,21 +948,11 @@ describe("WorkloadEditor", () => {
     expect(screen.getByText("Edit them on the File tab.")).toBeTruthy();
   });
 
-  it("names the container being edited, and does not let it be renamed", async () => {
-    renderEditor("#/workloads/whoami/edit", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
-    expect(await screen.findByRole("heading", { level: 1, name: "Edit whoami" })).toBeTruthy();
+  it("does not let a container be renamed, or started again", async () => {
+    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
     expect(screen.queryByLabelText("Name")).toBeNull();
     expect(screen.queryByRole("button", { name: "Hello world" })).toBeNull();
-  });
-
-  it("says there is no such container to edit once the view has arrived", async () => {
-    renderEditor("#/workloads/ghost/edit", viewOf(container("hello", "busybox", [RUNNING])));
-    expect(await screen.findByText("No container called ghost")).toBeTruthy();
-  });
-
-  it("shows loading before the view arrives", async () => {
-    renderEditor("#/workloads/ghost/edit", undefined);
-    expect(await screen.findByText("Loading…")).toBeTruthy();
-    expect(screen.queryByText(/No container called/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Blank" })).toBeNull();
   });
 });

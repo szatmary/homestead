@@ -30,19 +30,19 @@ describe("DeviceList", () => {
     expect(within(row("Zigbee radio")).getByText("USB, 10c4:ea60, serial 0001, cp210x")).toBeTruthy();
   });
 
-  it("shows a share with Unshare… and the containers that use it", () => {
+  it("shows a device in containers by its name, with Stop… and the containers that use it", () => {
     render(DeviceList, { props: props() });
     const gpu = within(row("Intel"));
-    expect(gpu.getByText("shared as gpu")).toBeTruthy();
-    expect(gpu.getByRole("button", { name: "Unshare… gpu" })).toBeTruthy();
+    expect(gpu.getByText("in containers as gpu")).toBeTruthy();
+    expect(gpu.getByRole("button", { name: "Stop… gpu" })).toBeTruthy();
     expect(gpu.getByText("used by jellyfin, plex")).toBeTruthy();
-    expect(gpu.queryByRole("button", { name: /^Share…/ })).toBeNull();
+    expect(gpu.queryByRole("button", { name: /^Use in containers…/ })).toBeNull();
   });
 
-  it("offers Share… for a device that can be, with its note", () => {
+  it("offers Use in containers… for a device that can be, with its note", () => {
     render(DeviceList, { props: props() });
     const radio = within(row("Zigbee radio"));
-    expect(radio.getByRole("button", { name: "Share… Zigbee radio" })).toBeTruthy();
+    expect(radio.getByRole("button", { name: "Use in containers… Zigbee radio" })).toBeTruthy();
     expect(radio.getByText("stays on port 1-2: no serial number of its own")).toBeTruthy();
   });
 
@@ -50,25 +50,32 @@ describe("DeviceList", () => {
     render(DeviceList, { props: props() });
     const watchdog = within(row("watchdog0"));
     expect(watchdog.queryByRole("button")).toBeNull();
-    expect(watchdog.getByText("can't be shared: it can restart this machine")).toBeTruthy();
+    expect(watchdog.getByText("can't be used in containers: it can restart this machine")).toBeTruthy();
   });
 
-  it("shows a share with no device by its name, with Unshare…", () => {
+  it("shows a name with no device, with Stop…", () => {
     render(DeviceList, { props: props() });
     const tuner = within(row("tuner"));
     expect(tuner.getByText("waiting for the device")).toBeTruthy();
     expect(tuner.getByText("used by tv")).toBeTruthy();
-    expect(tuner.getByRole("button", { name: "Unshare… tuner" })).toBeTruthy();
+    expect(tuner.getByRole("button", { name: "Stop… tuner" })).toBeTruthy();
   });
 
-  it("shares a device under the name the user gives, by its path", async () => {
+  it("suggests the device's kind as its name", async () => {
+    render(DeviceList, { props: props() });
+    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
+    const dialog = screen.getByRole("dialog", { name: "Use Zigbee radio in containers" });
+    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("usb");
+  });
+
+  it("lets containers use a device under the name the user gives, by its path", async () => {
     const shareDevice = vi.fn((_req: NodesServiceShareDeviceRequest) => ({}));
     render(DeviceList, { props: props({ shareDevice }) });
-    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Share… Zigbee radio" }));
-    const dialog = screen.getByRole("dialog", { name: "Share Zigbee radio" });
-    expect(within(dialog).getByText("containers name it with Device=")).toBeTruthy();
+    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
+    const dialog = screen.getByRole("dialog", { name: "Use Zigbee radio in containers" });
+    expect(within(dialog).getByText("containers pick it by this name")).toBeTruthy();
     await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "zigbee" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Share" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
     await vi.waitFor(() => expect(shareDevice).toHaveBeenCalledTimes(1));
     expect(shareDevice.mock.calls[0]?.[0]).toMatchObject({
       nodeId: LEADER_ID,
@@ -80,37 +87,37 @@ describe("DeviceList", () => {
 
   it("shows the server's refusal of a name in use", async () => {
     const shareDevice = () => {
-      throw new ConnectError("a device is already shared as gpu", Code.AlreadyExists);
+      throw new ConnectError("the name gpu is taken", Code.AlreadyExists);
     };
     render(DeviceList, { props: props({ shareDevice }) });
-    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Share… Zigbee radio" }));
+    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
     const dialog = screen.getByRole("dialog");
     await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "gpu" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    expect(await within(dialog).findByText("a device is already shared as gpu")).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
+    expect(await within(dialog).findByText("the name gpu is taken")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("asks before unsharing, naming the containers that stop, then calls UnshareDevice", async () => {
+  it("asks before containers stop using a device, naming those that stop, then calls UnshareDevice", async () => {
     const unshareDevice = vi.fn((_req: NodesServiceUnshareDeviceRequest) => ({}));
     render(DeviceList, { props: props({ unshareDevice }) });
-    await fireEvent.click(within(row("Intel")).getByRole("button", { name: "Unshare… gpu" }));
-    const dialog = screen.getByRole("dialog", { name: "Unshare gpu?" });
+    await fireEvent.click(within(row("Intel")).getByRole("button", { name: "Stop… gpu" }));
+    const dialog = screen.getByRole("dialog", { name: "Stop containers using gpu?" });
     expect(within(dialog).getByText("Containers that use it stop: jellyfin, plex.")).toBeTruthy();
     expect(unshareDevice).not.toHaveBeenCalled();
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Unshare" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
     await vi.waitFor(() => expect(unshareDevice).toHaveBeenCalledTimes(1));
     expect(unshareDevice.mock.calls[0]?.[0]).toMatchObject({ name: "gpu" });
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("says nothing of containers when none use the share", async () => {
+  it("says nothing of containers when none use the device", async () => {
     const p = props();
     const [gpu] = p.node.devices;
     if (gpu === undefined) throw new Error("fixtureDevices: no rows");
     gpu.usedBy = [];
     render(DeviceList, { props: p });
-    await fireEvent.click(screen.getByRole("button", { name: "Unshare… gpu" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Stop… gpu" }));
     expect(screen.queryByText(/Containers that use it stop/)).toBeNull();
   });
 });

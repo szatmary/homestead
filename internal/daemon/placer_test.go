@@ -234,6 +234,36 @@ func TestPlacerWritesAssignment(t *testing.T) {
 	})
 }
 
+// The placer records a number of copies' spares: the connected worker the
+// copy did not take, not the worker it never heard from. A container on
+// every node has none recorded.
+func TestPlacerWritesSpares(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	one, two := addWorker(t, core, "one"), addWorker(t, core, "two")
+	silent := addWorker(t, core, "silent")
+	hear(core, fake, one)
+	hear(core, fake, two)
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", nodesLine(one, two, silent)))
+	writeWorkload(t, core, "all", containerFile(busybox, "Copies=all", nodesLine(one, two, silent)))
+	placeNow(t, core)
+
+	a := assignmentOf(t, core, "web")
+	if len(a.Nodes) != 1 || (a.Nodes[0] != one && a.Nodes[0] != two) {
+		t.Fatalf("web is assigned to %v, want one or two", a.Nodes)
+	}
+	spare := one
+	if a.Nodes[0] == one {
+		spare = two
+	}
+	if got := a.Rec.GetSpares(); got == nil || !slices.Equal(got.GetIds(), []string{spare.String()}) {
+		t.Errorf("web's spares = %v, want %v alone", got, spare)
+	}
+	if got := assignmentOf(t, core, "all").Rec.GetSpares(); got != nil {
+		t.Errorf("a container on every node has spares %v recorded, want none", got)
+	}
+}
+
 // A pass that would write what the store holds already writes nothing.
 func TestPlacerWritesOnlyChanges(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))

@@ -152,7 +152,7 @@ func TestFixDevices(t *testing.T) {
 	r := u.run("y\n", "fix")
 	const give = "Devices: gpu: give Homestead's containers the Intel GPU (pci0000:00/0000:00:02.0)\n"
 	want := give +
-		"Devices: rules for 1 shared devices\n" +
+		"Devices: rules for gpu\n" +
 		"  write /etc/udev/rules.d/70-homestead-devices.rules\n" +
 		"  udevadm control --reload\n" +
 		"  udevadm trigger --action=change --parent-match=/sys/devices/pci0000:00/0000:00:02.0\n" +
@@ -187,7 +187,7 @@ func TestFixDevicesRevokes(t *testing.T) {
 	m := everythingHere().withGPU()
 	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
 	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
-	want := "Devices: access left on unshared devices\n" +
+	want := "Devices: access left on devices no longer in containers\n" +
 		"  udevadm control --reload\n" +
 		"  setfacl -b /dev/dri/renderD128\n" +
 		"Run these? [y/N] "
@@ -208,8 +208,8 @@ func TestFixDevicesRefused(t *testing.T) {
 	}
 	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
 	wantIn(t, "the output", r.stdout,
-		"Devices: a share the daemon sent: sdr: a bad serial number\n",
-		"Devices: disk: can't be shared: a disk\n",
+		"Devices: a device the daemon sent: sdr: a bad serial number\n",
+		"Devices: disk: can't be used in containers: a disk\n",
 		"Devices: gpu: give Homestead's containers the Intel GPU",
 	)
 	if r.code != 0 || strings.Contains(r.stdout, `0001"`) {

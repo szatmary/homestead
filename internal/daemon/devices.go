@@ -131,7 +131,7 @@ func placementDevices(names []string, shares map[string]devices.Share, ls []devi
 	for _, name := range names {
 		s, ok := shares[name]
 		if !ok {
-			out = append(out, placement.Device{Share: name, Waiting: fmt.Sprintf("no device is shared as %s", name)})
+			out = append(out, placement.Device{Share: name, Waiting: fmt.Sprintf("no device named %s", name)})
 			continue
 		}
 		d := placement.Device{Share: name, Many: s.Many}

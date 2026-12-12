@@ -13,7 +13,7 @@ import {
   type WorkloadPlatform,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -159,18 +159,6 @@ export function workloadStateName(state: WorkloadState): string {
   }
 }
 
-// What a container's copy does when its node goes away (spec §5.4).
-export function failoverName(failover: Failover): string {
-  switch (failover) {
-    case Failover.STAY:
-      return "wait for it";
-    case Failover.MOVE:
-      return "move to another node";
-    case Failover.UNSPECIFIED:
-      throw new Error("failoverName: UNSPECIFIED; the page holds STAY or MOVE");
-  }
-}
-
 // What kind of device a node lists, in plain words.
 export function deviceKindName(kind: DeviceKind): string {
   switch (kind) {
@@ -205,6 +193,12 @@ export function deviceKindName(kind: DeviceKind): string {
     case DeviceKind.UNSPECIFIED:
       throw new Error("deviceKindName: UNSPECIFIED; the API always sets a kind");
   }
+}
+
+// The name the page suggests for a device of kind, which containers pick it
+// by: its kind's, in lower case, with a dash for a space: "gpu", "tv-tuner".
+export function deviceNameFor(kind: DeviceKind): string {
+  return deviceKindName(kind).toLowerCase().replaceAll(" ", "-");
 }
 
 // One of an image's platforms, as a registry writes it: "linux/arm64/v8".

@@ -789,6 +789,41 @@ func TestViewUnplacedReasons(t *testing.T) {
 	}
 }
 
+// The spares are the leader's, with the nodes' current names, ordered as the
+// Nodes list is; a node no longer APPROVED is left out. An assignment with no
+// spares recorded gives none.
+func TestViewSpares(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	a, b, gone := uuid.New(), uuid.New(), uuid.New()
+	n.addNode(t, a, "a-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, b, "b-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, gone, "gone", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "hello", stayFile)
+	n.assign(t, "hello", assigned(n.id))
+	if w := list(t, s).GetWorkloads()[0]; w.Spares != nil {
+		t.Errorf("with no spares recorded, spares = %v, want unset", w.Spares)
+	}
+
+	rec := assigned(n.id)
+	rec.Spares = &pb.NodeIDs{Ids: []string{b.String(), gone.String(), a.String()}}
+	n.assign(t, "hello", rec)
+	n.removeNode(t, gone)
+	var got []string
+	for _, spare := range list(t, s).GetWorkloads()[0].GetSpares().GetNodes() {
+		got = append(got, spare.GetNodeName()+" "+spare.GetNodeId())
+	}
+	if want := []string{"a-node " + a.String(), "b-node " + b.String()}; !slices.Equal(got, want) {
+		t.Errorf("spares = %q, want %q", got, want)
+	}
+
+	rec.Spares = &pb.NodeIDs{}
+	n.assign(t, "hello", rec)
+	if w := list(t, s).GetWorkloads()[0]; w.Spares == nil || len(w.Spares.GetNodes()) != 0 {
+		t.Errorf("with none spare, spares = %v, want set and empty", w.Spares)
+	}
+}
+
 // A node that was removed leaves the assignment a moment after, in the
 // leader's next pass; until then it is left out, and that is no error.
 func TestViewLeavesOutRemovedNodes(t *testing.T) {
@@ -820,6 +855,11 @@ func TestViewUnknownNodeIsAnError(t *testing.T) {
 		"unplaced": func() *pb.AssignmentRecord {
 			a := assigned()
 			a.Unplaced = []*pb.Unplaced{unplaced(ghost, "offline")}
+			return a
+		},
+		"spare": func() *pb.AssignmentRecord {
+			a := assigned()
+			a.Spares = &pb.NodeIDs{Ids: []string{ghost.String()}}
 			return a
 		},
 	} {

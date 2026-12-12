@@ -85,6 +85,11 @@ func checkAssignment(name string, a *pb.AssignmentRecord) ([]uuid.UUID, []device
 			return nil, nil, fmt.Errorf("its removed node %q is not a node ID: %w", s, err)
 		}
 	}
+	for _, s := range a.GetSpares().GetIds() {
+		if _, err := uuid.Parse(s); err != nil {
+			return nil, nil, fmt.Errorf("its spare node %q is not a node ID: %w", s, err)
+		}
+	}
 	var shares []devices.Share
 	for i, d := range a.GetDevices() {
 		s, err := devices.ShareFromProto(d)

@@ -77,7 +77,7 @@ func TestDeviceFixes(t *testing.T) {
 		toolkit = "install NVIDIA's container toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
 	)
 	full := devices.Fix{
-		Gives:    []string{"gpu: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"},
+		Gives:    []devices.Give{{Share: "gpu", Line: "gpu: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"}},
 		Lines:    []string{"sdr: not plugged in here"},
 		Rules:    []byte("# the rules\n"),
 		Trigger:  []string{gpu},
@@ -86,14 +86,14 @@ func TestDeviceFixes(t *testing.T) {
 		Booleans: []string{"container_use_devices", "container_use_dri_devices"},
 	}
 	lines := []Fix{{Check: "Devices", Found: full.Lines[0]}}
-	gives := []Fix{{Check: "Devices", Found: full.Gives[0]}}
+	gives := []Fix{{Check: "Devices", Found: full.Gives[0].Line}}
 	aclByApt := Fix{Check: "Devices", Found: "setfacl is not installed", Commands: [][]string{
 		{"apt-get", "update"},
 		{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "acl"},
 	}}
 	aclByHand := Fix{Check: "Devices", Found: "setfacl is not installed", ByHand: "install your distribution's acl package"}
 	rules := Fix{
-		Check: "Devices", Found: "rules for 1 shared devices",
+		Check: "Devices", Found: "rules for gpu",
 		Files: []File{{Path: "/etc/udev/rules.d/70-homestead-devices.rules", Text: full.Rules, Mode: 0o644}},
 		Commands: [][]string{
 			{"udevadm", "control", "--reload"},
@@ -121,13 +121,18 @@ func TestDeviceFixes(t *testing.T) {
 		{"lines alone", devices.Fix{Gives: full.Gives, Lines: full.Lines}, debian, true, false, false, lines},
 		{"gives alone", devices.Fix{Gives: full.Gives}, debian, true, false, false, nil},
 		{"the rules file right", devices.Fix{Gives: full.Gives, Trigger: full.Trigger}, debian, true, true, true, slices.Concat(gives, []Fix{{
-			Check: "Devices", Found: "rules for 1 shared devices", Commands: rules.Commands[:2],
+			Check: "Devices", Found: "rules for gpu", Commands: rules.Commands[:2],
 		}})},
+		{"two given", devices.Fix{Gives: []devices.Give{{Share: "gpu", Line: "gpu: …"}, {Share: "ups", Line: "ups: …"}}, Trigger: full.Trigger}, debian, true, true, true, []Fix{
+			{Check: "Devices", Found: "gpu: …"},
+			{Check: "Devices", Found: "ups: …"},
+			{Check: "Devices", Found: "rules for gpu, ups", Commands: rules.Commands[:2]},
+		}},
 		{"a revoke without setfacl", devices.Fix{Revoke: full.Revoke}, debian, true, false, true, []Fix{aclByApt, {
-			Check: "Devices", Found: "access left on unshared devices", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
+			Check: "Devices", Found: "access left on devices no longer in containers", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
 		}}},
 		{"a revoke that leaves no named entry", devices.Fix{Revoke: full.Revoke, Bare: full.Revoke}, debian, true, true, true, []Fix{{
-			Check: "Devices", Found: "access left on unshared devices", Commands: [][]string{rules.Commands[0], {"setfacl", "-b", "/dev/bus/usb/001/004"}},
+			Check: "Devices", Found: "access left on devices no longer in containers", Commands: [][]string{rules.Commands[0], {"setfacl", "-b", "/dev/bus/usb/001/004"}},
 		}}},
 		{"nothing", devices.Fix{}, debian, true, false, false, nil},
 	} {

@@ -627,7 +627,7 @@ func TestWriteRefusesAmbiguousOrRefusedDevice(t *testing.T) {
 		want  string
 	}{
 		{"two matches", two, sdrShare, "sdr matches 2 devices here"},
-		{"a disk", disk, diskShare, "disk: can't be shared: a disk"},
+		{"a disk", disk, diskShare, "disk: can't be used in containers: a disk"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, granted)

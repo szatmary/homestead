@@ -65,6 +65,13 @@ type Decision struct {
 	// Exclude leaves off its node. Eligible nodes it does not need are
 	// absent. It is nil when no node has a reason.
 	Unplaced map[uuid.UUID]string
+	// Spares, for a number of copies, are the nodes it does not run on that
+	// could take a copy that moves: eligible, connected, not blocked, not
+	// left out by Exclude, and with no port it wants held by a later
+	// container, by that container's current assignment or its decision. They
+	// are in node order. It is nil when there are none, and for a container
+	// on every node.
+	Spares []uuid.UUID
 }
 
 // Place decides every container's nodes. nodes are the approved nodes only,
@@ -142,6 +149,24 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 		}
 		out[c.Name] = d
 	}
+
+	// A later container's decision is made after an earlier one's spares: a
+	// node it is placed on, with a port the earlier one wants, is not spare.
+	later := portClaims{}
+	for _, c := range slices.Backward(order) {
+		d := out[c.Name]
+		d.Spares = slices.DeleteFunc(d.Spares, func(id uuid.UUID) bool {
+			_, _, held := later.clash(id, c.Ports)
+			return held
+		})
+		if len(d.Spares) == 0 {
+			d.Spares = nil
+		}
+		out[c.Name] = d
+		for _, id := range d.Nodes {
+			later.add(id, c)
+		}
+	}
 	return out
 }
 
@@ -199,6 +224,11 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 		d.Nodes = place(nodes, c, eligible, held, copies)
 		needsReason = len(d.Nodes) < int(c.Placement.Copies) ||
 			slices.ContainsFunc(d.Nodes, func(id uuid.UUID) bool { return toMove(c, eligible[id]) })
+		for _, n := range nodes {
+			if _, ok := eligible[n.ID]; ok && canTake(c, n, held) && !slices.Contains(d.Nodes, n.ID) {
+				d.Spares = append(d.Spares, n.ID)
+			}
+		}
 	}
 
 	if needsReason {
@@ -251,15 +281,14 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 		}
 	}
 
-	// Candidates are eligible, connected, not blocked, hold no copy, and are
-	// not passed over. The fewest copies of any container go first, then the
-	// lowest ID; nodes are sorted by ID, so a stable sort gives that.
+	// Candidates are eligible nodes that can take a copy and hold none. The
+	// fewest copies of any container go first, then the lowest ID; nodes are
+	// sorted by ID, so a stable sort gives that.
 	var candidates []uuid.UUID
 	var byLoad []Node
 	for _, n := range nodes {
 		_, ok := eligible[n.ID]
-		if ok && n.Connected && n.Blocked == "" && n.ID != c.Exclude && held[n.ID] == "" &&
-			!slices.ContainsFunc(assigned, func(s slot) bool { return s.id == n.ID }) {
+		if ok && canTake(c, n, held) && !slices.ContainsFunc(assigned, func(s slot) bool { return s.id == n.ID }) {
 			byLoad = append(byLoad, n)
 		}
 	}
@@ -288,6 +317,13 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 		candidates = candidates[1:]
 	}
 	return placed
+}
+
+// canTake reports whether the eligible node n could take a copy of c: it is
+// connected, not blocked, not left out by Exclude, and no later container's
+// copy holds a port there that c wants (held).
+func canTake(c Container, n Node, held map[uuid.UUID]string) bool {
+	return n.Connected && n.Blocked == "" && n.ID != c.Exclude && held[n.ID] == ""
 }
 
 // toMove reports whether c's copy on node n is to move: failover wants it

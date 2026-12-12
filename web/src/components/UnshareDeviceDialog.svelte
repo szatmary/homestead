@@ -1,5 +1,5 @@
-<!-- Ends a share: the containers that name it stop (public.proto,
-     NodesService.UnshareDevice). -->
+<!-- Stops containers using a device: ends its share, and the containers that
+     name it stop (public.proto, NodesService.UnshareDevice). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
@@ -31,7 +31,7 @@
 </script>
 
 <CallDialog bind:this={frame} {call} {onclose}>
-  {#snippet title()}Unshare <bdi>{share}</bdi>?{/snippet}
+  {#snippet title()}Stop containers using <bdi>{share}</bdi>?{/snippet}
 
   {#if usedBy.length > 0}
     <p>Containers that use it stop: {usedBy.join(", ")}.</p>
@@ -40,7 +40,7 @@
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
     <button type="button" class="danger" disabled={call.running} onclick={unshare}>
-      {call.running ? "Unsharing…" : "Unshare"}
+      {call.running ? "Stopping…" : "Stop"}
     </button>
   {/snippet}
 </CallDialog>

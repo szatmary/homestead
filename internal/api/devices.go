@@ -42,7 +42,7 @@ func (s nodesService) ShareDevice(_ context.Context, req *pb.NodesServiceShareDe
 	}
 	d := on[i]
 	if d.Refused != "" {
-		return nil, connect.Errorf(connect.CodeFailedPrecondition, "can't be shared: %s", d.Refused)
+		return nil, connect.Errorf(connect.CodeFailedPrecondition, "can't be used in containers: %s", d.Refused)
 	}
 	value, err := records.DeviceValue(devices.NewShare(name, node, d, ls))
 	if err != nil {
@@ -54,10 +54,10 @@ func (s nodesService) ShareDevice(_ context.Context, req *pb.NodesServiceShareDe
 			return err
 		}
 		if existing, ok := shareOf(shares, node, d); ok {
-			return connect.Errorf(connect.CodeAlreadyExists, "this device is already shared as %s", existing.Name)
+			return connect.Errorf(connect.CodeAlreadyExists, "this device is already named %s", existing.Name)
 		}
 		if taken {
-			return connect.Errorf(connect.CodeAlreadyExists, "a device is already shared as %s", name)
+			return connect.Errorf(connect.CodeAlreadyExists, "the name %s is taken", name)
 		}
 		return nil
 	})
@@ -73,7 +73,7 @@ func (s nodesService) UnshareDevice(_ context.Context, req *pb.NodesServiceUnsha
 	name := req.GetName()
 	err := s.node.DeleteIf(store.Key{Kind: store.KindDevice, ID: name}, func(_ store.Record, ok bool) error {
 		if !ok {
-			return connect.Errorf(connect.CodeNotFound, "no device is shared as %s", name)
+			return connect.Errorf(connect.CodeNotFound, "no device named %s", name)
 		}
 		return nil
 	})
@@ -128,7 +128,7 @@ func deviceRows(node uuid.UUID, ls []devices.Listing, shares []devices.Share, us
 		}
 		switch {
 		case d.Refused != "":
-			row.Note = "can't be shared: " + d.Refused
+			row.Note = "can't be used in containers: " + d.Refused
 		case shared && s.Port != "", !shared && d.Kind == devices.KindUSB && !devices.OwnSerial(d, ls):
 			row.Note = fmt.Sprintf("stays on port %s: no serial number of its own", d.Port)
 		case shared:

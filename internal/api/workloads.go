@@ -148,7 +148,7 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 			return nil, quadlet.Definition{}, err
 		}
 		if !ok {
-			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device is shared as %s", share)
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
 		}
 	}
 	if def.Paired.Node != uuid.Nil {
@@ -453,10 +453,12 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 
 // showAssignment adds to out, the container as the API reports it, what the
 // leader's assignment a says: the rows of its assigned nodes, the reasons for
-// the others, each ordered as the Nodes list is (nodeOrder), and the image's
-// platforms. nodes holds every node record by id.
+// the others, its spares if the record has them, each ordered as the Nodes
+// list is (nodeOrder), and the image's platforms. nodes holds every node
+// record by id.
 //
-// A node that is no longer APPROVED is left out of the rows and the reasons.
+// A node that is no longer APPROVED is left out of the rows, the reasons and
+// the spares.
 // That is expected: a removal is stored at once, and the leader drops the node
 // from the assignment in its next pass, a moment later. A node with no record
 // at all is a bug, since records of nodes are never deleted: an error.
@@ -501,6 +503,21 @@ func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb
 	slices.SortFunc(out.Unplaced, func(x, y *pb.WorkloadUnplaced) int {
 		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
 	})
+	if spares := a.Rec.GetSpares(); spares != nil {
+		out.Spares = &pb.WorkloadSpares{}
+		for _, id := range spares.GetIds() {
+			rec, ok, err := approved(id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out.Spares.Nodes = append(out.Spares.Nodes, &pb.WorkloadSpare{NodeId: id, NodeName: rec.GetName()})
+			}
+		}
+		slices.SortFunc(out.Spares.Nodes, func(x, y *pb.WorkloadSpare) int {
+			return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+		})
+	}
 	for _, p := range a.Rec.GetPlatforms() {
 		out.Platforms = append(out.Platforms, &pb.WorkloadPlatform{Os: p.GetOs(), Arch: p.GetArch(), Variant: p.GetVariant()})
 	}
