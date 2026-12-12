@@ -283,8 +283,8 @@ func TestRoleChangeCutShortByACrash(t *testing.T) {
 
 // A change of a node record that UpdateMember or RemoveNode cannot make is an
 // error that says why, and writes nothing. UpdateMember refuses a change that
-// breaks a rule with ErrInvalidChange; both refuse a node that is not an
-// APPROVED member with ErrNotApproved, saying what it is.
+// breaks a rule with errInvalidChange; both refuse a node that is not an
+// APPROVED member with errNotApproved, saying what it is.
 func TestNodeChangesThatAreRefused(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
@@ -299,16 +299,16 @@ func TestNodeChangesThatAreRefused(t *testing.T) {
 		says   string
 		is     error // the error it wraps
 	}{
-		{"no change", func() error { return first.UpdateMember(approved, MemberChange{}) }, "neither", ErrInvalidChange},
-		{"an invalid priority", func() error { return first.UpdateMember(approved, priority(99)) }, "invalid priority", ErrInvalidChange},
-		{"a malformed name", func() error { return first.UpdateMember(approved, MemberChange{Name: new("bad\nname")}) }, "control character", ErrInvalidChange},
-		{"the priority of a PENDING node", func() error { return first.UpdateMember(pending, priority(pb.Priority_PRIORITY_AVOID)) }, "PENDING", ErrNotApproved},
-		{"the name of a REMOVED node", func() error { return first.UpdateMember(removed, MemberChange{Name: new("gone")}) }, "REMOVED", ErrNotApproved},
-		{"the priority of an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_AVOID)) }, "holds no record", ErrNotApproved},
-		{"NEVER for an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_NEVER)) }, "holds no record", ErrNotApproved},
-		{"the removal of a PENDING node", func() error { return first.RemoveNode(pending) }, "reject its join instead", ErrNotApproved},
-		{"the removal of a REMOVED node", func() error { return first.RemoveNode(removed) }, "REMOVED already", ErrNotApproved},
-		{"the removal of an unknown node", func() error { return first.RemoveNode(unknown) }, "holds no record", ErrNotApproved},
+		{"no change", func() error { return first.UpdateMember(approved, MemberChange{}) }, "neither", errInvalidChange},
+		{"an invalid priority", func() error { return first.UpdateMember(approved, priority(99)) }, "invalid priority", errInvalidChange},
+		{"a malformed name", func() error { return first.UpdateMember(approved, MemberChange{Name: new("bad\nname")}) }, "control character", errInvalidChange},
+		{"the priority of a PENDING node", func() error { return first.UpdateMember(pending, priority(pb.Priority_PRIORITY_AVOID)) }, "PENDING", errNotApproved},
+		{"the name of a REMOVED node", func() error { return first.UpdateMember(removed, MemberChange{Name: new("gone")}) }, "REMOVED", errNotApproved},
+		{"the priority of an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_AVOID)) }, "holds no record", errNotApproved},
+		{"NEVER for an unknown node", func() error { return first.UpdateMember(unknown, priority(pb.Priority_PRIORITY_NEVER)) }, "holds no record", errNotApproved},
+		{"the removal of a PENDING node", func() error { return first.RemoveNode(pending) }, "reject its join instead", errNotApproved},
+		{"the removal of a REMOVED node", func() error { return first.RemoveNode(removed) }, "REMOVED already", errNotApproved},
+		{"the removal of an unknown node", func() error { return first.RemoveNode(unknown) }, "holds no record", errNotApproved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before, err := first.Store().Digest()
@@ -546,8 +546,8 @@ func TestRemoveNodeRecordsTheNodeRemoved(t *testing.T) {
 	if n, _, err := records.Node(first.Store(), peer); err != nil || n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
 		t.Fatalf("the removed node's record is %v (%v), want REMOVED", n.GetState(), err)
 	}
-	if err := first.RemoveNode(peer); !errors.Is(err, ErrNotApproved) {
-		t.Fatalf("removing a REMOVED node again = %v, want ErrNotApproved", err)
+	if err := first.RemoveNode(peer); !errors.Is(err, errNotApproved) {
+		t.Fatalf("removing a REMOVED node again = %v, want errNotApproved", err)
 	}
 	if again, _, _ := first.Store().Get(nodeKey(peer)); again.Stamp != removed.Stamp {
 		t.Fatal("removing a REMOVED node again wrote its record again")

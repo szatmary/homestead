@@ -325,7 +325,7 @@ export const CA_ON_PLAIN_DISK_DETAIL = "Anyone with physical access to this mach
 export const MISSING_DATA_KEY_WARNING = "No data key: can't open secrets or lead";
 
 // How far apart two nodes' clocks may be before they share no records
-// (membership.SkewLimit), in words.
+// (membership.skewLimit), in words.
 export const SKEW_LIMIT = "10 minutes";
 
 // A node in a skewed pair (public.proto, Node.skewed).

@@ -2,7 +2,7 @@
 // heartbeats, and chooses the leader (spec section 12). Each node sends every
 // peer whose address it knows a heartbeat every Interval; a peer heard from
 // within DownAfter, in either direction, is connected. A peer whose wall
-// clock differs from this node's by more than SkewLimit, or that says it is
+// clock differs from this node's by more than skewLimit, or that says it is
 // resyncing, is skewed, and counts for nothing in leader choice. Each
 // heartbeat reports the peers its sender counts skewed, so every node knows
 // every skewed pair, its own and its peers' (spec section 12, "Visibility").
@@ -36,9 +36,9 @@ const (
 	Interval = 2 * time.Second
 	// DownAfter is how long a peer may go unheard before it is down.
 	DownAfter = 10 * time.Second
-	// SkewLimit is how far a peer's wall clock may be from this node's
+	// skewLimit is how far a peer's wall clock may be from this node's
 	// before the pair is skewed.
-	SkewLimit = 10 * time.Minute
+	skewLimit = 10 * time.Minute
 )
 
 // PeerAddr is where a node can be called: Addr is a node address, as
@@ -62,7 +62,7 @@ type Report struct {
 	Leader uuid.UUID
 	// Usage is the node's latest usage sample.
 	Usage nodeinfo.Usage
-	// Resyncing says the node's own latest stamp is more than SkewLimit
+	// Resyncing says the node's own latest stamp is more than skewLimit
 	// ahead of its wall clock, and it is re-syncing its store (spec section
 	// 12, "A clock that was ahead"). Its peers treat it as skewed until a
 	// heartbeat no longer says so.

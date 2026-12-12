@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 )
 
-// ClientConfig is the login that homestead login saves, and that every
+// clientConfig is the login that homestead login saves, and that every
 // remote command uses: which node to call, the token to send it, and the
 // cluster CA that the user confirmed, the only CA the remote commands trust
 // (spec §5, "How the command-line tool trusts the cluster"); and the token's
 // id, by which the next login to the cluster revokes it. It is kept in
 // <ConfigDir>/homestead/client.json, which only its user can read, as it
 // holds the token.
-type ClientConfig struct {
+type clientConfig struct {
 	// URL is the node's URL, https://HOST:PORT, which the remote commands
 	// call.
 	URL string `json:"url"`
@@ -54,7 +54,7 @@ func configPath(configDir string) (string, error) {
 // saveConfig saves cfg as the login in configDir, in place of any saved
 // before: in a file of mode 0600, in a directory it makes with mode 0700,
 // which replaces the earlier file at once, never leaving half of one.
-func saveConfig(configDir string, cfg ClientConfig) (path string, err error) {
+func saveConfig(configDir string, cfg clientConfig) (path string, err error) {
 	path, err = configPath(configDir)
 	if err != nil {
 		return "", err
@@ -100,25 +100,25 @@ func writeConfigFile(f *os.File, data []byte) error {
 
 // loadConfig returns the login saved in configDir. None saved is an error
 // that says to log in, and wraps os.ErrNotExist.
-func loadConfig(configDir string) (ClientConfig, error) {
+func loadConfig(configDir string) (clientConfig, error) {
 	path, err := configPath(configDir)
 	if err != nil {
-		return ClientConfig{}, err
+		return clientConfig{}, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return ClientConfig{}, fmt.Errorf("not logged in to a cluster: run homestead login URL first: %w", err)
+		return clientConfig{}, fmt.Errorf("not logged in to a cluster: run homestead login URL first: %w", err)
 	}
 	if err != nil {
-		return ClientConfig{}, fmt.Errorf("read the saved login: %w", err)
+		return clientConfig{}, fmt.Errorf("read the saved login: %w", err)
 	}
-	var cfg ClientConfig
+	var cfg clientConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return ClientConfig{}, fmt.Errorf("the saved login, %s, is not valid JSON: run homestead login again: %w", path, err)
+		return clientConfig{}, fmt.Errorf("the saved login, %s, is not valid JSON: run homestead login again: %w", path, err)
 	}
 	for _, field := range []struct{ name, value string }{{"url", cfg.URL}, {"token", cfg.Token}, {"token_id", cfg.TokenID}, {"ca_cert_pem", cfg.CACertPEM}} {
 		if field.value == "" {
-			return ClientConfig{}, fmt.Errorf("the saved login, %s, has no %s: run homestead login again", path, field.name)
+			return clientConfig{}, fmt.Errorf("the saved login, %s, has no %s: run homestead login again", path, field.name)
 		}
 	}
 	return cfg, nil

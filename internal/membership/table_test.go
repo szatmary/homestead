@@ -189,7 +189,7 @@ func TestLeaderSkipsSkewedPeer(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: prefer}).member, nodeinfo.NewHistory())
 	me := status(avoid, 4, true)
-	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(skewLimit+time.Second)))
 	wantLeader(t, tb, me, self)
 
 	tb.Observe(heartbeat(b, report(1, true), clk.Now()))
@@ -271,10 +271,10 @@ func TestSkewDetectedFromHeartbeatWall(t *testing.T) {
 		offset time.Duration
 		want   bool
 	}{
-		{"ahead by the limit", SkewLimit, false},
-		{"ahead past the limit", SkewLimit + time.Second, true},
-		{"behind by the limit", -SkewLimit, false},
-		{"behind past the limit", -SkewLimit - time.Second, true},
+		{"ahead by the limit", skewLimit, false},
+		{"ahead past the limit", skewLimit + time.Second, true},
+		{"behind by the limit", -skewLimit, false},
+		{"behind past the limit", -skewLimit - time.Second, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -321,7 +321,7 @@ func TestResyncingPeerIsSkewed(t *testing.T) {
 		t.Fatalf("StorePeers = %v, want %v once a has resynced", got, want)
 	}
 
-	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(a, report(1, true), clk.Now().Add(skewLimit+time.Second)))
 	if p, _ := tb.Peer(a); !p.Skewed {
 		t.Fatal("once a no longer says it is resyncing, its wall time does not decide skew")
 	}
@@ -334,7 +334,7 @@ func TestStorePeersAreConnectedRankedAndNotSkewed(t *testing.T) {
 	clk.Advance(DownAfter + time.Millisecond)
 	tb.Observe(heartbeat(a, report(2, false), clk.Now()))
 	tb.Observe(heartbeat(b, report(2, false), clk.Now()))
-	tb.Observe(heartbeat(c, report(2, false), clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(c, report(2, false), clk.Now().Add(skewLimit+time.Second)))
 	if got, want := tb.StorePeers(), []uuid.UUID{a}; !slices.Equal(got, want) {
 		t.Fatalf("StorePeers = %v, want %v: b is a worker, c is skewed, and d is down", got, want)
 	}
@@ -387,7 +387,7 @@ func TestSkewedPairsHoldThePairsPeersReport(t *testing.T) {
 func TestSkewedPairsHoldThisNodesOwn(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
-	tb.Observe(heartbeat(d, idle, clk.Now().Add(SkewLimit+time.Second)))
+	tb.Observe(heartbeat(d, idle, clk.Now().Add(skewLimit+time.Second)))
 	tb.Observe(heartbeat(a, idle, clk.Now()))
 	tb.MarkSkewed(a)
 	tb.Observe(reporting(c, clk.Now(), b))
@@ -805,7 +805,7 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 		{"eligible", report(2, true), 0},
 		{"leader", leading(report(2, true)), 0},
 		{"tier", leading(report(1, true)), 0},
-		{"skewed", leading(report(1, true)), SkewLimit + time.Second},
+		{"skewed", leading(report(1, true)), skewLimit + time.Second},
 		{"no longer skewed", leading(report(1, true)), 0},
 	}
 	for _, step := range steps {

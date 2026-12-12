@@ -51,7 +51,7 @@ func TestAnswerObservesCallerAndRepliesWithOwnHeartbeat(t *testing.T) {
 func TestHeartbeatReportsTheSkewedPeers(t *testing.T) {
 	clk := clock.NewFake(start)
 	n := newNode(newNetwork(), clk, self, "", worker)
-	n.table.Observe(heartbeat(c, idle, clk.Now().Add(-SkewLimit-time.Second)))
+	n.table.Observe(heartbeat(c, idle, clk.Now().Add(-skewLimit-time.Second)))
 	n.table.Observe(heartbeat(b, idle, clk.Now()))
 	n.table.MarkSkewed(b)
 	n.table.Observe(heartbeat(d, idle, clk.Now()))

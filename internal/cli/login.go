@@ -88,7 +88,7 @@ func (c *invocation) login(args []string) error {
 	if err != nil {
 		return err
 	}
-	saved := ClientConfig{URL: base, Token: token.GetPlaintext(), TokenID: token.GetToken().GetId(), CACertPEM: string(caPEM)}
+	saved := clientConfig{URL: base, Token: token.GetPlaintext(), TokenID: token.GetToken().GetId(), CACertPEM: string(caPEM)}
 	path, err := saveConfig(c.env.ConfigDir, saved)
 	if err != nil {
 		return errors.Join(err, s.revoke(saved.TokenID), s.end())
@@ -106,7 +106,7 @@ func (c *invocation) login(args []string) error {
 //   - a login to the same cluster as saved, whose CA's fingerprint is
 //     fingerprint, has its token revoked, with saved's token, over client;
 //   - a login to another cluster keeps its token, which retire names.
-func (c *invocation) retire(client *http.Client, saved ClientConfig, fingerprint string, replaced ClientConfig, replacedErr error) error {
+func (c *invocation) retire(client *http.Client, saved clientConfig, fingerprint string, replaced clientConfig, replacedErr error) error {
 	switch {
 	case errors.Is(replacedErr, os.ErrNotExist):
 		return nil

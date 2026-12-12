@@ -11,7 +11,7 @@ import (
 type Access int
 
 // The zero Access is none of these, so a policy whose access is unset allows
-// no call (NewInterceptor).
+// no call (newInterceptor).
 const (
 	// AccessNone allows anyone.
 	AccessNone Access = iota + 1
@@ -68,7 +68,7 @@ type Policy struct {
 
 // Policies holds the policy of every call of the public API, by its Connect
 // procedure, as public.proto states each call's access. A call with no policy
-// is refused (NewInterceptor).
+// is refused (newInterceptor).
 var Policies = map[string]Policy{
 	pbconnect.SetupServiceStatusProcedure:   {Access: AccessNone},
 	pbconnect.SetupServiceCompleteProcedure: {Access: AccessNone, Mutates: true},

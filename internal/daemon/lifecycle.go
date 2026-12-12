@@ -63,14 +63,14 @@ var (
 // itself, all of its steps together (handOff).
 const HandoffTimeout = 30 * time.Second
 
-// ErrNotApproved means UpdateMember or RemoveNode named a node that is not an
+// errNotApproved means UpdateMember or RemoveNode named a node that is not an
 // APPROVED member: the store holds no record of it, or one that is PENDING
 // or REMOVED. The error says which.
-var ErrNotApproved = errors.New("daemon: not an APPROVED member")
+var errNotApproved = errors.New("daemon: not an APPROVED member")
 
-// ErrInvalidChange means UpdateMember was given a change that breaks a rule
+// errInvalidChange means UpdateMember was given a change that breaks a rule
 // (MemberChange.check). The error says which.
-var ErrInvalidChange = errors.New("daemon: invalid member change")
+var errInvalidChange = errors.New("daemon: invalid member change")
 
 // MemberChange is a change of an APPROVED member's record that UpdateMember
 // makes: each field that is set replaces the record's.
@@ -102,8 +102,8 @@ func (m MemberChange) check() error {
 
 // UpdateMember makes change of the record of node id, an APPROVED member, in
 // one write, if this node leads. A change that breaks a rule (check) is
-// ErrInvalidChange, and a node that is not an APPROVED member,
-// ErrNotApproved.
+// errInvalidChange, and a node that is not an APPROVED member,
+// errNotApproved.
 //
 // Setting NEVER on a leader-eligible node makes it a worker, under both
 // rules of spec §12: it is refused with ErrLastEligible, and nothing is
@@ -115,14 +115,14 @@ func (m MemberChange) check() error {
 func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 	c.requireMember("UpdateMember")
 	if err := change.check(); err != nil {
-		return fmt.Errorf("%w: update node %s: %w", ErrInvalidChange, id, err)
+		return fmt.Errorf("%w: update node %s: %w", errInvalidChange, id, err)
 	}
 	update := func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if current == nil {
-			return nil, fmt.Errorf("%w: update node %s: the store holds no record of it", ErrNotApproved, id)
+			return nil, fmt.Errorf("%w: update node %s: the store holds no record of it", errNotApproved, id)
 		}
 		if current.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-			return nil, fmt.Errorf("%w: update node %s: it is %v; only an APPROVED member's record may change", ErrNotApproved, id, current.GetState())
+			return nil, fmt.Errorf("%w: update node %s: it is %v; only an APPROVED member's record may change", errNotApproved, id, current.GetState())
 		}
 		if change.Name != nil {
 			current.Name = *change.Name
@@ -148,7 +148,7 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 // the leader's housekeeping deletes its wrap.
 //
 // It is under both rules of spec §12, as UpdateMember's NEVER is. A node that
-// is not an APPROVED member is refused with ErrNotApproved, as UpdateMember
+// is not an APPROVED member is refused with errNotApproved, as UpdateMember
 // refuses it: one REMOVED already, whose error also satisfies
 // errors.Is(err, join.ErrRemovedAlready), as join.Server.Leave needs; one
 // the store holds no record of; and a PENDING one, which is not a member:
@@ -166,15 +166,15 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 	at := c.cfg.Clock.Now()
 	return c.endEligibility(ctx, id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if current == nil {
-			return nil, fmt.Errorf("%w: remove node %s: the store holds no record of it", ErrNotApproved, id)
+			return nil, fmt.Errorf("%w: remove node %s: the store holds no record of it", errNotApproved, id)
 		}
 		switch current.GetState() {
 		case pb.NodeState_NODE_STATE_APPROVED:
 			return records.RemovedNode(current, at), nil
 		case pb.NodeState_NODE_STATE_REMOVED:
-			return nil, fmt.Errorf("%w: remove node %s: %w", ErrNotApproved, id, join.ErrRemovedAlready)
+			return nil, fmt.Errorf("%w: remove node %s: %w", errNotApproved, id, join.ErrRemovedAlready)
 		case pb.NodeState_NODE_STATE_PENDING:
-			return nil, fmt.Errorf("%w: remove node %s: it is PENDING, not a member: reject its join instead", ErrNotApproved, id)
+			return nil, fmt.Errorf("%w: remove node %s: it is PENDING, not a member: reject its join instead", errNotApproved, id)
 		}
 		return nil, fmt.Errorf("daemon: remove node %s: its record is %v", id, current.GetState())
 	})

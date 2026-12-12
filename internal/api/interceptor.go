@@ -14,9 +14,9 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// NewInterceptor lets a call through only if its caller has the access the
+// newInterceptor lets a call through only if its caller has the access the
 // call's policy states (authorize).
-func NewInterceptor(a *auth.Service) connect.ServerInterceptor {
+func newInterceptor(a *auth.Service) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			if err := authorize(ctx, a, spec.Procedure); err != nil {
@@ -127,7 +127,7 @@ const wrongSecret = "api: the password or code is wrong"
 
 // errorCodes gives every error a call returns its Connect code (public.proto,
 // "Errors"):
-//   - a *connect.Error, which a handler or NewInterceptor chose, as it is;
+//   - a *connect.Error, which a handler or newInterceptor chose, as it is;
 //   - a wrong password or setup code, PermissionDenied, saying no more;
 //   - an error of codes, its code, with its message;
 //   - any other, Internal, saying only "internal error": the node logs the
