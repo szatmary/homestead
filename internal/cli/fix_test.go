@@ -181,14 +181,15 @@ func TestFixDevices(t *testing.T) {
 }
 
 // Once a share is gone, the fix takes back the entry it gave, in a few words,
-// and says nothing of shares.
+// and says nothing of shares. Its entry is the node's only named one, so the
+// whole ACL goes, mask included.
 func TestFixDevicesRevokes(t *testing.T) {
 	m := everythingHere().withGPU()
 	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
 	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
 	want := "Devices: access left on unshared devices\n" +
 		"  udevadm control --reload\n" +
-		"  setfacl -x g:homestead-devices /dev/dri/renderD128\n" +
+		"  setfacl -b /dev/dri/renderD128\n" +
 		"Run these? [y/N] "
 	if r.code != 0 || !strings.HasPrefix(r.stdout, want) {
 		t.Errorf("homestead fix = %v, want exit 0 starting %q", r, want)
