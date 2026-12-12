@@ -40,18 +40,31 @@ func runClient(t *testing.T, n *testNode) pbconnect.StorageClientServiceClient {
 	return client
 }
 
-// silentAddress returns a loopback address at which nothing listens.
-func silentAddress(t *testing.T) string {
+// freeAddr returns a loopback address, host:port, that nothing listened on
+// when it was chosen, on TCP or on UDP: the daemon serves QUIC on the UDP port
+// of its TCP port.
+func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 50 {
+		tcp, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := tcp.Addr().(*net.TCPAddr)
+		udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: addr.IP, Port: addr.Port})
+		if err := tcp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err != nil {
+			continue // UDP is taken at the TCP port: choose again
+		}
+		if err := udp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return addr.String()
 	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
+	t.Fatal("no loopback port was free on both TCP and UDP in 50 tries")
+	return ""
 }
 
 // mountOf is the serverTest's record for container db, its storage node at
@@ -85,7 +98,7 @@ func TestSyncReportsOffline(t *testing.T) {
 	s := newServerTest(t)
 	client := runClient(t, s.a)
 	start := time.Now()
-	resp, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{s.mountOf(silentAddress(t), "/data")}})
+	resp, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{s.mountOf(freeAddr(t), "/data")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +140,7 @@ func TestHeldChangesNothing(t *testing.T) {
 	if resp, err := client.Held(t.Context(), &pb.StorageClientServiceHeldRequest{}); err != nil || len(resp.GetMounts()) != 0 {
 		t.Fatalf("Held before any Sync = %v, %v; want no mounts", resp, err)
 	}
-	if _, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{s.mountOf(silentAddress(t), "/data")}}); err != nil {
+	if _, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{s.mountOf(freeAddr(t), "/data")}}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
