@@ -51,11 +51,10 @@ const (
 type credentials struct {
 	dir string
 
-	mu         sync.Mutex
-	modTime    time.Time // node.crt's, when read
-	cert       *tls.Certificate
-	current    func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
-	expiredToo func(rawCerts [][]byte) error // the same, expiry excused
+	mu      sync.Mutex
+	modTime time.Time // node.crt's, when read
+	cert    *tls.Certificate
+	current func(rawCerts [][]byte) error // a node certificate from the cluster CA, unexpired
 }
 
 // refresh reads the credentials again if node.crt has changed since they
@@ -82,19 +81,11 @@ func (c *credentials) refresh() error {
 	if err != nil {
 		return err
 	}
-	chain, err := ca.VerifyChain(certs.CA, time.Now)
-	if err != nil {
-		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
-	}
 	current, err := ca.VerifyServer(certs.CA, time.Now)
 	if err != nil {
 		return fmt.Errorf("storage: the cluster CA certificate: %w", err)
 	}
 	c.modTime, c.cert, c.current = info.ModTime(), cert, current
-	c.expiredToo = func(rawCerts [][]byte) error {
-		_, _, err := chain(rawCerts)
-		return err
-	}
 	return nil
 }
 
@@ -109,17 +100,19 @@ func (c *credentials) certificate() (*tls.Certificate, error) {
 }
 
 // verifier is the transport.PeerVerifier of the storage-client, which has no
-// member list: a node certificate from the cluster CA passes.
+// member list: a node certificate from the cluster CA, unexpired, passes. The
+// storage-client serves no node, and only a server excuses expiry: asking it
+// to is a programming error.
 func (c *credentials) verifier(allowExpired bool) func(rawCerts [][]byte) error {
+	if allowExpired {
+		panic("storage: the storage-client's verifier was asked to excuse expiry, which only a server does")
+	}
 	return func(rawCerts [][]byte) error {
 		if err := c.refresh(); err != nil {
 			return err
 		}
 		c.mu.Lock()
 		check := c.current
-		if allowExpired {
-			check = c.expiredToo
-		}
 		c.mu.Unlock()
 		return check(rawCerts)
 	}
