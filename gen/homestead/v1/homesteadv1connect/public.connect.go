@@ -549,7 +549,7 @@ var (
 
 // ClusterServiceClient is a client for the homestead.v1.ClusterService service.
 type ClusterServiceClient interface {
-	// Info reports the cluster's identity and leader. Access: none, so it
+	// Info reports the cluster's identity. Access: none, so it
 	// carries only what anyone may see.
 	Info(context.Context, *v1.ClusterServiceInfoRequest) (*v1.ClusterServiceInfoResponse, error)
 }
@@ -562,7 +562,7 @@ func NewClusterServiceClient(client *connect.Client) ClusterServiceClient {
 
 // ClusterServiceHandler is an implementation of the homestead.v1.ClusterService service.
 type ClusterServiceHandler interface {
-	// Info reports the cluster's identity and leader. Access: none, so it
+	// Info reports the cluster's identity. Access: none, so it
 	// carries only what anyone may see.
 	Info(context.Context, *v1.ClusterServiceInfoRequest) (*v1.ClusterServiceInfoResponse, error)
 }

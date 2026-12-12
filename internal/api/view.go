@@ -99,6 +99,24 @@ func (s nodesService) view() (clusterView, error) {
 	return v, nil
 }
 
+// leaderAmong returns the record of the node that leads, as n sees it, among
+// nodes, the records of n's store; nil if no node leads. The member view
+// that chose the leader follows the store, so a leader just removed may be
+// chosen still, for a moment, by a view the store is ahead of: such a leader
+// is none, for no answer names a node that is not APPROVED.
+func leaderAmong(n Node, nodes []*pb.NodeRecord) *pb.NodeRecord {
+	id, ok := n.Leader()
+	if !ok {
+		return nil
+	}
+	for _, rec := range nodes {
+		if rec.GetId() == id.String() && rec.GetState() == pb.NodeState_NODE_STATE_APPROVED {
+			return rec
+		}
+	}
+	return nil
+}
+
 // nodeOrder orders two nodes, each given by its name and its ID, as every
 // list of nodes the API gives is ordered: by name, then by ID.
 func nodeOrder(aName, aID, bName, bID string) int {

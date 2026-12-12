@@ -181,7 +181,7 @@ message TokenServiceRevokeResponse {}
 // ClusterService tells a caller which cluster it has reached, before the
 // caller trusts it (spec §5, "How the command-line tool trusts the cluster").
 service ClusterService {
-  // Info reports the cluster's identity and leader. Access: none, so it
+  // Info reports the cluster's identity. Access: none, so it
   // carries only what anyone may see.
   rpc Info(ClusterServiceInfoRequest) returns (ClusterServiceInfoResponse);
 }
@@ -193,8 +193,8 @@ message ClusterServiceInfoResponse {
   // as 64 lowercase hex digits (ca.Fingerprint). `homestead status` and the
   // web page's Settings screen show the same text.
   string ca_fingerprint = 1;
-  string leader_id = 2; // the leader's UUID, canonical text; empty when the answering node knows of no leader
-  string leader_name = 3; // the leader's display name; empty when leader_id is empty
+  reserved 2, 3;
+  reserved "leader_id", "leader_name";
   // The cluster CA certificate, PEM: the only CA that the command-line tool
   // trusts, which it saves on `homestead login`.
   string ca_cert_pem = 4;
