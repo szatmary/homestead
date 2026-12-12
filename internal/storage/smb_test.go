@@ -87,15 +87,9 @@ func TestShareAttr(t *testing.T) {
 }
 
 func TestShareFolderAt(t *testing.T) {
-	for _, c := range []struct{ sub, p, want string }{
-		{"", ".", "."},
-		{"", "a/b", "a/b"},
-		{"movies", ".", "movies"},
-		{"movies/new", "a/b", "movies/new/a/b"},
-	} {
-		f := &shareFolder{sub: c.sub}
-		if got, err := f.at(c.p); err != nil || got != c.want {
-			t.Errorf("at(%q) in %q = %q, %v; want %q", c.p, c.sub, got, err, c.want)
+	for _, p := range []string{".", "a/b"} {
+		if got, err := (&shareFolder{}).at(p); err != nil || got != p {
+			t.Errorf("at(%q) = %q, %v; want it as it is", p, got, err)
 		}
 	}
 	if _, err := (&shareFolder{}).at(`a\b`); !errors.Is(err, syscall.EINVAL) {

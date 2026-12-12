@@ -21,9 +21,10 @@ import (
 )
 
 // A Remote folder is a folder of an SMB share on another machine, as a NAS or
-// a Mac offers it: shareFolder serves its file operations over a connection
-// of its own, each as it comes, so that what other machines change is seen
-// at once. A sync is an SMB flush. SMB keeps no Unix owner or mode, so a
+// a Mac offers it. shareFolder serves the file operations of the whole share
+// over one connection, which every container of the node that uses the share
+// shares, each operation as it comes, so that what other machines change is
+// seen at once. A sync is an SMB flush. SMB keeps no Unix owner or mode, so a
 // file's mode is the same for all (shareAttr), and chmod changes nothing;
 // SMB has no hard links, and the shares a NAS offers make no symbolic links.
 
@@ -36,15 +37,14 @@ const (
 	keepaliveTimeout    = 10 * time.Second
 )
 
-// shareFolder serves the file operations of a Remote folder: its share's
-// subfolder, over one connection. The connection breaks when a call fails
-// with no answer from the machine, or the keepalive gets none: it is closed
-// at once, so that every call waiting on it fails with EIO, and problem says
-// why. A broken shareFolder isn't mended: the mount is made afresh.
+// shareFolder serves the file operations of a share, over one connection.
+// The connection breaks when a call fails with no answer from the machine, or
+// the keepalive gets none: it is closed at once, so that every call waiting
+// on it fails with EIO, and problem says why. A broken shareFolder isn't
+// mended: the share is mounted afresh.
 type shareFolder struct {
 	conn    *shares.Conn
 	machine string
-	sub     string // the subfolder in the share, with / between names; "" for the whole share
 	files   *openFiles[*shareFile]
 	log     *slog.Logger
 	onBreak func() // called once, as the connection breaks
@@ -64,30 +64,37 @@ type shareFile struct {
 
 var _ fileServer = (*shareFolder)(nil)
 
-// openShare connects to the share of r with d, and returns its folder: the
-// share's subfolder, which must be a folder there. A failure is a few words
-// for the page, wrapping its cause (shares.Connect). onBreak is called once
-// the connection breaks.
-func openShare(d shares.Dialer, r *pb.StorageRemote, handles *handleSource, log *slog.Logger, onBreak func()) (*shareFolder, error) {
+// openShare connects to the share l logs in to with d, and returns its
+// folder. A failure is a few words for the page, wrapping its cause
+// (shares.Connect). onBreak is called once the connection breaks.
+func openShare(d shares.Dialer, l *pb.ShareLogin, handles *handleSource, log *slog.Logger, onBreak func()) (*shareFolder, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), shareConnectTimeout)
 	defer cancel()
-	l := r.GetShare()
 	conn, err := shares.Connect(ctx, d, shares.Login{Machine: l.GetMachine(), Share: l.GetShare(), User: l.GetUser(), Password: l.GetPassword()})
 	if err != nil {
 		return nil, err
 	}
-	if r.GetSubfolder() != "" {
-		if err := conn.CheckFolder(ctx, r.GetSubfolder()); err != nil {
-			return nil, errors.Join(err, conn.Close(ctx))
-		}
-	}
 	f := &shareFolder{
-		conn: conn, machine: l.GetMachine(), sub: r.GetSubfolder(),
+		conn: conn, machine: l.GetMachine(),
 		files: newOpenFiles[*shareFile](handles), log: log.With("share", l.GetName()), onBreak: onBreak,
 		done: make(chan struct{}),
 	}
 	go f.keepAlive()
 	return f, nil
+}
+
+// checkFolder returns nil if sub, a path in the share with / between names,
+// is a folder there, and otherwise why not, in a few words for the page
+// (shares.Conn.CheckFolder). A failure with no answer from the machine breaks
+// the connection.
+func (f *shareFolder) checkFolder(sub string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), keepaliveTimeout)
+	defer cancel()
+	err := f.conn.CheckFolder(ctx, sub)
+	if cause := errors.Unwrap(err); cause != nil && !answered(cause) {
+		f.breakWith(cause)
+	}
+	return err
 }
 
 // keepAlive asks the machine for an answer every keepaliveEvery, and breaks
@@ -204,13 +211,13 @@ func (f *shareFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	return resp
 }
 
-// at returns the path in the share of p, a path in the folder: in its
-// subfolder. A name with a \ has none: SMB takes \ for the separator.
+// at returns p, a path in the share, as SMB names it. A name with a \ has
+// none: SMB takes \ for the separator.
 func (f *shareFolder) at(p string) (string, error) {
 	if strings.Contains(p, `\`) {
 		return "", syscall.EINVAL
 	}
-	return path.Join(f.sub, p), nil
+	return p, nil
 }
 
 func (f *shareFolder) lstat(p string) (*pb.FileAttr, error) {

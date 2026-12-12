@@ -40,7 +40,7 @@ func testRemote(t *testing.T) *pb.StorageRemote {
 // the test, and returns its folder.
 func openTestShare(t *testing.T) *shareFolder {
 	t.Helper()
-	f, err := openShare(&net.Dialer{}, testRemote(t), newHandleSource(), slog.New(slog.DiscardHandler), func() {})
+	f, err := openShare(&net.Dialer{}, testRemote(t).GetShare(), newHandleSource(), slog.New(slog.DiscardHandler), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

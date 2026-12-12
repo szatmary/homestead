@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -33,20 +32,22 @@ import (
 
 // The storage-client mounts the folders of a node's containers, in a process
 // of its own, so the daemon can restart and leave the mounts be. The daemon
-// tells it, with Sync on its socket, each container's folders; the client
-// mounts each with FUSE at its mount point, which the container's file binds.
-// Every file operation on a folder passes through the FUSE layer (fuse.go) to
-// the folder's backend, its fileServer: for a Local folder, a folder in the
-// data directory (folder); for a Remote folder, a share's subfolder, over a
-// connection of its own (shareFolder).
+// tells it, with Sync on its socket, each container's folders. The client
+// mounts each Local folder with FUSE at its mount point (mount.go), and each
+// share the containers use once, at the share's mount point (sharemount.go):
+// a container's file binds the mount point of each Local folder, and the
+// subfolder of each share it uses. Every file operation passes through the
+// FUSE layer (fuse.go) to a backend, its fileServer: for a Local folder, a
+// folder in the data directory (folder); for a share, the share, over one
+// connection (shareFolder).
 
 // retryPause is the pause before a step of a mount that failed is tried
 // again.
 const retryPause = time.Second
 
 // shareRetryPause is how long after a share fails to connect it is tried
-// again, by any mount of this node: a NAS may lock a user out, or block a
-// machine, after a few failed logins within minutes.
+// again: a NAS may lock a user out, or block a machine, after a few failed
+// logins within minutes.
 const shareRetryPause = time.Minute
 
 // RunClient runs the storage-client of the node whose data directory is
@@ -104,43 +105,63 @@ func NewLocalClient(dataDir string) pbconnect.StorageClientServiceClient {
 }
 
 // clearDeadMounts clears the mount points in dir that an earlier
-// storage-client left. It unmounts each one left mounted as it ended: with no
-// server, it answers every call with ENOTCONN. It then removes each point
-// that isn't mounted, as one left by a power loss, or one it failed to
-// remove: a unit started outside the reconciler would bind it, and what it
-// wrote there would be hidden under the mount later. Only an empty directory
-// is removed (rmdir), never one mounted: a point that stays is logged.
+// storage-client left: of containers' Local folders, and of shares. It
+// unmounts each one left mounted as it ended: with no server, it answers
+// every call with ENOTCONN. It then removes each point that isn't mounted,
+// as one left by a power loss, or one it failed to remove: a unit started
+// outside the reconciler would bind it, and what it wrote there would be
+// hidden under the mount later. Only an empty directory is removed (rmdir),
+// never one mounted: a point that stays is logged.
 func clearDeadMounts(dir string, log *slog.Logger) error {
-	mounts := nodefiles.MountsDir(dir)
-	containers, err := os.ReadDir(mounts)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	var points []string
+	containers, err := readDirIfAny(nodefiles.MountsDir(dir))
 	if err != nil {
-		return fmt.Errorf("storage: %w", err)
+		return err
 	}
 	for _, container := range containers {
-		points, err := os.ReadDir(filepath.Join(mounts, container.Name()))
+		paths, err := readDirIfAny(container)
 		if err != nil {
-			return fmt.Errorf("storage: %w", err)
+			return err
 		}
-		for _, p := range points {
-			point := filepath.Join(mounts, container.Name(), p.Name())
-			if _, err := os.Lstat(point); errors.Is(err, syscall.ENOTCONN) {
-				if err := unmountLazily(point); err != nil {
-					return err
-				}
-				log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
+		points = append(points, paths...)
+	}
+	sharePoints, err := readDirIfAny(nodefiles.SharesDir(dir))
+	if err != nil {
+		return err
+	}
+	for _, point := range append(points, sharePoints...) {
+		if _, err := os.Lstat(point); errors.Is(err, syscall.ENOTCONN) {
+			if err := unmountLazily(point); err != nil {
+				return err
 			}
-			if err := syscall.Rmdir(point); err != nil {
-				log.Warn("storage: a mount point an earlier storage-client left wasn't removed", "mount_point", point, "err", err)
-			}
+			log.Info("storage: cleared a mount an earlier storage-client left", "mount_point", point)
+		}
+		if err := syscall.Rmdir(point); err != nil {
+			log.Warn("storage: a mount point an earlier storage-client left wasn't removed", "mount_point", point, "err", err)
 		}
 	}
 	return nil
 }
 
-// client is StorageClientService: the mounts the daemon wants, by container.
+// readDirIfAny returns the path of each entry of the folder dir, none if
+// there is no such folder.
+func readDirIfAny(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	paths := make([]string, len(entries))
+	for i, e := range entries {
+		paths[i] = filepath.Join(dir, e.Name())
+	}
+	return paths, nil
+}
+
+// client is StorageClientService: the mounts the daemon wants, by
+// container, and the shares they use.
 type client struct {
 	dir     string
 	dial    shares.Dialer
@@ -148,73 +169,61 @@ type client struct {
 	handles *handleSource // of the files open in the folders
 
 	mu      sync.Mutex
-	mounts  map[string]*mount
-	closing bool // releaseAll has begun: Sync is refused
+	mounts  map[string]*mount      // by container
+	shares  map[string]*shareMount // by share ID
+	closing bool                   // releaseAll has begun: Sync is refused
 	running sync.WaitGroup
 
 	triesMu sync.Mutex
-	tries   map[string]shareTry // the last failure of each share's subfolder (tryKey)
+	tries   map[string]shareTry // the last failure of each share, by ID
 }
 
 var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
 func newClient(dir string, dial shares.Dialer, log *slog.Logger) *client {
-	return &client{dir: dir, dial: dial, log: log, handles: newHandleSource(), mounts: map[string]*mount{}, tries: map[string]shareTry{}}
+	return &client{
+		dir: dir, dial: dial, log: log, handles: newHandleSource(),
+		mounts: map[string]*mount{}, shares: map[string]*shareMount{}, tries: map[string]shareTry{},
+	}
 }
 
-// shareTry is the last failure to connect to a share's subfolder.
+// shareTry is the last failure to connect to a share.
 type shareTry struct {
-	remote *pb.StorageRemote // as it was tried
-	at     time.Time
-	err    error
+	login *pb.ShareLogin // as it was tried
+	at    time.Time
+	err   error
 }
 
-// tryKey is the key of r's share and subfolder among the client's tries.
-func tryKey(r *pb.StorageRemote) string {
-	return r.GetShare().GetId() + "/" + r.GetSubfolder()
-}
-
-// connectShare connects to the share of r, as openShare does, unless its
-// subfolder, with the same login, failed less than shareRetryPause ago: then
-// it fails again at once, as it did.
-func (c *client) connectShare(r *pb.StorageRemote, onBreak func()) (*shareFolder, error) {
-	key := tryKey(r)
+// connectShare connects to the share l logs in to, as openShare does, unless
+// it failed with the same login less than shareRetryPause ago: then it fails
+// again at once, as it did.
+func (c *client) connectShare(l *pb.ShareLogin, onBreak func()) (*shareFolder, error) {
 	c.triesMu.Lock()
-	t, tried := c.tries[key]
+	t, tried := c.tries[l.GetId()]
 	c.triesMu.Unlock()
-	if tried && sameLogin(t.remote, r) && time.Since(t.at) < shareRetryPause {
+	if tried && proto.Equal(t.login, l) && time.Since(t.at) < shareRetryPause {
 		return nil, t.err
 	}
-	f, err := openShare(c.dial, r, c.handles, c.log, onBreak)
+	f, err := openShare(c.dial, l, c.handles, c.log, onBreak)
 	c.triesMu.Lock()
 	defer c.triesMu.Unlock()
 	if err != nil {
-		c.tries[key] = shareTry{remote: r, at: time.Now(), err: err}
+		c.tries[l.GetId()] = shareTry{login: l, at: time.Now(), err: err}
 		return nil, err
 	}
-	delete(c.tries, key)
+	delete(c.tries, l.GetId())
 	return f, nil
-}
-
-// sameLogin reports whether a and b log in to the same share's same
-// subfolder, with the same password.
-func sameLogin(a, b *pb.StorageRemote) bool {
-	return sameShare(a, b) && a.GetShare().GetPassword() == b.GetShare().GetPassword()
-}
-
-// sameShare reports whether a and b reach the same share's same subfolder,
-// as the same user. The share's name is the page's alone.
-func sameShare(a, b *pb.StorageRemote) bool {
-	x, y := a.GetShare(), b.GetShare()
-	return x.GetId() == y.GetId() && x.GetMachine() == y.GetMachine() && x.GetShare() == y.GetShare() &&
-		x.GetUser() == y.GetUser() && a.GetSubfolder() == b.GetSubfolder()
 }
 
 // Sync sets the mounts wanted, and answers with every mount's status at once.
 // A container's mount left out is released; a container whose mount is
-// releasing gets its new one from a Sync after it has let go.
+// releasing gets its new one from a Sync after it has let go. A share is
+// mounted while any mount wanted uses it; a share whose mount is released,
+// or is to be connected to elsewhere, is mounted anew by a Sync after its
+// old mount has let go.
 func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
 	wanted := map[string]wantedMount{}
+	logins := map[string]*pb.ShareLogin{}
 	for _, m := range req.GetMounts() {
 		w, err := checkMount(m)
 		if err != nil {
@@ -224,33 +233,47 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 			return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: container %s has two mounts", w.container)
 		}
 		wanted[w.container] = w
+		for _, f := range w.folders {
+			if f.remote == nil {
+				continue
+			}
+			l := f.remote.GetShare()
+			if other, ok := logins[l.GetId()]; ok && !proto.Equal(other, l) {
+				return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: share %s has two logins", l.GetId())
+			}
+			logins[l.GetId()] = l
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing {
 		return nil, connect.NewError(connect.CodeUnavailable, "storage: the storage-client is stopping")
 	}
+	var left []string
+	for id, s := range c.shares {
+		if l, ok := logins[id]; ok && s.want(l) {
+			continue
+		}
+		s.leave()
+		left = append(left, id)
+	}
+	for id, l := range logins {
+		if _, ok := c.shares[id]; !ok {
+			c.startShare(l)
+		}
+	}
 	for name, m := range c.mounts {
 		if w, ok := wanted[name]; ok {
 			m.want(w)
+			m.sharesLeft(left)
 		} else {
 			m.leave()
 		}
 	}
 	for name, w := range wanted {
-		if _, ok := c.mounts[name]; ok {
-			continue
+		if _, ok := c.mounts[name]; !ok {
+			c.startMount(w)
 		}
-		m := c.newMount(w)
-		c.mounts[name] = m
-		c.running.Go(func() {
-			m.run()
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.mounts[m.container] == m {
-				delete(c.mounts, m.container)
-			}
-		})
 	}
 	var out []*pb.StorageMountStatus
 	for _, m := range c.mounts {
@@ -260,12 +283,61 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 	return &pb.StorageClientServiceSyncResponse{Mounts: out}, nil
 }
 
+// startMount starts the mount w asks for. c.mu is held.
+func (c *client) startMount(w wantedMount) {
+	m := c.newMount(w)
+	c.mounts[w.container] = m
+	c.running.Go(func() {
+		m.run()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.mounts[m.container] == m {
+			delete(c.mounts, m.container)
+		}
+	})
+}
+
+// startShare starts the mount of the share l logs in to. c.mu is held.
+func (c *client) startShare(l *pb.ShareLogin) {
+	s := c.newShareMount(l)
+	c.shares[s.id] = s
+	c.running.Go(func() {
+		s.run()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.shares[s.id] == s {
+			delete(c.shares, s.id)
+		}
+	})
+}
+
+// shareMount returns the mount of the share whose ID is id, or nil if there
+// is none.
+func (c *client) shareMount(id string) *shareMount {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.shares[id]
+}
+
+// pokeMounts tells every container's mount that a share's mount has
+// changed.
+func (c *client) pokeMounts() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, m := range c.mounts {
+		m.poke()
+	}
+}
+
 // releaseAll releases every mount, and returns once each has let go.
 func (c *client) releaseAll() {
 	c.mu.Lock()
 	c.closing = true
 	for _, m := range c.mounts {
 		m.leave()
+	}
+	for _, s := range c.shares {
+		s.leave()
 	}
 	c.mu.Unlock()
 	c.running.Wait()
@@ -290,14 +362,14 @@ func sameFolder(a, b wantedFolder) bool {
 	return a.path == b.path && proto.Equal(a.remote, b.remote)
 }
 
-// sameMount reports whether a mount of a serves b too: the same Local
-// folder, or the same share's same subfolder. A share's new password or
-// name makes no new mount: it is used as the share is next connected to.
+// sameMount reports whether what is mounted for a serves b too: the same
+// Local folder, or the same share's same subfolder. A share's new login is
+// its mount's to use.
 func sameMount(a, b wantedFolder) bool {
 	if a.path != b.path || (a.remote == nil) != (b.remote == nil) {
 		return false
 	}
-	return a.remote == nil || sameShare(a.remote, b.remote)
+	return a.remote == nil || (a.remote.GetShare().GetId() == b.remote.GetShare().GetId() && a.remote.GetSubfolder() == b.remote.GetSubfolder())
 }
 
 // checkMount returns m, checked: a container name, and its folders' paths in
@@ -352,294 +424,46 @@ func checkRemote(r *pb.StorageRemote) error {
 	return nil
 }
 
-// mount is the folders of one container on this node, and the FUSE mount of
-// each. Its run does the mounting and unmounting.
-type mount struct {
-	c         *client
-	container string
-	wake      chan struct{} // run has work
-
-	mu      sync.Mutex
-	folders []wantedFolder // the folders wanted
-	leaving bool
-	st      *pb.StorageMountStatus
-
-	mounted map[string]*mountedPath // by path; only run uses it
-	// mountedAnew is whether a path has been mounted since the mount was
-	// last READY. Only run uses it.
-	mountedAnew bool
-}
-
-// mountedPath is the FUSE mount of one folder.
-type mountedPath struct {
-	folder     wantedFolder // as it was mounted
-	point      string
-	server     *fuse.Server
-	files      fileServer // the backend it serves: closed once the server ends
-	unmounting bool
-	ended      chan struct{} // closed once the server has ended
-}
-
-// serves reports whether p serves a folder that folders want (sameMount),
-// and can: its backend has no problem.
-func (p *mountedPath) serves(folders []wantedFolder) bool {
-	return p.files.problem() == nil && slices.ContainsFunc(folders, func(w wantedFolder) bool { return sameMount(p.folder, w) })
-}
-
-func (c *client) newMount(w wantedMount) *mount {
-	return &mount{
-		c: c, container: w.container,
-		wake:    make(chan struct{}, 1),
-		folders: w.folders,
-		st:      &pb.StorageMountStatus{Container: w.container, State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
-		mounted: map[string]*mountedPath{},
-	}
-}
-
-func (m *mount) status() *pb.StorageMountStatus {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return proto.CloneOf(m.st)
-}
-
-// poke tells run it has work.
-func (m *mount) poke() {
-	select {
-	case m.wake <- struct{}{}:
-	default:
-	}
-}
-
-// want sets the folders w asks for, unless the mount is leaving or has them
-// already. A folder to mount anew makes the mount PENDING at once: the
-// answer to the Sync that asks for it never says READY before it is mounted,
-// so its container isn't started without it.
-func (m *mount) want(w wantedMount) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.leaving || slices.EqualFunc(m.folders, w.folders, sameFolder) {
-		return
-	}
-	for _, f := range w.folders {
-		if !slices.ContainsFunc(m.folders, func(old wantedFolder) bool { return sameMount(old, f) }) {
-			m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil
-			break
-		}
-	}
-	m.folders = w.folders
-	m.poke()
-}
-
-// leave releases the mount: it is RELEASING until run has let it go.
-func (m *mount) leave() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.leaving = true
-	m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING, "", nil
-	m.poke()
-}
-
-// set sets the mount's state, its detail, and the shares it can't use,
-// unless it is leaving: then it is RELEASING.
-func (m *mount) set(state pb.StorageMountState, detail string, shares []*pb.StorageShareProblem) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.leaving {
-		return
-	}
-	m.st.State, m.st.Detail, m.st.Shares = state, detail, shares
-}
-
-// ready makes the mount READY, unless it is leaving: since now if a path has
-// been mounted anew, as every path is at first; otherwise since it was
-// before.
-func (m *mount) ready() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.leaving {
-		return
-	}
-	if m.mountedAnew {
-		m.st.ReadySince = timestamppb.Now()
-	}
-	m.mountedAnew = false
-	m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_READY, "", nil
-}
-
-// run mounts and unmounts as the mount is wanted, until it has been left
-// out and let go: every path's server has ended, so the kernel's cached
-// writes have reached the folder. A Remote folder whose connection breaks is
-// unmounted, which makes the mount FAILED until its container has let go,
-// and mounted afresh then.
-func (m *mount) run() {
-	for {
-		done, again := m.step()
-		if done {
-			break
-		}
-		var retry <-chan time.Time
-		if again {
-			retry = time.After(retryPause)
-		}
-		select {
-		case <-m.wake:
-		case <-retry:
-		}
-	}
-	m.removeContainerDir()
-}
-
-// step does what the mount's state asks now. It reports whether the mount
-// has been let go, and whether to step again after retryPause.
-func (m *mount) step() (done, again bool) {
-	m.mu.Lock()
-	folders, leaving := m.folders, m.leaving
-	m.mu.Unlock()
-	for path, p := range m.mounted {
-		select {
-		case <-p.ended:
-			m.unmounted(path, p)
-			continue
-		default:
-		}
-		if p.unmounting || (!leaving && p.serves(folders)) {
-			continue
-		}
-		if err := unmountLazily(p.point); err != nil {
-			m.c.log.Warn("storage: a mount not wanted is still mounted", "container", m.container, "path", path, "err", err)
-			again = true
-			continue
-		}
-		p.unmounting = true
-	}
-	if leaving {
-		return len(m.mounted) == 0, again
-	}
-	for _, w := range folders {
-		p := m.mounted[w.path]
-		if p != nil && p.unmounting {
-			// Mounted again once the old mount has ended.
-			if err := p.files.problem(); err != nil {
-				m.failed(shareFailure(p.folder, err))
-			} else {
-				m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
-			}
-			return false, again
-		}
-		if p != nil {
-			continue
-		}
-		if f := m.mountPath(w); f != nil {
-			m.failed(f)
-			return false, true
-		}
-	}
-	m.ready()
-	return false, again
-}
-
 // failure is why a step of a mount failed: detail, a few words for the page;
-// for a Remote folder, the share it can't use; and the error, which is
-// logged.
+// for a share, the share and its problem; and the error, which is logged.
 type failure struct {
 	detail string
 	share  *pb.StorageShareProblem
 	err    error
 }
 
-// shareFailure is the failure of the Remote folder w, whose share fails with
-// err, a few words for the page: the mount waits for the share.
-func shareFailure(w wantedFolder, err error) *failure {
-	share := w.remote.GetShare()
+// shareFailure is the failure of the share l logs in to, which fails with
+// err, a few words for the page: its containers wait for it.
+func shareFailure(l *pb.ShareLogin, err error) *failure {
 	return &failure{
-		detail: "waiting for " + share.GetName(),
-		share:  &pb.StorageShareProblem{ShareId: share.GetId(), Problem: err.Error()},
+		detail: "waiting for " + l.GetName(),
+		share:  &pb.StorageShareProblem{ShareId: l.GetId(), Problem: err.Error()},
 		err:    err,
 	}
 }
 
-// failed makes the mount FAILED, as f says. f's error is logged whenever
-// the mount's detail or share problem changes.
-func (m *mount) failed(f *failure) {
-	var shares []*pb.StorageShareProblem
-	if f.share != nil {
-		shares = []*pb.StorageShareProblem{f.share}
-	}
-	m.mu.Lock()
-	changed := m.st.State != pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED || m.st.Detail != f.detail ||
-		!slices.EqualFunc(m.st.Shares, shares, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) })
-	m.mu.Unlock()
-	if changed {
-		m.c.log.Warn("storage: a mount failed: "+f.detail, "container", m.container, "err", f.err)
-	}
-	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, f.detail, shares)
-}
-
-// mountPath mounts the folder w at its mount point: for a Local folder, its
-// folder in the data directory, made, 0700, if it isn't there; for a Remote
-// one, its share's subfolder, connected to. If it can't, it returns why.
-func (m *mount) mountPath(w wantedFolder) *failure {
-	var files fileServer
-	if w.remote != nil {
-		share, err := m.c.connectShare(w.remote, m.poke)
-		if err != nil {
-			return shareFailure(w, err)
-		}
-		files = share
-	} else {
-		dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
-		}
-		local, err := openFolder(dir, m.c.handles)
-		if err != nil {
-			return &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
-		}
-		files = local
-	}
-	point := nodefiles.MountPoint(m.c.dir, m.container, w.path)
-	server, err := m.mountAt(point, files, w.remote != nil)
-	if err != nil {
-		return &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
-	}
-	p := &mountedPath{folder: w, point: point, server: server, files: files, ended: make(chan struct{})}
-	m.mounted[w.path] = p
-	m.mountedAnew = true
-	go func() {
-		server.Wait()
-		close(p.ended)
-		m.poke()
-	}()
-	return nil
-}
-
 // mountAt makes the mount point, 0700, and mounts files there, shared if
 // other machines change them too.
-func (m *mount) mountAt(point string, files fileServer, shared bool) (*fuse.Server, error) {
+func mountAt(point string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if err := os.MkdirAll(point, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
-	server, err := mountFUSE(point, files, shared, m.c.log)
+	server, err := mountFUSE(point, files, shared, log)
 	if err != nil {
 		return nil, errors.Join(err, os.Remove(point))
 	}
 	return server, nil
 }
 
-// unmounted forgets the mount of path, whose server has ended: it closes the
-// folder it served, and removes the mount point.
-func (m *mount) unmounted(path string, p *mountedPath) {
-	delete(m.mounted, path)
-	if err := errors.Join(p.files.close(), os.Remove(p.point)); err != nil {
-		m.c.log.Warn("storage: a mount ended, and wasn't cleared away", "container", m.container, "path", path, "err", err)
+// detach unmounts the mount at point lazily (unmountLazily), and removes the
+// point, which is an empty folder once the mount is detached: no unit can
+// bind it then. A point that stays is logged.
+func detach(point string, log *slog.Logger) error {
+	if err := unmountLazily(point); err != nil {
+		return err
 	}
-}
-
-// removeContainerDir removes the folder of the container's mount points,
-// once they are gone.
-func (m *mount) removeContainerDir() {
-	dir := filepath.Join(nodefiles.MountsDir(m.c.dir), m.container)
-	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.c.log.Warn("storage: the folder of a container's mount points wasn't removed", "container", m.container, "err", err)
+	if err := os.Remove(point); err != nil {
+		log.Warn("storage: a mount point detached wasn't removed", "mount_point", point, "err", err)
 	}
+	return nil
 }

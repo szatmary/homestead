@@ -15,7 +15,7 @@ import (
 // leaves no mount point. Its folder is made all the same.
 func TestSyncOffLinuxFails(t *testing.T) {
 	dir := shortDir(t)
-	client := runClient(t, dir)
+	client := runClient(t, dir, failingDialer{})
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, localMount("/data"))
 	if got.GetDetail() != "can't set up the folder for /data" {
 		t.Errorf("the mount's detail is %q", got.GetDetail())

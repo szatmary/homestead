@@ -1,0 +1,334 @@
+package storage
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/hanwen/go-fuse/v2/fuse"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/nodefiles"
+)
+
+// mount is the folders of one container on this node: the FUSE mount of
+// each Local folder, and the shares of its Remote folders, which their own
+// mounts serve (shareMount). Its run does the mounting and unmounting, and
+// keeps its status, which its container starts by.
+type mount struct {
+	c         *client
+	container string
+	wake      chan struct{} // run has work
+
+	mu      sync.Mutex
+	folders []wantedFolder // the folders wanted
+	gen     uint64         // counts the changes of folders
+	leaving bool
+	st      *pb.StorageMountStatus
+
+	mounted map[string]*mountedPath // the Local folders, by path; only run uses it
+	// shareGens holds, by path, the share mount (shareState.gen) each Remote
+	// folder was last found on. Only run uses it.
+	shareGens map[string]uint64
+	// mountedAnew is whether a folder has been mounted since the mount was
+	// last READY. Only run uses it.
+	mountedAnew bool
+}
+
+// mountedPath is the FUSE mount of one Local folder.
+type mountedPath struct {
+	folder     wantedFolder // as it was mounted
+	point      string
+	server     *fuse.Server
+	files      fileServer // the backend it serves: closed once the server ends
+	unmounting bool
+	ended      chan struct{} // closed once the server has ended
+}
+
+// serves reports whether p serves a folder that folders want.
+func (p *mountedPath) serves(folders []wantedFolder) bool {
+	return slices.ContainsFunc(folders, func(w wantedFolder) bool { return sameMount(p.folder, w) })
+}
+
+func (c *client) newMount(w wantedMount) *mount {
+	return &mount{
+		c: c, container: w.container,
+		wake:      make(chan struct{}, 1),
+		folders:   w.folders,
+		st:        &pb.StorageMountStatus{Container: w.container, State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
+		mounted:   map[string]*mountedPath{},
+		shareGens: map[string]uint64{},
+	}
+}
+
+func (m *mount) status() *pb.StorageMountStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return proto.CloneOf(m.st)
+}
+
+// poke tells run it has work.
+func (m *mount) poke() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+// want sets the folders w asks for, unless the mount is leaving or has them
+// already. A folder to mount anew makes the mount PENDING at once: the
+// answer to the Sync that asks for it never says READY before it is mounted,
+// so its container isn't started without it.
+func (m *mount) want(w wantedMount) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaving || slices.EqualFunc(m.folders, w.folders, sameFolder) {
+		return
+	}
+	for _, f := range w.folders {
+		if !slices.ContainsFunc(m.folders, func(old wantedFolder) bool { return sameMount(old, f) }) {
+			m.pend()
+			break
+		}
+	}
+	m.folders = w.folders
+	m.gen++
+	m.poke()
+}
+
+// sharesLeft makes the mount PENDING if a folder of it is on one of the
+// shares whose IDs are ids, whose mounts are released: as want does, the
+// answer to the Sync that releases them doesn't say READY.
+func (m *mount) sharesLeft(ids []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaving {
+		return
+	}
+	for _, f := range m.folders {
+		if f.remote != nil && slices.Contains(ids, f.remote.GetShare().GetId()) {
+			m.pend()
+			m.poke()
+			return
+		}
+	}
+}
+
+// pend makes the mount PENDING. m.mu is held.
+func (m *mount) pend() {
+	m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil
+}
+
+// leave releases the mount: it is RELEASING until run has let it go.
+func (m *mount) leave() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leaving = true
+	m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING, "", nil
+	m.poke()
+}
+
+// set sets the mount's state, its detail, and the shares it can't use,
+// unless it is leaving: then it is RELEASING.
+func (m *mount) set(state pb.StorageMountState, detail string, shares []*pb.StorageShareProblem) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaving {
+		return
+	}
+	m.st.State, m.st.Detail, m.st.Shares = state, detail, shares
+}
+
+// ready makes the mount READY, unless it is leaving, or its folders have
+// changed since gen, when step read the ones it found ready: want has poked
+// run to step again. It is READY since now if a folder has been mounted
+// anew, as every folder is at first; otherwise since it was before.
+func (m *mount) ready(gen uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaving || m.gen != gen {
+		return
+	}
+	if m.mountedAnew {
+		m.st.ReadySince = timestamppb.Now()
+	}
+	m.mountedAnew = false
+	m.st.State, m.st.Detail, m.st.Shares = pb.StorageMountState_STORAGE_MOUNT_STATE_READY, "", nil
+}
+
+// run mounts and unmounts as the mount is wanted, until it has been left
+// out and let go: every Local folder's server has ended. A Remote folder
+// whose share's connection breaks makes the mount FAILED until the share is
+// mounted afresh, once its containers have let go of it.
+func (m *mount) run() {
+	for {
+		done, again := m.step()
+		if done {
+			break
+		}
+		var retry <-chan time.Time
+		if again {
+			retry = time.After(retryPause)
+		}
+		select {
+		case <-m.wake:
+		case <-retry:
+		}
+	}
+	m.removeContainerDir()
+}
+
+// step does what the mount's state asks now. It reports whether the mount
+// has been let go, and whether to step again after retryPause.
+func (m *mount) step() (done, again bool) {
+	m.mu.Lock()
+	folders, gen, leaving := m.folders, m.gen, m.leaving
+	m.mu.Unlock()
+	for path, p := range m.mounted {
+		select {
+		case <-p.ended:
+			m.unmounted(path, p)
+			continue
+		default:
+		}
+		if p.unmounting || (!leaving && p.serves(folders)) {
+			continue
+		}
+		if err := detach(p.point, m.c.log); err != nil {
+			m.c.log.Warn("storage: a mount not wanted is still mounted", "container", m.container, "path", path, "err", err)
+			again = true
+			continue
+		}
+		p.unmounting = true
+	}
+	if leaving {
+		return len(m.mounted) == 0, again
+	}
+	for _, w := range folders {
+		if w.remote != nil {
+			ready, f := m.shareReady(w)
+			switch {
+			case f != nil:
+				m.failed(f)
+				return false, true
+			case !ready:
+				m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
+				return false, true
+			}
+			continue
+		}
+		p := m.mounted[w.path]
+		if p != nil && p.unmounting {
+			// Mounted again once the old mount has ended.
+			m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
+			return false, again
+		}
+		if p != nil {
+			continue
+		}
+		if f := m.mountPath(w); f != nil {
+			m.failed(f)
+			return false, true
+		}
+	}
+	m.ready(gen)
+	return false, again
+}
+
+// shareReady reports whether the Remote folder w is ready: its share is
+// mounted, and its subfolder is a folder there. If it isn't, f says why, or
+// is nil while the share is still to be mounted.
+func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
+	s := m.c.shareMount(w.remote.GetShare().GetId())
+	if s == nil {
+		return false, nil
+	}
+	st := s.status()
+	if st.files == nil {
+		return false, st.failure
+	}
+	if sub := w.remote.GetSubfolder(); sub != "" {
+		if err := st.files.checkFolder(sub); err != nil {
+			return false, shareFailure(w.remote.GetShare(), err)
+		}
+	}
+	if m.shareGens[w.path] != st.gen {
+		m.shareGens[w.path] = st.gen
+		m.mountedAnew = true
+	}
+	return true, nil
+}
+
+// failed makes the mount FAILED, as f says. f's error is logged whenever
+// the mount's detail or share problem changes.
+func (m *mount) failed(f *failure) {
+	var shares []*pb.StorageShareProblem
+	if f.share != nil {
+		shares = []*pb.StorageShareProblem{f.share}
+	}
+	m.mu.Lock()
+	changed := m.st.State != pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED || m.st.Detail != f.detail ||
+		!slices.EqualFunc(m.st.Shares, shares, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) })
+	m.mu.Unlock()
+	if changed {
+		m.c.log.Warn("storage: a mount failed: "+f.detail, "container", m.container, "err", f.err)
+	}
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, f.detail, shares)
+}
+
+// mountPath mounts the Local folder w at its mount point: its folder in the
+// data directory, made, 0700, if it isn't there. If it can't, it returns
+// why.
+func (m *mount) mountPath(w wantedFolder) *failure {
+	dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
+	}
+	files, err := openFolder(dir, m.c.handles)
+	if err != nil {
+		return &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
+	}
+	point := nodefiles.MountPoint(m.c.dir, m.container, w.path)
+	server, err := mountAt(point, files, false, m.c.log)
+	if err != nil {
+		return &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
+	}
+	p := &mountedPath{folder: w, point: point, server: server, files: files, ended: make(chan struct{})}
+	m.mounted[w.path] = p
+	m.mountedAnew = true
+	go func() {
+		server.Wait()
+		close(p.ended)
+		m.poke()
+	}()
+	return nil
+}
+
+// unmounted forgets the mount of path, whose server has ended: it closes the
+// folder it served, and removes the mount point, unless it went as the mount
+// was detached.
+func (m *mount) unmounted(path string, p *mountedPath) {
+	delete(m.mounted, path)
+	err := p.files.close()
+	if rmErr := os.Remove(p.point); !errors.Is(rmErr, os.ErrNotExist) {
+		err = errors.Join(err, rmErr)
+	}
+	if err != nil {
+		m.c.log.Warn("storage: a mount ended, and wasn't cleared away", "container", m.container, "path", path, "err", err)
+	}
+}
+
+// removeContainerDir removes the folder of the container's mount points,
+// once they are gone.
+func (m *mount) removeContainerDir() {
+	dir := filepath.Join(nodefiles.MountsDir(m.c.dir), m.container)
+	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.c.log.Warn("storage: the folder of a container's mount points wasn't removed", "container", m.container, "err", err)
+	}
+}

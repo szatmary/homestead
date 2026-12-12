@@ -441,6 +441,8 @@ func TestCheckRemote(t *testing.T) {
 		"Remote=" + share + "/:/media":                 "has an empty, . or .. name",
 		"Remote=" + share + "/a/../b:/media":           "has an empty, . or .. name",
 		"Remote=" + share + "/a*b:/media":              "has one of",
+		"Remote=" + share + "/50%:/media":              "has a % or $, which systemd would expand",
+		"Remote=" + share + "/a/$HOME:/media":          "has a % or $, which systemd would expand",
 		"Remote=" + share + ":media":                   "Remote=media is not an absolute path",
 		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
 	} {

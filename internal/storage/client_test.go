@@ -19,16 +19,17 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/shares"
 )
 
 // startClient runs the storage-client of the node whose data directory is
-// dir until stop, which returns once it has ended, or the end of the test.
-// It returns its client, which may not answer yet.
-func startClient(t *testing.T, dir string) (client pbconnect.StorageClientServiceClient, stop func()) {
+// dir, dialing shares with dial, until stop, which returns once it has ended,
+// or the end of the test. It returns its client, which may not answer yet.
+func startClient(t *testing.T, dir string, dial shares.Dialer) (client pbconnect.StorageClientServiceClient, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- RunClient(ctx, dir, failingDialer{}, slog.New(slog.DiscardHandler)) }()
+	go func() { ended <- RunClient(ctx, dir, dial, slog.New(slog.DiscardHandler)) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-ended; err != nil {
@@ -42,11 +43,12 @@ func startClient(t *testing.T, dir string) (client pbconnect.StorageClientServic
 	return NewLocalClient(dir), stop
 }
 
-// runClient runs the storage-client of the node whose data directory is dir
-// until the end of the test, and returns its client, once it answers.
-func runClient(t *testing.T, dir string) pbconnect.StorageClientServiceClient {
+// runClient runs the storage-client of the node whose data directory is dir,
+// dialing shares with dial, until the end of the test, and returns its
+// client, once it answers.
+func runClient(t *testing.T, dir string, dial shares.Dialer) pbconnect.StorageClientServiceClient {
 	t.Helper()
-	client, _ := startClient(t, dir)
+	client, _ := startClient(t, dir, dial)
 	eventually(t, "the storage-client answers", func() bool {
 		_, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{})
 		return err == nil
@@ -102,7 +104,7 @@ func TestRunClientNotifiesReadyOnceItAnswers(t *testing.T) {
 	defer systemd.Close()
 	t.Setenv("NOTIFY_SOCKET", notify)
 
-	client, _ := startClient(t, shortDir(t))
+	client, _ := startClient(t, shortDir(t), failingDialer{})
 	if err := systemd.SetReadDeadline(time.Now().Add(patience)); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestRunClientNotifiesReadyOnceItAnswers(t *testing.T) {
 }
 
 func TestSyncRefusesBadMounts(t *testing.T) {
-	client := runClient(t, shortDir(t))
+	client := runClient(t, shortDir(t), failingDialer{})
 	for name, change := range map[string]func(*pb.StorageMount){
 		"container ../x": func(m *pb.StorageMount) { m.Container = "../x" },
 		"path data":      func(m *pb.StorageMount) { m.Local = []string{"data"} },
@@ -167,21 +169,21 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 // first, it is READY since now.
 func TestReadyKeepsReadySinceUnlessMountedAnew(t *testing.T) {
 	m := &mount{st: &pb.StorageMountStatus{}, mountedAnew: true}
-	m.ready()
+	m.ready(0)
 	since := m.status().GetReadySince()
 	if since == nil {
 		t.Fatal("READY with no ready_since")
 	}
 	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "can't make the folder for /data", nil)
 	time.Sleep(time.Millisecond)
-	m.ready()
+	m.ready(0)
 	if got := m.status().GetReadySince(); !got.AsTime().Equal(since.AsTime()) {
 		t.Errorf("READY again with nothing mounted anew since %v, want %v", got.AsTime(), since.AsTime())
 	}
 	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
 	time.Sleep(time.Millisecond)
 	m.mountedAnew = true
-	m.ready()
+	m.ready(0)
 	if got := m.status().GetReadySince(); !got.AsTime().After(since.AsTime()) {
 		t.Errorf("READY with a path mounted anew since %v, want after %v", got.AsTime(), since.AsTime())
 	}
@@ -190,7 +192,7 @@ func TestReadyKeepsReadySinceUnlessMountedAnew(t *testing.T) {
 // A Remote folder whose share can't be connected to keeps its mount FAILED,
 // waiting for the share by name, with the share's problem.
 func TestRemoteFolderWaitsForItsShare(t *testing.T) {
-	client := runClient(t, shortDir(t))
+	client := runClient(t, shortDir(t), failingDialer{})
 	m := &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{remoteFolder("/media", "movies")}}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, m)
 	if got.GetDetail() != "waiting for Media" {
@@ -202,23 +204,23 @@ func TestRemoteFolderWaitsForItsShare(t *testing.T) {
 	}
 }
 
-// A share's subfolder that failed to connect isn't tried again within
-// shareRetryPause, by any mount, unless its login changes: a NAS may lock
-// out a user after a few failed logins.
+// A share that failed to connect isn't tried again within shareRetryPause
+// unless its login changes: a NAS may lock out a user after a few failed
+// logins.
 func TestConnectShareWaitsBeforeTryingAgain(t *testing.T) {
 	dials := &atomic.Int32{}
 	c := newClient(shortDir(t), failingDialer{dials: dials}, slog.New(slog.DiscardHandler))
-	r := remoteFolder("/media", "movies")
+	l := remoteFolder("/media", "movies").GetShare()
 	for range 2 {
-		if _, err := c.connectShare(r, func() {}); err == nil || err.Error() != "can't reach nas.example" {
+		if _, err := c.connectShare(l, func() {}); err == nil || err.Error() != "can't reach nas.example" {
 			t.Fatalf("connectShare = %v, want \"can't reach nas.example\"", err)
 		}
 	}
 	if n := dials.Load(); n != 1 {
 		t.Errorf("two tries within the pause dialed %d times, want once", n)
 	}
-	other := remoteFolder("/films", "movies")
-	other.Share.Password = "new"
+	other := proto.CloneOf(l)
+	other.Password = "new"
 	if _, err := c.connectShare(other, func() {}); err == nil {
 		t.Fatal("connectShare with a new password = nil, want an error")
 	}
@@ -242,5 +244,43 @@ func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
 	m.want(wantedMount{folders: []wantedFolder{{path: "/data"}, repassed}})
 	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
 		t.Errorf("after a path is added, the mount is %v, want PENDING", got)
+	}
+}
+
+// Three containers with subfolders of one share wait for one mount of the
+// share, which fails one login, not three: a NAS may lock out a user after a
+// few failed logins.
+func TestSubfoldersOfAShareShareItsLogin(t *testing.T) {
+	dials := &atomic.Int32{}
+	client := runClient(t, shortDir(t), failingDialer{dials: dials})
+	var mounts []*pb.StorageMount
+	for _, sub := range []string{"movies", "shows", "music"} {
+		mounts = append(mounts, &pb.StorageMount{Container: sub, Remote: []*pb.StorageRemote{remoteFolder("/media", sub)}})
+	}
+	eventually(t, "every mount waits for Media", func() bool {
+		for _, st := range syncMounts(t, client, mounts...) {
+			if st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED || st.GetDetail() != "waiting for Media" {
+				return false
+			}
+		}
+		return true
+	})
+	time.Sleep(2 * retryPause)
+	if n := dials.Load(); n != 1 {
+		t.Errorf("three subfolders of a share dialed %d times, want once", n)
+	}
+}
+
+// A mount isn't READY by the folders step found ready if want has changed
+// them since: its new folder isn't mounted yet.
+func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
+	m := &mount{wake: make(chan struct{}, 1), folders: []wantedFolder{{path: "/data"}}, st: &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}}
+	m.mu.Lock()
+	gen := m.gen
+	m.mu.Unlock()
+	m.want(wantedMount{folders: []wantedFolder{{path: "/data"}, {path: "/logs"}}})
+	m.ready(gen)
+	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
+		t.Errorf("READY by the folders before a want: the mount is %v, want PENDING", got)
 	}
 }

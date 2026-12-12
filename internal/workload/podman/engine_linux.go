@@ -231,7 +231,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, s.Folders(), devs, h))
+	return writeFile(e.dir, s.Name, render(s, e.dataDir, devs, h))
 }
 
 // refuse returns why Write refuses a container, refusal, once its unit is

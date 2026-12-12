@@ -53,10 +53,12 @@ const (
 )
 
 // The folders of containers' storage in the data directory: the Local folders
-// the node keeps for containers, and the mount points of the storage-client.
+// the node keeps for containers, and the mount points of the storage-client:
+// of containers' Local folders, and of shares.
 const (
 	localDir  = "local"
 	mountsDir = "mounts"
+	sharesDir = "shares"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -205,11 +207,19 @@ func LocalFolder(dir, container, path string) string {
 // folder for each container, holding one for each path.
 func MountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
 
-// MountPoint is where the storage-client, in dir, mounts path, a path in
-// container: its name is the path's bytes in hex.
+// MountPoint is where the storage-client, in dir, mounts path, a Local path
+// in container: its name is the path's bytes in hex.
 func MountPoint(dir, container, path string) string {
 	return filepath.Join(MountsDir(dir), container, hex.EncodeToString([]byte(path)))
 }
+
+// SharesDir is the folder, in dir, of the storage-client's mount points of
+// shares: one for each share this node's containers use.
+func SharesDir(dir string) string { return filepath.Join(dir, sharesDir) }
+
+// ShareMountPoint is where the storage-client, in dir, mounts the share whose
+// ID is id, once for every container that uses it: each binds its subfolder.
+func ShareMountPoint(dir, id string) string { return filepath.Join(SharesDir(dir), id) }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {

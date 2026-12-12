@@ -63,7 +63,9 @@ func parseRemote(value string) (Remote, string) {
 // CheckSubfolder returns an error unless sub names a folder in a share:
 // names joined by "/", none empty, "." or "..", each of at most 255 bytes,
 // with no control character and none of \ : * ? " < > |, which a share's
-// names can't hold.
+// names can't hold. Nor does it hold % or $: the folder is bound from the
+// share's mount point by a Volume= line, in whose value systemd expands
+// them.
 func CheckSubfolder(sub string) error {
 	for name := range strings.SplitSeq(sub, "/") {
 		switch {
@@ -75,6 +77,8 @@ func CheckSubfolder(sub string) error {
 			return errors.New("the folder has a control character")
 		case strings.ContainsAny(name, `\:*?"<>|`):
 			return fmt.Errorf("the folder %q has one of \\ : * ? \" < > |", sub)
+		case strings.ContainsAny(name, "%$"):
+			return fmt.Errorf("the folder %q has a %% or $, which systemd would expand", sub)
 		}
 	}
 	return nil

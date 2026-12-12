@@ -118,18 +118,21 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
 //
-// Each of folders, the paths of the container's folders, is bound from its
-// mount point, which the storage-client mounts (nodefiles.MountPoint). A
-// container with any is bound to the storage-client's unit, and starts after
-// it: a client that stops stops the container first. A restart of the client
-// would restart the container too, so the engine never restarts it
-// (StartStorageClient).
+// The storage-client mounts the container's folders: each Local folder is
+// bound from its own mount point (nodefiles.MountPoint), and each Remote
+// folder from its subfolder of its share's mount point
+// (nodefiles.ShareMountPoint), which every container on the node that uses
+// the share binds from. A container with folders is bound to the
+// storage-client's unit, and starts after it: a client that stops stops the
+// container first. A restart of the client would restart the container too,
+// so the engine never restarts it (StartStorageClient).
 //
 // Each of devs, the AddDevice= values that give the container its devices,
 // is a line of its own. A container with any has the device group, whose ID
 // in the account's namespace is h, mapped in at devices.G (deviceUserNS),
 // and its processes have G among their groups.
-func render(q []byte, name, dataDir string, folders []string, devs []string, h uint32) []byte {
+func render(s workload.Spec, dataDir string, devs []string, h uint32) []byte {
+	q, name := s.Quadlet, s.Name
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
@@ -145,10 +148,13 @@ func render(q []byte, name, dataDir string, folders []string, devs []string, h u
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
-	for _, p := range folders {
+	for _, p := range s.Local {
 		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
 	}
-	if len(folders) > 0 {
+	for _, r := range s.Remote {
+		file = quadlet.WithLine(file, "Container", "Volume", filepath.Join(nodefiles.ShareMountPoint(dataDir, r.Share), r.Sub)+":"+r.Path)
+	}
+	if len(s.Folders()) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
