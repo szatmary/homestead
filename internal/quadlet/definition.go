@@ -128,17 +128,29 @@ func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
 		return Definition{}, err
 	}
-	_, def, problems := checkFile(file)
+	_, def, problems := checkFile(file, nodeRequired)
 	if len(problems) > 0 {
 		return Definition{}, problems
 	}
 	return def, nil
 }
 
+// storageNode says whether checkFile requires paired storage to name its
+// node.
+type storageNode bool
+
+const (
+	nodeRequired storageNode = false
+	// nodeOptional lets paired storage name no node yet, as the form reads a
+	// file: its Kept on chooses one. The file it reads is then no
+	// Definition: its Paired.Node is uuid.Nil.
+	nodeOptional storageNode = true
+)
+
 // checkFile applies the rules of spec §6.1 that do not depend on the
-// container's name. It returns the parsed lines even when it also returns
-// problems.
-func checkFile(file []byte) ([]line, Definition, Problems) {
+// container's name, but for PairedStorageNode= with node nodeOptional. It
+// returns the parsed lines even when it also returns problems.
+func checkFile(file []byte, node storageNode) ([]line, Definition, Problems) {
 	if len(file) > MaxFileBytes {
 		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
@@ -199,7 +211,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	if len(p.devices) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
-	problems = append(problems, p.pairedProblems(mounts)...)
+	problems = append(problems, p.pairedProblems(mounts, node)...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}

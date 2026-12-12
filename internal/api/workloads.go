@@ -308,19 +308,31 @@ func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMove
 	return &pb.WorkloadsServiceMoveResponse{}, nil
 }
 
-// FieldsFromFile reads the fields out of the file; problems with it are
-// part of the answer, and so are the lines Homestead ignores.
+// FieldsFromFile reads the fields out of the file, without the lines
+// Homestead refuses (quadlet.LeaveOut): the answer lists them, and gives the
+// file they leave, which its fields and the lines Homestead ignores are of.
+// Problems with the file are part of the answer.
 func (s workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
-	f, settings, err := quadlet.FieldsFromFile([]byte(req.GetFile()))
-	if err == nil {
-		err = quadlet.Allow([]byte(req.GetFile()), s.dataDirs...)
-	}
+	file, leftOut, err := quadlet.LeaveOut([]byte(req.GetFile()), s.dataDirs...)
 	if problems, ok := problemsOf(err); ok {
 		return &pb.WorkloadsServiceFieldsFromFileResponse{Problems: problems}, nil
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings), Ignored: problemMessages(quadlet.Ignored([]byte(req.GetFile())))}, nil
+	f, settings, err := quadlet.FieldsFromFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("api: quadlet.LeaveOut gave a file that quadlet.FieldsFromFile cannot read: %w", err)
+	}
+	resp := &pb.WorkloadsServiceFieldsFromFileResponse{
+		Fields:   fieldsMessage(f),
+		FileOnly: settingsOf(settings),
+		Ignored:  problemMessages(quadlet.Ignored(file)),
+		LeftOut:  problemMessages(leftOut),
+	}
+	if len(leftOut) > 0 {
+		resp.File = string(file)
+	}
+	return resp, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one

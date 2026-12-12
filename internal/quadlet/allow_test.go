@@ -109,6 +109,13 @@ func TestAllowVolumeSources(t *testing.T) {
 	}
 }
 
+// A device and a named volume are refused, saying what gives a container
+// either instead.
+func TestAllowSaysWhatToUseInstead(t *testing.T) {
+	wantRefused(t, "AddDevice=", containerWith("AddDevice=/dev/dri/renderD128"), 3, "AddDevice= is not allowed: use Device=")
+	wantRefused(t, "a named volume", containerWith("Volume=data:/x"), 3, "Volume=data:/x is not allowed: a named volume is not supported: use PairedStorage=")
+}
+
 // A source in /dev is refused, pointing at Device=, which gives a container
 // a shared device; a path that only starts with /dev is not in it.
 func TestAllowRefusesDev(t *testing.T) {
