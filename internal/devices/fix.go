@@ -138,17 +138,27 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 // rule returns the match keys of the rules that give the nodes of d, the
 // device s shares, each a line of its own; nil for a device with no node to
 // give, as an NVIDIA GPU without DRM's nodes, which CDI gives alone:
-//   - a USB device's nodes of usbSubsystems, by its serial number, or by its
+//   - a USB device's nodes of usbSubsystems, and, of an optical drive, those
+//     of each of opticalNodes that it has, by its serial number, or by its
 //     port, with its IDs;
 //   - any other device's nodes in its directory, of their subsystems: for a
 //     GPU, its render nodes; for an AMD GPU, /dev/kfd as well.
 func rule(s Share, d Device) []string {
-	usb := `SUBSYSTEM=="` + strings.Join(usbSubsystems, "|") + `"`
+	var usb string // the match of the USB device
 	switch {
 	case s.Serial != "":
-		return []string{fmt.Sprintf(`%s, ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", ATTRS{serial}=="%s"`, usb, s.Vendor, s.Product, s.Serial)}
+		usb = fmt.Sprintf(`ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", ATTRS{serial}=="%s"`, s.Vendor, s.Product, s.Serial)
 	case s.Port != "":
-		return []string{fmt.Sprintf(`%s, KERNELS=="%s", ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s"`, usb, s.Port, s.Vendor, s.Product)}
+		usb = fmt.Sprintf(`KERNELS=="%s", ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s"`, s.Port, s.Vendor, s.Product)
+	}
+	if usb != "" {
+		lines := []string{`SUBSYSTEM=="` + strings.Join(usbSubsystems, "|") + `", ` + usb}
+		for _, o := range opticalNodes {
+			if slices.ContainsFunc(d.Nodes, func(n Node) bool { return n.Subsystem == o.subsystem }) {
+				lines = append(lines, `SUBSYSTEM=="`+o.subsystem+`", `+o.match+`, `+usb)
+			}
+		}
+		return lines
 	}
 	var subsystems []string
 	for _, n := range d.Nodes {

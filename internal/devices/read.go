@@ -58,8 +58,26 @@ var refusedNodes = map[string]string{
 }
 
 // usbSubsystems are the subsystems of a USB device's nodes that a share
-// gives: the bus node, and the nodes of its drivers.
-var usbSubsystems = []string{"usb", "tty", "video4linux", "sound", "dvb"}
+// gives: the bus node, and the nodes of its drivers. An optical drive's nodes
+// are given too (opticalNodes).
+var usbSubsystems = []string{"usb", "tty", "video4linux", "sound", "dvb", "gpio", "i2c-dev", "spidev"}
+
+// opticalNode is a subsystem of an optical drive's nodes, with the udev match
+// that keeps a rule to the drive's nodes of it, as refusal does.
+type opticalNode struct{ subsystem, match string }
+
+// opticalNodes are an optical drive's: a block node named sr, and a SCSI
+// generic node whose SCSI type is 5. refusal refuses every other node of
+// these subsystems.
+var opticalNodes = []opticalNode{
+	{"block", `KERNEL=="sr*"`},
+	{"scsi_generic", `ATTR{device/type}=="5"`},
+}
+
+// optical says whether n, a node that refusal passes, is an optical drive's.
+func optical(n Node) bool {
+	return slices.ContainsFunc(opticalNodes, func(o opticalNode) bool { return o.subsystem == n.Subsystem })
+}
 
 // subsystemKinds are the kinds that a node's subsystem makes its device; any
 // other is KindOther, but for those that kind names (node.kind).
@@ -449,7 +467,8 @@ func gpuName(vendor, driver string) string {
 func isRender(n Node) bool { return n.Subsystem == "drm" }
 
 // usbDevice returns the USB device of g: a hub is left out, and a keyboard or
-// mouse, by its interfaces, is refused. Its nodes are those of usbSubsystems.
+// mouse, by its interfaces, is refused. Its nodes are those of usbSubsystems,
+// and an optical drive's.
 func (r *reader) usbDevice(g *group) (Device, bool, error) {
 	attrs := map[string]string{}
 	for _, name := range []string{"bDeviceClass", "idVendor", "idProduct", "serial", "product"} {
@@ -489,7 +508,7 @@ func (r *reader) usbDevice(g *group) (Device, bool, error) {
 		return d, true, nil
 	}
 	for _, n := range g.nodes {
-		if n.refused == "" && !n.dropped && slices.Contains(usbSubsystems, n.Subsystem) {
+		if n.refused == "" && !n.dropped && (slices.Contains(usbSubsystems, n.Subsystem) || optical(n.Node)) {
 			d.Nodes = append(d.Nodes, n.Node)
 		}
 	}

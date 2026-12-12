@@ -379,6 +379,62 @@ func TestReadOptical(t *testing.T) {
 	})
 }
 
+// A USB optical drive gives its bus node, its optical block node and its SCSI
+// generic node, and a USB adapter its GPIO, I2C and SPI nodes: Lines gives
+// each, and a rule matches each, by the device's identity. A USB stick stays
+// refused (TestReadUSB).
+func TestReadUSBOpticalAndAdapter(t *testing.T) {
+	const (
+		hub     = "platform/soc/3f980000.usb/usb1/1-1"
+		drive   = hub + "/1-1.2"
+		scsi    = drive + "/1-1.2:1.0/host0/target0:0:0/0:0:0:0"
+		adapter = hub + "/1-1.3"
+		iface   = adapter + "/1-1.3:1.0"
+	)
+	got := read(t,
+		usbDevice(drive, "001", "004", "0e8d", "1887", "R8RE6GDC10022U", "MT1887", "00", "1.0 08/06/50 usb-storage"),
+		block(scsi+"/block/sr0", "sr0", "disk", scsi),
+		char(scsi+"/scsi_generic/sg0", "sg0", "scsi_generic", scsi),
+		char(scsi+"/bsg/0:0:0:0", "bsg/0:0:0:0", "bsg", scsi),
+		[]string{attr(scsi, "type", "5")},
+		usbDevice(adapter, "001", "005", "1a86", "5512", "", "CH341", "ff", "1.0 ff/01/02 ch341"),
+		char(iface+"/gpiochip2", "gpiochip2", "gpio", iface),
+		char(iface+"/i2c-3/i2c-dev/i2c-3", "i2c-3", "i2c-dev", iface+"/i2c-3"),
+		char(iface+"/spi_master/spi1/spi1.0/spidev/spidev1.0", "spidev1.0", "spidev", iface+"/spi_master/spi1/spi1.0"),
+	)
+	dvd := Device{Kind: KindUSB, Name: "MT1887", Path: drive, Vendor: "0e8d", Product: "1887", Serial: "R8RE6GDC10022U", Port: "1-1.2", Driver: "usb-storage",
+		Nodes: []Node{{"/dev/bus/usb/001/004", "usb"}, {"/dev/sg0", "scsi_generic"}, {"/dev/sr0", "block"}}}
+	ch341 := Device{Kind: KindUSB, Name: "CH341", Path: adapter, Vendor: "1a86", Product: "5512", Port: "1-1.3", Driver: "ch341",
+		Nodes: []Node{{"/dev/bus/usb/001/005", "usb"}, {"/dev/gpiochip2", "gpio"}, {"/dev/i2c-3", "i2c-dev"}, {"/dev/spidev1.0", "spidev"}}}
+	wantDevices(t, got, []Device{dvd, ch341})
+
+	here := []Listing{{Node: nodeA, Connected: true, Devices: got}}
+	shares := []Share{NewShare("dvd", nodeA, dvd, here), NewShare("bus", nodeA, ch341, here)}
+	for i, want := range [][]string{
+		{"/dev/bus/usb/001/004", "/dev/sg0", "/dev/sr0"},
+		{"/dev/bus/usb/001/005", "/dev/gpiochip2", "/dev/i2c-3", "/dev/spidev1.0"},
+	} {
+		if lines := Lines(shares[i], got[i]); !slices.Equal(lines, want) {
+			t.Errorf("Lines of %s = %q, want %q", shares[i].Name, lines, want)
+		}
+	}
+	const (
+		start = `ACTION!="remove", ENV{DEVNAME}=="?*", `
+		run   = `, RUN+="/usr/bin/setfacl -m g:homestead-devices:rw $devnode"`
+		usb   = `SUBSYSTEM=="usb|tty|video4linux|sound|dvb|gpio|i2c-dev|spidev", `
+		bus   = `KERNELS=="1-1.3", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5512"`
+		disc  = `ATTRS{idVendor}=="0e8d", ATTRS{idProduct}=="1887", ATTRS{serial}=="R8RE6GDC10022U"`
+	)
+	want := wantHeader +
+		"\n# bus\n" + start + usb + bus + run + "\n" +
+		"\n# dvd\n" + start + usb + disc + run + "\n" +
+		start + `SUBSYSTEM=="block", KERNEL=="sr*", ` + disc + run + "\n" +
+		start + `SUBSYSTEM=="scsi_generic", ATTR{device/type}=="5", ` + disc + run + "\n"
+	if rules := string(PlanFix(shares, got, noACLs(), nil).Rules); rules != want {
+		t.Errorf("the rules are\n%s\nwant\n%s", rules, want)
+	}
+}
+
 func TestReadAccelAndOther(t *testing.T) {
 	const (
 		npu   = "pci0000:00/0000:00:0b.0"

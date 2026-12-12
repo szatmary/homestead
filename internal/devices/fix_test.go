@@ -52,10 +52,10 @@ ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="kfd", KERNEL=="kfd", ` + run +
 ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="drm", KERNEL=="renderD*", DEVPATH=="/devices/pci0000:00/0000:00:02.0|/devices/pci0000:00/0000:00:02.0/*", ` + run + `
 
 # sdr
-ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", ATTRS{serial}=="00000001", ` + run + `
+ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb|gpio|i2c-dev|spidev", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", ATTRS{serial}=="00000001", ` + run + `
 
 # uart
-ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb", KERNELS=="1-1.4", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", ` + run + `
+ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb|gpio|i2c-dev|spidev", KERNELS=="1-1.4", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", ` + run + `
 `
 	if string(f.Rules) != want {
 		t.Errorf("the rules are\n%s\nwant\n%s", f.Rules, want)
