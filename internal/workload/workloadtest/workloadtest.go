@@ -30,7 +30,7 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // found again, as it was left. A start leaves a unit active from the clock's
 // time, as though its job ran at once, with systemd's count of its restarts
 // begun again from zero, as systemd's own start does. Its Checks are CanRun
-// until SetChecks. It records each call but PortStart and Devices, which only
+// until SetChecks. It records each call but PortStart, DevicesCheck and Devices, which only
 // read. During may make a call do something more. It is safe to use from
 // several goroutines at once.
 type Engine struct {
@@ -258,6 +258,16 @@ func (e *Engine) PortStart(ctx context.Context) (uint16, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.portStart, e.portErr
+}
+
+// DevicesCheck is OK, and shows the names of shares, if there are any. It is
+// not recorded: it only reads.
+func (e *Engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doctor.Check, bool) {
+	names := make([]string, len(shares))
+	for i, s := range shares {
+		names[i] = s.Name
+	}
+	return doctor.Check{Name: "Devices", OK: true, Found: strings.Join(names, ", ")}, len(shares) > 0
 }
 
 // Devices returns what SetDevices set; none until then. It is not recorded:

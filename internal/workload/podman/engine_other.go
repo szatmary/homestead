@@ -40,6 +40,11 @@ func (engine) FailedRun(context.Context, string, int) ([]string, error) {
 	return nil, errNotLinux
 }
 
+// DevicesCheck shows nothing: no container runs, so none uses a device.
+func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, bool) {
+	return doctor.Check{}, false
+}
+
 // PortStart returns 0: there is no low-port limit where no container runs.
 func (engine) PortStart(context.Context) (uint16, error)           { return 0, nil }
 func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }

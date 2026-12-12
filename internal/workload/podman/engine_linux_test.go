@@ -17,6 +17,7 @@ import (
 	godbus "github.com/godbus/dbus/v5"
 	"github.com/google/uuid"
 	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -972,5 +973,51 @@ func TestStartStorageClientLeavesCurrent(t *testing.T) {
 	}
 	if len(sd.calls) != 0 {
 		t.Errorf("systemd was asked to %q, want nothing", sd.calls)
+	}
+}
+
+// The Doctor's Devices row is shown only for a node whose containers share
+// a device, and says what each container start would: the device group is
+// mapped, each device is here, and the group can open it.
+func TestDevicesCheck(t *testing.T) {
+	both := deviceRoot()
+	addGPU(both)
+	addSDR(both, sdrPort, "002")
+	gpuOnly := deviceRoot()
+	addGPU(gpuOnly)
+	// Neither share's node can be opened, nor its group mapped, as asked.
+	for _, tc := range []struct {
+		name   string
+		root   fstest.MapFS
+		acl    func(string) ([]byte, error)
+		h      uint32
+		shares []devices.Share
+		want   *doctor.Check
+	}{
+		{"no shares", gpuOnly, granted, 5000, nil, nil},
+		{"openable", gpuOnly, granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu"}},
+		{"two openable", both, granted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu, sdr"}},
+		{"not open", gpuOnly, notGranted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}},
+		{"two not open", both, notGranted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu, sdr", Fix: doctor.FixCommand}},
+		{"no group", gpuOnly, granted, 0, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "no device group", Fix: doctor.InstallCommand}},
+		{"absent", deviceRoot(), granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "gpu missing"}},
+		{"absent and not open", both, func(p string) ([]byte, error) {
+			if strings.Contains(p, "renderD128") {
+				return notGranted(p)
+			}
+			return granted(p)
+		}, 5000, []devices.Share{gpuShare, {Name: "ups", Node: sdrShare.Node, Path: "no/such/path"}}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, tc.acl)
+			e.h.Store(tc.h)
+			got, shown := e.DevicesCheck(t.Context(), tc.shares)
+			if shown != (tc.want != nil) {
+				t.Fatalf("DevicesCheck shown = %v, want %v", shown, tc.want != nil)
+			}
+			if tc.want != nil && !got.Equal(*tc.want) {
+				t.Errorf("DevicesCheck = %+v, want %+v", got, *tc.want)
+			}
+		})
 	}
 }

@@ -225,6 +225,10 @@ type Engine interface {
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)
+	// DevicesCheck is the Doctor's check of shares, the devices the node's
+	// containers use: whether each is here and the device group can open
+	// it. It is shown only if there are shares.
+	DevicesCheck(ctx context.Context, shares []devices.Share) (check doctor.Check, shown bool)
 	// StartStorageClient makes the storage-client run as a unit of its own,
 	// which holds the mounts of paired storage (Storage): it writes the
 	// unit, reloading if it changed, starts it if it isn't running, and

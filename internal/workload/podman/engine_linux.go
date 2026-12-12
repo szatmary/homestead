@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -247,6 +248,39 @@ func refuse(refusal, removeErr error) error {
 	return refusal
 }
 
+// shareVerdict is how one share stands on this host: its device, if found,
+// and what the device group lacks to open it. find is why it has no device.
+type shareVerdict struct {
+	device devices.Device
+	find   error
+	lack   devices.Lack
+}
+
+// judge reads the host and gives the verdict on each of shares, in order. It
+// is the one place that decides whether a share's device is here and open
+// (deviceLines, DevicesCheck). err is a failure to read the host.
+func (e *engine) judge(shares []devices.Share) ([]shareVerdict, error) {
+	list, err := devices.Read(e.sys)
+	if err != nil {
+		return nil, err
+	}
+	host, err := devices.ReadHost(e.sys, e.acl)
+	if err != nil {
+		return nil, err
+	}
+	verdicts := make([]shareVerdict, len(shares))
+	for i, s := range shares {
+		v := &verdicts[i]
+		if v.device, v.find = s.Find(list); v.find != nil {
+			continue
+		}
+		if v.lack, err = host.Lacks(v.device); err != nil {
+			return nil, err
+		}
+	}
+	return verdicts, nil
+}
+
 // deviceLines returns the AddDevice= values that give a container the devices
 // of shares, as they are on this host now, where the account's namespace maps
 // the device group at h. refusal is why the node refuses the container
@@ -255,34 +289,80 @@ func refuse(refusal, removeErr error) error {
 // is a failure to read the host.
 func (e *engine) deviceLines(shares []devices.Share, h uint32) (lines []string, refusal, err error) {
 	if h == 0 {
-		return nil, errors.New("no device group here: sudo homestead install"), nil
+		return nil, errors.New("no device group here: " + doctor.InstallCommand), nil
 	}
-	list, err := devices.Read(e.sys)
+	verdicts, err := e.judge(shares)
 	if err != nil {
 		return nil, nil, err
 	}
-	host, err := devices.ReadHost(e.sys, e.acl)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, s := range shares {
-		d, find := s.Find(list)
+	for i, s := range shares {
+		v := verdicts[i]
 		switch {
-		case errors.Is(find, devices.ErrAbsent):
+		case errors.Is(v.find, devices.ErrAbsent):
 			return nil, fmt.Errorf("waiting for the device %s", s.Name), nil
-		case find != nil:
-			return nil, find, nil
+		case v.find != nil:
+			return nil, v.find, nil
+		case !v.lack.None():
+			return nil, fmt.Errorf("can't open %s: %s", s.Name, doctor.FixCommand), nil
 		}
-		lack, err := host.Lacks(d)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !lack.None() {
-			return nil, fmt.Errorf("can't open %s: sudo homestead fix", s.Name), nil
-		}
-		lines = append(lines, devices.Lines(s, d)...)
+		lines = append(lines, devices.Lines(s, v.device)...)
 	}
 	return lines, nil, nil
+}
+
+// DevicesCheck is the Doctor's check of the devices that shares name, which
+// the node's containers use: it is shown only if there are some. It reaches
+// deviceLines' verdict on each, so that it fails when a container would be
+// refused. Found says the first that applies: no device group is mapped; a
+// device the group can't open, with the fix; a device not here; any other
+// refusal; a host that can't be read.
+func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (doctor.Check, bool) {
+	if len(shares) == 0 {
+		return doctor.Check{}, false
+	}
+	c := doctor.Check{Name: "Devices"}
+	if e.h.Load() == 0 {
+		c.Found, c.Fix = "no device group", doctor.InstallCommand
+		return c, true
+	}
+	verdicts, err := e.judge(shares)
+	if err != nil {
+		c.Found = err.Error()
+		return c, true
+	}
+	var closed, absent []string
+	var other error
+	for i, s := range shares {
+		v := verdicts[i]
+		switch {
+		case errors.Is(v.find, devices.ErrAbsent):
+			absent = append(absent, s.Name)
+		case v.find != nil:
+			other = cmp.Or(other, v.find)
+		case !v.lack.None():
+			closed = append(closed, s.Name)
+		}
+	}
+	switch {
+	case len(closed) > 0:
+		c.Found, c.Fix = "can't open "+strings.Join(closed, ", "), doctor.FixCommand
+	case len(absent) > 0:
+		c.Found = strings.Join(absent, ", ") + " missing"
+	case other != nil:
+		c.Found = other.Error()
+	default:
+		c.OK = true
+		c.Found = strings.Join(shareNames(shares), ", ")
+	}
+	return c, true
+}
+
+func shareNames(shares []devices.Share) []string {
+	names := make([]string, len(shares))
+	for i, s := range shares {
+		names[i] = s.Name
+	}
+	return names
 }
 
 // Remove stops the container's unit, deletes its file and its two log files.

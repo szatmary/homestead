@@ -210,6 +210,13 @@ func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
 	return LowPorts(list, r.portStart(ctx))
 }
 
+// DevicesCheck is the Doctor's check of the devices the current list's
+// containers use (Engine.DevicesCheck); shown is false if they use none.
+func (r *Reconciler) DevicesCheck(ctx context.Context) (check doctor.Check, shown bool) {
+	shares, _ := r.Shares()
+	return r.engine.DevicesCheck(ctx, shares)
+}
+
 // portStart reads the lowest port this node's processes may listen on. One
 // it cannot read is logged, and taken as defaultPortStart.
 func (r *Reconciler) portStart(ctx context.Context) uint16 {

@@ -685,3 +685,25 @@ func TestLocalDevicesWaitsForTheList(t *testing.T) {
 		t.Errorf("Devices after an empty list = %v, %v; want no shares", resp, err)
 	}
 }
+
+// The Doctor's checks include Devices when the list names a share, and not
+// when it names none.
+func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		runTask(t, "the doctor", core.runDoctor)
+		synctest.Wait()
+		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
+			t.Errorf("with no share in the list, the Doctor's checks are %+v, want %+v", got, want)
+		}
+		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
+		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
+		fake.Advance(DoctorInterval)
+		synctest.Wait()
+		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
+		if got := core.latestChecks(); !reflect.DeepEqual(got, want) {
+			t.Errorf("with a share in the list, the Doctor's checks are %+v, want %+v", got, want)
+		}
+	})
+}

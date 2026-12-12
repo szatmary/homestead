@@ -57,6 +57,9 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		default:
 		}
 		checks := append(c.cfg.Engine.Checks(ctx), c.reconciler.LowPortsCheck(ctx))
+		if devs, shown := c.reconciler.DevicesCheck(ctx); shown {
+			checks = append(checks, devs)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
