@@ -126,6 +126,9 @@ func TestDeviceFixes(t *testing.T) {
 		{"a revoke without setfacl", devices.Fix{Revoke: full.Revoke}, debian, true, false, true, []Fix{aclByApt, {
 			Check: "Devices", Found: "access left on unshared devices", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
 		}}},
+		{"a revoke that leaves no named entry", devices.Fix{Revoke: full.Revoke, Bare: full.Revoke}, debian, true, true, true, []Fix{{
+			Check: "Devices", Found: "access left on unshared devices", Commands: [][]string{rules.Commands[0], {"setfacl", "-b", "/dev/bus/usb/001/004"}},
+		}}},
 		{"nothing", devices.Fix{}, debian, true, false, false, nil},
 	} {
 		if got := DeviceFixes(tc.f, []byte(tc.release), tc.group, tc.setfacl, tc.ctk); !reflect.DeepEqual(got, tc.want) {

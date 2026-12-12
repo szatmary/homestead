@@ -33,6 +33,9 @@ type Fix struct {
 	// Revoke holds the /dev nodes whose entry is to go: no share gives
 	// their device.
 	Revoke []string
+	// Bare holds those of Revoke whose ACL holds no other named entry: they
+	// are left with none at all, not with a mask alone.
+	Bare []string
 	// CDI holds the UUIDs, "GPU-…", of the NVIDIA GPUs that no CDI spec
 	// names.
 	CDI []string
@@ -119,6 +122,12 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 				f.Lines = append(f.Lines, err.Error())
 			case granted:
 				f.Revoke = append(f.Revoke, n.Path)
+				bare, err := h.OnlyGroup(n.Path)
+				if err != nil {
+					f.Lines = append(f.Lines, err.Error())
+				} else if bare {
+					f.Bare = append(f.Bare, n.Path)
+				}
 			}
 		}
 	}

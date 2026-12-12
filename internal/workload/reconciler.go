@@ -211,10 +211,24 @@ func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
 }
 
 // DevicesCheck is the Doctor's check of the devices the current list's
-// containers use (Engine.DevicesCheck); shown is false if they use none.
+// containers use (Engine.DevicesCheck); shown is false if they use none. A
+// failure names the containers that use a share that fails, sorted: those
+// alone are held back.
 func (r *Reconciler) DevicesCheck(ctx context.Context) (check doctor.Check, shown bool) {
 	shares, _ := r.Shares()
-	return r.engine.DevicesCheck(ctx, shares)
+	check, failing, shown := r.engine.DevicesCheck(ctx, shares)
+	if check.OK || len(failing) == 0 {
+		return check, shown
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.list {
+		if slices.ContainsFunc(s.Devices, func(d devices.Share) bool { return slices.Contains(failing, d.Name) }) {
+			check.Containers = append(check.Containers, s.Name)
+		}
+	}
+	slices.Sort(check.Containers)
+	return check, shown
 }
 
 // portStart reads the lowest port this node's processes may listen on. One

@@ -227,8 +227,9 @@ type Engine interface {
 	PortStart(ctx context.Context) (uint16, error)
 	// DevicesCheck is the Doctor's check of shares, the devices the node's
 	// containers use: whether each is here and the device group can open
-	// it. It is shown only if there are shares.
-	DevicesCheck(ctx context.Context, shares []devices.Share) (check doctor.Check, shown bool)
+	// it. It is shown only if there are shares; failing names those that
+	// fail it, in order.
+	DevicesCheck(ctx context.Context, shares []devices.Share) (check doctor.Check, failing []string, shown bool)
 	// StartStorageClient makes the storage-client run as a unit of its own,
 	// which holds the mounts of paired storage (Storage): it writes the
 	// unit, reloading if it changed, starts it if it isn't running, and

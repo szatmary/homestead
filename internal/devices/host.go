@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -114,10 +115,37 @@ func firstField(sys fs.FS, name string) (field string, ok bool, err error) {
 const (
 	aclVersion   = 2
 	aclEntrySize = 8
+	aclUser      = 0x02 // a named user's entry
 	aclGroup     = 0x08 // a named group's entry
 	aclMask      = 0x10 // the most that any named entry or the owning group gets
 	aclRW        = 6    // read 4, write 2
 )
+
+// aclRecord is one entry of a node's ACL.
+type aclRecord struct {
+	tag, perm uint16
+	id        uint32
+}
+
+// entries reads node's ACL: none if it has none. Its error, a line of the
+// fix, names the node.
+func (h Host) entries(node string) ([]aclRecord, error) {
+	acl, err := h.acl(node)
+	if err != nil {
+		return nil, fmt.Errorf("can't read %s's ACL: %w", node, err)
+	}
+	if acl == nil {
+		return nil, nil
+	}
+	if len(acl) < 4 || (len(acl)-4)%aclEntrySize != 0 || binary.LittleEndian.Uint32(acl) != aclVersion {
+		return nil, fmt.Errorf("can't read %s's ACL: malformed", node)
+	}
+	var entries []aclRecord
+	for e := acl[4:]; len(e) > 0; e = e[aclEntrySize:] {
+		entries = append(entries, aclRecord{binary.LittleEndian.Uint16(e), binary.LittleEndian.Uint16(e[2:]), binary.LittleEndian.Uint32(e[4:])})
+	}
+	return entries, nil
+}
 
 // Granted says whether node gives Group read and write through its ACL: an
 // entry for Group, and the mask, if there is one, both allow them. A host
@@ -127,29 +155,35 @@ func (h Host) Granted(node string) (bool, error) {
 	if h.Group == 0 {
 		return false, nil
 	}
-	acl, err := h.acl(node)
+	entries, err := h.entries(node)
 	if err != nil {
-		return false, fmt.Errorf("can't read %s's ACL: %w", node, err)
-	}
-	if acl == nil {
-		return false, nil
-	}
-	if len(acl) < 4 || (len(acl)-4)%aclEntrySize != 0 || binary.LittleEndian.Uint32(acl) != aclVersion {
-		return false, fmt.Errorf("can't read %s's ACL: malformed", node)
+		return false, err
 	}
 	group, mask := false, true
-	for e := acl[4:]; len(e) > 0; e = e[aclEntrySize:] {
-		tag, perm, id := binary.LittleEndian.Uint16(e), binary.LittleEndian.Uint16(e[2:]), binary.LittleEndian.Uint32(e[4:])
-		switch tag {
+	for _, e := range entries {
+		switch e.tag {
 		case aclGroup:
-			if id == h.Group && perm&aclRW == aclRW {
+			if e.id == h.Group && e.perm&aclRW == aclRW {
 				group = true
 			}
 		case aclMask:
-			mask = perm&aclRW == aclRW
+			mask = e.perm&aclRW == aclRW
 		}
 	}
 	return group && mask, nil
+}
+
+// OnlyGroup says whether Group's is the only named entry of node's ACL, so
+// that taking it away leaves the ACL nothing to hold: setfacl -x would leave
+// the mask, and the node an extended ACL still.
+func (h Host) OnlyGroup(node string) (bool, error) {
+	entries, err := h.entries(node)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(entries, func(e aclRecord) bool {
+		return e.tag == aclUser || (e.tag == aclGroup && e.id != h.Group)
+	}), nil
 }
 
 // Lack is what a host lacks for a container to open a device.

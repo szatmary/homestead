@@ -993,30 +993,34 @@ func TestDevicesCheck(t *testing.T) {
 		h      uint32
 		shares []devices.Share
 		want   *doctor.Check
+		failed []string // the shares that fail
 	}{
-		{"no shares", gpuOnly, granted, 5000, nil, nil},
-		{"openable", gpuOnly, granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu"}},
-		{"two openable", both, granted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu, sdr"}},
-		{"not open", gpuOnly, notGranted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}},
-		{"two not open", both, notGranted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu, sdr", Fix: doctor.FixCommand}},
-		{"no group", gpuOnly, granted, 0, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "no device group", Fix: doctor.InstallCommand}},
-		{"absent", deviceRoot(), granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "gpu missing"}},
+		{"no shares", gpuOnly, granted, 5000, nil, nil, nil},
+		{"openable", gpuOnly, granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu"}, nil},
+		{"two openable", both, granted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu, sdr"}, nil},
+		{"not open", gpuOnly, notGranted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}, []string{"gpu"}},
+		{"two not open", both, notGranted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu, sdr", Fix: doctor.FixCommand}, []string{"gpu", "sdr"}},
+		{"no group", gpuOnly, granted, 0, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "no device group", Fix: doctor.InstallCommand}, []string{"gpu"}},
+		{"absent", deviceRoot(), granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "gpu missing"}, []string{"gpu"}},
 		{"absent and not open", both, func(p string) ([]byte, error) {
 			if strings.Contains(p, "renderD128") {
 				return notGranted(p)
 			}
 			return granted(p)
-		}, 5000, []devices.Share{gpuShare, {Name: "ups", Node: sdrShare.Node, Path: "no/such/path"}}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}},
+		}, 5000, []devices.Share{gpuShare, {Name: "ups", Node: sdrShare.Node, Path: "no/such/path"}}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}, []string{"gpu", "ups"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, tc.acl)
 			e.h.Store(tc.h)
-			got, shown := e.DevicesCheck(t.Context(), tc.shares)
+			got, failed, shown := e.DevicesCheck(t.Context(), tc.shares)
 			if shown != (tc.want != nil) {
 				t.Fatalf("DevicesCheck shown = %v, want %v", shown, tc.want != nil)
 			}
 			if tc.want != nil && !got.Equal(*tc.want) {
 				t.Errorf("DevicesCheck = %+v, want %+v", got, *tc.want)
+			}
+			if !slices.Equal(failed, tc.failed) {
+				t.Errorf("DevicesCheck's failing shares = %v, want %v", failed, tc.failed)
 			}
 		})
 	}

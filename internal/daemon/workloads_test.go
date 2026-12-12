@@ -705,5 +705,16 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 		if got := core.latestChecks(); !reflect.DeepEqual(got, want) {
 			t.Errorf("with a share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}
+		engineOf(core).SetFailingShares("gpu")
+		fake.Advance(DoctorInterval)
+		synctest.Wait()
+		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"jellyfin"}}
+		checks := core.latestChecks()
+		if got := checks[len(checks)-1]; !got.Equal(failed) {
+			t.Errorf("with the gpu failing, the Doctor's Devices check is %+v, want %+v", got, failed)
+		}
+		if blocking, ok := doctor.Blocking(checks); ok {
+			t.Errorf("the node is blocked by %+v, want only jellyfin held back", blocking)
+		}
 	})
 }

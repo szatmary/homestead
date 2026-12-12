@@ -1399,3 +1399,32 @@ func TestRemovesBeforeReleasingStorage(t *testing.T) {
 		}
 	})
 }
+
+// The Devices check names the containers whose shares fail, and those alone:
+// the node holds the others back by no check, and runs them.
+func TestReconcilerDevicesCheckNamesContainersOfFailingShares(t *testing.T) {
+	c := clock.NewFake(t0)
+	e := workloadtest.New(c)
+	r := workload.NewReconciler(e, workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
+	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	ups := devices.Share{Name: "ups", Node: node, Vendor: "051d", Product: "0002"}
+	a, b, plain := spec("a", 1), spec("b", 1), spec("c", 1)
+	a.Devices, b.Devices = []devices.Share{gpu}, []devices.Share{ups}
+	r.SetList([]workload.Spec{b, plain, a})
+
+	e.SetFailingShares("gpu")
+	got, shown := r.DevicesCheck(t.Context())
+	if !shown || got.OK || !slices.Equal(got.Containers, []string{"a"}) {
+		t.Errorf("with the gpu failing, DevicesCheck = %+v, %v; want a failure naming a", got, shown)
+	}
+	if blocking, ok := doctor.Blocking([]doctor.Check{got}); ok {
+		t.Errorf("Blocking = %+v, want the node not blocked", blocking)
+	}
+
+	e.SetFailingShares("gpu", "ups")
+	got, _ = r.DevicesCheck(t.Context())
+	if !slices.Equal(got.Containers, []string{"a", "b"}) {
+		t.Errorf("with both failing, DevicesCheck names %v, want a and b", got.Containers)
+	}
+}

@@ -250,3 +250,26 @@ func TestPlanFixUnchanged(t *testing.T) {
 		t.Errorf("with no shares and an empty file, the rules are %q, want none", f.Rules)
 	}
 }
+
+// A revoked node whose ACL holds no other named entry is Bare: setfacl -x
+// would leave its mask, and so an extended ACL, behind. One with another
+// named user or group keeps theirs, so is not.
+func TestPlanFixRevokesBareOnlyWhenNothingElseIsNamed(t *testing.T) {
+	withUser := xattr(
+		aclEntry{tagUserObj, permRW, noID},
+		aclEntry{tagUser, permRW, 1000},
+		aclEntry{tagGroupObj, permRW, noID},
+		aclEntry{tagGroup, permRW, devicesGID},
+		aclEntry{tagMask, permRW, noID},
+		aclEntry{tagOther, 0, noID},
+	)
+	h := Host{Group: devicesGID, acl: acls(map[string][]byte{"/dev/gpiochip0": granted(), "/dev/ttyS1": withUser})}
+	console := Device{Kind: KindSerial, Name: "serial8250", Path: "platform/serial8250", Refused: "this machine's console", Withheld: []Node{{"/dev/ttyS1", "tty"}}}
+	f := PlanFix(nil, []Device{gpiochip, console}, h, nil)
+	if want := []string{"/dev/gpiochip0", "/dev/ttyS1"}; !slices.Equal(f.Revoke, want) {
+		t.Fatalf("Revoke = %q, want %q", f.Revoke, want)
+	}
+	if want := []string{"/dev/gpiochip0"}; !slices.Equal(f.Bare, want) {
+		t.Errorf("Bare = %q, want %q", f.Bare, want)
+	}
+}
