@@ -29,7 +29,7 @@ func TestFind(t *testing.T) {
 		want string
 	}{
 		{"two matches", []Device{sdr, moved}, "sdr matches 2 devices here"},
-		{"refused", []Device{refused}, "sdr: can't be shared: a keyboard or mouse"},
+		{"refused", []Device{refused}, "sdr: can't be used in containers: a keyboard or mouse"},
 	} {
 		if _, err := share.Find(tc.list); err == nil || err.Error() != tc.want {
 			t.Errorf("Find, %s = %v, want %q", tc.name, err, tc.want)

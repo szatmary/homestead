@@ -26,7 +26,7 @@ func (s Share) Find(list []Device) (Device, error) {
 	case len(found) > 1:
 		return Device{}, fmt.Errorf("%s matches %d devices here", s.Name, len(found))
 	case found[0].Refused != "":
-		return Device{}, fmt.Errorf("%s: can't be shared: %s", s.Name, found[0].Refused)
+		return Device{}, fmt.Errorf("%s: can't be used in containers: %s", s.Name, found[0].Refused)
 	}
 	return found[0], nil
 }

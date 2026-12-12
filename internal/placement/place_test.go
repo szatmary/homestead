@@ -105,6 +105,52 @@ func TestPlaceAll(t *testing.T) {
 	wantReason(t, d, 5, "can't run here: the image has no linux/arm64 build")
 }
 
+// A number of copies has spares: the eligible nodes the decision did not
+// choose that could take a copy, in node order. An offline node, a blocked
+// one, one where a later container's copy holds a port, and the node Move
+// leaves out are none. A container on every node has none.
+func TestPlaceSpares(t *testing.T) {
+	off := node(3)
+	off.Connected, off.DisconnectedFor = false, time.Minute
+	blocked := node(4)
+	blocked.Blocked = "Podman: not installed"
+	mac := node(6)
+	mac.OS = "darwin"
+	nodes := []Node{node(1), node(2), off, blocked, node(5), mac, node(7)}
+	port := []quadlet.HostPort{{Port: 8080, Proto: "tcp"}}
+	c := ctr("a", 0, 1)
+	c.Ports, c.Assigned = port, ids(1)
+	later := ctr("b", 1, 1)
+	later.Ports, later.Assigned, later.Placement.Nodes = port, ids(5), ids(5)
+
+	d := Place(nodes, []Container{c, later})["a"]
+	wantNodes(t, d, 1)
+	if want := ids(2, 7); !slices.Equal(d.Spares, want) {
+		t.Errorf("spares = %v, want %v", d.Spares, want)
+	}
+
+	c.Exclude = id(1)
+	d = Place(nodes, []Container{c, later})["a"]
+	wantNodes(t, d, 2)
+	if want := ids(7); !slices.Equal(d.Spares, want) {
+		t.Errorf("with node 1 left out by Move, spares = %v, want %v", d.Spares, want)
+	}
+
+	c.Exclude = uuid.Nil
+	added := ctr("c", 2, 1)
+	added.Ports, added.Placement.Nodes = port, ids(7)
+	d = Place(nodes, []Container{c, later, added})["a"]
+	if want := ids(2); !slices.Equal(d.Spares, want) {
+		t.Errorf("with a later container placed on node 7 this pass, spares = %v, want %v", d.Spares, want)
+	}
+
+	all := ctr("all", 0, 0)
+	all.Placement.All = true
+	if d := Place([]Node{node(1), node(2)}, []Container{all})["all"]; d.Spares != nil {
+		t.Errorf("a container on every node has spares %v, want none", d.Spares)
+	}
+}
+
 func TestPlaceNodesList(t *testing.T) {
 	c := ctr("a", 0, 1)
 	c.Placement.Nodes = ids(2)

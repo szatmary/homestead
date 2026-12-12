@@ -304,11 +304,12 @@ service NodesService {
   //     a canonical UUID
   //   the node's latest report has no device at path:       NotFound
   //     "no device at <path> on this node"
-  //   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+  //   the device is refused:                                FailedPrecondition
+  //     "can't be used in containers: <reason>"
   //   a share already matches the device on that node:      AlreadyExists
-  //     "this device is already shared as <name>"
+  //     "this device is already named <name>"
   //   another device is shared under name:                  AlreadyExists
-  //     "a device is already shared as <name>"
+  //     "the name <name> is taken"
   //   no leader is known                                    Unavailable
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
@@ -320,7 +321,7 @@ service NodesService {
   //   Outcome                                               Code
   //   unshared                                              OK
   //   no device is shared under name:                       NotFound
-  //     "no device is shared as <name>"
+  //     "no device named <name>"
   //   no leader is known                                    Unavailable
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
@@ -422,8 +423,8 @@ message NodeDevice {
   Device device = 1; // unset for a share that matches no device
   string share = 2; // the name it is shared under; empty if it isn't shared
   repeated string used_by = 3; // the containers whose definition names the share, ordered by name
-  // What the page says of it, such as "can't be shared: a disk" or
-  // "waiting for the device"; empty for nothing.
+  // What the page says of it, such as "can't be used in containers: a
+  // disk" or "waiting for the device"; empty for nothing.
   string note = 4;
 }
 
@@ -863,8 +864,8 @@ message Workload {
   // The image's platforms, as last read. Where the image's platforms have not
   // been read yet (the leader has not made its first pass over the container,
   // or its first read is pending), platforms_read is unset and so are
-  // platforms_error, platforms, nodes and unplaced: that is "not read yet",
-  // not "can't run anywhere".
+  // platforms_error, platforms, nodes, unplaced and spares: that is "not read
+  // yet", not "can't run anywhere".
   repeated WorkloadPlatform platforms = 8;
   // Why the last read of the platforms failed; empty if it worked. The
   // platforms in use, if any, are the last list that was read.
@@ -881,6 +882,22 @@ message Workload {
   // The lines of the file that Homestead ignores, with the note for each, in
   // line order.
   repeated WorkloadProblem ignored = 13;
+  // For a number of copies: the nodes a copy could move to if its node went
+  // down, as the leader's assignment gives them, ordered as nodes is. Unset
+  // for a container on every node, while the image's platforms have not
+  // been read, and while the assignment predates the list.
+  WorkloadSpares spares = 14;
+}
+
+// WorkloadSpares is the APPROVED nodes a container's copy could move to.
+message WorkloadSpares {
+  repeated WorkloadSpare nodes = 1;
+}
+
+// WorkloadSpare is one node a container's copy could move to.
+message WorkloadSpare {
+  string node_id = 1; // the node's UUID, canonical text
+  string node_name = 2;
 }
 
 // WorkloadPlatform is one build of an image.

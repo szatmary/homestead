@@ -20,10 +20,11 @@ const kfdDir = "/sys/devices/virtual/kfd/kfd"
 
 // Fix is what sudo homestead fix does for a node's shares (PlanFix).
 type Fix struct {
-	// Gives say what each share that gives its device gives, and Lines why
-	// each other share gives nothing, or what couldn't be read, each in the
-	// order of the shares' names.
-	Gives, Lines []string
+	// Gives holds each share that gives its device, and Lines say why each
+	// other share gives nothing, or what couldn't be read, each in the order
+	// of the shares' names.
+	Gives []Give
+	Lines []string
 	// Rules is the rules file's new text; nil when the file is right
 	// already.
 	Rules []byte
@@ -38,6 +39,12 @@ type Fix struct {
 	CDI []string
 	// Booleans holds the SELinux booleans to turn on, sorted.
 	Booleans []string
+}
+
+// Give is a share that gives its device, and the line that says what it
+// gives: "gpu: give Homestead's containers the Intel GPU (pci0000:00/…)".
+type Give struct {
+	Share, Line string
 }
 
 // PlanFix plans what sudo homestead fix does for shares, those that this
@@ -79,7 +86,10 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		for _, n := range d.Nodes {
 			held[n.Path] = true
 		}
-		f.Gives = append(f.Gives, fmt.Sprintf("%s: give Homestead's containers the %s (%s)", s.Name, d.Name, identity(s)))
+		f.Gives = append(f.Gives, Give{
+			Share: s.Name,
+			Line:  fmt.Sprintf("%s: give Homestead's containers the %s (%s)", s.Name, d.Name, identity(s)),
+		})
 		if matches := rule(s, d); matches != nil {
 			rules.WriteString("\n# " + s.Name + "\n")
 			for _, m := range matches {

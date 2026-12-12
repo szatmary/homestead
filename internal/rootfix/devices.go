@@ -1,7 +1,7 @@
 package rootfix
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/szatmary/homestead/internal/devices"
 )
@@ -35,9 +35,13 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 			}
 			acts = append(acts, fix)
 		}
-		fix := Fix{Check: devicesCheck, Found: fmt.Sprintf("rules for %d shared devices", len(f.Gives))}
-		if f.Gives == nil {
-			fix.Found = "access left on unshared devices"
+		fix := Fix{Check: devicesCheck, Found: "access left on devices no longer in containers"}
+		if f.Gives != nil {
+			names := make([]string, len(f.Gives))
+			for i, g := range f.Gives {
+				names[i] = g.Share
+			}
+			fix.Found = "rules for " + strings.Join(names, ", ")
 		}
 		if f.Rules != nil {
 			fix.Files = []File{{Path: devices.RulesPath, Text: f.Rules, Mode: 0o644}}
@@ -67,18 +71,14 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 		}
 		acts = append(acts, fix)
 	}
-	fixes := found(f.Lines)
-	if acts != nil {
-		fixes = append(fixes, found(f.Gives)...)
-	}
-	return append(fixes, acts...)
-}
-
-// found returns a Devices fix for each of lines, which only says it.
-func found(lines []string) []Fix {
 	var fixes []Fix
-	for _, line := range lines {
+	for _, line := range f.Lines {
 		fixes = append(fixes, Fix{Check: devicesCheck, Found: line})
 	}
-	return fixes
+	if acts != nil {
+		for _, g := range f.Gives {
+			fixes = append(fixes, Fix{Check: devicesCheck, Found: g.Line})
+		}
+	}
+	return append(fixes, acts...)
 }

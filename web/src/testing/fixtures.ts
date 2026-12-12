@@ -235,7 +235,7 @@ export function fixtureDevices(): NodeDevice[] {
         path: "virtual/watchdog/watchdog0",
         refused: "it can restart this machine",
       },
-      note: "can't be shared: it can restart this machine",
+      note: "can't be used in containers: it can restart this machine",
     }),
     create(NodeDeviceSchema, { share: "tuner", usedBy: ["tv"], note: "waiting for the device" }),
   ];

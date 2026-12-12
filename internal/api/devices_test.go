@@ -95,9 +95,9 @@ func TestShareDevice(t *testing.T) {
 	wantCode(t, "a bad node ID", share("worker", camera.Path, "camera"), connect.CodeInvalidArgument, "")
 	wantCode(t, "no such device", share(self, camera.Path, "camera"), connect.CodeNotFound, "no device at "+camera.Path+" on this node")
 	wantCode(t, "a node not heard", share(uuid.NewString(), camera.Path, "camera"), connect.CodeNotFound, "no device at "+camera.Path+" on this node")
-	wantCode(t, "a refused device", share(self, dog.Path, "dog"), connect.CodeFailedPrecondition, "can't be shared: it can restart this machine")
-	wantCode(t, "a device shared", share(self, rtlSDR.Path, "radio"), connect.CodeAlreadyExists, "this device is already shared as sdr")
-	wantCode(t, "a name taken", share(worker.String(), camera.Path, "sdr"), connect.CodeAlreadyExists, "a device is already shared as sdr")
+	wantCode(t, "a refused device", share(self, dog.Path, "dog"), connect.CodeFailedPrecondition, "can't be used in containers: it can restart this machine")
+	wantCode(t, "a device shared", share(self, rtlSDR.Path, "radio"), connect.CodeAlreadyExists, "this device is already named sdr")
+	wantCode(t, "a name taken", share(worker.String(), camera.Path, "sdr"), connect.CodeAlreadyExists, "the name sdr is taken")
 	if got := len(n.shares(t)); got != 3 {
 		t.Errorf("after the refusals, the store holds %d shares, want 3", got)
 	}
@@ -121,7 +121,7 @@ func TestUnshareDevice(t *testing.T) {
 	if got := n.shares(t); len(got) != 0 {
 		t.Errorf("after UnshareDevice, the store holds %v", got)
 	}
-	wantCode(t, "UnshareDevice again", unshare("sdr"), connect.CodeNotFound, "no device is shared as sdr")
+	wantCode(t, "UnshareDevice again", unshare("sdr"), connect.CodeNotFound, "no device named sdr")
 }
 
 // A container's Device= must name a share when the container is saved.
@@ -132,7 +132,7 @@ func TestValueOfUnknownDevice(t *testing.T) {
 		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource("[Homestead]\nDevice=gpu\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")})
 		return err
 	}
-	wantCode(t, "Create naming no share", create(), connect.CodeInvalidArgument, "no device is shared as gpu")
+	wantCode(t, "Create naming no share", create(), connect.CodeInvalidArgument, "no device named gpu")
 	n.writeShare(t, devices.NewShare("gpu", n.id, intelGPU, nil))
 	if err := create(); err != nil {
 		t.Errorf("Create naming a share = %v, want nil", err)
@@ -190,7 +190,7 @@ func TestDeviceRows(t *testing.T) {
 	wantRows(t, "node-a's rows", deviceRows(a, listings, shares, users, names), []*pb.NodeDevice{
 		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"jellyfin", "plex"}},
 		{Device: devices.DeviceToProto(zigbee), Note: "stays on port 1-3: no serial number of its own"},
-		{Device: devices.DeviceToProto(dog), Note: "can't be shared: it can restart this machine"},
+		{Device: devices.DeviceToProto(dog), Note: "can't be used in containers: it can restart this machine"},
 		sdrRow,
 		{Share: "tuner", UsedBy: []string{"tv"}, Note: "waiting for the device"},
 	})

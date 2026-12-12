@@ -1,10 +1,11 @@
 <!-- The editor's Form tab (spec §6.2, §6.8, §5.10): a container's image,
      command, ports and environment variables, with add and remove buttons for
-     each port and variable; the shared devices it uses; where it runs: its copies, the nodes it may run
-     on, and, for a number of copies, what a copy does when its node goes
-     away; its paired storage: the paths kept on one Linux node; and,
-     read-only, the settings only in its file. It edits fields in place, and
-     calls onedit after every change. -->
+     each port and variable; the devices it uses, each with the nodes that
+     have it; where it runs: its copies, the nodes it may run on, each saying
+     why it can't, if so, and, for a number of copies, what a copy does when
+     its node goes away; its paired storage: the paths kept on one Linux node;
+     and, read-only, the settings only in its file. It edits fields in place,
+     and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
@@ -12,7 +13,7 @@
   import type { FormFields } from "../lib/draft.svelte";
   import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { listedUnnamed, unnamedNode } from "../lib/workload";
+  import { hasDevice, listedUnnamed, unnamedNode, whyCannotRun } from "../lib/workload";
 
   let {
     fields = $bindable(),
@@ -59,6 +60,15 @@
       .filter((name) => name !== "")
       .sort(),
   );
+
+  // The names of the nodes where a device shared under name is plugged in, in
+  // node order.
+  function havingDevice(name: string): string {
+    return approved
+      .filter((n) => hasDevice(n, name))
+      .map((n) => n.name)
+      .join(", ");
+  }
   // Their images run as the user in PGID, which the device's group is not.
   const LINUXSERVER = ["lscr.io/linuxserver/", "ghcr.io/linuxserver/", "docker.io/linuxserver/"];
   const needsPgid = $derived(fields.devices.length > 0 && LINUXSERVER.some((p) => fields.image.startsWith(p)));
@@ -108,8 +118,8 @@
 <!-- Every input's input event reaches onedit here, a checkbox's and a radio
      button's too, which a click fires before its change. A select's binding
      takes its value on change, so each select calls onedit then too. A radio
-     button or a checkbox is named by its title or node name, not by the
-     description or platform beside it. -->
+     button or a checkbox is named by its title, device name or node name,
+     not by the words beside it. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
   <label for="{uid}-image">{FIELD.image}</label>
   <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
@@ -161,22 +171,21 @@
   <fieldset>
     <legend>{FIELD.devices}</legend>
     <div class="chips">
-      {#each deviceNames as name (name)}
+      {#each deviceNames as name, i (name)}
+        {@const having = havingDevice(name)}
         <label class="choice chip">
           <input
             type="checkbox"
+            aria-labelledby="{uid}-device-{i}"
             checked={fields.devices.includes(name)}
             onchange={(event) => setUsed(name, event.currentTarget.checked)}
           />
-          <bdi>{name}</bdi>
+          <bdi id="{uid}-device-{i}">{name}</bdi>
+          {#if having !== ""}<span class="platform"><bdi>{having}</bdi></span>{/if}
         </label>
       {/each}
     </div>
-    {#if deviceNames.length === 0}
-      <p class="hint">no shared devices: share one on its node's page</p>
-    {:else}
-      <p class="hint">group 1023 in the container</p>
-    {/if}
+    {#if deviceNames.length === 0}<p class="hint">none: add one on its node's page</p>{/if}
     {#if needsPgid}<p class="hint">linuxserver.io images: set PGID=1023</p>{/if}
   </fieldset>
 
@@ -225,16 +234,23 @@
     <fieldset>
       <legend>{FIELD.nodes}</legend>
       <div class="chips">
+        <!-- A node that can't run the container as the form stands says why,
+             and can't be checked; one in the list already stays checked
+             until unchecked. -->
         {#each approved as node (node.id)}
+          {@const listed = fields.nodes.includes(node.id)}
+          {@const why = whyCannotRun(node, fields.devices)}
           <label class="choice chip">
             <input
               type="checkbox"
               aria-labelledby="{uid}-node-{node.id}"
-              checked={fields.nodes.includes(node.id)}
+              checked={listed}
+              disabled={why !== "" && !listed}
               onchange={(event) => setListed(node.id, event.currentTarget.checked)}
             />
             <bdi id="{uid}-node-{node.id}">{node.name}</bdi>
             <span class="platform">{nodePlatform(node.facts)}</span>
+            {#if why !== ""}<span class="cannot"><bdi>{why}</bdi></span>{/if}
           </label>
         {/each}
         {#each unnamed as id (id)}
@@ -393,7 +409,8 @@
     background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   }
 
-  .fields:disabled .choice {
+  .fields:disabled .choice,
+  .choice:has(input:disabled) {
     opacity: 0.6;
     cursor: default;
   }
@@ -462,6 +479,12 @@
   .platform {
     color: var(--muted);
     font-family: var(--mono);
+    font-size: 0.8125rem;
+  }
+
+  /* Why a node can't run the container. */
+  .cannot {
+    color: var(--warn-text);
     font-size: 0.8125rem;
   }
 

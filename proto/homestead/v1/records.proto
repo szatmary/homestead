@@ -154,6 +154,18 @@ message AssignmentRecord {
   // them when it placed the container: the nodes that run it need no device
   // records.
   repeated DeviceRecord devices = 9;
+  // For a number of copies whose image's platforms were read: the nodes a
+  // copy could move to, which the leader did not choose: eligible,
+  // connected, not blocked, no port held for another container, and not
+  // left out by Move. Unset for a container on every node, for one whose
+  // platforms were never read, and in a record written before spares were.
+  NodeIDs spares = 10;
+}
+
+// NodeIDs is a list of node IDs, canonical UUID text, in node order: a
+// message of its own, so that a record tells an empty list from none.
+message NodeIDs {
+  repeated string ids = 1;
 }
 
 // DeviceKind is what a device is, as a node reads it from sysfs.

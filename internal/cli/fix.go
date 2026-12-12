@@ -198,7 +198,7 @@ func (c *invocation) deviceFixes(records []*pb.DeviceRecord) ([]rootfix.Fix, err
 	for _, r := range records {
 		s, err := devices.ShareFromProto(r)
 		if err != nil {
-			fmt.Fprintf(c.out, "Devices: a share the daemon sent: %v\n", err)
+			fmt.Fprintf(c.out, "Devices: a device the daemon sent: %v\n", err)
 			continue
 		}
 		shares = append(shares, s)

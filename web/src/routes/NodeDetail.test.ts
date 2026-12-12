@@ -379,7 +379,7 @@ describe("NodeDetail", () => {
     it("is its own panel, right after Usage", async () => {
       await renderNode(LEADER_ID, withDevices());
       const panel = within(await screen.findByRole("region", { name: "Devices" }));
-      expect(panel.getByRole("button", { name: "Unshare… gpu" })).toBeTruthy();
+      expect(panel.getByRole("button", { name: "Stop… gpu" })).toBeTruthy();
       expect(panels()).toEqual(["Usage", "Devices", "Machine", "Settings", "Remove"]);
     });
 

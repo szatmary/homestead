@@ -37,6 +37,10 @@ func TestCheckAssignment(t *testing.T) {
 	badUnplaced.Unplaced[0].NodeId = "not-a-node"
 	badRemoved := good()
 	badRemoved.RemovedNodes = []string{"not-a-node"}
+	withSpares := good()
+	withSpares.Spares = &pb.NodeIDs{Ids: []string{uuid.New().String()}}
+	badSpare := good()
+	badSpare.Spares = &pb.NodeIDs{Ids: []string{"not-a-node"}}
 
 	runCheckCases(t, map[string]checkCase{
 		"node IDs that are UUIDs":        {r: assignmentRecord(t, "hello", good())},
@@ -47,6 +51,8 @@ func TestCheckAssignment(t *testing.T) {
 		"an unplaced node, no reason":    {r: assignmentRecord(t, "hello", noReason), wantErr: "reason"},
 		"an unplaced ID that is no UUID": {r: assignmentRecord(t, "hello", badUnplaced), wantErr: "not-a-node"},
 		"a removed ID that is no UUID":   {r: assignmentRecord(t, "hello", badRemoved), wantErr: "not-a-node"},
+		"spares":                         {r: assignmentRecord(t, "hello", withSpares)},
+		"a spare ID that is no UUID":     {r: assignmentRecord(t, "hello", badSpare), wantErr: "not-a-node"},
 		"a name in capitals":             {r: assignmentRecord(t, "Hello", good()), wantErr: "Hello"},
 		"the reserved name new":          {r: assignmentRecord(t, "new", good()), wantErr: "new"},
 		"a value that won't parse":       {r: store.Record{Key: store.Key{Kind: store.KindAssignment, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode assignment record"},

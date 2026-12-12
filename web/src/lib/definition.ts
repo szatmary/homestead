@@ -1,12 +1,9 @@
-// A container's definition shows on two tabs (spec §6.8): the form's fields,
-// and the file. The container's page shows them read-only, and the editor
-// edits either. Both name the form's fields, and some of their values, in the
-// words here.
+// A container's definition shows on two tabs (spec §6.8), which the editor
+// edits: the form's fields, and the file.
 
 export type Tab = "form" | "file";
 
-// The labels of the form's fields, which the editor's Form tab and the
-// container page's read-only one share.
+// The labels of the form's fields on the editor's Form tab.
 export const FIELD = {
   image: "Image",
   command: "Command",
@@ -22,7 +19,5 @@ export const FIELD = {
   paths: "Paths in the container",
 } as const;
 
-// What both tabs say for a container on every node, and for an empty node
-// list.
-export const EVERY_NODE = "every node";
+// What the Form tab says an empty node list means.
 export const ANY_NODE = "any node";

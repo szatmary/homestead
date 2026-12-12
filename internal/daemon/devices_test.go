@@ -102,8 +102,8 @@ func TestPlacementDevicesReasons(t *testing.T) {
 		{Share: "gpu", Node: a, Many: true},
 		{Share: "sdr", Waiting: "sdr matches 2 devices: node-a, node-b"},
 		{Share: "tuner", Waiting: "waiting for the device tuner"},
-		{Share: "zigbee", Waiting: "no device is shared as zigbee"},
-		{Share: "keys", Waiting: "keys: can't be shared: a keyboard or mouse"},
+		{Share: "zigbee", Waiting: "no device named zigbee"},
+		{Share: "keys", Waiting: "keys: can't be used in containers: a keyboard or mouse"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("placementDevices =\n%+v\nwant\n%+v", got, want)
@@ -130,8 +130,8 @@ func TestPlacerWritesAssignmentDevices(t *testing.T) {
 		if len(a.Nodes) != 0 || a.Devices != nil {
 			t.Errorf("with no share, the container is assigned to %v with the devices %+v, want neither", a.Nodes, a.Devices)
 		}
-		if got := a.Rec.GetUnplaced(); len(got) != 2 || got[0].GetReason() != "no device is shared as gpu" || got[1].GetReason() != "no device is shared as gpu" {
-			t.Errorf("with no share, the assignment gives the reasons %v, want no device is shared as gpu on both nodes", got)
+		if got := a.Rec.GetUnplaced(); len(got) != 2 || got[0].GetReason() != "no device named gpu" || got[1].GetReason() != "no device named gpu" {
+			t.Errorf("with no share, the assignment gives the reasons %v, want no device named gpu on both nodes", got)
 		}
 
 		gpu := devices.NewShare("gpu", core.ID(), intelGPU, nil)

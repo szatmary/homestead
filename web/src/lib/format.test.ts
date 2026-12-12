@@ -12,7 +12,7 @@ import {
   WorkloadPlatformSchema,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import {
   bytes,
@@ -21,10 +21,10 @@ import {
   clockTime,
   dateTime,
   deviceKindName,
+  deviceNameFor,
   diskUsage,
   diskWords,
   encryption,
-  failoverName,
   offline,
   fullestDisk,
   gpu,
@@ -340,14 +340,11 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("failoverName", () => {
-  it("says what a copy does when its node goes away", () => {
-    expect(failoverName(Failover.STAY)).toBe("wait for it");
-    expect(failoverName(Failover.MOVE)).toBe("move to another node");
-  });
-
-  it("refuses UNSPECIFIED, which the page never holds", () => {
-    expect(() => failoverName(Failover.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+describe("deviceNameFor", () => {
+  it("names a device by its kind, in lower case, with a dash for a space", () => {
+    expect(deviceNameFor(DeviceKind.GPU)).toBe("gpu");
+    expect(deviceNameFor(DeviceKind.TV_TUNER)).toBe("tv-tuner");
+    expect(deviceNameFor(DeviceKind.I2C)).toBe("i2c-bus");
   });
 });
 

@@ -393,6 +393,14 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 		for _, id := range sortedIDs(d.Unplaced) {
 			rec.Unplaced = append(rec.Unplaced, &pb.Unplaced{NodeId: id.String(), Reason: d.Unplaced[id]})
 		}
+		// Spares are set, none or some, for a number of copies the leader
+		// placed, so that a record tells "nowhere to go" from "not known".
+		if !w.Placement.All && rec.GetPlatformsRead() != nil {
+			rec.Spares = &pb.NodeIDs{}
+			for _, id := range d.Spares {
+				rec.Spares.Ids = append(rec.Spares.Ids, id.String())
+			}
+		}
 		for _, id := range w.Placement.Nodes {
 			if in.removed[id] {
 				rec.RemovedNodes = append(rec.RemovedNodes, id.String())

@@ -776,11 +776,12 @@ type NodesServiceClient interface {
 	//     a canonical UUID
 	//   the node's latest report has no device at path:       NotFound
 	//     "no device at <path> on this node"
-	//   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+	//   the device is refused:                                FailedPrecondition
+	//     "can't be used in containers: <reason>"
 	//   a share already matches the device on that node:      AlreadyExists
-	//     "this device is already shared as <name>"
+	//     "this device is already named <name>"
 	//   another device is shared under name:                  AlreadyExists
-	//     "a device is already shared as <name>"
+	//     "the name <name> is taken"
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
@@ -792,7 +793,7 @@ type NodesServiceClient interface {
 	//   Outcome                                               Code
 	//   unshared                                              OK
 	//   no device is shared under name:                       NotFound
-	//     "no device is shared as <name>"
+	//     "no device named <name>"
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
@@ -919,11 +920,12 @@ type NodesServiceHandler interface {
 	//     a canonical UUID
 	//   the node's latest report has no device at path:       NotFound
 	//     "no device at <path> on this node"
-	//   the device is refused: "can't be shared: <reason>"    FailedPrecondition
+	//   the device is refused:                                FailedPrecondition
+	//     "can't be used in containers: <reason>"
 	//   a share already matches the device on that node:      AlreadyExists
-	//     "this device is already shared as <name>"
+	//     "this device is already named <name>"
 	//   another device is shared under name:                  AlreadyExists
-	//     "a device is already shared as <name>"
+	//     "the name <name> is taken"
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
@@ -935,7 +937,7 @@ type NodesServiceHandler interface {
 	//   Outcome                                               Code
 	//   unshared                                              OK
 	//   no device is shared under name:                       NotFound
-	//     "no device is shared as <name>"
+	//     "no device named <name>"
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
