@@ -419,5 +419,20 @@ func TestCheckPairedStorage(t *testing.T) {
 }
 
 func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
-	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=")
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device=, PairedStorage= and PairedStorageNode=")
+}
+
+// Device= names a shared device. It repeats, each value a container name
+// named once, and needs Copies=1: a device is on one node.
+func TestDeviceKey(t *testing.T) {
+	for _, in := range []string{"[Homestead]\nDevice=gpu\nDevice=sdr\n", "[Homestead]\nCopies=1\nDevice=gpu\nDevice=sdr\n"} {
+		def, err := Check("x", container(in))
+		if err != nil || !slices.Equal(def.Devices, []string{"gpu", "sdr"}) {
+			t.Errorf("Check(%q) = %+v, %v; want the devices gpu, sdr", in, def.Devices, err)
+		}
+	}
+	problemAt(t, container("[Homestead]\nDevice=gpu\nDevice=gpu\n"), 3, "Device=gpu is named twice")
+	problemAt(t, container("[Homestead]\nCopies=2\nDevice=gpu\n"), 2, "Device= needs Copies=1")
+	problemAt(t, container("[Homestead]\nDevice=gpu\nCopies=all\n"), 3, "Device= needs Copies=1")
+	problemAt(t, container("[Homestead]\nDevice=Bad_Name\n"), 2, `Device=Bad_Name: container name "Bad_Name" may hold only lowercase letters, digits and -`)
 }

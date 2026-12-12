@@ -40,6 +40,17 @@ type Container struct {
 	PlatformsKnown bool                // false: never read, so the container is placed nowhere
 	Assigned       []uuid.UUID         // the current assignment, in order
 	Exclude        uuid.UUID           // a node that Move leaves out; uuid.Nil for none
+	Devices        []Device            // the shares its file names in Device=, in order
+}
+
+// Device is a share a container names, as the leader finds its device: on
+// Node, or, when Waiting says why, nowhere it can be used, with Node
+// uuid.Nil.
+type Device struct {
+	Share   string
+	Node    uuid.UUID
+	Waiting string // "" when the device is on Node
+	Many    bool   // many containers may use it at once; otherwise one, the earliest created
 }
 
 // Decision is where one container runs and why the other nodes do not.
@@ -74,6 +85,10 @@ type Decision struct {
 // list, Linux and the image's platforms. Those drops are seen here. A node a
 // later container drops for other reasons (Copies lowered, Exclude) still
 // holds its ports for this pass; the next pass settles it.
+//
+// A device that one container may use at a time goes to the first container,
+// in that order, that names it and is placed on a node: a later one that
+// names it is placed nowhere.
 func Place(nodes []Node, containers []Container) map[string]Decision {
 	nodes = slices.Clone(nodes)
 	slices.SortFunc(nodes, func(a, b Node) int { return bytes.Compare(a.ID[:], b.ID[:]) })
@@ -95,7 +110,8 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 			copies[id]++
 		}
 	}
-	claims := portClaims{} // host ports held by the containers placed so far
+	claims := portClaims{}      // host ports held by the containers placed so far
+	used := map[string]string{} // each device of one use that a container placed so far holds, by share: the container
 	out := make(map[string]Decision, len(order))
 	for i, c := range order {
 		for _, id := range distinct(c.Assigned) {
@@ -112,10 +128,17 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 				}
 			}
 		}
-		d := placeOne(nodes, c, copies, claims, later)
+		d := placeOne(nodes, c, copies, claims, later, used)
 		for _, id := range d.Nodes {
 			copies[id]++
 			claims.add(id, c)
+		}
+		if d.Nodes != nil {
+			for _, dev := range c.Devices {
+				if _, taken := used[dev.Share]; !taken && !dev.Many {
+					used[dev.Share] = c.Name
+				}
+			}
 		}
 		out[c.Name] = d
 	}
@@ -134,7 +157,7 @@ func distinct(ids []uuid.UUID) []uuid.UUID {
 }
 
 // placeOne places a single container. nodes are sorted by ID.
-func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later portClaims) Decision {
+func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later portClaims, used map[string]string) Decision {
 	if !c.PlatformsKnown {
 		return Decision{}
 	}
@@ -142,7 +165,7 @@ func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later
 	eligible := map[uuid.UUID]Node{}
 	reasons := map[uuid.UUID]string{}
 	for _, n := range nodes {
-		if why := whyNotEligible(n, c, claims); why != "" {
+		if why := whyNotEligible(n, c, claims, used); why != "" {
 			reasons[n.ID] = why
 		} else {
 			eligible[n.ID] = n

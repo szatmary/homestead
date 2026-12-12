@@ -14,6 +14,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/workload"
@@ -91,6 +93,52 @@ func TestHeartbeatCarriesDisk(t *testing.T) {
 				t.Errorf("decoded\n%+v\nwant\n%+v", got, hb)
 			}
 		})
+	}
+}
+
+// A heartbeat carries the sender's devices, which the table hands out as
+// copies of its own. A device of a kind this build doesn't know is left out,
+// and returned apart, for the Runner to log; one of no kind is refused.
+func TestHeartbeatCarriesDevices(t *testing.T) {
+	r := idle
+	r.Devices = []devices.Device{
+		{Kind: devices.KindGPU, Name: "Intel GPU", Path: "pci0000:00/0000:00:02.0", Vendor: "8086", Product: "46a6", Driver: "i915",
+			Nodes: []devices.Node{{Path: "/dev/dri/renderD128", Subsystem: "drm"}}},
+		{Kind: devices.KindUSB, Name: "RTL2838UHIDIR", Path: "pci0000:00/0000:00:14.0/usb1/1-2", Vendor: "0bda", Product: "2838", Serial: "00000001", Port: "1-2"},
+	}
+	hb := heartbeat(a, r, start)
+	got, unknown, err := decodeHeartbeat(wire(hb))
+	if err != nil || unknown != nil {
+		t.Fatalf("decodeHeartbeat = %v, %q", err, unknown)
+	}
+	if !reflect.DeepEqual(got, hb) {
+		t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+	}
+
+	m := wire(hb)
+	m.GetDevices()[1].Kind = 99
+	got, unknown, err = decodeHeartbeat(m)
+	if err != nil {
+		t.Fatalf("a heartbeat with a device kind this build does not know is refused: %v", err)
+	}
+	if len(got.Devices) != 1 || got.Devices[0].Name != "Intel GPU" {
+		t.Errorf("decoded devices %+v, want the GPU alone", got.Devices)
+	}
+	if want := []unknownValue{"device pci0000:00/0000:00:14.0/usb1/1-2 of kind 99"}; !slices.Equal(unknown, want) {
+		t.Errorf("the values this build does not know are %q, want %q", unknown, want)
+	}
+	m.GetDevices()[1].Kind = pb.DeviceKind_DEVICE_KIND_UNSPECIFIED
+	if _, _, err := decodeHeartbeat(m); err == nil || !strings.Contains(err.Error(), "devices[1]") {
+		t.Errorf("a device of no kind: err = %v, want one naming devices[1]", err)
+	}
+
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	p, _ := tb.Peer(a)
+	p.Devices[0].Name = "changed"
+	if again, _ := tb.Peer(a); again.Devices[0].Name != "Intel GPU" {
+		t.Fatalf("changing a returned Peer's devices changed the table: %+v", again.Devices)
 	}
 }
 

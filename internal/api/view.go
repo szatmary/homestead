@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
@@ -32,8 +33,8 @@ func (v clusterView) snapshot() *pb.ClusterSnapshot {
 }
 
 // view returns the cluster as this node sees it now: its nodes from its
-// store, and their standing from its store, its membership table and its
-// history.
+// store, and their standing and devices from its store, its membership table
+// and its history.
 func (s nodesService) view() (clusterView, error) {
 	st, table := s.node.Store(), s.node.Table()
 	recs, err := records.Nodes(st)
@@ -53,6 +54,9 @@ func (s nodesService) view() (clusterView, error) {
 		skewed:     map[string]bool{},
 	}
 	if sight.dataKey, _, err = records.Setting(st, records.SettingCurrentDataKey); err != nil {
+		return clusterView{}, err
+	}
+	if sight.devices, err = s.deviceSight(recs, sight.selfReport); err != nil {
 		return clusterView{}, err
 	}
 	for _, p := range table.Connected() {
@@ -110,6 +114,45 @@ type sight struct {
 	ports      map[uuid.UUID]string // the port of each node whose address this node knows
 	skewed     map[string]bool      // the ids of the nodes in a skewed pair
 	dataKey    string               // the id of the current data key; empty while the store names none
+	devices    deviceSight
+}
+
+// deviceSight is what a view's rows of devices are made from (deviceRows).
+type deviceSight struct {
+	listings []devices.Listing    // the devices that count (deviceListings)
+	shares   []devices.Share      // every share, by name
+	users    map[string][]string  // the containers whose definition names each share, by name
+	names    map[uuid.UUID]string // the name of each node
+}
+
+// deviceSight returns what the rows of the devices of recs' nodes are made
+// from, now: self is this node's own report.
+func (s nodesService) deviceSight(recs []*pb.NodeRecord, self membership.Report) (deviceSight, error) {
+	st := s.node.Store()
+	shares, err := records.Devices(st)
+	if err != nil {
+		return deviceSight{}, err
+	}
+	ws, err := records.Workloads(st)
+	if err != nil {
+		return deviceSight{}, err
+	}
+	d := deviceSight{listings: s.deviceListings(recs, self), shares: shares, users: map[string][]string{}, names: map[uuid.UUID]string{}}
+	for _, w := range ws {
+		for _, name := range w.Devices {
+			d.users[name] = append(d.users[name], w.Name)
+		}
+	}
+	for _, rec := range recs {
+		// records.Nodes checked that the id is a UUID in canonical form.
+		d.names[uuid.MustParse(rec.GetId())] = rec.GetName()
+	}
+	return d, nil
+}
+
+// rows returns node's rows of devices (deviceRows).
+func (d deviceSight) rows(node uuid.UUID) []*pb.NodeDevice {
+	return deviceRows(node, d.listings, d.shares, d.users, func(id uuid.UUID) string { return d.names[id] })
 }
 
 // nodeOf returns the node whose record is rec, as this node sees it in
@@ -170,6 +213,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 		}
 	}
 	n.InProbation = n.Ranked && n.Connected && !n.Eligible && !n.Skewed && !n.MissingDataKey
+	n.Devices = sight.devices.rows(id)
 	return n, nil
 }
 

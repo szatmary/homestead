@@ -517,6 +517,17 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 	}
 }
 
+// A container's spec carries the shares its assignment holds.
+func TestAssignedToCarriesDevices(t *testing.T) {
+	me := uuid.New()
+	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
+	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
+	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
+		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
+	}
+}
+
 // A failed check that names containers blocks those containers on its node,
 // not the node: the placer does not take the node as blocked for it.
 func TestPlacerIgnoresAContainersCheck(t *testing.T) {

@@ -119,10 +119,12 @@ func (c *Core) runRole(ctx context.Context) error {
 	c.listening.happened()
 
 	// The port serves from as soon as it listens, and waits for nothing
-	// else. The heartbeats, which carry this node's usage (heartbeatStatus),
-	// wait for its first sample, which usage sampling takes at once, and
-	// which a GPU's reading may make slow: the runner's own, and a peer's
-	// that this node answers (afterFirstSample).
+	// else. The heartbeats, which carry this node's usage and devices
+	// (heartbeatStatus), wait for its first usage sample and its first read
+	// of its devices, which their own tasks take at once (heartbeatReady):
+	// the runner's own (sendHeartbeats), and a peer's that this node
+	// answers (afterHeartbeatReady). A GPU's reading may make the sample
+	// slow.
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.peerClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h))
@@ -139,18 +141,9 @@ func (c *Core) runRole(ctx context.Context) error {
 		}
 		return nil
 	})
-	tasks.start("the heartbeat runner", func() error {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-c.sampled.done():
-		}
-		if err := runner.Run(ctx); ctx.Err() == nil {
-			return err
-		}
-		return nil
-	})
+	tasks.start("the heartbeat runner", func() error { return c.sendHeartbeats(ctx, runner) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
+	tasks.start("devices", func() error { return c.sampleDevices(ctx) })
 	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
@@ -235,8 +228,8 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
 //
-// A peer's Heartbeat waits for this node's first usage sample, which the
-// answer carries (afterFirstSample); no other call does.
+// A peer's Heartbeat waits for what the answer carries
+// (afterHeartbeatReady); no other call does.
 //
 // Every node call needs a certificate valid now, but RenewCert: a node whose
 // certificate expired while it was off renews with it (spec §9). The TLS
@@ -262,7 +255,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	services.Handle("/", publicMux)
 	nodeMux := http.NewServeMux()
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
-	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterFirstSample(services)))
+	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterHeartbeatReady(services)))
 	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,20 +267,46 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	})
 }
 
-// afterFirstSample serves a call with next once this node has its first
-// usage sample, which a heartbeat's answer carries (heartbeatStatus): a
-// peer's heartbeat that comes sooner, as the port serves before the sample
-// is taken, waits for it. A call whose context ends first, as the run's
-// does when it stops, is refused, as Unavailable.
-func (c *Core) afterFirstSample(next http.Handler) http.Handler {
+// afterHeartbeatReady serves a call with next once this node has what a
+// heartbeat's answer carries (heartbeatReady): a peer's heartbeat that
+// comes sooner, as the port serves before it is ready, waits for it. A
+// call whose context ends first, as the run's does when it stops, is
+// refused, as Unavailable.
+func (c *Core) afterHeartbeatReady(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-c.sampled.done():
-			next.ServeHTTP(w, r)
-		case <-r.Context().Done():
-			http.Error(w, "daemon: this node stopped before it had its first usage sample, which its heartbeat carries", http.StatusServiceUnavailable)
+		if !c.heartbeatReady(r.Context()) {
+			http.Error(w, "daemon: this node stopped before it had what its heartbeat carries", http.StatusServiceUnavailable)
+			return
 		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+// sendHeartbeats runs runner, until ctx ends, once this node has what its
+// heartbeats carry (heartbeatReady).
+func (c *Core) sendHeartbeats(ctx context.Context, runner *membership.Runner) error {
+	if !c.heartbeatReady(ctx) {
+		return nil
+	}
+	if err := runner.Run(ctx); ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// heartbeatReady waits until this node has what its heartbeats carry: its
+// first usage sample (sampled), and the outcome of its first read of its
+// devices, which may have failed (devicesRead). It reports false if ctx ends
+// first.
+func (c *Core) heartbeatReady(ctx context.Context) bool {
+	for _, e := range []*event{c.sampled, c.devicesRead} {
+		select {
+		case <-e.done():
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 // peerService is PeerService as this node serves it: a worker's
@@ -442,7 +461,8 @@ func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
 }
 
 // heartbeatStatus is this node's Status as its heartbeats carry it
-// (selfStatus), with its latest usage, which they wait for (sampled).
+// (selfStatus), with its latest usage, which they wait for
+// (heartbeatReady).
 func (c *Core) heartbeatStatus() membership.Status {
 	s := c.selfStatus()
 	s.Usage = c.latestUsage()
@@ -476,15 +496,16 @@ func (c *Core) selfStatus() membership.Status {
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
+	s.Devices = c.latestDevices()
 	return s
 }
 
 // watchStore takes in every record stored while the node runs (applied),
 // until ctx ends. It wakes housekeeping after each change to a node,
 // workload or paired record, or a key wrap, and the placer after each change
-// to a workload, node or assignment record. A record it cannot take in is an
-// error: the node's member view, keyring, or probation period would no longer
-// match its store.
+// to a workload, node, assignment or device record. A record it cannot take
+// in is an error: the node's member view, keyring, or probation period would
+// no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
 		select {
@@ -506,7 +527,7 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindWorkload:
 				c.wakeHousekeeping()
 				c.wakePlacer()
-			case store.KindAssignment:
+			case store.KindAssignment, store.KindDevice:
 				c.wakePlacer()
 			}
 		}

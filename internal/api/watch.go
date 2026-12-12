@@ -132,14 +132,17 @@ func (w *waiter) wait(ctx context.Context) (woken bool, err error) {
 var errStoreClosed = errors.New("api: Watch: the store closed while the call was live")
 
 // wakes holds the kinds of record whose change wakes Watch: those a view
-// reads, nodes, key wraps and settings; and those a credential names, tokens
-// and sessions. A secret wakes nothing.
+// reads, nodes, key wraps, settings, devices and workloads, which name the
+// devices; and those a credential names, tokens and sessions. A secret
+// wakes nothing.
 var wakes = map[store.Kind]bool{
-	store.KindNode:    true,
-	store.KindKeyWrap: true,
-	store.KindSetting: true,
-	store.KindToken:   true,
-	store.KindSession: true,
+	store.KindNode:     true,
+	store.KindKeyWrap:  true,
+	store.KindSetting:  true,
+	store.KindDevice:   true,
+	store.KindWorkload: true,
+	store.KindToken:    true,
+	store.KindSession:  true,
 }
 
 // changes returns the events that bring a caller that holds sent, the view
