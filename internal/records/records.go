@@ -328,11 +328,8 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     its nodes, its unplaced nodes and its removed nodes are each a UUID,
 //     its nodes none twice; each unplaced node has a reason; and each of
 //     its devices is a share that devices.ShareFromProto takes.
-//   - paired: its value is at most quadlet.MaxFileBytes plus 1 KiB
-//     (maxPairedRecordBytes) and decodes; it is stored under a canonical
-//     UUID; its container follows quadlet.CheckName; its node is a
-//     canonical UUID other than the nil UUID; and each created path is
-//     absolute, clean, not /, and listed once.
+//   - erase: its value is at most 1 KiB (maxEraseRecordBytes) and decodes;
+//     it is stored under a name that follows quadlet.CheckName.
 //   - device: its value is at most 8 KiB (maxDeviceRecordBytes) and decodes;
 //     it is a share that devices.ShareFromProto takes; and it is stored
 //     under its name.
@@ -363,8 +360,8 @@ func Check(r store.Record) error {
 		_, err = CheckedWorkload(r)
 	case store.KindAssignment:
 		_, err = CheckedAssignment(r)
-	case store.KindPaired:
-		_, err = CheckedPaired(r)
+	case store.KindErase:
+		_, err = CheckedErase(r)
 	case store.KindDevice:
 		_, err = CheckedDevice(r)
 	default:

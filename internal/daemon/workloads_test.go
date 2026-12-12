@@ -495,13 +495,13 @@ func TestAssignedTo(t *testing.T) {
 		}
 		return out
 	}
-	if got, want := names(assignedTo(me, ws, as, nil)), []string{"a", "d"}; !slices.Equal(got, want) {
+	if got, want := names(assignedTo(me, ws, as)), []string{"a", "d"}; !slices.Equal(got, want) {
 		t.Errorf("a node in the lists of a and d runs %v, want %v", got, want)
 	}
-	if got, want := names(assignedTo(other, ws, as, nil)), []string{"a", "b"}; !slices.Equal(got, want) {
+	if got, want := names(assignedTo(other, ws, as)), []string{"a", "b"}; !slices.Equal(got, want) {
 		t.Errorf("a node in the lists of a and b runs %v, want %v", got, want)
 	}
-	if got := assignedTo(uuid.New(), ws, as, nil); len(got) != 0 {
+	if got := assignedTo(uuid.New(), ws, as); len(got) != 0 {
 		t.Errorf("a node in no list runs %v, want nothing", names(got))
 	}
 }
@@ -511,7 +511,7 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 	me := uuid.New()
 	ports := []quadlet.HostPort{{Port: 80, Proto: "tcp"}, {Port: 53, Proto: "udp"}}
 	ws := []records.Workload{{Name: "web", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Ports: ports}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}}, nil)
+	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}})
 	if len(got) != 1 || !slices.Equal(got[0].Ports, ports) {
 		t.Errorf("assignedTo = %+v, want one spec with ports %v", got, ports)
 	}
@@ -522,9 +522,19 @@ func TestAssignedToCarriesDevices(t *testing.T) {
 	me := uuid.New()
 	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
 	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
+	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}})
 	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
 		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
+	}
+}
+
+// A container's spec carries the Local folders its workload's file names.
+func TestAssignedToCarriesLocal(t *testing.T) {
+	me := uuid.New()
+	ws := []records.Workload{{Name: "db", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Local: []string{"/data", "/logs"}}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "db", Nodes: []uuid.UUID{me}}})
+	if len(got) != 1 || !slices.Equal(got[0].Local, []string{"/data", "/logs"}) {
+		t.Errorf("assignedTo = %+v, want one spec with the Local folders /data and /logs", got)
 	}
 }
 

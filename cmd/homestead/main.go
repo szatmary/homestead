@@ -1,7 +1,7 @@
 // Command homestead is the Homestead cluster node and its command-line tool
 // (spec §5). The node's own commands are here: `homestead daemon` runs the
 // node, `homestead storage-client` the process that mounts its containers'
-// paired storage, which the daemon starts, and `homestead install` and
+// folders, which the daemon starts, and `homestead install` and
 // `homestead uninstall` make it this machine's system service, and stop it
 // being one. Every other command line is the tool's, which package cli runs.
 package main
@@ -236,8 +236,7 @@ func runDaemon(args []string) (err error) {
 
 // runStorageClient is `homestead storage-client`: it runs the storage-client
 // of the node whose data directory --data-dir names until it is interrupted
-// or terminated (storage.RunClient), on the network on which a .local name
-// is resolved by mDNS (discovery.Dialer). The daemon starts it, as a systemd
+// or terminated (storage.RunClient). The daemon starts it, as a systemd
 // user service of its own, and talks to it on its socket.
 func runStorageClient(args []string) error {
 	var dataDir string
@@ -250,7 +249,7 @@ func runStorageClient(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return storage.RunClient(ctx, dataDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	return storage.RunClient(ctx, dataDir, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 }
 
 // install is `homestead install`: it sets up the homestead account, and makes

@@ -15,9 +15,9 @@ const nameMax = 255
 
 // attrOf is the attributes of info, a file's as os.Lstat and os.File.Stat
 // give them.
-func attrOf(info os.FileInfo) *pb.StorageAttr {
+func attrOf(info os.FileInfo) *pb.FileAttr {
 	st := info.Sys().(*syscall.Stat_t)
-	return &pb.StorageAttr{
+	return &pb.FileAttr{
 		Ino:           st.Ino,
 		Size:          uint64(st.Size),
 		Blocks:        uint64(st.Blocks),
@@ -31,12 +31,12 @@ func attrOf(info os.FileInfo) *pb.StorageAttr {
 
 // statfsOf is the statistics of the file system that holds dir. macOS has no
 // fragment size apart from the block size.
-func statfsOf(dir *os.File) (*pb.StorageStatfs, error) {
+func statfsOf(dir *os.File) (*pb.FileStatfs, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Fstatfs(int(dir.Fd()), &st); err != nil {
 		return nil, err
 	}
-	return &pb.StorageStatfs{
+	return &pb.FileStatfs{
 		Blocks:  st.Blocks,
 		Bfree:   st.Bfree,
 		Bavail:  st.Bavail,
@@ -51,8 +51,7 @@ func statfsOf(dir *os.File) (*pb.StorageStatfs, error) {
 // setTimes sets the access and modification times of file, in Unix
 // nanoseconds; a nil one is left as it is. macOS's futimes takes
 // microseconds, and leaves no time as it is, so a time left is read first. A
-// Mac keeps no paired storage (the design's non-goals): this serves the tests
-// run on one.
+// Mac mounts no folders: this serves the tests run on one.
 func setTimes(file *os.File, atime, mtime *int64) error {
 	info, err := file.Stat()
 	if err != nil {

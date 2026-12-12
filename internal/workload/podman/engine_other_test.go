@@ -34,7 +34,7 @@ func TestFailedRunOffLinuxRefuses(t *testing.T) {
 	}
 }
 
-// No storage-client runs off Linux: paired storage is mounted on Linux nodes
+// No storage-client runs off Linux: folders are mounted on Linux nodes
 // alone.
 func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
 	if err := mustNew(t).StartStorageClient(t.Context()); !errors.Is(err, errNotLinux) {
@@ -42,11 +42,11 @@ func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
 	}
 }
 
-// Reading whether a container's file binds paired storage refuses off Linux,
-// where no file is written.
-func TestPairedOffLinuxRefuses(t *testing.T) {
-	if _, err := mustNew(t).Paired(t.Context(), "web"); !errors.Is(err, errNotLinux) {
-		t.Fatalf("Paired = %v, want %v", err, errNotLinux)
+// Reading whether a container's file binds folders refuses off Linux, where
+// no file is written.
+func TestHasFoldersOffLinuxRefuses(t *testing.T) {
+	if _, err := mustNew(t).HasFolders(t.Context(), "web"); !errors.Is(err, errNotLinux) {
+		t.Fatalf("HasFolders = %v, want %v", err, errNotLinux)
 	}
 }
 

@@ -196,15 +196,15 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 // saved. The containers of its workload records that its assignment records
 // give this node become the reconciler's list, which a worker has none of
 // until its first member list since it started (spec §6.4, step 1), and its
-// paired records the gate's view (setWorkloads). A list that ranks this node
-// calls for its promotion to leader-eligible (spec §12, "Role changes"):
-// takeMembers makes ready the files of a node that holds a store (promote),
-// and returns the *roleChange that ends the run, which Run completes. A
-// promotion that fails is an error, wrapping errPromotion, logged at Error:
-// it ends the stream, which followMembers follows again at the next
-// membership.Interval, and so tries the promotion again.
+// erase records the folders it deletes (setWorkloads). A list that ranks
+// this node calls for its promotion to leader-eligible (spec §12, "Role
+// changes"): takeMembers makes ready the files of a node that holds a store
+// (promote), and returns the *roleChange that ends the run, which Run
+// completes. A promotion that fails is an error, wrapping errPromotion,
+// logged at Error: it ends the stream, which followMembers follows again at
+// the next membership.Interval, and so tries the promotion again.
 func (c *Core) takeMembers(list join.MemberList) error {
-	ws, as, ps, err := listedWorkloads(list)
+	ws, as, erased, err := listedWorkloads(list)
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,7 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	}
 	c.announceViewChange()
 	c.cached.take(list.Members)
-	c.setWorkloads(ws, as, ps)
+	c.setWorkloads(ws, as, erased)
 	priority, ranked := c.view.own()
 	if !ranked {
 		return nil

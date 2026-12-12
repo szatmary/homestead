@@ -311,7 +311,7 @@ type withWorkloads struct {
 	core        *daemon.Core
 	workloads   []*pb.Record
 	assignments []*pb.Record
-	paired      []*pb.Record
+	erase       []*pb.Record
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -319,7 +319,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Paired: w.paired}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -479,61 +479,58 @@ func TestCheckListRefusesBadAssignment(t *testing.T) {
 	}
 }
 
-// writePaired has core write a paired record of the container name on node,
-// and returns its ID.
-func writePaired(t *testing.T, core *daemon.Core, name string, node uuid.UUID) uuid.UUID {
+// writeErase has core write the erase record of the container name.
+func writeErase(t *testing.T, core *daemon.Core, name string) {
 	t.Helper()
-	id := uuid.New()
-	value, err := records.PairedValue(id, &pb.PairedRecord{Container: name, NodeId: node.String(), Created: []string{"/data"}})
+	value, err := records.EraseValue()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(store.Key{Kind: store.KindPaired, ID: id.String()}, value); err != nil {
+	if err := core.Write(records.EraseKey(name), value); err != nil {
 		t.Fatal(err)
 	}
-	return id
 }
 
-// The member list carries the live paired records, with their stamps, and
+// The member list carries the live erase records, with their stamps, and
 // wakes a Members stream when one changes; a malformed one fails the list as
 // a malformed workload does.
-func TestMemberListCarriesPaired(t *testing.T) {
+func TestMemberListCarriesErase(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	writePaired(t, l.core, "db", l.server.ID)
-	gone := writePaired(t, l.core, "old", l.worker.ID)
-	if err := l.core.Delete(store.Key{Kind: store.KindPaired, ID: gone.String()}); err != nil {
+	writeErase(t, l.core, "db")
+	writeErase(t, l.core, "old")
+	if err := l.core.Delete(records.EraseKey("old")); err != nil {
 		t.Fatal(err)
 	}
 	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := l.core.Store().List(store.KindPaired)
+	want, err := l.core.Store().List(store.KindErase)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(want) != 1 || !reflect.DeepEqual(list.Paired, want) {
-		t.Fatalf("MemberList.Paired = %+v, want the one live record, with its stamp, %+v", list.Paired, want)
+	if len(want) != 1 || !reflect.DeepEqual(list.Erase, want) {
+		t.Fatalf("MemberList.Erase = %+v, want the one live record, with its stamp, %+v", list.Erase, want)
 	}
 
 	stream := l.members(t, t.Context())
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)
 	}
-	writePaired(t, l.core, "web", l.server.ID)
+	writeErase(t, l.core, "web")
 	msg, err := stream.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := msg.GetPaired(); len(got) != 2 {
-		t.Fatalf("the list after a write carries %d paired records, want 2", len(got))
+	if got := msg.GetErase(); len(got) != 2 {
+		t.Fatalf("the list after a write carries %d erase records, want 2", len(got))
 	}
 
 	bad := replication.ToProto(want[0])
 	bad.Value = []byte{0xff, 0xff, 0xff}
-	addr := servePeer(t, l.server, withWorkloads{core: l.core, paired: []*pb.Record{bad}})
+	addr := servePeer(t, l.server, withWorkloads{core: l.core, erase: []*pb.Record{bad}})
 	err = join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
-		t.Error("FollowMembers applied a list with a malformed paired record")
+		t.Error("FollowMembers applied a list with a malformed erase record")
 		return nil
 	})
 	if err == nil || !strings.Contains(err.Error(), want[0].Key.ID) {

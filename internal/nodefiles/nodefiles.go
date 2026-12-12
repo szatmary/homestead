@@ -1,7 +1,7 @@
 // Package nodefiles owns everything a node keeps on disk besides the store:
 // its identity and private keys, its certificates, a cached member list, the
-// last known address of each peer, and where its sockets and paired storage
-// go.
+// last known address of each peer, and where its sockets and containers'
+// folders go.
 package nodefiles
 
 import (
@@ -52,10 +52,10 @@ const (
 	storageSocketFile dataFile = "storage.sock"
 )
 
-// The folders of paired storage in the data directory: the folders a storage
-// node keeps for containers, and the mount points of the storage-client.
+// The folders of containers' storage in the data directory: the Local folders
+// the node keeps for containers, and the mount points of the storage-client.
 const (
-	pairedDir = "paired"
+	localDir  = "local"
 	mountsDir = "mounts"
 )
 
@@ -186,29 +186,29 @@ func SocketPath(dir string) string { return socketFile.in(dir) }
 // dir, on which the daemon tells it what to mount.
 func StorageSocketPath(dir string) string { return storageSocketFile.in(dir) }
 
-// PairedRecordDir is the folder, in dir, of a paired storage record: the
-// folders a storage node keeps for container's paths. The record's ID names
-// it, so a container of the same name never finds another's data; the name
-// is there for a person looking at the disk.
-func PairedRecordDir(dir, container string, record uuid.UUID) string {
-	return filepath.Join(dir, pairedDir, container+"-"+record.String())
+// LocalDir is the folder, in dir, of the Local folders of container: one for
+// each of its Local paths. Its name is the container's, so a container
+// removed and made again with the same name finds its data, unless the
+// removal erased it.
+func LocalDir(dir, container string) string {
+	return filepath.Join(dir, localDir, container)
 }
 
-// PairedFolder is the folder, in dir, that keeps path, a path in container,
-// for record. The path is escaped as systemd escapes a path into a unit name,
+// LocalFolder is the folder, in dir, that keeps path, a Local path in
+// container. The path is escaped as systemd escapes a path into a unit name,
 // which can be undone, and keeps /data-config and /data/config apart.
-func PairedFolder(dir, container string, record uuid.UUID, path string) string {
-	return filepath.Join(PairedRecordDir(dir, container, record), unit.UnitNamePathEscape(path))
+func LocalFolder(dir, container, path string) string {
+	return filepath.Join(LocalDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
-// PairedMountsDir is the folder, in dir, of the storage-client's mount
-// points: a folder for each container, holding one for each path.
-func PairedMountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
+// MountsDir is the folder, in dir, of the storage-client's mount points: a
+// folder for each container, holding one for each path.
+func MountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
 
-// PairedMountPoint is where the storage-client, in dir, mounts path, a path in
+// MountPoint is where the storage-client, in dir, mounts path, a path in
 // container: its name is the path's bytes in hex.
-func PairedMountPoint(dir, container, path string) string {
-	return filepath.Join(PairedMountsDir(dir), container, hex.EncodeToString([]byte(path)))
+func MountPoint(dir, container, path string) string {
+	return filepath.Join(MountsDir(dir), container, hex.EncodeToString([]byte(path)))
 }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.

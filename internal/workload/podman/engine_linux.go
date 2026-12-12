@@ -197,7 +197,7 @@ func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
-func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
+func (e *engine) HasFolders(ctx context.Context, name string) (bool, error) {
 	return bindsStorage(e.dir, name)
 }
 
@@ -231,11 +231,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	var paired []string
-	if s.Paired != nil {
-		paired = s.Paired.Paths
-	}
-	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired, devs, h))
+	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, s.Folders(), devs, h))
 }
 
 // refuse returns why Write refuses a container, refusal, once its unit is

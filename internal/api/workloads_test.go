@@ -1377,8 +1377,8 @@ WantedBy=default.target
 `
 
 // The lines Homestead refuses are taken out of a file, which the answer
-// gives, with its fields, and lists them; the named volumes become paired
-// storage.
+// gives, with its fields, and lists them; the named volumes become Local
+// folders.
 func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 	s := newFakeNode(t).service(t)
 	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: jellyfin})
@@ -1387,7 +1387,7 @@ func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 	}
 	f := resp.GetFields()
 	if len(resp.GetProblems()) != 0 || f.GetImage() != "docker.io/jellyfin/jellyfin:latest" ||
-		!slices.Equal(f.GetPairedPaths(), []string{"/config", "/cache"}) || f.GetPairedNode() != "" ||
+		!slices.Equal(f.GetLocal(), []string{"/config", "/cache"}) ||
 		len(f.GetPorts()) != 1 || f.GetPorts()[0].GetHost() != 8096 {
 		t.Errorf("FieldsFromFile(jellyfin) = %v, want its image, port 8096 and the paths /config and /cache", resp)
 	}
@@ -1396,14 +1396,14 @@ func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 		leftOut = append(leftOut, fmt.Sprintf("%d %s", p.GetLine(), p.GetMessage()))
 	}
 	if want := []string{
-		"7 Volume=jellyfin-config:/config: moved to Storage",
-		"8 Volume=jellyfin-cache:/cache: moved to Storage",
+		"7 Volume=jellyfin-config:/config: moved to Folders",
+		"8 Volume=jellyfin-cache:/cache: moved to Folders",
 		"10 AddDevice=/dev/dri/renderD128: pick it under Devices",
 	}; !slices.Equal(leftOut, want) {
 		t.Errorf("left out = %q, want %q", leftOut, want)
 	}
 	file := resp.GetFile()
-	if strings.Contains(file, "AddDevice") || strings.Contains(file, "jellyfin-c") || !strings.Contains(file, "\n[Homestead]\nPairedStorage=/config\nPairedStorage=/cache\n") {
+	if strings.Contains(file, "AddDevice") || strings.Contains(file, "jellyfin-c") || !strings.Contains(file, "\n[Homestead]\nLocal=/config\nLocal=/cache\n") {
 		t.Errorf("file = %q, want it without the lines left out, keeping /config and /cache", file)
 	}
 	if err := quadlet.Allow([]byte(file), s.dataDirs...); err != nil {

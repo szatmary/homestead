@@ -14,10 +14,10 @@ import (
 
 // portServer is the servers of this node's one port for one run of the
 // node's tasks (runRole): srv over TCP, and quic over QUIC, on UDP at the
-// same port number, which paired storage is reached by. Each call they serve
-// has the run's context, and so ends as the run does. Once the run has
-// ended, stopPort stops them, and served then waits for every call and
-// connection to end, before the node releases its store.
+// same port number. Each call they serve has the run's context, and so ends
+// as the run does. Once the run has ended, stopPort stops them, and served
+// then waits for every call and connection to end, before the node releases
+// its store.
 type portServer struct {
 	srv    *http.Server
 	quic   *http3.Server
@@ -72,9 +72,8 @@ const shutdownLimit = 5 * time.Second
 // shutdownLimit has passed does not heed its context. stopPort then says so
 // at Warn, and cuts every connection (http.Server.Close). The call runs on,
 // and served still waits for it to return. It then closes the QUIC server,
-// and every connection to it at once (http3.Server.Close): the paired
-// storage calls it serves are retried by their callers however they end.
-// Any other failure is an error.
+// and every connection to it at once (http3.Server.Close). Any other failure
+// is an error.
 func (c *Core) stopPort(p *portServer) error {
 	return errors.Join(c.stopTCP(p.srv), p.quic.Close())
 }

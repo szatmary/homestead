@@ -16,12 +16,12 @@ import { LEADER_ID, REMOVED_ID, UNKNOWN_ID, WORKER_ID } from "../testing/fixture
 import { container, copiesOf, onNode } from "../testing/workloads";
 import {
   ifNodeGoesDown,
-  listedNames,
   listedUnnamed,
   runningOn,
   runningWords,
   shortReason,
   trouble,
+  unnamedNode,
   waitsForItsNode,
   whyCannotRun,
   whyShort,
@@ -232,23 +232,13 @@ describe("the node list", () => {
     { id: WORKER_ID, name: "pi-attic" },
   ];
 
-  it("names each APPROVED node of the list, in the list's order", () => {
-    expect(listedNames([WORKER_ID, LEADER_ID], approved, [])).toEqual(["pi-attic", "nuc-office"]);
-  });
-
   it("calls an ID a removed node only where the leader found it removed", () => {
-    expect(listedNames([LEADER_ID, REMOVED_ID], approved, [REMOVED_ID])).toEqual([
-      "nuc-office",
-      "removed node 5e0c93d1…",
-    ]);
+    expect(unnamedNode(REMOVED_ID, [REMOVED_ID])).toBe("removed node 5e0c93d1…");
   });
 
   it("gives any other ID it cannot name by its start, and does not call it removed", () => {
-    expect(listedNames([UNKNOWN_ID, REMOVED_ID], approved, [REMOVED_ID])).toEqual([
-      "node 0a1b2c3d…",
-      "removed node 5e0c93d1…",
-    ]);
-    expect(listedNames([REMOVED_ID], [], [])).toEqual(["node 5e0c93d1…"]);
+    expect(unnamedNode(UNKNOWN_ID, [REMOVED_ID])).toBe("node 0a1b2c3d…");
+    expect(unnamedNode(REMOVED_ID, [])).toBe("node 5e0c93d1…");
   });
 
   it("gives the IDs it cannot name, in its order", () => {

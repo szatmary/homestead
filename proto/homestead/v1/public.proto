@@ -722,15 +722,10 @@ service WorkloadsService {
   rpc Update(WorkloadsServiceUpdateRequest) returns (WorkloadsServiceUpdateResponse);
   // Remove removes a container: each node that runs a copy of it stops and
   // removes the copy, and the leader deletes its assignment. Access: write.
-  // NotFound when no container has the name. With delete_data, the storage
-  // it keeps on its node is deleted too; without, it stays, and the view
-  // lists it as kept.
+  // NotFound when no container has the name. With delete_data, its Local
+  // folders are deleted on every node, as each can; without, they stay, and
+  // a container made again with the name finds them.
   rpc Remove(WorkloadsServiceRemoveRequest) returns (WorkloadsServiceRemoveResponse);
-  // DeleteStorage asks for kept paired storage to be deleted from its node.
-  // Access: write. NotFound, "no kept storage has the ID X"; FailedPrecondition,
-  // "X still uses it", while a container's file names it. Asking twice is
-  // no error.
-  rpc DeleteStorage(WorkloadsServiceDeleteStorageRequest) returns (WorkloadsServiceDeleteStorageResponse);
   // Move takes the copy of a container with Failover=stay off a node that
   // is disconnected, and places it on another node, as the placement rule
   // picks it; the old node removes its copy when it is back. Access: write.
@@ -792,12 +787,10 @@ message WorkloadFields {
   // response gives the file's Failover=, or MOVE where the file has none, as
   // with all_nodes: the failover a number of copies would have.
   Failover failover = 9;
-  // The container paths kept in a folder on one node, and that node's ID
-  // (paired_node, empty without paths, and read from a file that names no
-  // node yet). The container stops while that node is down.
-  repeated string paired_paths = 10;
-  string paired_node = 11;
+  reserved 10, 11;
+  reserved "paired_paths", "paired_node";
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
+  repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -916,17 +909,9 @@ message WorkloadUnplaced {
 
 // WorkloadsView is every container, ordered by name.
 message WorkloadsView {
+  reserved 2;
+  reserved "kept";
   repeated Workload workloads = 1;
-  repeated KeptStorage kept = 2; // storage no container uses, or that is being deleted
-}
-
-// KeptStorage is paired storage on a node that no container uses: what is
-// left of a removed container, or of a container that dropped its paths.
-message KeptStorage {
-  string id = 1; // for DeleteStorage
-  string container = 2; // the container it belonged to
-  string node_id = 3; // the node that keeps it
-  bool deleting = 4; // its deletion is asked for
 }
 
 message WorkloadsServiceCreateRequest {
@@ -952,16 +937,10 @@ message WorkloadsServiceUpdateResponse {
 
 message WorkloadsServiceRemoveRequest {
   string name = 1;
-  bool delete_data = 2; // also delete the container's paired storage
+  bool delete_data = 2; // also delete the container's Local folders on every node
 }
 
 message WorkloadsServiceRemoveResponse {}
-
-message WorkloadsServiceDeleteStorageRequest {
-  string id = 1; // the KeptStorage ID
-}
-
-message WorkloadsServiceDeleteStorageResponse {}
 
 message WorkloadsServiceMoveRequest {
   string name = 1; // the container's name
@@ -981,10 +960,10 @@ message WorkloadsServiceFieldsFromFileResponse {
   repeated WorkloadProblem ignored = 4; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
   // The lines taken out of the file, as Homestead refuses them, in line
   // order: each at its line in the file as sent, its message the line's text
-  // and what became of it, such as "Volume=data:/config: moved to Storage".
+  // and what became of it, such as "Volume=data:/config: moved to Folders".
   // A section Homestead refuses goes whole, with one entry, at its header.
   repeated WorkloadProblem left_out = 5;
-  // The file without the lines left_out lists, with a PairedStorage= line in
+  // The file without the lines left_out lists, with a Local= line in
   // [Homestead] for each named volume's path; set only when left_out is not
   // empty. fields, file_only and ignored are this file's.
   string file = 6;

@@ -9,31 +9,30 @@ import { fixtureTransport } from "../testing/fixtures";
 import { container } from "../testing/workloads";
 import RemoveWorkloadDialog from "./RemoveWorkloadDialog.svelte";
 
-const BOX = "Also delete its stored data on pi-garage";
+const BOX = "Also delete its folders on every node";
 
-function held(paired: boolean): HeldWorkload {
+function held(withFolders: boolean): HeldWorkload {
   const fields = create(WorkloadFieldsSchema, {
     image: "nginx",
     copies: 1,
     failover: Failover.MOVE,
-    pairedPaths: paired ? ["/data"] : [],
-    pairedNode: paired ? "node-id" : "",
+    local: withFolders ? ["/data"] : [],
   });
   return { ...container("web", "nginx", [WorkloadState.RUNNING], { fields }), fields };
 }
 
 function props(workload: HeldWorkload, remove = vi.fn((_req: { name: string; deleteData: boolean }) => ({}))) {
   const { workloads } = createClients(fixtureTransport(undefined, { workloads: { remove } }));
-  return { workload, storageNode: workload.fields.pairedPaths.length > 0 ? "pi-garage" : undefined, workloads, onclose: vi.fn(), onremoved: vi.fn(), remove };
+  return { workload, workloads, onclose: vi.fn(), onremoved: vi.fn(), remove };
 }
 
 describe("RemoveWorkloadDialog", () => {
-  it("offers no box to delete data without paired storage", () => {
+  it("offers no box to delete folders without any", () => {
     render(RemoveWorkloadDialog, { props: props(held(false)) });
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
-  it("offers an unticked box naming the storage node, and sends deleteData false", async () => {
+  it("offers an unticked box, and sends deleteData false", async () => {
     const p = props(held(true));
     render(RemoveWorkloadDialog, { props: p });
     const box = screen.getByRole("checkbox", { name: BOX }) as HTMLInputElement;
@@ -52,7 +51,7 @@ describe("RemoveWorkloadDialog", () => {
     expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
   });
 
-  it("sends no deleteData for a container without paired storage", async () => {
+  it("sends no deleteData for a container without folders", async () => {
     const p = props(held(false));
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

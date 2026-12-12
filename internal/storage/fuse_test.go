@@ -16,18 +16,18 @@ func TestOpenFlags(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		kernel int
-		want   *pb.StorageOpenFlags
+		want   *pb.FileOpenFlags
 	}{
-		{"read only", syscall.O_RDONLY, &pb.StorageOpenFlags{}},
-		{"write only", syscall.O_WRONLY, &pb.StorageOpenFlags{Write: true}},
-		{"read and write", syscall.O_RDWR, &pb.StorageOpenFlags{Write: true}},
-		{"append, which the kernel does", syscall.O_WRONLY | syscall.O_APPEND, &pb.StorageOpenFlags{Write: true}},
-		{"truncate", syscall.O_WRONLY | syscall.O_TRUNC, &pb.StorageOpenFlags{Write: true, Truncate: true}},
-		{"exclusive", syscall.O_RDWR | syscall.O_CREAT | syscall.O_EXCL, &pb.StorageOpenFlags{Write: true, Exclusive: true}},
-		{"sync", syscall.O_WRONLY | syscall.O_SYNC, &pb.StorageOpenFlags{Write: true, Sync: true}},
-		{"data sync", syscall.O_WRONLY | syscall.O_DSYNC, &pb.StorageOpenFlags{Write: true, Dsync: true}},
+		{"read only", syscall.O_RDONLY, &pb.FileOpenFlags{}},
+		{"write only", syscall.O_WRONLY, &pb.FileOpenFlags{Write: true}},
+		{"read and write", syscall.O_RDWR, &pb.FileOpenFlags{Write: true}},
+		{"append, which the kernel does", syscall.O_WRONLY | syscall.O_APPEND, &pb.FileOpenFlags{Write: true}},
+		{"truncate", syscall.O_WRONLY | syscall.O_TRUNC, &pb.FileOpenFlags{Write: true, Truncate: true}},
+		{"exclusive", syscall.O_RDWR | syscall.O_CREAT | syscall.O_EXCL, &pb.FileOpenFlags{Write: true, Exclusive: true}},
+		{"sync", syscall.O_WRONLY | syscall.O_SYNC, &pb.FileOpenFlags{Write: true, Sync: true}},
+		{"data sync", syscall.O_WRONLY | syscall.O_DSYNC, &pb.FileOpenFlags{Write: true, Dsync: true}},
 	} {
-		if got := storageFlags(uint32(c.kernel)); !proto.Equal(got, c.want) {
+		if got := fileFlags(uint32(c.kernel)); !proto.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -39,19 +39,19 @@ type countedFiles struct {
 	calls int
 }
 
-func (f *countedFiles) call(*pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f *countedFiles) call(*pb.FileCallRequest) *pb.FileCallResponse {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	return &pb.StorageServiceCallResponse{Errno: uint32(syscall.EIO)}
+	return &pb.FileCallResponse{Errno: uint32(syscall.EIO)}
 }
 
 // Attributes kept in the client hold no owner: each caller is shown as the
-// owner, from the cache as from the storage node.
+// owner, from the cache as from the backend.
 func TestAttrCacheKeepsNoOwner(t *testing.T) {
 	files := &countedFiles{}
 	n := &fsNode{files: files}
-	n.remember(&pb.StorageAttr{Ino: 7, Size: 5, Mode: syscall.S_IFREG | 0o640, Nlink: 1})
+	n.remember(&pb.FileAttr{Ino: 7, Size: 5, Mode: syscall.S_IFREG | 0o640, Nlink: 1})
 	for _, uid := range []uint32{1000, 2000} {
 		ctx := fuse.NewContext(context.Background(), &fuse.Caller{Owner: fuse.Owner{Uid: uid, Gid: uid + 1}})
 		var out fuse.AttrOut

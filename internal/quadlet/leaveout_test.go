@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -39,7 +38,7 @@ func leftFile(t *testing.T, file string) (string, Problems) {
 	return string(out), leftOut
 }
 
-// The named volumes become paired storage, the device goes, to be chosen
+// The named volumes become Local folders, the device goes, to be chosen
 // under Devices, and every other line stays: a file the form reads, which
 // Allow passes.
 func TestLeaveOutJellyfin(t *testing.T) {
@@ -59,15 +58,15 @@ Restart=always
 WantedBy=default.target
 
 [Homestead]
-PairedStorage=/config
-PairedStorage=/cache
+Local=/config
+Local=/cache
 `
 	if out != want {
 		t.Errorf("LeaveOut(jellyfin) = %q, want %q", out, want)
 	}
 	wantLeftOut := Problems{
-		{7, "Volume=jellyfin-config:/config: moved to Storage"},
-		{8, "Volume=jellyfin-cache:/cache: moved to Storage"},
+		{7, "Volume=jellyfin-config:/config: moved to Folders"},
+		{8, "Volume=jellyfin-cache:/cache: moved to Folders"},
 		{10, "AddDevice=/dev/dri/renderD128: pick it under Devices"},
 	}
 	if !reflect.DeepEqual(leftOut, wantLeftOut) {
@@ -75,42 +74,29 @@ PairedStorage=/cache
 	}
 	wantAllowed(t, "the file left", []byte(out), dataDir)
 	f, _, err := FieldsFromFile([]byte(out))
-	if err != nil || !reflect.DeepEqual(f.PairedPaths, []string{"/config", "/cache"}) || f.PairedNode != "" ||
+	if err != nil || !reflect.DeepEqual(f.Local, []string{"/config", "/cache"}) ||
 		f.Image != "docker.io/jellyfin/jellyfin:latest" || !reflect.DeepEqual(f.Ports, []Port{{8096, 8096, "tcp"}}) {
-		t.Errorf("FieldsFromFile(the file left) = %+v, %v; want its image, port and paths, and no node", f, err)
+		t.Errorf("FieldsFromFile(the file left) = %+v, %v; want its image, port and paths", f, err)
 	}
 }
 
-// The form reads paired storage that names no node yet, as LeaveOut leaves
-// it: Kept on chooses one. Check, which a save makes, still refuses it, and
-// the file the form writes once a node is chosen passes.
-func TestFormReadsStorageWithNoNodeYet(t *testing.T) {
+// The file LeaveOut leaves is a definition Check, which a save makes,
+// passes as it is.
+func TestLeftFileChecks(t *testing.T) {
 	out, _ := leftFile(t, jellyfin)
-	if _, err := Check("jellyfin", []byte(out)); err == nil || !strings.Contains(err.Error(), "PairedStorage= needs PairedStorageNode=") {
-		t.Errorf("Check(the file left) = %v, want it to need PairedStorageNode=", err)
-	}
-	f, _, err := FieldsFromFile([]byte(out))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.PairedNode = nodeA
-	edited, err := FileFromFields(f, []byte(out))
-	if err != nil {
-		t.Fatalf("FileFromFields with a node chosen = %v", err)
-	}
-	if def, err := Check("jellyfin", edited); err != nil || def.Paired.Node.String() != nodeA {
-		t.Errorf("Check(%q) = %+v, %v; want the storage on the node chosen", edited, def.Paired, err)
+	if def, err := Check("jellyfin", []byte(out)); err != nil || !reflect.DeepEqual(def.Local, []string{"/config", "/cache"}) {
+		t.Errorf("Check(the file left) = %+v, %v; want its two Local folders", def.Local, err)
 	}
 }
 
 func TestLeaveOutAddsAPathOnce(t *testing.T) {
-	file := "[Homestead]\nPairedStorage=/config\nPairedStorageNode=" + nodeA + "\n\n[Container]\nImage=r.io/x\nVolume=data:/config\nVolume=cache:/cache:Z\nVolume=more:/cache\n"
+	file := "[Homestead]\nLocal=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\nVolume=cache:/cache:Z\nVolume=more:/cache\n"
 	out, leftOut := leftFile(t, file)
-	want := "[Homestead]\nPairedStorage=/config\nPairedStorageNode=" + nodeA + "\nPairedStorage=/cache\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\nLocal=/config\nLocal=/cache\n\n[Container]\nImage=r.io/x\n"
 	if out != want {
 		t.Errorf("LeaveOut = %q, want %q", out, want)
 	}
-	if len(leftOut) != 3 || leftOut[0] != (Problem{7, "Volume=data:/config: moved to Storage"}) || leftOut[2].Line != 9 {
+	if len(leftOut) != 3 || leftOut[0] != (Problem{6, "Volume=data:/config: moved to Folders"}) || leftOut[2].Line != 8 {
 		t.Errorf("left out = %v, want the three volumes, moved", leftOut)
 	}
 }
@@ -141,7 +127,7 @@ func TestLeaveOutRefusedSectionsAndKeys(t *testing.T) {
 func TestLeaveOutANamedVolumeWithNoPathToKeep(t *testing.T) {
 	out, leftOut := leftFile(t, string(containerWith("Volume=data:relative")))
 	if out != "[Container]\nImage=r.io/x\n" || len(leftOut) != 1 ||
-		leftOut[0] != (Problem{3, "Volume=data:relative: a named volume is not supported: use PairedStorage="}) {
+		leftOut[0] != (Problem{3, "Volume=data:relative: a named volume is not supported: use Local="}) {
 		t.Errorf("LeaveOut = %q, %v; want the volume gone, with its reason", out, leftOut)
 	}
 }
@@ -190,7 +176,6 @@ func TestLeaveOutOfAFileTheFormCantRead(t *testing.T) {
 		}
 	}
 	for _, file := range []string{
-		"[Homestead]\nCopies=2\n[Container]\nImage=r.io/x\nVolume=data:/data\n",
 		"[Container]\nImage=r.io/x\nVolume=/srv/data:/data\nVolume=data:/data\n",
 		"[Container]\nImage=r.io/x/web.image\n",
 	} {

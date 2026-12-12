@@ -17,7 +17,7 @@
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { dateTime, platformText, secondsUntil, upFor, workloadStateName } from "../lib/format";
   import type { ClusterStore } from "../lib/state.svelte";
-  import { ifNodeGoesDown, listedNames, runningWords, waitsForItsNode, whyShort } from "../lib/workload";
+  import { ifNodeGoesDown, runningWords, waitsForItsNode, whyShort } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives. store names the nodes of
@@ -35,14 +35,6 @@
   } = $props();
 
   const workload = $derived(view?.workloads.find((w) => w.name === name));
-  // The name of the node that keeps the container's paired storage; undefined
-  // for a container with none.
-  const storageNode = $derived(
-    workload === undefined || workload.fields.pairedPaths.length === 0
-      ? undefined
-      : listedNames([workload.fields.pairedNode], store.approved, workload.removedNodes)[0],
-  );
-
   // Where a copy goes if its node goes down; empty when the page says nothing
   // of it.
   const goesDown = $derived(workload === undefined ? "" : ifNodeGoesDown(workload));
@@ -54,10 +46,9 @@
     return () => clearInterval(tick);
   });
 
-  // The container as it was when the user opened the dialog, and the name of
-  // its storage node; the dialog keeps them until it closes, even once Watch
-  // shows the container gone.
-  let removing = $state.raw<{ workload: HeldWorkload; storageNode: string | undefined } | null>(null);
+  // The container as it was when the user opened the dialog, which the
+  // dialog keeps until it closes, even once Watch shows the container gone.
+  let removing = $state.raw<HeldWorkload | null>(null);
   // The row of the copy to move, as it was when the user opened the dialog.
   let moving = $state.raw<WorkloadOnNode | null>(null);
   // The user removed the container here: the editor goes before the page
@@ -92,7 +83,7 @@
       {#if goesDown !== ""}<p class="hint">{goesDown}</p>{/if}
     </div>
     <div class="buttons">
-      <button type="button" class="danger" onclick={() => (removing = { workload, storageNode })}>Remove…</button>
+      <button type="button" class="danger" onclick={() => (removing = workload)}>Remove…</button>
     </div>
   </div>
 
@@ -154,8 +145,7 @@
 
 {#if removing}
   <RemoveWorkloadDialog
-    workload={removing.workload}
-    storageNode={removing.storageNode}
+    workload={removing}
     {workloads}
     onclose={() => (removing = null)}
     onremoved={() => {

@@ -1042,15 +1042,14 @@ func TestPeersRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPairedPaths(t *testing.T) {
-	id := uuid.MustParse("6f1c0e2a-8a8e-4d0b-9a57-1f0a5f3c2b10")
+func TestStoragePaths(t *testing.T) {
 	for _, tc := range []struct{ got, want string }{
 		{StorageSocketPath("/d"), "/d/storage.sock"},
-		{PairedRecordDir("/d", "db", id), "/d/paired/db-" + id.String()},
-		{PairedFolder("/d", "db", id, "/data/config"), "/d/paired/db-" + id.String() + "/data-config"},
+		{LocalDir("/d", "db"), "/d/local/db"},
+		{LocalFolder("/d", "db", "/data/config"), "/d/local/db/data-config"},
 		// A dash in the path is escaped, so the two can't collide.
-		{PairedFolder("/d", "db", id, "/data-config"), "/d/paired/db-" + id.String() + `/data\x2dconfig`},
-		{PairedMountPoint("/d", "db", "/data"), "/d/mounts/db/2f64617461"},
+		{LocalFolder("/d", "db", "/data-config"), `/d/local/db/data\x2dconfig`},
+		{MountPoint("/d", "db", "/data"), "/d/mounts/db/2f64617461"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)

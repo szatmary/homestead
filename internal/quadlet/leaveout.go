@@ -5,9 +5,9 @@ import "slices"
 // LeaveOut returns file without the lines Allow refuses, so that the form
 // can read a file from elsewhere, and leftOut, a Problem for each line it
 // takes out, in line order: the line's text, then what became of it. A named
-// volume, Volume=<name>:<path>, becomes paired storage: its path goes into
-// [Homestead] as PairedStorage=<path>, unless the file keeps the path
-// already, and its options go. A device, given by AddDevice= or by a source
+// volume, Volume=<name>:<path>, becomes a Local folder: its path goes into
+// [Homestead] as Local=<path>, unless the file keeps the path already, and
+// its options go. A device, given by AddDevice= or by a source
 // under /dev, is chosen under the form's Devices instead. Any other line
 // goes with Allow's reason. A section Allow refuses goes whole, with one
 // Problem, at its first header. A file with nothing to take out is out as
@@ -37,7 +37,7 @@ func LeaveOut(file []byte, dataDirs ...string) (out []byte, leftOut Problems, er
 // Allow refuses in it, and a Problem for each, as LeaveOut says.
 func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 	header, last := -1, -1 // the indexes of the first [Homestead] header, and of its last assignment
-	var kept []string      // the paths kept: the file's PairedStorage=, then those added
+	var kept []string      // the paths kept: the file's Local=, then those added
 	for i, l := range lines {
 		switch {
 		case l.section != homesteadSection:
@@ -45,7 +45,7 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 			header = i
 		case l.kind == kindAssignment:
 			last = i
-			if l.key == "PairedStorage" {
+			if l.key == "Local" {
 				kept = append(kept, l.value)
 			}
 		}
@@ -66,9 +66,9 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 		case ok:
 			if !slices.Contains(kept, path) {
 				kept = append(kept, path)
-				added = append(added, pairedPathLine(path))
+				added = append(added, localLine(path))
 			}
-			note = "moved to Storage"
+			note = "moved to Folders"
 		case r.reason == useDevice || r.reason == devSource:
 			note = "pick it under Devices"
 		}
@@ -85,11 +85,11 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 
 // namedVolumePath returns the path in the container of l, as mountOf reads
 // it, if r refuses l as a named volume, Volume=<name>:<path>[:<options>],
-// and the path is one paired storage can keep.
+// and the path is one a Local folder can be kept for.
 func namedVolumePath(l line, r refusal) (path string, ok bool) {
 	if l.key != "Volume" || r.reason != namedVolume {
 		return "", false
 	}
 	m, _ := mountOf(l) // every Volume= mounts something
-	return m.destination, checkPairedPath(m.destination) == ""
+	return m.destination, checkFolderPath("Local", m.destination) == ""
 }

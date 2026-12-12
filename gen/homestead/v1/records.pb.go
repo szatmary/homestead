@@ -1541,32 +1541,31 @@ func (x *DeviceRecord) GetMany() bool {
 	return false
 }
 
-// PairedRecord is a container's paired storage on one node, stored under a
-// random UUID. The leader writes it when it creates the folders there.
-type PairedRecord struct {
+// EraseRecord marks the Local folders of a removed container for deletion,
+// stored under the container's name: each node deletes its folders of that
+// name while no copy of a container of the name runs there. Removing a
+// container with its data writes it; creating a container of the name
+// deletes it.
+type EraseRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`         // the container it belongs to
-	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node that keeps the folders
-	Created       []string               `protobuf:"bytes,3,rep,name=created,proto3" json:"created,omitempty"`             // the container paths whose folders exist
-	Erase         bool                   `protobuf:"varint,4,opt,name=erase,proto3" json:"erase,omitempty"`                // the user asked for its data to go
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PairedRecord) Reset() {
-	*x = PairedRecord{}
+func (x *EraseRecord) Reset() {
+	*x = EraseRecord{}
 	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PairedRecord) String() string {
+func (x *EraseRecord) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PairedRecord) ProtoMessage() {}
+func (*EraseRecord) ProtoMessage() {}
 
-func (x *PairedRecord) ProtoReflect() protoreflect.Message {
+func (x *EraseRecord) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1578,37 +1577,9 @@ func (x *PairedRecord) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PairedRecord.ProtoReflect.Descriptor instead.
-func (*PairedRecord) Descriptor() ([]byte, []int) {
+// Deprecated: Use EraseRecord.ProtoReflect.Descriptor instead.
+func (*EraseRecord) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *PairedRecord) GetContainer() string {
-	if x != nil {
-		return x.Container
-	}
-	return ""
-}
-
-func (x *PairedRecord) GetNodeId() string {
-	if x != nil {
-		return x.NodeId
-	}
-	return ""
-}
-
-func (x *PairedRecord) GetCreated() []string {
-	if x != nil {
-		return x.Created
-	}
-	return nil
-}
-
-func (x *PairedRecord) GetErase() bool {
-	if x != nil {
-		return x.Erase
-	}
-	return false
 }
 
 // Platform is one build of an image: an operating system and architecture,
@@ -1831,12 +1802,8 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x06serial\x18\x05 \x01(\tR\x06serial\x12\x12\n" +
 	"\x04port\x18\x06 \x01(\tR\x04port\x12\x12\n" +
 	"\x04path\x18\a \x01(\tR\x04path\x12\x12\n" +
-	"\x04many\x18\b \x01(\bR\x04many\"u\n" +
-	"\fPairedRecord\x12\x1c\n" +
-	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\acreated\x18\x03 \x03(\tR\acreated\x12\x14\n" +
-	"\x05erase\x18\x04 \x01(\bR\x05erase\"H\n" +
+	"\x04many\x18\b \x01(\bR\x04many\"\r\n" +
+	"\vEraseRecord\"H\n" +
 	"\bPlatform\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +
@@ -1928,7 +1895,7 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*DeviceNode)(nil),            // 17: homestead.v1.DeviceNode
 	(*Device)(nil),                // 18: homestead.v1.Device
 	(*DeviceRecord)(nil),          // 19: homestead.v1.DeviceRecord
-	(*PairedRecord)(nil),          // 20: homestead.v1.PairedRecord
+	(*EraseRecord)(nil),           // 20: homestead.v1.EraseRecord
 	(*Platform)(nil),              // 21: homestead.v1.Platform
 	(*Unplaced)(nil),              // 22: homestead.v1.Unplaced
 	(*timestamppb.Timestamp)(nil), // 23: google.protobuf.Timestamp

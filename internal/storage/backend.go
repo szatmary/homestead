@@ -1,7 +1,6 @@
-// Package storage is paired storage (the paired storage design): the folders
-// a storage node keeps for one-copy containers, which it serves with
-// StorageService to the one node that holds each, and the storage-client,
-// which mounts them with FUSE where each container runs.
+// Package storage is the storage of containers: the storage-client, which
+// mounts each container's folders with FUSE where it runs, and the backends
+// that serve their file operations.
 package storage
 
 import (
@@ -20,18 +19,18 @@ import (
 // system for at most 1 MiB at a time.
 const maxRead = 1 << 20
 
-// fileServer serves the file operations of a mounted path: a folder on this
-// node, or a remote one. A call's file error is its response's errno.
+// fileServer is the backend of a mounted path, which serves its file
+// operations: for a Local folder, a folder on this node. A call's file error
+// is its response's errno.
 //
-// A call takes no context, and runs to its own end: a remote one within
-// RetryFor, or until the storage-client stops (remote.stop). The context it
-// would get is a FUSE request's, which go-fuse cancels when the kernel
-// interrupts the request, as the kernel does for any signal the caller takes,
-// the Go runtime's own preemption signals included. A call ended then would
-// fail with EINTR, which Go's system calls, Podman's statfs among them, don't
+// A call takes no context, and runs to its own end. The context it would get
+// is a FUSE request's, which go-fuse cancels when the kernel interrupts the
+// request, as the kernel does for any signal the caller takes, the Go
+// runtime's own preemption signals included. A call ended then would fail
+// with EINTR, which Go's system calls, Podman's statfs among them, don't
 // retry.
 type fileServer interface {
-	call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse
+	call(req *pb.FileCallRequest) *pb.FileCallResponse
 }
 
 // handleSource numbers the files a process opens in its folders. A handle's
@@ -57,9 +56,9 @@ func (s *handleSource) next() uint64 {
 	return uint64(s.epoch)<<32 | uint64(s.count)
 }
 
-// folder serves the file operations of one paired folder, confined to it by
-// an os.Root: no path reaches outside it, by .. or by a symbolic link. It
-// holds the files opened in it, by handle.
+// folder serves the file operations of one folder on this node, confined to
+// it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
+// It holds the files opened in it, by handle.
 type folder struct {
 	root    *os.Root
 	handles *handleSource
@@ -102,47 +101,47 @@ func errnoOf(err error) syscall.Errno {
 }
 
 // call runs req's operation in f.
-func (f *folder) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
-	resp := &pb.StorageServiceCallResponse{}
+func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	resp := &pb.FileCallResponse{}
 	var err error
 	switch req.GetOp() {
-	case pb.StorageOp_STORAGE_OP_LSTAT:
+	case pb.FileOp_FILE_OP_LSTAT:
 		resp.Attr, err = f.lstat(req.GetPath())
-	case pb.StorageOp_STORAGE_OP_FSTAT:
+	case pb.FileOp_FILE_OP_FSTAT:
 		resp.Attr, err = f.fstat(req.GetHandle())
-	case pb.StorageOp_STORAGE_OP_SETATTR:
+	case pb.FileOp_FILE_OP_SETATTR:
 		resp.Attr, err = f.setattr(req.GetPath(), req.GetHandle(), req.GetSetattr())
-	case pb.StorageOp_STORAGE_OP_READDIR:
+	case pb.FileOp_FILE_OP_READDIR:
 		resp.Entries, err = f.readdir(req.GetPath())
-	case pb.StorageOp_STORAGE_OP_OPEN:
+	case pb.FileOp_FILE_OP_OPEN:
 		resp.Handle, err = f.open(req.GetPath(), req.GetFlags())
-	case pb.StorageOp_STORAGE_OP_CREATE:
+	case pb.FileOp_FILE_OP_CREATE:
 		resp.Handle, resp.Attr, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode())
-	case pb.StorageOp_STORAGE_OP_READ:
+	case pb.FileOp_FILE_OP_READ:
 		resp.Data, err = f.read(req.GetHandle(), req.GetOffset(), req.GetSize())
-	case pb.StorageOp_STORAGE_OP_WRITE:
+	case pb.FileOp_FILE_OP_WRITE:
 		var n int
 		n, err = f.write(req.GetHandle(), req.GetOffset(), req.GetData())
 		resp.Written = uint32(n)
-	case pb.StorageOp_STORAGE_OP_FSYNC:
+	case pb.FileOp_FILE_OP_FSYNC:
 		err = f.fsync(req.GetHandle())
-	case pb.StorageOp_STORAGE_OP_FSYNCDIR:
+	case pb.FileOp_FILE_OP_FSYNCDIR:
 		err = f.fsyncdir(req.GetPath())
-	case pb.StorageOp_STORAGE_OP_RELEASE:
+	case pb.FileOp_FILE_OP_RELEASE:
 		err = f.release(req.GetHandle())
-	case pb.StorageOp_STORAGE_OP_MKDIR:
+	case pb.FileOp_FILE_OP_MKDIR:
 		resp.Attr, err = f.mkdir(req.GetPath(), req.GetMode())
-	case pb.StorageOp_STORAGE_OP_REMOVE:
+	case pb.FileOp_FILE_OP_REMOVE:
 		err = f.remove(req.GetPath())
-	case pb.StorageOp_STORAGE_OP_RENAME:
+	case pb.FileOp_FILE_OP_RENAME:
 		err = f.rename(req.GetPath(), req.GetNewPath())
-	case pb.StorageOp_STORAGE_OP_LINK:
+	case pb.FileOp_FILE_OP_LINK:
 		resp.Attr, err = f.link(req.GetPath(), req.GetNewPath())
-	case pb.StorageOp_STORAGE_OP_SYMLINK:
+	case pb.FileOp_FILE_OP_SYMLINK:
 		resp.Attr, err = f.symlink(req.GetTarget(), req.GetPath())
-	case pb.StorageOp_STORAGE_OP_READLINK:
+	case pb.FileOp_FILE_OP_READLINK:
 		resp.Target, err = f.readlink(req.GetPath())
-	case pb.StorageOp_STORAGE_OP_STATFS:
+	case pb.FileOp_FILE_OP_STATFS:
 		resp.Statfs, err = f.statfs()
 	default:
 		err = syscall.ENOSYS
@@ -151,7 +150,7 @@ func (f *folder) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallR
 	return resp
 }
 
-func (f *folder) lstat(path string) (*pb.StorageAttr, error) {
+func (f *folder) lstat(path string) (*pb.FileAttr, error) {
 	info, err := f.root.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -184,7 +183,7 @@ func (f *folder) keep(file *os.File) uint64 {
 	}
 }
 
-func (f *folder) fstat(fh uint64) (*pb.StorageAttr, error) {
+func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
 	file, err := f.file(fh)
 	if err != nil {
 		return nil, err
@@ -196,7 +195,7 @@ func (f *folder) fstat(fh uint64) (*pb.StorageAttr, error) {
 	return attrOf(info), nil
 }
 
-func (f *folder) readdir(path string) ([]*pb.StorageDirEntry, error) {
+func (f *folder) readdir(path string) ([]*pb.FileDirEntry, error) {
 	dir, err := f.root.Open(path)
 	if err != nil {
 		return nil, err
@@ -206,9 +205,9 @@ func (f *folder) readdir(path string) ([]*pb.StorageDirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*pb.StorageDirEntry, len(entries))
+	out := make([]*pb.FileDirEntry, len(entries))
 	for i, e := range entries {
-		out[i] = &pb.StorageDirEntry{Name: e.Name(), Mode: typeBits(e.Type())}
+		out[i] = &pb.FileDirEntry{Name: e.Name(), Mode: typeBits(e.Type())}
 	}
 	return out, nil
 }
@@ -234,7 +233,7 @@ func typeBits(mode os.FileMode) uint32 {
 
 // openFlags are the open(2) flags of flags. A file opened to write is opened
 // to read too, for the client's write-back cache.
-func openFlags(flags *pb.StorageOpenFlags) int {
+func openFlags(flags *pb.FileOpenFlags) int {
 	f := os.O_RDONLY
 	if flags.GetWrite() {
 		f = os.O_RDWR
@@ -251,7 +250,7 @@ func openFlags(flags *pb.StorageOpenFlags) int {
 	return f
 }
 
-func (f *folder) open(path string, flags *pb.StorageOpenFlags) (uint64, error) {
+func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 	file, err := f.root.OpenFile(path, openFlags(flags), 0)
 	if err != nil {
 		return 0, err
@@ -279,7 +278,7 @@ func fileMode(mode uint32) os.FileMode {
 // file it makes gets mode exactly, special bits included and whatever the
 // umask: os.Root makes a file with no more than the permission bits, so it
 // is set afterwards. A file that was there keeps its mode.
-func (f *folder) create(path string, flags *pb.StorageOpenFlags, mode uint32) (uint64, *pb.StorageAttr, error) {
+func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint64, *pb.FileAttr, error) {
 	file, err := f.root.OpenFile(path, openFlags(flags)|os.O_CREATE|os.O_EXCL, fileMode(mode&0o777))
 	made := err == nil
 	if errors.Is(err, os.ErrExist) && !flags.GetExclusive() {
@@ -324,7 +323,7 @@ func (f *folder) write(fh uint64, offset int64, data []byte) (int, error) {
 	return file.WriteAt(data, offset)
 }
 
-// fsync returns once the file's data is on the storage node's disk.
+// fsync returns once the file's data is on the disk.
 func (f *folder) fsync(fh uint64) error {
 	file, err := f.file(fh)
 	if err != nil {
@@ -333,7 +332,7 @@ func (f *folder) fsync(fh uint64) error {
 	return file.Sync()
 }
 
-// fsyncdir returns once the folder at path is on the storage node's disk.
+// fsyncdir returns once the folder at path is on the disk.
 func (f *folder) fsyncdir(path string) error {
 	dir, err := f.root.Open(path)
 	if err != nil {
@@ -357,7 +356,7 @@ func (f *folder) release(fh uint64) error {
 // 0, of the file at path, as sa asks: its mode, then its size, then its
 // times. With a handle, path isn't used: a file unlinked while open has none.
 // A file's owner is never changed.
-func (f *folder) setattr(path string, fh uint64, sa *pb.StorageSetattr) (*pb.StorageAttr, error) {
+func (f *folder) setattr(path string, fh uint64, sa *pb.FileSetattr) (*pb.FileAttr, error) {
 	if fh != 0 {
 		file, err := f.file(fh)
 		if err != nil {
@@ -396,7 +395,7 @@ func (f *folder) setattr(path string, fh uint64, sa *pb.StorageSetattr) (*pb.Sto
 
 // setOpenAttr changes the attributes of file as sa asks: its mode, then its
 // size, then its times.
-func setOpenAttr(file *os.File, sa *pb.StorageSetattr) error {
+func setOpenAttr(file *os.File, sa *pb.FileSetattr) error {
 	if sa.Mode != nil {
 		if err := file.Chmod(fileMode(sa.GetMode())); err != nil {
 			return err
@@ -426,8 +425,8 @@ func (f *folder) truncate(path string, size int64) error {
 // mkdir makes the folder at path with mode exactly, special bits included
 // and whatever the umask: os.Root makes a folder with no more than the
 // permission bits, so it is set afterwards. The runtime makes a nested
-// paired path's mount point with mode 01755.
-func (f *folder) mkdir(path string, mode uint32) (*pb.StorageAttr, error) {
+// folder's mount point with mode 01755.
+func (f *folder) mkdir(path string, mode uint32) (*pb.FileAttr, error) {
 	if err := f.root.Mkdir(path, fileMode(mode&0o777)); err != nil {
 		return nil, err
 	}
@@ -442,14 +441,14 @@ func (f *folder) remove(path string) error { return f.root.Remove(path) }
 
 func (f *folder) rename(oldPath, newPath string) error { return f.root.Rename(oldPath, newPath) }
 
-func (f *folder) link(oldPath, newPath string) (*pb.StorageAttr, error) {
+func (f *folder) link(oldPath, newPath string) (*pb.FileAttr, error) {
 	if err := f.root.Link(oldPath, newPath); err != nil {
 		return nil, err
 	}
 	return f.lstat(newPath)
 }
 
-func (f *folder) symlink(target, path string) (*pb.StorageAttr, error) {
+func (f *folder) symlink(target, path string) (*pb.FileAttr, error) {
 	if err := f.root.Symlink(target, path); err != nil {
 		return nil, err
 	}
@@ -458,7 +457,7 @@ func (f *folder) symlink(target, path string) (*pb.StorageAttr, error) {
 
 func (f *folder) readlink(path string) (string, error) { return f.root.Readlink(path) }
 
-func (f *folder) statfs() (*pb.StorageStatfs, error) {
+func (f *folder) statfs() (*pb.FileStatfs, error) {
 	dir, err := f.root.Open(".")
 	if err != nil {
 		return nil, err

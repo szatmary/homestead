@@ -125,7 +125,7 @@
       <Nodes {store} />
     {:else if route.page === "node"}
       {#key route.id}
-        <NodeDetail {store} nodes={clients.nodes} view={workloads.view} workloads={clients.workloads} id={route.id} />
+        <NodeDetail {store} nodes={clients.nodes} id={route.id} />
       {/key}
     {:else if route.page === "workloads"}
       <Workloads view={workloads.view} />

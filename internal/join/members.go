@@ -53,10 +53,10 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 
 // listKinds holds the kinds of record whose change calls for the member list
 // again.
-var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindPaired: true}
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true}
 
 // listChanged waits until stored announces a change to a node, workload,
-// assignment or paired record, and takes every other change announced by
+// assignment or erase record, and takes every other change announced by
 // then: the next list covers them. It returns Unavailable if ctx ends first,
 // as when this node stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
@@ -86,7 +86,7 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
-// assignment and paired record, with their stamps. A caller whose own record
+// assignment and erase record, with their stamps. A caller whose own record
 // is not among them as APPROVED is refused with PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
@@ -123,12 +123,12 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	for _, r := range assignments {
 		list.Assignments = append(list.Assignments, replication.ToProto(r))
 	}
-	paired, err := s.d.Store().List(store.KindPaired)
+	erase, err := s.d.Store().List(store.KindErase)
 	if err != nil {
 		return nil, storeError(err)
 	}
-	for _, r := range paired {
-		list.Paired = append(list.Paired, replication.ToProto(r))
+	for _, r := range erase {
+		list.Erase = append(list.Erase, replication.ToProto(r))
 	}
 	if !approved {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
@@ -157,9 +157,11 @@ type MemberList struct {
 	// worker runs, and what a worker that becomes leader-eligible seeds its
 	// store with.
 	Assignments []store.Record
-	// Paired are the live paired storage records the list carried, with
-	// their stamps, in the order it carried them.
-	Paired []store.Record
+	// Erase are the live erase records the list carried, with their stamps,
+	// in the order they were carried: the containers whose Local folders the
+	// worker deletes, and what a worker that becomes leader-eligible seeds
+	// its store with.
+	Erase []store.Record
 }
 
 // Own returns the node record of node self that l carries, with its stamp;
@@ -243,8 +245,8 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 
 // checkList checks msg, a member list sent to node self: it must hold live
 // node records that records.Check accepts, each APPROVED or REMOVED, and
-// self's as APPROVED, and live workload, assignment and paired records
-// that records.Check accepts.
+// self's as APPROVED, and live workload, assignment and erase records that
+// records.Check accepts.
 func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	recs, nodes, err := checkMembers("the member list carries", msg.GetMembers())
 	if err != nil {
@@ -266,11 +268,11 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	paired, err := checkListed(store.KindPaired, msg.GetPaired())
+	erase, err := checkListed(store.KindErase, msg.GetErase())
 	if err != nil {
 		return MemberList{}, err
 	}
-	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Paired: paired}, nil
+	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase}, nil
 }
 
 // checkListed decodes the records of kind in a member list, each of which

@@ -46,7 +46,7 @@ const Usage = `usage:
                                        run this machine's node, logging to stderr,
                                        or to FILE, which it rotates at 10 MiB
   homestead storage-client [--data-dir DIR]
-                                       mount the paired storage of the node's
+                                       mount the folders of the node's
                                        containers; the daemon starts it
   sudo homestead install [--data-dir DIR]
                                        make the homestead account, and run the node as

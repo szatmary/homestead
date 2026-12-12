@@ -93,7 +93,7 @@ func TestConfigRequiresADiscoverer(t *testing.T) {
 }
 
 // A Config with no ListenPacket is refused, naming it: every node serves its
-// port over QUIC too, which paired storage reaches it by.
+// port over QUIC too.
 func TestConfigRequiresListenPacket(t *testing.T) {
 	cfg := testConfig(t.TempDir(), clock.NewFake(start))
 	cfg.ListenPacket = nil

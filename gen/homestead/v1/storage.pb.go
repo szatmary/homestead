@@ -22,102 +22,104 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// StorageOp is a file operation of StorageService.Call. Each names the
-// request fields it reads and the response fields it sets.
-type StorageOp int32
+// FileOp is a file operation in a folder (FileCallRequest). Each names the
+// request fields it reads and the response fields it sets. The
+// storage-client's FUSE layer turns each operation the kernel asks of a
+// container's folder into one, which the folder's backend runs.
+type FileOp int32
 
 const (
-	StorageOp_STORAGE_OP_UNSPECIFIED StorageOp = 0
-	StorageOp_STORAGE_OP_LSTAT       StorageOp = 1  // path; attr
-	StorageOp_STORAGE_OP_FSTAT       StorageOp = 2  // handle; attr
-	StorageOp_STORAGE_OP_SETATTR     StorageOp = 3  // handle, or path when handle is 0; setattr; attr
-	StorageOp_STORAGE_OP_READDIR     StorageOp = 4  // path; entries
-	StorageOp_STORAGE_OP_OPEN        StorageOp = 5  // path, flags; handle
-	StorageOp_STORAGE_OP_CREATE      StorageOp = 6  // path, flags, mode; handle, attr
-	StorageOp_STORAGE_OP_READ        StorageOp = 7  // handle, offset, size; data
-	StorageOp_STORAGE_OP_WRITE       StorageOp = 8  // handle, offset, data; written
-	StorageOp_STORAGE_OP_FSYNC       StorageOp = 9  // handle
-	StorageOp_STORAGE_OP_FSYNCDIR    StorageOp = 10 // path
-	StorageOp_STORAGE_OP_RELEASE     StorageOp = 11 // handle
-	StorageOp_STORAGE_OP_MKDIR       StorageOp = 12 // path, mode; attr
-	StorageOp_STORAGE_OP_REMOVE      StorageOp = 13 // path: a file, link or empty folder
-	StorageOp_STORAGE_OP_RENAME      StorageOp = 14 // path, new_path
-	StorageOp_STORAGE_OP_LINK        StorageOp = 15 // path, the existing file; new_path, the new name; attr
-	StorageOp_STORAGE_OP_SYMLINK     StorageOp = 16 // path, target; attr
-	StorageOp_STORAGE_OP_READLINK    StorageOp = 17 // path; target
-	StorageOp_STORAGE_OP_STATFS      StorageOp = 18 // statfs
+	FileOp_FILE_OP_UNSPECIFIED FileOp = 0
+	FileOp_FILE_OP_LSTAT       FileOp = 1  // path; attr
+	FileOp_FILE_OP_FSTAT       FileOp = 2  // handle; attr
+	FileOp_FILE_OP_SETATTR     FileOp = 3  // handle, or path when handle is 0; setattr; attr
+	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries
+	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle
+	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode; handle, attr
+	FileOp_FILE_OP_READ        FileOp = 7  // handle, offset, size; data
+	FileOp_FILE_OP_WRITE       FileOp = 8  // handle, offset, data; written
+	FileOp_FILE_OP_FSYNC       FileOp = 9  // handle
+	FileOp_FILE_OP_FSYNCDIR    FileOp = 10 // path
+	FileOp_FILE_OP_RELEASE     FileOp = 11 // handle
+	FileOp_FILE_OP_MKDIR       FileOp = 12 // path, mode; attr
+	FileOp_FILE_OP_REMOVE      FileOp = 13 // path: a file, link or empty folder
+	FileOp_FILE_OP_RENAME      FileOp = 14 // path, new_path
+	FileOp_FILE_OP_LINK        FileOp = 15 // path, the existing file; new_path, the new name; attr
+	FileOp_FILE_OP_SYMLINK     FileOp = 16 // path, target; attr
+	FileOp_FILE_OP_READLINK    FileOp = 17 // path; target
+	FileOp_FILE_OP_STATFS      FileOp = 18 // statfs
 )
 
-// Enum value maps for StorageOp.
+// Enum value maps for FileOp.
 var (
-	StorageOp_name = map[int32]string{
-		0:  "STORAGE_OP_UNSPECIFIED",
-		1:  "STORAGE_OP_LSTAT",
-		2:  "STORAGE_OP_FSTAT",
-		3:  "STORAGE_OP_SETATTR",
-		4:  "STORAGE_OP_READDIR",
-		5:  "STORAGE_OP_OPEN",
-		6:  "STORAGE_OP_CREATE",
-		7:  "STORAGE_OP_READ",
-		8:  "STORAGE_OP_WRITE",
-		9:  "STORAGE_OP_FSYNC",
-		10: "STORAGE_OP_FSYNCDIR",
-		11: "STORAGE_OP_RELEASE",
-		12: "STORAGE_OP_MKDIR",
-		13: "STORAGE_OP_REMOVE",
-		14: "STORAGE_OP_RENAME",
-		15: "STORAGE_OP_LINK",
-		16: "STORAGE_OP_SYMLINK",
-		17: "STORAGE_OP_READLINK",
-		18: "STORAGE_OP_STATFS",
+	FileOp_name = map[int32]string{
+		0:  "FILE_OP_UNSPECIFIED",
+		1:  "FILE_OP_LSTAT",
+		2:  "FILE_OP_FSTAT",
+		3:  "FILE_OP_SETATTR",
+		4:  "FILE_OP_READDIR",
+		5:  "FILE_OP_OPEN",
+		6:  "FILE_OP_CREATE",
+		7:  "FILE_OP_READ",
+		8:  "FILE_OP_WRITE",
+		9:  "FILE_OP_FSYNC",
+		10: "FILE_OP_FSYNCDIR",
+		11: "FILE_OP_RELEASE",
+		12: "FILE_OP_MKDIR",
+		13: "FILE_OP_REMOVE",
+		14: "FILE_OP_RENAME",
+		15: "FILE_OP_LINK",
+		16: "FILE_OP_SYMLINK",
+		17: "FILE_OP_READLINK",
+		18: "FILE_OP_STATFS",
 	}
-	StorageOp_value = map[string]int32{
-		"STORAGE_OP_UNSPECIFIED": 0,
-		"STORAGE_OP_LSTAT":       1,
-		"STORAGE_OP_FSTAT":       2,
-		"STORAGE_OP_SETATTR":     3,
-		"STORAGE_OP_READDIR":     4,
-		"STORAGE_OP_OPEN":        5,
-		"STORAGE_OP_CREATE":      6,
-		"STORAGE_OP_READ":        7,
-		"STORAGE_OP_WRITE":       8,
-		"STORAGE_OP_FSYNC":       9,
-		"STORAGE_OP_FSYNCDIR":    10,
-		"STORAGE_OP_RELEASE":     11,
-		"STORAGE_OP_MKDIR":       12,
-		"STORAGE_OP_REMOVE":      13,
-		"STORAGE_OP_RENAME":      14,
-		"STORAGE_OP_LINK":        15,
-		"STORAGE_OP_SYMLINK":     16,
-		"STORAGE_OP_READLINK":    17,
-		"STORAGE_OP_STATFS":      18,
+	FileOp_value = map[string]int32{
+		"FILE_OP_UNSPECIFIED": 0,
+		"FILE_OP_LSTAT":       1,
+		"FILE_OP_FSTAT":       2,
+		"FILE_OP_SETATTR":     3,
+		"FILE_OP_READDIR":     4,
+		"FILE_OP_OPEN":        5,
+		"FILE_OP_CREATE":      6,
+		"FILE_OP_READ":        7,
+		"FILE_OP_WRITE":       8,
+		"FILE_OP_FSYNC":       9,
+		"FILE_OP_FSYNCDIR":    10,
+		"FILE_OP_RELEASE":     11,
+		"FILE_OP_MKDIR":       12,
+		"FILE_OP_REMOVE":      13,
+		"FILE_OP_RENAME":      14,
+		"FILE_OP_LINK":        15,
+		"FILE_OP_SYMLINK":     16,
+		"FILE_OP_READLINK":    17,
+		"FILE_OP_STATFS":      18,
 	}
 )
 
-func (x StorageOp) Enum() *StorageOp {
-	p := new(StorageOp)
+func (x FileOp) Enum() *FileOp {
+	p := new(FileOp)
 	*p = x
 	return p
 }
 
-func (x StorageOp) String() string {
+func (x FileOp) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (StorageOp) Descriptor() protoreflect.EnumDescriptor {
+func (FileOp) Descriptor() protoreflect.EnumDescriptor {
 	return file_homestead_v1_storage_proto_enumTypes[0].Descriptor()
 }
 
-func (StorageOp) Type() protoreflect.EnumType {
+func (FileOp) Type() protoreflect.EnumType {
 	return &file_homestead_v1_storage_proto_enumTypes[0]
 }
 
-func (x StorageOp) Number() protoreflect.EnumNumber {
+func (x FileOp) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use StorageOp.Descriptor instead.
-func (StorageOp) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use FileOp.Descriptor instead.
+func (FileOp) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{0}
 }
 
@@ -125,13 +127,10 @@ type StorageMountState int32
 
 const (
 	StorageMountState_STORAGE_MOUNT_STATE_UNSPECIFIED StorageMountState = 0
-	StorageMountState_STORAGE_MOUNT_STATE_READY       StorageMountState = 1 // every path is mounted, and the record held
-	StorageMountState_STORAGE_MOUNT_STATE_OFFLINE     StorageMountState = 2 // not mounted yet, or the storage node doesn't answer, or isn't ready
-	StorageMountState_STORAGE_MOUNT_STATE_WAITING     StorageMountState = 3 // another node holds the record: holder
-	StorageMountState_STORAGE_MOUNT_STATE_MISSING     StorageMountState = 4 // a path's folder was made, and is gone
-	StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED  StorageMountState = 5 // a path's folder hasn't been made
-	StorageMountState_STORAGE_MOUNT_STATE_FAILED      StorageMountState = 6 // detail says why
-	StorageMountState_STORAGE_MOUNT_STATE_RELEASING   StorageMountState = 7 // left out, and not yet let go
+	StorageMountState_STORAGE_MOUNT_STATE_READY       StorageMountState = 1 // every path is mounted
+	StorageMountState_STORAGE_MOUNT_STATE_PENDING     StorageMountState = 2 // a path isn't mounted yet
+	StorageMountState_STORAGE_MOUNT_STATE_FAILED      StorageMountState = 3 // detail says why
+	StorageMountState_STORAGE_MOUNT_STATE_RELEASING   StorageMountState = 4 // left out, and not yet let go
 )
 
 // Enum value maps for StorageMountState.
@@ -139,22 +138,16 @@ var (
 	StorageMountState_name = map[int32]string{
 		0: "STORAGE_MOUNT_STATE_UNSPECIFIED",
 		1: "STORAGE_MOUNT_STATE_READY",
-		2: "STORAGE_MOUNT_STATE_OFFLINE",
-		3: "STORAGE_MOUNT_STATE_WAITING",
-		4: "STORAGE_MOUNT_STATE_MISSING",
-		5: "STORAGE_MOUNT_STATE_UNPREPARED",
-		6: "STORAGE_MOUNT_STATE_FAILED",
-		7: "STORAGE_MOUNT_STATE_RELEASING",
+		2: "STORAGE_MOUNT_STATE_PENDING",
+		3: "STORAGE_MOUNT_STATE_FAILED",
+		4: "STORAGE_MOUNT_STATE_RELEASING",
 	}
 	StorageMountState_value = map[string]int32{
 		"STORAGE_MOUNT_STATE_UNSPECIFIED": 0,
 		"STORAGE_MOUNT_STATE_READY":       1,
-		"STORAGE_MOUNT_STATE_OFFLINE":     2,
-		"STORAGE_MOUNT_STATE_WAITING":     3,
-		"STORAGE_MOUNT_STATE_MISSING":     4,
-		"STORAGE_MOUNT_STATE_UNPREPARED":  5,
-		"STORAGE_MOUNT_STATE_FAILED":      6,
-		"STORAGE_MOUNT_STATE_RELEASING":   7,
+		"STORAGE_MOUNT_STATE_PENDING":     2,
+		"STORAGE_MOUNT_STATE_FAILED":      3,
+		"STORAGE_MOUNT_STATE_RELEASING":   4,
 	}
 )
 
@@ -185,29 +178,38 @@ func (StorageMountState) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{1}
 }
 
-type StorageServiceHoldRequest struct {
+// FileCallRequest is one file operation in a folder.
+type FileCallRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordId      string                 `protobuf:"bytes,1,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	Paths         []string               `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`                       // the paths in the container whose folders must be there
-	Resume        bool                   `protobuf:"varint,3,opt,name=resume,proto3" json:"resume,omitempty"`                    // the caller held the record, and its stream ended: take that hold up again, if it is kept
+	Op            FileOp                 `protobuf:"varint,1,opt,name=op,proto3,enum=homestead.v1.FileOp" json:"op,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                      // relative to the folder; "." is the folder itself
+	NewPath       string                 `protobuf:"bytes,3,opt,name=new_path,json=newPath,proto3" json:"new_path,omitempty"` // relative to the folder
+	Target        string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
+	Handle        uint64                 `protobuf:"varint,5,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
+	Flags         *FileOpenFlags         `protobuf:"bytes,6,opt,name=flags,proto3" json:"flags,omitempty"`
+	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for, setuid, setgid and sticky included
+	Offset        int64                  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
+	Size          uint32                 `protobuf:"varint,9,opt,name=size,proto3" json:"size,omitempty"` // the most bytes to read
+	Data          []byte                 `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
+	Setattr       *FileSetattr           `protobuf:"bytes,11,opt,name=setattr,proto3" json:"setattr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageServiceHoldRequest) Reset() {
-	*x = StorageServiceHoldRequest{}
+func (x *FileCallRequest) Reset() {
+	*x = FileCallRequest{}
 	mi := &file_homestead_v1_storage_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageServiceHoldRequest) String() string {
+func (x *FileCallRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageServiceHoldRequest) ProtoMessage() {}
+func (*FileCallRequest) ProtoMessage() {}
 
-func (x *StorageServiceHoldRequest) ProtoReflect() protoreflect.Message {
+func (x *FileCallRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_storage_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -219,318 +221,94 @@ func (x *StorageServiceHoldRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageServiceHoldRequest.ProtoReflect.Descriptor instead.
-func (*StorageServiceHoldRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use FileCallRequest.ProtoReflect.Descriptor instead.
+func (*FileCallRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *StorageServiceHoldRequest) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-func (x *StorageServiceHoldRequest) GetPaths() []string {
-	if x != nil {
-		return x.Paths
-	}
-	return nil
-}
-
-func (x *StorageServiceHoldRequest) GetResume() bool {
-	if x != nil {
-		return x.Resume
-	}
-	return false
-}
-
-type StorageServiceHoldResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	WaitingFor    string                 `protobuf:"bytes,1,opt,name=waiting_for,json=waitingFor,proto3" json:"waiting_for,omitempty"` // canonical UUID text of the node that holds the record now; empty once held
-	Held          bool                   `protobuf:"varint,2,opt,name=held,proto3" json:"held,omitempty"`
-	Resumed       bool                   `protobuf:"varint,3,opt,name=resumed,proto3" json:"resumed,omitempty"` // with held: the hold is the caller's before, with the files it opened
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceHoldResponse) Reset() {
-	*x = StorageServiceHoldResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceHoldResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceHoldResponse) ProtoMessage() {}
-
-func (x *StorageServiceHoldResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceHoldResponse.ProtoReflect.Descriptor instead.
-func (*StorageServiceHoldResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *StorageServiceHoldResponse) GetWaitingFor() string {
-	if x != nil {
-		return x.WaitingFor
-	}
-	return ""
-}
-
-func (x *StorageServiceHoldResponse) GetHeld() bool {
-	if x != nil {
-		return x.Held
-	}
-	return false
-}
-
-func (x *StorageServiceHoldResponse) GetResumed() bool {
-	if x != nil {
-		return x.Resumed
-	}
-	return false
-}
-
-type StorageServiceReleaseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordId      string                 `protobuf:"bytes,1,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceReleaseRequest) Reset() {
-	*x = StorageServiceReleaseRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceReleaseRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceReleaseRequest) ProtoMessage() {}
-
-func (x *StorageServiceReleaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceReleaseRequest.ProtoReflect.Descriptor instead.
-func (*StorageServiceReleaseRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *StorageServiceReleaseRequest) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-type StorageServiceReleaseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceReleaseResponse) Reset() {
-	*x = StorageServiceReleaseResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceReleaseResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceReleaseResponse) ProtoMessage() {}
-
-func (x *StorageServiceReleaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceReleaseResponse.ProtoReflect.Descriptor instead.
-func (*StorageServiceReleaseResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{3}
-}
-
-type StorageServiceCallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordId      string                 `protobuf:"bytes,1,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`                     // the path in the container whose folder the operation is in
-	Op            StorageOp              `protobuf:"varint,3,opt,name=op,proto3,enum=homestead.v1.StorageOp" json:"op,omitempty"`
-	Path          string                 `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`                      // relative to the folder; "." is the folder itself
-	NewPath       string                 `protobuf:"bytes,5,opt,name=new_path,json=newPath,proto3" json:"new_path,omitempty"` // relative to the folder
-	Target        string                 `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
-	Handle        uint64                 `protobuf:"varint,7,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
-	Flags         *StorageOpenFlags      `protobuf:"bytes,8,opt,name=flags,proto3" json:"flags,omitempty"`
-	Mode          uint32                 `protobuf:"varint,9,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for, setuid, setgid and sticky included
-	Offset        int64                  `protobuf:"varint,10,opt,name=offset,proto3" json:"offset,omitempty"`
-	Size          uint32                 `protobuf:"varint,11,opt,name=size,proto3" json:"size,omitempty"` // the most bytes to read
-	Data          []byte                 `protobuf:"bytes,12,opt,name=data,proto3" json:"data,omitempty"`
-	Setattr       *StorageSetattr        `protobuf:"bytes,13,opt,name=setattr,proto3" json:"setattr,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceCallRequest) Reset() {
-	*x = StorageServiceCallRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceCallRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceCallRequest) ProtoMessage() {}
-
-func (x *StorageServiceCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceCallRequest.ProtoReflect.Descriptor instead.
-func (*StorageServiceCallRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *StorageServiceCallRequest) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-func (x *StorageServiceCallRequest) GetFolder() string {
-	if x != nil {
-		return x.Folder
-	}
-	return ""
-}
-
-func (x *StorageServiceCallRequest) GetOp() StorageOp {
+func (x *FileCallRequest) GetOp() FileOp {
 	if x != nil {
 		return x.Op
 	}
-	return StorageOp_STORAGE_OP_UNSPECIFIED
+	return FileOp_FILE_OP_UNSPECIFIED
 }
 
-func (x *StorageServiceCallRequest) GetPath() string {
+func (x *FileCallRequest) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *StorageServiceCallRequest) GetNewPath() string {
+func (x *FileCallRequest) GetNewPath() string {
 	if x != nil {
 		return x.NewPath
 	}
 	return ""
 }
 
-func (x *StorageServiceCallRequest) GetTarget() string {
+func (x *FileCallRequest) GetTarget() string {
 	if x != nil {
 		return x.Target
 	}
 	return ""
 }
 
-func (x *StorageServiceCallRequest) GetHandle() uint64 {
+func (x *FileCallRequest) GetHandle() uint64 {
 	if x != nil {
 		return x.Handle
 	}
 	return 0
 }
 
-func (x *StorageServiceCallRequest) GetFlags() *StorageOpenFlags {
+func (x *FileCallRequest) GetFlags() *FileOpenFlags {
 	if x != nil {
 		return x.Flags
 	}
 	return nil
 }
 
-func (x *StorageServiceCallRequest) GetMode() uint32 {
+func (x *FileCallRequest) GetMode() uint32 {
 	if x != nil {
 		return x.Mode
 	}
 	return 0
 }
 
-func (x *StorageServiceCallRequest) GetOffset() int64 {
+func (x *FileCallRequest) GetOffset() int64 {
 	if x != nil {
 		return x.Offset
 	}
 	return 0
 }
 
-func (x *StorageServiceCallRequest) GetSize() uint32 {
+func (x *FileCallRequest) GetSize() uint32 {
 	if x != nil {
 		return x.Size
 	}
 	return 0
 }
 
-func (x *StorageServiceCallRequest) GetData() []byte {
+func (x *FileCallRequest) GetData() []byte {
 	if x != nil {
 		return x.Data
 	}
 	return nil
 }
 
-func (x *StorageServiceCallRequest) GetSetattr() *StorageSetattr {
+func (x *FileCallRequest) GetSetattr() *FileSetattr {
 	if x != nil {
 		return x.Setattr
 	}
 	return nil
 }
 
-// StorageOpenFlags are the open flags the storage node applies. Linux numbers
-// some open flags differently on each architecture, so each is a field. A
-// file opened to write is opened to read too: the client's write-back cache
-// reads around partial writes. The storage node never appends: the client
-// keeps the file's size.
-type StorageOpenFlags struct {
+// FileOpenFlags are the open flags the backend applies. Linux numbers some
+// open flags differently on each architecture, so each is a field. A file
+// opened to write is opened to read too: the kernel's write-back cache reads
+// around partial writes. The backend never appends: the kernel keeps the
+// file's size.
+type FileOpenFlags struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Write         bool                   `protobuf:"varint,1,opt,name=write,proto3" json:"write,omitempty"`
 	Truncate      bool                   `protobuf:"varint,2,opt,name=truncate,proto3" json:"truncate,omitempty"`   // O_TRUNC
@@ -541,21 +319,21 @@ type StorageOpenFlags struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageOpenFlags) Reset() {
-	*x = StorageOpenFlags{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[5]
+func (x *FileOpenFlags) Reset() {
+	*x = FileOpenFlags{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageOpenFlags) String() string {
+func (x *FileOpenFlags) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageOpenFlags) ProtoMessage() {}
+func (*FileOpenFlags) ProtoMessage() {}
 
-func (x *StorageOpenFlags) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[5]
+func (x *FileOpenFlags) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -566,49 +344,49 @@ func (x *StorageOpenFlags) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageOpenFlags.ProtoReflect.Descriptor instead.
-func (*StorageOpenFlags) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{5}
+// Deprecated: Use FileOpenFlags.ProtoReflect.Descriptor instead.
+func (*FileOpenFlags) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *StorageOpenFlags) GetWrite() bool {
+func (x *FileOpenFlags) GetWrite() bool {
 	if x != nil {
 		return x.Write
 	}
 	return false
 }
 
-func (x *StorageOpenFlags) GetTruncate() bool {
+func (x *FileOpenFlags) GetTruncate() bool {
 	if x != nil {
 		return x.Truncate
 	}
 	return false
 }
 
-func (x *StorageOpenFlags) GetExclusive() bool {
+func (x *FileOpenFlags) GetExclusive() bool {
 	if x != nil {
 		return x.Exclusive
 	}
 	return false
 }
 
-func (x *StorageOpenFlags) GetSync() bool {
+func (x *FileOpenFlags) GetSync() bool {
 	if x != nil {
 		return x.Sync
 	}
 	return false
 }
 
-func (x *StorageOpenFlags) GetDsync() bool {
+func (x *FileOpenFlags) GetDsync() bool {
 	if x != nil {
 		return x.Dsync
 	}
 	return false
 }
 
-// StorageSetattr changes a file's attributes; each field that is set is
+// FileSetattr changes a file's attributes; each field that is set is
 // changed. A file's owner is never changed.
-type StorageSetattr struct {
+type FileSetattr struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mode          *uint32                `protobuf:"varint,1,opt,name=mode,proto3,oneof" json:"mode,omitempty"` // the mode bits, setuid, setgid and sticky included
 	Size          *uint64                `protobuf:"varint,2,opt,name=size,proto3,oneof" json:"size,omitempty"`
@@ -618,21 +396,21 @@ type StorageSetattr struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageSetattr) Reset() {
-	*x = StorageSetattr{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[6]
+func (x *FileSetattr) Reset() {
+	*x = FileSetattr{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageSetattr) String() string {
+func (x *FileSetattr) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageSetattr) ProtoMessage() {}
+func (*FileSetattr) ProtoMessage() {}
 
-func (x *StorageSetattr) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[6]
+func (x *FileSetattr) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -643,68 +421,69 @@ func (x *StorageSetattr) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageSetattr.ProtoReflect.Descriptor instead.
-func (*StorageSetattr) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{6}
+// Deprecated: Use FileSetattr.ProtoReflect.Descriptor instead.
+func (*FileSetattr) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *StorageSetattr) GetMode() uint32 {
+func (x *FileSetattr) GetMode() uint32 {
 	if x != nil && x.Mode != nil {
 		return *x.Mode
 	}
 	return 0
 }
 
-func (x *StorageSetattr) GetSize() uint64 {
+func (x *FileSetattr) GetSize() uint64 {
 	if x != nil && x.Size != nil {
 		return *x.Size
 	}
 	return 0
 }
 
-func (x *StorageSetattr) GetAtimeUnixNano() int64 {
+func (x *FileSetattr) GetAtimeUnixNano() int64 {
 	if x != nil && x.AtimeUnixNano != nil {
 		return *x.AtimeUnixNano
 	}
 	return 0
 }
 
-func (x *StorageSetattr) GetMtimeUnixNano() int64 {
+func (x *FileSetattr) GetMtimeUnixNano() int64 {
 	if x != nil && x.MtimeUnixNano != nil {
 		return *x.MtimeUnixNano
 	}
 	return 0
 }
 
-type StorageServiceCallResponse struct {
+// FileCallResponse is the outcome of a FileCallRequest.
+type FileCallResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Errno         uint32                 `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"` // the operation's error, as Linux numbers it; 0 for none
-	Attr          *StorageAttr           `protobuf:"bytes,2,opt,name=attr,proto3" json:"attr,omitempty"`
+	Attr          *FileAttr              `protobuf:"bytes,2,opt,name=attr,proto3" json:"attr,omitempty"`
 	Handle        uint64                 `protobuf:"varint,3,opt,name=handle,proto3" json:"handle,omitempty"`
 	Written       uint32                 `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"` // the bytes written
 	Data          []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
-	Entries       []*StorageDirEntry     `protobuf:"bytes,6,rep,name=entries,proto3" json:"entries,omitempty"`
+	Entries       []*FileDirEntry        `protobuf:"bytes,6,rep,name=entries,proto3" json:"entries,omitempty"`
 	Target        string                 `protobuf:"bytes,7,opt,name=target,proto3" json:"target,omitempty"`
-	Statfs        *StorageStatfs         `protobuf:"bytes,8,opt,name=statfs,proto3" json:"statfs,omitempty"`
+	Statfs        *FileStatfs            `protobuf:"bytes,8,opt,name=statfs,proto3" json:"statfs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageServiceCallResponse) Reset() {
-	*x = StorageServiceCallResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+func (x *FileCallResponse) Reset() {
+	*x = FileCallResponse{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageServiceCallResponse) String() string {
+func (x *FileCallResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageServiceCallResponse) ProtoMessage() {}
+func (*FileCallResponse) ProtoMessage() {}
 
-func (x *StorageServiceCallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+func (x *FileCallResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -715,70 +494,70 @@ func (x *StorageServiceCallResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageServiceCallResponse.ProtoReflect.Descriptor instead.
-func (*StorageServiceCallResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{7}
+// Deprecated: Use FileCallResponse.ProtoReflect.Descriptor instead.
+func (*FileCallResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *StorageServiceCallResponse) GetErrno() uint32 {
+func (x *FileCallResponse) GetErrno() uint32 {
 	if x != nil {
 		return x.Errno
 	}
 	return 0
 }
 
-func (x *StorageServiceCallResponse) GetAttr() *StorageAttr {
+func (x *FileCallResponse) GetAttr() *FileAttr {
 	if x != nil {
 		return x.Attr
 	}
 	return nil
 }
 
-func (x *StorageServiceCallResponse) GetHandle() uint64 {
+func (x *FileCallResponse) GetHandle() uint64 {
 	if x != nil {
 		return x.Handle
 	}
 	return 0
 }
 
-func (x *StorageServiceCallResponse) GetWritten() uint32 {
+func (x *FileCallResponse) GetWritten() uint32 {
 	if x != nil {
 		return x.Written
 	}
 	return 0
 }
 
-func (x *StorageServiceCallResponse) GetData() []byte {
+func (x *FileCallResponse) GetData() []byte {
 	if x != nil {
 		return x.Data
 	}
 	return nil
 }
 
-func (x *StorageServiceCallResponse) GetEntries() []*StorageDirEntry {
+func (x *FileCallResponse) GetEntries() []*FileDirEntry {
 	if x != nil {
 		return x.Entries
 	}
 	return nil
 }
 
-func (x *StorageServiceCallResponse) GetTarget() string {
+func (x *FileCallResponse) GetTarget() string {
 	if x != nil {
 		return x.Target
 	}
 	return ""
 }
 
-func (x *StorageServiceCallResponse) GetStatfs() *StorageStatfs {
+func (x *FileCallResponse) GetStatfs() *FileStatfs {
 	if x != nil {
 		return x.Statfs
 	}
 	return nil
 }
 
-// StorageAttr is a file's attributes, without an owner: every file is shown
-// as owned by the user and group of the process asking.
-type StorageAttr struct {
+// FileAttr is a file's attributes, without an owner: every file is shown as
+// owned by the user and group of the process asking.
+type FileAttr struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ino           uint64                 `protobuf:"varint,1,opt,name=ino,proto3" json:"ino,omitempty"`
 	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
@@ -792,21 +571,21 @@ type StorageAttr struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageAttr) Reset() {
-	*x = StorageAttr{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[8]
+func (x *FileAttr) Reset() {
+	*x = FileAttr{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageAttr) String() string {
+func (x *FileAttr) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageAttr) ProtoMessage() {}
+func (*FileAttr) ProtoMessage() {}
 
-func (x *StorageAttr) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[8]
+func (x *FileAttr) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,68 +596,68 @@ func (x *StorageAttr) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageAttr.ProtoReflect.Descriptor instead.
-func (*StorageAttr) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{8}
+// Deprecated: Use FileAttr.ProtoReflect.Descriptor instead.
+func (*FileAttr) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *StorageAttr) GetIno() uint64 {
+func (x *FileAttr) GetIno() uint64 {
 	if x != nil {
 		return x.Ino
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetSize() uint64 {
+func (x *FileAttr) GetSize() uint64 {
 	if x != nil {
 		return x.Size
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetBlocks() uint64 {
+func (x *FileAttr) GetBlocks() uint64 {
 	if x != nil {
 		return x.Blocks
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetMode() uint32 {
+func (x *FileAttr) GetMode() uint32 {
 	if x != nil {
 		return x.Mode
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetNlink() uint32 {
+func (x *FileAttr) GetNlink() uint32 {
 	if x != nil {
 		return x.Nlink
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetAtimeUnixNano() int64 {
+func (x *FileAttr) GetAtimeUnixNano() int64 {
 	if x != nil {
 		return x.AtimeUnixNano
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetMtimeUnixNano() int64 {
+func (x *FileAttr) GetMtimeUnixNano() int64 {
 	if x != nil {
 		return x.MtimeUnixNano
 	}
 	return 0
 }
 
-func (x *StorageAttr) GetCtimeUnixNano() int64 {
+func (x *FileAttr) GetCtimeUnixNano() int64 {
 	if x != nil {
 		return x.CtimeUnixNano
 	}
 	return 0
 }
 
-type StorageDirEntry struct {
+type FileDirEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Mode          uint32                 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"` // the file type bits alone
@@ -886,21 +665,21 @@ type StorageDirEntry struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageDirEntry) Reset() {
-	*x = StorageDirEntry{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[9]
+func (x *FileDirEntry) Reset() {
+	*x = FileDirEntry{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageDirEntry) String() string {
+func (x *FileDirEntry) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageDirEntry) ProtoMessage() {}
+func (*FileDirEntry) ProtoMessage() {}
 
-func (x *StorageDirEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[9]
+func (x *FileDirEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -911,26 +690,26 @@ func (x *StorageDirEntry) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageDirEntry.ProtoReflect.Descriptor instead.
-func (*StorageDirEntry) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{9}
+// Deprecated: Use FileDirEntry.ProtoReflect.Descriptor instead.
+func (*FileDirEntry) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *StorageDirEntry) GetName() string {
+func (x *FileDirEntry) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *StorageDirEntry) GetMode() uint32 {
+func (x *FileDirEntry) GetMode() uint32 {
 	if x != nil {
 		return x.Mode
 	}
 	return 0
 }
 
-type StorageStatfs struct {
+type FileStatfs struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Blocks        uint64                 `protobuf:"varint,1,opt,name=blocks,proto3" json:"blocks,omitempty"`
 	Bfree         uint64                 `protobuf:"varint,2,opt,name=bfree,proto3" json:"bfree,omitempty"`
@@ -944,21 +723,21 @@ type StorageStatfs struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageStatfs) Reset() {
-	*x = StorageStatfs{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+func (x *FileStatfs) Reset() {
+	*x = FileStatfs{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageStatfs) String() string {
+func (x *FileStatfs) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageStatfs) ProtoMessage() {}
+func (*FileStatfs) ProtoMessage() {}
 
-func (x *StorageStatfs) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+func (x *FileStatfs) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -969,257 +748,65 @@ func (x *StorageStatfs) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageStatfs.ProtoReflect.Descriptor instead.
-func (*StorageStatfs) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
+// Deprecated: Use FileStatfs.ProtoReflect.Descriptor instead.
+func (*FileStatfs) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *StorageStatfs) GetBlocks() uint64 {
+func (x *FileStatfs) GetBlocks() uint64 {
 	if x != nil {
 		return x.Blocks
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetBfree() uint64 {
+func (x *FileStatfs) GetBfree() uint64 {
 	if x != nil {
 		return x.Bfree
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetBavail() uint64 {
+func (x *FileStatfs) GetBavail() uint64 {
 	if x != nil {
 		return x.Bavail
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetFiles() uint64 {
+func (x *FileStatfs) GetFiles() uint64 {
 	if x != nil {
 		return x.Files
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetFfree() uint64 {
+func (x *FileStatfs) GetFfree() uint64 {
 	if x != nil {
 		return x.Ffree
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetBsize() uint32 {
+func (x *FileStatfs) GetBsize() uint32 {
 	if x != nil {
 		return x.Bsize
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetNameLen() uint32 {
+func (x *FileStatfs) GetNameLen() uint32 {
 	if x != nil {
 		return x.NameLen
 	}
 	return 0
 }
 
-func (x *StorageStatfs) GetFrsize() uint32 {
+func (x *FileStatfs) GetFrsize() uint32 {
 	if x != nil {
 		return x.Frsize
 	}
 	return 0
-}
-
-type StorageServicePrepareRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordId      string                 `protobuf:"bytes,1,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	Container     string                 `protobuf:"bytes,2,opt,name=container,proto3" json:"container,omitempty"`               // the container's name
-	Paths         []string               `protobuf:"bytes,3,rep,name=paths,proto3" json:"paths,omitempty"`                       // the paths in the container whose folders it needs
-	Created       []string               `protobuf:"bytes,4,rep,name=created,proto3" json:"created,omitempty"`                   // the paths whose folders were made before, as its record says
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServicePrepareRequest) Reset() {
-	*x = StorageServicePrepareRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServicePrepareRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServicePrepareRequest) ProtoMessage() {}
-
-func (x *StorageServicePrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServicePrepareRequest.ProtoReflect.Descriptor instead.
-func (*StorageServicePrepareRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *StorageServicePrepareRequest) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-func (x *StorageServicePrepareRequest) GetContainer() string {
-	if x != nil {
-		return x.Container
-	}
-	return ""
-}
-
-func (x *StorageServicePrepareRequest) GetPaths() []string {
-	if x != nil {
-		return x.Paths
-	}
-	return nil
-}
-
-func (x *StorageServicePrepareRequest) GetCreated() []string {
-	if x != nil {
-		return x.Created
-	}
-	return nil
-}
-
-type StorageServicePrepareResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Created       []string               `protobuf:"bytes,1,rep,name=created,proto3" json:"created,omitempty"` // the paths whose folders are made now: created, then those of paths made by this call
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServicePrepareResponse) Reset() {
-	*x = StorageServicePrepareResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServicePrepareResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServicePrepareResponse) ProtoMessage() {}
-
-func (x *StorageServicePrepareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServicePrepareResponse.ProtoReflect.Descriptor instead.
-func (*StorageServicePrepareResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *StorageServicePrepareResponse) GetCreated() []string {
-	if x != nil {
-		return x.Created
-	}
-	return nil
-}
-
-type StorageServiceEraseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordId      string                 `protobuf:"bytes,1,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceEraseRequest) Reset() {
-	*x = StorageServiceEraseRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceEraseRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceEraseRequest) ProtoMessage() {}
-
-func (x *StorageServiceEraseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceEraseRequest.ProtoReflect.Descriptor instead.
-func (*StorageServiceEraseRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *StorageServiceEraseRequest) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-type StorageServiceEraseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageServiceEraseResponse) Reset() {
-	*x = StorageServiceEraseResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageServiceEraseResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageServiceEraseResponse) ProtoMessage() {}
-
-func (x *StorageServiceEraseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageServiceEraseResponse.ProtoReflect.Descriptor instead.
-func (*StorageServiceEraseResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{14}
 }
 
 type StorageClientServiceSyncRequest struct {
@@ -1231,7 +818,7 @@ type StorageClientServiceSyncRequest struct {
 
 func (x *StorageClientServiceSyncRequest) Reset() {
 	*x = StorageClientServiceSyncRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[15]
+	mi := &file_homestead_v1_storage_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1243,7 +830,7 @@ func (x *StorageClientServiceSyncRequest) String() string {
 func (*StorageClientServiceSyncRequest) ProtoMessage() {}
 
 func (x *StorageClientServiceSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[15]
+	mi := &file_homestead_v1_storage_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1256,7 +843,7 @@ func (x *StorageClientServiceSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageClientServiceSyncRequest.ProtoReflect.Descriptor instead.
 func (*StorageClientServiceSyncRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{15}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StorageClientServiceSyncRequest) GetMounts() []*StorageMount {
@@ -1275,7 +862,7 @@ type StorageClientServiceSyncResponse struct {
 
 func (x *StorageClientServiceSyncResponse) Reset() {
 	*x = StorageClientServiceSyncResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[16]
+	mi := &file_homestead_v1_storage_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1287,7 +874,7 @@ func (x *StorageClientServiceSyncResponse) String() string {
 func (*StorageClientServiceSyncResponse) ProtoMessage() {}
 
 func (x *StorageClientServiceSyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[16]
+	mi := &file_homestead_v1_storage_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1300,7 +887,7 @@ func (x *StorageClientServiceSyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageClientServiceSyncResponse.ProtoReflect.Descriptor instead.
 func (*StorageClientServiceSyncResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StorageClientServiceSyncResponse) GetMounts() []*StorageMountStatus {
@@ -1310,101 +897,18 @@ func (x *StorageClientServiceSyncResponse) GetMounts() []*StorageMountStatus {
 	return nil
 }
 
-type StorageClientServiceHeldRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageClientServiceHeldRequest) Reset() {
-	*x = StorageClientServiceHeldRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[17]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageClientServiceHeldRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageClientServiceHeldRequest) ProtoMessage() {}
-
-func (x *StorageClientServiceHeldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[17]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageClientServiceHeldRequest.ProtoReflect.Descriptor instead.
-func (*StorageClientServiceHeldRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{17}
-}
-
-type StorageClientServiceHeldResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mounts        []*StorageMountStatus  `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageClientServiceHeldResponse) Reset() {
-	*x = StorageClientServiceHeldResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[18]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageClientServiceHeldResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageClientServiceHeldResponse) ProtoMessage() {}
-
-func (x *StorageClientServiceHeldResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[18]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageClientServiceHeldResponse.ProtoReflect.Descriptor instead.
-func (*StorageClientServiceHeldResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{18}
-}
-
-func (x *StorageClientServiceHeldResponse) GetMounts() []*StorageMountStatus {
-	if x != nil {
-		return x.Mounts
-	}
-	return nil
-}
-
-// StorageMount is one container's paired storage, as a node mounts it.
+// StorageMount is the folders of one container, as this node mounts them.
 type StorageMount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	RecordId      string                 `protobuf:"bytes,2,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"` // canonical UUID text
-	NodeId        string                 `protobuf:"bytes,3,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`       // the storage node, canonical UUID text
-	Address       string                 `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`                   // the storage node's host:port; empty when it is this node
-	Paths         []string               `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`                       // the paths in the container
+	Local         []string               `protobuf:"bytes,2,rep,name=local,proto3" json:"local,omitempty"` // the paths in the container of its Local folders
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StorageMount) Reset() {
 	*x = StorageMount{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[19]
+	mi := &file_homestead_v1_storage_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1416,7 +920,7 @@ func (x *StorageMount) String() string {
 func (*StorageMount) ProtoMessage() {}
 
 func (x *StorageMount) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[19]
+	mi := &file_homestead_v1_storage_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1429,7 +933,7 @@ func (x *StorageMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageMount.ProtoReflect.Descriptor instead.
 func (*StorageMount) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{19}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StorageMount) GetContainer() string {
@@ -1439,30 +943,9 @@ func (x *StorageMount) GetContainer() string {
 	return ""
 }
 
-func (x *StorageMount) GetRecordId() string {
+func (x *StorageMount) GetLocal() []string {
 	if x != nil {
-		return x.RecordId
-	}
-	return ""
-}
-
-func (x *StorageMount) GetNodeId() string {
-	if x != nil {
-		return x.NodeId
-	}
-	return ""
-}
-
-func (x *StorageMount) GetAddress() string {
-	if x != nil {
-		return x.Address
-	}
-	return ""
-}
-
-func (x *StorageMount) GetPaths() []string {
-	if x != nil {
-		return x.Paths
+		return x.Local
 	}
 	return nil
 }
@@ -1470,18 +953,16 @@ func (x *StorageMount) GetPaths() []string {
 type StorageMountStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	RecordId      string                 `protobuf:"bytes,2,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"`
-	State         StorageMountState      `protobuf:"varint,3,opt,name=state,proto3,enum=homestead.v1.StorageMountState" json:"state,omitempty"`
-	Holder        string                 `protobuf:"bytes,4,opt,name=holder,proto3" json:"holder,omitempty"`                        // WAITING: the node that holds the record, canonical UUID text
-	Detail        string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`                        // why, in a few words
-	HeldSince     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=held_since,json=heldSince,proto3" json:"held_since,omitempty"` // since when it is READY under the same hold and mounts; unset until READY
+	State         StorageMountState      `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.StorageMountState" json:"state,omitempty"`
+	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`                           // FAILED: why, in a few words
+	ReadySince    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=ready_since,json=readySince,proto3" json:"ready_since,omitempty"` // since when every path is mounted under the same mounts; unset until READY
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StorageMountStatus) Reset() {
 	*x = StorageMountStatus{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[20]
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +974,7 @@ func (x *StorageMountStatus) String() string {
 func (*StorageMountStatus) ProtoMessage() {}
 
 func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[20]
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,19 +987,12 @@ func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageMountStatus.ProtoReflect.Descriptor instead.
 func (*StorageMountStatus) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{20}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StorageMountStatus) GetContainer() string {
 	if x != nil {
 		return x.Container
-	}
-	return ""
-}
-
-func (x *StorageMountStatus) GetRecordId() string {
-	if x != nil {
-		return x.RecordId
 	}
 	return ""
 }
@@ -1530,13 +1004,6 @@ func (x *StorageMountStatus) GetState() StorageMountState {
 	return StorageMountState_STORAGE_MOUNT_STATE_UNSPECIFIED
 }
 
-func (x *StorageMountStatus) GetHolder() string {
-	if x != nil {
-		return x.Holder
-	}
-	return ""
-}
-
 func (x *StorageMountStatus) GetDetail() string {
 	if x != nil {
 		return x.Detail
@@ -1544,9 +1011,9 @@ func (x *StorageMountStatus) GetDetail() string {
 	return ""
 }
 
-func (x *StorageMountStatus) GetHeldSince() *timestamppb.Timestamp {
+func (x *StorageMountStatus) GetReadySince() *timestamppb.Timestamp {
 	if x != nil {
-		return x.HeldSince
+		return x.ReadySince
 	}
 	return nil
 }
@@ -1555,41 +1022,27 @@ var File_homestead_v1_storage_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\n" +
-	"\x1ahomestead/v1/storage.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"f\n" +
-	"\x19StorageServiceHoldRequest\x12\x1b\n" +
-	"\trecord_id\x18\x01 \x01(\tR\brecordId\x12\x14\n" +
-	"\x05paths\x18\x02 \x03(\tR\x05paths\x12\x16\n" +
-	"\x06resume\x18\x03 \x01(\bR\x06resume\"k\n" +
-	"\x1aStorageServiceHoldResponse\x12\x1f\n" +
-	"\vwaiting_for\x18\x01 \x01(\tR\n" +
-	"waitingFor\x12\x12\n" +
-	"\x04held\x18\x02 \x01(\bR\x04held\x12\x18\n" +
-	"\aresumed\x18\x03 \x01(\bR\aresumed\";\n" +
-	"\x1cStorageServiceReleaseRequest\x12\x1b\n" +
-	"\trecord_id\x18\x01 \x01(\tR\brecordId\"\x1f\n" +
-	"\x1dStorageServiceReleaseResponse\"\x9a\x03\n" +
-	"\x19StorageServiceCallRequest\x12\x1b\n" +
-	"\trecord_id\x18\x01 \x01(\tR\brecordId\x12\x16\n" +
-	"\x06folder\x18\x02 \x01(\tR\x06folder\x12'\n" +
-	"\x02op\x18\x03 \x01(\x0e2\x17.homestead.v1.StorageOpR\x02op\x12\x12\n" +
-	"\x04path\x18\x04 \x01(\tR\x04path\x12\x19\n" +
-	"\bnew_path\x18\x05 \x01(\tR\anewPath\x12\x16\n" +
-	"\x06target\x18\x06 \x01(\tR\x06target\x12\x16\n" +
-	"\x06handle\x18\a \x01(\x04R\x06handle\x124\n" +
-	"\x05flags\x18\b \x01(\v2\x1e.homestead.v1.StorageOpenFlagsR\x05flags\x12\x12\n" +
-	"\x04mode\x18\t \x01(\rR\x04mode\x12\x16\n" +
-	"\x06offset\x18\n" +
-	" \x01(\x03R\x06offset\x12\x12\n" +
-	"\x04size\x18\v \x01(\rR\x04size\x12\x12\n" +
-	"\x04data\x18\f \x01(\fR\x04data\x126\n" +
-	"\asetattr\x18\r \x01(\v2\x1c.homestead.v1.StorageSetattrR\asetattr\"\x8c\x01\n" +
-	"\x10StorageOpenFlags\x12\x14\n" +
+	"\x1ahomestead/v1/storage.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd2\x02\n" +
+	"\x0fFileCallRequest\x12$\n" +
+	"\x02op\x18\x01 \x01(\x0e2\x14.homestead.v1.FileOpR\x02op\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
+	"\bnew_path\x18\x03 \x01(\tR\anewPath\x12\x16\n" +
+	"\x06target\x18\x04 \x01(\tR\x06target\x12\x16\n" +
+	"\x06handle\x18\x05 \x01(\x04R\x06handle\x121\n" +
+	"\x05flags\x18\x06 \x01(\v2\x1b.homestead.v1.FileOpenFlagsR\x05flags\x12\x12\n" +
+	"\x04mode\x18\a \x01(\rR\x04mode\x12\x16\n" +
+	"\x06offset\x18\b \x01(\x03R\x06offset\x12\x12\n" +
+	"\x04size\x18\t \x01(\rR\x04size\x12\x12\n" +
+	"\x04data\x18\n" +
+	" \x01(\fR\x04data\x123\n" +
+	"\asetattr\x18\v \x01(\v2\x19.homestead.v1.FileSetattrR\asetattr\"\x89\x01\n" +
+	"\rFileOpenFlags\x12\x14\n" +
 	"\x05write\x18\x01 \x01(\bR\x05write\x12\x1a\n" +
 	"\btruncate\x18\x02 \x01(\bR\btruncate\x12\x1c\n" +
 	"\texclusive\x18\x03 \x01(\bR\texclusive\x12\x12\n" +
 	"\x04sync\x18\x04 \x01(\bR\x04sync\x12\x14\n" +
-	"\x05dsync\x18\x05 \x01(\bR\x05dsync\"\xd6\x01\n" +
-	"\x0eStorageSetattr\x12\x17\n" +
+	"\x05dsync\x18\x05 \x01(\bR\x05dsync\"\xd3\x01\n" +
+	"\vFileSetattr\x12\x17\n" +
 	"\x04mode\x18\x01 \x01(\rH\x00R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04size\x18\x02 \x01(\x04H\x01R\x04size\x88\x01\x01\x12+\n" +
 	"\x0fatime_unix_nano\x18\x03 \x01(\x03H\x02R\ratimeUnixNano\x88\x01\x01\x12+\n" +
@@ -1597,17 +1050,17 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05_modeB\a\n" +
 	"\x05_sizeB\x12\n" +
 	"\x10_atime_unix_nanoB\x12\n" +
-	"\x10_mtime_unix_nano\"\xad\x02\n" +
-	"\x1aStorageServiceCallResponse\x12\x14\n" +
-	"\x05errno\x18\x01 \x01(\rR\x05errno\x12-\n" +
-	"\x04attr\x18\x02 \x01(\v2\x19.homestead.v1.StorageAttrR\x04attr\x12\x16\n" +
+	"\x10_mtime_unix_nano\"\x9a\x02\n" +
+	"\x10FileCallResponse\x12\x14\n" +
+	"\x05errno\x18\x01 \x01(\rR\x05errno\x12*\n" +
+	"\x04attr\x18\x02 \x01(\v2\x16.homestead.v1.FileAttrR\x04attr\x12\x16\n" +
 	"\x06handle\x18\x03 \x01(\x04R\x06handle\x12\x18\n" +
 	"\awritten\x18\x04 \x01(\rR\awritten\x12\x12\n" +
-	"\x04data\x18\x05 \x01(\fR\x04data\x127\n" +
-	"\aentries\x18\x06 \x03(\v2\x1d.homestead.v1.StorageDirEntryR\aentries\x12\x16\n" +
-	"\x06target\x18\a \x01(\tR\x06target\x123\n" +
-	"\x06statfs\x18\b \x01(\v2\x1b.homestead.v1.StorageStatfsR\x06statfs\"\xed\x01\n" +
-	"\vStorageAttr\x12\x10\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x124\n" +
+	"\aentries\x18\x06 \x03(\v2\x1a.homestead.v1.FileDirEntryR\aentries\x12\x16\n" +
+	"\x06target\x18\a \x01(\tR\x06target\x120\n" +
+	"\x06statfs\x18\b \x01(\v2\x18.homestead.v1.FileStatfsR\x06statfs\"\xea\x01\n" +
+	"\bFileAttr\x12\x10\n" +
 	"\x03ino\x18\x01 \x01(\x04R\x03ino\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x16\n" +
 	"\x06blocks\x18\x03 \x01(\x04R\x06blocks\x12\x12\n" +
@@ -1615,11 +1068,12 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05nlink\x18\x05 \x01(\rR\x05nlink\x12&\n" +
 	"\x0fatime_unix_nano\x18\x06 \x01(\x03R\ratimeUnixNano\x12&\n" +
 	"\x0fmtime_unix_nano\x18\a \x01(\x03R\rmtimeUnixNano\x12&\n" +
-	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"9\n" +
-	"\x0fStorageDirEntry\x12\x12\n" +
+	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"6\n" +
+	"\fFileDirEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04mode\x18\x02 \x01(\rR\x04mode\"\xca\x01\n" +
-	"\rStorageStatfs\x12\x16\n" +
+	"\x04mode\x18\x02 \x01(\rR\x04mode\"\xc7\x01\n" +
+	"\n" +
+	"FileStatfs\x12\x16\n" +
 	"\x06blocks\x18\x01 \x01(\x04R\x06blocks\x12\x14\n" +
 	"\x05bfree\x18\x02 \x01(\x04R\x05bfree\x12\x16\n" +
 	"\x06bavail\x18\x03 \x01(\x04R\x06bavail\x12\x14\n" +
@@ -1627,77 +1081,49 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05ffree\x18\x05 \x01(\x04R\x05ffree\x12\x14\n" +
 	"\x05bsize\x18\x06 \x01(\rR\x05bsize\x12\x19\n" +
 	"\bname_len\x18\a \x01(\rR\anameLen\x12\x16\n" +
-	"\x06frsize\x18\b \x01(\rR\x06frsize\"\x89\x01\n" +
-	"\x1cStorageServicePrepareRequest\x12\x1b\n" +
-	"\trecord_id\x18\x01 \x01(\tR\brecordId\x12\x1c\n" +
-	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x14\n" +
-	"\x05paths\x18\x03 \x03(\tR\x05paths\x12\x18\n" +
-	"\acreated\x18\x04 \x03(\tR\acreated\"9\n" +
-	"\x1dStorageServicePrepareResponse\x12\x18\n" +
-	"\acreated\x18\x01 \x03(\tR\acreated\"9\n" +
-	"\x1aStorageServiceEraseRequest\x12\x1b\n" +
-	"\trecord_id\x18\x01 \x01(\tR\brecordId\"\x1d\n" +
-	"\x1bStorageServiceEraseResponse\"U\n" +
+	"\x06frsize\x18\b \x01(\rR\x06frsize\"U\n" +
 	"\x1fStorageClientServiceSyncRequest\x122\n" +
 	"\x06mounts\x18\x01 \x03(\v2\x1a.homestead.v1.StorageMountR\x06mounts\"\\\n" +
 	" StorageClientServiceSyncResponse\x128\n" +
-	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"!\n" +
-	"\x1fStorageClientServiceHeldRequest\"\\\n" +
-	" StorageClientServiceHeldResponse\x128\n" +
-	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"\x92\x01\n" +
+	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"B\n" +
 	"\fStorageMount\x12\x1c\n" +
-	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x1b\n" +
-	"\trecord_id\x18\x02 \x01(\tR\brecordId\x12\x17\n" +
-	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\aaddress\x18\x04 \x01(\tR\aaddress\x12\x14\n" +
-	"\x05paths\x18\x05 \x03(\tR\x05paths\"\xf1\x01\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
+	"\x05local\x18\x02 \x03(\tR\x05local\"\xbe\x01\n" +
 	"\x12StorageMountStatus\x12\x1c\n" +
-	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x1b\n" +
-	"\trecord_id\x18\x02 \x01(\tR\brecordId\x125\n" +
-	"\x05state\x18\x03 \x01(\x0e2\x1f.homestead.v1.StorageMountStateR\x05state\x12\x16\n" +
-	"\x06holder\x18\x04 \x01(\tR\x06holder\x12\x16\n" +
-	"\x06detail\x18\x05 \x01(\tR\x06detail\x129\n" +
-	"\n" +
-	"held_since\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\theldSince*\xc2\x03\n" +
-	"\tStorageOp\x12\x1a\n" +
-	"\x16STORAGE_OP_UNSPECIFIED\x10\x00\x12\x14\n" +
-	"\x10STORAGE_OP_LSTAT\x10\x01\x12\x14\n" +
-	"\x10STORAGE_OP_FSTAT\x10\x02\x12\x16\n" +
-	"\x12STORAGE_OP_SETATTR\x10\x03\x12\x16\n" +
-	"\x12STORAGE_OP_READDIR\x10\x04\x12\x13\n" +
-	"\x0fSTORAGE_OP_OPEN\x10\x05\x12\x15\n" +
-	"\x11STORAGE_OP_CREATE\x10\x06\x12\x13\n" +
-	"\x0fSTORAGE_OP_READ\x10\a\x12\x14\n" +
-	"\x10STORAGE_OP_WRITE\x10\b\x12\x14\n" +
-	"\x10STORAGE_OP_FSYNC\x10\t\x12\x17\n" +
-	"\x13STORAGE_OP_FSYNCDIR\x10\n" +
-	"\x12\x16\n" +
-	"\x12STORAGE_OP_RELEASE\x10\v\x12\x14\n" +
-	"\x10STORAGE_OP_MKDIR\x10\f\x12\x15\n" +
-	"\x11STORAGE_OP_REMOVE\x10\r\x12\x15\n" +
-	"\x11STORAGE_OP_RENAME\x10\x0e\x12\x13\n" +
-	"\x0fSTORAGE_OP_LINK\x10\x0f\x12\x16\n" +
-	"\x12STORAGE_OP_SYMLINK\x10\x10\x12\x17\n" +
-	"\x13STORAGE_OP_READLINK\x10\x11\x12\x15\n" +
-	"\x11STORAGE_OP_STATFS\x10\x12*\xa1\x02\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x125\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x1f.homestead.v1.StorageMountStateR\x05state\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x12;\n" +
+	"\vready_since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"readySince*\x86\x03\n" +
+	"\x06FileOp\x12\x17\n" +
+	"\x13FILE_OP_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rFILE_OP_LSTAT\x10\x01\x12\x11\n" +
+	"\rFILE_OP_FSTAT\x10\x02\x12\x13\n" +
+	"\x0fFILE_OP_SETATTR\x10\x03\x12\x13\n" +
+	"\x0fFILE_OP_READDIR\x10\x04\x12\x10\n" +
+	"\fFILE_OP_OPEN\x10\x05\x12\x12\n" +
+	"\x0eFILE_OP_CREATE\x10\x06\x12\x10\n" +
+	"\fFILE_OP_READ\x10\a\x12\x11\n" +
+	"\rFILE_OP_WRITE\x10\b\x12\x11\n" +
+	"\rFILE_OP_FSYNC\x10\t\x12\x14\n" +
+	"\x10FILE_OP_FSYNCDIR\x10\n" +
+	"\x12\x13\n" +
+	"\x0fFILE_OP_RELEASE\x10\v\x12\x11\n" +
+	"\rFILE_OP_MKDIR\x10\f\x12\x12\n" +
+	"\x0eFILE_OP_REMOVE\x10\r\x12\x12\n" +
+	"\x0eFILE_OP_RENAME\x10\x0e\x12\x10\n" +
+	"\fFILE_OP_LINK\x10\x0f\x12\x13\n" +
+	"\x0fFILE_OP_SYMLINK\x10\x10\x12\x14\n" +
+	"\x10FILE_OP_READLINK\x10\x11\x12\x12\n" +
+	"\x0eFILE_OP_STATFS\x10\x12*\xbb\x01\n" +
 	"\x11StorageMountState\x12#\n" +
 	"\x1fSTORAGE_MOUNT_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19STORAGE_MOUNT_STATE_READY\x10\x01\x12\x1f\n" +
-	"\x1bSTORAGE_MOUNT_STATE_OFFLINE\x10\x02\x12\x1f\n" +
-	"\x1bSTORAGE_MOUNT_STATE_WAITING\x10\x03\x12\x1f\n" +
-	"\x1bSTORAGE_MOUNT_STATE_MISSING\x10\x04\x12\"\n" +
-	"\x1eSTORAGE_MOUNT_STATE_UNPREPARED\x10\x05\x12\x1e\n" +
-	"\x1aSTORAGE_MOUNT_STATE_FAILED\x10\x06\x12!\n" +
-	"\x1dSTORAGE_MOUNT_STATE_RELEASING\x10\a2\xee\x03\n" +
-	"\x0eStorageService\x12[\n" +
-	"\x04Hold\x12'.homestead.v1.StorageServiceHoldRequest\x1a(.homestead.v1.StorageServiceHoldResponse0\x01\x12b\n" +
-	"\aRelease\x12*.homestead.v1.StorageServiceReleaseRequest\x1a+.homestead.v1.StorageServiceReleaseResponse\x12Y\n" +
-	"\x04Call\x12'.homestead.v1.StorageServiceCallRequest\x1a(.homestead.v1.StorageServiceCallResponse\x12b\n" +
-	"\aPrepare\x12*.homestead.v1.StorageServicePrepareRequest\x1a+.homestead.v1.StorageServicePrepareResponse\x12\\\n" +
-	"\x05Erase\x12(.homestead.v1.StorageServiceEraseRequest\x1a).homestead.v1.StorageServiceEraseResponse2\xe4\x01\n" +
+	"\x1bSTORAGE_MOUNT_STATE_PENDING\x10\x02\x12\x1e\n" +
+	"\x1aSTORAGE_MOUNT_STATE_FAILED\x10\x03\x12!\n" +
+	"\x1dSTORAGE_MOUNT_STATE_RELEASING\x10\x042}\n" +
 	"\x14StorageClientService\x12e\n" +
-	"\x04Sync\x12-.homestead.v1.StorageClientServiceSyncRequest\x1a..homestead.v1.StorageClientServiceSyncResponse\x12e\n" +
-	"\x04Held\x12-.homestead.v1.StorageClientServiceHeldRequest\x1a..homestead.v1.StorageClientServiceHeldResponseB\xad\x01\n" +
+	"\x04Sync\x12-.homestead.v1.StorageClientServiceSyncRequest\x1a..homestead.v1.StorageClientServiceSyncResponseB\xad\x01\n" +
 	"\x10com.homestead.v1B\fStorageProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -1713,64 +1139,41 @@ func file_homestead_v1_storage_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_storage_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_homestead_v1_storage_proto_goTypes = []any{
-	(StorageOp)(0),                           // 0: homestead.v1.StorageOp
+	(FileOp)(0),                              // 0: homestead.v1.FileOp
 	(StorageMountState)(0),                   // 1: homestead.v1.StorageMountState
-	(*StorageServiceHoldRequest)(nil),        // 2: homestead.v1.StorageServiceHoldRequest
-	(*StorageServiceHoldResponse)(nil),       // 3: homestead.v1.StorageServiceHoldResponse
-	(*StorageServiceReleaseRequest)(nil),     // 4: homestead.v1.StorageServiceReleaseRequest
-	(*StorageServiceReleaseResponse)(nil),    // 5: homestead.v1.StorageServiceReleaseResponse
-	(*StorageServiceCallRequest)(nil),        // 6: homestead.v1.StorageServiceCallRequest
-	(*StorageOpenFlags)(nil),                 // 7: homestead.v1.StorageOpenFlags
-	(*StorageSetattr)(nil),                   // 8: homestead.v1.StorageSetattr
-	(*StorageServiceCallResponse)(nil),       // 9: homestead.v1.StorageServiceCallResponse
-	(*StorageAttr)(nil),                      // 10: homestead.v1.StorageAttr
-	(*StorageDirEntry)(nil),                  // 11: homestead.v1.StorageDirEntry
-	(*StorageStatfs)(nil),                    // 12: homestead.v1.StorageStatfs
-	(*StorageServicePrepareRequest)(nil),     // 13: homestead.v1.StorageServicePrepareRequest
-	(*StorageServicePrepareResponse)(nil),    // 14: homestead.v1.StorageServicePrepareResponse
-	(*StorageServiceEraseRequest)(nil),       // 15: homestead.v1.StorageServiceEraseRequest
-	(*StorageServiceEraseResponse)(nil),      // 16: homestead.v1.StorageServiceEraseResponse
-	(*StorageClientServiceSyncRequest)(nil),  // 17: homestead.v1.StorageClientServiceSyncRequest
-	(*StorageClientServiceSyncResponse)(nil), // 18: homestead.v1.StorageClientServiceSyncResponse
-	(*StorageClientServiceHeldRequest)(nil),  // 19: homestead.v1.StorageClientServiceHeldRequest
-	(*StorageClientServiceHeldResponse)(nil), // 20: homestead.v1.StorageClientServiceHeldResponse
-	(*StorageMount)(nil),                     // 21: homestead.v1.StorageMount
-	(*StorageMountStatus)(nil),               // 22: homestead.v1.StorageMountStatus
-	(*timestamppb.Timestamp)(nil),            // 23: google.protobuf.Timestamp
+	(*FileCallRequest)(nil),                  // 2: homestead.v1.FileCallRequest
+	(*FileOpenFlags)(nil),                    // 3: homestead.v1.FileOpenFlags
+	(*FileSetattr)(nil),                      // 4: homestead.v1.FileSetattr
+	(*FileCallResponse)(nil),                 // 5: homestead.v1.FileCallResponse
+	(*FileAttr)(nil),                         // 6: homestead.v1.FileAttr
+	(*FileDirEntry)(nil),                     // 7: homestead.v1.FileDirEntry
+	(*FileStatfs)(nil),                       // 8: homestead.v1.FileStatfs
+	(*StorageClientServiceSyncRequest)(nil),  // 9: homestead.v1.StorageClientServiceSyncRequest
+	(*StorageClientServiceSyncResponse)(nil), // 10: homestead.v1.StorageClientServiceSyncResponse
+	(*StorageMount)(nil),                     // 11: homestead.v1.StorageMount
+	(*StorageMountStatus)(nil),               // 12: homestead.v1.StorageMountStatus
+	(*timestamppb.Timestamp)(nil),            // 13: google.protobuf.Timestamp
 }
 var file_homestead_v1_storage_proto_depIdxs = []int32{
-	0,  // 0: homestead.v1.StorageServiceCallRequest.op:type_name -> homestead.v1.StorageOp
-	7,  // 1: homestead.v1.StorageServiceCallRequest.flags:type_name -> homestead.v1.StorageOpenFlags
-	8,  // 2: homestead.v1.StorageServiceCallRequest.setattr:type_name -> homestead.v1.StorageSetattr
-	10, // 3: homestead.v1.StorageServiceCallResponse.attr:type_name -> homestead.v1.StorageAttr
-	11, // 4: homestead.v1.StorageServiceCallResponse.entries:type_name -> homestead.v1.StorageDirEntry
-	12, // 5: homestead.v1.StorageServiceCallResponse.statfs:type_name -> homestead.v1.StorageStatfs
-	21, // 6: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
-	22, // 7: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	22, // 8: homestead.v1.StorageClientServiceHeldResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	1,  // 9: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
-	23, // 10: homestead.v1.StorageMountStatus.held_since:type_name -> google.protobuf.Timestamp
-	2,  // 11: homestead.v1.StorageService.Hold:input_type -> homestead.v1.StorageServiceHoldRequest
-	4,  // 12: homestead.v1.StorageService.Release:input_type -> homestead.v1.StorageServiceReleaseRequest
-	6,  // 13: homestead.v1.StorageService.Call:input_type -> homestead.v1.StorageServiceCallRequest
-	13, // 14: homestead.v1.StorageService.Prepare:input_type -> homestead.v1.StorageServicePrepareRequest
-	15, // 15: homestead.v1.StorageService.Erase:input_type -> homestead.v1.StorageServiceEraseRequest
-	17, // 16: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
-	19, // 17: homestead.v1.StorageClientService.Held:input_type -> homestead.v1.StorageClientServiceHeldRequest
-	3,  // 18: homestead.v1.StorageService.Hold:output_type -> homestead.v1.StorageServiceHoldResponse
-	5,  // 19: homestead.v1.StorageService.Release:output_type -> homestead.v1.StorageServiceReleaseResponse
-	9,  // 20: homestead.v1.StorageService.Call:output_type -> homestead.v1.StorageServiceCallResponse
-	14, // 21: homestead.v1.StorageService.Prepare:output_type -> homestead.v1.StorageServicePrepareResponse
-	16, // 22: homestead.v1.StorageService.Erase:output_type -> homestead.v1.StorageServiceEraseResponse
-	18, // 23: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
-	20, // 24: homestead.v1.StorageClientService.Held:output_type -> homestead.v1.StorageClientServiceHeldResponse
-	18, // [18:25] is the sub-list for method output_type
-	11, // [11:18] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	0,  // 0: homestead.v1.FileCallRequest.op:type_name -> homestead.v1.FileOp
+	3,  // 1: homestead.v1.FileCallRequest.flags:type_name -> homestead.v1.FileOpenFlags
+	4,  // 2: homestead.v1.FileCallRequest.setattr:type_name -> homestead.v1.FileSetattr
+	6,  // 3: homestead.v1.FileCallResponse.attr:type_name -> homestead.v1.FileAttr
+	7,  // 4: homestead.v1.FileCallResponse.entries:type_name -> homestead.v1.FileDirEntry
+	8,  // 5: homestead.v1.FileCallResponse.statfs:type_name -> homestead.v1.FileStatfs
+	11, // 6: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
+	12, // 7: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
+	1,  // 8: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
+	13, // 9: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
+	9,  // 10: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
+	10, // 11: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
+	11, // [11:12] is the sub-list for method output_type
+	10, // [10:11] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_storage_proto_init() }
@@ -1778,16 +1181,16 @@ func file_homestead_v1_storage_proto_init() {
 	if File_homestead_v1_storage_proto != nil {
 		return
 	}
-	file_homestead_v1_storage_proto_msgTypes[6].OneofWrappers = []any{}
+	file_homestead_v1_storage_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_storage_proto_rawDesc), len(file_homestead_v1_storage_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   21,
+			NumMessages:   11,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   1,
 		},
 		GoTypes:           file_homestead_v1_storage_proto_goTypes,
 		DependencyIndexes: file_homestead_v1_storage_proto_depIdxs,

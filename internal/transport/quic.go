@@ -18,8 +18,9 @@ import (
 )
 
 // A daemon also serves its port over QUIC (HTTP/3), on UDP at the TCP port's
-// number, with the same handler and ServerTLS: paired storage reaches it that
-// way (the paired storage design, 5.5).
+// number, with the same handler and ServerTLS, for the calls between nodes
+// that carry many small requests, such as file operations, which HTTP/3
+// keeps apart from one another's losses. No node calls another over it yet.
 
 // The timings of every QUIC connection, server and client.
 const (

@@ -5,7 +5,6 @@
 
 import type { Client } from "@connectrpc/connect";
 import type {
-  KeptStorage,
   Workload,
   WorkloadFields,
   WorkloadsService,
@@ -19,11 +18,9 @@ import { WatchLoop } from "./watch";
 // A container as the store holds it: checked against the contract.
 export type HeldWorkload = Workload & { fields: WorkloadFields };
 
-// The view as the store holds it: every container, by name, each once, and
-// the storage no container uses.
+// The view as the store holds it: every container, by name, each once.
 export interface HeldView {
   readonly workloads: readonly HeldWorkload[];
-  readonly kept: readonly KeptStorage[];
 }
 
 export class WorkloadsStore {
@@ -72,7 +69,7 @@ function checkedView(view: WorkloadsView): HeldView {
     names.add(w.name);
     return checkedWorkload(w);
   });
-  return { workloads, kept: view.kept };
+  return { workloads };
 }
 
 function checkedWorkload(w: Workload): HeldWorkload {

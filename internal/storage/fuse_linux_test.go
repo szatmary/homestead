@@ -146,17 +146,17 @@ type recordedFiles struct {
 	*folder
 
 	mu  sync.Mutex
-	ops []pb.StorageOp
+	ops []pb.FileOp
 }
 
-func (f *recordedFiles) call(req *pb.StorageServiceCallRequest) *pb.StorageServiceCallResponse {
+func (f *recordedFiles) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	f.mu.Lock()
 	f.ops = append(f.ops, req.GetOp())
 	f.mu.Unlock()
 	return f.folder.call(req)
 }
 
-func (f *recordedFiles) made(op pb.StorageOp) bool {
+func (f *recordedFiles) made(op pb.FileOp) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Contains(f.ops, op)
@@ -180,7 +180,7 @@ func TestFsyncReachesBackend(t *testing.T) {
 	if err := file.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	if !files.made(pb.StorageOp_STORAGE_OP_FSYNC) {
+	if !files.made(pb.FileOp_FILE_OP_FSYNC) {
 		t.Errorf("fsync of a file returned before an FSYNC call")
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "file")); err != nil || string(data) != "synced" {
@@ -195,7 +195,7 @@ func TestFsyncReachesBackend(t *testing.T) {
 	if err := root.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	if !files.made(pb.StorageOp_STORAGE_OP_FSYNCDIR) {
+	if !files.made(pb.FileOp_FILE_OP_FSYNCDIR) {
 		t.Errorf("fsync of a folder returned before an FSYNCDIR call")
 	}
 }

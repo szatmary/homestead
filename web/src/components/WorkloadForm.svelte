@@ -3,8 +3,8 @@
      each port and variable; the devices it uses, each with the nodes that
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
-     its node goes away; its paired storage: the paths kept on one Linux node;
-     and, read-only, the settings only in its file. It edits fields in place,
+     its node goes away; its folders: the paths in the container kept on the
+     node it runs on; and, read-only, the settings only in its file. It edits fields in place,
      and calls onedit after every change. -->
 <script lang="ts">
   import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
@@ -19,7 +19,6 @@
     fields = $bindable(),
     approved,
     removedNodes,
-    storedNode,
     fileOnly,
     disabled,
     onedit,
@@ -30,10 +29,6 @@
     approved: readonly HeldNode[];
     // The IDs of the node list that the leader found naming removed nodes.
     removedNodes: readonly string[];
-    // The node that keeps the container's paired storage as stored: empty for
-    // a new container and for one with none. While that node is approved the
-    // storage stays on it.
-    storedNode: string;
     fileOnly: readonly WorkloadSetting[];
     disabled: boolean;
     onedit: () => void;
@@ -44,14 +39,6 @@
   // The IDs of the node list that name none of the approved nodes, which the
   // user can only take out.
   const unnamed = $derived(listedUnnamed(fields.nodes, approved));
-
-  // The nodes paired storage can be kept on: mounting runs only on Linux.
-  const storageNodes = $derived(approved.filter((n) => n.facts.os === "linux"));
-  // The select shows the node the form holds, or none when it is not one of
-  // those.
-  const keptOn = $derived(storageNodes.some((n) => n.id === fields.pairedNode) ? fields.pairedNode : "");
-  const storageStays = $derived(storedNode !== "" && approved.some((n) => n.id === storedNode));
-  const storageNodeGone = $derived(storedNode !== "" && !storageStays);
 
   // The names a container may give in Device=: every name a node shares, and
   // every one the container uses, which no node may share now.
@@ -94,13 +81,13 @@
     onedit();
   }
 
-  function addPath(): void {
-    fields.pairedPaths.push("");
+  function addFolder(): void {
+    fields.local.push("");
     onedit();
   }
 
-  function removePath(i: number): void {
-    fields.pairedPaths.splice(i, 1);
+  function removeFolder(i: number): void {
+    fields.local.splice(i, 1);
     onedit();
   }
 
@@ -297,45 +284,22 @@
   </fieldset>
 
   <fieldset class="section">
-    <legend>{FIELD.storage}</legend>
-
-    <label for="{uid}-kept-on">{FIELD.keptOn}</label>
-    <select
-      id="{uid}-kept-on"
-      value={keptOn}
-      disabled={storageStays}
-      onchange={(event) => {
-        fields.pairedNode = event.currentTarget.value;
-        onedit();
-      }}
-    >
-      <option value="">Choose a node</option>
-      {#each storageNodes as node (node.id)}
-        <option value={node.id}>{node.name}</option>
-      {/each}
-    </select>
-    {#if storageNodeGone}<p class="hint">its storage node was removed: it starts empty on the new one</p>{/if}
-
-    <fieldset>
-      <legend>{FIELD.paths}</legend>
-      {#each fields.pairedPaths as _, i}
-        <div class="path">
-          <input
-            aria-label="Path {i + 1}"
-            class="wide"
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={fields.pairedPaths[i]}
-          />
-          <button type="button" aria-label="Remove path {i + 1}" onclick={() => removePath(i)}>Remove</button>
-        </div>
-      {/each}
-      <button type="button" onclick={addPath}>Add a path</button>
-    </fieldset>
-    <p class="hint">
-      Paired storage follows the container when it moves. It needs one copy, and the container stops while its node is
-      down.
-    </p>
+    <legend>{FIELD.folders}</legend>
+    {#each fields.local as _, i}
+      <div class="path">
+        <input
+          aria-label="Folder {i + 1} in the container"
+          class="wide"
+          placeholder="/config"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={fields.local[i]}
+        />
+        <button type="button" aria-label="Remove folder {i + 1}" onclick={() => removeFolder(i)}>Remove</button>
+      </div>
+    {/each}
+    <button type="button" onclick={addFolder}>Add a folder</button>
+    <p class="hint">Kept on the node it runs on. A new node starts empty.</p>
   </fieldset>
 </fieldset>
 

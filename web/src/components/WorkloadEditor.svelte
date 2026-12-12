@@ -66,9 +66,6 @@
   // The IDs of its node list that the leader found naming removed nodes, as
   // the view shows it now: none for a new container.
   const removedNodes = $derived(workload === null ? [] : workload.removedNodes);
-  // The node that keeps its paired storage, as the view shows it stored now:
-  // empty for a new container, and for one with none.
-  const storedNode = $derived(workload === null ? "" : workload.fields.pairedNode);
   // The version of the container the editor holds, which Update sends back:
   // the one it opened, then each it saved; empty for a new container, which
   // Create stores.
@@ -266,7 +263,6 @@
           bind:fields={draft.form}
           {approved}
           {removedNodes}
-          {storedNode}
           fileOnly={draft.fileOnly}
           disabled={draft.outOfDate || call.running}
           onedit={() => draft.formEdited()}

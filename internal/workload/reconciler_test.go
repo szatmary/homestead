@@ -121,11 +121,11 @@ func (x *harness) wantCalls(want ...string) {
 }
 
 // wantActions is wantCalls, but for the calls that only read: Installed,
-// Paired and State.
+// HasFolders and State.
 func (x *harness) wantActions(want ...string) {
 	x.t.Helper()
 	got := slices.DeleteFunc(x.engine.Take(), func(call string) bool {
-		return call == "Installed" || strings.HasPrefix(call, "Paired ") || strings.HasPrefix(call, "State ")
+		return call == "Installed" || strings.HasPrefix(call, "HasFolders ") || strings.HasPrefix(call, "State ")
 	})
 	if !slices.Equal(got, want) {
 		x.t.Errorf("the engine's actions are %q, want %q", got, want)
@@ -157,7 +157,7 @@ func TestNoListYetStartsInstalledWritesNothing(t *testing.T) {
 		x.engine.Install(spec("b", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantCalls("Installed", "Paired a", "State a", "Start a", "State a", "Paired b", "State b")
+		x.wantCalls("Installed", "HasFolders a", "State a", "Start a", "State a", "HasFolders b", "State b")
 		x.wantStatuses(running("a", t0, 0), running("b", before, 0))
 
 		x.after(workload.PassInterval)
@@ -1224,46 +1224,45 @@ func TestAPortStartErrorIsTakenAs1024(t *testing.T) {
 	})
 }
 
-// pairedSpec is the container name, at version 1, whose /data is paired
-// storage, its record written and its folder made.
-func pairedSpec(name string) workload.Spec {
+// folderSpec is the container name, at version 1, whose /data is a folder.
+func folderSpec(name string) workload.Spec {
 	s := spec(name, 1)
-	s.Paired = &workload.Paired{Node: uuid.MustParse("6f1c2a3e-4b5d-4c6e-8f70-112233445566"), Paths: []string{"/data"}, Record: uuid.MustParse("0a1b2c3d-4e5f-4a6b-8c7d-8e9fa0b1c2d3"), Prepared: true}
+	s.Local = []string{"/data"}
 	return s
 }
 
-// waiting is the detail of a container whose storage node doesn't answer.
-const waiting = "waiting for its storage on keeper: offline"
+// waiting is the detail of a container whose folders aren't mounted.
+const waiting = "waiting for its storage: can't mount /data"
 
-// A container whose paired storage isn't ready is stopped, its file left as
-// it was, and blocked with the storage's detail; the others run as ever.
-func TestPairedNotReadyStopsAndBlocks(t *testing.T) {
+// A container whose folders aren't ready is stopped, its file left as it
+// was, and blocked with the storage's detail; the others run as ever.
+func TestFoldersNotReadyStopsAndBlocks(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.Install(folderSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.storage.Set("a", workload.StorageState{Detail: waiting})
 		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{pairedSpec("a"), spec("b", 1)})
+		x.r.SetList([]workload.Spec{folderSpec("a"), spec("b", 1)})
 		x.start()
 		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waiting}, running("b", t0, 0))
 		if got := x.engine.Unit("a").Active; got != "inactive" {
 			x.t.Errorf("a's unit is %s, want inactive", got)
 		}
-		if got := x.storage.Take(); !slices.Equal(got, []string{"Hold a"}) {
-			x.t.Errorf("the storage's calls are %q, want one Hold of a", got)
+		if got := x.storage.Take(); !slices.Equal(got, []string{"Mount a"}) {
+			x.t.Errorf("the storage's calls are %q, want one Mount of a", got)
 		}
 	})
 }
 
 // After a daemon restart, with no list yet, a container whose file binds
-// paired storage isn't started: its storage can be held only once the list
-// says what it is. A stopped one waits; one that runs is left to run, as the
+// folders isn't started: its folders can be mounted only once the list says
+// what they are. A stopped one waits; one that runs is left to run, as the
 // storage-client keeps its mounts while the daemon restarts. Once the list
-// comes, it starts when Hold says its storage is ready, and not before.
-func TestPairedWaitsForTheListAfterARestart(t *testing.T) {
+// comes, it starts when Mount says its folders are ready, and not before.
+func TestFoldersWaitForTheListAfterARestart(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "inactive"})
-		x.engine.Install(pairedSpec("b"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.Install(folderSpec("a"), workload.UnitState{Found: true, Active: "inactive"})
+		x.engine.Install(folderSpec("b"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
 		x.wantActions()
@@ -1281,7 +1280,7 @@ func TestPairedWaitsForTheListAfterARestart(t *testing.T) {
 
 		x.storage.Set("a", workload.StorageState{Detail: waiting})
 		x.storage.Set("b", workload.StorageState{Ready: true, Since: before})
-		x.r.SetList([]workload.Spec{pairedSpec("a"), pairedSpec("b")})
+		x.r.SetList([]workload.Spec{folderSpec("a"), folderSpec("b")})
 		x.settle()
 		x.wantActions("Stop a", "Write b", "Reload") // the first list's reload, which a restart leaves due
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waiting}, running("b", before, 0))
@@ -1293,31 +1292,30 @@ func TestPairedWaitsForTheListAfterARestart(t *testing.T) {
 	})
 }
 
-// With no list yet, a container whose file can't be read for paired storage
-// isn't started: it fails, saying why.
+// With no list yet, a container whose file can't be read for folders isn't
+// started: it fails, saying why.
 func TestNoListYetUnreadableFileFails(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
-		x.engine.During("Paired a", failWith(errors.New("permission denied")))
+		x.engine.During("HasFolders a", failWith(errors.New("permission denied")))
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantCalls("Installed", "Paired a")
+		x.wantCalls("Installed", "HasFolders a")
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "permission denied"})
 	})
 }
 
-// A container whose paired storage is ready is written and started as any
-// other.
-func TestPairedReadyRuns(t *testing.T) {
+// A container whose folders are ready is written and started as any other.
+func TestFoldersReadyRuns(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.storage.Set("a", workload.StorageState{Ready: true, Since: before})
 		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{pairedSpec("a")})
+		x.r.SetList([]workload.Spec{folderSpec("a")})
 		x.start()
 		x.wantActions("Write a", "Reload", "Restart a")
 		x.wantStatuses(running("a", t0, 0))
 
-		// Its storage stops being ready: it stops, until it is again, and
+		// Its folders stop being ready: it stops, until they are again, and
 		// then starts at once, which is no restart of its own.
 		x.storage.Set("a", workload.StorageState{Detail: waiting})
 		x.after(workload.PassInterval)
@@ -1330,19 +1328,19 @@ func TestPairedReadyRuns(t *testing.T) {
 	})
 }
 
-// A running container whose storage was held anew since it started, as after
-// the storage-client restarted, is restarted: the files it had open are gone.
-// Storage held as it started is no reason.
-func TestPairedHeldAnewRestarts(t *testing.T) {
+// A running container whose folders were mounted anew since it started, as
+// after the storage-client restarted, is restarted: the files it had open are
+// gone. Folders mounted as it started are no reason.
+func TestFoldersMountedAnewRestarts(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0})
 		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{pairedSpec("a")})
+		x.r.SetList([]workload.Spec{folderSpec("a")})
 		x.start()
 		x.wantActions("Write a", "Reload", "Restart a")
 
 		x.after(workload.PassInterval)
-		x.wantActions("Write a") // held since the moment it started: no restart
+		x.wantActions("Write a") // mounted since the moment it started: no restart
 
 		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0.Add(time.Second)})
 		x.after(workload.PassInterval)
@@ -1354,48 +1352,48 @@ func TestPairedHeldAnewRestarts(t *testing.T) {
 	})
 }
 
-// A Hold that fails is the node's failure, logged once: each container with
-// paired storage stops and waits, and the others run on.
-func TestStorageErrorBlocksPairedOnly(t *testing.T) {
+// A Mount that fails is the node's failure, logged once: each container with
+// folders stops and waits, and the others run on.
+func TestStorageErrorBlocksFoldersOnly(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.Install(pairedSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.Install(folderSpec("a"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.storage.SetErr(errors.New("dial unix storage.sock: connection refused"))
 		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{pairedSpec("a"), spec("b", 1)})
+		x.r.SetList([]workload.Spec{folderSpec("a"), spec("b", 1)})
 		x.start()
 		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
 		const noClient = "waiting for its storage: the storage client doesn't answer"
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: noClient}, running("b", t0, 0))
-		x.lines.Want(x.t, "ERROR holding paired storage failed err=dial unix storage.sock: connection refused")
+		x.lines.Want(x.t, "ERROR mounting folders failed err=dial unix storage.sock: connection refused")
 
 		x.storage.SetErr(nil)
 		x.storage.Set("a", workload.StorageState{Ready: true, Since: t0})
 		x.after(workload.PassInterval)
-		x.lines.Want(x.t, "INFO holding paired storage works again")
+		x.lines.Want(x.t, "INFO mounting folders works again")
 		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0), running("b", t0, 0))
 	})
 }
 
-// A container that left the list is removed before its storage is let go:
+// A container that left the list is removed before its folders are let go:
 // its unit stops while its files are still there.
-func TestRemovesBeforeReleasingStorage(t *testing.T) {
+func TestRemovesBeforeUnmountingFolders(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.engine.Install(pairedSpec("old"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.engine.Install(folderSpec("old"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
 		x.engine.Take()
-		var beforeHold []string
+		var beforeMount []string
 		x.storage.During(func(context.Context) error {
-			beforeHold = x.engine.Take()
+			beforeMount = x.engine.Take()
 			return nil
 		})
 		x.r.SetList(nil)
 		x.settle()
-		if !slices.Equal(beforeHold, []string{"Installed", "Remove old"}) {
-			x.t.Errorf("before Hold, the engine's calls are %q, want the removal of old", beforeHold)
+		if !slices.Equal(beforeMount, []string{"Installed", "Remove old"}) {
+			x.t.Errorf("before Mount, the engine's calls are %q, want the removal of old", beforeMount)
 		}
-		if got := x.storage.Take(); !slices.Equal(got, []string{"Hold"}) {
-			x.t.Errorf("the storage's calls are %q, want one Hold of nothing", got)
+		if got := x.storage.Take(); !slices.Equal(got, []string{"Mount"}) {
+			x.t.Errorf("the storage's calls are %q, want one Mount of nothing", got)
 		}
 	})
 }

@@ -1,0 +1,486 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/workload"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
+)
+
+// writeErase has core, which leads, store the erase record of the container
+// name.
+func writeErase(t *testing.T, core *Core, name string) {
+	t.Helper()
+	value, err := records.EraseValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(records.EraseKey(name), value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeStorageClient is a storage-client's StorageClientService: Sync answers
+// for each mount the status set for its container, and the statuses of
+// others, mounts it is letting go of.
+type fakeStorageClient struct {
+	pbconnect.UnimplementedStorageClientServiceHandler
+
+	mu       sync.Mutex
+	statuses map[string]*pb.StorageMountStatus // by container
+	others   []*pb.StorageMountStatus
+	synced   [][]*pb.StorageMount // each Sync's mounts
+}
+
+func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.synced = append(f.synced, req.GetMounts())
+	resp := &pb.StorageClientServiceSyncResponse{Mounts: f.others}
+	for _, m := range req.GetMounts() {
+		st, ok := f.statuses[m.GetContainer()]
+		if !ok {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "the test set no status for %s", m.GetContainer())
+		}
+		st.Container = m.GetContainer()
+		resp.Mounts = append(resp.Mounts, st)
+	}
+	return resp, nil
+}
+
+// hungStorageClient is a storage-client that never answers Sync until the
+// call's context ends. It sends each call it takes on calls.
+type hungStorageClient struct {
+	pbconnect.UnimplementedStorageClientServiceHandler
+	calls chan string
+}
+
+func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
+	h.calls <- "Sync"
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// serveStorageClient serves f on the storage-client's socket in dir until
+// stop, which removes the socket, or the end of the test.
+func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func()) {
+	t.Helper()
+	stop, err := listenStorageClient(t, dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stop
+}
+
+// listenStorageClient is serveStorageClient for a goroutine other than the
+// test's, which may not call t.Fatal: it returns the failure instead. Its
+// stop has removed the socket when it returns, so that another client may
+// listen there at once: the server closes the listener only once Serve has
+// taken it, which its goroutine may not have done yet.
+func listenStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func(), err error) {
+	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	if err != nil {
+		return nil, err
+	}
+	rpc := connect.NewServer()
+	pbconnect.RegisterStorageClientServiceHandler(rpc, f)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	stop = sync.OnceFunc(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stop)
+	return stop, nil
+}
+
+// folderCore returns a new cluster's first node, in a directory short enough
+// for the storage-client's socket, and that directory.
+func folderCore(t *testing.T, c clock.Clock) (*Core, string) {
+	t.Helper()
+	dir := shortDir(t)
+	core := newCore(t, dir, c)
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	return core, dir
+}
+
+// folderSpec is the container name, whose /data is a Local folder.
+func folderSpec(name string) workload.Spec {
+	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Local: []string{"/data"}}
+}
+
+// Each state of a container's folders is shown in a few words. The
+// storage-client is started, and asked for the folders of each container
+// that has some.
+func TestFolderDetails(t *testing.T) {
+	core, dir := folderCore(t, clock.NewFake(start))
+	readySince := start.Add(-time.Hour)
+	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"ready":     {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(readySince)},
+		"pending":   {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
+		"failed":    {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "can't make the folder for /data"},
+		"releasing": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING},
+	}}
+	serveStorageClient(t, dir, f)
+	asked := []string{"ready", "pending", "failed", "releasing"}
+	var list []workload.Spec
+	for _, name := range asked {
+		list = append(list, folderSpec(name))
+	}
+	list = append(list, workload.Spec{Name: "plain"})
+	got, err := core.folders.Mount(t.Context(), list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]workload.StorageState{
+		"ready":     {Ready: true, Since: readySince},
+		"pending":   {Detail: "waiting for its storage"},
+		"failed":    {Detail: "can't make the folder for /data"},
+		"releasing": {Detail: "waiting for its storage: still closing"},
+	}
+	if len(got) != len(want) {
+		t.Errorf("Mount answered for %d containers, want %d: %+v", len(got), len(want), got)
+	}
+	for name, w := range want {
+		if g := got[name]; g.Ready != w.Ready || g.Detail != w.Detail || !g.Since.Equal(w.Since) {
+			t.Errorf("%s's folders are %+v, want %+v", name, g, w)
+		}
+	}
+	if len(f.synced) != 1 {
+		t.Fatalf("the storage-client was synced %d times, want once", len(f.synced))
+	}
+	var names []string
+	for _, m := range f.synced[0] {
+		names = append(names, m.GetContainer())
+		if !slices.Equal(m.GetLocal(), []string{"/data"}) {
+			t.Errorf("the mount of %s is %+v, want the Local folder /data", m.GetContainer(), m)
+		}
+	}
+	if !slices.Equal(names, asked) {
+		t.Errorf("the storage-client was asked for %q, want %q", names, asked)
+	}
+	if calls := engineOf(core).Take(); !slices.Contains(calls, "StartStorageClient") {
+		t.Errorf("the engine's calls are %q, want the storage-client started", calls)
+	}
+}
+
+// A status that breaks the storage-client's rules is an error: none for a
+// mount asked, or READY since no time.
+func TestFolderStatusBreakingTheRulesFails(t *testing.T) {
+	for name, statuses := range map[string]map[string]*pb.StorageMountStatus{
+		"no status":         {},
+		"READY since never": {"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, dir := folderCore(t, clock.NewFake(start))
+			serveStorageClient(t, dir, &fakeStorageClient{statuses: statuses})
+			if got, err := core.folders.Mount(t.Context(), []workload.Spec{folderSpec("web")}); err == nil {
+				t.Errorf("Mount = %+v, want an error", got)
+			}
+		})
+	}
+}
+
+// A start of the storage-client that fails is logged, and its recovery only
+// once a start succeeds and the client answers: the engine leaves a unit
+// that is activating to systemd, as one restarting after a crash, and such a
+// start says nothing of the client.
+func TestStorageClientRecoversOnceItAnswers(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	list := []workload.Spec{folderSpec("web")}
+	startFailed := errors.New(`start homestead_storage.service: systemd's job ended "failed"`)
+	engineOf(core).During("StartStorageClient", func(context.Context) error { return startFailed })
+	lines.Take()
+
+	if _, err := core.folders.Mount(t.Context(), list); err == nil {
+		t.Fatal("Mount with no storage-client succeeded")
+	}
+	if got := lines.Take(); !slices.Contains(got, "WARN starting the storage-client failed err="+startFailed.Error()) {
+		t.Errorf("after a failed start, logged %q; want the failure", got)
+	}
+
+	engineOf(core).During("StartStorageClient", nil) // the unit is activating: left to systemd
+	if _, err := core.folders.Mount(t.Context(), list); err == nil {
+		t.Fatal("Mount with no storage-client succeeded")
+	}
+	if got := lines.Take(); slices.ContainsFunc(got, func(line string) bool { return strings.Contains(line, "works again") }) {
+		t.Errorf("with the client still not answering, logged %q; want no recovery", got)
+	}
+
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
+	}})
+	if _, err := core.folders.Mount(t.Context(), list); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines.Take(); !slices.Contains(got, "INFO starting the storage-client works again") {
+		t.Errorf("once the client answers, logged %q; want the recovery", got)
+	}
+}
+
+// A storage-client that never answers holds no pass up for long: each call of
+// it has a deadline, so a hung client blocks the containers with folders
+// alone, and every other container still runs.
+func TestHungStorageClientBlocksOnlyFolderContainers(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	client := &hungStorageClient{calls: make(chan string, 8)}
+	serveStorageClient(t, dir, client)
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{
+		{Name: "plain", Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n")},
+		folderSpec("web"),
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+
+	const wait = 10 * time.Second
+	select {
+	case <-client.calls:
+	case <-time.After(wait):
+		t.Fatalf("the storage-client wasn't synced within %v", wait)
+	}
+	fake.Advance(storageClientTimeout)
+	var statuses []workload.Status
+	for deadline := time.Now().Add(wait); len(statuses) < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("with the storage-client hung, the pass reported nothing within %v: the engine's calls are %q", wait, engineOf(core).Take())
+		}
+		statuses = r.Statuses()
+	}
+	if s := statuses[0]; s.Name != "plain" || s.State != workload.StateRunning {
+		t.Errorf("plain's status is %+v, want running", s)
+	}
+	if s := statuses[1]; s.Name != "web" || s.State != workload.StateBlocked || s.Detail != "waiting for its storage: the storage client doesn't answer" {
+		t.Errorf("web's status is %+v, want blocked, as the storage client doesn't answer", s)
+	}
+}
+
+// A storage-client that can't be started, as when a D-Bus read fails, is
+// logged once, at Warn, and synced all the same: while it answers READY, the
+// container with folders runs.
+func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	engineOf(core).During("StartStorageClient", func(context.Context) error {
+		return errors.New("the test's D-Bus read failed")
+	})
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start)},
+	}})
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{folderSpec("web")})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+
+	const wait = 10 * time.Second
+	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+		statuses := r.Statuses()
+		if len(statuses) == 1 && statuses[0].State == workload.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("with the storage-client not started, web's status is %+v, want running", statuses)
+		}
+	}
+	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
+}
+
+// A pass that starts the storage-client anew, as after an update, starts no
+// container with folders. The engine's start returns once the new client
+// answers, and Mount syncs only then: the answer is the new client's, which
+// has mounted nothing yet, never the old one's READY. The container starts
+// once the new client reads READY.
+func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	ready := func() *pb.StorageMountStatus {
+		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start)}
+	}
+	stopOld := serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{"web": ready()}})
+	fresh := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
+	}}
+	engine := engineOf(core)
+	engine.During("StartStorageClient", func(context.Context) error {
+		stopOld()
+		if _, err := listenStorageClient(t, dir, fresh); err != nil {
+			return err
+		}
+		engine.During("StartStorageClient", nil) // it runs this program now
+		return nil
+	})
+
+	r := core.reconciler
+	r.SetChecks(workloadtest.CanRun)
+	r.SetList([]workload.Spec{folderSpec("web")})
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- r.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+	webIs := func(state workload.State, detail string) {
+		t.Helper()
+		const wait = 10 * time.Second
+		for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+			if s := r.Statuses(); len(s) == 1 && s[0].State == state && s[0].Detail == detail {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("web's status is %+v, want %v %q", r.Statuses(), state, detail)
+			}
+		}
+	}
+
+	webIs(workload.StateBlocked, "waiting for its storage")
+	if calls := engine.Take(); slices.Contains(calls, "Start web") || slices.Contains(calls, "Restart web") {
+		t.Fatalf("as the storage-client started anew, the engine's calls are %q, want web not started", calls)
+	}
+
+	fresh.mu.Lock()
+	fresh.statuses["web"] = ready()
+	fresh.mu.Unlock()
+	fake.Advance(workload.PassInterval)
+	webIs(workload.StateRunning, "")
+}
+
+// A node with no folders and no storage-client does nothing for them: it
+// starts no client.
+func TestMountWithoutFoldersDoesNothing(t *testing.T) {
+	core, _ := folderCore(t, clock.NewFake(start))
+	got, err := core.folders.Mount(t.Context(), []workload.Spec{{Name: "plain"}})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Mount = %+v, %v; want nothing", got, err)
+	}
+	if calls := engineOf(core).Take(); slices.Contains(calls, "StartStorageClient") {
+		t.Errorf("the engine's calls are %q, want no storage-client started", calls)
+	}
+}
+
+// localData makes the Local folder /data of the container name in dir, with
+// a file in it, and returns the folder of the container's Local folders.
+func localData(t *testing.T, dir, name string) string {
+	t.Helper()
+	folder := nodefiles.LocalFolder(dir, name, "/data")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return nodefiles.LocalDir(dir, name)
+}
+
+// wantFolders fails the test unless each of dirs is there, or gone, as there
+// says.
+func wantFolders(t *testing.T, there bool, dirs ...string) {
+	t.Helper()
+	for _, d := range dirs {
+		if _, err := os.Stat(d); (err == nil) != there {
+			t.Errorf("%s: %v; want it there: %v", d, err, there)
+		}
+	}
+}
+
+// The Local folders of a container marked for deletion are deleted by the
+// pass after the mark is stored, once the node neither runs the container nor
+// mounts its folders; never those of a container it runs, nor of one whose
+// mount it is letting go of. With no storage-client, nothing is mounted.
+func TestMountErasesMarkedFolders(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	old, web, closing, kept := localData(t, dir, "old"), localData(t, dir, "web"), localData(t, dir, "closing"), localData(t, dir, "kept")
+	for _, name := range []string{"old", "web", "closing", "gone"} {
+		writeErase(t, core, name)
+	}
+	f := &fakeStorageClient{
+		statuses: map[string]*pb.StorageMountStatus{"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING}},
+		others:   []*pb.StorageMountStatus{{Container: "closing", State: pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING}},
+	}
+	stop := serveStorageClient(t, dir, f)
+	lines.Take()
+	if _, err := core.folders.Mount(t.Context(), []workload.Spec{folderSpec("web")}); err != nil {
+		t.Fatal(err)
+	}
+	wantFolders(t, false, old)
+	wantFolders(t, true, web, closing, kept)
+	if got := lines.Take(); !slices.Contains(got, "INFO deleted the folders of a removed container container=old") || len(got) != 1 {
+		t.Errorf("logged %q; want the deletion of old's folders alone", got)
+	}
+
+	stop()
+	if _, err := core.folders.Mount(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	wantFolders(t, false, web, closing)
+	wantFolders(t, true, kept)
+}
+
+// The erase records of a worker's member list are the folders it deletes.
+func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+	old := localData(t, worker.cfg.DataDir, "old")
+	writeErase(t, first, "old")
+	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.folders.Mount(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	wantFolders(t, false, old)
+}

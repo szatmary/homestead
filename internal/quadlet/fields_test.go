@@ -527,59 +527,56 @@ func TestEditPlacement(t *testing.T) {
 	}
 }
 
-func TestFieldsPairedRoundTrip(t *testing.T) {
-	const file = "[Homestead]\nCopies=1\nPairedStorage=/data\n# keep\nPairedStorageNode=" + nodeA + "\n\n[Container]\nImage=r.io/x\n"
+func TestFieldsLocalRoundTrip(t *testing.T) {
+	const file = "[Homestead]\nCopies=1\nLocal=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
 	f, _, err := FieldsFromFile([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(f.PairedPaths, []string{"/data"}) || f.PairedNode != nodeA {
-		t.Fatalf("fields = %+v; want the path /data on %s", f, nodeA)
+	if !reflect.DeepEqual(f.Local, []string{"/data"}) {
+		t.Fatalf("fields = %+v; want the Local path /data", f)
 	}
-	edit := func(paths []string, node string) string {
+	edit := func(paths []string) string {
 		g := f
-		g.PairedPaths, g.PairedNode = paths, node
+		g.Local = paths
 		got, err := FileFromFields(g, []byte(file))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(got)
 	}
-	if got := edit([]string{"/data"}, nodeA); got != file {
+	if got := edit([]string{"/data"}); got != file {
 		t.Errorf("no change: got %q", got)
 	}
-	want := "[Homestead]\nCopies=1\nPairedStorage=/data\nPairedStorage=/data/db\n# keep\nPairedStorageNode=" + nodeA + "\n\n[Container]\nImage=r.io/x\n"
-	if got := edit([]string{"/data", "/data/db"}, nodeA); got != want {
+	want := "[Homestead]\nCopies=1\nLocal=/data\nLocal=/data/db\n# keep\n\n[Container]\nImage=r.io/x\n"
+	if got := edit([]string{"/data", "/data/db"}); got != want {
 		t.Errorf("a path added: got %q; want %q", got, want)
 	}
-	if got := edit([]string{"/other"}, nodeA); !strings.Contains(got, "PairedStorage=/other\n") || strings.Contains(got, "/data") {
+	if got := edit([]string{"/other"}); !strings.Contains(got, "Local=/other\n") || strings.Contains(got, "/data") {
 		t.Errorf("a path replaced: got %q", got)
 	}
-	if got := edit(nil, ""); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
-		t.Errorf("no paths: got %q; want both keys gone and the rest unchanged", got)
-	}
-	if got := edit([]string{"/data"}, nodeB); !strings.Contains(got, "PairedStorageNode="+nodeB+"\n") || strings.Contains(got, nodeA) {
-		t.Errorf("another node: got %q", got)
+	if got := edit(nil); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
+		t.Errorf("no paths: got %q; want the key gone and the rest unchanged", got)
 	}
 
-	// A file without the keys gets them in its [Homestead] section, and a
-	// new file is written with them.
+	// A file without the key gets it in its [Homestead] section, and a new
+	// file is written with it.
 	plain := "[Homestead]\nCopies=1\n[Container]\nImage=r.io/x\n"
 	g, _, err := FieldsFromFile([]byte(plain))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.PairedPaths, g.PairedNode = []string{"/data"}, nodeA
+	g.Local = []string{"/data"}
 	got, err := FileFromFields(g, []byte(plain))
-	if want := "[Homestead]\nCopies=1\nPairedStorage=/data\nPairedStorageNode=" + nodeA + "\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
-		t.Errorf("keys added: got %q, %v; want %q", got, err, want)
+	if want := "[Homestead]\nCopies=1\nLocal=/data\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
+		t.Errorf("key added: got %q, %v; want %q", got, err, want)
 	}
 	fresh, err := FileFromFields(g, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if def, err := Check("x", fresh); err != nil || def.Paired.Node.String() != nodeA || !reflect.DeepEqual(def.Paired.Paths, []string{"/data"}) {
-		t.Errorf("new file %q: Check = %+v, %v", fresh, def.Paired, err)
+	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Local, []string{"/data"}) {
+		t.Errorf("new file %q: Check = %+v, %v", fresh, def.Local, err)
 	}
 }
 
@@ -647,20 +644,17 @@ func TestFieldsDevicesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestCheckFieldsPaired(t *testing.T) {
+func TestCheckFieldsLocal(t *testing.T) {
 	base := Fields{Image: "r.io/x", Copies: 1}
 	for name, f := range map[string]Fields{
-		"relative":       {PairedPaths: []string{"data"}, PairedNode: nodeA},
-		"unclean":        {PairedPaths: []string{"/data/"}, PairedNode: nodeA},
-		"root":           {PairedPaths: []string{"/"}, PairedNode: nodeA},
-		"twice":          {PairedPaths: []string{"/data", "/data"}, PairedNode: nodeA},
-		"no node":        {PairedPaths: []string{"/data"}},
-		"bad node":       {PairedPaths: []string{"/data"}, PairedNode: "abc"},
-		"node no path":   {PairedNode: nodeA},
-		"newline":        {PairedPaths: []string{"/a\n/b"}, PairedNode: nodeA},
-		"backslash":      {PairedPaths: []string{"/data\\"}, PairedNode: nodeA},
-		"leading space":  {PairedPaths: []string{" /data"}, PairedNode: nodeA},
-		"trailing space": {PairedPaths: []string{"/data "}, PairedNode: nodeA},
+		"relative":       {Local: []string{"data"}},
+		"unclean":        {Local: []string{"/data/"}},
+		"root":           {Local: []string{"/"}},
+		"twice":          {Local: []string{"/data", "/data"}},
+		"newline":        {Local: []string{"/a\n/b"}},
+		"backslash":      {Local: []string{"/data\\"}},
+		"leading space":  {Local: []string{" /data"}},
+		"trailing space": {Local: []string{"/data "}},
 	} {
 		f.Image, f.Copies = base.Image, base.Copies
 		if _, err := FileFromFields(f, nil); err == nil {

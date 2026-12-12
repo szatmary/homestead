@@ -29,10 +29,10 @@ import (
 // list is the workload records the store's assignment records name this node
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
-// to no node runs nowhere. The same records, with the paired ones, are the
-// view of the gate of the paired storage this node keeps (setWorkloads).
-// Stopping the daemon stops no container; leaving the cluster removes them
-// all, and has the storage-client let go of their storage (removeWorkloads).
+// to no node runs nowhere. The erase records beside them say which removed
+// containers' Local folders the node deletes (setWorkloads). Stopping the
+// daemon stops no container; leaving the cluster removes them all, and has
+// the storage-client let go of their folders (removeWorkloads).
 
 // doctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.
@@ -103,7 +103,7 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads takes in the workload, assignment and paired records of the
+// reloadWorkloads takes in the workload, assignment and erase records of the
 // store this node holds (setWorkloads). It serializes the reloads (listMu),
 // so that the last taken in are the store's latest: each record stored is
 // taken in after it is (applied). A record the store holds that
@@ -120,27 +120,27 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the assignment records: %w", err)
 	}
-	ps, err := records.PairedRecords(s)
+	erased, err := records.Erased(s)
 	if err != nil {
-		return fmt.Errorf("daemon: load the paired records: %w", err)
+		return fmt.Errorf("daemon: load the erase records: %w", err)
 	}
-	c.setWorkloads(ws, as, ps)
+	c.setWorkloads(ws, as, erased)
 	return nil
 }
 
-// setWorkloads gives the gate its view of the paired records ps by the
-// assignments as (pairedView), and then the reconciler, as its list, the
-// containers of ws that as assigns to this node (assignedTo): a pass that
-// claims a container's storage from the gate finds it assigned here.
-func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, ps []records.Paired) {
-	c.gate.SetView(pairedView(c.id.ID, as, ps))
-	c.reconciler.SetList(assignedTo(c.id.ID, ws, as, ps))
+// setWorkloads gives the folder storage the containers whose Local folders
+// are marked for deletion, erased, and the reconciler, as its list, the
+// containers of ws that as assigns to this node (assignedTo).
+func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, erased []string) {
+	c.folders.setErased(erased)
+	c.reconciler.SetList(assignedTo(c.id.ID, ws, as))
 }
 
-// listedWorkloads returns the workload, assignment and paired records of the
-// member list list, each checked. A record that records.Check refuses is an
-// error, which join's check of each list it receives rules out.
-func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []records.Paired, error) {
+// listedWorkloads returns the workload records of the member list list, its
+// assignment records, and the names of its erase records, each checked. A
+// record that records.Check refuses is an error, which join's check of each
+// list it receives rules out.
+func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []string, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
@@ -149,11 +149,11 @@ func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assign
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("daemon: the member list's assignment records: %w", err)
 	}
-	ps, err := checkedAll(list.Paired, records.CheckedPaired)
+	erased, err := checkedAll(list.Erase, records.CheckedErase)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("daemon: the member list's paired records: %w", err)
+		return nil, nil, nil, fmt.Errorf("daemon: the member list's erase records: %w", err)
 	}
-	return ws, as, ps, nil
+	return ws, as, erased, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.
@@ -172,10 +172,10 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
 // [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
-// shares its assignment holds, and its paired storage, with its live record
-// in ps (specPaired). A container with no assignment runs nowhere, and an
-// assignment for a container that has no workload is ignored.
-func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, ps []records.Paired) []workload.Spec {
+// shares its assignment holds, and its Local folders. A container with no
+// assignment runs nowhere, and an assignment for a container that has no
+// workload is ignored.
+func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {
 		if slices.Contains(a.Nodes, self) {
@@ -185,7 +185,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Paired: specPaired(w, ps)})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local})
 		}
 	}
 	return specs
@@ -193,7 +193,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 
 // removeWorkloads stops and deletes every container on this node, then
 // reloads the engine (workload.RemoveAll), and has the storage-client let go
-// of every mount (pairedStorage.release), as the node leaves its cluster
+// of every mount (folderStorage.release), as the node leaves its cluster
 // (spec §6.4, "Leaving"); it gives up after removeWorkloadsTimeout. A failure
 // is logged at Error, and the node leaves all the same: what it could not
 // remove stays on the machine.
@@ -212,7 +212,7 @@ func (c *Core) removeWorkloads() {
 	if err := workload.RemoveAll(ctx, c.cfg.Engine); err != nil {
 		c.cfg.Log.Error("removing this node's containers as it leaves its cluster failed: it leaves all the same, and what it could not remove stays on the machine", "err", err)
 	}
-	if err := c.paired.release(ctx); err != nil {
-		c.cfg.Log.Error("letting go of this node's paired storage as it leaves its cluster failed: it leaves all the same", "err", err)
+	if err := c.folders.release(ctx); err != nil {
+		c.cfg.Log.Error("letting go of this node's folders as it leaves its cluster failed: it leaves all the same", "err", err)
 	}
 }

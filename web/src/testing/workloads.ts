@@ -3,7 +3,6 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
-  KeptStorageSchema,
   WorkloadFieldsSchema,
   WorkloadOnNodeSchema,
   WorkloadSchema,
@@ -69,11 +68,6 @@ export function copiesOf(image: string, copies: number, failover: Failover = Fai
 
 export function viewOf(...workloads: Workload[]): WorkloadsView {
   return create(WorkloadsViewSchema, { workloads });
-}
-
-// A view of no containers and the storage kept on nodes.
-export function keptView(...kept: MessageInitShape<typeof KeptStorageSchema>[]): WorkloadsView {
-  return create(WorkloadsViewSchema, { kept });
 }
 
 export function secondsAgo(seconds: number) {

@@ -28,7 +28,7 @@ import (
 
 // memberListOf returns the member list that core serves (join.Server.Members):
 // its APPROVED and REMOVED node records and its live workload, assignment and
-// paired records, with their stamps.
+// erase records, with their stamps.
 func memberListOf(t *testing.T, core *Core) join.MemberList {
 	t.Helper()
 	recs, err := core.Store().List(store.KindNode)
@@ -52,7 +52,7 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 	if list.Assignments, err = core.Store().List(store.KindAssignment); err != nil {
 		t.Fatal(err)
 	}
-	if list.Paired, err = core.Store().List(store.KindPaired); err != nil {
+	if list.Erase, err = core.Store().List(store.KindErase); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -628,7 +628,7 @@ func TestNodeChangesNeedTheLeader(t *testing.T) {
 	}
 }
 
-// A promoted worker's store holds the workload, assignment and paired records
+// A promoted worker's store holds the workload, assignment and erase records
 // its member list carried, with their stamps, as well as the node records.
 func TestPromoteSeedsWorkloads(t *testing.T) {
 	fake := clock.NewFake(start)
@@ -636,9 +636,8 @@ func TestPromoteSeedsWorkloads(t *testing.T) {
 	worker, _ := newWorker(t, first, fake)
 	writeWorkload(t, first, "hello", examples.Hello())
 	writeAssignment(t, first, "hello", worker.ID())
-	paired := uuid.New()
-	writePaired(t, first, paired, &pb.PairedRecord{Container: "hello", NodeId: first.ID().String()})
-	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}, {Kind: store.KindPaired, ID: paired.String()}}
+	writeErase(t, first, "old")
+	keys := []store.Key{{Kind: store.KindWorkload, ID: "hello"}, {Kind: store.KindAssignment, ID: "hello"}, records.EraseKey("old")}
 	want := make([]store.Record, len(keys))
 	for i, key := range keys {
 		r, ok, err := first.Store().Get(key)

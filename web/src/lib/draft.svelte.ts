@@ -43,9 +43,8 @@ export interface FormVariable {
 // node goes away (failover): the form keeps copies and failover while every
 // node is chosen, for when the user chooses a number again, and sends
 // neither. A container read on every node holds the failover the server
-// gives it, MOVE where its file has no Failover=. Its paired storage is the
-// container paths kept in a folder on one node, whose ID the form keeps
-// even with no path, and sends only with one.
+// gives it, MOVE where its file has no Failover=. Its folders are the paths
+// in the container kept on the node each copy runs on.
 export interface FormFields {
   image: string;
   command: string;
@@ -57,9 +56,8 @@ export interface FormFields {
   // The IDs of the nodes it may run on; none for any node.
   nodes: string[];
   failover: Failover;
-  pairedPaths: string[];
-  // The ID of the node that keeps the paths; empty until chosen.
-  pairedNode: string;
+  // The paths in the container of its Local folders.
+  local: string[];
   // The names of the shared devices it uses.
   devices: string[];
 }
@@ -79,8 +77,7 @@ export function blankForm(): FormFields {
     allNodes: false,
     nodes: [],
     failover: Failover.MOVE,
-    pairedPaths: [],
-    pairedNode: "",
+    local: [],
     devices: [],
   };
 }
@@ -95,8 +92,7 @@ export function formOf(fields: WorkloadFields): FormFields {
     allNodes: fields.allNodes,
     nodes: [...fields.nodes],
     failover: fields.failover,
-    pairedPaths: [...fields.pairedPaths],
-    pairedNode: fields.pairedNode,
+    local: [...fields.local],
     devices: [...fields.devices],
   };
 }
@@ -145,8 +141,7 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     // server does not use one; a number of copies sends the form's, STAY or
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
-    pairedPaths: [...form.pairedPaths],
-    pairedNode: form.pairedPaths.length === 0 ? "" : form.pairedNode,
+    local: [...form.local],
     devices: [...form.devices],
   });
 }

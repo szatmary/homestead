@@ -28,7 +28,7 @@ import (
 // heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads), with the paired storage they keep (seedPaired). A member
+// runWorkloads). A member
 // that holds a store also keeps it in step with its peers' (replicator), runs
 // the leader's housekeeping, places the cluster's containers, reads the
 // platforms of their images, and claims the cluster's name, while it leads
@@ -149,7 +149,6 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
-	tasks.start("paired storage seed", func() error { return c.seedPaired(ctx) })
 	tasks.start("leaving", func() error {
 		select {
 		case <-ctx.Done():
@@ -219,9 +218,8 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // handler is the handler of this node's port, which routes each request by
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
-//     checks (transport.RequireNode): PeerService, StorageService, which
-//     serves the paired storage this node keeps (paired.go), and then the
-//     public services, which a member reaches the leader's through, to
+//     checks (transport.RequireNode): PeerService, and then the public
+//     services, which a member reaches the leader's through, to
 //     relay a joining node's calls (join.Server), and to forward a public
 //     API call (api.Forwarder).
 //   - Any other goes to the public services alone: JoinService, the public
@@ -249,7 +247,6 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
-	pbconnect.RegisterStorageServiceHandler(node, c.storageServer)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node)
 	services.Handle("/", publicMux)
@@ -501,9 +498,9 @@ func (c *Core) selfStatus() membership.Status {
 }
 
 // watchStore takes in every record stored while the node runs (applied),
-// until ctx ends. It wakes housekeeping after each change to a node,
-// workload or paired record, or a key wrap, and the placer after each change
-// to a workload, node, assignment or device record. A record it cannot take
+// until ctx ends. It wakes housekeeping after each change to a node record
+// or a key wrap, and the placer after each change to a workload, node,
+// assignment or device record. A record it cannot take
 // in is an error: the node's member view, keyring, or probation period would
 // no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
@@ -522,12 +519,9 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindNode:
 				c.wakeHousekeeping()
 				c.wakePlacer()
-			case store.KindKeyWrap, store.KindPaired:
+			case store.KindKeyWrap:
 				c.wakeHousekeeping()
-			case store.KindWorkload:
-				c.wakeHousekeeping()
-				c.wakePlacer()
-			case store.KindAssignment, store.KindDevice:
+			case store.KindWorkload, store.KindAssignment, store.KindDevice:
 				c.wakePlacer()
 			}
 		}

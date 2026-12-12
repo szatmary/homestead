@@ -36,7 +36,7 @@ func openTestFolder(t *testing.T, dir string, epoch uint32) *folder {
 	return f
 }
 
-var writable = &pb.StorageOpenFlags{Write: true}
+var writable = &pb.FileOpenFlags{Write: true}
 
 // A path that leads out of the folder, by .. or by a symbolic link, reaches
 // nothing outside it.
@@ -53,7 +53,7 @@ func TestBackendConfined(t *testing.T) {
 		"lstat ../x":           second(f.lstat("../x")),
 		"create a/../../x":     third(f.create("a/../../x", writable, 0o644)),
 		"lstat link/passwd":    second(f.lstat("link/passwd")),
-		"open link/passwd":     second(f.open("link/passwd", &pb.StorageOpenFlags{})),
+		"open link/passwd":     second(f.open("link/passwd", &pb.FileOpenFlags{})),
 		"readdir link":         second(f.readdir("link")),
 		"mkdir ../made":        second(f.mkdir("../made", 0o755)),
 		"rename a to ../moved": f.rename("a", "../moved"),
@@ -137,7 +137,7 @@ func TestStaleHandleFails(t *testing.T) {
 	if _, err := before.read(stale, 0, 10); !errors.Is(err, syscall.EIO) {
 		t.Errorf("a read with a released handle = %v, want EIO", err)
 	}
-	if resp := after.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: stale}); resp.GetErrno() != uint32(syscall.EIO) {
+	if resp := after.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSTAT, Handle: stale}); resp.GetErrno() != uint32(syscall.EIO) {
 		t.Errorf("an fstat call with another epoch's handle answered errno %d, want EIO", resp.GetErrno())
 	}
 }
@@ -168,14 +168,14 @@ func TestTruncateBySetattr(t *testing.T) {
 		t.Fatal(err)
 	}
 	three, one := uint64(3), uint64(1)
-	if attr, err := f.setattr("file", 0, &pb.StorageSetattr{Size: &three}); err != nil || attr.GetSize() != 3 {
+	if attr, err := f.setattr("file", 0, &pb.FileSetattr{Size: &three}); err != nil || attr.GetSize() != 3 {
 		t.Fatalf("setattr by path to 3 bytes = %v, %v", attr, err)
 	}
 	fh, err := f.open("file", writable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if attr, err := f.setattr("file", fh, &pb.StorageSetattr{Size: &one}); err != nil || attr.GetSize() != 1 {
+	if attr, err := f.setattr("file", fh, &pb.FileSetattr{Size: &one}); err != nil || attr.GetSize() != 1 {
 		t.Fatalf("setattr by handle to 1 byte = %v, %v", attr, err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "h" {
@@ -199,7 +199,7 @@ func TestSetattrByHandleOfUnlinkedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	mode, mtime := uint32(0o600), time.Unix(1_600_000_000, 123_456_000)
-	attr, err := f.setattr("", fh, &pb.StorageSetattr{Mode: &mode, MtimeUnixNano: new(mtime.UnixNano())})
+	attr, err := f.setattr("", fh, &pb.FileSetattr{Mode: &mode, MtimeUnixNano: new(mtime.UnixNano())})
 	if err != nil {
 		t.Fatalf("setattr by the handle of an unlinked file = %v", err)
 	}
@@ -221,7 +221,7 @@ func TestFsyncdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{".", "sub"} {
-		if resp := f.call(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: path}); resp.GetErrno() != 0 {
+		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: path}); resp.GetErrno() != 0 {
 			t.Errorf("fsyncdir %s answered errno %d", path, resp.GetErrno())
 		}
 	}

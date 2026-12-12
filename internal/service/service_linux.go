@@ -20,8 +20,8 @@ const (
 
 // fuseConfPath is FUSE's configuration, which lets a user who is not root
 // mount for other users only with a line user_allow_other: the account's
-// storage-client mounts the containers' paired storage, which their own
-// users reach.
+// storage-client mounts the containers' folders, which their own users
+// reach.
 const fuseConfPath = "/etc/fuse.conf"
 
 const (

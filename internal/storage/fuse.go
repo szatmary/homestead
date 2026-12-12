@@ -21,18 +21,18 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// The FUSE file system of a mounted path (the paired storage design, 5.4): a
-// go-fuse tree over a fileServer. Every file and folder is shown as owned by
+// The FUSE file system of a mounted path: a go-fuse tree over a fileServer,
+// the one place every file operation of a container's folder passes. Every file and folder is shown as owned by
 // the user and group of the process asking; chown succeeds and changes
 // nothing; the mode bits are those of the real files.
 //
 // The kernel keeps no attributes (its timeout is 0): it keeps them per file,
 // not per caller, so a second user would see the first one's ownership. The
 // file system keeps them itself instead, never the owner, which is safe
-// because one node at a time holds a folder: no other client changes it.
+// because the storage-client alone changes a Local folder.
 
 // errNotLinux is the error of a mount anywhere but Linux.
-var errNotLinux = errors.New("storage: paired storage mounts only on Linux")
+var errNotLinux = errors.New("storage: folders mount only on Linux")
 
 // mountFUSE mounts files at dir, an empty folder, and serves it until it is
 // unmounted. go-fuse's own complaints go to log.
@@ -76,11 +76,11 @@ func unmountLazily(dir string) error {
 	return nil
 }
 
-// storageFlags are the StorageOpenFlags of flags, the open(2) flags the
+// fileFlags are the FileOpenFlags of flags, the open(2) flags the
 // kernel passes. The kernel does O_APPEND itself, with its write-back cache.
-func storageFlags(flags uint32) *pb.StorageOpenFlags {
+func fileFlags(flags uint32) *pb.FileOpenFlags {
 	sync := flags&syscall.O_SYNC == syscall.O_SYNC
-	return &pb.StorageOpenFlags{
+	return &pb.FileOpenFlags{
 		Write:     flags&syscall.O_ACCMODE != syscall.O_RDONLY,
 		Truncate:  flags&syscall.O_TRUNC != 0,
 		Exclusive: flags&syscall.O_EXCL != 0,
@@ -96,7 +96,7 @@ type fsNode struct {
 	files fileServer
 
 	mu     sync.Mutex
-	cached *pb.StorageAttr    // never changed: replaced
+	cached *pb.FileAttr       // never changed: replaced
 	open   map[*fsHandle]bool // the files open on n
 }
 
@@ -118,13 +118,13 @@ var (
 	_ fs.NodeFsyncer    = (*fsNode)(nil)
 )
 
-func (n *fsNode) remember(a *pb.StorageAttr) {
+func (n *fsNode) remember(a *pb.FileAttr) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.cached = a
 }
 
-func (n *fsNode) recall() *pb.StorageAttr {
+func (n *fsNode) recall() *pb.FileAttr {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.cached
@@ -223,13 +223,13 @@ func (n *fsNode) target(f fs.FileHandle) (p string, fh uint64, errno syscall.Err
 
 // do runs req in n's folder, and returns its response, and its errno. The
 // request's context isn't passed on: its interrupt ends no call (fileServer).
-func (n *fsNode) do(req *pb.StorageServiceCallRequest) (*pb.StorageServiceCallResponse, syscall.Errno) {
+func (n *fsNode) do(req *pb.FileCallRequest) (*pb.FileCallResponse, syscall.Errno) {
 	resp := n.files.call(req)
 	return resp, syscall.Errno(resp.GetErrno())
 }
 
 // fill sets out to a, owned by the caller ctx names.
-func fill(ctx context.Context, a *pb.StorageAttr, out *fuse.Attr) {
+func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 	out.Ino = a.GetIno()
 	out.Size = a.GetSize()
 	out.Blocks = a.GetBlocks()
@@ -247,7 +247,7 @@ func fill(ctx context.Context, a *pb.StorageAttr, out *fuse.Attr) {
 
 // newChild returns the inode of a, which go-fuse may hold already, and
 // remembers a on it.
-func (n *fsNode) newChild(ctx context.Context, a *pb.StorageAttr) *fs.Inode {
+func (n *fsNode) newChild(ctx context.Context, a *pb.FileAttr) *fs.Inode {
 	child := n.NewInode(ctx, &fsNode{files: n.files}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
 	child.Operations().(*fsNode).remember(a)
 	return child
@@ -255,7 +255,7 @@ func (n *fsNode) newChild(ctx context.Context, a *pb.StorageAttr) *fs.Inode {
 
 // entry answers an operation that made or found a child with resp's
 // attributes.
-func (n *fsNode) entry(ctx context.Context, resp *pb.StorageServiceCallResponse, out *fuse.EntryOut) *fs.Inode {
+func (n *fsNode) entry(ctx context.Context, resp *pb.FileCallResponse, out *fuse.EntryOut) *fs.Inode {
 	fill(ctx, resp.GetAttr(), &out.Attr)
 	return n.newChild(ctx, resp.GetAttr())
 }
@@ -265,7 +265,7 @@ func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*
 	if errno != 0 {
 		return nil, errno
 	}
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: p})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: p})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -281,9 +281,9 @@ func (n *fsNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut
 	if errno != 0 {
 		return errno
 	}
-	req := &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: p}
+	req := &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: p}
 	if fh != 0 {
-		req = &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: fh}
+		req = &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSTAT, Handle: fh}
 	}
 	resp, errno := n.do(req)
 	if errno != 0 {
@@ -301,7 +301,7 @@ func (n *fsNode) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrI
 	if errno != 0 {
 		return errno
 	}
-	set := &pb.StorageSetattr{}
+	set := &pb.FileSetattr{}
 	if mode, ok := in.GetMode(); ok {
 		set.Mode = &mode
 	}
@@ -314,7 +314,7 @@ func (n *fsNode) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrI
 	if mtime, ok := in.GetMTime(); ok {
 		set.MtimeUnixNano = proto.Int64(mtime.UnixNano())
 	}
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_SETATTR, Path: p, Handle: fh, Setattr: set})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: p, Handle: fh, Setattr: set})
 	if errno != 0 {
 		n.forget()
 		return errno
@@ -329,7 +329,7 @@ func (n *fsNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
 	if errno != 0 {
 		return nil, errno
 	}
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READDIR, Path: p})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: p})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -347,8 +347,8 @@ func (n *fsNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if errno != 0 {
 		return nil, 0, errno
 	}
-	open := storageFlags(flags)
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_OPEN, Path: p, Flags: open})
+	open := fileFlags(flags)
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: p, Flags: open})
 	if open.GetTruncate() {
 		n.forget()
 	}
@@ -364,7 +364,7 @@ func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uin
 		return nil, nil, 0, errno
 	}
 	n.forget()
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_CREATE, Path: p, Flags: storageFlags(flags), Mode: mode})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: p, Flags: fileFlags(flags), Mode: mode})
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -378,7 +378,7 @@ func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.
 		return nil, errno
 	}
 	n.forget()
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_MKDIR, Path: p, Mode: mode})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: p, Mode: mode})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -392,7 +392,7 @@ func (n *fsNode) Unlink(_ context.Context, name string) syscall.Errno {
 	}
 	n.forget()
 	n.forgetChild(name)
-	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_REMOVE, Path: p})
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p})
 	return errno
 }
 
@@ -402,7 +402,7 @@ func (n *fsNode) Rmdir(_ context.Context, name string) syscall.Errno {
 		return errno
 	}
 	n.forget()
-	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_REMOVE, Path: p})
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p})
 	return errno
 }
 
@@ -425,7 +425,7 @@ func (n *fsNode) Rename(_ context.Context, name string, newParent fs.InodeEmbedd
 	to.forget()
 	n.forgetChild(name)
 	to.forgetChild(newName)
-	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_RENAME, Path: from, NewPath: dest})
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: from, NewPath: dest})
 	return errno
 }
 
@@ -441,7 +441,7 @@ func (n *fsNode) Link(ctx context.Context, target fs.InodeEmbedder, name string,
 	}
 	n.forget()
 	linked.forget()
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LINK, Path: from, NewPath: dest})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LINK, Path: from, NewPath: dest})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -454,7 +454,7 @@ func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.Ent
 		return nil, errno
 	}
 	n.forget()
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_SYMLINK, Target: target, Path: p})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SYMLINK, Target: target, Path: p})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -466,7 +466,7 @@ func (n *fsNode) Readlink(context.Context) ([]byte, syscall.Errno) {
 	if errno != 0 {
 		return nil, errno
 	}
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READLINK, Path: p})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READLINK, Path: p})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -474,7 +474,7 @@ func (n *fsNode) Readlink(context.Context) ([]byte, syscall.Errno) {
 }
 
 func (n *fsNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
-	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_STATFS})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_STATFS})
 	if errno != 0 {
 		return errno
 	}
@@ -485,18 +485,18 @@ func (n *fsNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
 	return 0
 }
 
-// Fsync returns once the file, or the folder, is on the storage node's disk.
+// Fsync returns once the file, or the folder, is on the disk.
 // A folder's fsync comes here too, with go-fuse's own handle for it.
 func (n *fsNode) Fsync(_ context.Context, f fs.FileHandle, _ uint32) syscall.Errno {
 	if h, ok := f.(*fsHandle); ok {
-		_, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNC, Handle: h.fh})
+		_, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: h.fh})
 		return errno
 	}
 	p, errno := n.path()
 	if errno != 0 {
 		return errno
 	}
-	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: p})
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: p})
 	return errno
 }
 
@@ -521,7 +521,7 @@ var (
 )
 
 func (h *fsHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	resp, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READ, Handle: h.fh, Offset: off, Size: uint32(len(dest))})
+	resp, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: h.fh, Offset: off, Size: uint32(len(dest))})
 	if errno != 0 {
 		return nil, errno
 	}
@@ -529,7 +529,7 @@ func (h *fsHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadRes
 }
 
 func (h *fsHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
-	resp, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
+	resp, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
 	if errno != 0 {
 		h.n.forget()
 		return 0, errno
@@ -543,6 +543,6 @@ func (h *fsHandle) Flush(context.Context) syscall.Errno { return 0 }
 
 func (h *fsHandle) Release(context.Context) syscall.Errno {
 	h.n.released(h)
-	_, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_RELEASE, Handle: h.fh})
+	_, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: h.fh})
 	return errno
 }

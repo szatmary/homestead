@@ -121,16 +121,6 @@ export function waitsForItsNode(fields: WorkloadFields, on: WorkloadOnNode): boo
   return !fields.allNodes && fields.failover === Failover.STAY && on.state === WorkloadState.OFFLINE;
 }
 
-// A container's node list, in its order, as the page can name it: an
-// APPROVED node by its name, and any other ID as unnamedNode calls it.
-export function listedNames(
-  ids: readonly string[],
-  approved: readonly Pick<Node, "id" | "name">[],
-  removedNodes: readonly string[],
-): string[] {
-  return ids.map((id) => approved.find((n) => n.id === id)?.name ?? unnamedNode(id, removedNodes));
-}
-
 // The IDs of a container's node list that name none of the APPROVED nodes,
 // in its order: the editor shows each checked, to be taken out.
 export function listedUnnamed(ids: readonly string[], approved: readonly Pick<Node, "id">[]): string[] {

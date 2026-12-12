@@ -1,19 +1,17 @@
 <!-- One node's page (spec §16), in panels: its standing under its name, then
      its usage with the last hour beside each figure, the devices it lists
-     for containers (when it lists any), its machine, its
-     settings, the paired storage it keeps for containers that no longer use
-     it, and removal. A PENDING node shows its join code and machine, and the
+     for containers (when it lists any), its machine, its settings, and
+     removal. A PENDING node shows its join code and machine, and the
      Approve dialog. A missing data key or a skewed clock is a banner under
      the name; the CA on an unencrypted disk is under the Store CA box
      (NodeSettings). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import ApproveDialog from "../components/ApproveDialog.svelte";
-  import DeleteStorageDialog from "../components/DeleteStorageDialog.svelte";
   import DeviceList from "../components/DeviceList.svelte";
   import RemoveDialog from "../components/RemoveDialog.svelte";
   import Sparkline from "../components/Sparkline.svelte";
-  import type { KeptStorage, NodesService, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { NodeState } from "../gen/homestead/v1/records_pb";
   import {
     bytes,
@@ -31,28 +29,20 @@
     version,
   } from "../lib/format";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
-  import type { HeldView } from "../lib/workloads.svelte";
   import NodeSettings from "./node/NodeSettings.svelte";
 
-  // view is undefined until the first view of containers arrives; it lists
-  // the storage this node keeps.
   let {
     store,
     nodes,
-    view,
-    workloads,
     id,
   }: {
     store: ClusterStore;
     nodes: Client<typeof NodesService>;
-    view: HeldView | undefined;
-    workloads: Client<typeof WorkloadsService>;
     id: string;
   } = $props();
 
   const node = $derived(store.nodes.get(id));
   const samples = $derived(store.samplesOf(id));
-  const kept = $derived((view?.kept ?? []).filter((k) => k.nodeId === id));
   const cpuLine = $derived(samples.map((s) => s.cpuPercent));
   const memLine = $derived(samples.map((s) => Number(s.memUsedBytes)));
   // The GPU's line draws the samples that read it.
@@ -72,9 +62,6 @@
   // the outcome of its call is always shown.
   let reviewing = $state.raw<HeldNode | null>(null);
   let removing = $state.raw<HeldNode | null>(null);
-  // The kept storage to delete, and the name of the node that keeps it, as
-  // they were when the user opened the dialog.
-  let deleting = $state.raw<{ kept: KeptStorage; nodeName: string } | null>(null);
 </script>
 
 <div class="node">
@@ -252,30 +239,6 @@
         <NodeSettings {node} {nodes} />
       </section>
 
-      {#if kept.length > 0}
-        <section class="page-section panel" aria-labelledby="kept-title">
-          <h2 id="kept-title">Kept storage</h2>
-          <p class="hint">Data of containers that no longer use this node.</p>
-          <ul class="kept">
-            {#each kept as k (k.id)}
-              <li>
-                <bdi>{k.container}</bdi>
-                {#if k.deleting}
-                  <span class="hint">deleting</span>
-                {:else}
-                  <button
-                    type="button"
-                    class="danger"
-                    aria-label="Delete… {k.container}"
-                    onclick={() => (deleting = { kept: k, nodeName: node.name })}>Delete…</button
-                  >
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-
       <section class="page-section panel" aria-labelledby="remove-title">
         <h2 id="remove-title">Remove</h2>
         <p>Takes it out of the cluster for good.</p>
@@ -287,9 +250,6 @@
 
 {#if reviewing}
   <ApproveDialog node={reviewing} {nodes} onclose={() => (reviewing = null)} />
-{/if}
-{#if deleting}
-  <DeleteStorageDialog kept={deleting.kept} nodeName={deleting.nodeName} {workloads} onclose={() => (deleting = null)} />
 {/if}
 {#if removing}
   <RemoveDialog
@@ -398,19 +358,6 @@
   .reason {
     display: block;
     margin: 0;
-  }
-
-  .kept {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .kept li {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.25rem;
   }
 
   /* The panel's width decides whether each line sits beside its figure or

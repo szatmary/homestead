@@ -767,32 +767,12 @@ describe("WorkloadEditor", () => {
     });
   });
 
-  describe("storage", () => {
+  describe("folders", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
-    const HINT =
-      "Paired storage follows the container when it moves. It needs one copy, and the container stops while its node is down.";
-    const GONE_NOTE = "its storage node was removed: it starts empty on the new one";
+    const HINT = "Kept on the node it runs on. A new node starts empty.";
 
-    function keptOn(): HTMLSelectElement {
-      return screen.getByLabelText("Kept on") as HTMLSelectElement;
-    }
-
-    // The editor of whoami with paired storage on node, whose
-    // FileFromFields the returned mock answers.
-    async function editing(pairedNode: string) {
-      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-      const fields = create(WorkloadFieldsSchema, {
-        image: IMAGE,
-        copies: 1,
-        failover: Failover.MOVE,
-        pairedPaths: ["/data"],
-        pairedNode,
-      });
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), {
-        fileFromFields,
-      });
-      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
-      return fileFromFields;
+    function folderBox(n: number): HTMLInputElement {
+      return screen.getByLabelText(`Folder ${n} in the container`) as HTMLInputElement;
     }
 
     it("shows the hint", async () => {
@@ -800,81 +780,48 @@ describe("WorkloadEditor", () => {
       expect(await screen.findByText(HINT)).toBeTruthy();
     });
 
-    it("adds a path, which the next file carries, with the node chosen", async () => {
+    it("adds a folder, which the next file carries", async () => {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       renderEditor("#/workloads/new", viewOf(), { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
-      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
-      await fireEvent.input(screen.getByLabelText("Path 1"), { target: { value: "/data" } });
-      await fireEvent.input(screen.getByLabelText("Path 2"), { target: { value: "/gone" } });
-      await fireEvent.click(screen.getByRole("button", { name: "Remove path 2" }));
-      await fireEvent.change(keptOn(), { target: { value: WORKER_ID } });
+      await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+      await fireEvent.input(folderBox(1), { target: { value: "/data" } });
+      await fireEvent.input(folderBox(2), { target: { value: "/gone" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Remove folder 2" }));
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
-      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ pairedPaths: ["/data"], pairedNode: WORKER_ID });
+      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: ["/data"] });
     });
 
-    it("lists the approved Linux nodes by name, not a pending node", async () => {
-      renderEditor("#/workloads/new", viewOf());
-      await screen.findByLabelText("Kept on");
-      expect([...keptOn().options].map((o) => o.textContent)).toEqual([
-        "Choose a node",
-        "nuc-office",
-        "pi-attic",
-        "pi-garage",
-      ]);
+    it("shows an existing container's folders", async () => {
+      const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/data"] });
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      expect(folderBox(1).value).toBe("/data");
     });
 
-    it("leaves out an approved Mac", async () => {
-      const snapshot = fixtureSnapshot();
-      for (const node of snapshot.nodes) if (node.id === ELIGIBLE_ID && node.facts) node.facts.os = "darwin";
-      location.hash = "#/workloads/new";
-      const transport = fixtureTransport(undefined, {
-        nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
-      });
-      render(App, { props: { clients: createClients(transport) } });
-      await screen.findByLabelText("Kept on");
-      expect([...keptOn().options].map((o) => o.textContent)).toEqual(["Choose a node", "nuc-office", "pi-attic"]);
-    });
-
-    it("keeps an existing container's node: Kept on is disabled while the node is approved", async () => {
-      await editing(WORKER_ID);
-      await vi.waitFor(() => expect(keptOn().value).toBe(WORKER_ID));
-      expect(keptOn().disabled).toBe(true);
-      expect(screen.queryByText(GONE_NOTE)).toBeNull();
-    });
-
-    it("lets the user choose again, saying so, once its storage node was removed", async () => {
-      const fileFromFields = await editing(REMOVED_ID);
-      expect(keptOn().disabled).toBe(false);
-      expect(screen.getByText(GONE_NOTE)).toBeTruthy();
-      await fireEvent.change(keptOn(), { target: { value: LEADER_ID } });
-      await fireEvent.click(tab("File"));
-      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
-      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ pairedPaths: ["/data"], pairedNode: LEADER_ID });
-    });
-
-    it("lists the server's refusal of paired storage with more than one copy", async () => {
+    it("lists the server's refusal of a folder", async () => {
       renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), {
-        fileFromFields: () => ({ problems: [{ line: 0, message: "PairedStorage= needs Copies=1" }] }),
+        fileFromFields: () => ({ problems: [{ line: 0, message: "Local=data is not an absolute path" }] }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
-      await fireEvent.click(screen.getByRole("button", { name: "Add a path" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+      await fireEvent.input(folderBox(1), { target: { value: "data" } });
       await fireEvent.click(tab("File"));
       await fireEvent.click(tab("Form"));
-      expect(await screen.findByText("PairedStorage= needs Copies=1")).toBeTruthy();
+      expect(await screen.findByText("Local=data is not an absolute path")).toBeTruthy();
     });
   });
 
   describe("a file with lines Homestead refuses", () => {
     const IMAGE = "docker.io/jellyfin/jellyfin:latest";
     const RAW = `[Container]\nImage=${IMAGE}\nVolume=jellyfin-config:/config\nAddDevice=/dev/dri/renderD128\n`;
-    const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nPairedStorage=/config\n`;
-    const MOVED = "Volume=jellyfin-config:/config: moved to Storage";
+    const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nLocal=/config\n`;
+    const MOVED = "Volume=jellyfin-config:/config: moved to Folders";
     const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
     const answer = (): FieldsAnswer => ({
-      fields: { image: IMAGE, copies: 1, failover: Failover.MOVE, pairedPaths: ["/config"] },
+      fields: { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/config"] },
       leftOut: [
         { line: 3, message: MOVED },
         { line: 4, message: PICK },
@@ -899,7 +846,7 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(tab("Form"));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       expect(screen.queryByText("Fix the file first:")).toBeNull();
-      expect((screen.getByLabelText("Path 1") as HTMLInputElement).value).toBe("/config");
+      expect((screen.getByLabelText("Folder 1 in the container") as HTMLInputElement).value).toBe("/config");
       const list = screen.getByRole("list", { name: "Left out" });
       expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([MOVED, PICK]);
       expect(saveButton().disabled).toBe(false);

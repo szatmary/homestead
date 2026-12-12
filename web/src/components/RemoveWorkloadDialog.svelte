@@ -1,26 +1,23 @@
 <!-- Removes a container: every node then stops it and removes it. It names
      the container and the number of nodes running it. A container with
-     paired storage offers to delete the stored data too, which stays on its
-     node otherwise. -->
+     folders offers to delete them too, on every node, which keep them
+     otherwise. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
-  import type { Workload, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import { REMOVE_WORKLOAD } from "../lib/outcomes";
   import { runningOn } from "../lib/workload";
+  import type { HeldWorkload } from "../lib/workloads.svelte";
   import CallDialog from "./CallDialog.svelte";
 
   let {
     workload,
-    storageNode,
     workloads,
     onclose,
     onremoved,
   }: {
-    workload: Workload;
-    // The name of the node that keeps its paired storage; undefined without
-    // paired storage.
-    storageNode: string | undefined;
+    workload: HeldWorkload;
     workloads: Client<typeof WorkloadsService>;
     onclose: () => void;
     onremoved: () => void;
@@ -49,10 +46,10 @@
     Every node stops and removes it. It is running on {running}
     {running === 1 ? "node" : "nodes"} now.
   </p>
-  {#if storageNode !== undefined}
+  {#if workload.fields.local.length > 0}
     <label>
       <input type="checkbox" bind:checked={deleteData} disabled={call.running} />
-      Also delete its stored data on <bdi>{storageNode}</bdi>
+      Also delete its folders on every node
     </label>
   {/if}
 

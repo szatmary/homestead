@@ -298,8 +298,8 @@ func refuseMount(value string, dataDirs []string) string {
 const devSource = "a source under /dev: use Device="
 
 // namedVolume is why a source that is no path, the name of a volume, is
-// refused: paired storage keeps a container's data instead.
-const namedVolume = "a named volume is not supported: use PairedStorage="
+// refused: a Local folder keeps a container's data instead.
+const namedVolume = "a named volume is not supported: use Local="
 
 // refuseSource returns why src may not be the source of a volume or a bind
 // mount, or "".

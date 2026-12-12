@@ -92,10 +92,10 @@ func TestRenderKeepsCRLF(t *testing.T) {
 	}
 }
 
-// Each paired path is bound from its mount point, and the container's unit is
+// Each folder's path is bound from its mount point, and the container's unit is
 // bound to the storage-client's: a client that stops stops the container
 // first, and one that starts is started before it.
-func TestRenderPaired(t *testing.T) {
+func TestRenderFolders(t *testing.T) {
 	got := render([]byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"), "web", testDataDir, []string{"/data", "/var/lib/my-app"}, nil, 0)
 	for _, line := range []string{
 		"Volume=/srv/cache:/cache",
@@ -114,9 +114,9 @@ func TestRenderPaired(t *testing.T) {
 	}
 }
 
-// A container without paired storage is rendered as ever: no mount point,
-// and nothing bound to the storage-client.
-func TestRenderWithoutPaired(t *testing.T) {
+// A container without folders is rendered as ever: no mount point, and
+// nothing bound to the storage-client.
+func TestRenderWithoutFolders(t *testing.T) {
 	got := string(render(examples.Hello(), "hello", testDataDir, nil, nil, 0))
 	for _, gone := range []string{"/mounts/", "homestead_storage"} {
 		if strings.Contains(got, gone) {
@@ -313,17 +313,17 @@ func TestSymlinkIsForeign(t *testing.T) {
 	}
 }
 
-// A container's file says whether it has paired storage, by the line that
+// A container's file says whether it has folders, by the line that
 // binds it to the storage-client's unit (render). A missing file binds
 // nothing; one Homestead did not write isn't read.
 func TestBindsStorage(t *testing.T) {
 	dir := t.TempDir()
 	q := []byte("[Container]\nImage=x\n")
 	for _, w := range []struct {
-		name   string
-		paired []string
+		name    string
+		folders []string
 	}{{"web", []string{"/data"}}, {"hello", nil}} {
-		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.paired, nil, 0)); err != nil {
+		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.folders, nil, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}

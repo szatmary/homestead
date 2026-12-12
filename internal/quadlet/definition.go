@@ -118,7 +118,7 @@ type Definition struct {
 	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
-	Paired    Paired     // the paths it keeps on a node; zero for none
+	Local     []string   // the paths of its Local folders, in file order
 	Devices   []string   // the shares it names in Device=, in file order
 }
 
@@ -128,29 +128,17 @@ func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
 		return Definition{}, err
 	}
-	_, def, problems := checkFile(file, nodeRequired)
+	_, def, problems := checkFile(file)
 	if len(problems) > 0 {
 		return Definition{}, problems
 	}
 	return def, nil
 }
 
-// storageNode says whether checkFile requires paired storage to name its
-// node.
-type storageNode bool
-
-const (
-	nodeRequired storageNode = false
-	// nodeOptional lets paired storage name no node yet, as the form reads a
-	// file: its Kept on chooses one. The file it reads is then no
-	// Definition: its Paired.Node is uuid.Nil.
-	nodeOptional storageNode = true
-)
-
 // checkFile applies the rules of spec §6.1 that do not depend on the
-// container's name, but for PairedStorageNode= with node nodeOptional. It
-// returns the parsed lines even when it also returns problems.
-func checkFile(file []byte, node storageNode) ([]line, Definition, Problems) {
+// container's name. It returns the parsed lines even when it also returns
+// problems.
+func checkFile(file []byte) ([]line, Definition, Problems) {
 	if len(file) > MaxFileBytes {
 		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
@@ -211,7 +199,7 @@ func checkFile(file []byte, node storageNode) ([]line, Definition, Problems) {
 	if len(p.devices) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
-	problems = append(problems, p.pairedProblems(mounts, node)...)
+	problems = append(problems, p.folderProblems(mounts)...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
@@ -219,19 +207,16 @@ func checkFile(file []byte, node storageNode) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Paired: p.paired(), Devices: p.devices}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Devices: p.devices}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
 type placementReader struct {
 	placement Placement
-	copies    int      // the line of Copies=, or 0
-	failover  int      // the line of Failover=, or 0
-	devices   []string // the Device= values, in order
-
-	pairedPaths    []pairedPath // the PairedStorage= lines
-	pairedNode     uuid.UUID
-	pairedNodeLine int // the line of PairedStorageNode=, or 0
+	copies    int          // the line of Copies=, or 0
+	failover  int          // the line of Failover=, or 0
+	devices   []string     // the Device= values, in order
+	local     []folderLine // the Local= lines
 }
 
 // read applies one assignment of the [Homestead] section; bad is true, and
@@ -286,14 +271,12 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 			return fail("%s", problem)
 		}
 		p.devices = append(p.devices, l.value)
-	case "PairedStorage":
-		return p.readPairedPath(l)
-	case "PairedStorageNode":
-		return p.readPairedNode(l)
+	case "Local":
+		return p.readLocal(l)
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device=, PairedStorage= and PairedStorageNode=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device= and Local=", l.key)
 	}
 	return Problem{}, false
 }

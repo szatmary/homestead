@@ -12,8 +12,6 @@ import (
 )
 
 const (
-	// StorageServiceName is the fully-qualified name of the StorageService service.
-	StorageServiceName = "homestead.v1.StorageService"
 	// StorageClientServiceName is the fully-qualified name of the StorageClientService service.
 	StorageClientServiceName = "homestead.v1.StorageClientService"
 )
@@ -26,332 +24,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// StorageServiceHoldProcedure is the procedure name of the StorageService's Hold RPC.
-	StorageServiceHoldProcedure = "/homestead.v1.StorageService/Hold"
-	// StorageServiceReleaseProcedure is the procedure name of the StorageService's Release RPC.
-	StorageServiceReleaseProcedure = "/homestead.v1.StorageService/Release"
-	// StorageServiceCallProcedure is the procedure name of the StorageService's Call RPC.
-	StorageServiceCallProcedure = "/homestead.v1.StorageService/Call"
-	// StorageServicePrepareProcedure is the procedure name of the StorageService's Prepare RPC.
-	StorageServicePrepareProcedure = "/homestead.v1.StorageService/Prepare"
-	// StorageServiceEraseProcedure is the procedure name of the StorageService's Erase RPC.
-	StorageServiceEraseProcedure = "/homestead.v1.StorageService/Erase"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
-	// StorageClientServiceHeldProcedure is the procedure name of the StorageClientService's Held RPC.
-	StorageClientServiceHeldProcedure = "/homestead.v1.StorageClientService/Held"
 )
-
-var (
-	storageServiceHoldSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Hold"),
-			Procedure:  StorageServiceHoldProcedure,
-		}
-	})
-	storageServiceReleaseSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Release"),
-			Procedure:  StorageServiceReleaseProcedure,
-		}
-	})
-	storageServiceCallSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Call"),
-			Procedure:  StorageServiceCallProcedure,
-		}
-	})
-	storageServicePrepareSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Prepare"),
-			Procedure:  StorageServicePrepareProcedure,
-		}
-	})
-	storageServiceEraseSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageService").Methods().ByName("Erase"),
-			Procedure:  StorageServiceEraseProcedure,
-		}
-	})
-)
-
-// StorageServiceClient is a client for the homestead.v1.StorageService service.
-type StorageServiceClient interface {
-	// Hold claims a record for the caller, and keeps it while the stream
-	// lasts. The first message comes at once: waiting_for, the node that holds
-	// the record now, or held. A waiting stream sends held once the record is
-	// granted, and a held stream stays open, sending nothing more. A held
-	// stream that ends leaves the hold kept for 10 seconds, for a renewed
-	// certificate or a network blip: a Hold from the caller within them that
-	// asks to resume takes it up again, with the files the caller opened, and
-	// answers held and resumed. Then, or at once at Release, the hold ends,
-	// and closes every file the caller opened in the record's folders. A Hold
-	// that doesn't ask to resume ends the caller's hold before it.
-	//
-	//   Refusal                                                Code
-	//   the caller isn't the node the assignment names, or     PermissionDenied
-	//     this node keeps no such record
-	//   this node hasn't yet learned what its own storage      Unavailable
-	//     client holds
-	//   a path's folder hasn't been made (Prepare)             FailedPrecondition
-	//   a path's folder was made, and is gone                  NotFound
-	//   the container moved to another node (ends a held       FailedPrecondition
-	//     stream)
-	//   the record left this node's records (ends a held       FailedPrecondition
-	//     stream)
-	Hold(context.Context, *v1.StorageServiceHoldRequest) (StorageServiceHoldClientStream, error)
-	// Release ends the caller's hold on a record at once, as the caller lets
-	// the record go: a Hold stream's end alone leaves the hold kept for 10
-	// seconds. A caller that holds nothing there is answered all the same.
-	Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error)
-	// Call runs one file operation in one of a held record's folders. A file
-	// error is the response's errno; a Connect error means the operation
-	// didn't run: PermissionDenied for a caller that doesn't hold the record,
-	// FailedPrecondition for a path whose folder hasn't been made, NotFound for
-	// one whose folder is gone.
-	Call(context.Context, *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error)
-	// Prepare makes, mode 0700, the folder of each of paths that created
-	// doesn't name, and answers the paths whose folders are made now. It never
-	// makes the folder of a path that created names: a folder that was made
-	// and is gone stays gone. It takes the request as given, whatever this
-	// node's records say; a container name, record ID or path that isn't valid
-	// is refused with InvalidArgument.
-	Prepare(context.Context, *v1.StorageServicePrepareRequest) (*v1.StorageServicePrepareResponse, error)
-	// Erase deletes a record's folders, once this node's records mark it for
-	// deletion and no node holds it; otherwise FailedPrecondition.
-	Erase(context.Context, *v1.StorageServiceEraseRequest) (*v1.StorageServiceEraseResponse, error)
-}
-
-// NewStorageServiceClient constructs a client for the homestead.v1.StorageService service. Multiple
-// service clients may share a single connect.Client.
-func NewStorageServiceClient(client *connect.Client) StorageServiceClient {
-	return &storageServiceClient{client: client}
-}
-
-// StorageServiceHoldClientStream is the client stream for the StorageService's Hold RPC.
-type StorageServiceHoldClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s StorageServiceHoldClientStream) Receive() (*v1.StorageServiceHoldResponse, error) {
-	var res v1.StorageServiceHoldResponse
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s StorageServiceHoldClientStream) Close() error {
-	return s.stream.Close()
-}
-
-// StorageServiceHandler is an implementation of the homestead.v1.StorageService service.
-type StorageServiceHandler interface {
-	// Hold claims a record for the caller, and keeps it while the stream
-	// lasts. The first message comes at once: waiting_for, the node that holds
-	// the record now, or held. A waiting stream sends held once the record is
-	// granted, and a held stream stays open, sending nothing more. A held
-	// stream that ends leaves the hold kept for 10 seconds, for a renewed
-	// certificate or a network blip: a Hold from the caller within them that
-	// asks to resume takes it up again, with the files the caller opened, and
-	// answers held and resumed. Then, or at once at Release, the hold ends,
-	// and closes every file the caller opened in the record's folders. A Hold
-	// that doesn't ask to resume ends the caller's hold before it.
-	//
-	//   Refusal                                                Code
-	//   the caller isn't the node the assignment names, or     PermissionDenied
-	//     this node keeps no such record
-	//   this node hasn't yet learned what its own storage      Unavailable
-	//     client holds
-	//   a path's folder hasn't been made (Prepare)             FailedPrecondition
-	//   a path's folder was made, and is gone                  NotFound
-	//   the container moved to another node (ends a held       FailedPrecondition
-	//     stream)
-	//   the record left this node's records (ends a held       FailedPrecondition
-	//     stream)
-	Hold(context.Context, *v1.StorageServiceHoldRequest, StorageServiceHoldServerStream) error
-	// Release ends the caller's hold on a record at once, as the caller lets
-	// the record go: a Hold stream's end alone leaves the hold kept for 10
-	// seconds. A caller that holds nothing there is answered all the same.
-	Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error)
-	// Call runs one file operation in one of a held record's folders. A file
-	// error is the response's errno; a Connect error means the operation
-	// didn't run: PermissionDenied for a caller that doesn't hold the record,
-	// FailedPrecondition for a path whose folder hasn't been made, NotFound for
-	// one whose folder is gone.
-	Call(context.Context, *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error)
-	// Prepare makes, mode 0700, the folder of each of paths that created
-	// doesn't name, and answers the paths whose folders are made now. It never
-	// makes the folder of a path that created names: a folder that was made
-	// and is gone stays gone. It takes the request as given, whatever this
-	// node's records say; a container name, record ID or path that isn't valid
-	// is refused with InvalidArgument.
-	Prepare(context.Context, *v1.StorageServicePrepareRequest) (*v1.StorageServicePrepareResponse, error)
-	// Erase deletes a record's folders, once this node's records mark it for
-	// deletion and no node holds it; otherwise FailedPrecondition.
-	Erase(context.Context, *v1.StorageServiceEraseRequest) (*v1.StorageServiceEraseResponse, error)
-}
-
-// RegisterStorageServiceHandler registers svc as the homestead.v1.StorageService implementation on
-// server.
-func RegisterStorageServiceHandler(server *connect.Server, svc StorageServiceHandler) {
-	adapter := storageServiceHandler{svc: svc}
-	server.Register(
-		connect.Method{Spec: storageServiceHoldSpec(), Handler: adapter.hold},
-		connect.Method{Spec: storageServiceReleaseSpec(), Handler: adapter.release},
-		connect.Method{Spec: storageServiceCallSpec(), Handler: adapter.call},
-		connect.Method{Spec: storageServicePrepareSpec(), Handler: adapter.prepare},
-		connect.Method{Spec: storageServiceEraseSpec(), Handler: adapter.erase},
-	)
-}
-
-// StorageServiceHoldServerStream is the server stream for the StorageService's Hold RPC.
-type StorageServiceHoldServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s StorageServiceHoldServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s StorageServiceHoldServerStream) Send(res *v1.StorageServiceHoldResponse) error {
-	return s.stream.Send(res)
-}
-
-// UnimplementedStorageServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedStorageServiceHandler struct{}
-
-func (UnimplementedStorageServiceHandler) Hold(context.Context, *v1.StorageServiceHoldRequest, StorageServiceHoldServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Hold is not implemented")
-}
-
-func (UnimplementedStorageServiceHandler) Release(context.Context, *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Release is not implemented")
-}
-
-func (UnimplementedStorageServiceHandler) Call(context.Context, *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Call is not implemented")
-}
-
-func (UnimplementedStorageServiceHandler) Prepare(context.Context, *v1.StorageServicePrepareRequest) (*v1.StorageServicePrepareResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Prepare is not implemented")
-}
-
-func (UnimplementedStorageServiceHandler) Erase(context.Context, *v1.StorageServiceEraseRequest) (*v1.StorageServiceEraseResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageService.Erase is not implemented")
-}
-
-type storageServiceClient struct {
-	client *connect.Client
-}
-
-func (c *storageServiceClient) Hold(ctx context.Context, req *v1.StorageServiceHoldRequest) (StorageServiceHoldClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, storageServiceHoldSpec(), req)
-	if err != nil {
-		return StorageServiceHoldClientStream{}, err
-	}
-	return StorageServiceHoldClientStream{stream: stream}, nil
-}
-
-func (c *storageServiceClient) Release(ctx context.Context, req *v1.StorageServiceReleaseRequest) (*v1.StorageServiceReleaseResponse, error) {
-	var res v1.StorageServiceReleaseResponse
-	if err := c.client.CallUnary(ctx, storageServiceReleaseSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *storageServiceClient) Call(ctx context.Context, req *v1.StorageServiceCallRequest) (*v1.StorageServiceCallResponse, error) {
-	var res v1.StorageServiceCallResponse
-	if err := c.client.CallUnary(ctx, storageServiceCallSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *storageServiceClient) Prepare(ctx context.Context, req *v1.StorageServicePrepareRequest) (*v1.StorageServicePrepareResponse, error) {
-	var res v1.StorageServicePrepareResponse
-	if err := c.client.CallUnary(ctx, storageServicePrepareSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *storageServiceClient) Erase(ctx context.Context, req *v1.StorageServiceEraseRequest) (*v1.StorageServiceEraseResponse, error) {
-	var res v1.StorageServiceEraseResponse
-	if err := c.client.CallUnary(ctx, storageServiceEraseSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-type storageServiceHandler struct{ svc StorageServiceHandler }
-
-func (h storageServiceHandler) hold(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageServiceHoldRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	return h.svc.Hold(ctx, &req, StorageServiceHoldServerStream{stream: stream})
-}
-
-func (h storageServiceHandler) release(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageServiceReleaseRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Release(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h storageServiceHandler) call(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageServiceCallRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Call(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h storageServiceHandler) prepare(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageServicePrepareRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Prepare(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h storageServiceHandler) erase(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageServiceEraseRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Erase(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
 
 var (
 	storageClientServiceSyncSpec = sync.OnceValue(func() connect.Spec {
@@ -361,40 +36,24 @@ var (
 			Procedure:  StorageClientServiceSyncProcedure,
 		}
 	})
-	storageClientServiceHeldSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageClientService").Methods().ByName("Held"),
-			Procedure:  StorageClientServiceHeldProcedure,
-		}
-	})
 )
 
 // StorageClientServiceClient is a client for the homestead.v1.StorageClientService service.
 type StorageClientServiceClient interface {
 	// Sync sets the mounts wanted, one for each container. It answers at once,
-	// with the status of every mount the client has: mounting and releasing go
-	// on in the background, a path at a time. A mount left out is unmounted at
-	// once, and is RELEASING until the kernel has let go of every path; only
-	// then is its record released, so that cached writes reach the storage
-	// node. A container given another record gets it from a Sync after the
-	// old one is released. A record held anew, as after its storage node
-	// restarts, is OFFLINE until it is mounted afresh, once the old mount has
-	// ended, and then READY with a new held_since: the files open before are
-	// gone, and nothing the kernel kept of them is seen. A mount whose hold's
-	// stream breaks stays READY for 10 seconds from the break, as the client
-	// resumes the hold, which keeps its mounts and its held_since; one not
-	// resumed by then is OFFLINE.
+	// with the status of every mount the client has: mounting and unmounting go
+	// on in the background, a path at a time. A Local folder is made, mode
+	// 0700, as it is first mounted. A mount left out is unmounted at once, and
+	// is RELEASING until the kernel has let go of every path, so that cached
+	// writes reach the folder. A path whose mount ended is PENDING until it is
+	// mounted afresh, once the old mount has ended, and then READY with a new
+	// ready_since: the files open before are gone.
 	//
 	//   Refusal                                                Code
-	//   a container name, ID, address or path isn't valid,     InvalidArgument
-	//     a mount names no path or one twice, or a container
-	//     has two mounts
+	//   a container name or path isn't valid, a mount names    InvalidArgument
+	//     no path or one twice, or a container has two mounts
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
-	// Held answers the status of every mount the client has, as Sync does,
-	// and changes nothing.
-	Held(context.Context, *v1.StorageClientServiceHeldRequest) (*v1.StorageClientServiceHeldResponse, error)
 }
 
 // NewStorageClientServiceClient constructs a client for the homestead.v1.StorageClientService
@@ -407,28 +66,19 @@ func NewStorageClientServiceClient(client *connect.Client) StorageClientServiceC
 // service.
 type StorageClientServiceHandler interface {
 	// Sync sets the mounts wanted, one for each container. It answers at once,
-	// with the status of every mount the client has: mounting and releasing go
-	// on in the background, a path at a time. A mount left out is unmounted at
-	// once, and is RELEASING until the kernel has let go of every path; only
-	// then is its record released, so that cached writes reach the storage
-	// node. A container given another record gets it from a Sync after the
-	// old one is released. A record held anew, as after its storage node
-	// restarts, is OFFLINE until it is mounted afresh, once the old mount has
-	// ended, and then READY with a new held_since: the files open before are
-	// gone, and nothing the kernel kept of them is seen. A mount whose hold's
-	// stream breaks stays READY for 10 seconds from the break, as the client
-	// resumes the hold, which keeps its mounts and its held_since; one not
-	// resumed by then is OFFLINE.
+	// with the status of every mount the client has: mounting and unmounting go
+	// on in the background, a path at a time. A Local folder is made, mode
+	// 0700, as it is first mounted. A mount left out is unmounted at once, and
+	// is RELEASING until the kernel has let go of every path, so that cached
+	// writes reach the folder. A path whose mount ended is PENDING until it is
+	// mounted afresh, once the old mount has ended, and then READY with a new
+	// ready_since: the files open before are gone.
 	//
 	//   Refusal                                                Code
-	//   a container name, ID, address or path isn't valid,     InvalidArgument
-	//     a mount names no path or one twice, or a container
-	//     has two mounts
+	//   a container name or path isn't valid, a mount names    InvalidArgument
+	//     no path or one twice, or a container has two mounts
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
-	// Held answers the status of every mount the client has, as Sync does,
-	// and changes nothing.
-	Held(context.Context, *v1.StorageClientServiceHeldRequest) (*v1.StorageClientServiceHeldResponse, error)
 }
 
 // RegisterStorageClientServiceHandler registers svc as the homestead.v1.StorageClientService
@@ -437,7 +87,6 @@ func RegisterStorageClientServiceHandler(server *connect.Server, svc StorageClie
 	adapter := storageClientServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: storageClientServiceSyncSpec(), Handler: adapter.sync},
-		connect.Method{Spec: storageClientServiceHeldSpec(), Handler: adapter.held},
 	)
 }
 
@@ -446,10 +95,6 @@ type UnimplementedStorageClientServiceHandler struct{}
 
 func (UnimplementedStorageClientServiceHandler) Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Sync is not implemented")
-}
-
-func (UnimplementedStorageClientServiceHandler) Held(context.Context, *v1.StorageClientServiceHeldRequest) (*v1.StorageClientServiceHeldResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Held is not implemented")
 }
 
 type storageClientServiceClient struct {
@@ -464,14 +109,6 @@ func (c *storageClientServiceClient) Sync(ctx context.Context, req *v1.StorageCl
 	return &res, nil
 }
 
-func (c *storageClientServiceClient) Held(ctx context.Context, req *v1.StorageClientServiceHeldRequest) (*v1.StorageClientServiceHeldResponse, error) {
-	var res v1.StorageClientServiceHeldResponse
-	if err := c.client.CallUnary(ctx, storageClientServiceHeldSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
 type storageClientServiceHandler struct{ svc StorageClientServiceHandler }
 
 func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -480,18 +117,6 @@ func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.Sync(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h storageClientServiceHandler) held(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StorageClientServiceHeldRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Held(ctx, &req)
 	if err != nil {
 		return err
 	}

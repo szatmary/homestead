@@ -286,12 +286,12 @@ describe("WorkloadDraft", () => {
 
   describe("a file with lines Homestead refuses", () => {
     const RAW = "[Container]\nImage=nginx\nVolume=data:/data\nAddDevice=/dev/dri/renderD128\n\n[Install]\nWantedBy=default.target\n";
-    const LEFT = "[Container]\nImage=nginx\n\n[Install]\nWantedBy=default.target\n\n[Homestead]\nPairedStorage=/data\n";
-    const MOVED = "Volume=data:/data: moved to Storage";
+    const LEFT = "[Container]\nImage=nginx\n\n[Install]\nWantedBy=default.target\n\n[Homestead]\nLocal=/data\n";
+    const MOVED = "Volume=data:/data: moved to Folders";
     const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
     const LEFT_OUT = [MOVED, PICK];
     const answer: FieldsAnswer = {
-      fields: { image: "nginx", copies: 1, failover: Failover.MOVE, pairedPaths: ["/data"] },
+      fields: { image: "nginx", copies: 1, failover: Failover.MOVE, local: ["/data"] },
       ignored: [{ line: 4, message: "[Install] is ignored" }],
       leftOut: [
         { line: 3, message: MOVED },
@@ -308,7 +308,7 @@ describe("WorkloadDraft", () => {
       await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
       nth(h.fileCalls, 0).answer.resolve(answer);
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.draft.form.pairedPaths).toEqual(["/data"]);
+      expect(h.draft.form.local).toEqual(["/data"]);
       expect(h.draft.file).toBe(RAW);
       // The text holds the lines, so saving it would be refused; the ignored
       // lines are the file left's, which the File tab does not hold yet.
@@ -506,8 +506,7 @@ describe("the form's fields", () => {
       allNodes: false,
       nodes: [],
       failover: Failover.MOVE,
-      pairedPaths: [],
-      pairedNode: "",
+      local: [],
       devices: [],
     });
   });
@@ -524,26 +523,16 @@ describe("the form's fields", () => {
     expect(fieldsOf(form)).toEqual(fields);
   });
 
-  it("round-trip paired storage: its paths and its node", () => {
+  it("round-trip its Local folders", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
       copies: 1,
       failover: Failover.MOVE,
-      pairedPaths: ["/data", "/data/db"],
-      pairedNode: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      local: ["/data", "/data/db"],
     });
     const form = formOf(fields);
-    expect(form).toMatchObject({ pairedPaths: ["/data", "/data/db"], pairedNode: fields.pairedNode });
+    expect(form.local).toEqual(["/data", "/data/db"]);
     expect(fieldsOf(form)).toEqual(fields);
-  });
-
-  it("send no storage node without a path, even when one is chosen", () => {
-    const form = blankForm();
-    form.image = "nginx";
-    form.pairedNode = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    expect(fieldsOf(form)).toMatchObject({ pairedPaths: [], pairedNode: "" });
-    form.pairedPaths = ["/data"];
-    expect(fieldsOf(form)).toMatchObject({ pairedPaths: ["/data"], pairedNode: form.pairedNode });
   });
 
   it("send a port the server can judge, and name one the wire cannot carry", () => {

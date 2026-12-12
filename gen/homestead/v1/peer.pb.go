@@ -366,7 +366,7 @@ type MembersResponse struct {
 	Members       []*Record              `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`         // node records, each APPROVED or REMOVED
 	Workloads     []*Record              `protobuf:"bytes,2,rep,name=workloads,proto3" json:"workloads,omitempty"`     // live workload records
 	Assignments   []*Record              `protobuf:"bytes,3,rep,name=assignments,proto3" json:"assignments,omitempty"` // live assignment records
-	Paired        []*Record              `protobuf:"bytes,4,rep,name=paired,proto3" json:"paired,omitempty"`           // live paired storage records
+	Erase         []*Record              `protobuf:"bytes,5,rep,name=erase,proto3" json:"erase,omitempty"`             // live erase records
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -422,9 +422,9 @@ func (x *MembersResponse) GetAssignments() []*Record {
 	return nil
 }
 
-func (x *MembersResponse) GetPaired() []*Record {
+func (x *MembersResponse) GetErase() []*Record {
 	if x != nil {
-		return x.Paired
+		return x.Erase
 	}
 	return nil
 }
@@ -696,7 +696,7 @@ func (x *ReplicateResponse) GetRecords() []*Record {
 // Record is one versioned store record.
 type Record struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, paired or device
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`   // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase or device
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`       // never empty
 	Value         []byte                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"` // the record's protobuf encoding; empty for a deleted record
 	Stamp         *Stamp                 `protobuf:"bytes,4,opt,name=stamp,proto3" json:"stamp,omitempty"`
@@ -1625,12 +1625,12 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tleader_id\x18\x01 \x01(\tR\bleaderId\x12\x1f\n" +
 	"\vleader_addr\x18\x02 \x01(\tR\n" +
 	"leaderAddr\"\x10\n" +
-	"\x0eMembersRequest\"\xdb\x01\n" +
+	"\x0eMembersRequest\"\xe7\x01\n" +
 	"\x0fMembersResponse\x12.\n" +
 	"\amembers\x18\x01 \x03(\v2\x14.homestead.v1.RecordR\amembers\x122\n" +
 	"\tworkloads\x18\x02 \x03(\v2\x14.homestead.v1.RecordR\tworkloads\x126\n" +
-	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\x12,\n" +
-	"\x06paired\x18\x04 \x03(\v2\x14.homestead.v1.RecordR\x06paired\"A\n" +
+	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\x12*\n" +
+	"\x05erase\x18\x05 \x03(\v2\x14.homestead.v1.RecordR\x05eraseJ\x04\b\x04\x10\x05R\x06paired\"A\n" +
 	"\fMergeRequest\x121\n" +
 	"\x06digest\x18\x01 \x03(\v2\x19.homestead.v1.DigestEntryR\x06digest\"r\n" +
 	"\rMergeResponse\x12.\n" +
@@ -1779,7 +1779,7 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	15, // 0: homestead.v1.MembersResponse.members:type_name -> homestead.v1.Record
 	15, // 1: homestead.v1.MembersResponse.workloads:type_name -> homestead.v1.Record
 	15, // 2: homestead.v1.MembersResponse.assignments:type_name -> homestead.v1.Record
-	15, // 3: homestead.v1.MembersResponse.paired:type_name -> homestead.v1.Record
+	15, // 3: homestead.v1.MembersResponse.erase:type_name -> homestead.v1.Record
 	17, // 4: homestead.v1.MergeRequest.digest:type_name -> homestead.v1.DigestEntry
 	15, // 5: homestead.v1.MergeResponse.records:type_name -> homestead.v1.Record
 	17, // 6: homestead.v1.MergeResponse.digest:type_name -> homestead.v1.DigestEntry

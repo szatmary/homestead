@@ -14,9 +14,7 @@ export const FIELD = {
   copies: "Copies",
   nodes: "Only on these nodes",
   failover: "If its node goes away",
-  storage: "Storage",
-  keptOn: "Kept on",
-  paths: "Paths in the container",
+  folders: "Folders",
 } as const;
 
 // What the Form tab says an empty node list means.

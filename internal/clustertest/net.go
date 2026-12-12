@@ -261,8 +261,8 @@ func (a nodeAddr) Network() string { return "clustertest" }
 func (a nodeAddr) String() string  { return string(a) }
 
 // listenPacket is a node's Config.ListenPacket: a UDP socket at addr that
-// carries no datagram. The network simulates no QUIC, which only paired
-// storage's own process calls over.
+// carries no datagram. The network simulates no QUIC, which no node calls
+// another over yet.
 func listenPacket(addr string) (net.PacketConn, error) {
 	return &packetConn{addr: nodeAddr(addr), closed: make(chan struct{}), deadlineSet: make(chan struct{})}, nil
 }

@@ -51,17 +51,17 @@ func fileName(name string) string { return filePrefix + name + fileSuffix }
 const storageUnitName = "homestead_storage.service"
 
 // storageUnit is the content of the storage-client's unit: binary, the
-// homestead program, holding the paired storage of the node whose data
-// directory is dataDir, both of which checkUnitPath passed. It is started
+// homestead program, holding the mounts of the containers' folders on the
+// node whose data directory is dataDir, both of which checkUnitPath passed. It is started
 // once the client answers on its socket, which it tells systemd (Type=notify).
 // systemd starts it again 2 seconds after it ends, however it ends, and it
 // makes its files readable by the account alone. It has no [Install]: the
-// engine starts it (StartStorageClient), as the first container with paired
-// storage needs it.
+// engine starts it (StartStorageClient), as the first container with folders
+// needs it.
 func storageUnit(binary, dataDir string) []byte {
 	return []byte(Header + "\n" +
 		"[Unit]\n" +
-		"Description=Homestead paired storage\n" +
+		"Description=Homestead storage\n" +
 		"\n" +
 		"[Service]\n" +
 		"Type=notify\n" +
@@ -118,8 +118,8 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
 //
-// Each of paired, the container's paired storage, is bound from its mount
-// point, which the storage-client mounts (nodefiles.PairedMountPoint). A
+// Each of folders, the paths of the container's folders, is bound from its
+// mount point, which the storage-client mounts (nodefiles.MountPoint). A
 // container with any is bound to the storage-client's unit, and starts after
 // it: a client that stops stops the container first. A restart of the client
 // would restart the container too, so the engine never restarts it
@@ -129,7 +129,7 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // is a line of its own. A container with any has the device group, whose ID
 // in the account's namespace is h, mapped in at devices.G (deviceUserNS),
 // and its processes have G among their groups.
-func render(q []byte, name, dataDir string, paired []string, devs []string, h uint32) []byte {
+func render(q []byte, name, dataDir string, folders []string, devs []string, h uint32) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
@@ -145,10 +145,10 @@ func render(q []byte, name, dataDir string, paired []string, devs []string, h ui
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
-	for _, p := range paired {
-		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.PairedMountPoint(dataDir, name, p)+":"+p)
+	for _, p := range folders {
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
 	}
-	if len(paired) > 0 {
+	if len(folders) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
@@ -166,8 +166,7 @@ func deviceUserNS(h uint32) string {
 }
 
 // bindsStorage says whether the file of the container name in dir binds it to
-// the storage-client's unit, as render does for a container with paired
-// storage. A missing file binds nothing; one Homestead did not write is a
+// the storage-client's unit, as render does for a container with folders. A missing file binds nothing; one Homestead did not write is a
 // foreignFileError, and not read.
 func bindsStorage(dir, name string) (bool, error) {
 	path := filepath.Join(dir, fileName(name))

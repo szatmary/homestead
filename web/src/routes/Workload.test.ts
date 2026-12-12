@@ -586,19 +586,13 @@ describe("Workload", () => {
     confirm.mockRestore();
   });
 
-  it("names the node that keeps its paired storage in the removal's box, a removed one by the start of its ID", async () => {
-    const fields = create(WorkloadFieldsSchema, {
-      image: IMAGE,
-      copies: 1,
-      failover: Failover.MOVE,
-      pairedPaths: ["/data"],
-      pairedNode: REMOVED_ID,
-    });
-    renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes: [REMOVED_ID] })));
+  it("offers to delete the folders of a container with some in the removal's box", async () => {
+    const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/data"] });
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
     await screen.findByRole("table");
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: "Also delete its stored data on removed node 5e0c93d1…" })).toBeTruthy();
+    expect(within(dialog).getByRole("checkbox", { name: "Also delete its folders on every node" })).toBeTruthy();
   });
 
   it("shows a failed Remove's error in the dialog and stays", async () => {

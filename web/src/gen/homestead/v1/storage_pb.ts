@@ -12,207 +12,99 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/storage.proto.
  */
 export const file_homestead_v1_storage: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIk0KGVN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg0KBXBhdGhzGAIgAygJEg4KBnJlc3VtZRgDIAEoCCJQChpTdG9yYWdlU2VydmljZUhvbGRSZXNwb25zZRITCgt3YWl0aW5nX2ZvchgBIAEoCRIMCgRoZWxkGAIgASgIEg8KB3Jlc3VtZWQYAyABKAgiMQocU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkiHwodU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVzcG9uc2UiuwIKGVN0b3JhZ2VTZXJ2aWNlQ2FsbFJlcXVlc3QSEQoJcmVjb3JkX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCRIjCgJvcBgDIAEoDjIXLmhvbWVzdGVhZC52MS5TdG9yYWdlT3ASDAoEcGF0aBgEIAEoCRIQCghuZXdfcGF0aBgFIAEoCRIOCgZ0YXJnZXQYBiABKAkSDgoGaGFuZGxlGAcgASgEEi0KBWZsYWdzGAggASgLMh4uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VPcGVuRmxhZ3MSDAoEbW9kZRgJIAEoDRIOCgZvZmZzZXQYCiABKAMSDAoEc2l6ZRgLIAEoDRIMCgRkYXRhGAwgASgMEi0KB3NldGF0dHIYDSABKAsyHC5ob21lc3RlYWQudjEuU3RvcmFnZVNldGF0dHIiYwoQU3RvcmFnZU9wZW5GbGFncxINCgV3cml0ZRgBIAEoCBIQCgh0cnVuY2F0ZRgCIAEoCBIRCglleGNsdXNpdmUYAyABKAgSDAoEc3luYxgEIAEoCBINCgVkc3luYxgFIAEoCCKsAQoOU3RvcmFnZVNldGF0dHISEQoEbW9kZRgBIAEoDUgAiAEBEhEKBHNpemUYAiABKARIAYgBARIcCg9hdGltZV91bml4X25hbm8YAyABKANIAogBARIcCg9tdGltZV91bml4X25hbm8YBCABKANIA4gBAUIHCgVfbW9kZUIHCgVfc2l6ZUISChBfYXRpbWVfdW5peF9uYW5vQhIKEF9tdGltZV91bml4X25hbm8i8AEKGlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlc3BvbnNlEg0KBWVycm5vGAEgASgNEicKBGF0dHIYAiABKAsyGS5ob21lc3RlYWQudjEuU3RvcmFnZUF0dHISDgoGaGFuZGxlGAMgASgEEg8KB3dyaXR0ZW4YBCABKA0SDAoEZGF0YRgFIAEoDBIuCgdlbnRyaWVzGAYgAygLMh0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VEaXJFbnRyeRIOCgZ0YXJnZXQYByABKAkSKwoGc3RhdGZzGAggASgLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTdGF0ZnMioAEKC1N0b3JhZ2VBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIi0KD1N0b3JhZ2VEaXJFbnRyeRIMCgRuYW1lGAEgASgJEgwKBG1vZGUYAiABKA0ijQEKDVN0b3JhZ2VTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iZAocU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkSEQoJY29udGFpbmVyGAIgASgJEg0KBXBhdGhzGAMgAygJEg8KB2NyZWF0ZWQYBCADKAkiMAodU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVzcG9uc2USDwoHY3JlYXRlZBgBIAMoCSIvChpTdG9yYWdlU2VydmljZUVyYXNlUmVxdWVzdBIRCglyZWNvcmRfaWQYASABKAkiHQobU3RvcmFnZVNlcnZpY2VFcmFzZVJlc3BvbnNlIk0KH1N0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QSKgoGbW91bnRzGAEgAygLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudCJUCiBTdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzIiEKH1N0b3JhZ2VDbGllbnRTZXJ2aWNlSGVsZFJlcXVlc3QiVAogU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVzcG9uc2USMAoGbW91bnRzGAEgAygLMiAuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXR1cyJlCgxTdG9yYWdlTW91bnQSEQoJY29udGFpbmVyGAEgASgJEhEKCXJlY29yZF9pZBgCIAEoCRIPCgdub2RlX2lkGAMgASgJEg8KB2FkZHJlc3MYBCABKAkSDQoFcGF0aHMYBSADKAkiugEKElN0b3JhZ2VNb3VudFN0YXR1cxIRCgljb250YWluZXIYASABKAkSEQoJcmVjb3JkX2lkGAIgASgJEi4KBXN0YXRlGAMgASgOMh8uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXRlEg4KBmhvbGRlchgEIAEoCRIOCgZkZXRhaWwYBSABKAkSLgoKaGVsZF9zaW5jZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqwgMKCVN0b3JhZ2VPcBIaChZTVE9SQUdFX09QX1VOU1BFQ0lGSUVEEAASFAoQU1RPUkFHRV9PUF9MU1RBVBABEhQKEFNUT1JBR0VfT1BfRlNUQVQQAhIWChJTVE9SQUdFX09QX1NFVEFUVFIQAxIWChJTVE9SQUdFX09QX1JFQURESVIQBBITCg9TVE9SQUdFX09QX09QRU4QBRIVChFTVE9SQUdFX09QX0NSRUFURRAGEhMKD1NUT1JBR0VfT1BfUkVBRBAHEhQKEFNUT1JBR0VfT1BfV1JJVEUQCBIUChBTVE9SQUdFX09QX0ZTWU5DEAkSFwoTU1RPUkFHRV9PUF9GU1lOQ0RJUhAKEhYKElNUT1JBR0VfT1BfUkVMRUFTRRALEhQKEFNUT1JBR0VfT1BfTUtESVIQDBIVChFTVE9SQUdFX09QX1JFTU9WRRANEhUKEVNUT1JBR0VfT1BfUkVOQU1FEA4SEwoPU1RPUkFHRV9PUF9MSU5LEA8SFgoSU1RPUkFHRV9PUF9TWU1MSU5LEBASFwoTU1RPUkFHRV9PUF9SRUFETElOSxAREhUKEVNUT1JBR0VfT1BfU1RBVEZTEBIqoQIKEVN0b3JhZ2VNb3VudFN0YXRlEiMKH1NUT1JBR0VfTU9VTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIdChlTVE9SQUdFX01PVU5UX1NUQVRFX1JFQURZEAESHwobU1RPUkFHRV9NT1VOVF9TVEFURV9PRkZMSU5FEAISHwobU1RPUkFHRV9NT1VOVF9TVEFURV9XQUlUSU5HEAMSHwobU1RPUkFHRV9NT1VOVF9TVEFURV9NSVNTSU5HEAQSIgoeU1RPUkFHRV9NT1VOVF9TVEFURV9VTlBSRVBBUkVEEAUSHgoaU1RPUkFHRV9NT1VOVF9TVEFURV9GQUlMRUQQBhIhCh1TVE9SQUdFX01PVU5UX1NUQVRFX1JFTEVBU0lORxAHMu4DCg5TdG9yYWdlU2VydmljZRJbCgRIb2xkEicuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlSG9sZFJlcXVlc3QaKC5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VIb2xkUmVzcG9uc2UwARJiCgdSZWxlYXNlEiouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlUmVsZWFzZVJlcXVlc3QaKy5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VSZWxlYXNlUmVzcG9uc2USWQoEQ2FsbBInLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUNhbGxSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTZXJ2aWNlQ2FsbFJlc3BvbnNlEmIKB1ByZXBhcmUSKi5ob21lc3RlYWQudjEuU3RvcmFnZVNlcnZpY2VQcmVwYXJlUmVxdWVzdBorLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZVByZXBhcmVSZXNwb25zZRJcCgVFcmFzZRIoLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUVyYXNlUmVxdWVzdBopLmhvbWVzdGVhZC52MS5TdG9yYWdlU2VydmljZUVyYXNlUmVzcG9uc2Uy5AEKFFN0b3JhZ2VDbGllbnRTZXJ2aWNlEmUKBFN5bmMSLS5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VTeW5jUmVxdWVzdBouLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRJlCgRIZWxkEi0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlSGVsZFJlcXVlc3QaLi5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VIZWxkUmVzcG9uc2VCrQEKEGNvbS5ob21lc3RlYWQudjFCDFN0b3JhZ2VQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIoUCCg9GaWxlQ2FsbFJlcXVlc3QSIAoCb3AYASABKA4yFC5ob21lc3RlYWQudjEuRmlsZU9wEgwKBHBhdGgYAiABKAkSEAoIbmV3X3BhdGgYAyABKAkSDgoGdGFyZ2V0GAQgASgJEg4KBmhhbmRsZRgFIAEoBBIqCgVmbGFncxgGIAEoCzIbLmhvbWVzdGVhZC52MS5GaWxlT3BlbkZsYWdzEgwKBG1vZGUYByABKA0SDgoGb2Zmc2V0GAggASgDEgwKBHNpemUYCSABKA0SDAoEZGF0YRgKIAEoDBIqCgdzZXRhdHRyGAsgASgLMhkuaG9tZXN0ZWFkLnYxLkZpbGVTZXRhdHRyImAKDUZpbGVPcGVuRmxhZ3MSDQoFd3JpdGUYASABKAgSEAoIdHJ1bmNhdGUYAiABKAgSEQoJZXhjbHVzaXZlGAMgASgIEgwKBHN5bmMYBCABKAgSDQoFZHN5bmMYBSABKAgiqQEKC0ZpbGVTZXRhdHRyEhEKBG1vZGUYASABKA1IAIgBARIRCgRzaXplGAIgASgESAGIAQESHAoPYXRpbWVfdW5peF9uYW5vGAMgASgDSAKIAQESHAoPbXRpbWVfdW5peF9uYW5vGAQgASgDSAOIAQFCBwoFX21vZGVCBwoFX3NpemVCEgoQX2F0aW1lX3VuaXhfbmFub0ISChBfbXRpbWVfdW5peF9uYW5vIt0BChBGaWxlQ2FsbFJlc3BvbnNlEg0KBWVycm5vGAEgASgNEiQKBGF0dHIYAiABKAsyFi5ob21lc3RlYWQudjEuRmlsZUF0dHISDgoGaGFuZGxlGAMgASgEEg8KB3dyaXR0ZW4YBCABKA0SDAoEZGF0YRgFIAEoDBIrCgdlbnRyaWVzGAYgAygLMhouaG9tZXN0ZWFkLnYxLkZpbGVEaXJFbnRyeRIOCgZ0YXJnZXQYByABKAkSKAoGc3RhdGZzGAggASgLMhguaG9tZXN0ZWFkLnYxLkZpbGVTdGF0ZnMinQEKCEZpbGVBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIioKDEZpbGVEaXJFbnRyeRIMCgRuYW1lGAEgASgJEgwKBG1vZGUYAiABKA0iigEKCkZpbGVTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iTQofU3RvcmFnZUNsaWVudFNlcnZpY2VTeW5jUmVxdWVzdBIqCgZtb3VudHMYASADKAsyGi5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50IlQKIFN0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1Jlc3BvbnNlEjAKBm1vdW50cxgBIAMoCzIgLmhvbWVzdGVhZC52MS5TdG9yYWdlTW91bnRTdGF0dXMiMAoMU3RvcmFnZU1vdW50EhEKCWNvbnRhaW5lchgBIAEoCRINCgVsb2NhbBgCIAMoCSKYAQoSU3RvcmFnZU1vdW50U3RhdHVzEhEKCWNvbnRhaW5lchgBIAEoCRIuCgVzdGF0ZRgCIAEoDjIfLmhvbWVzdGVhZC52MS5TdG9yYWdlTW91bnRTdGF0ZRIOCgZkZXRhaWwYAyABKAkSLwoLcmVhZHlfc2luY2UYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKoYDCgZGaWxlT3ASFwoTRklMRV9PUF9VTlNQRUNJRklFRBAAEhEKDUZJTEVfT1BfTFNUQVQQARIRCg1GSUxFX09QX0ZTVEFUEAISEwoPRklMRV9PUF9TRVRBVFRSEAMSEwoPRklMRV9PUF9SRUFERElSEAQSEAoMRklMRV9PUF9PUEVOEAUSEgoORklMRV9PUF9DUkVBVEUQBhIQCgxGSUxFX09QX1JFQUQQBxIRCg1GSUxFX09QX1dSSVRFEAgSEQoNRklMRV9PUF9GU1lOQxAJEhQKEEZJTEVfT1BfRlNZTkNESVIQChITCg9GSUxFX09QX1JFTEVBU0UQCxIRCg1GSUxFX09QX01LRElSEAwSEgoORklMRV9PUF9SRU1PVkUQDRISCg5GSUxFX09QX1JFTkFNRRAOEhAKDEZJTEVfT1BfTElOSxAPEhMKD0ZJTEVfT1BfU1lNTElOSxAQEhQKEEZJTEVfT1BfUkVBRExJTksQERISCg5GSUxFX09QX1NUQVRGUxASKrsBChFTdG9yYWdlTW91bnRTdGF0ZRIjCh9TVE9SQUdFX01PVU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZU1RPUkFHRV9NT1VOVF9TVEFURV9SRUFEWRABEh8KG1NUT1JBR0VfTU9VTlRfU1RBVEVfUEVORElORxACEh4KGlNUT1JBR0VfTU9VTlRfU1RBVEVfRkFJTEVEEAMSIQodU1RPUkFHRV9NT1VOVF9TVEFURV9SRUxFQVNJTkcQBDJ9ChRTdG9yYWdlQ2xpZW50U2VydmljZRJlCgRTeW5jEi0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QaLi5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VTeW5jUmVzcG9uc2VCrQEKEGNvbS5ob21lc3RlYWQudjFCDFN0b3JhZ2VQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
- * @generated from message homestead.v1.StorageServiceHoldRequest
+ * FileCallRequest is one file operation in a folder.
+ *
+ * @generated from message homestead.v1.FileCallRequest
  */
-export type StorageServiceHoldRequest = Message<"homestead.v1.StorageServiceHoldRequest"> & {
+export type FileCallRequest = Message<"homestead.v1.FileCallRequest"> & {
   /**
-   * canonical UUID text
-   *
-   * @generated from field: string record_id = 1;
+   * @generated from field: homestead.v1.FileOp op = 1;
    */
-  recordId: string;
-
-  /**
-   * the paths in the container whose folders must be there
-   *
-   * @generated from field: repeated string paths = 2;
-   */
-  paths: string[];
-
-  /**
-   * the caller held the record, and its stream ended: take that hold up again, if it is kept
-   *
-   * @generated from field: bool resume = 3;
-   */
-  resume: boolean;
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceHoldRequest.
- * Use `create(StorageServiceHoldRequestSchema)` to create a new message.
- */
-export const StorageServiceHoldRequestSchema: GenMessage<StorageServiceHoldRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 0);
-
-/**
- * @generated from message homestead.v1.StorageServiceHoldResponse
- */
-export type StorageServiceHoldResponse = Message<"homestead.v1.StorageServiceHoldResponse"> & {
-  /**
-   * canonical UUID text of the node that holds the record now; empty once held
-   *
-   * @generated from field: string waiting_for = 1;
-   */
-  waitingFor: string;
-
-  /**
-   * @generated from field: bool held = 2;
-   */
-  held: boolean;
-
-  /**
-   * with held: the hold is the caller's before, with the files it opened
-   *
-   * @generated from field: bool resumed = 3;
-   */
-  resumed: boolean;
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceHoldResponse.
- * Use `create(StorageServiceHoldResponseSchema)` to create a new message.
- */
-export const StorageServiceHoldResponseSchema: GenMessage<StorageServiceHoldResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 1);
-
-/**
- * @generated from message homestead.v1.StorageServiceReleaseRequest
- */
-export type StorageServiceReleaseRequest = Message<"homestead.v1.StorageServiceReleaseRequest"> & {
-  /**
-   * canonical UUID text
-   *
-   * @generated from field: string record_id = 1;
-   */
-  recordId: string;
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceReleaseRequest.
- * Use `create(StorageServiceReleaseRequestSchema)` to create a new message.
- */
-export const StorageServiceReleaseRequestSchema: GenMessage<StorageServiceReleaseRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 2);
-
-/**
- * @generated from message homestead.v1.StorageServiceReleaseResponse
- */
-export type StorageServiceReleaseResponse = Message<"homestead.v1.StorageServiceReleaseResponse"> & {
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceReleaseResponse.
- * Use `create(StorageServiceReleaseResponseSchema)` to create a new message.
- */
-export const StorageServiceReleaseResponseSchema: GenMessage<StorageServiceReleaseResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 3);
-
-/**
- * @generated from message homestead.v1.StorageServiceCallRequest
- */
-export type StorageServiceCallRequest = Message<"homestead.v1.StorageServiceCallRequest"> & {
-  /**
-   * canonical UUID text
-   *
-   * @generated from field: string record_id = 1;
-   */
-  recordId: string;
-
-  /**
-   * the path in the container whose folder the operation is in
-   *
-   * @generated from field: string folder = 2;
-   */
-  folder: string;
-
-  /**
-   * @generated from field: homestead.v1.StorageOp op = 3;
-   */
-  op: StorageOp;
+  op: FileOp;
 
   /**
    * relative to the folder; "." is the folder itself
    *
-   * @generated from field: string path = 4;
+   * @generated from field: string path = 2;
    */
   path: string;
 
   /**
    * relative to the folder
    *
-   * @generated from field: string new_path = 5;
+   * @generated from field: string new_path = 3;
    */
   newPath: string;
 
   /**
    * a symbolic link's text, as given
    *
-   * @generated from field: string target = 6;
+   * @generated from field: string target = 4;
    */
   target: string;
 
   /**
    * an open file, as OPEN or CREATE answered it
    *
-   * @generated from field: uint64 handle = 7;
+   * @generated from field: uint64 handle = 5;
    */
   handle: bigint;
 
   /**
-   * @generated from field: homestead.v1.StorageOpenFlags flags = 8;
+   * @generated from field: homestead.v1.FileOpenFlags flags = 6;
    */
-  flags?: StorageOpenFlags | undefined;
+  flags?: FileOpenFlags | undefined;
 
   /**
    * the mode bits asked for, setuid, setgid and sticky included
    *
-   * @generated from field: uint32 mode = 9;
+   * @generated from field: uint32 mode = 7;
    */
   mode: number;
 
   /**
-   * @generated from field: int64 offset = 10;
+   * @generated from field: int64 offset = 8;
    */
   offset: bigint;
 
   /**
    * the most bytes to read
    *
-   * @generated from field: uint32 size = 11;
+   * @generated from field: uint32 size = 9;
    */
   size: number;
 
   /**
-   * @generated from field: bytes data = 12;
+   * @generated from field: bytes data = 10;
    */
   data: Uint8Array;
 
   /**
-   * @generated from field: homestead.v1.StorageSetattr setattr = 13;
+   * @generated from field: homestead.v1.FileSetattr setattr = 11;
    */
-  setattr?: StorageSetattr | undefined;
+  setattr?: FileSetattr | undefined;
 };
 
 /**
- * Describes the message homestead.v1.StorageServiceCallRequest.
- * Use `create(StorageServiceCallRequestSchema)` to create a new message.
+ * Describes the message homestead.v1.FileCallRequest.
+ * Use `create(FileCallRequestSchema)` to create a new message.
  */
-export const StorageServiceCallRequestSchema: GenMessage<StorageServiceCallRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 4);
+export const FileCallRequestSchema: GenMessage<FileCallRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 0);
 
 /**
- * StorageOpenFlags are the open flags the storage node applies. Linux numbers
- * some open flags differently on each architecture, so each is a field. A
- * file opened to write is opened to read too: the client's write-back cache
- * reads around partial writes. The storage node never appends: the client
- * keeps the file's size.
+ * FileOpenFlags are the open flags the backend applies. Linux numbers some
+ * open flags differently on each architecture, so each is a field. A file
+ * opened to write is opened to read too: the kernel's write-back cache reads
+ * around partial writes. The backend never appends: the kernel keeps the
+ * file's size.
  *
- * @generated from message homestead.v1.StorageOpenFlags
+ * @generated from message homestead.v1.FileOpenFlags
  */
-export type StorageOpenFlags = Message<"homestead.v1.StorageOpenFlags"> & {
+export type FileOpenFlags = Message<"homestead.v1.FileOpenFlags"> & {
   /**
    * @generated from field: bool write = 1;
    */
@@ -248,19 +140,19 @@ export type StorageOpenFlags = Message<"homestead.v1.StorageOpenFlags"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageOpenFlags.
- * Use `create(StorageOpenFlagsSchema)` to create a new message.
+ * Describes the message homestead.v1.FileOpenFlags.
+ * Use `create(FileOpenFlagsSchema)` to create a new message.
  */
-export const StorageOpenFlagsSchema: GenMessage<StorageOpenFlags> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 5);
+export const FileOpenFlagsSchema: GenMessage<FileOpenFlags> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 1);
 
 /**
- * StorageSetattr changes a file's attributes; each field that is set is
+ * FileSetattr changes a file's attributes; each field that is set is
  * changed. A file's owner is never changed.
  *
- * @generated from message homestead.v1.StorageSetattr
+ * @generated from message homestead.v1.FileSetattr
  */
-export type StorageSetattr = Message<"homestead.v1.StorageSetattr"> & {
+export type FileSetattr = Message<"homestead.v1.FileSetattr"> & {
   /**
    * the mode bits, setuid, setgid and sticky included
    *
@@ -285,16 +177,18 @@ export type StorageSetattr = Message<"homestead.v1.StorageSetattr"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageSetattr.
- * Use `create(StorageSetattrSchema)` to create a new message.
+ * Describes the message homestead.v1.FileSetattr.
+ * Use `create(FileSetattrSchema)` to create a new message.
  */
-export const StorageSetattrSchema: GenMessage<StorageSetattr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 6);
+export const FileSetattrSchema: GenMessage<FileSetattr> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 2);
 
 /**
- * @generated from message homestead.v1.StorageServiceCallResponse
+ * FileCallResponse is the outcome of a FileCallRequest.
+ *
+ * @generated from message homestead.v1.FileCallResponse
  */
-export type StorageServiceCallResponse = Message<"homestead.v1.StorageServiceCallResponse"> & {
+export type FileCallResponse = Message<"homestead.v1.FileCallResponse"> & {
   /**
    * the operation's error, as Linux numbers it; 0 for none
    *
@@ -303,9 +197,9 @@ export type StorageServiceCallResponse = Message<"homestead.v1.StorageServiceCal
   errno: number;
 
   /**
-   * @generated from field: homestead.v1.StorageAttr attr = 2;
+   * @generated from field: homestead.v1.FileAttr attr = 2;
    */
-  attr?: StorageAttr | undefined;
+  attr?: FileAttr | undefined;
 
   /**
    * @generated from field: uint64 handle = 3;
@@ -325,9 +219,9 @@ export type StorageServiceCallResponse = Message<"homestead.v1.StorageServiceCal
   data: Uint8Array;
 
   /**
-   * @generated from field: repeated homestead.v1.StorageDirEntry entries = 6;
+   * @generated from field: repeated homestead.v1.FileDirEntry entries = 6;
    */
-  entries: StorageDirEntry[];
+  entries: FileDirEntry[];
 
   /**
    * @generated from field: string target = 7;
@@ -335,25 +229,25 @@ export type StorageServiceCallResponse = Message<"homestead.v1.StorageServiceCal
   target: string;
 
   /**
-   * @generated from field: homestead.v1.StorageStatfs statfs = 8;
+   * @generated from field: homestead.v1.FileStatfs statfs = 8;
    */
-  statfs?: StorageStatfs | undefined;
+  statfs?: FileStatfs | undefined;
 };
 
 /**
- * Describes the message homestead.v1.StorageServiceCallResponse.
- * Use `create(StorageServiceCallResponseSchema)` to create a new message.
+ * Describes the message homestead.v1.FileCallResponse.
+ * Use `create(FileCallResponseSchema)` to create a new message.
  */
-export const StorageServiceCallResponseSchema: GenMessage<StorageServiceCallResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 7);
+export const FileCallResponseSchema: GenMessage<FileCallResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 3);
 
 /**
- * StorageAttr is a file's attributes, without an owner: every file is shown
- * as owned by the user and group of the process asking.
+ * FileAttr is a file's attributes, without an owner: every file is shown as
+ * owned by the user and group of the process asking.
  *
- * @generated from message homestead.v1.StorageAttr
+ * @generated from message homestead.v1.FileAttr
  */
-export type StorageAttr = Message<"homestead.v1.StorageAttr"> & {
+export type FileAttr = Message<"homestead.v1.FileAttr"> & {
   /**
    * @generated from field: uint64 ino = 1;
    */
@@ -400,16 +294,16 @@ export type StorageAttr = Message<"homestead.v1.StorageAttr"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageAttr.
- * Use `create(StorageAttrSchema)` to create a new message.
+ * Describes the message homestead.v1.FileAttr.
+ * Use `create(FileAttrSchema)` to create a new message.
  */
-export const StorageAttrSchema: GenMessage<StorageAttr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 8);
+export const FileAttrSchema: GenMessage<FileAttr> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 4);
 
 /**
- * @generated from message homestead.v1.StorageDirEntry
+ * @generated from message homestead.v1.FileDirEntry
  */
-export type StorageDirEntry = Message<"homestead.v1.StorageDirEntry"> & {
+export type FileDirEntry = Message<"homestead.v1.FileDirEntry"> & {
   /**
    * @generated from field: string name = 1;
    */
@@ -424,16 +318,16 @@ export type StorageDirEntry = Message<"homestead.v1.StorageDirEntry"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageDirEntry.
- * Use `create(StorageDirEntrySchema)` to create a new message.
+ * Describes the message homestead.v1.FileDirEntry.
+ * Use `create(FileDirEntrySchema)` to create a new message.
  */
-export const StorageDirEntrySchema: GenMessage<StorageDirEntry> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 9);
+export const FileDirEntrySchema: GenMessage<FileDirEntry> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 5);
 
 /**
- * @generated from message homestead.v1.StorageStatfs
+ * @generated from message homestead.v1.FileStatfs
  */
-export type StorageStatfs = Message<"homestead.v1.StorageStatfs"> & {
+export type FileStatfs = Message<"homestead.v1.FileStatfs"> & {
   /**
    * @generated from field: uint64 blocks = 1;
    */
@@ -476,102 +370,11 @@ export type StorageStatfs = Message<"homestead.v1.StorageStatfs"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageStatfs.
- * Use `create(StorageStatfsSchema)` to create a new message.
+ * Describes the message homestead.v1.FileStatfs.
+ * Use `create(FileStatfsSchema)` to create a new message.
  */
-export const StorageStatfsSchema: GenMessage<StorageStatfs> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 10);
-
-/**
- * @generated from message homestead.v1.StorageServicePrepareRequest
- */
-export type StorageServicePrepareRequest = Message<"homestead.v1.StorageServicePrepareRequest"> & {
-  /**
-   * canonical UUID text
-   *
-   * @generated from field: string record_id = 1;
-   */
-  recordId: string;
-
-  /**
-   * the container's name
-   *
-   * @generated from field: string container = 2;
-   */
-  container: string;
-
-  /**
-   * the paths in the container whose folders it needs
-   *
-   * @generated from field: repeated string paths = 3;
-   */
-  paths: string[];
-
-  /**
-   * the paths whose folders were made before, as its record says
-   *
-   * @generated from field: repeated string created = 4;
-   */
-  created: string[];
-};
-
-/**
- * Describes the message homestead.v1.StorageServicePrepareRequest.
- * Use `create(StorageServicePrepareRequestSchema)` to create a new message.
- */
-export const StorageServicePrepareRequestSchema: GenMessage<StorageServicePrepareRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 11);
-
-/**
- * @generated from message homestead.v1.StorageServicePrepareResponse
- */
-export type StorageServicePrepareResponse = Message<"homestead.v1.StorageServicePrepareResponse"> & {
-  /**
-   * the paths whose folders are made now: created, then those of paths made by this call
-   *
-   * @generated from field: repeated string created = 1;
-   */
-  created: string[];
-};
-
-/**
- * Describes the message homestead.v1.StorageServicePrepareResponse.
- * Use `create(StorageServicePrepareResponseSchema)` to create a new message.
- */
-export const StorageServicePrepareResponseSchema: GenMessage<StorageServicePrepareResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 12);
-
-/**
- * @generated from message homestead.v1.StorageServiceEraseRequest
- */
-export type StorageServiceEraseRequest = Message<"homestead.v1.StorageServiceEraseRequest"> & {
-  /**
-   * canonical UUID text
-   *
-   * @generated from field: string record_id = 1;
-   */
-  recordId: string;
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceEraseRequest.
- * Use `create(StorageServiceEraseRequestSchema)` to create a new message.
- */
-export const StorageServiceEraseRequestSchema: GenMessage<StorageServiceEraseRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 13);
-
-/**
- * @generated from message homestead.v1.StorageServiceEraseResponse
- */
-export type StorageServiceEraseResponse = Message<"homestead.v1.StorageServiceEraseResponse"> & {
-};
-
-/**
- * Describes the message homestead.v1.StorageServiceEraseResponse.
- * Use `create(StorageServiceEraseResponseSchema)` to create a new message.
- */
-export const StorageServiceEraseResponseSchema: GenMessage<StorageServiceEraseResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 14);
+export const FileStatfsSchema: GenMessage<FileStatfs> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_storage, 6);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceSyncRequest
@@ -588,7 +391,7 @@ export type StorageClientServiceSyncRequest = Message<"homestead.v1.StorageClien
  * Use `create(StorageClientServiceSyncRequestSchema)` to create a new message.
  */
 export const StorageClientServiceSyncRequestSchema: GenMessage<StorageClientServiceSyncRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 15);
+  messageDesc(file_homestead_v1_storage, 7);
 
 /**
  * @generated from message homestead.v1.StorageClientServiceSyncResponse
@@ -605,40 +408,10 @@ export type StorageClientServiceSyncResponse = Message<"homestead.v1.StorageClie
  * Use `create(StorageClientServiceSyncResponseSchema)` to create a new message.
  */
 export const StorageClientServiceSyncResponseSchema: GenMessage<StorageClientServiceSyncResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 16);
+  messageDesc(file_homestead_v1_storage, 8);
 
 /**
- * @generated from message homestead.v1.StorageClientServiceHeldRequest
- */
-export type StorageClientServiceHeldRequest = Message<"homestead.v1.StorageClientServiceHeldRequest"> & {
-};
-
-/**
- * Describes the message homestead.v1.StorageClientServiceHeldRequest.
- * Use `create(StorageClientServiceHeldRequestSchema)` to create a new message.
- */
-export const StorageClientServiceHeldRequestSchema: GenMessage<StorageClientServiceHeldRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 17);
-
-/**
- * @generated from message homestead.v1.StorageClientServiceHeldResponse
- */
-export type StorageClientServiceHeldResponse = Message<"homestead.v1.StorageClientServiceHeldResponse"> & {
-  /**
-   * @generated from field: repeated homestead.v1.StorageMountStatus mounts = 1;
-   */
-  mounts: StorageMountStatus[];
-};
-
-/**
- * Describes the message homestead.v1.StorageClientServiceHeldResponse.
- * Use `create(StorageClientServiceHeldResponseSchema)` to create a new message.
- */
-export const StorageClientServiceHeldResponseSchema: GenMessage<StorageClientServiceHeldResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 18);
-
-/**
- * StorageMount is one container's paired storage, as a node mounts it.
+ * StorageMount is the folders of one container, as this node mounts them.
  *
  * @generated from message homestead.v1.StorageMount
  */
@@ -649,32 +422,11 @@ export type StorageMount = Message<"homestead.v1.StorageMount"> & {
   container: string;
 
   /**
-   * canonical UUID text
+   * the paths in the container of its Local folders
    *
-   * @generated from field: string record_id = 2;
+   * @generated from field: repeated string local = 2;
    */
-  recordId: string;
-
-  /**
-   * the storage node, canonical UUID text
-   *
-   * @generated from field: string node_id = 3;
-   */
-  nodeId: string;
-
-  /**
-   * the storage node's host:port; empty when it is this node
-   *
-   * @generated from field: string address = 4;
-   */
-  address: string;
-
-  /**
-   * the paths in the container
-   *
-   * @generated from field: repeated string paths = 5;
-   */
-  paths: string[];
+  local: string[];
 };
 
 /**
@@ -682,7 +434,7 @@ export type StorageMount = Message<"homestead.v1.StorageMount"> & {
  * Use `create(StorageMountSchema)` to create a new message.
  */
 export const StorageMountSchema: GenMessage<StorageMount> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 19);
+  messageDesc(file_homestead_v1_storage, 9);
 
 /**
  * @generated from message homestead.v1.StorageMountStatus
@@ -694,35 +446,23 @@ export type StorageMountStatus = Message<"homestead.v1.StorageMountStatus"> & {
   container: string;
 
   /**
-   * @generated from field: string record_id = 2;
-   */
-  recordId: string;
-
-  /**
-   * @generated from field: homestead.v1.StorageMountState state = 3;
+   * @generated from field: homestead.v1.StorageMountState state = 2;
    */
   state: StorageMountState;
 
   /**
-   * WAITING: the node that holds the record, canonical UUID text
+   * FAILED: why, in a few words
    *
-   * @generated from field: string holder = 4;
-   */
-  holder: string;
-
-  /**
-   * why, in a few words
-   *
-   * @generated from field: string detail = 5;
+   * @generated from field: string detail = 3;
    */
   detail: string;
 
   /**
-   * since when it is READY under the same hold and mounts; unset until READY
+   * since when every path is mounted under the same mounts; unset until READY
    *
-   * @generated from field: google.protobuf.Timestamp held_since = 6;
+   * @generated from field: google.protobuf.Timestamp ready_since = 4;
    */
-  heldSince?: Timestamp | undefined;
+  readySince?: Timestamp | undefined;
 };
 
 /**
@@ -730,151 +470,153 @@ export type StorageMountStatus = Message<"homestead.v1.StorageMountStatus"> & {
  * Use `create(StorageMountStatusSchema)` to create a new message.
  */
 export const StorageMountStatusSchema: GenMessage<StorageMountStatus> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_storage, 20);
+  messageDesc(file_homestead_v1_storage, 10);
 
 /**
- * StorageOp is a file operation of StorageService.Call. Each names the
- * request fields it reads and the response fields it sets.
+ * FileOp is a file operation in a folder (FileCallRequest). Each names the
+ * request fields it reads and the response fields it sets. The
+ * storage-client's FUSE layer turns each operation the kernel asks of a
+ * container's folder into one, which the folder's backend runs.
  *
- * @generated from enum homestead.v1.StorageOp
+ * @generated from enum homestead.v1.FileOp
  */
-export enum StorageOp {
+export enum FileOp {
   /**
-   * @generated from enum value: STORAGE_OP_UNSPECIFIED = 0;
+   * @generated from enum value: FILE_OP_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
    * path; attr
    *
-   * @generated from enum value: STORAGE_OP_LSTAT = 1;
+   * @generated from enum value: FILE_OP_LSTAT = 1;
    */
   LSTAT = 1,
 
   /**
    * handle; attr
    *
-   * @generated from enum value: STORAGE_OP_FSTAT = 2;
+   * @generated from enum value: FILE_OP_FSTAT = 2;
    */
   FSTAT = 2,
 
   /**
    * handle, or path when handle is 0; setattr; attr
    *
-   * @generated from enum value: STORAGE_OP_SETATTR = 3;
+   * @generated from enum value: FILE_OP_SETATTR = 3;
    */
   SETATTR = 3,
 
   /**
    * path; entries
    *
-   * @generated from enum value: STORAGE_OP_READDIR = 4;
+   * @generated from enum value: FILE_OP_READDIR = 4;
    */
   READDIR = 4,
 
   /**
    * path, flags; handle
    *
-   * @generated from enum value: STORAGE_OP_OPEN = 5;
+   * @generated from enum value: FILE_OP_OPEN = 5;
    */
   OPEN = 5,
 
   /**
    * path, flags, mode; handle, attr
    *
-   * @generated from enum value: STORAGE_OP_CREATE = 6;
+   * @generated from enum value: FILE_OP_CREATE = 6;
    */
   CREATE = 6,
 
   /**
    * handle, offset, size; data
    *
-   * @generated from enum value: STORAGE_OP_READ = 7;
+   * @generated from enum value: FILE_OP_READ = 7;
    */
   READ = 7,
 
   /**
    * handle, offset, data; written
    *
-   * @generated from enum value: STORAGE_OP_WRITE = 8;
+   * @generated from enum value: FILE_OP_WRITE = 8;
    */
   WRITE = 8,
 
   /**
    * handle
    *
-   * @generated from enum value: STORAGE_OP_FSYNC = 9;
+   * @generated from enum value: FILE_OP_FSYNC = 9;
    */
   FSYNC = 9,
 
   /**
    * path
    *
-   * @generated from enum value: STORAGE_OP_FSYNCDIR = 10;
+   * @generated from enum value: FILE_OP_FSYNCDIR = 10;
    */
   FSYNCDIR = 10,
 
   /**
    * handle
    *
-   * @generated from enum value: STORAGE_OP_RELEASE = 11;
+   * @generated from enum value: FILE_OP_RELEASE = 11;
    */
   RELEASE = 11,
 
   /**
    * path, mode; attr
    *
-   * @generated from enum value: STORAGE_OP_MKDIR = 12;
+   * @generated from enum value: FILE_OP_MKDIR = 12;
    */
   MKDIR = 12,
 
   /**
    * path: a file, link or empty folder
    *
-   * @generated from enum value: STORAGE_OP_REMOVE = 13;
+   * @generated from enum value: FILE_OP_REMOVE = 13;
    */
   REMOVE = 13,
 
   /**
    * path, new_path
    *
-   * @generated from enum value: STORAGE_OP_RENAME = 14;
+   * @generated from enum value: FILE_OP_RENAME = 14;
    */
   RENAME = 14,
 
   /**
    * path, the existing file; new_path, the new name; attr
    *
-   * @generated from enum value: STORAGE_OP_LINK = 15;
+   * @generated from enum value: FILE_OP_LINK = 15;
    */
   LINK = 15,
 
   /**
    * path, target; attr
    *
-   * @generated from enum value: STORAGE_OP_SYMLINK = 16;
+   * @generated from enum value: FILE_OP_SYMLINK = 16;
    */
   SYMLINK = 16,
 
   /**
    * path; target
    *
-   * @generated from enum value: STORAGE_OP_READLINK = 17;
+   * @generated from enum value: FILE_OP_READLINK = 17;
    */
   READLINK = 17,
 
   /**
    * statfs
    *
-   * @generated from enum value: STORAGE_OP_STATFS = 18;
+   * @generated from enum value: FILE_OP_STATFS = 18;
    */
   STATFS = 18,
 }
 
 /**
- * Describes the enum homestead.v1.StorageOp.
+ * Describes the enum homestead.v1.FileOp.
  */
-export const StorageOpSchema: GenEnum<StorageOp> = /*@__PURE__*/
+export const FileOpSchema: GenEnum<FileOp> = /*@__PURE__*/
   enumDesc(file_homestead_v1_storage, 0);
 
 /**
@@ -887,53 +629,32 @@ export enum StorageMountState {
   UNSPECIFIED = 0,
 
   /**
-   * every path is mounted, and the record held
+   * every path is mounted
    *
    * @generated from enum value: STORAGE_MOUNT_STATE_READY = 1;
    */
   READY = 1,
 
   /**
-   * not mounted yet, or the storage node doesn't answer, or isn't ready
+   * a path isn't mounted yet
    *
-   * @generated from enum value: STORAGE_MOUNT_STATE_OFFLINE = 2;
+   * @generated from enum value: STORAGE_MOUNT_STATE_PENDING = 2;
    */
-  OFFLINE = 2,
-
-  /**
-   * another node holds the record: holder
-   *
-   * @generated from enum value: STORAGE_MOUNT_STATE_WAITING = 3;
-   */
-  WAITING = 3,
-
-  /**
-   * a path's folder was made, and is gone
-   *
-   * @generated from enum value: STORAGE_MOUNT_STATE_MISSING = 4;
-   */
-  MISSING = 4,
-
-  /**
-   * a path's folder hasn't been made
-   *
-   * @generated from enum value: STORAGE_MOUNT_STATE_UNPREPARED = 5;
-   */
-  UNPREPARED = 5,
+  PENDING = 2,
 
   /**
    * detail says why
    *
-   * @generated from enum value: STORAGE_MOUNT_STATE_FAILED = 6;
+   * @generated from enum value: STORAGE_MOUNT_STATE_FAILED = 3;
    */
-  FAILED = 6,
+  FAILED = 3,
 
   /**
    * left out, and not yet let go
    *
-   * @generated from enum value: STORAGE_MOUNT_STATE_RELEASING = 7;
+   * @generated from enum value: STORAGE_MOUNT_STATE_RELEASING = 4;
    */
-  RELEASING = 7,
+  RELEASING = 4,
 }
 
 /**
@@ -943,135 +664,27 @@ export const StorageMountStateSchema: GenEnum<StorageMountState> = /*@__PURE__*/
   enumDesc(file_homestead_v1_storage, 1);
 
 /**
- * StorageService serves paired storage: the folders a node keeps for
- * one-copy containers, whichever node runs them. It is served behind
- * transport.RequireNode, over QUIC (HTTP/3) and over HTTP/2 on TCP, and
- * names the calling node from its certificate.
- *
- * Each paired storage record is one container's folders on this node, one
- * folder per path in the container. A record is served to one node at a
- * time: the node the container's assignment names, once its Hold is
- * granted. When the assignment moves, the old holder keeps the record until
- * its Hold ends, or for 30 seconds after this node first saw the move,
- * whichever comes first.
- *
- * @generated from service homestead.v1.StorageService
- */
-export const StorageService: GenService<{
-  /**
-   * Hold claims a record for the caller, and keeps it while the stream
-   * lasts. The first message comes at once: waiting_for, the node that holds
-   * the record now, or held. A waiting stream sends held once the record is
-   * granted, and a held stream stays open, sending nothing more. A held
-   * stream that ends leaves the hold kept for 10 seconds, for a renewed
-   * certificate or a network blip: a Hold from the caller within them that
-   * asks to resume takes it up again, with the files the caller opened, and
-   * answers held and resumed. Then, or at once at Release, the hold ends,
-   * and closes every file the caller opened in the record's folders. A Hold
-   * that doesn't ask to resume ends the caller's hold before it.
-   *
-   *   Refusal                                                Code
-   *   the caller isn't the node the assignment names, or     PermissionDenied
-   *     this node keeps no such record
-   *   this node hasn't yet learned what its own storage      Unavailable
-   *     client holds
-   *   a path's folder hasn't been made (Prepare)             FailedPrecondition
-   *   a path's folder was made, and is gone                  NotFound
-   *   the container moved to another node (ends a held       FailedPrecondition
-   *     stream)
-   *   the record left this node's records (ends a held       FailedPrecondition
-   *     stream)
-   *
-   * @generated from rpc homestead.v1.StorageService.Hold
-   */
-  hold: {
-    methodKind: "server_streaming";
-    input: typeof StorageServiceHoldRequestSchema;
-    output: typeof StorageServiceHoldResponseSchema;
-  },
-  /**
-   * Release ends the caller's hold on a record at once, as the caller lets
-   * the record go: a Hold stream's end alone leaves the hold kept for 10
-   * seconds. A caller that holds nothing there is answered all the same.
-   *
-   * @generated from rpc homestead.v1.StorageService.Release
-   */
-  release: {
-    methodKind: "unary";
-    input: typeof StorageServiceReleaseRequestSchema;
-    output: typeof StorageServiceReleaseResponseSchema;
-  },
-  /**
-   * Call runs one file operation in one of a held record's folders. A file
-   * error is the response's errno; a Connect error means the operation
-   * didn't run: PermissionDenied for a caller that doesn't hold the record,
-   * FailedPrecondition for a path whose folder hasn't been made, NotFound for
-   * one whose folder is gone.
-   *
-   * @generated from rpc homestead.v1.StorageService.Call
-   */
-  call: {
-    methodKind: "unary";
-    input: typeof StorageServiceCallRequestSchema;
-    output: typeof StorageServiceCallResponseSchema;
-  },
-  /**
-   * Prepare makes, mode 0700, the folder of each of paths that created
-   * doesn't name, and answers the paths whose folders are made now. It never
-   * makes the folder of a path that created names: a folder that was made
-   * and is gone stays gone. It takes the request as given, whatever this
-   * node's records say; a container name, record ID or path that isn't valid
-   * is refused with InvalidArgument.
-   *
-   * @generated from rpc homestead.v1.StorageService.Prepare
-   */
-  prepare: {
-    methodKind: "unary";
-    input: typeof StorageServicePrepareRequestSchema;
-    output: typeof StorageServicePrepareResponseSchema;
-  },
-  /**
-   * Erase deletes a record's folders, once this node's records mark it for
-   * deletion and no node holds it; otherwise FailedPrecondition.
-   *
-   * @generated from rpc homestead.v1.StorageService.Erase
-   */
-  erase: {
-    methodKind: "unary";
-    input: typeof StorageServiceEraseRequestSchema;
-    output: typeof StorageServiceEraseResponseSchema;
-  },
-}> = /*@__PURE__*/
-  serviceDesc(file_homestead_v1_storage, 0);
-
-/**
  * StorageClientService is the storage-client's local socket, storage.sock in
- * the data directory, mode 0600: how the daemon tells it which paired storage
- * to mount, and learns what it holds. The storage-client mounts each path of
- * each mount with FUSE, and holds the mount's record while it does.
+ * the data directory, mode 0600: how the daemon tells it which containers'
+ * folders to mount, and learns how they stand. The storage-client mounts each
+ * folder with FUSE at its mount point, which the container's file binds.
  *
  * @generated from service homestead.v1.StorageClientService
  */
 export const StorageClientService: GenService<{
   /**
    * Sync sets the mounts wanted, one for each container. It answers at once,
-   * with the status of every mount the client has: mounting and releasing go
-   * on in the background, a path at a time. A mount left out is unmounted at
-   * once, and is RELEASING until the kernel has let go of every path; only
-   * then is its record released, so that cached writes reach the storage
-   * node. A container given another record gets it from a Sync after the
-   * old one is released. A record held anew, as after its storage node
-   * restarts, is OFFLINE until it is mounted afresh, once the old mount has
-   * ended, and then READY with a new held_since: the files open before are
-   * gone, and nothing the kernel kept of them is seen. A mount whose hold's
-   * stream breaks stays READY for 10 seconds from the break, as the client
-   * resumes the hold, which keeps its mounts and its held_since; one not
-   * resumed by then is OFFLINE.
+   * with the status of every mount the client has: mounting and unmounting go
+   * on in the background, a path at a time. A Local folder is made, mode
+   * 0700, as it is first mounted. A mount left out is unmounted at once, and
+   * is RELEASING until the kernel has let go of every path, so that cached
+   * writes reach the folder. A path whose mount ended is PENDING until it is
+   * mounted afresh, once the old mount has ended, and then READY with a new
+   * ready_since: the files open before are gone.
    *
    *   Refusal                                                Code
-   *   a container name, ID, address or path isn't valid,     InvalidArgument
-   *     a mount names no path or one twice, or a container
-   *     has two mounts
+   *   a container name or path isn't valid, a mount names    InvalidArgument
+   *     no path or one twice, or a container has two mounts
    *   the client is stopping                                 Unavailable
    *
    * @generated from rpc homestead.v1.StorageClientService.Sync
@@ -1081,17 +694,6 @@ export const StorageClientService: GenService<{
     input: typeof StorageClientServiceSyncRequestSchema;
     output: typeof StorageClientServiceSyncResponseSchema;
   },
-  /**
-   * Held answers the status of every mount the client has, as Sync does,
-   * and changes nothing.
-   *
-   * @generated from rpc homestead.v1.StorageClientService.Held
-   */
-  held: {
-    methodKind: "unary";
-    input: typeof StorageClientServiceHeldRequestSchema;
-    output: typeof StorageClientServiceHeldResponseSchema;
-  },
 }> = /*@__PURE__*/
-  serviceDesc(file_homestead_v1_storage, 1);
+  serviceDesc(file_homestead_v1_storage, 0);
 

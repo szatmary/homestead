@@ -12,9 +12,9 @@ import (
 
 // attrOf is the attributes of info, a file's as os.Lstat and os.File.Stat
 // give them.
-func attrOf(info os.FileInfo) *pb.StorageAttr {
+func attrOf(info os.FileInfo) *pb.FileAttr {
 	st := info.Sys().(*syscall.Stat_t)
-	return &pb.StorageAttr{
+	return &pb.FileAttr{
 		Ino:           st.Ino,
 		Size:          uint64(st.Size),
 		Blocks:        uint64(st.Blocks),
@@ -27,12 +27,12 @@ func attrOf(info os.FileInfo) *pb.StorageAttr {
 }
 
 // statfsOf is the statistics of the file system that holds dir.
-func statfsOf(dir *os.File) (*pb.StorageStatfs, error) {
+func statfsOf(dir *os.File) (*pb.FileStatfs, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Fstatfs(int(dir.Fd()), &st); err != nil {
 		return nil, err
 	}
-	return &pb.StorageStatfs{
+	return &pb.FileStatfs{
 		Blocks:  st.Blocks,
 		Bfree:   st.Bfree,
 		Bavail:  st.Bavail,
