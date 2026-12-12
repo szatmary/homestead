@@ -100,6 +100,9 @@ const (
 	// WorkloadsServiceFileFromFieldsProcedure is the procedure name of the WorkloadsService's
 	// FileFromFields RPC.
 	WorkloadsServiceFileFromFieldsProcedure = "/homestead.v1.WorkloadsService/FileFromFields"
+	// WorkloadsServiceImageFoldersProcedure is the procedure name of the WorkloadsService's
+	// ImageFolders RPC.
+	WorkloadsServiceImageFoldersProcedure = "/homestead.v1.WorkloadsService/ImageFolders"
 	// WorkloadsServiceListProcedure is the procedure name of the WorkloadsService's List RPC.
 	WorkloadsServiceListProcedure = "/homestead.v1.WorkloadsService/List"
 	// WorkloadsServiceWatchProcedure is the procedure name of the WorkloadsService's Watch RPC.
@@ -1538,6 +1541,13 @@ var (
 			Procedure:  WorkloadsServiceFileFromFieldsProcedure,
 		}
 	})
+	workloadsServiceImageFoldersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("ImageFolders"),
+			Procedure:  WorkloadsServiceImageFoldersProcedure,
+		}
+	})
 	workloadsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -1594,6 +1604,13 @@ type WorkloadsServiceClient interface {
 	// name stays as it was. Fields with problems are not an error: the
 	// problems come back, and the file is empty. Access: read.
 	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
+	// ImageFolders lists the folders an image's configuration in its registry
+	// names as its volumes, sorted: the folders the form offers a new
+	// container as Local. Access: write, as making the container is: the node
+	// that answers reads the registry the image names. InvalidArgument when
+	// the image names no registry host and repository; FailedPrecondition,
+	// saying why, when its registry can't be read.
+	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers: the first message is the whole view, and
@@ -1670,6 +1687,13 @@ type WorkloadsServiceHandler interface {
 	// name stays as it was. Fields with problems are not an error: the
 	// problems come back, and the file is empty. Access: read.
 	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
+	// ImageFolders lists the folders an image's configuration in its registry
+	// names as its volumes, sorted: the folders the form offers a new
+	// container as Local. Access: write, as making the container is: the node
+	// that answers reads the registry the image names. InvalidArgument when
+	// the image names no registry host and repository; FailedPrecondition,
+	// saying why, when its registry can't be read.
+	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers: the first message is the whole view, and
@@ -1691,6 +1715,7 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceMoveSpec(), Handler: adapter.move},
 		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
 		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
+		connect.Method{Spec: workloadsServiceImageFoldersSpec(), Handler: adapter.imageFolders},
 		connect.Method{Spec: workloadsServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: workloadsServiceWatchSpec(), Handler: adapter.watch},
 	)
@@ -1736,6 +1761,10 @@ func (UnimplementedWorkloadsServiceHandler) FieldsFromFile(context.Context, *v1.
 
 func (UnimplementedWorkloadsServiceHandler) FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.FileFromFields is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.ImageFolders is not implemented")
 }
 
 func (UnimplementedWorkloadsServiceHandler) List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error) {
@@ -1793,6 +1822,14 @@ func (c *workloadsServiceClient) FieldsFromFile(ctx context.Context, req *v1.Wor
 func (c *workloadsServiceClient) FileFromFields(ctx context.Context, req *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error) {
 	var res v1.WorkloadsServiceFileFromFieldsResponse
 	if err := c.client.CallUnary(ctx, workloadsServiceFileFromFieldsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) ImageFolders(ctx context.Context, req *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error) {
+	var res v1.WorkloadsServiceImageFoldersResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceImageFoldersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1882,6 +1919,18 @@ func (h workloadsServiceHandler) fileFromFields(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.FileFromFields(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) imageFolders(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceImageFoldersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ImageFolders(ctx, &req)
 	if err != nil {
 		return err
 	}

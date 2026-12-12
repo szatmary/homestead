@@ -306,6 +306,24 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	})
 }
 
+// ImageFolders reads the folders an image names from its registry, for a
+// write token, as making the container needs, and not for a read token.
+func TestImageFoldersNeedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		passwordSet(t, leader)
+		public := c.publicAPI(t, browserAddr, leader)
+		req := &pb.WorkloadsServiceImageFoldersRequest{Image: "example.test/app:1"}
+		_, err := public.workloads.ImageFolders(withToken(t.Context(), newToken(t, leader, auth.ScopeRead)), req)
+		wantCode(t, "ImageFolders with a read token", err, connect.CodePermissionDenied)
+		got, err := public.workloads.ImageFolders(withToken(t.Context(), newToken(t, leader, auth.ScopeWrite)), req)
+		if err != nil || !slices.Equal(got.GetPaths(), imageFolders) {
+			t.Errorf("ImageFolders with a write token = %v, %v; want %q", got.GetPaths(), err, imageFolders)
+		}
+	})
+}
+
 // A token record in the store that fails its own check, as disk corruption
 // or a rule tightened since leaves one, is the node's failure, not the
 // caller's. Every call with a bearer token reads every token record, so each

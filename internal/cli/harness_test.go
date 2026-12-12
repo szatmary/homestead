@@ -80,6 +80,10 @@ func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error
 	return nil, errors.New("these tests reach no image registry")
 }
 
+func (noRegistry) Folders(context.Context, string) ([]string, error) {
+	return nil, errors.New("these tests reach no image registry")
+}
+
 // startNode runs a daemon named hostname, on a machine whose GPU is gpu,
 // until the test ends, and returns once it answers on its local socket. Run
 // must then return nil.

@@ -8,7 +8,7 @@
 // tab is that file's, so the editor takes it once the Form tab shows.
 
 import { create } from "@bufbuild/protobuf";
-import type { Client } from "@connectrpc/connect";
+import { Code, ConnectError, type Client } from "@connectrpc/connect";
 import {
   WorkloadFieldsSchema,
   WorkloadProblemSchema,
@@ -20,7 +20,7 @@ import {
 import { Failover } from "../gen/homestead/v1/records_pb";
 import { required } from "./api";
 import type { Tab } from "./definition";
-import { errorText } from "./outcomes";
+import { errorText, IMAGE_FOLDERS } from "./outcomes";
 
 // How long the editor waits after the last keystroke before it converts.
 export const CONVERT_DELAY_MS = 500;
@@ -210,6 +210,8 @@ export class WorkloadDraft {
   // The user changed the definition since the editor last loaded or saved
   // it: leaving the editor would lose the change.
   dirty = $state(false);
+  // Why the folders of the image last entered could not be read.
+  imageError = $state<string | null>(null);
 
   readonly #client: Client<typeof WorkloadsService>;
   // Each edit, in either tab, and each new definition is a new revision. An
@@ -221,6 +223,9 @@ export class WorkloadDraft {
   // The conversion due once the user stops typing.
   #timer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
+  // The paths of the Local folders the image last entered added, which the
+  // next image entered takes out again while they are as it added them.
+  #offered: string[] = [];
 
   constructor(client: Client<typeof WorkloadsService>) {
     this.#client = client;
@@ -258,6 +263,32 @@ export class WorkloadDraft {
   formEdited(): void {
     this.#edited("form");
     this.dirty = true;
+  }
+
+  // A new container's image was entered: the folders it names
+  // (WorkloadsService.ImageFolders) become Local folders, in place of those
+  // the image entered before added, unless the user changed them. An answer
+  // that comes once the image has changed again, or the File tab was edited,
+  // is dropped.
+  async imageEntered(): Promise<void> {
+    const image = this.form.image;
+    this.imageError = null;
+    if (image === "") return;
+    let paths: string[];
+    try {
+      paths = (await this.#client.imageFolders({ image })).paths;
+    } catch (err) {
+      const shown = ConnectError.from(err).code !== Code.InvalidArgument;
+      if (shown && !this.#closed && this.form.image === image) this.imageError = errorText(err, IMAGE_FOLDERS);
+      return;
+    }
+    if (this.#closed || this.form.image !== image || this.edited === "file") return;
+    const kept = this.form.folders.filter((f) => f.share !== "" || !this.#offered.includes(f.path));
+    const added = paths.filter((path) => !kept.some((f) => f.path === path));
+    this.#offered = added;
+    if (kept.length === this.form.folders.length && added.length === 0) return;
+    this.form.folders = [...kept, ...added.map((path) => ({ path, share: "", subfolder: "" }))];
+    this.formEdited();
   }
 
   // Converts at once, after a conversion failed.
@@ -375,6 +406,8 @@ export class WorkloadDraft {
     this.#left = null;
     this.#refused = [];
     this.error = null;
+    this.imageError = null;
+    this.#offered = [];
   }
 
   // Brings the tab not edited in step with the edited one. While the

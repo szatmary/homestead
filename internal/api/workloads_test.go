@@ -1519,3 +1519,28 @@ func TestFileFromFieldsReportsIgnoredLines(t *testing.T) {
 		t.Errorf("FileFromFields ignored = %v, want the After= and [Install] notes", resp.GetIgnored())
 	}
 }
+
+// ImageFolders answers the folders the image names. An image that names no
+// registry is InvalidArgument, and its registry isn't read; one whose
+// registry can't be read is FailedPrecondition, saying why.
+func TestImageFoldersAnswersTheImagesFolders(t *testing.T) {
+	var read []string
+	s := workloadsService{imageFolders: func(_ context.Context, image string) ([]string, error) {
+		read = append(read, image)
+		if image == "example.test/missing:1" {
+			return nil, errors.New("example.test answered 404 Not Found")
+		}
+		return []string{"/cache", "/config"}, nil
+	}}
+	got, err := s.ImageFolders(t.Context(), &pb.WorkloadsServiceImageFoldersRequest{Image: "example.test/app:1"})
+	if want := []string{"/cache", "/config"}; err != nil || !slices.Equal(got.GetPaths(), want) {
+		t.Errorf("ImageFolders = %v, %v; want %q", got.GetPaths(), err, want)
+	}
+	_, err = s.ImageFolders(t.Context(), &pb.WorkloadsServiceImageFoldersRequest{Image: "app"})
+	wantCode(t, "ImageFolders of a bare name", err, connect.CodeInvalidArgument, "must name its registry host")
+	_, err = s.ImageFolders(t.Context(), &pb.WorkloadsServiceImageFoldersRequest{Image: "example.test/missing:1"})
+	wantCode(t, "ImageFolders of a missing image", err, connect.CodeFailedPrecondition, "404 Not Found")
+	if want := []string{"example.test/app:1", "example.test/missing:1"}; !slices.Equal(read, want) {
+		t.Errorf("read %q, want %q", read, want)
+	}
+}

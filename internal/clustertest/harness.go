@@ -333,7 +333,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer:   discoverer{lan: c.lan, node: n},
 		GPU:          n.gpu,
 		Engine:       n.engine,
-		Registry:     everyPlatform{},
+		Registry:     everyImage{},
 		Log:          n.logger(),
 	}
 }
@@ -632,12 +632,20 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
-// everyPlatform is the image registry the machines reach: it publishes every
-// image for Linux on both CPU types the machines have (tierFacts).
-type everyPlatform struct{}
+// everyImage is the image registry the machines reach: it publishes every
+// image for Linux on both CPU types the machines have (tierFacts), and each
+// image names imageFolders.
+type everyImage struct{}
 
-func (everyPlatform) Platforms(context.Context, string) ([]registry.Platform, error) {
+// imageFolders are the folders every image names.
+var imageFolders = []string{"/config"}
+
+func (everyImage) Platforms(context.Context, string) ([]registry.Platform, error) {
 	return []registry.Platform{{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}}, nil
+}
+
+func (everyImage) Folders(context.Context, string) ([]string, error) {
+	return slices.Clone(imageFolders), nil
 }
 
 // nodeLog passes a node's log lines to the test log, and keeps them for

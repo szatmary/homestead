@@ -31,7 +31,8 @@ import (
 
 // fakeRegistry is the registry of a test's node (Config.Registry): it
 // publishes every image for linux/amd64 and linux/arm64, unless the test
-// makes it fail, and counts the reads of each image.
+// makes it fail, and counts the reads of each image's platforms. No test
+// reads an image's folders.
 type fakeRegistry struct {
 	mu     sync.Mutex
 	err    error              // every read fails with it, if not nil
@@ -56,6 +57,10 @@ func (r *fakeRegistry) Platforms(_ context.Context, image string) ([]registry.Pl
 		return nil, err
 	}
 	return slices.Clone(published), nil
+}
+
+func (*fakeRegistry) Folders(context.Context, string) ([]string, error) {
+	return nil, errors.New("the daemon's tests read no image's folders")
 }
 
 // fail makes every later read fail with err.

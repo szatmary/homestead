@@ -65,6 +65,8 @@ func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error
 	return nil, errNoNetwork
 }
 
+func (noRegistry) Folders(context.Context, string) ([]string, error) { return nil, errNoNetwork }
+
 // newLeader returns a new cluster's first node, closed when the test ends,
 // and its clock.
 func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {

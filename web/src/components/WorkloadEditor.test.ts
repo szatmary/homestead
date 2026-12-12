@@ -16,6 +16,7 @@ import {
   type WorkloadsServiceFieldsFromFileResponseSchema,
   type WorkloadsServiceFileFromFieldsRequest,
   type WorkloadsServiceFileFromFieldsResponseSchema,
+  type WorkloadsServiceImageFoldersRequest,
   type WorkloadsServiceUpdateRequest,
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
@@ -843,6 +844,66 @@ describe("WorkloadEditor", () => {
       renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       expect(folderBox(1).value).toBe("/data");
+    });
+
+    describe("an image entered", () => {
+      const JELLYFIN = "docker.io/jellyfin/jellyfin:latest";
+      const LINUXSERVER = "lscr.io/linuxserver/jellyfin:latest";
+
+      async function enter(image: string): Promise<void> {
+        await fireEvent.input(imageBox(), { target: { value: image } });
+        await fireEvent.change(imageBox());
+      }
+
+      it("adds the folders it names as Local, in place of the ones the image before added", async () => {
+        const imageFolders = vi.fn((req: WorkloadsServiceImageFoldersRequest) => ({
+          paths: req.image === JELLYFIN ? ["/cache", "/config"] : ["/config", "/data"],
+        }));
+        const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+        renderEditor("#/workloads/new", viewOf(), { imageFolders, fileFromFields });
+        await screen.findByLabelText("Image");
+        await enter(JELLYFIN);
+        await vi.waitFor(() => expect(folderBox(2).value).toBe("/config"));
+        expect(folderBox(1).value).toBe("/cache");
+        await fireEvent.input(folderBox(2), { target: { value: "/settings" } });
+        await enter(LINUXSERVER);
+        await vi.waitFor(() => expect(imageFolders).toHaveBeenCalledTimes(2));
+        await settled();
+        const rows = [1, 2, 3].map((n) => folderBox(n).value);
+        expect(rows).toEqual(["/settings", "/config", "/data"]);
+        expect(screen.queryByLabelText("Folder 4 in the container")).toBeNull();
+        expect(imageFolders.mock.calls.map(([req]) => req.image)).toEqual([JELLYFIN, LINUXSERVER]);
+        await fireEvent.click(tab("File"));
+        await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalled());
+        expect(fileFromFields.mock.lastCall?.[0].fields).toMatchObject({ local: rows });
+      });
+
+      it("says why its folders can't be read, unless the form's problems say it", async () => {
+        const imageFolders = vi.fn((req: WorkloadsServiceImageFoldersRequest) => {
+          if (req.image === "jellyfin") throw new ConnectError("image must name its registry host", Code.InvalidArgument);
+          throw new ConnectError(`reading the folders of ${req.image}: 404 Not Found`, Code.FailedPrecondition);
+        });
+        renderEditor("#/workloads/new", viewOf(), { imageFolders });
+        await screen.findByLabelText("Image");
+        await enter(JELLYFIN);
+        expect(
+          await screen.findByText(`Can't read the image. (reading the folders of ${JELLYFIN}: 404 Not Found)`),
+        ).toBeTruthy();
+        await enter("jellyfin");
+        await vi.waitFor(() => expect(imageFolders).toHaveBeenCalledTimes(2));
+        await settled();
+        expect(screen.queryByText(/Can't read the image/)).toBeNull();
+      });
+
+      it("adds nothing to a stored container", async () => {
+        const imageFolders = vi.fn((_req: WorkloadsServiceImageFoldersRequest) => ({ paths: ["/config"] }));
+        renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), { imageFolders });
+        await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+        await enter(JELLYFIN);
+        await settled();
+        expect(imageFolders).not.toHaveBeenCalled();
+        expect(screen.queryByLabelText("Folder 1 in the container")).toBeNull();
+      });
     });
 
     it("lists the server's refusal of a folder", async () => {

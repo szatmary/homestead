@@ -58,6 +58,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.WorkloadsService/Move":           write,
 		"/homestead.v1.WorkloadsService/FieldsFromFile": read,
 		"/homestead.v1.WorkloadsService/FileFromFields": read,
+		"/homestead.v1.WorkloadsService/ImageFolders":   {Access: AccessWrite},
 		"/homestead.v1.WorkloadsService/List":           read,
 		"/homestead.v1.WorkloadsService/Watch":          read,
 	}

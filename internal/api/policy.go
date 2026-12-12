@@ -107,6 +107,7 @@ var Policies = map[string]Policy{
 	pbconnect.WorkloadsServiceMoveProcedure:           {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceFieldsFromFileProcedure: {Access: AccessRead},
 	pbconnect.WorkloadsServiceFileFromFieldsProcedure: {Access: AccessRead},
+	pbconnect.WorkloadsServiceImageFoldersProcedure:   {Access: AccessWrite},
 	pbconnect.WorkloadsServiceListProcedure:           {Access: AccessRead},
 	pbconnect.WorkloadsServiceWatchProcedure:          {Access: AccessRead},
 }

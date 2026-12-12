@@ -782,6 +782,13 @@ service WorkloadsService {
   // name stays as it was. Fields with problems are not an error: the
   // problems come back, and the file is empty. Access: read.
   rpc FileFromFields(WorkloadsServiceFileFromFieldsRequest) returns (WorkloadsServiceFileFromFieldsResponse);
+  // ImageFolders lists the folders an image's configuration in its registry
+  // names as its volumes, sorted: the folders the form offers a new
+  // container as Local. Access: write, as making the container is: the node
+  // that answers reads the registry the image names. InvalidArgument when
+  // the image names no registry host and repository; FailedPrecondition,
+  // saying why, when its registry can't be read.
+  rpc ImageFolders(WorkloadsServiceImageFoldersRequest) returns (WorkloadsServiceImageFoldersResponse);
   // List returns every container, ordered by name. Access: read.
   rpc List(WorkloadsServiceListRequest) returns (WorkloadsServiceListResponse);
   // Watch streams the containers: the first message is the whole view, and
@@ -1045,6 +1052,14 @@ message WorkloadsServiceFileFromFieldsResponse {
   string file = 1; // empty when there are problems
   repeated WorkloadProblem problems = 2; // empty when the file is made
   repeated WorkloadProblem ignored = 3; // the lines of file that Homestead ignores, with the note for each, in line order
+}
+
+message WorkloadsServiceImageFoldersRequest {
+  string image = 1; // as Image= names it
+}
+
+message WorkloadsServiceImageFoldersResponse {
+  repeated string paths = 1; // the folders' paths in the container, sorted
 }
 
 message WorkloadsServiceListRequest {}

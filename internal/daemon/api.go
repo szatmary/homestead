@@ -34,6 +34,11 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		TestShare: func(ctx context.Context, l shares.Login) error {
 			return shares.Test(ctx, c.cfg.Dialer, l)
 		},
+		ImageFolders: func(ctx context.Context, image string) ([]string, error) {
+			ctx, cancel := context.WithTimeout(ctx, registryTimeout)
+			defer cancel()
+			return c.cfg.Registry.Folders(ctx, image)
+		},
 		Log: c.cfg.Log,
 	})
 }

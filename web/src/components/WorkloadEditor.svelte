@@ -3,8 +3,9 @@
      keeps in step (lib/draft.svelte.ts), and Save, which stores the file of
      the tab showing. A container saved stays in the editor, at the version
      stored; a new one saved opens its page. A new container is named here,
-     and starts blank or from the hello world; a .container file dropped on
-     the File tab replaces the definition. -->
+     and starts blank or from the hello world, and the folders its image
+     names are added as Local folders as the image is entered; a .container
+     file dropped on the File tab replaces the definition. -->
 <script lang="ts">
   import { Code, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount, untrack } from "svelte";
@@ -270,6 +271,8 @@
           {shares}
           disabled={draft.outOfDate || call.running}
           onedit={() => draft.formEdited()}
+          onimage={workload === null ? () => void draft.imageEntered() : null}
+          imageError={draft.imageError}
         />
       {/if}
     {:else}

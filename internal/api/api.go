@@ -141,6 +141,9 @@ type Config struct {
 	// TestShare connects to a share from this node, as shares.Test does,
 	// and says why it can't in a few words: SharesService.Save's test.
 	TestShare func(context.Context, shares.Login) error
+	// ImageFolders reads the folders an image's configuration names from its
+	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
+	ImageFolders func(ctx context.Context, image string) ([]string, error)
 	// Log is where a call that fails for a reason no caller is told is
 	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
@@ -174,7 +177,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, test: cfg.TestShare})
-	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: dataDirs(cfg.DataDir)})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: dataDirs(cfg.DataDir), imageFolders: cfg.ImageFolders})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

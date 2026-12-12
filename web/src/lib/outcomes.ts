@@ -101,6 +101,12 @@ const CONTAINER_GONE = "No container has this name any more; it may have been re
 
 // WorkloadsService.Update. Its Aborted, a container changed since the editor
 // opened it, is not an error to show: the editor offers to reload it.
+// WorkloadsService.ImageFolders. Its InvalidArgument, an image that names no
+// registry host, is not shown: the form's problems say so already.
+export const IMAGE_FOLDERS: Meanings = {
+  [Code.FailedPrecondition]: "Can't read the image.",
+};
+
 export const UPDATE_WORKLOAD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the definition.",
   [Code.NotFound]: CONTAINER_GONE,

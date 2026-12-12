@@ -20,19 +20,23 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
 // workloadsService is WorkloadsService: the containers the cluster runs
-// (spec §6.6). It reads only the store; a worker, which holds none,
-// forwards every call (Forwarder).
+// (spec §6.6). It reads the store, and an image's registry for the folders
+// it names; a worker, which holds no store, forwards every call
+// (Forwarder).
 type workloadsService struct {
 	node Node
 	auth *auth.Service // authenticates a Watch's caller again as it wakes
 	// dataDirs are the directories where Homestead keeps its own files, which
 	// a container may not mount (quadlet.Allow).
 	dataDirs []string
+	// imageFolders reads the folders an image names (Config.ImageFolders).
+	imageFolders func(ctx context.Context, image string) ([]string, error)
 }
 
 // Create stores the container's definition, only if no container has the
@@ -267,6 +271,19 @@ func (workloadsService) FileFromFields(_ context.Context, req *pb.WorkloadsServi
 		return nil, err
 	}
 	return &pb.WorkloadsServiceFileFromFieldsResponse{File: string(file), Ignored: problemMessages(quadlet.Ignored(file))}, nil
+}
+
+// ImageFolders reads the folders the image's configuration names from its
+// registry.
+func (s workloadsService) ImageFolders(ctx context.Context, req *pb.WorkloadsServiceImageFoldersRequest) (*pb.WorkloadsServiceImageFoldersResponse, error) {
+	if err := registry.CheckReference(req.GetImage()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	paths, err := s.imageFolders(ctx, req.GetImage())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	}
+	return &pb.WorkloadsServiceImageFoldersResponse{Paths: paths}, nil
 }
 
 // List returns the containers as this node sees them.

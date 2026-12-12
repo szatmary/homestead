@@ -6,7 +6,7 @@
      its node goes away; its folders: the paths in the container kept on the
      node it runs on, or in a share's subfolder; and, read-only, the settings
      only in its file. It edits fields in place, and calls onedit after every
-     change. -->
+     change, and onimage, if given, once an image is entered. -->
 <script lang="ts">
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
@@ -24,6 +24,8 @@
     shares,
     disabled,
     onedit,
+    onimage,
+    imageError,
   }: {
     fields: FormFields;
     // The nodes a container may be limited to, by name: a pending node is
@@ -36,6 +38,11 @@
     shares: readonly Share[];
     disabled: boolean;
     onedit: () => void;
+    // Called as the image input's value is committed, on a new container,
+    // whose folders the image's own become; null on a stored one.
+    onimage: (() => void) | null;
+    // Why the image's folders could not be read.
+    imageError: string | null;
   } = $props();
 
   const uid = $props.id();
@@ -119,7 +126,15 @@
      not by the words beside it. -->
 <fieldset class="fields" {disabled} oninput={onedit}>
   <label for="{uid}-image">{FIELD.image}</label>
-  <input id="{uid}-image" class="wide" bind:value={fields.image} autocomplete="off" spellcheck="false" />
+  <input
+    id="{uid}-image"
+    class="wide"
+    bind:value={fields.image}
+    onchange={onimage ?? undefined}
+    autocomplete="off"
+    spellcheck="false"
+  />
+  {#if imageError}<p class="error" role="alert"><bdi>{imageError}</bdi></p>{/if}
 
   <label for="{uid}-command">{FIELD.command}</label>
   <input id="{uid}-command" class="wide" bind:value={fields.command} autocomplete="off" spellcheck="false" />

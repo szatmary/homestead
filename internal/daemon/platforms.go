@@ -26,17 +26,20 @@ import (
 // image's containers and places them by it. The passes stay the only writers
 // of assignment records.
 
-// platformReader reads the platforms an image is published for from its
-// registry: a *registry.Client, or a test's own.
-type platformReader interface {
+// imageReader reads an image from its registry: a *registry.Client, or a
+// test's own. The placer places a container by the platforms its image is
+// published for, and the form offers a new container the folders its image
+// names (WorkloadsService.ImageFolders).
+type imageReader interface {
 	Platforms(ctx context.Context, image string) ([]registry.Platform, error)
+	Folders(ctx context.Context, image string) ([]string, error)
 }
 
 const (
-	// platformsTimeout bounds one read of an image's platforms. The reader
-	// makes one at a time, so a registry that does not answer holds up the
-	// reads of other images no longer; it never holds up a pass.
-	platformsTimeout = 30 * time.Second
+	// registryTimeout bounds one read of an image from its registry. The
+	// platform reader makes one at a time, so a registry that does not answer
+	// holds up the reads of other images no longer; it never holds up a pass.
+	registryTimeout = 30 * time.Second
 	// platformsRefresh is how long after a read that worked an image is read
 	// again (spec §5.3).
 	platformsRefresh = 24 * time.Hour
@@ -184,10 +187,10 @@ func (c *Core) readWantedPlatforms(ctx context.Context) {
 	}
 }
 
-// readPlatforms reads the platforms of image, within platformsTimeout.
+// readPlatforms reads the platforms of image, within registryTimeout.
 func (c *Core) readPlatforms(ctx context.Context, image string) platformsRead {
 	tried := c.cfg.Clock.Now()
-	read, cancel := context.WithTimeout(ctx, platformsTimeout)
+	read, cancel := context.WithTimeout(ctx, registryTimeout)
 	defer cancel()
 	platforms, err := c.cfg.Registry.Platforms(read, image)
 	return platformsRead{platforms: platforms, err: err, tried: tried}

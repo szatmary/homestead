@@ -141,9 +141,10 @@ type Config struct {
 	// one in memory (workloadtest).
 	Engine workload.Engine
 	// Registry reads the platforms of each container's image, which the
-	// leader's placer places it by (platforms.go). The daemon passes a
+	// leader's placer places it by (platforms.go), and the folders an image
+	// names, which the form offers a new container. The daemon passes a
 	// *registry.Client over HTTPS; tests pass their own.
-	Registry platformReader
+	Registry imageReader
 	Log      *slog.Logger
 }
 
