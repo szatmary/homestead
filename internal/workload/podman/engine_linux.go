@@ -203,16 +203,18 @@ func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
 // Write writes the container's file, with the engine's keys (render), once
 // the definition passes the allowlist, with its bind sources resolved on this
 // host (quadlet.AllowResolved), and its devices are here for it
-// (deviceLines). One that does not is refused: the container's earlier file
-// is removed, as Remove does, so that it does not go on running a definition
-// the node would now refuse, or with a device that isn't there.
+// (deviceLines). One that does not is refused: its unit stops and its
+// earlier file is removed, so that it does not go on running a definition the
+// node would now refuse, or with a device that isn't there. A definition
+// refused loses its logs too, as Remove does; one whose device isn't here
+// keeps them, which say what it did before the device went.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	err := quadlet.Allow(s.Quadlet, e.dataDir)
 	if err == nil {
 		err = quadlet.AllowResolved(s.Quadlet, filepath.EvalSymlinks)
 	}
 	if err != nil {
-		return false, e.refuse(ctx, s.Name, fmt.Errorf("refused on this node: %w", err))
+		return false, refuse(fmt.Errorf("refused on this node: %w", err), e.Remove(ctx, s.Name))
 	}
 	h := e.h.Load()
 	var devs []string
@@ -222,7 +224,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 			return false, err
 		}
 		if refusal != nil {
-			return false, e.refuse(ctx, s.Name, refusal)
+			return false, refuse(refusal, e.remove(ctx, s.Name))
 		}
 	}
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
@@ -235,11 +237,12 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired, devs, h))
 }
 
-// refuse removes the container's file, as Remove does, and returns why it is
-// refused, refusal, with Remove's error if it fails.
-func (e *engine) refuse(ctx context.Context, name string, refusal error) error {
-	if err := e.Remove(ctx, name); err != nil {
-		return errors.Join(refusal, err)
+// refuse returns why Write refuses a container, refusal, once its unit is
+// stopped and its file removed, with removeErr, the error of that, if it
+// failed.
+func refuse(refusal, removeErr error) error {
+	if removeErr != nil {
+		return errors.Join(refusal, removeErr)
 	}
 	return refusal
 }

@@ -536,15 +536,38 @@ func TestWriteFollowsReplug(t *testing.T) {
 	}
 }
 
+// writeLogs gives the container name both its logs, in e's log directory,
+// and returns their paths.
+func writeLogs(t *testing.T, e *engine, name string) []string {
+	t.Helper()
+	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte("the last run\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
+}
+
 // A container whose device isn't here is refused, as a definition the
 // allowlist refuses is: its file goes, its unit stops, and the error says
-// what it waits for.
+// what it waits for. Its logs stay, which say what it did before the device
+// went.
 func TestWriteWaitsForAbsentDevice(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-adsb.container", Header+"\n[Container]\nImage=x\nAddDevice=/dev/bus/usb/001/002\n")
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-adsb.service": loadedUnit("active", "success")}}
 	e := deviceEngine(t, dir, sd, deviceRoot(), granted)
+	logs := writeLogs(t, e, "adsb")
 	_, err := e.Write(t.Context(), workload.Spec{Name: "adsb", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{sdrShare}})
+	for _, p := range logs {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a log after the refused Write: %v, want it kept", err)
+		}
+	}
 	if err == nil || err.Error() != "waiting for the device sdr" {
 		t.Fatalf("Write = %v, want \"waiting for the device sdr\"", err)
 	}
@@ -715,13 +738,20 @@ func TestStateReadsExitStatus(t *testing.T) {
 }
 
 // A definition the allowlist refuses is an error that says so and names the
-// key; the container's earlier file goes, and its unit is stopped.
+// key; the container's earlier file goes, with its logs, as Remove does, and
+// its unit is stopped.
 func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-web.container", Header+"\n[Container]\nImage=docker.io/library/nginx\n")
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-web.service": loadedUnit("active", "success")}}
 	e := testEngine(t, dir, sd)
+	logs := writeLogs(t, e, "web")
 	_, err := e.Write(context.Background(), workload.Spec{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\nAddCapability=NET_ADMIN\n")})
+	for _, p := range logs {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a log after the refused Write: %v, want it gone", err)
+		}
+	}
 	if err == nil || !strings.HasPrefix(err.Error(), "refused on this node:") || !strings.Contains(err.Error(), "AddCapability=") {
 		t.Fatalf("Write = %v, want \"refused on this node:\" naming AddCapability=", err)
 	}
