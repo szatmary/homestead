@@ -20,9 +20,10 @@ const kfdDir = "/sys/devices/virtual/kfd/kfd"
 
 // Fix is what sudo homestead fix does for a node's shares (PlanFix).
 type Fix struct {
-	// Lines say what the fix does for each share, or why it does nothing,
-	// in the order of their names.
-	Lines []string
+	// Gives say what each share that gives its device gives, and Lines why
+	// each other share gives nothing, or what couldn't be read, each in the
+	// order of the shares' names.
+	Gives, Lines []string
 	// Rules is the rules file's new text; nil when the file is right
 	// already.
 	Rules []byte
@@ -37,17 +38,15 @@ type Fix struct {
 	CDI []string
 	// Booleans holds the SELinux booleans to turn on, sorted.
 	Booleans []string
-	// Given is how many of the host's devices the shares give.
-	Given int
 }
 
 // PlanFix plans what sudo homestead fix does for shares, those that this
 // node's containers name, on a host whose devices are list, as the fix read
 // them itself, and whose rules file holds current, empty when there is none:
 //   - each share whose device is here once, and can be shared, gives it: a
-//     line that names the device, and a rule for its nodes, if it has any
-//     (an NVIDIA GPU without DRM's has none: its CDI spec gives it). Any
-//     other share gets a line that says why it gives nothing;
+//     line of Gives that names the device, and a rule for its nodes, if it
+//     has any (an NVIDIA GPU without DRM's has none: its CDI spec gives it).
+//     Any other share gets a line that says why it gives nothing;
 //   - each device given whose nodes lack the entry is triggered, and its
 //     CDI spec and SELinux booleans are made, if it lacks them;
 //   - each node that has the entry, of a device that no share gives, has it
@@ -80,7 +79,7 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		for _, n := range d.Nodes {
 			held[n.Path] = true
 		}
-		f.Lines = append(f.Lines, fmt.Sprintf("%s: give Homestead's containers the %s (%s)", s.Name, d.Name, identity(s)))
+		f.Gives = append(f.Gives, fmt.Sprintf("%s: give Homestead's containers the %s (%s)", s.Name, d.Name, identity(s)))
 		if matches := rule(s, d); matches != nil {
 			rules.WriteString("\n# " + s.Name + "\n")
 			for _, m := range matches {
@@ -127,7 +126,6 @@ func PlanFix(shares []Share, list []Device, h Host, current []byte) Fix {
 		f.Booleans = append(f.Booleans, b)
 	}
 	slices.Sort(f.Booleans)
-	f.Given = len(given)
 	// With no rule to write, a machine with no file needs none.
 	if want := rulesHeader + rules.String(); (rules.Len() > 0 || len(current) > 0) && want != string(current) {
 		f.Rules = []byte(want)

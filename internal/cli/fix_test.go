@@ -144,8 +144,7 @@ const rulesFile = "etc/udev/rules.d/70-homestead-devices.rules"
 // The fix gives a shared GPU's render node the device group's entry: it says
 // so, shows the rules file it writes and the commands, and once agreed to,
 // writes the file, root's and 0644, before udev reads it again. Run again,
-// with the entry there, it has nothing to do: it says what it gives, and
-// asks nothing.
+// with the entry there, it has nothing to do, and says so alone.
 func TestFixDevices(t *testing.T) {
 	m := everythingHere().withGPU()
 	m.shares = []*pb.DeviceRecord{gpuShare}
@@ -176,8 +175,23 @@ func TestFixDevices(t *testing.T) {
 
 	m.ran = nil
 	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
-	if r := u.run("", "fix"); r.code != 0 || r.stdout != give || len(m.ran) != 0 {
-		t.Errorf("homestead fix, again = %v, ran %q; want exit 0, saying %q alone, nothing run", r, m.ran, give)
+	if r := u.run("", "fix"); r.code != 0 || r.stdout != nothingToFix+"\n" || len(m.ran) != 0 {
+		t.Errorf("homestead fix, again = %v, ran %q; want exit 0, saying %q alone, nothing run", r, m.ran, nothingToFix)
+	}
+}
+
+// Once a share is gone, the fix takes back the entry it gave, in a few words,
+// and says nothing of shares.
+func TestFixDevicesRevokes(t *testing.T) {
+	m := everythingHere().withGPU()
+	m.acls = map[string][]byte{"/dev/dri/renderD128": grantedACL()}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	want := "Devices: access left on unshared devices\n" +
+		"  udevadm control --reload\n" +
+		"  setfacl -x g:homestead-devices /dev/dri/renderD128\n" +
+		"Run these? [y/N] "
+	if r.code != 0 || !strings.HasPrefix(r.stdout, want) {
+		t.Errorf("homestead fix = %v, want exit 0 starting %q", r, want)
 	}
 }
 

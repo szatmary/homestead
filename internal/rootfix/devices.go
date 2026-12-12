@@ -15,6 +15,7 @@ const devicesCheck = "Devices"
 // nvidia-ctk is. Without the group it says so alone: install makes it.
 // Otherwise, in order:
 //   - each of f's lines, as found;
+//   - what each share gives, only if anything below is to be done;
 //   - installing setfacl, which the rules run, if it is missing and the
 //     rules file or a node's entry is to change;
 //   - the rules file, and udev's reload, triggers and revokes;
@@ -24,10 +25,7 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 	if !group {
 		return []Fix{{Check: devicesCheck, Found: "no group " + devices.Group, ByHand: "sudo homestead install"}}
 	}
-	var fixes []Fix
-	for _, line := range f.Lines {
-		fixes = append(fixes, Fix{Check: devicesCheck, Found: line})
-	}
+	var acts []Fix
 	if f.Rules != nil || f.Trigger != nil || f.Revoke != nil {
 		if !setfacl {
 			fix := Fix{Check: devicesCheck, Found: "setfacl is not installed"}
@@ -35,9 +33,12 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 			if fix.Commands, ok = InstallCommands(osRelease, Acl); !ok {
 				fix.ByHand = "install your distribution's acl package"
 			}
-			fixes = append(fixes, fix)
+			acts = append(acts, fix)
 		}
-		fix := Fix{Check: devicesCheck, Found: fmt.Sprintf("rules for %d shared devices", f.Given)}
+		fix := Fix{Check: devicesCheck, Found: fmt.Sprintf("rules for %d shared devices", len(f.Gives))}
+		if f.Gives == nil {
+			fix.Found = "access left on unshared devices"
+		}
 		if f.Rules != nil {
 			fix.Files = []File{{Path: devices.RulesPath, Text: f.Rules, Mode: 0o644}}
 		}
@@ -48,7 +49,7 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 		for _, node := range f.Revoke {
 			fix.Commands = append(fix.Commands, []string{"setfacl", "-x", "g:" + devices.Group, node})
 		}
-		fixes = append(fixes, fix)
+		acts = append(acts, fix)
 	}
 	for _, uuid := range f.CDI {
 		fix := Fix{Check: devicesCheck, Found: "no CDI spec names " + uuid}
@@ -57,14 +58,27 @@ func DeviceFixes(f devices.Fix, osRelease []byte, group, setfacl, nvidiaCtk bool
 		} else {
 			fix.ByHand = "install NVIDIA's container toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
 		}
-		fixes = append(fixes, fix)
+		acts = append(acts, fix)
 	}
 	if f.Booleans != nil {
 		fix := Fix{Check: devicesCheck, Found: "SELinux keeps containers from devices: applies to every container here"}
 		for _, b := range f.Booleans {
 			fix.Commands = append(fix.Commands, []string{"setsebool", "-P", b, "on"})
 		}
-		fixes = append(fixes, fix)
+		acts = append(acts, fix)
+	}
+	fixes := found(f.Lines)
+	if acts != nil {
+		fixes = append(fixes, found(f.Gives)...)
+	}
+	return append(fixes, acts...)
+}
+
+// found returns a Devices fix for each of lines, which only says it.
+func found(lines []string) []Fix {
+	var fixes []Fix
+	for _, line := range lines {
+		fixes = append(fixes, Fix{Check: devicesCheck, Found: line})
 	}
 	return fixes
 }

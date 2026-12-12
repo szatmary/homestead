@@ -77,15 +77,16 @@ func TestDeviceFixes(t *testing.T) {
 		toolkit = "install NVIDIA's container toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
 	)
 	full := devices.Fix{
-		Lines:    []string{"gpu: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)", "sdr: not plugged in here"},
+		Gives:    []string{"gpu: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"},
+		Lines:    []string{"sdr: not plugged in here"},
 		Rules:    []byte("# the rules\n"),
 		Trigger:  []string{gpu},
 		Revoke:   []string{"/dev/bus/usb/001/004"},
 		CDI:      []string{uuid},
 		Booleans: []string{"container_use_devices", "container_use_dri_devices"},
-		Given:    1,
 	}
-	lines := []Fix{{Check: "Devices", Found: full.Lines[0]}, {Check: "Devices", Found: full.Lines[1]}}
+	lines := []Fix{{Check: "Devices", Found: full.Lines[0]}}
+	gives := []Fix{{Check: "Devices", Found: full.Gives[0]}}
 	aclByApt := Fix{Check: "Devices", Found: "setfacl is not installed", Commands: [][]string{
 		{"apt-get", "update"},
 		{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "acl"},
@@ -114,15 +115,16 @@ func TestDeviceFixes(t *testing.T) {
 		want                []Fix
 	}{
 		{"no group", full, debian, false, false, false, []Fix{{Check: "Devices", Found: "no group homestead-devices", ByHand: "sudo homestead install"}}},
-		{"everything", full, debian, true, false, true, slices.Concat(lines, []Fix{aclByApt, rules, cdi, selinux})},
-		{"by hand", full, arch, true, false, false, slices.Concat(lines, []Fix{aclByHand, rules, cdiByHand, selinux})},
-		{"setfacl here", full, debian, true, true, true, slices.Concat(lines, []Fix{rules, cdi, selinux})},
-		{"lines alone", devices.Fix{Lines: full.Lines}, debian, true, false, false, lines},
-		{"the rules file right", devices.Fix{Trigger: full.Trigger, Given: 1}, debian, true, true, true, []Fix{{
+		{"everything", full, debian, true, false, true, slices.Concat(lines, gives, []Fix{aclByApt, rules, cdi, selinux})},
+		{"by hand", full, arch, true, false, false, slices.Concat(lines, gives, []Fix{aclByHand, rules, cdiByHand, selinux})},
+		{"setfacl here", full, debian, true, true, true, slices.Concat(lines, gives, []Fix{rules, cdi, selinux})},
+		{"lines alone", devices.Fix{Gives: full.Gives, Lines: full.Lines}, debian, true, false, false, lines},
+		{"gives alone", devices.Fix{Gives: full.Gives}, debian, true, false, false, nil},
+		{"the rules file right", devices.Fix{Gives: full.Gives, Trigger: full.Trigger}, debian, true, true, true, slices.Concat(gives, []Fix{{
 			Check: "Devices", Found: "rules for 1 shared devices", Commands: rules.Commands[:2],
-		}}},
+		}})},
 		{"a revoke without setfacl", devices.Fix{Revoke: full.Revoke}, debian, true, false, true, []Fix{aclByApt, {
-			Check: "Devices", Found: "rules for 0 shared devices", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
+			Check: "Devices", Found: "access left on unshared devices", Commands: [][]string{rules.Commands[0], rules.Commands[2]},
 		}}},
 		{"nothing", devices.Fix{}, debian, true, false, false, nil},
 	} {

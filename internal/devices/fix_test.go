@@ -60,17 +60,14 @@ ACTION!="remove", ENV{DEVNAME}=="?*", SUBSYSTEM=="usb|tty|video4linux|sound|dvb|
 	if string(f.Rules) != want {
 		t.Errorf("the rules are\n%s\nwant\n%s", f.Rules, want)
 	}
-	wantLines := []string{
+	wantGives := []string{
 		"amd: give Homestead's containers the AMD GPU (pci0000:00/0000:00:01.1/0000:03:00.0)",
 		"gpu: give Homestead's containers the Intel GPU (pci0000:00/0000:00:02.0)",
 		"sdr: give Homestead's containers the RTL2838UHIDIR (0bda:2838, serial 00000001)",
 		"uart: give Homestead's containers the USB Serial (1a86:7523, port 1-1.4)",
 	}
-	if !slices.Equal(f.Lines, wantLines) {
-		t.Errorf("Lines = %q, want %q", f.Lines, wantLines)
-	}
-	if f.Given != 4 {
-		t.Errorf("Given = %d, want 4", f.Given)
+	if !slices.Equal(f.Gives, wantGives) || f.Lines != nil {
+		t.Errorf("Gives = %q, Lines = %q; want %q, and no line", f.Gives, f.Lines, wantGives)
 	}
 
 	// A path share gives its device's own subsystems.
@@ -112,8 +109,8 @@ func TestPlanFixRefusesRefusedDevice(t *testing.T) {
 		bad,
 	}
 	f := PlanFix(shares, []Device{disk, keyboard, quoted}, noACLs(), nil)
-	if f.Rules != nil || f.Trigger != nil || f.Given != 0 {
-		t.Errorf("a refused device got rules %q, triggers %q, and counts as given %d times", f.Rules, f.Trigger, f.Given)
+	if f.Rules != nil || f.Trigger != nil || f.Gives != nil {
+		t.Errorf("a refused device got rules %q, triggers %q, and gives %q", f.Rules, f.Trigger, f.Gives)
 	}
 	if want := []string{"disk: can't be shared: a disk", "keys: can't be shared: a keyboard or mouse", "sdr: a bad serial number"}; !slices.Equal(f.Lines, want) {
 		t.Errorf("Lines = %q, want %q", f.Lines, want)
@@ -200,7 +197,7 @@ func TestPlanFixCDIOnlyGPU(t *testing.T) {
 	h := noACLs()
 	h.CDI = "GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
 	f := PlanFix([]Share{{Name: "nv", Node: nodeA, Path: nvidia.Path, Many: true}}, []Device{nvidia}, h, nil)
-	if want := []string{"nv: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"}; f.Rules != nil || f.Trigger != nil || f.CDI != nil || !slices.Equal(f.Lines, want) {
+	if want := []string{"nv: give Homestead's containers the NVIDIA GPU (pci0000:00/0000:00:01.0/0000:01:00.0)"}; f.Rules != nil || f.Trigger != nil || f.CDI != nil || !slices.Equal(f.Gives, want) {
 		t.Errorf("PlanFix = %+v, want no rule, nothing to do, and the line %q", f, want)
 	}
 }
@@ -217,12 +214,11 @@ func TestPlanFixUnreadableACL(t *testing.T) {
 	}
 	f := PlanFix([]Share{{Name: "gpu", Node: nodeA, Path: intelGPU.Path, Many: true}}, []Device{gpiochip, intelGPU}, h, nil)
 	want := []string{
-		"gpu: give Homestead's containers the Intel GPU (pci0000:00/0000:00:02.0)",
 		"can't read /dev/dri/renderD128's ACL: permission denied",
 		"can't read /dev/gpiochip0's ACL: permission denied",
 	}
-	if !slices.Equal(f.Lines, want) {
-		t.Errorf("Lines = %q, want %q", f.Lines, want)
+	if !slices.Equal(f.Lines, want) || len(f.Gives) != 1 {
+		t.Errorf("Lines = %q, Gives = %q; want %q, and the GPU given", f.Lines, f.Gives, want)
 	}
 }
 
