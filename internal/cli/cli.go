@@ -132,8 +132,9 @@ type Env struct {
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
-	// WriteFile is os.WriteFile, by which homestead fix writes the files its
-	// fixes hold.
+	// WriteFile writes a file whole, with exactly the mode it is given,
+	// which an earlier file's mode doesn't change: homestead fix writes the
+	// files its fixes hold by it.
 	WriteFile func(path string, text []byte, mode fs.FileMode) error
 }
 

@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -84,8 +85,35 @@ func toolEnv() cli.Env {
 		FS:         os.DirFS("/"),
 		ACL:        devices.ReadACL,
 		LookPath:   exec.LookPath,
-		WriteFile:  os.WriteFile,
+		WriteFile:  writeFile,
 	}
+}
+
+// writeFile writes text to the file at path whole, with exactly mode, which
+// neither the umask nor the mode of a file there before changes: it writes a
+// file beside it, whose name doesn't end as path's does, gives it mode, and
+// renames it over path.
+func writeFile(path string, text []byte, mode fs.FileMode) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(f.Name()))
+		}
+	}()
+	_, err = f.Write(text)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // runCommand runs the command that args is, with its output on out, and
