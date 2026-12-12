@@ -147,12 +147,12 @@ func containerKeys(file []byte) []string {
 // its processes have too, and an AddDevice= line for each value, in order.
 func TestRenderDevices(t *testing.T) {
 	const gpu = "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
-	got := render([]byte("[Container]\nImage=x\n"), "a", testDataDir, nil, []string{gpu, "/dev/dri/renderD128"}, 1)
+	got := render([]byte("[Container]\nImage=x\n"), "a", testDataDir, nil, []string{gpu, "/dev/bus/usb/001/004"}, 1)
 	want := []string{
 		"UserNS=auto:gidmapping=1023:1:1",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb --group-add=1023",
 		"AddDevice=" + gpu,
-		"AddDevice=/dev/dri/renderD128",
+		"AddDevice=/dev/bus/usb/001/004",
 	}
 	if keys := containerKeys(got); !slices.Equal(keys, want) {
 		t.Errorf("render's [Container] keys are\n%s\nwant\n%s\nin:\n%s", strings.Join(keys, "\n"), strings.Join(want, "\n"), got)

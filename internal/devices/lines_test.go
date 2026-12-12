@@ -20,10 +20,11 @@ func TestLinesSerial(t *testing.T) {
 	}
 }
 
-// An NVIDIA GPU's CDI name comes first, then its render node.
+// An NVIDIA GPU's CDI name is all it gets: the CDI spec gives its nodes, and
+// a second AddDevice= of one makes runc fail to create it.
 func TestLinesNvidia(t *testing.T) {
 	d := Device{Kind: KindGPU, CDI: "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d", Nodes: []Node{{"/dev/dri/renderD128", "drm"}}}
-	want := []string{"nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d", "/dev/dri/renderD128"}
+	want := []string{"nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"}
 	if got := Lines(Share{Name: "gpu"}, d); !slices.Equal(got, want) {
 		t.Errorf("Lines = %q, want %q", got, want)
 	}

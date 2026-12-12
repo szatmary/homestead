@@ -3,14 +3,15 @@ package devices
 import "fmt"
 
 // Lines returns the AddDevice= values that give a container d, the device s
-// shares: an NVIDIA GPU's CDI name first; then each node, at its host path,
-// but for serial ports, which are at /dev/<share>, or at /dev/<share>-<i>,
-// in order, when there are several, so that a replug doesn't move them.
+// shares: an NVIDIA GPU's CDI name alone, as its CDI spec gives the nodes;
+// otherwise each node, at its host path, but for serial ports, which are at
+// /dev/<share>, or at /dev/<share>-<i>, in order, when there are several, so
+// that a replug doesn't move them.
 func Lines(s Share, d Device) []string {
-	var lines []string
 	if d.CDI != "" {
-		lines = append(lines, d.CDI)
+		return []string{d.CDI}
 	}
+	var lines []string
 	ports := 0
 	for _, n := range d.Nodes {
 		if n.Subsystem == "tty" {
