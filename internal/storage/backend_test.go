@@ -142,8 +142,8 @@ func TestStaleHandleFails(t *testing.T) {
 	}
 }
 
-// A file opened to write can be read too: the client's write-back cache reads
-// around partial writes.
+// A file opened to write can be read too: the flags don't say whether it is
+// read as well.
 func TestWriteOnlyOpensReadWrite(t *testing.T) {
 	f, dir := testFolder(t, 1)
 	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("hello"), 0o644); err != nil {

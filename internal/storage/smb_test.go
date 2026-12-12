@@ -73,26 +73,16 @@ func TestShareAttr(t *testing.T) {
 		directory = 0x10
 	)
 	file := &smb2.FileStat{LastAccessTime: mtime.Add(time.Hour), LastWriteTime: mtime, ChangeTime: mtime.Add(time.Minute), EndOfFile: 1000, AllocationSize: 4096, FileName: "a"}
-	got := shareAttr("movies/a", file)
-	if got.GetMode() != syscall.S_IFREG|0o755 || got.GetSize() != 1000 || got.GetBlocks() != 8 || got.GetNlink() != 1 {
-		t.Errorf("a file's attributes %v, want mode 0100755, size 1000, 8 blocks, 1 link", got)
+	got := shareAttr(file)
+	if got.GetMode() != syscall.S_IFREG|0o755 || got.GetSize() != 1000 || got.GetBlocks() != 8 || got.GetNlink() != 1 || got.GetIno() != 0 {
+		t.Errorf("a file's attributes %v, want mode 0100755, size 1000, 8 blocks, 1 link, and no inode number", got)
 	}
 	if got.GetMtimeUnixNano() != mtime.UnixNano() || got.GetAtimeUnixNano() != mtime.Add(time.Hour).UnixNano() || got.GetCtimeUnixNano() != mtime.Add(time.Minute).UnixNano() {
 		t.Errorf("a file's times %v, want the share's", got)
 	}
-	if again := shareAttr("movies/a", file); again.GetIno() != got.GetIno() {
-		t.Errorf("one path has inodes %d and %d, want one", got.GetIno(), again.GetIno())
-	}
-	if other := shareAttr("movies/b", file); other.GetIno() == got.GetIno() {
-		t.Errorf("two paths share inode %d", got.GetIno())
-	}
 	dir := &smb2.FileStat{FileAttributes: directory | readOnly, FileName: "a"}
-	gotDir := shareAttr("movies/a", dir)
-	if gotDir.GetMode() != syscall.S_IFDIR|0o555 {
+	if gotDir := shareAttr(dir); gotDir.GetMode() != syscall.S_IFDIR|0o555 {
 		t.Errorf("a read-only folder's mode %o, want %o", gotDir.GetMode(), syscall.S_IFDIR|0o555)
-	}
-	if gotDir.GetIno() == got.GetIno() {
-		t.Errorf("a folder at a file's path has the file's inode %d", got.GetIno())
 	}
 }
 

@@ -46,3 +46,9 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
 )
+
+// A copy of go-smb2 with two changes, each marked "Homestead:": every file
+// is opened sharing read, write and delete, so a file open on a share can be
+// removed or renamed as on Linux, and File.Chtimes sets times through a
+// handle. The library offers neither.
+replace github.com/cloudsoda/go-smb2 => ./third_party/go-smb2

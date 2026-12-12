@@ -33,6 +33,9 @@ import (
 // which is safe because the storage-client alone changes a Local folder. A
 // shared one, a Remote folder, which other machines change too, keeps
 // nothing: each stat asks its share.
+//
+// The kernel holds back no writes either: it has no write-back cache, so
+// each write reaches the folder before write(2) returns.
 
 // errNotLinux is the error of a mount anywhere but Linux.
 var errNotLinux = errors.New("storage: folders mount only on Linux")
@@ -43,9 +46,8 @@ var errNotLinux = errors.New("storage: folders mount only on Linux")
 const sharedEntryTimeout = time.Second
 
 // mountFUSE mounts files at dir, an empty folder, and serves it until it is
-// unmounted. A shared folder, which other machines change too, gets no
-// write-back cache, and its names are kept only for sharedEntryTimeout.
-// go-fuse's own complaints go to log.
+// unmounted. A shared folder, which other machines change too, has its names
+// kept only for sharedEntryTimeout. go-fuse's own complaints go to log.
 func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errNotLinux
@@ -67,11 +69,6 @@ func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fu
 			Name:          "homestead",
 			Logger:        logger,
 		},
-	}
-	// The kernel caches a Local folder's writes, and sends them on, or at a
-	// sync: with one client per folder, no one else could see them sooner.
-	if !shared {
-		options.ExtraCapabilities |= fuse.CAP_WRITEBACK_CACHE
 	}
 	server, err := fs.Mount(dir, &fsNode{files: files, shared: shared}, options)
 	if err != nil {
@@ -152,18 +149,6 @@ func (n *fsNode) recall() *pb.FileAttr {
 }
 
 func (n *fsNode) forget() { n.remember(nil) }
-
-// grow records a write that may have made the file longer. The kernel keeps
-// the times itself, with its write-back cache.
-func (n *fsNode) grow(end uint64) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.cached != nil && end > n.cached.GetSize() {
-		grown := proto.CloneOf(n.cached)
-		grown.Size = end
-		n.cached = grown
-	}
-}
 
 // forgetChild forgets the attributes of the child called name, whose link
 // count or ctime an operation changes.
@@ -249,7 +234,9 @@ func (n *fsNode) do(req *pb.FileCallRequest) (*pb.FileCallResponse, syscall.Errn
 	return resp, syscall.Errno(resp.GetErrno())
 }
 
-// fill sets out to a, owned by the caller ctx names.
+// fill sets out to a, owned by the caller ctx names. go-fuse gives a file
+// the folder numbers no other number than its own, and numbers one it
+// doesn't (newChild).
 func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 	out.Ino = a.GetIno()
 	out.Size = a.GetSize()
@@ -266,19 +253,31 @@ func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 	out.Uid, out.Gid = caller.Uid, caller.Gid
 }
 
-// newChild returns the inode of a, which go-fuse may hold already, and
-// remembers a on it.
-func (n *fsNode) newChild(ctx context.Context, a *pb.FileAttr) *fs.Inode {
-	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
+// newChild returns the inode of n's child called name, whose attributes are
+// a, and remembers a on it. A file the folder numbers, as a Local one, is the
+// inode go-fuse holds for its number, if any. One it gives no number, as a
+// share's, is the inode n holds under name already, if it is of the same
+// type, so that it keeps its number while the kernel knows it; otherwise a
+// new one, which go-fuse numbers. A name's file is never the inode of
+// another name's, as a number made from the path would be after a rename.
+func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fs.Inode {
+	typ := a.GetMode() & syscall.S_IFMT
+	if a.GetIno() == 0 {
+		if child := n.GetChild(name); child != nil && child.StableAttr().Mode == typ {
+			child.Operations().(*fsNode).remember(a)
+			return child
+		}
+	}
+	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
 	child.Operations().(*fsNode).remember(a)
 	return child
 }
 
-// entry answers an operation that made or found a child with resp's
-// attributes.
-func (n *fsNode) entry(ctx context.Context, resp *pb.FileCallResponse, out *fuse.EntryOut) *fs.Inode {
+// entry answers an operation that made or found n's child called name with
+// resp's attributes.
+func (n *fsNode) entry(ctx context.Context, name string, resp *pb.FileCallResponse, out *fuse.EntryOut) *fs.Inode {
 	fill(ctx, resp.GetAttr(), &out.Attr)
-	return n.newChild(ctx, resp.GetAttr())
+	return n.newChild(ctx, name, resp.GetAttr())
 }
 
 func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -290,7 +289,7 @@ func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, resp, out), 0
+	return n.entry(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
@@ -389,7 +388,7 @@ func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uin
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	child := n.entry(ctx, resp, out)
+	child := n.entry(ctx, name, resp, out)
 	return child, child.Operations().(*fsNode).newHandle(resp.GetHandle()), 0, 0
 }
 
@@ -403,7 +402,7 @@ func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, resp, out), 0
+	return n.entry(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Unlink(_ context.Context, name string) syscall.Errno {
@@ -466,7 +465,7 @@ func (n *fsNode) Link(ctx context.Context, target fs.InodeEmbedder, name string,
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, resp, out), 0
+	return n.entry(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -479,7 +478,7 @@ func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.Ent
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, resp, out), 0
+	return n.entry(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Readlink(context.Context) ([]byte, syscall.Errno) {
@@ -550,12 +549,12 @@ func (h *fsHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadRes
 }
 
 func (h *fsHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	// A write changes the file's size and times, which the next stat reads.
+	h.n.forget()
 	resp, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
 	if errno != 0 {
-		h.n.forget()
 		return 0, errno
 	}
-	h.n.grow(uint64(off) + uint64(resp.GetWritten()))
 	return resp.GetWritten(), 0
 }
 

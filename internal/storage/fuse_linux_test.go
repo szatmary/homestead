@@ -35,12 +35,19 @@ func needFUSE(t *testing.T) {
 // returns the directory.
 func mountTest(t *testing.T, files fileServer) string {
 	t.Helper()
+	return mountAs(t, files, false)
+}
+
+// mountAs mounts files at a new directory until the end of the test, shared
+// as a Remote folder is, or not, and returns the directory.
+func mountAs(t *testing.T, files fileServer, shared bool) string {
+	t.Helper()
 	needFUSE(t)
 	dir := filepath.Join(t.TempDir(), "mnt")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(dir, files, false, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(dir, files, shared, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +57,86 @@ func mountTest(t *testing.T, files fileServer) string {
 		}
 	})
 	return dir
+}
+
+// unnumbered serves its folder's files with no inode numbers, as a share
+// does.
+type unnumbered struct{ fileServer }
+
+func (u unnumbered) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	resp := u.fileServer.call(req)
+	if resp.Attr != nil {
+		resp.Attr.Ino = 0
+	}
+	return resp
+}
+
+// inoOf returns the inode number of the file at path.
+func inoOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Sys().(*syscall.Stat_t).Ino
+}
+
+// Each write reaches the folder before write(2) returns, with nothing held
+// back for a sync or a close, and the next stat shows its size and time.
+func TestWritesReachTheFolderAtOnce(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	mnt := mountTest(t, folder)
+	file, err := os.Create(filepath.Join(mnt, "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if _, err := file.WriteString("written"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "file")); err != nil || string(got) != "written" {
+		t.Errorf("before a sync or a close, the folder's file holds %q, %v; want \"written\"", got, err)
+	}
+	after, err := os.Stat(filepath.Join(mnt, "file"))
+	if err != nil || after.Size() != 7 || !after.ModTime().After(before.ModTime()) {
+		t.Errorf("after the write, stat = %v, %v; want 7 bytes, modified after %v", after, err, before.ModTime())
+	}
+}
+
+// In a folder that gives no inode numbers, as a share, each name opens its
+// own file after the names are moved round as logs are rotated, and a file
+// keeps its inode number as the kernel looks its name up again.
+func TestUnnumberedFilesFollowTheirNames(t *testing.T) {
+	f, _ := testFolder(t, 1)
+	mnt := mountAs(t, unnumbered{f}, true)
+	at := func(name string) string { return filepath.Join(mnt, name) }
+	for name, text := range map[string]string{"log": "newest", "log.1": "older"} {
+		if err := os.WriteFile(at(name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ino := inoOf(t, at("log"))
+	time.Sleep(sharedEntryTimeout + 100*time.Millisecond)
+	if again := inoOf(t, at("log")); again != ino {
+		t.Errorf("looked up again, log has inode %d, was %d", again, ino)
+	}
+	if err := errors.Join(os.Rename(at("log.1"), at("log.2")), os.Rename(at("log"), at("log.1"))); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(sharedEntryTimeout + 100*time.Millisecond)
+	for name, want := range map[string]string{"log.1": "newest", "log.2": "older"} {
+		if got, err := os.ReadFile(at(name)); err != nil || string(got) != want {
+			t.Errorf("%s holds %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if inoOf(t, at("log.1")) == inoOf(t, at("log.2")) {
+		t.Error("log.1 and log.2 have one inode number")
+	}
 }
 
 func ownerOf(t *testing.T, path string) (uid, gid uint32) {
@@ -84,10 +171,9 @@ func TestMountOwnerIsCaller(t *testing.T) {
 	}
 }
 
-// A file unlinked while open keeps attributes of its own: fchmod, futimens
-// and the times the write-back cache sends at close reach the open file,
-// never the folder; and reopening it by /proc fails, rather than open the
-// folder.
+// A file unlinked while open keeps attributes of its own: fchmod and
+// futimens reach the open file, never the folder; and reopening it by /proc
+// fails, rather than open the folder.
 func TestUnlinkedOpenFile(t *testing.T) {
 	folder, dir := testFolder(t, 1)
 	mnt := mountTest(t, folder)

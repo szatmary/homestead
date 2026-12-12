@@ -270,7 +270,7 @@ func typeBits(mode os.FileMode) uint32 {
 }
 
 // openFlags are the open(2) flags of flags. A file opened to write is opened
-// to read too, for the client's write-back cache.
+// to read too: the flags don't say whether it is read as well.
 func openFlags(flags *pb.FileOpenFlags) int {
 	f := os.O_RDONLY
 	if flags.GetWrite() {

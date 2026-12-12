@@ -2,9 +2,9 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"os"
@@ -58,9 +58,8 @@ type shareFolder struct {
 // shareFile is a file open in a share.
 type shareFile struct {
 	*smb2.File
-	path   string // in the share, as the folder names it (shareFolder.at)
-	sync   bool   // each write is flushed: O_SYNC or O_DSYNC
-	append bool   // each write goes to the end: O_APPEND
+	sync   bool // each write is flushed: O_SYNC or O_DSYNC
+	append bool // each write goes to the end: O_APPEND
 }
 
 var _ fileServer = (*shareFolder)(nil)
@@ -223,7 +222,7 @@ func (f *shareFolder) lstat(p string) (*pb.FileAttr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return shareAttr(at, info), nil
+	return shareAttr(info), nil
 }
 
 func (f *shareFolder) fstat(fh uint64) (*pb.FileAttr, error) {
@@ -235,7 +234,7 @@ func (f *shareFolder) fstat(fh uint64) (*pb.FileAttr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return shareAttr(file.path, info), nil
+	return shareAttr(info), nil
 }
 
 // setattr changes the size and the times of the file open under fh, or, when
@@ -252,8 +251,7 @@ func (f *shareFolder) setattr(p string, fh uint64, sa *pb.FileSetattr) (*pb.File
 				return nil, err
 			}
 		}
-		// SMB sets times by path: the name the file was opened under.
-		if err := f.chtimes(file.path, sa); err != nil {
+		if err := chtimes(sa, file.Stat, file.Chtimes); err != nil {
 			return nil, err
 		}
 		return f.fstat(fh)
@@ -267,21 +265,24 @@ func (f *shareFolder) setattr(p string, fh uint64, sa *pb.FileSetattr) (*pb.File
 			return nil, err
 		}
 	}
-	if err := f.chtimes(at, sa); err != nil {
+	stat := func() (os.FileInfo, error) { return f.conn.Share.Lstat(at) }
+	set := func(atime, mtime time.Time) error { return f.conn.Share.Chtimes(at, atime, mtime) }
+	if err := chtimes(sa, stat, set); err != nil {
 		return nil, err
 	}
 	return f.lstat(p)
 }
 
-// chtimes sets the times sa asks for of the file at at, in the share. SMB
-// sets both at once, so a time sa leaves out is read first, and kept.
-func (f *shareFolder) chtimes(at string, sa *pb.FileSetattr) error {
+// chtimes sets the times sa asks for with set, of a file whose attributes
+// stat reads: SMB sets both at once, so a time sa leaves out is read first,
+// and kept.
+func chtimes(sa *pb.FileSetattr, stat func() (os.FileInfo, error), set func(atime, mtime time.Time) error) error {
 	if sa.AtimeUnixNano == nil && sa.MtimeUnixNano == nil {
 		return nil
 	}
 	var atime, mtime time.Time
 	if sa.AtimeUnixNano == nil || sa.MtimeUnixNano == nil {
-		info, err := f.conn.Share.Lstat(at)
+		info, err := stat()
 		if err != nil {
 			return err
 		}
@@ -294,7 +295,7 @@ func (f *shareFolder) chtimes(at string, sa *pb.FileSetattr) error {
 	if sa.MtimeUnixNano != nil {
 		mtime = time.Unix(0, sa.GetMtimeUnixNano())
 	}
-	return f.conn.Share.Chtimes(at, atime, mtime)
+	return set(atime, mtime)
 }
 
 func (f *shareFolder) readdir(p string) ([]*pb.FileDirEntry, error) {
@@ -306,9 +307,11 @@ func (f *shareFolder) readdir(p string) ([]*pb.FileDirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*pb.FileDirEntry, len(infos))
-	for i, info := range infos {
-		out[i] = &pb.FileDirEntry{Name: info.Name(), Mode: typeBits(info.Mode())}
+	out := make([]*pb.FileDirEntry, 0, len(infos))
+	for _, info := range infos {
+		if !strings.HasPrefix(info.Name(), removedPrefix) {
+			out = append(out, &pb.FileDirEntry{Name: info.Name(), Mode: typeBits(info.Mode())})
+		}
 	}
 	return out, nil
 }
@@ -344,9 +347,9 @@ func (f *shareFolder) open(p string, flags *pb.FileOpenFlags, create bool) (uint
 		if err != nil {
 			return 0, nil, errors.Join(err, file.Close())
 		}
-		attr = shareAttr(at, info)
+		attr = shareAttr(info)
 	}
-	fh := f.files.keep(&shareFile{File: file, path: at, sync: flags.GetSync() || flags.GetDsync(), append: flags.GetAppend()})
+	fh := f.files.keep(&shareFile{File: file, sync: flags.GetSync() || flags.GetDsync(), append: flags.GetAppend()})
 	return fh, attr, nil
 }
 
@@ -417,16 +420,42 @@ func (f *shareFolder) mkdir(p string) (*pb.FileAttr, error) {
 	return f.lstat(p)
 }
 
-// remove removes the file or empty folder at p.
+// removedPrefix starts the name a file is given as it is removed: a machine
+// keeps the name of a file removed while it is open until it is closed, and
+// no file of that name could be made meanwhile. Readdir leaves such names
+// out.
+const removedPrefix = ".homestead-removed-"
+
+// remove removes the file or empty folder at p. A file is given a name of
+// its own first (removedPrefix), so that its name is free at once, as on
+// Linux, even while it is open: the machine removes it once it is closed.
+// If it isn't removed then, it gets its name back.
 func (f *shareFolder) remove(p string) error {
 	at, err := f.at(p)
 	if err != nil {
 		return err
 	}
-	return f.conn.Share.Remove(at)
+	info, err := f.conn.Share.Lstat(at)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return f.conn.Share.Remove(at)
+	}
+	removed := path.Join(path.Dir(at), removedPrefix+rand.Text())
+	if err := f.conn.Share.Rename(at, removed); err != nil {
+		return err
+	}
+	if err := f.conn.Share.Remove(removed); err != nil {
+		return errors.Join(err, f.conn.Share.Rename(removed, at))
+	}
+	return nil
 }
 
-// rename renames, replacing a file at the new path.
+// rename renames, replacing a file at the new path. A machine refuses to
+// replace a file that is open, as Windows does: the file is removed then, as
+// remove does, and the rename made again. Unlike Linux's, that replacement
+// isn't atomic: for a moment, nothing has the new name.
 func (f *shareFolder) rename(oldPath, newPath string) error {
 	from, err := f.at(oldPath)
 	if err != nil {
@@ -434,6 +463,16 @@ func (f *shareFolder) rename(oldPath, newPath string) error {
 	}
 	to, err := f.at(newPath)
 	if err != nil {
+		return err
+	}
+	err = f.conn.Share.Rename(from, to)
+	if !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	if info, statErr := f.conn.Share.Lstat(to); statErr != nil || info.IsDir() {
+		return err
+	}
+	if err := f.remove(newPath); err != nil {
 		return err
 	}
 	return f.conn.Share.Rename(from, to)
@@ -475,12 +514,11 @@ func (f *shareFolder) statfs() (*pb.FileStatfs, error) {
 	}, nil
 }
 
-// shareAttr is the attributes of info, the file at at in the share, as
-// go-smb2 gives them. SMB gives a path no inode number, so it is a hash of
-// the path and the file's type. Every file and folder has mode 0755, as
-// Linux's own SMB client shows them, or 0555 if the machine marks it
-// read-only.
-func shareAttr(at string, info os.FileInfo) *pb.FileAttr {
+// shareAttr is the attributes of info, a file in the share, as go-smb2 gives
+// them. They have no inode number: go-fuse numbers each file (newChild).
+// Every file and folder has mode 0755, as Linux's own SMB client shows them,
+// or 0555 if the machine marks it read-only.
+func shareAttr(info os.FileInfo) *pb.FileAttr {
 	st := info.Sys().(*smb2.FileStat)
 	typ := typeBits(info.Mode())
 	perm := uint32(0o755)
@@ -491,7 +529,6 @@ func shareAttr(at string, info os.FileInfo) *pb.FileAttr {
 		perm = 0o777
 	}
 	return &pb.FileAttr{
-		Ino:           inoOf(at, typ),
 		Size:          uint64(st.EndOfFile),
 		Blocks:        uint64(st.AllocationSize+511) / 512,
 		Mode:          typ | perm,
@@ -500,18 +537,6 @@ func shareAttr(at string, info os.FileInfo) *pb.FileAttr {
 		MtimeUnixNano: st.LastWriteTime.UnixNano(),
 		CtimeUnixNano: st.ChangeTime.UnixNano(),
 	}
-}
-
-// inoOf is the inode number of the file at at, of type typ: a hash of both,
-// so that a path whose file is replaced by a folder gets a new one. 0 and 1
-// are go-fuse's: none, and the root.
-func inoOf(at string, typ uint32) uint64 {
-	h := fnv.New64a()
-	fmt.Fprintf(h, "%o %s", typ, at)
-	if ino := h.Sum64(); ino > 1 {
-		return ino
-	}
-	return 2
 }
 
 // The NT status codes ([MS-ERREF] 2.3.1) that answer a share operation
