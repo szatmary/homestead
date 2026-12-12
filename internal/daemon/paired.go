@@ -515,7 +515,9 @@ func (c *Core) preparePaired(ctx context.Context, p records.Paired, paths []stri
 	return nil
 }
 
-// erasePaired has p's node delete its folders, and then deletes p.
+// erasePaired has p's node delete its folders, and then deletes p. The node
+// waits for p's mark for deletion, which reaches it a moment after this
+// node wrote it (storage.Server.Erase).
 func (c *Core) erasePaired(ctx context.Context, p records.Paired) error {
 	service, err := c.pairedServiceOf(p.Node)
 	if err != nil {

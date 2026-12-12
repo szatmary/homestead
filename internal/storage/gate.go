@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -24,6 +25,13 @@ const TakeoverAfter = 30 * time.Second
 // breaks as a renewed certificate closes the node's connections, or as its
 // network blips; neither restarts its containers.
 const holdGrace = 10 * time.Second
+
+// markWait is how long an Erase waits for the record's mark for deletion to
+// reach this node: the leader asks as soon as it has written the mark, which
+// reaches this node a moment later. It is shorter than the leader's call, 10
+// seconds, so that a mark that lags longer is refused, saying so, and asked
+// for again at the leader's next housekeeping.
+const markWait = 5 * time.Second
 
 // Folder is a paired storage record that this node keeps: one container's
 // folders, one for each path in the container.
@@ -53,6 +61,10 @@ var (
 	errResumed     = errors.New("storage: resumed by another Hold stream")
 	errBroken      = errors.New("storage: the hold's stream broke, and no Hold resumed it in time")
 )
+
+// errNotMarked is why the gate refuses to let a record's folders be deleted
+// while its view doesn't mark it for deletion.
+var errNotMarked = errors.New("isn't marked for deletion")
 
 // Gate admits one node at a time to each paired storage record this node
 // keeps: the node the container is assigned to, once the node that held the
@@ -339,13 +351,35 @@ func (g *Gate) erasable(id uuid.UUID) (Folder, error) {
 	case !ok:
 		return Folder{}, fmt.Errorf("storage: no paired storage %s here", id)
 	case !f.Erase:
-		return Folder{}, fmt.Errorf("storage: paired storage %s isn't marked for deletion", id)
+		return Folder{}, fmt.Errorf("storage: paired storage %s %w", id, errNotMarked)
 	case g.local[id]:
 		return Folder{}, fmt.Errorf("storage: paired storage %s is held by this node", id)
 	case g.holds[id] != nil:
 		return Folder{}, fmt.Errorf("storage: paired storage %s is held by node %s", id, g.holds[id].node)
 	}
 	return f, nil
+}
+
+// awaitErasable returns record id once this node may delete its folders
+// (erasable). While its view doesn't mark the record for deletion, it waits
+// for the mark, for markWait at most, or until ctx ends: the leader asks as
+// soon as it has written the mark.
+func (g *Gate) awaitErasable(ctx context.Context, id uuid.UUID) (Folder, error) {
+	giveUp := g.clock.After(markWait)
+	for {
+		changed := g.changes()
+		f, err := g.erasable(id)
+		if !errors.Is(err, errNotMarked) {
+			return f, err
+		}
+		select {
+		case <-changed:
+		case <-giveUp:
+			return Folder{}, err
+		case <-ctx.Done():
+			return Folder{}, err
+		}
+	}
 }
 
 // changes returns a channel that closes at the gate's next change, the

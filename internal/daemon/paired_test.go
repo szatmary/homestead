@@ -729,6 +729,54 @@ func TestTendPairedPreparesAndRecordsCreated(t *testing.T) {
 	}
 }
 
+// The leader asks a record's node to delete its folders as soon as it has
+// written the mark, which reaches the node a moment later: the node waits
+// for the mark, and the deletion succeeds on its first try, logging nothing.
+func TestTendPairedErasesOnceTheMarkArrives(t *testing.T) {
+	dir := shortDir(t)
+	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.paired.seed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	rec := &pb.PairedRecord{Container: "web", NodeId: core.ID().String(), Created: []string{"/data"}}
+	writePaired(t, core, id, rec)
+	unmarked := pairedView(core.ID(), nil, pairedOf(t, core))
+	if err := os.MkdirAll(nodefiles.PairedFolder(dir, "web", id, "/data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec.Erase = true
+	writePaired(t, core, id, rec)
+	core.gate.SetView(unmarked) // the mark hasn't reached the node yet
+
+	job := core.newHousekeepingJob("paired storage", true, func(ctx context.Context) error { return core.tendPaired(ctx, core.Store()) })
+	lines.Take()
+	ran := make(chan struct{})
+	go func() {
+		job.runOnce(t.Context())
+		close(ran)
+	}()
+	select {
+	case <-ran:
+		t.Fatalf("the erasure ended before the mark reached the node; logged %q", lines.Take())
+	case <-time.After(time.Second):
+	}
+	if err := core.reloadWorkloads(); err != nil { // the mark arrives
+		t.Fatal(err)
+	}
+	<-ran
+	lines.Want(t)
+	if ps := pairedOf(t, core); len(ps) != 0 {
+		t.Errorf("after the erasure, the paired records are %+v, want none", ps)
+	}
+	if _, err := os.Stat(nodefiles.PairedRecordDir(dir, "web", id)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after the erasure, the record's folder: %v; want it gone", err)
+	}
+}
+
 // A record marked for erasure has its folders deleted on its node, and is
 // then deleted. One its node refuses to erase, as before its gate is ready,
 // stays, and the refusal is the run's error.
