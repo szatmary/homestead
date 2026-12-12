@@ -9,13 +9,15 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_homestead_v1_public } from "./public_pb";
 import type { Device, DiskEncryption, WorkloadState } from "./records_pb";
 import { file_homestead_v1_records } from "./records_pb";
+import type { ShareLogin } from "./storage_pb";
+import { file_homestead_v1_storage } from "./storage_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file homestead/v1/peer.proto.
  */
 export const file_homestead_v1_peer: GenFile = /*@__PURE__*/
-  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIg4KDExlYXZlUmVxdWVzdCIPCg1MZWF2ZVJlc3BvbnNlIhcKFUlzc3VlU2V0dXBDb2RlUmVxdWVzdCIsChZJc3N1ZVNldHVwQ29kZVJlc3BvbnNlEhIKCnNldHVwX2NvZGUYASABKAkiJAoQUmVuZXdDZXJ0UmVxdWVzdBIQCghob3N0bmFtZRgBIAEoCSJAChFSZW5ld0NlcnRSZXNwb25zZRIVCg1ub2RlX2NlcnRfcGVtGAEgASgMEhQKDHdlYl9jZXJ0X3BlbRgCIAEoDCIzCglOb3RMZWFkZXISEQoJbGVhZGVyX2lkGAEgASgJEhMKC2xlYWRlcl9hZGRyGAIgASgJIhAKDk1lbWJlcnNSZXF1ZXN0Ir8BCg9NZW1iZXJzUmVzcG9uc2USJQoHbWVtYmVycxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJwoJd29ya2xvYWRzGAIgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgthc3NpZ25tZW50cxgDIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSIwoFZXJhc2UYBSADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkSgQIBBAFUgZwYWlyZWQiOQoMTWVyZ2VSZXF1ZXN0EikKBmRpZ2VzdBgBIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSJhCg1NZXJnZVJlc3BvbnNlEiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEikKBmRpZ2VzdBgCIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSI7ChJQdXNoUmVjb3Jkc1JlcXVlc3QSJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQiFQoTUHVzaFJlY29yZHNSZXNwb25zZSI9ChBSZXBsaWNhdGVSZXF1ZXN0EikKBmRpZ2VzdBgBIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSI6ChFSZXBsaWNhdGVSZXNwb25zZRIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCJ2CgZSZWNvcmQSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCRINCgV2YWx1ZRgDIAEoDBIiCgVzdGFtcBgEIAEoCzITLmhvbWVzdGVhZC52MS5TdGFtcBIPCgdkZWxldGVkGAUgASgIEg4KBnN0aWNreRgGIAEoCCI0CgVTdGFtcBIMCgR3YWxsGAEgASgDEg8KB2NvdW50ZXIYAiABKA0SDAoEbm9kZRgDIAEoDCJbCgtEaWdlc3RFbnRyeRIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEiIKBXN0YW1wGAMgASgLMhMuaG9tZXN0ZWFkLnYxLlN0YW1wEg4KBnN0aWNreRgEIAEoCCI+ChBIZWFydGJlYXRSZXF1ZXN0EioKCWhlYXJ0YmVhdBgBIAEoCzIXLmhvbWVzdGVhZC52MS5IZWFydGJlYXQiPwoRSGVhcnRiZWF0UmVzcG9uc2USKgoJaGVhcnRiZWF0GAEgASgLMhcuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdCLmAwoJSGVhcnRiZWF0EgwKBGZyb20YASABKAkSDAoEdGllchgCIAEoDRIQCghlbGlnaWJsZRgDIAEoCBIOCgZsZWFkZXIYBCABKAkSKAoEd2FsbBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIgoFdXNhZ2UYBiABKAsyEy5ob21lc3RlYWQudjEuVXNhZ2USJQoFcGVlcnMYByADKAsyFi5ob21lc3RlYWQudjEuUGVlckFkZHISEQoJcmVzeW5jaW5nGAggASgIEhQKDHNrZXdlZF9wZWVycxgJIAMoCRIMCgRwb3J0GAogASgNEiwKBmNoZWNrcxgLIAMoCzIcLmhvbWVzdGVhZC52MS5IZWFydGJlYXRDaGVjaxIyCgl3b3JrbG9hZHMYDCADKAsyHy5ob21lc3RlYWQudjEuSGVhcnRiZWF0V29ya2xvYWQSDwoHdmVyc2lvbhgNIAEoCRI1Cg9kaXNrX2VuY3J5cHRpb24YDiABKA4yHC5ob21lc3RlYWQudjEuRGlza0VuY3J5cHRpb24SHgoWZGlza19lbmNyeXB0aW9uX3JlYXNvbhgPIAEoCRIlCgdkZXZpY2VzGBAgAygLMhQuaG9tZXN0ZWFkLnYxLkRldmljZSJzCg5IZWFydGJlYXRDaGVjaxIMCgRuYW1lGAEgASgJEgoKAm9rGAIgASgIEg0KBWZvdW5kGAMgASgJEgsKA2ZpeBgEIAEoCRIMCgRub3RlGAUgASgIEhIKCmNvbnRhaW5lcnMYByADKAlKBAgGEAdSA3J1biLSAQoRSGVhcnRiZWF0V29ya2xvYWQSDAoEbmFtZRgBIAEoCRIqCgVzdGF0ZRgCIAEoDjIbLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFN0YXRlEg4KBmRldGFpbBgDIAEoCRIxCg1ydW5uaW5nX3NpbmNlGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyZXN0YXJ0cxgFIAEoDRIuCgpuZXh0X3N0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIkCghQZWVyQWRkchIKCgJpZBgBIAEoCRIMCgRhZGRyGAIgASgJIqMBCgVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESEAoIbWVtX3VzZWQYAyABKAQSJgoFZGlza3MYBCADKAsyFy5ob21lc3RlYWQudjEuRGlza1VzYWdlEiMKA2dwdRgFIAEoCzIWLmhvbWVzdGVhZC52MS5HUFVVc2FnZSJKCglEaXNrVXNhZ2USDQoFbW91bnQYASABKAkSDAoEdXNlZBgCIAEoBBINCgV0b3RhbBgDIAEoBBIRCglhdmFpbGFibGUYBCABKAgiUgoIR1BVVXNhZ2USEQoJYXZhaWxhYmxlGAEgASgIEg8KB3BlcmNlbnQYAiABKAESFQoIbWVtX3VzZWQYAyABKARIAIgBAUILCglfbWVtX3VzZWQy+AQKC1BlZXJTZXJ2aWNlEkwKCUhlYXJ0YmVhdBIeLmhvbWVzdGVhZC52MS5IZWFydGJlYXRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlc3BvbnNlEkAKBU1lcmdlEhouaG9tZXN0ZWFkLnYxLk1lcmdlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5NZXJnZVJlc3BvbnNlElIKC1B1c2hSZWNvcmRzEiAuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVxdWVzdBohLmhvbWVzdGVhZC52MS5QdXNoUmVjb3Jkc1Jlc3BvbnNlEk4KCVJlcGxpY2F0ZRIeLmhvbWVzdGVhZC52MS5SZXBsaWNhdGVSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlc3BvbnNlMAESTAoJUmVuZXdDZXJ0Eh4uaG9tZXN0ZWFkLnYxLlJlbmV3Q2VydFJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVzcG9uc2USSAoHTWVtYmVycxIcLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVxdWVzdBodLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVzcG9uc2UwARJACgVMZWF2ZRIaLmhvbWVzdGVhZC52MS5MZWF2ZVJlcXVlc3QaGy5ob21lc3RlYWQudjEuTGVhdmVSZXNwb25zZRJbCg5Jc3N1ZVNldHVwQ29kZRIjLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlcXVlc3QaJC5ob21lc3RlYWQudjEuSXNzdWVTZXR1cENvZGVSZXNwb25zZUKqAQoQY29tLmhvbWVzdGVhZC52MUIJUGVlclByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records]);
+  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIg4KDExlYXZlUmVxdWVzdCIPCg1MZWF2ZVJlc3BvbnNlIhcKFUlzc3VlU2V0dXBDb2RlUmVxdWVzdCIsChZJc3N1ZVNldHVwQ29kZVJlc3BvbnNlEhIKCnNldHVwX2NvZGUYASABKAkiJAoQUmVuZXdDZXJ0UmVxdWVzdBIQCghob3N0bmFtZRgBIAEoCSJAChFSZW5ld0NlcnRSZXNwb25zZRIVCg1ub2RlX2NlcnRfcGVtGAEgASgMEhQKDHdlYl9jZXJ0X3BlbRgCIAEoDCIzCglOb3RMZWFkZXISEQoJbGVhZGVyX2lkGAEgASgJEhMKC2xlYWRlcl9hZGRyGAIgASgJIhAKDk1lbWJlcnNSZXF1ZXN0IukBCg9NZW1iZXJzUmVzcG9uc2USJQoHbWVtYmVycxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJwoJd29ya2xvYWRzGAIgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgthc3NpZ25tZW50cxgDIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSIwoFZXJhc2UYBSADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEigKBnNoYXJlcxgGIAMoCzIYLmhvbWVzdGVhZC52MS5TaGFyZUxvZ2luSgQIBBAFUgZwYWlyZWQiOQoMTWVyZ2VSZXF1ZXN0EikKBmRpZ2VzdBgBIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSJhCg1NZXJnZVJlc3BvbnNlEiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEikKBmRpZ2VzdBgCIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSI7ChJQdXNoUmVjb3Jkc1JlcXVlc3QSJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQiFQoTUHVzaFJlY29yZHNSZXNwb25zZSI9ChBSZXBsaWNhdGVSZXF1ZXN0EikKBmRpZ2VzdBgBIAMoCzIZLmhvbWVzdGVhZC52MS5EaWdlc3RFbnRyeSI6ChFSZXBsaWNhdGVSZXNwb25zZRIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCJ2CgZSZWNvcmQSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCRINCgV2YWx1ZRgDIAEoDBIiCgVzdGFtcBgEIAEoCzITLmhvbWVzdGVhZC52MS5TdGFtcBIPCgdkZWxldGVkGAUgASgIEg4KBnN0aWNreRgGIAEoCCI0CgVTdGFtcBIMCgR3YWxsGAEgASgDEg8KB2NvdW50ZXIYAiABKA0SDAoEbm9kZRgDIAEoDCJbCgtEaWdlc3RFbnRyeRIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEiIKBXN0YW1wGAMgASgLMhMuaG9tZXN0ZWFkLnYxLlN0YW1wEg4KBnN0aWNreRgEIAEoCCI+ChBIZWFydGJlYXRSZXF1ZXN0EioKCWhlYXJ0YmVhdBgBIAEoCzIXLmhvbWVzdGVhZC52MS5IZWFydGJlYXQiPwoRSGVhcnRiZWF0UmVzcG9uc2USKgoJaGVhcnRiZWF0GAEgASgLMhcuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdCKUBAoJSGVhcnRiZWF0EgwKBGZyb20YASABKAkSDAoEdGllchgCIAEoDRIQCghlbGlnaWJsZRgDIAEoCBIOCgZsZWFkZXIYBCABKAkSKAoEd2FsbBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIgoFdXNhZ2UYBiABKAsyEy5ob21lc3RlYWQudjEuVXNhZ2USJQoFcGVlcnMYByADKAsyFi5ob21lc3RlYWQudjEuUGVlckFkZHISEQoJcmVzeW5jaW5nGAggASgIEhQKDHNrZXdlZF9wZWVycxgJIAMoCRIMCgRwb3J0GAogASgNEiwKBmNoZWNrcxgLIAMoCzIcLmhvbWVzdGVhZC52MS5IZWFydGJlYXRDaGVjaxIyCgl3b3JrbG9hZHMYDCADKAsyHy5ob21lc3RlYWQudjEuSGVhcnRiZWF0V29ya2xvYWQSDwoHdmVyc2lvbhgNIAEoCRI1Cg9kaXNrX2VuY3J5cHRpb24YDiABKA4yHC5ob21lc3RlYWQudjEuRGlza0VuY3J5cHRpb24SHgoWZGlza19lbmNyeXB0aW9uX3JlYXNvbhgPIAEoCRIlCgdkZXZpY2VzGBAgAygLMhQuaG9tZXN0ZWFkLnYxLkRldmljZRIsCgZzaGFyZXMYESADKAsyHC5ob21lc3RlYWQudjEuSGVhcnRiZWF0U2hhcmUiMwoOSGVhcnRiZWF0U2hhcmUSEAoIc2hhcmVfaWQYASABKAkSDwoHcHJvYmxlbRgCIAEoCSJzCg5IZWFydGJlYXRDaGVjaxIMCgRuYW1lGAEgASgJEgoKAm9rGAIgASgIEg0KBWZvdW5kGAMgASgJEgsKA2ZpeBgEIAEoCRIMCgRub3RlGAUgASgIEhIKCmNvbnRhaW5lcnMYByADKAlKBAgGEAdSA3J1biLSAQoRSGVhcnRiZWF0V29ya2xvYWQSDAoEbmFtZRgBIAEoCRIqCgVzdGF0ZRgCIAEoDjIbLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFN0YXRlEg4KBmRldGFpbBgDIAEoCRIxCg1ydW5uaW5nX3NpbmNlGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyZXN0YXJ0cxgFIAEoDRIuCgpuZXh0X3N0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIkCghQZWVyQWRkchIKCgJpZBgBIAEoCRIMCgRhZGRyGAIgASgJIqMBCgVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESEAoIbWVtX3VzZWQYAyABKAQSJgoFZGlza3MYBCADKAsyFy5ob21lc3RlYWQudjEuRGlza1VzYWdlEiMKA2dwdRgFIAEoCzIWLmhvbWVzdGVhZC52MS5HUFVVc2FnZSJKCglEaXNrVXNhZ2USDQoFbW91bnQYASABKAkSDAoEdXNlZBgCIAEoBBINCgV0b3RhbBgDIAEoBBIRCglhdmFpbGFibGUYBCABKAgiUgoIR1BVVXNhZ2USEQoJYXZhaWxhYmxlGAEgASgIEg8KB3BlcmNlbnQYAiABKAESFQoIbWVtX3VzZWQYAyABKARIAIgBAUILCglfbWVtX3VzZWQy+AQKC1BlZXJTZXJ2aWNlEkwKCUhlYXJ0YmVhdBIeLmhvbWVzdGVhZC52MS5IZWFydGJlYXRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlc3BvbnNlEkAKBU1lcmdlEhouaG9tZXN0ZWFkLnYxLk1lcmdlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5NZXJnZVJlc3BvbnNlElIKC1B1c2hSZWNvcmRzEiAuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVxdWVzdBohLmhvbWVzdGVhZC52MS5QdXNoUmVjb3Jkc1Jlc3BvbnNlEk4KCVJlcGxpY2F0ZRIeLmhvbWVzdGVhZC52MS5SZXBsaWNhdGVSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlc3BvbnNlMAESTAoJUmVuZXdDZXJ0Eh4uaG9tZXN0ZWFkLnYxLlJlbmV3Q2VydFJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVzcG9uc2USSAoHTWVtYmVycxIcLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVxdWVzdBodLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVzcG9uc2UwARJACgVMZWF2ZRIaLmhvbWVzdGVhZC52MS5MZWF2ZVJlcXVlc3QaGy5ob21lc3RlYWQudjEuTGVhdmVSZXNwb25zZRJbCg5Jc3N1ZVNldHVwQ29kZRIjLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlcXVlc3QaJC5ob21lc3RlYWQudjEuSXNzdWVTZXR1cENvZGVSZXNwb25zZUKqAQoQY29tLmhvbWVzdGVhZC52MUIJUGVlclByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records, file_homestead_v1_storage]);
 
 /**
  * @generated from message homestead.v1.LeaveRequest
@@ -190,6 +192,13 @@ export type MembersResponse = Message<"homestead.v1.MembersResponse"> & {
    * @generated from field: repeated homestead.v1.Record erase = 5;
    */
   erase: Record[];
+
+  /**
+   * every share, with its password opened
+   *
+   * @generated from field: repeated homestead.v1.ShareLogin shares = 6;
+   */
+  shares: ShareLogin[];
 };
 
 /**
@@ -596,6 +605,13 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
    * @generated from field: repeated homestead.v1.Device devices = 16;
    */
   devices: Device[];
+
+  /**
+   * the shares the sender's containers use that it can't use now; empty from a daemon built before this field
+   *
+   * @generated from field: repeated homestead.v1.HeartbeatShare shares = 17;
+   */
+  shares: HeartbeatShare[];
 };
 
 /**
@@ -604,6 +620,34 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
  */
 export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
   messageDesc(file_homestead_v1_peer, 20);
+
+/**
+ * HeartbeatShare is why the sender can't use a share now.
+ *
+ * @generated from message homestead.v1.HeartbeatShare
+ */
+export type HeartbeatShare = Message<"homestead.v1.HeartbeatShare"> & {
+  /**
+   * never empty
+   *
+   * @generated from field: string share_id = 1;
+   */
+  shareId: string;
+
+  /**
+   * in a few words; never empty
+   *
+   * @generated from field: string problem = 2;
+   */
+  problem: string;
+};
+
+/**
+ * Describes the message homestead.v1.HeartbeatShare.
+ * Use `create(HeartbeatShareSchema)` to create a new message.
+ */
+export const HeartbeatShareSchema: GenMessage<HeartbeatShare> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 21);
 
 /**
  * HeartbeatCheck is one Doctor check on the sender.
@@ -653,7 +697,7 @@ export type HeartbeatCheck = Message<"homestead.v1.HeartbeatCheck"> & {
  * Use `create(HeartbeatCheckSchema)` to create a new message.
  */
 export const HeartbeatCheckSchema: GenMessage<HeartbeatCheck> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 21);
+  messageDesc(file_homestead_v1_peer, 22);
 
 /**
  * HeartbeatWorkload is the sender's report of one of its containers.
@@ -707,7 +751,7 @@ export type HeartbeatWorkload = Message<"homestead.v1.HeartbeatWorkload"> & {
  * Use `create(HeartbeatWorkloadSchema)` to create a new message.
  */
 export const HeartbeatWorkloadSchema: GenMessage<HeartbeatWorkload> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 22);
+  messageDesc(file_homestead_v1_peer, 23);
 
 /**
  * @generated from message homestead.v1.PeerAddr
@@ -733,7 +777,7 @@ export type PeerAddr = Message<"homestead.v1.PeerAddr"> & {
  * Use `create(PeerAddrSchema)` to create a new message.
  */
 export const PeerAddrSchema: GenMessage<PeerAddr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 23);
+  messageDesc(file_homestead_v1_peer, 24);
 
 /**
  * @generated from message homestead.v1.Usage
@@ -770,7 +814,7 @@ export type Usage = Message<"homestead.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 24);
+  messageDesc(file_homestead_v1_peer, 25);
 
 /**
  * @generated from message homestead.v1.DiskUsage
@@ -805,7 +849,7 @@ export type DiskUsage = Message<"homestead.v1.DiskUsage"> & {
  * Use `create(DiskUsageSchema)` to create a new message.
  */
 export const DiskUsageSchema: GenMessage<DiskUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 25);
+  messageDesc(file_homestead_v1_peer, 26);
 
 /**
  * @generated from message homestead.v1.GPUUsage
@@ -835,7 +879,7 @@ export type GPUUsage = Message<"homestead.v1.GPUUsage"> & {
  * Use `create(GPUUsageSchema)` to create a new message.
  */
 export const GPUUsageSchema: GenMessage<GPUUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 26);
+  messageDesc(file_homestead_v1_peer, 27);
 
 /**
  * PeerService is called by cluster nodes only. It is served behind

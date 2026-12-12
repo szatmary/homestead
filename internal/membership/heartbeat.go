@@ -88,6 +88,15 @@ type Report struct {
 	// none before the first that worked. Like Checks, they are no table
 	// change: the placer reads them every membership.Interval.
 	Devices []devices.Device
+	// Shares are the shares the node's containers use that it can't use
+	// now, and why, in order of ID. Like Checks, they are no table change.
+	Shares []ShareProblem
+}
+
+// ShareProblem is why a node can't use a share now.
+type ShareProblem struct {
+	Share   string // its ID
+	Problem string // in a few words
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -184,6 +193,9 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	}
 	for _, d := range hb.Devices {
 		m.Devices = append(m.Devices, devices.DeviceToProto(d))
+	}
+	for _, sh := range hb.Shares {
+		m.Shares = append(m.Shares, &pb.HeartbeatShare{ShareId: sh.Share, Problem: sh.Problem})
 	}
 	return m, nil
 }
@@ -344,6 +356,15 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 			return Heartbeat{}, nil, fieldError(fmt.Sprintf("devices[%d]", i), err)
 		}
 		hb.Devices = append(hb.Devices, device)
+	}
+	for i, sh := range m.GetShares() {
+		switch {
+		case sh.GetShareId() == "":
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("shares[%d].share_id", i), errors.New("empty"))
+		case sh.GetProblem() == "":
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("shares[%d].problem", i), errors.New("empty"))
+		}
+		hb.Shares = append(hb.Shares, ShareProblem{Share: sh.GetShareId(), Problem: sh.GetProblem()})
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err

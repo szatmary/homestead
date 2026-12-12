@@ -38,13 +38,22 @@ export interface FormVariable {
   value: string;
 }
 
+// A folder: its path in the container, and where it is kept: on the node it
+// runs on (a Local folder, share empty), or in the subfolder of the share
+// whose ID share is (a Remote folder).
+export interface FormFolder {
+  path: string;
+  share: string;
+  subfolder: string;
+}
+
 // The form's fields, as its inputs hold them. A container runs on every
 // node (allNodes), or in a number of copies, which waits or moves when its
 // node goes away (failover): the form keeps copies and failover while every
 // node is chosen, for when the user chooses a number again, and sends
 // neither. A container read on every node holds the failover the server
-// gives it, MOVE where its file has no Failover=. Its folders are the paths
-// in the container kept on the node each copy runs on.
+// gives it, MOVE where its file has no Failover=. Its folders are kept on
+// the node each copy runs on, or on a share.
 export interface FormFields {
   image: string;
   command: string;
@@ -56,8 +65,9 @@ export interface FormFields {
   // The IDs of the nodes it may run on; none for any node.
   nodes: string[];
   failover: Failover;
-  // The paths in the container of its Local folders.
-  local: string[];
+  // Its folders: the Local ones, then the Remote ones, as the server gives
+  // them; then those the user adds.
+  folders: FormFolder[];
   // The names of the shared devices it uses.
   devices: string[];
 }
@@ -77,7 +87,7 @@ export function blankForm(): FormFields {
     allNodes: false,
     nodes: [],
     failover: Failover.MOVE,
-    local: [],
+    folders: [],
     devices: [],
   };
 }
@@ -92,7 +102,10 @@ export function formOf(fields: WorkloadFields): FormFields {
     allNodes: fields.allNodes,
     nodes: [...fields.nodes],
     failover: fields.failover,
-    local: [...fields.local],
+    folders: [
+      ...fields.local.map((path) => ({ path, share: "", subfolder: "" })),
+      ...fields.remote.map((r) => ({ path: r.path, share: r.shareId, subfolder: r.subfolder })),
+    ],
     devices: [...fields.devices],
   };
 }
@@ -141,7 +154,10 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     // server does not use one; a number of copies sends the form's, STAY or
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
-    local: [...form.local],
+    local: form.folders.filter((f) => f.share === "").map((f) => f.path),
+    remote: form.folders
+      .filter((f) => f.share !== "")
+      .map((f) => ({ shareId: f.share, subfolder: f.subfolder, path: f.path })),
     devices: [...form.devices],
   });
 }

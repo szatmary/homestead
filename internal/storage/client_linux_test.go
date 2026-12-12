@@ -40,7 +40,7 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(mounted, folder, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(mounted, folder, false, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

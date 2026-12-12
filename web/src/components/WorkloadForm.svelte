@@ -4,10 +4,11 @@
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
-     node it runs on; and, read-only, the settings only in its file. It edits fields in place,
-     and calls onedit after every change. -->
+     node it runs on, or in a share's subfolder; and, read-only, the settings
+     only in its file. It edits fields in place, and calls onedit after every
+     change. -->
 <script lang="ts">
-  import type { WorkloadSetting } from "../gen/homestead/v1/public_pb";
+  import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
   import type { FormFields } from "../lib/draft.svelte";
@@ -20,6 +21,7 @@
     approved,
     removedNodes,
     fileOnly,
+    shares,
     disabled,
     onedit,
   }: {
@@ -30,6 +32,8 @@
     // The IDs of the node list that the leader found naming removed nodes.
     removedNodes: readonly string[];
     fileOnly: readonly WorkloadSetting[];
+    // The shares a folder may be kept on, by name.
+    shares: readonly Share[];
     disabled: boolean;
     onedit: () => void;
   } = $props();
@@ -81,13 +85,19 @@
     onedit();
   }
 
+  // The IDs of the shares the folders name that no share has, as a pasted
+  // file may: the user can only choose another.
+  const unknownShares = $derived(
+    [...new Set(fields.folders.map((f) => f.share))].filter((id) => id !== "" && !shares.some((s) => s.id === id)),
+  );
+
   function addFolder(): void {
-    fields.local.push("");
+    fields.folders.push({ path: "", share: "", subfolder: "" });
     onedit();
   }
 
   function removeFolder(i: number): void {
-    fields.local.splice(i, 1);
+    fields.folders.splice(i, 1);
     onedit();
   }
 
@@ -285,7 +295,7 @@
 
   <fieldset class="section">
     <legend>{FIELD.folders}</legend>
-    {#each fields.local as _, i}
+    {#each fields.folders as folder, i}
       <div class="path">
         <input
           aria-label="Folder {i + 1} in the container"
@@ -293,13 +303,28 @@
           placeholder="/config"
           autocomplete="off"
           spellcheck="false"
-          bind:value={fields.local[i]}
+          bind:value={folder.path}
         />
+        <select aria-label="Folder {i + 1} kept on" bind:value={folder.share} onchange={onedit}>
+          <option value="">Local</option>
+          {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+          {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
+        </select>
+        {#if folder.share !== ""}
+          <input
+            aria-label="Folder {i + 1} in the share"
+            placeholder="Whole share"
+            autocomplete="off"
+            spellcheck="false"
+            bind:value={folder.subfolder}
+          />
+        {/if}
         <button type="button" aria-label="Remove folder {i + 1}" onclick={() => removeFolder(i)}>Remove</button>
       </div>
     {/each}
     <button type="button" onclick={addFolder}>Add a folder</button>
-    <p class="hint">Kept on the node it runs on. A new node starts empty.</p>
+    <p class="hint">Local stays on the node it runs on. A new node starts empty.</p>
+    {#if shares.length > 0}<p class="hint">Keep databases Local.</p>{/if}
   </fieldset>
 </fieldset>
 

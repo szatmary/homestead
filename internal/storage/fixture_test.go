@@ -2,11 +2,16 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
 // shortDir returns a new directory, mode 0700, whose socket paths are short
@@ -47,4 +52,23 @@ func wantCode(t *testing.T, what string, err error, code connect.Code) {
 	if connect.CodeOf(err) != code {
 		t.Fatalf("%s = %v, want %v", what, err, code)
 	}
+}
+
+// failingDialer refuses every dial, as a machine that isn't there, and
+// counts them.
+type failingDialer struct{ dials *atomic.Int32 }
+
+func (d failingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	if d.dials != nil {
+		d.dials.Add(1)
+	}
+	return nil, errors.New("no route to host")
+}
+
+// remoteFolder is a Remote folder at path in the container: the subfolder
+// sub of share Media on nas.example.
+func remoteFolder(path, sub string) *pb.StorageRemote {
+	return &pb.StorageRemote{Path: path, Subfolder: sub, Share: &pb.ShareLogin{
+		Id: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw",
+	}}
 }

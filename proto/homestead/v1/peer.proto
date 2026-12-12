@@ -5,6 +5,7 @@ package homestead.v1;
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/public.proto";
 import "homestead/v1/records.proto";
+import "homestead/v1/storage.proto";
 
 // PeerService is called by cluster nodes only. It is served behind
 // transport.RequireNode, which names the calling node from its certificate:
@@ -125,6 +126,7 @@ message MembersResponse {
   reserved 4;
   reserved "paired";
   repeated Record erase = 5; // live erase records
+  repeated ShareLogin shares = 6; // every share, with its password opened
 }
 
 message MergeRequest {
@@ -214,6 +216,13 @@ message Heartbeat {
   // Empty for a node that isn't Linux, and from a daemon built before this
   // field.
   repeated Device devices = 16;
+  repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now; empty from a daemon built before this field
+}
+
+// HeartbeatShare is why the sender can't use a share now.
+message HeartbeatShare {
+  string share_id = 1; // never empty
+  string problem = 2; // in a few words; never empty
 }
 
 // HeartbeatCheck is one Doctor check on the sender.

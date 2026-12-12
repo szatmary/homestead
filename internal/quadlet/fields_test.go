@@ -644,6 +644,61 @@ func TestFieldsDevicesRoundTrip(t *testing.T) {
 	}
 }
 
+// Remote= lines are a field, as Local= lines are: read in order, edited a
+// line each, and written into a new file.
+func TestFieldsRemoteRoundTrip(t *testing.T) {
+	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
+	const file = "[Homestead]\nCopies=1\nRemote=" + share + "/Movies:/movies\n# keep\n\n[Container]\nImage=r.io/x\n"
+	f, _, err := FieldsFromFile([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	movies := Remote{Share: share, Sub: "Movies", Path: "/movies"}
+	if !reflect.DeepEqual(f.Remote, []Remote{movies}) {
+		t.Fatalf("fields = %+v; want the Remote folder of Movies", f)
+	}
+	edit := func(remote ...Remote) string {
+		g := f
+		g.Remote = remote
+		got, err := FileFromFields(g, []byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if got := edit(movies); got != file {
+		t.Errorf("no change: got %q", got)
+	}
+	whole := Remote{Share: share, Path: "/media"}
+	want := "[Homestead]\nCopies=1\nRemote=" + share + "/Movies:/movies\nRemote=" + share + ":/media\n# keep\n\n[Container]\nImage=r.io/x\n"
+	if got := edit(movies, whole); got != want {
+		t.Errorf("a folder added: got %q; want %q", got, want)
+	}
+	if got := edit(); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
+		t.Errorf("no folders: got %q", got)
+	}
+	g := Fields{Image: "r.io/x", Copies: 1, Local: []string{"/config"}, Remote: []Remote{whole}}
+	fresh, err := FileFromFields(g, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Remote, []Remote{whole}) || !reflect.DeepEqual(def.Local, []string{"/config"}) {
+		t.Errorf("new file %q: Check = %+v, %v", fresh, def, err)
+	}
+	for name, bad := range map[string][]Remote{
+		"no share ID":       {{Share: "media", Path: "/media"}},
+		"a path twice":      {whole, {Share: share, Sub: "Movies", Path: "/media"}},
+		"the path of Local": {{Share: share, Path: "/config"}},
+		"a bad folder":      {{Share: share, Sub: "a/../b", Path: "/media"}},
+		"a relative path":   {{Share: share, Path: "media"}},
+	} {
+		g.Remote = bad
+		if _, err := FileFromFields(g, nil); err == nil {
+			t.Errorf("%s: FileFromFields accepted %+v", name, bad)
+		}
+	}
+}
+
 func TestCheckFieldsLocal(t *testing.T) {
 	base := Fields{Image: "r.io/x", Copies: 1}
 	for name, f := range map[string]Fields{

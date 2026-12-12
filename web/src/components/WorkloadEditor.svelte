@@ -9,7 +9,7 @@
   import { Code, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount, untrack } from "svelte";
   import HELLO_WORLD from "../../../examples/hello.container?raw";
-  import type { WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { Share, WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call, staleOn } from "../lib/call.svelte";
   import { WorkloadDraft } from "../lib/draft.svelte";
   import { problemText } from "../lib/format";
@@ -24,11 +24,14 @@
   let {
     workloads,
     approved,
+    shares,
     workload,
   }: {
     workloads: Client<typeof WorkloadsService>;
     // The nodes a container may be limited to, by name.
     approved: readonly HeldNode[];
+    // The shares its folders may be kept on.
+    shares: readonly Share[];
     // The container to edit, as the view shows it now, and null for a new
     // container. The editor opens it as it is when the editor is made, and
     // each newer version a later view brings while the user has changed
@@ -264,6 +267,7 @@
           {approved}
           {removedNodes}
           fileOnly={draft.fileOnly}
+          {shares}
           disabled={draft.outOfDate || call.running}
           onedit={() => draft.formEdited()}
         />

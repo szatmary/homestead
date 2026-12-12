@@ -1402,7 +1402,8 @@ type SharesServiceClient interface {
 	// the reason in a few words, when the test fails; Aborted when the share
 	// changed while it was tested.
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
-	// Remove removes a share. Access: write. NotFound for an ID no share has.
+	// Remove removes a share. Access: write. NotFound for an ID no share has;
+	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
 }
 
@@ -1422,7 +1423,8 @@ type SharesServiceHandler interface {
 	// the reason in a few words, when the test fails; Aborted when the share
 	// changed while it was tested.
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
-	// Remove removes a share. Access: write. NotFound for an ID no share has.
+	// Remove removes a share. Access: write. NotFound for an ID no share has;
+	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
 }
 

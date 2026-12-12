@@ -5,14 +5,20 @@
   import WorkloadEditor from "../components/WorkloadEditor.svelte";
   import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
   import type { ClusterStore } from "../lib/state.svelte";
+  import type { HeldView } from "../lib/workloads.svelte";
 
-  // store gives the nodes a container may be limited to.
-  let { workloads, store }: { workloads: Client<typeof WorkloadsService>; store: ClusterStore } = $props();
+  // store gives the nodes a container may be limited to, and view, once it
+  // arrives, the shares its folders may be kept on.
+  let {
+    view,
+    workloads,
+    store,
+  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; store: ClusterStore } = $props();
 </script>
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
 <h1>New container</h1>
-<WorkloadEditor {workloads} approved={store.approved} workload={null} />
+<WorkloadEditor {workloads} approved={store.approved} shares={view?.shares ?? []} workload={null} />
 
 <style>
   .back {

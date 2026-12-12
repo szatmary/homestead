@@ -1,5 +1,7 @@
 <!-- The Storage tab: the shares on other machines that containers' folders
-     use (public.proto, SharesService), which it adds, edits and removes. -->
+     use (public.proto, SharesService), which it adds, edits and removes, with
+     the containers that use each, and why a node can't, if so. A share in
+     use can't be removed. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
@@ -28,7 +30,9 @@
 {:else}
   <table>
     <thead>
-      <tr><th scope="col">Name</th><th scope="col">Where</th><th scope="col">User</th><th></th></tr>
+      <tr>
+        <th scope="col">Name</th><th scope="col">Where</th><th scope="col">User</th><th scope="col">Used by</th><th></th>
+      </tr>
     </thead>
     <tbody>
       {#each view.shares as s (s.id)}
@@ -36,11 +40,26 @@
           <td><bdi>{s.name}</bdi></td>
           <td><bdi>{s.machine}/{s.share}</bdi></td>
           <td><bdi>{s.user}</bdi></td>
+          <td><bdi>{s.usedBy.join(", ")}</bdi></td>
           <td class="actions">
             <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
-            <button type="button" class="danger" aria-label="Remove {s.name}" onclick={() => (removing = s)}>Remove</button>
+            <button
+              type="button"
+              class="danger"
+              aria-label="Remove {s.name}"
+              title={s.usedBy.length > 0 ? "In use" : undefined}
+              disabled={s.usedBy.length > 0}
+              onclick={() => (removing = s)}
+            >
+              Remove
+            </button>
           </td>
         </tr>
+        {#each s.problems as p (p.nodeId)}
+          <tr>
+            <td colspan="5" class="error"><bdi>{p.nodeName}</bdi>: <bdi>{p.problem}</bdi></td>
+          </tr>
+        {/each}
       {/each}
     </tbody>
   </table>

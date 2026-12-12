@@ -7,11 +7,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -25,7 +28,7 @@ func startClient(t *testing.T, dir string) (client pbconnect.StorageClientServic
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- RunClient(ctx, dir, slog.New(slog.DiscardHandler)) }()
+	go func() { ended <- RunClient(ctx, dir, failingDialer{}, slog.New(slog.DiscardHandler)) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-ended; err != nil {
@@ -122,6 +125,30 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		"path /data/":    func(m *pb.StorageMount) { m.Local = []string{"/data/"} },
 		"no path":        func(m *pb.StorageMount) { m.Local = nil },
 		"a path twice":   func(m *pb.StorageMount) { m.Local = []string{"/data", "/data"} },
+		"a path Local and Remote": func(m *pb.StorageMount) {
+			m.Remote = []*pb.StorageRemote{remoteFolder("/data", "")}
+		},
+		"a Remote path media/": func(m *pb.StorageMount) {
+			m.Remote = []*pb.StorageRemote{remoteFolder("/media/", "")}
+		},
+		"a Remote subfolder ..": func(m *pb.StorageMount) {
+			m.Remote = []*pb.StorageRemote{remoteFolder("/media", "movies/..")}
+		},
+		"a share with no ID": func(m *pb.StorageMount) {
+			r := remoteFolder("/media", "")
+			r.Share.Id = ""
+			m.Remote = []*pb.StorageRemote{r}
+		},
+		"a share with no password": func(m *pb.StorageMount) {
+			r := remoteFolder("/media", "")
+			r.Share.Password = ""
+			m.Remote = []*pb.StorageRemote{r}
+		},
+		"a share on nas:445": func(m *pb.StorageMount) {
+			r := remoteFolder("/media", "")
+			r.Share.Machine = "nas:445"
+			m.Remote = []*pb.StorageRemote{r}
+		},
 	} {
 		m := localMount("/data")
 		change(m)
@@ -145,17 +172,57 @@ func TestReadyKeepsReadySinceUnlessMountedAnew(t *testing.T) {
 	if since == nil {
 		t.Fatal("READY with no ready_since")
 	}
-	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "can't make the folder for /data")
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, "can't make the folder for /data", nil)
 	time.Sleep(time.Millisecond)
 	m.ready()
 	if got := m.status().GetReadySince(); !got.AsTime().Equal(since.AsTime()) {
 		t.Errorf("READY again with nothing mounted anew since %v, want %v", got.AsTime(), since.AsTime())
 	}
-	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "")
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
 	time.Sleep(time.Millisecond)
 	m.mountedAnew = true
 	m.ready()
 	if got := m.status().GetReadySince(); !got.AsTime().After(since.AsTime()) {
 		t.Errorf("READY with a path mounted anew since %v, want after %v", got.AsTime(), since.AsTime())
+	}
+}
+
+// A Remote folder whose share can't be connected to keeps its mount FAILED,
+// waiting for the share by name, with the share's problem.
+func TestRemoteFolderWaitsForItsShare(t *testing.T) {
+	client := runClient(t, shortDir(t))
+	m := &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{remoteFolder("/media", "movies")}}
+	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, m)
+	if got.GetDetail() != "waiting for Media" {
+		t.Errorf("detail %q, want \"waiting for Media\"", got.GetDetail())
+	}
+	want := []*pb.StorageShareProblem{{ShareId: m.Remote[0].GetShare().GetId(), Problem: "can't reach nas.example"}}
+	if !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
+		t.Errorf("shares %v, want %v", got.GetShares(), want)
+	}
+}
+
+// A share's subfolder that failed to connect isn't tried again within
+// shareRetryPause, by any mount, unless its login changes: a NAS may lock
+// out a user after a few failed logins.
+func TestConnectShareWaitsBeforeTryingAgain(t *testing.T) {
+	dials := &atomic.Int32{}
+	c := newClient(shortDir(t), failingDialer{dials: dials}, slog.New(slog.DiscardHandler))
+	r := remoteFolder("/media", "movies")
+	for range 2 {
+		if _, err := c.connectShare(r, func() {}); err == nil || err.Error() != "can't reach nas.example" {
+			t.Fatalf("connectShare = %v, want \"can't reach nas.example\"", err)
+		}
+	}
+	if n := dials.Load(); n != 1 {
+		t.Errorf("two tries within the pause dialed %d times, want once", n)
+	}
+	other := remoteFolder("/films", "movies")
+	other.Share.Password = "new"
+	if _, err := c.connectShare(other, func() {}); err == nil {
+		t.Fatal("connectShare with a new password = nil, want an error")
+	}
+	if n := dials.Load(); n != 2 {
+		t.Errorf("a new password dialed %d times in all, want twice", n)
 	}
 }

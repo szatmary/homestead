@@ -249,7 +249,7 @@ func runStorageClient(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return storage.RunClient(ctx, dataDir, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	return storage.RunClient(ctx, dataDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
 }
 
 // install is `homestead install`: it sets up the homestead account, and makes

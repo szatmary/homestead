@@ -21,7 +21,7 @@ func TestOpenFlags(t *testing.T) {
 		{"read only", syscall.O_RDONLY, &pb.FileOpenFlags{}},
 		{"write only", syscall.O_WRONLY, &pb.FileOpenFlags{Write: true}},
 		{"read and write", syscall.O_RDWR, &pb.FileOpenFlags{Write: true}},
-		{"append, which the kernel does", syscall.O_WRONLY | syscall.O_APPEND, &pb.FileOpenFlags{Write: true}},
+		{"append", syscall.O_WRONLY | syscall.O_APPEND, &pb.FileOpenFlags{Write: true, Append: true}},
 		{"truncate", syscall.O_WRONLY | syscall.O_TRUNC, &pb.FileOpenFlags{Write: true, Truncate: true}},
 		{"exclusive", syscall.O_RDWR | syscall.O_CREAT | syscall.O_EXCL, &pb.FileOpenFlags{Write: true, Exclusive: true}},
 		{"sync", syscall.O_WRONLY | syscall.O_SYNC, &pb.FileOpenFlags{Write: true, Sync: true}},
@@ -46,6 +46,9 @@ func (f *countedFiles) call(*pb.FileCallRequest) *pb.FileCallResponse {
 	return &pb.FileCallResponse{Errno: uint32(syscall.EIO)}
 }
 
+func (f *countedFiles) problem() error { return nil }
+func (f *countedFiles) close() error   { return nil }
+
 // Attributes kept in the client hold no owner: each caller is shown as the
 // owner, from the cache as from the backend.
 func TestAttrCacheKeepsNoOwner(t *testing.T) {
@@ -67,5 +70,21 @@ func TestAttrCacheKeepsNoOwner(t *testing.T) {
 	}
 	if files.calls != 0 {
 		t.Errorf("Getattr made %d calls, want the attributes from the cache", files.calls)
+	}
+}
+
+// A shared folder, which other machines change too, keeps no attributes:
+// each Getattr asks the backend.
+func TestSharedFolderKeepsNoAttributes(t *testing.T) {
+	files := &countedFiles{}
+	n := &fsNode{files: files, shared: true}
+	n.remember(&pb.FileAttr{Ino: 7, Size: 5, Mode: syscall.S_IFREG | 0o640, Nlink: 1})
+	ctx := fuse.NewContext(context.Background(), &fuse.Caller{Owner: fuse.Owner{Uid: 1000, Gid: 1000}})
+	var out fuse.AttrOut
+	if errno := n.Getattr(ctx, &fsHandle{n: n, fh: 9}, &out); errno != syscall.EIO {
+		t.Fatalf("Getattr = %v, want the backend's EIO", errno)
+	}
+	if files.calls != 1 {
+		t.Errorf("Getattr made %d calls, want 1", files.calls)
 	}
 }

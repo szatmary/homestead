@@ -308,7 +308,7 @@ describe("WorkloadDraft", () => {
       await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
       nth(h.fileCalls, 0).answer.resolve(answer);
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.draft.form.local).toEqual(["/data"]);
+      expect(h.draft.form.folders).toEqual([{ path: "/data", share: "", subfolder: "" }]);
       expect(h.draft.file).toBe(RAW);
       // The text holds the lines, so saving it would be refused; the ignored
       // lines are the file left's, which the File tab does not hold yet.
@@ -437,6 +437,8 @@ describe("WorkloadDraft", () => {
 });
 
 describe("the form's fields", () => {
+  const SHARE_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
+
   it("go to the wire and back unchanged", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
@@ -506,7 +508,7 @@ describe("the form's fields", () => {
       allNodes: false,
       nodes: [],
       failover: Failover.MOVE,
-      local: [],
+      folders: [],
       devices: [],
     });
   });
@@ -523,15 +525,20 @@ describe("the form's fields", () => {
     expect(fieldsOf(form)).toEqual(fields);
   });
 
-  it("round-trip its Local folders", () => {
+  it("round-trip its Local and Remote folders", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
       copies: 1,
       failover: Failover.MOVE,
       local: ["/data", "/data/db"],
+      remote: [{ shareId: SHARE_ID, subfolder: "movies", path: "/media" }],
     });
     const form = formOf(fields);
-    expect(form.local).toEqual(["/data", "/data/db"]);
+    expect(form.folders).toEqual([
+      { path: "/data", share: "", subfolder: "" },
+      { path: "/data/db", share: "", subfolder: "" },
+      { path: "/media", share: SHARE_ID, subfolder: "movies" },
+    ]);
     expect(fieldsOf(form)).toEqual(fields);
   });
 

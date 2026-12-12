@@ -40,7 +40,7 @@ func mountTest(t *testing.T, files fileServer) string {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(dir, files, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(dir, files, false, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

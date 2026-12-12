@@ -1585,8 +1585,8 @@ func (*EraseRecord) Descriptor() ([]byte, []int) {
 // ShareRecord is a share on another machine that containers' Remote folders
 // name, stored under its ID, a canonical UUID: renaming it changes no
 // container. Its password is sealed under the data key data_key_id names,
-// bound to the share's ID (records.ShareSealName), so it opens only with
-// that key, and only as this share's.
+// bound to the share's ID (secrets.SealSharePassword), so it opens only
+// with that key, and only as this share's.
 type ShareRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                              // what the page shows; no other share has it, in any case

@@ -79,11 +79,18 @@ type Spec struct {
 	Ports   []quadlet.HostPort // the host ports its file publishes
 	Devices []devices.Share    // the shares its file names in Device=
 	Local   []string           // the paths in the container of its Local folders, in file order
+	Remote  []quadlet.Remote   // its Remote folders, in file order
 }
 
-// Folders returns the paths in the container of every folder s keeps, which
-// the storage-client mounts.
-func (s Spec) Folders() []string { return s.Local }
+// Folders returns the paths in the container of every folder s has, Local
+// then Remote, which the storage-client mounts.
+func (s Spec) Folders() []string {
+	paths := slices.Clone(s.Local)
+	for _, r := range s.Remote {
+		paths = append(paths, r.Path)
+	}
+	return paths
+}
 
 // StorageState is how a container's folders stand on this node.
 type StorageState struct {

@@ -31,6 +31,11 @@ const maxRead = 1 << 20
 // retry.
 type fileServer interface {
 	call(req *pb.FileCallRequest) *pb.FileCallResponse
+	// problem returns why the backend can't serve its folder now, as a
+	// Remote folder whose connection broke can't: nil while it can.
+	problem() error
+	// close closes every file open in the backend, and the backend.
+	close() error
 }
 
 // handleSource numbers the files a process opens in its folders. A handle's
@@ -56,15 +61,74 @@ func (s *handleSource) next() uint64 {
 	return uint64(s.epoch)<<32 | uint64(s.count)
 }
 
-// folder serves the file operations of one folder on this node, confined to
-// it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
-// It holds the files opened in it, by handle.
-type folder struct {
-	root    *os.Root
+// openFiles are the files a backend has open, by handle.
+type openFiles[F any] struct {
 	handles *handleSource
 
 	mu    sync.Mutex
-	files map[uint64]*os.File
+	files map[uint64]F
+}
+
+func newOpenFiles[F any](handles *handleSource) *openFiles[F] {
+	return &openFiles[F]{handles: handles, files: map[uint64]F{}}
+}
+
+// keep holds file, and returns its handle.
+func (o *openFiles[F]) keep(file F) uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for {
+		// Once the count wraps around, a number may still be open.
+		if fh := o.handles.next(); !o.has(fh) {
+			o.files[fh] = file
+			return fh
+		}
+	}
+}
+
+func (o *openFiles[F]) has(fh uint64) bool {
+	_, ok := o.files[fh]
+	return ok
+}
+
+// get returns the file open under handle fh: EIO for a handle the backend
+// never gave, or has released.
+func (o *openFiles[F]) get(fh uint64) (F, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	file, ok := o.files[fh]
+	if !ok {
+		return file, syscall.EIO
+	}
+	return file, nil
+}
+
+// take returns the file open under handle fh, as get does, and forgets it.
+func (o *openFiles[F]) take(fh uint64) (F, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	file, ok := o.files[fh]
+	if !ok {
+		return file, syscall.EIO
+	}
+	delete(o.files, fh)
+	return file, nil
+}
+
+// takeAll returns every file open, and forgets them.
+func (o *openFiles[F]) takeAll() map[uint64]F {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	files := o.files
+	o.files = map[uint64]F{}
+	return files
+}
+
+// folder serves the file operations of one folder on this node, confined to
+// it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
+type folder struct {
+	root  *os.Root
+	files *openFiles[*os.File]
 }
 
 func openFolder(dir string, handles *handleSource) (*folder, error) {
@@ -72,17 +136,16 @@ func openFolder(dir string, handles *handleSource) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &folder{root: root, handles: handles, files: map[uint64]*os.File{}}, nil
+	return &folder{root: root, files: newOpenFiles[*os.File](handles)}, nil
 }
+
+// problem is nil: a folder on this node is always there to serve.
+func (f *folder) problem() error { return nil }
 
 // close closes every file open in f, and then f.
 func (f *folder) close() error {
-	f.mu.Lock()
-	files := f.files
-	f.files = map[uint64]*os.File{}
-	f.mu.Unlock()
 	var errs []error
-	for _, file := range files {
+	for _, file := range f.files.takeAll() {
 		errs = append(errs, file.Close())
 	}
 	return errors.Join(append(errs, f.root.Close())...)
@@ -158,33 +221,8 @@ func (f *folder) lstat(path string) (*pb.FileAttr, error) {
 	return attrOf(info), nil
 }
 
-// file returns the file open under handle fh: EIO for a handle this folder
-// never gave, or has released.
-func (f *folder) file(fh uint64) (*os.File, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	file, ok := f.files[fh]
-	if !ok {
-		return nil, syscall.EIO
-	}
-	return file, nil
-}
-
-// keep holds file, and returns its handle.
-func (f *folder) keep(file *os.File) uint64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for {
-		// Once the count wraps around, a number may still be open.
-		if fh := f.handles.next(); f.files[fh] == nil {
-			f.files[fh] = file
-			return fh
-		}
-	}
-}
-
 func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
-	file, err := f.file(fh)
+	file, err := f.files.get(fh)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +293,7 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return f.keep(file), nil
+	return f.files.keep(file), nil
 }
 
 // fileMode is the os.FileMode of mode bits: os.Root and os.File spell
@@ -296,14 +334,14 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint
 	if err != nil {
 		return 0, nil, errors.Join(err, file.Close())
 	}
-	return f.keep(file), attrOf(info), nil
+	return f.files.keep(file), attrOf(info), nil
 }
 
 func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
 	if size > maxRead {
 		return nil, syscall.EINVAL
 	}
-	file, err := f.file(fh)
+	file, err := f.files.get(fh)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +354,7 @@ func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
 }
 
 func (f *folder) write(fh uint64, offset int64, data []byte) (int, error) {
-	file, err := f.file(fh)
+	file, err := f.files.get(fh)
 	if err != nil {
 		return 0, err
 	}
@@ -325,7 +363,7 @@ func (f *folder) write(fh uint64, offset int64, data []byte) (int, error) {
 
 // fsync returns once the file's data is on the disk.
 func (f *folder) fsync(fh uint64) error {
-	file, err := f.file(fh)
+	file, err := f.files.get(fh)
 	if err != nil {
 		return err
 	}
@@ -342,12 +380,9 @@ func (f *folder) fsyncdir(path string) error {
 }
 
 func (f *folder) release(fh uint64) error {
-	f.mu.Lock()
-	file, ok := f.files[fh]
-	delete(f.files, fh)
-	f.mu.Unlock()
-	if !ok {
-		return syscall.EIO
+	file, err := f.files.take(fh)
+	if err != nil {
+		return err
 	}
 	return file.Close()
 }
@@ -358,7 +393,7 @@ func (f *folder) release(fh uint64) error {
 // A file's owner is never changed.
 func (f *folder) setattr(path string, fh uint64, sa *pb.FileSetattr) (*pb.FileAttr, error) {
 	if fh != 0 {
-		file, err := f.file(fh)
+		file, err := f.files.get(fh)
 		if err != nil {
 			return nil, err
 		}

@@ -28,7 +28,7 @@ import (
 
 // memberListOf returns the member list that core serves (join.Server.Members):
 // its APPROVED and REMOVED node records and its live workload, assignment and
-// erase records, with their stamps.
+// erase records, with their stamps, and its share logins.
 func memberListOf(t *testing.T, core *Core) join.MemberList {
 	t.Helper()
 	recs, err := core.Store().List(store.KindNode)
@@ -54,6 +54,14 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 	}
 	if list.Erase, err = core.Store().List(store.KindErase); err != nil {
 		t.Fatal(err)
+	}
+	logins, err := core.ShareLogins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list.Shares = map[string]*pb.ShareLogin{}
+	for _, l := range logins {
+		list.Shares[l.GetId()] = l
 	}
 	return list
 }

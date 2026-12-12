@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/shares"
@@ -99,12 +100,20 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	return &pb.SharesServiceSaveResponse{Id: id}, nil
 }
 
-// Remove removes the share a request names, as public.proto states.
+// Remove removes the share a request names, as public.proto states: the
+// checks and the delete are one step under the node's write lock.
 func (s sharesService) Remove(_ context.Context, req *pb.SharesServiceRemoveRequest) (*pb.SharesServiceRemoveResponse, error) {
 	id := req.GetId()
 	err := s.node.DeleteIf(records.ShareKey(id), func(_ store.Record, ok bool) error {
 		if !ok {
 			return noShare(id)
+		}
+		ws, err := records.Workloads(s.node.Store())
+		if err != nil {
+			return err
+		}
+		if users := usersOf(ws)[id]; len(users) > 0 {
+			return connect.Errorf(connect.CodeFailedPrecondition, "used by %s", strings.Join(users, ", "))
 		}
 		return nil
 	})
@@ -132,16 +141,48 @@ func noShare(id string) error {
 	return connect.Errorf(connect.CodeNotFound, "no share has the ID %s", id)
 }
 
+// usersOf returns the names of the containers among ws whose Remote
+// folders use each share, by its ID, in the order of ws, each once.
+func usersOf(ws []records.Workload) map[string][]string {
+	users := map[string][]string{}
+	for _, w := range ws {
+		for _, r := range w.Remote {
+			if !slices.Contains(users[r.Share], w.Name) {
+				users[r.Share] = append(users[r.Share], w.Name)
+			}
+		}
+	}
+	return users
+}
+
+// shareProblems are the problems nodes report with shares, by share ID.
+type shareProblems map[string][]*pb.ShareProblem
+
+// add adds the problems node id reports, named as nodes, which holds every
+// node record by ID, names it.
+func (sp shareProblems) add(nodes map[string]*pb.NodeRecord, id uuid.UUID, reported []membership.ShareProblem) {
+	for _, p := range reported {
+		sp[p.Share] = append(sp[p.Share], &pb.ShareProblem{NodeId: id.String(), NodeName: nodes[id.String()].GetName(), Problem: p.Problem})
+	}
+}
+
 // sharesView returns every share in st as the page shows it, with no
-// password, ordered by name, in any case.
-func sharesView(st *store.Store) ([]*pb.Share, error) {
+// password, ordered by name, in any case, with the containers among ws,
+// sorted by name, that use it, and the problems of problems with it,
+// ordered as the Nodes list is.
+func sharesView(st *store.Store, ws []records.Workload, problems shareProblems) ([]*pb.Share, error) {
 	all, err := records.Shares(st)
 	if err != nil {
 		return nil, err
 	}
+	users := usersOf(ws)
 	out := make([]*pb.Share, len(all))
 	for i, sh := range all {
-		out[i] = &pb.Share{Id: sh.ID, Name: sh.GetName(), Machine: sh.GetMachine(), Share: sh.GetShare(), User: sh.GetUser()}
+		ps := problems[sh.ID]
+		slices.SortFunc(ps, func(a, b *pb.ShareProblem) int {
+			return nodeOrder(a.GetNodeName(), a.GetNodeId(), b.GetNodeName(), b.GetNodeId())
+		})
+		out[i] = &pb.Share{Id: sh.ID, Name: sh.GetName(), Machine: sh.GetMachine(), Share: sh.GetShare(), User: sh.GetUser(), UsedBy: users[sh.ID], Problems: ps}
 	}
 	slices.SortFunc(out, func(a, b *pb.Share) int {
 		return strings.Compare(strings.ToLower(a.GetName()), strings.ToLower(b.GetName()))

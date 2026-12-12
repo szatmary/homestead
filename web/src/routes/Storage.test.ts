@@ -110,6 +110,23 @@ describe("Storage", () => {
     expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", machine: "192.0.2.20", password: "" });
   });
 
+  it("shows the containers that use a share, which can't be removed then, and each node's problem", async () => {
+    const used = create(ShareSchema, {
+      id: MEDIA.id,
+      name: "Media",
+      machine: "nas.example",
+      share: "media",
+      user: "alice",
+      usedBy: ["jellyfin", "sonarr"],
+      problems: [{ nodeId: "1", nodeName: "hub1", problem: "wrong user or password" }],
+    });
+    renderStorage(create(WorkloadsViewSchema, { shares: [used] }));
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("jellyfin, sonarr");
+    expect(rows[1]?.textContent).toBe("hub1: wrong user or password");
+    expect((screen.getByRole("button", { name: "Remove Media" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("removes a share once asked", async () => {
     const remove = vi.fn((_req: SharesServiceRemoveRequest) => ({}));
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { remove });

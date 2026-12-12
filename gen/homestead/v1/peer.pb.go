@@ -367,6 +367,7 @@ type MembersResponse struct {
 	Workloads     []*Record              `protobuf:"bytes,2,rep,name=workloads,proto3" json:"workloads,omitempty"`     // live workload records
 	Assignments   []*Record              `protobuf:"bytes,3,rep,name=assignments,proto3" json:"assignments,omitempty"` // live assignment records
 	Erase         []*Record              `protobuf:"bytes,5,rep,name=erase,proto3" json:"erase,omitempty"`             // live erase records
+	Shares        []*ShareLogin          `protobuf:"bytes,6,rep,name=shares,proto3" json:"shares,omitempty"`           // every share, with its password opened
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -425,6 +426,13 @@ func (x *MembersResponse) GetAssignments() []*Record {
 func (x *MembersResponse) GetErase() []*Record {
 	if x != nil {
 		return x.Erase
+	}
+	return nil
+}
+
+func (x *MembersResponse) GetShares() []*ShareLogin {
+	if x != nil {
+		return x.Shares
 	}
 	return nil
 }
@@ -1027,7 +1035,8 @@ type Heartbeat struct {
 	// The sender's devices, as it last read them from sysfs, sorted by path.
 	// Empty for a node that isn't Linux, and from a daemon built before this
 	// field.
-	Devices       []*Device `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
+	Devices       []*Device         `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
+	Shares        []*HeartbeatShare `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"` // the shares the sender's containers use that it can't use now; empty from a daemon built before this field
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1174,6 +1183,66 @@ func (x *Heartbeat) GetDevices() []*Device {
 	return nil
 }
 
+func (x *Heartbeat) GetShares() []*HeartbeatShare {
+	if x != nil {
+		return x.Shares
+	}
+	return nil
+}
+
+// HeartbeatShare is why the sender can't use a share now.
+type HeartbeatShare struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // never empty
+	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                // in a few words; never empty
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeartbeatShare) Reset() {
+	*x = HeartbeatShare{}
+	mi := &file_homestead_v1_peer_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeartbeatShare) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeartbeatShare) ProtoMessage() {}
+
+func (x *HeartbeatShare) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_peer_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeartbeatShare.ProtoReflect.Descriptor instead.
+func (*HeartbeatShare) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *HeartbeatShare) GetShareId() string {
+	if x != nil {
+		return x.ShareId
+	}
+	return ""
+}
+
+func (x *HeartbeatShare) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
 // HeartbeatCheck is one Doctor check on the sender.
 type HeartbeatCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1189,7 +1258,7 @@ type HeartbeatCheck struct {
 
 func (x *HeartbeatCheck) Reset() {
 	*x = HeartbeatCheck{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[21]
+	mi := &file_homestead_v1_peer_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1201,7 +1270,7 @@ func (x *HeartbeatCheck) String() string {
 func (*HeartbeatCheck) ProtoMessage() {}
 
 func (x *HeartbeatCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[21]
+	mi := &file_homestead_v1_peer_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1214,7 +1283,7 @@ func (x *HeartbeatCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatCheck.ProtoReflect.Descriptor instead.
 func (*HeartbeatCheck) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{21}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *HeartbeatCheck) GetName() string {
@@ -1274,7 +1343,7 @@ type HeartbeatWorkload struct {
 
 func (x *HeartbeatWorkload) Reset() {
 	*x = HeartbeatWorkload{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[22]
+	mi := &file_homestead_v1_peer_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1286,7 +1355,7 @@ func (x *HeartbeatWorkload) String() string {
 func (*HeartbeatWorkload) ProtoMessage() {}
 
 func (x *HeartbeatWorkload) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[22]
+	mi := &file_homestead_v1_peer_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1299,7 +1368,7 @@ func (x *HeartbeatWorkload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatWorkload.ProtoReflect.Descriptor instead.
 func (*HeartbeatWorkload) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{22}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *HeartbeatWorkload) GetName() string {
@@ -1354,7 +1423,7 @@ type PeerAddr struct {
 
 func (x *PeerAddr) Reset() {
 	*x = PeerAddr{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[23]
+	mi := &file_homestead_v1_peer_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1435,7 @@ func (x *PeerAddr) String() string {
 func (*PeerAddr) ProtoMessage() {}
 
 func (x *PeerAddr) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[23]
+	mi := &file_homestead_v1_peer_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1448,7 @@ func (x *PeerAddr) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerAddr.ProtoReflect.Descriptor instead.
 func (*PeerAddr) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{23}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PeerAddr) GetId() string {
@@ -1409,7 +1478,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[24]
+	mi := &file_homestead_v1_peer_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1421,7 +1490,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[24]
+	mi := &file_homestead_v1_peer_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1434,7 +1503,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{24}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Usage) GetAt() *timestamppb.Timestamp {
@@ -1486,7 +1555,7 @@ type DiskUsage struct {
 
 func (x *DiskUsage) Reset() {
 	*x = DiskUsage{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[25]
+	mi := &file_homestead_v1_peer_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1498,7 +1567,7 @@ func (x *DiskUsage) String() string {
 func (*DiskUsage) ProtoMessage() {}
 
 func (x *DiskUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[25]
+	mi := &file_homestead_v1_peer_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1511,7 +1580,7 @@ func (x *DiskUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskUsage.ProtoReflect.Descriptor instead.
 func (*DiskUsage) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{25}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *DiskUsage) GetMount() string {
@@ -1555,7 +1624,7 @@ type GPUUsage struct {
 
 func (x *GPUUsage) Reset() {
 	*x = GPUUsage{}
-	mi := &file_homestead_v1_peer_proto_msgTypes[26]
+	mi := &file_homestead_v1_peer_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1636,7 @@ func (x *GPUUsage) String() string {
 func (*GPUUsage) ProtoMessage() {}
 
 func (x *GPUUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_peer_proto_msgTypes[26]
+	mi := &file_homestead_v1_peer_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1649,7 @@ func (x *GPUUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GPUUsage.ProtoReflect.Descriptor instead.
 func (*GPUUsage) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{26}
+	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GPUUsage) GetAvailable() bool {
@@ -1608,7 +1677,7 @@ var File_homestead_v1_peer_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\"\x0e\n" +
+	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\x0e\n" +
 	"\fLeaveRequest\"\x0f\n" +
 	"\rLeaveResponse\"\x17\n" +
 	"\x15IssueSetupCodeRequest\"7\n" +
@@ -1625,12 +1694,13 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tleader_id\x18\x01 \x01(\tR\bleaderId\x12\x1f\n" +
 	"\vleader_addr\x18\x02 \x01(\tR\n" +
 	"leaderAddr\"\x10\n" +
-	"\x0eMembersRequest\"\xe7\x01\n" +
+	"\x0eMembersRequest\"\x99\x02\n" +
 	"\x0fMembersResponse\x12.\n" +
 	"\amembers\x18\x01 \x03(\v2\x14.homestead.v1.RecordR\amembers\x122\n" +
 	"\tworkloads\x18\x02 \x03(\v2\x14.homestead.v1.RecordR\tworkloads\x126\n" +
 	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\x12*\n" +
-	"\x05erase\x18\x05 \x03(\v2\x14.homestead.v1.RecordR\x05eraseJ\x04\b\x04\x10\x05R\x06paired\"A\n" +
+	"\x05erase\x18\x05 \x03(\v2\x14.homestead.v1.RecordR\x05erase\x120\n" +
+	"\x06shares\x18\x06 \x03(\v2\x18.homestead.v1.ShareLoginR\x06sharesJ\x04\b\x04\x10\x05R\x06paired\"A\n" +
 	"\fMergeRequest\x121\n" +
 	"\x06digest\x18\x01 \x03(\v2\x19.homestead.v1.DigestEntryR\x06digest\"r\n" +
 	"\rMergeResponse\x12.\n" +
@@ -1662,7 +1732,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\x81\x05\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xb7\x05\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -1680,7 +1750,11 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\aversion\x18\r \x01(\tR\aversion\x12E\n" +
 	"\x0fdisk_encryption\x18\x0e \x01(\x0e2\x1c.homestead.v1.DiskEncryptionR\x0ediskEncryption\x124\n" +
 	"\x16disk_encryption_reason\x18\x0f \x01(\tR\x14diskEncryptionReason\x12.\n" +
-	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\"\x9b\x01\n" +
+	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\x124\n" +
+	"\x06shares\x18\x11 \x03(\v2\x1c.homestead.v1.HeartbeatShareR\x06shares\"E\n" +
+	"\x0eHeartbeatShare\x12\x19\n" +
+	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\"\x9b\x01\n" +
 	"\x0eHeartbeatCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
@@ -1741,7 +1815,7 @@ func file_homestead_v1_peer_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_peer_proto_rawDescData
 }
 
-var file_homestead_v1_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_homestead_v1_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_homestead_v1_peer_proto_goTypes = []any{
 	(*LeaveRequest)(nil),           // 0: homestead.v1.LeaveRequest
 	(*LeaveResponse)(nil),          // 1: homestead.v1.LeaveResponse
@@ -1764,66 +1838,70 @@ var file_homestead_v1_peer_proto_goTypes = []any{
 	(*HeartbeatRequest)(nil),       // 18: homestead.v1.HeartbeatRequest
 	(*HeartbeatResponse)(nil),      // 19: homestead.v1.HeartbeatResponse
 	(*Heartbeat)(nil),              // 20: homestead.v1.Heartbeat
-	(*HeartbeatCheck)(nil),         // 21: homestead.v1.HeartbeatCheck
-	(*HeartbeatWorkload)(nil),      // 22: homestead.v1.HeartbeatWorkload
-	(*PeerAddr)(nil),               // 23: homestead.v1.PeerAddr
-	(*Usage)(nil),                  // 24: homestead.v1.Usage
-	(*DiskUsage)(nil),              // 25: homestead.v1.DiskUsage
-	(*GPUUsage)(nil),               // 26: homestead.v1.GPUUsage
-	(*timestamppb.Timestamp)(nil),  // 27: google.protobuf.Timestamp
-	(DiskEncryption)(0),            // 28: homestead.v1.DiskEncryption
-	(*Device)(nil),                 // 29: homestead.v1.Device
-	(WorkloadState)(0),             // 30: homestead.v1.WorkloadState
+	(*HeartbeatShare)(nil),         // 21: homestead.v1.HeartbeatShare
+	(*HeartbeatCheck)(nil),         // 22: homestead.v1.HeartbeatCheck
+	(*HeartbeatWorkload)(nil),      // 23: homestead.v1.HeartbeatWorkload
+	(*PeerAddr)(nil),               // 24: homestead.v1.PeerAddr
+	(*Usage)(nil),                  // 25: homestead.v1.Usage
+	(*DiskUsage)(nil),              // 26: homestead.v1.DiskUsage
+	(*GPUUsage)(nil),               // 27: homestead.v1.GPUUsage
+	(*ShareLogin)(nil),             // 28: homestead.v1.ShareLogin
+	(*timestamppb.Timestamp)(nil),  // 29: google.protobuf.Timestamp
+	(DiskEncryption)(0),            // 30: homestead.v1.DiskEncryption
+	(*Device)(nil),                 // 31: homestead.v1.Device
+	(WorkloadState)(0),             // 32: homestead.v1.WorkloadState
 }
 var file_homestead_v1_peer_proto_depIdxs = []int32{
 	15, // 0: homestead.v1.MembersResponse.members:type_name -> homestead.v1.Record
 	15, // 1: homestead.v1.MembersResponse.workloads:type_name -> homestead.v1.Record
 	15, // 2: homestead.v1.MembersResponse.assignments:type_name -> homestead.v1.Record
 	15, // 3: homestead.v1.MembersResponse.erase:type_name -> homestead.v1.Record
-	17, // 4: homestead.v1.MergeRequest.digest:type_name -> homestead.v1.DigestEntry
-	15, // 5: homestead.v1.MergeResponse.records:type_name -> homestead.v1.Record
-	17, // 6: homestead.v1.MergeResponse.digest:type_name -> homestead.v1.DigestEntry
-	15, // 7: homestead.v1.PushRecordsRequest.records:type_name -> homestead.v1.Record
-	17, // 8: homestead.v1.ReplicateRequest.digest:type_name -> homestead.v1.DigestEntry
-	15, // 9: homestead.v1.ReplicateResponse.records:type_name -> homestead.v1.Record
-	16, // 10: homestead.v1.Record.stamp:type_name -> homestead.v1.Stamp
-	16, // 11: homestead.v1.DigestEntry.stamp:type_name -> homestead.v1.Stamp
-	20, // 12: homestead.v1.HeartbeatRequest.heartbeat:type_name -> homestead.v1.Heartbeat
-	20, // 13: homestead.v1.HeartbeatResponse.heartbeat:type_name -> homestead.v1.Heartbeat
-	27, // 14: homestead.v1.Heartbeat.wall:type_name -> google.protobuf.Timestamp
-	24, // 15: homestead.v1.Heartbeat.usage:type_name -> homestead.v1.Usage
-	23, // 16: homestead.v1.Heartbeat.peers:type_name -> homestead.v1.PeerAddr
-	21, // 17: homestead.v1.Heartbeat.checks:type_name -> homestead.v1.HeartbeatCheck
-	22, // 18: homestead.v1.Heartbeat.workloads:type_name -> homestead.v1.HeartbeatWorkload
-	28, // 19: homestead.v1.Heartbeat.disk_encryption:type_name -> homestead.v1.DiskEncryption
-	29, // 20: homestead.v1.Heartbeat.devices:type_name -> homestead.v1.Device
-	30, // 21: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
-	27, // 22: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
-	27, // 23: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
-	27, // 24: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
-	25, // 25: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
-	26, // 26: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
-	18, // 27: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
-	9,  // 28: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
-	11, // 29: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
-	13, // 30: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
-	4,  // 31: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
-	7,  // 32: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
-	0,  // 33: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
-	2,  // 34: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
-	19, // 35: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
-	10, // 36: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
-	12, // 37: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
-	14, // 38: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
-	5,  // 39: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
-	8,  // 40: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
-	1,  // 41: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	3,  // 42: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
-	35, // [35:43] is the sub-list for method output_type
-	27, // [27:35] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	28, // 4: homestead.v1.MembersResponse.shares:type_name -> homestead.v1.ShareLogin
+	17, // 5: homestead.v1.MergeRequest.digest:type_name -> homestead.v1.DigestEntry
+	15, // 6: homestead.v1.MergeResponse.records:type_name -> homestead.v1.Record
+	17, // 7: homestead.v1.MergeResponse.digest:type_name -> homestead.v1.DigestEntry
+	15, // 8: homestead.v1.PushRecordsRequest.records:type_name -> homestead.v1.Record
+	17, // 9: homestead.v1.ReplicateRequest.digest:type_name -> homestead.v1.DigestEntry
+	15, // 10: homestead.v1.ReplicateResponse.records:type_name -> homestead.v1.Record
+	16, // 11: homestead.v1.Record.stamp:type_name -> homestead.v1.Stamp
+	16, // 12: homestead.v1.DigestEntry.stamp:type_name -> homestead.v1.Stamp
+	20, // 13: homestead.v1.HeartbeatRequest.heartbeat:type_name -> homestead.v1.Heartbeat
+	20, // 14: homestead.v1.HeartbeatResponse.heartbeat:type_name -> homestead.v1.Heartbeat
+	29, // 15: homestead.v1.Heartbeat.wall:type_name -> google.protobuf.Timestamp
+	25, // 16: homestead.v1.Heartbeat.usage:type_name -> homestead.v1.Usage
+	24, // 17: homestead.v1.Heartbeat.peers:type_name -> homestead.v1.PeerAddr
+	22, // 18: homestead.v1.Heartbeat.checks:type_name -> homestead.v1.HeartbeatCheck
+	23, // 19: homestead.v1.Heartbeat.workloads:type_name -> homestead.v1.HeartbeatWorkload
+	30, // 20: homestead.v1.Heartbeat.disk_encryption:type_name -> homestead.v1.DiskEncryption
+	31, // 21: homestead.v1.Heartbeat.devices:type_name -> homestead.v1.Device
+	21, // 22: homestead.v1.Heartbeat.shares:type_name -> homestead.v1.HeartbeatShare
+	32, // 23: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
+	29, // 24: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
+	29, // 25: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
+	29, // 26: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
+	26, // 27: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
+	27, // 28: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
+	18, // 29: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
+	9,  // 30: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
+	11, // 31: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
+	13, // 32: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
+	4,  // 33: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
+	7,  // 34: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
+	0,  // 35: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
+	2,  // 36: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
+	19, // 37: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
+	10, // 38: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
+	12, // 39: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
+	14, // 40: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
+	5,  // 41: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
+	8,  // 42: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
+	1,  // 43: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
+	3,  // 44: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
+	37, // [37:45] is the sub-list for method output_type
+	29, // [29:37] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_peer_proto_init() }
@@ -1833,14 +1911,15 @@ func file_homestead_v1_peer_proto_init() {
 	}
 	file_homestead_v1_public_proto_init()
 	file_homestead_v1_records_proto_init()
-	file_homestead_v1_peer_proto_msgTypes[26].OneofWrappers = []any{}
+	file_homestead_v1_storage_proto_init()
+	file_homestead_v1_peer_proto_msgTypes[27].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_peer_proto_rawDesc), len(file_homestead_v1_peer_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

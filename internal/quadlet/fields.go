@@ -36,6 +36,7 @@ type Fields struct {
 	Failover Failover
 	Devices  []string // the shares it names in Device=, in order
 	Local    []string // the paths of its Local folders, in order
+	Remote   []Remote // its Remote folders, in order
 }
 
 // Setting is one line only in the file.
@@ -72,6 +73,7 @@ type homesteadLines struct {
 	nodes    []int // every Nodes= line
 	devices  []int // every Device= line
 	local    []int // every Local= line
+	remote   []int // every Remote= line
 }
 
 type modelPort struct {
@@ -95,7 +97,7 @@ func readModel(file []byte) (*model, error) {
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
-	m.fields.Local = def.Local
+	m.fields.Local, m.fields.Remote = def.Local, def.Remote
 	for i, l := range lines {
 		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
 			m.homestead.header = i
@@ -121,6 +123,8 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.devices = append(m.homestead.devices, i)
 			case "Local":
 				m.homestead.local = append(m.homestead.local, i)
+			case "Remote":
+				m.homestead.remote = append(m.homestead.remote, i)
 			}
 		case l.section != containerSection:
 			setting()
@@ -271,8 +275,11 @@ func checkFields(f Fields) error {
 	for _, p := range f.Local {
 		oneLine("a Local path", p)
 	}
+	for _, r := range f.Remote {
+		oneLine("a Remote folder", r.String())
+	}
 	checkDeviceFields(f, add)
-	checkLocalFields(f, add)
+	checkFolderFields(f, add)
 	for _, p := range f.Ports {
 		if p.Host == 0 || p.Container == 0 {
 			add("port %d:%d is not valid: ports run from 1 to 65535", p.Host, p.Container)
@@ -305,14 +312,18 @@ func checkDeviceFields(f Fields, add func(format string, args ...any)) {
 	}
 }
 
-// checkLocalFields reports what is wrong with f's Local folders.
-func checkLocalFields(f Fields, add func(format string, args ...any)) {
-	for i, p := range f.Local {
-		switch {
-		case checkFolderPath("Local", p) != "":
-			add("%s", checkFolderPath("Local", p))
-		case slices.Contains(f.Local[:i], p):
-			add("Local=%s is set twice", p)
+// checkFolderFields reports what is wrong with f's Local and Remote
+// folders, as Check finds it in their lines.
+func checkFolderFields(f Fields, add func(format string, args ...any)) {
+	var p placementReader
+	for _, path := range f.Local {
+		if problem, bad := p.readLocal(line{value: path}); bad {
+			add("%s", problem.Message)
+		}
+	}
+	for _, r := range f.Remote {
+		if problem, bad := p.readRemote(line{value: r.String()}); bad {
+			add("%s", problem.Message)
 		}
 	}
 }
@@ -361,6 +372,9 @@ func newFile(f Fields) []byte {
 	for _, p := range f.Local {
 		b.WriteString(localLine(p) + "\n")
 	}
+	for _, r := range f.Remote {
+		b.WriteString(remoteLine(r.String()) + "\n")
+	}
 	b.WriteString("\n[Container]\nImage=" + f.Image + "\n")
 	if f.Command != "" {
 		b.WriteString("Exec=" + f.Command + "\n")
@@ -386,6 +400,8 @@ func copiesLine(f Fields) string {
 func deviceLine(name string) string { return "Device=" + name }
 
 func localLine(p string) string { return "Local=" + p }
+
+func remoteLine(value string) string { return "Remote=" + value }
 
 func nodesLine(f Fields) string { return "Nodes=" + strings.Join(f.Nodes, " ") }
 
@@ -515,6 +531,11 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editLines(e, h.local, f.Local, localLine)...)
+	remotes := make([]string, len(f.Remote))
+	for i, r := range f.Remote {
+		remotes[i] = r.String()
+	}
+	added = append(added, m.editLines(e, h.remote, remotes, remoteLine)...)
 	e.addToHomestead(h.header, h.last, added)
 }
 

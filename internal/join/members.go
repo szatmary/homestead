@@ -15,6 +15,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/shares"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -27,8 +28,8 @@ import (
 // Members streams the member list to the calling node: see peer.proto. Only
 // a node that holds a store serves it; it must be served behind
 // transport.RequireNode. It sends the list when the call begins and again
-// after every change to a node, workload or assignment record, and checks
-// before each send that the caller is still an approved member.
+// after every change to a node, workload, assignment, erase or share record,
+// and checks before each send that the caller is still an approved member.
 func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -53,10 +54,10 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 
 // listKinds holds the kinds of record whose change calls for the member list
 // again.
-var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true}
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true}
 
 // listChanged waits until stored announces a change to a node, workload,
-// assignment or erase record, and takes every other change announced by
+// assignment, erase or share record, and takes every other change announced by
 // then: the next list covers them. It returns Unavailable if ctx ends first,
 // as when this node stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
@@ -86,8 +87,9 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
-// assignment and erase record, with their stamps. A caller whose own record
-// is not among them as APPROVED is refused with PermissionDenied.
+// assignment and erase record, with their stamps, and the login of every
+// share this node can open. A caller whose own record is not among them as
+// APPROVED is refused with PermissionDenied.
 func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {
@@ -130,6 +132,9 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	for _, r := range erase {
 		list.Erase = append(list.Erase, replication.ToProto(r))
 	}
+	if list.Shares, err = s.d.ShareLogins(); err != nil {
+		return nil, storeError(err)
+	}
 	if !approved {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
 			"join: Members: node %s is not an approved member, to which alone the member list is served", caller))
@@ -162,6 +167,9 @@ type MemberList struct {
 	// worker deletes, and what a worker that becomes leader-eligible seeds
 	// its store with.
 	Erase []store.Record
+	// Shares are how the worker logs in to each share, by ID: its
+	// containers' Remote folders.
+	Shares map[string]*pb.ShareLogin
 }
 
 // Own returns the node record of node self that l carries, with its stamp;
@@ -245,8 +253,8 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 
 // checkList checks msg, a member list sent to node self: it must hold live
 // node records that records.Check accepts, each APPROVED or REMOVED, and
-// self's as APPROVED, and live workload, assignment and erase records that
-// records.Check accepts.
+// self's as APPROVED, live workload, assignment and erase records that
+// records.Check accepts, and share logins that checkLogins accepts.
 func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	recs, nodes, err := checkMembers("the member list carries", msg.GetMembers())
 	if err != nil {
@@ -272,7 +280,33 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase}, nil
+	logins, err := checkLogins(msg.GetShares())
+	if err != nil {
+		return MemberList{}, err
+	}
+	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: logins}, nil
+}
+
+// checkLogins returns the share logins of a member list by ID, each of which
+// must have an ID in canonical form, named once, and fields the rules of
+// shares accept.
+func checkLogins(listed []*pb.ShareLogin) (map[string]*pb.ShareLogin, error) {
+	logins := make(map[string]*pb.ShareLogin, len(listed))
+	for _, l := range listed {
+		if id, err := uuid.Parse(l.GetId()); err != nil || id.String() != l.GetId() {
+			return nil, fmt.Errorf("join: the member list carries a share whose ID %q is no UUID in canonical form", l.GetId())
+		}
+		if logins[l.GetId()] != nil {
+			return nil, fmt.Errorf("join: the member list carries share %s twice", l.GetId())
+		}
+		for _, err := range []error{shares.CheckName(l.GetName()), shares.CheckMachine(l.GetMachine()), shares.CheckShare(l.GetShare()), shares.CheckUser(l.GetUser()), shares.CheckPassword(l.GetPassword())} {
+			if err != nil {
+				return nil, fmt.Errorf("join: the member list carries share %s: %w", l.GetId(), err)
+			}
+		}
+		logins[l.GetId()] = l
+	}
+	return logins, nil
 }
 
 // checkListed decodes the records of kind in a member list, each of which

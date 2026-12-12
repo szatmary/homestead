@@ -1,20 +1,83 @@
 package quadlet
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/coreos/go-systemd/v22/unit"
+	"github.com/google/uuid"
 )
 
 // maxNameBytes is the most bytes a file name may hold, on Linux and macOS.
 const maxNameBytes = 255
 
-// folderLine is one Local= line.
+// folderLine is one Local= or Remote= line: the path in the container it
+// gives a folder, and for Remote=, the share's folder.
 type folderLine struct {
-	path string
-	line int
+	path   string
+	line   int
+	remote *Remote // nil for Local=
+}
+
+// Remote is a Remote folder: the folder Sub of the share whose ID is Share,
+// the whole share when Sub is "", at Path in the container. Its line is
+// Remote=<share ID>[/<Sub>]:<Path>.
+type Remote struct {
+	Share, Sub, Path string
+}
+
+// String is the value of the folder's Remote= line.
+func (r Remote) String() string {
+	source := r.Share
+	if r.Sub != "" {
+		source += "/" + r.Sub
+	}
+	return source + ":" + r.Path
+}
+
+// parseRemote returns the folder a Remote= line's value gives, or why it
+// gives none.
+func parseRemote(value string) (Remote, string) {
+	source, p, ok := strings.Cut(value, ":")
+	if !ok {
+		return Remote{}, fmt.Sprintf("Remote=%s: write <share ID>[/<folder>]:<path>", value)
+	}
+	share, sub, _ := strings.Cut(source, "/")
+	if id, err := uuid.Parse(share); err != nil || id.String() != share {
+		return Remote{}, fmt.Sprintf("Remote=%s: %q is not a share ID", value, share)
+	}
+	if source != share {
+		if err := CheckSubfolder(sub); err != nil {
+			return Remote{}, fmt.Sprintf("Remote=%s: %v", value, err)
+		}
+	}
+	if message := checkFolderPath("Remote", p); message != "" {
+		return Remote{}, message
+	}
+	return Remote{Share: share, Sub: sub, Path: p}, ""
+}
+
+// CheckSubfolder returns an error unless sub names a folder in a share:
+// names joined by "/", none empty, "." or "..", each of at most 255 bytes,
+// with no control character and none of \ : * ? " < > |, which a share's
+// names can't hold.
+func CheckSubfolder(sub string) error {
+	for name := range strings.SplitSeq(sub, "/") {
+		switch {
+		case name == "" || name == "." || name == "..":
+			return fmt.Errorf("the folder %q has an empty, . or .. name", sub)
+		case len(name) > maxNameBytes:
+			return fmt.Errorf("the folder %q has a name over %d bytes", sub, maxNameBytes)
+		case strings.ContainsFunc(name, unicode.IsControl):
+			return errors.New("the folder has a control character")
+		case strings.ContainsAny(name, `\:*?"<>|`):
+			return fmt.Errorf("the folder %q has one of \\ : * ? \" < > |", sub)
+		}
+	}
+	return nil
 }
 
 // mount is a place a [Container] line mounts something in the container.
@@ -78,12 +141,26 @@ func (p *placementReader) readLocal(l line) (Problem, bool) {
 	if message := checkFolderPath("Local", l.value); message != "" {
 		return Problem{l.number, message}, true
 	}
-	for _, earlier := range p.local {
-		if earlier.path == l.value {
-			return Problem{l.number, fmt.Sprintf("Local=%s is set twice", l.value)}, true
+	return p.addFolder(folderLine{path: l.value, line: l.number})
+}
+
+// readRemote applies one Remote= line.
+func (p *placementReader) readRemote(l line) (Problem, bool) {
+	r, message := parseRemote(l.value)
+	if message != "" {
+		return Problem{l.number, message}, true
+	}
+	return p.addFolder(folderLine{path: r.Path, line: l.number, remote: &r})
+}
+
+// addFolder adds f, unless an earlier line gives its path a folder.
+func (p *placementReader) addFolder(f folderLine) (Problem, bool) {
+	for _, earlier := range p.folders {
+		if earlier.path == f.path {
+			return Problem{f.line, fmt.Sprintf("%s is a folder twice", f.path)}, true
 		}
 	}
-	p.local = append(p.local, folderLine{l.value, l.number})
+	p.folders = append(p.folders, f)
 	return Problem{}, false
 }
 
@@ -91,10 +168,10 @@ func (p *placementReader) readLocal(l line) (Problem, bool) {
 // mounts, once every line is read.
 func (p *placementReader) folderProblems(mounts []mount) Problems {
 	var problems Problems
-	for _, kept := range p.local {
+	for _, f := range p.folders {
 		for _, m := range mounts {
-			if path.Clean(m.destination) == kept.path {
-				problems = append(problems, Problem{kept.line, fmt.Sprintf("Local=%s is also mounted by line %d", kept.path, m.line)})
+			if path.Clean(m.destination) == f.path {
+				problems = append(problems, Problem{f.line, fmt.Sprintf("%s is a folder, and also mounted by line %d", f.path, m.line)})
 			}
 		}
 	}
@@ -104,8 +181,21 @@ func (p *placementReader) folderProblems(mounts []mount) Problems {
 // localPaths returns the paths of the file's Local folders, in file order.
 func (p *placementReader) localPaths() []string {
 	var out []string
-	for _, kept := range p.local {
-		out = append(out, kept.path)
+	for _, f := range p.folders {
+		if f.remote == nil {
+			out = append(out, f.path)
+		}
+	}
+	return out
+}
+
+// remotes returns the file's Remote folders, in file order.
+func (p *placementReader) remotes() []Remote {
+	var out []Remote
+	for _, f := range p.folders {
+		if f.remote != nil {
+			out = append(out, *f.remote)
+		}
 	}
 	return out
 }

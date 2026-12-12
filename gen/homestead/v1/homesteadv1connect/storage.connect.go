@@ -49,9 +49,17 @@ type StorageClientServiceClient interface {
 	// mounted afresh, once the old mount has ended, and then READY with a new
 	// ready_since: the files open before are gone.
 	//
+	// A Remote folder connects to its share as it is mounted. One that can't,
+	// or whose connection breaks, makes the mount FAILED, "waiting for" the
+	// share's name, with the share's problem, until it connects afresh, once
+	// the old mount has ended; a share that failed is tried again a minute
+	// later. A share's new password or name is used as it is next connected
+	// to.
+	//
 	//   Refusal                                                Code
-	//   a container name or path isn't valid, a mount names    InvalidArgument
-	//     no path or one twice, or a container has two mounts
+	//   a container name, path, share or subfolder isn't       InvalidArgument
+	//     valid, a mount names no path or one twice, or a
+	//     container has two mounts
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 }
@@ -74,9 +82,17 @@ type StorageClientServiceHandler interface {
 	// mounted afresh, once the old mount has ended, and then READY with a new
 	// ready_since: the files open before are gone.
 	//
+	// A Remote folder connects to its share as it is mounted. One that can't,
+	// or whose connection breaks, makes the mount FAILED, "waiting for" the
+	// share's name, with the share's problem, until it connects afresh, once
+	// the old mount has ended; a share that failed is tried again a minute
+	// later. A share's new password or name is used as it is next connected
+	// to.
+	//
 	//   Refusal                                                Code
-	//   a container name or path isn't valid, a mount names    InvalidArgument
-	//     no path or one twice, or a container has two mounts
+	//   a container name, path, share or subfolder isn't       InvalidArgument
+	//     valid, a mount names no path or one twice, or a
+	//     container has two mounts
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/workload"
@@ -19,9 +21,10 @@ import (
 
 // The folders of this node's containers: folderStorage is the reconciler's
 // workload.Storage. Each pass, it has the storage-client, a process of its
-// own, mount the folders of this node's containers, and deletes the Local
-// folders of the containers removed with their data (the erase records)
-// that it no longer mounts.
+// own, mount the folders of this node's containers, Remote folders with
+// their shares' logins, and deletes the Local folders of the containers
+// removed with their data (the erase records) that it no longer mounts. The
+// shares the client can't use, and why, go into this node's heartbeats.
 
 // storageClientTimeout bounds each call of the storage-client on its socket,
 // which answers at once, from memory (callClient): a hung client holds a
@@ -33,31 +36,36 @@ const storageClientTimeout = workload.PassInterval / 2
 const (
 	waitsMounting = "waiting for its storage"
 	waitsClosing  = "waiting for its storage: still closing"
+	waitsShare    = "waiting for its share"
 )
 
 // folderStorage is the Core's workload.Storage: the storage-client on its
-// socket in the data directory, and the containers whose Local folders are
-// marked for deletion.
+// socket in the data directory, the containers whose Local folders are
+// marked for deletion, and how this node logs in to each share.
 type folderStorage struct {
-	c      *Core
-	client pbconnect.StorageClientServiceClient
-	starts *failurelog.Log[struct{}] // of Mount's starts of the storage-client
-	erases *failurelog.Log[string]   // of the deletions of folders, by container
+	c        *Core
+	client   pbconnect.StorageClientServiceClient
+	starts   *failurelog.Log[struct{}] // of Mount's starts of the storage-client
+	erases   *failurelog.Log[string]   // of the deletions of folders, by container
+	unopened *failurelog.Log[string]   // of the shares whose password this node can't open, by ID
 
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
-	mu     sync.Mutex
-	erased []string // the containers whose Local folders are marked for deletion
+	mu       sync.Mutex
+	erased   []string                  // the containers whose Local folders are marked for deletion
+	logins   map[string]*pb.ShareLogin // by share ID
+	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
 }
 
 var _ workload.Storage = (*folderStorage)(nil)
 
 func newFolderStorage(c *Core) *folderStorage {
 	return &folderStorage{
-		c:      c,
-		client: storage.NewLocalClient(c.cfg.DataDir),
-		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
-		erases: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
+		c:        c,
+		client:   storage.NewLocalClient(c.cfg.DataDir),
+		starts:   failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		erases:   failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
+		unopened: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "share"),
 	}
 }
 
@@ -69,9 +77,30 @@ func (f *folderStorage) setErased(names []string) {
 	f.erased = names
 }
 
+// setLogins sets how this node logs in to each share, by ID, for the Remote
+// folders the next Mount mounts. unopened are the shares whose password this
+// node can't open, as a node that holds no key that sealed one yet can't:
+// they are logged, and the containers that use them wait.
+func (f *folderStorage) setLogins(logins map[string]*pb.ShareLogin, unopened map[string]error) {
+	f.unopened.Settle(unopened, "a share's password doesn't open on this node: its containers wait", "a share's password opens on this node again")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logins = logins
+}
+
+// shareProblems returns the shares the storage-client can't use, and why, by
+// its last answer, in order of ID.
+func (f *folderStorage) shareProblems() []membership.ShareProblem {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.problems)
+}
+
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
-// each such container. It then deletes the Local folders of each container
+// each such container. A container with a Remote folder whose share this
+// node has no login for isn't mounted: it waits. It then deletes the Local
+// folders of each container
 // marked for deletion that the client doesn't mount (erase). A node with no
 // folders and no storage-client runs no client. Otherwise the client is
 // started, unless it runs this program, which returns once the client that
@@ -85,9 +114,15 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	req := &pb.StorageClientServiceSyncRequest{}
+	states := map[string]workload.StorageState{}
 	for _, s := range list {
-		if len(s.Folders()) > 0 {
-			req.Mounts = append(req.Mounts, &pb.StorageMount{Container: s.Name, Local: s.Local})
+		if len(s.Folders()) == 0 {
+			continue
+		}
+		if m, ok := f.mountOf(s); ok {
+			req.Mounts = append(req.Mounts, m)
+		} else {
+			states[s.Name] = workload.StorageState{Detail: waitsShare}
 		}
 	}
 	if len(req.Mounts) == 0 {
@@ -97,7 +132,8 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 		if !running {
 			f.erase(list, nil)
-			return nil, nil
+			f.problems = nil
+			return states, nil
 		}
 	}
 	startErr := f.c.cfg.Engine.StartStorageClient(ctx)
@@ -112,11 +148,11 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		f.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	f.erase(list, resp.GetMounts())
+	f.problems = problemsOf(resp.GetMounts())
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
 		statuses[st.GetContainer()] = st
 	}
-	states := make(map[string]workload.StorageState, len(req.Mounts))
 	for _, m := range req.Mounts {
 		st, ok := statuses[m.GetContainer()]
 		if !ok {
@@ -127,6 +163,35 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 	}
 	return states, nil
+}
+
+// mountOf returns the mount of the folders of s, each Remote folder with its
+// share's login, and true; false if this node has no login for a share.
+func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, bool) {
+	m := &pb.StorageMount{Container: s.Name, Local: s.Local}
+	for _, r := range s.Remote {
+		login, ok := f.logins[r.Share]
+		if !ok {
+			return nil, false
+		}
+		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: login, Subfolder: r.Sub})
+	}
+	return m, true
+}
+
+// problemsOf returns the shares that mounts, the storage-client's statuses,
+// can't use, and why, each once, in order of ID.
+func problemsOf(mounts []*pb.StorageMountStatus) []membership.ShareProblem {
+	var out []membership.ShareProblem
+	for _, st := range mounts {
+		for _, sh := range st.GetShares() {
+			if !slices.ContainsFunc(out, func(p membership.ShareProblem) bool { return p.Share == sh.GetShareId() }) {
+				out = append(out, membership.ShareProblem{Share: sh.GetShareId(), Problem: sh.GetProblem()})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b membership.ShareProblem) int { return cmp.Compare(a.Share, b.Share) })
+	return out
 }
 
 // stateOf returns the state of a container's folders by st, the
@@ -201,6 +266,7 @@ func (f *folderStorage) release(ctx context.Context) error {
 	if _, err := callClient(ctx, f.c, f.client.Sync, &pb.StorageClientServiceSyncRequest{}); err != nil {
 		return fmt.Errorf("daemon: have the storage-client let go of every mount: %w", err)
 	}
+	f.problems = nil
 	return nil
 }
 

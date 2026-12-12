@@ -306,15 +306,17 @@ func (x *FileCallRequest) GetSetattr() *FileSetattr {
 // FileOpenFlags are the open flags the backend applies. Linux numbers some
 // open flags differently on each architecture, so each is a field. A file
 // opened to write is opened to read too: the kernel's write-back cache reads
-// around partial writes. The backend never appends: the kernel keeps the
-// file's size.
+// around partial writes.
 type FileOpenFlags struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Write         bool                   `protobuf:"varint,1,opt,name=write,proto3" json:"write,omitempty"`
-	Truncate      bool                   `protobuf:"varint,2,opt,name=truncate,proto3" json:"truncate,omitempty"`   // O_TRUNC
-	Exclusive     bool                   `protobuf:"varint,3,opt,name=exclusive,proto3" json:"exclusive,omitempty"` // O_EXCL, with CREATE
-	Sync          bool                   `protobuf:"varint,4,opt,name=sync,proto3" json:"sync,omitempty"`           // O_SYNC
-	Dsync         bool                   `protobuf:"varint,5,opt,name=dsync,proto3" json:"dsync,omitempty"`         // O_DSYNC
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Write     bool                   `protobuf:"varint,1,opt,name=write,proto3" json:"write,omitempty"`
+	Truncate  bool                   `protobuf:"varint,2,opt,name=truncate,proto3" json:"truncate,omitempty"`   // O_TRUNC
+	Exclusive bool                   `protobuf:"varint,3,opt,name=exclusive,proto3" json:"exclusive,omitempty"` // O_EXCL, with CREATE
+	Sync      bool                   `protobuf:"varint,4,opt,name=sync,proto3" json:"sync,omitempty"`           // O_SYNC
+	Dsync     bool                   `protobuf:"varint,5,opt,name=dsync,proto3" json:"dsync,omitempty"`         // O_DSYNC
+	// O_APPEND: each write goes to the end of the file. A backend whose mount
+	// has a write-back cache ignores it: the kernel appends itself.
+	Append        bool `protobuf:"varint,6,opt,name=append,proto3" json:"append,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -380,6 +382,13 @@ func (x *FileOpenFlags) GetSync() bool {
 func (x *FileOpenFlags) GetDsync() bool {
 	if x != nil {
 		return x.Dsync
+	}
+	return false
+}
+
+func (x *FileOpenFlags) GetAppend() bool {
+	if x != nil {
+		return x.Append
 	}
 	return false
 }
@@ -901,7 +910,8 @@ func (x *StorageClientServiceSyncResponse) GetMounts() []*StorageMountStatus {
 type StorageMount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	Local         []string               `protobuf:"bytes,2,rep,name=local,proto3" json:"local,omitempty"` // the paths in the container of its Local folders
+	Local         []string               `protobuf:"bytes,2,rep,name=local,proto3" json:"local,omitempty"`   // the paths in the container of its Local folders
+	Remote        []*StorageRemote       `protobuf:"bytes,3,rep,name=remote,proto3" json:"remote,omitempty"` // its Remote folders
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -950,19 +960,227 @@ func (x *StorageMount) GetLocal() []string {
 	return nil
 }
 
+func (x *StorageMount) GetRemote() []*StorageRemote {
+	if x != nil {
+		return x.Remote
+	}
+	return nil
+}
+
+// StorageRemote is a Remote folder: a share's folder at a path in the
+// container.
+type StorageRemote struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // in the container
+	Share         *ShareLogin            `protobuf:"bytes,2,opt,name=share,proto3" json:"share,omitempty"`
+	Subfolder     string                 `protobuf:"bytes,3,opt,name=subfolder,proto3" json:"subfolder,omitempty"` // in the share; empty for the whole share
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StorageRemote) Reset() {
+	*x = StorageRemote{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StorageRemote) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StorageRemote) ProtoMessage() {}
+
+func (x *StorageRemote) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StorageRemote.ProtoReflect.Descriptor instead.
+func (*StorageRemote) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *StorageRemote) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *StorageRemote) GetShare() *ShareLogin {
+	if x != nil {
+		return x.Share
+	}
+	return nil
+}
+
+func (x *StorageRemote) GetSubfolder() string {
+	if x != nil {
+		return x.Subfolder
+	}
+	return ""
+}
+
+// ShareLogin is a share, with its password, as a node logs in to it.
+type ShareLogin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"` // what the page calls it
+	Machine       string                 `protobuf:"bytes,3,opt,name=machine,proto3" json:"machine,omitempty"`
+	Share         string                 `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`
+	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShareLogin) Reset() {
+	*x = ShareLogin{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShareLogin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShareLogin) ProtoMessage() {}
+
+func (x *ShareLogin) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShareLogin.ProtoReflect.Descriptor instead.
+func (*ShareLogin) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ShareLogin) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ShareLogin) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ShareLogin) GetMachine() string {
+	if x != nil {
+		return x.Machine
+	}
+	return ""
+}
+
+func (x *ShareLogin) GetShare() string {
+	if x != nil {
+		return x.Share
+	}
+	return ""
+}
+
+func (x *ShareLogin) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *ShareLogin) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+// StorageShareProblem is why a mount can't use a share now.
+type StorageShareProblem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
+	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"` // in a few words
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StorageShareProblem) Reset() {
+	*x = StorageShareProblem{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StorageShareProblem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StorageShareProblem) ProtoMessage() {}
+
+func (x *StorageShareProblem) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StorageShareProblem.ProtoReflect.Descriptor instead.
+func (*StorageShareProblem) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *StorageShareProblem) GetShareId() string {
+	if x != nil {
+		return x.ShareId
+	}
+	return ""
+}
+
+func (x *StorageShareProblem) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
 type StorageMountStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
 	State         StorageMountState      `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.StorageMountState" json:"state,omitempty"`
 	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`                           // FAILED: why, in a few words
 	ReadySince    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=ready_since,json=readySince,proto3" json:"ready_since,omitempty"` // since when every path is mounted under the same mounts; unset until READY
+	Shares        []*StorageShareProblem `protobuf:"bytes,5,rep,name=shares,proto3" json:"shares,omitempty"`                           // FAILED: the shares it can't use, and why
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StorageMountStatus) Reset() {
 	*x = StorageMountStatus{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	mi := &file_homestead_v1_storage_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -974,7 +1192,7 @@ func (x *StorageMountStatus) String() string {
 func (*StorageMountStatus) ProtoMessage() {}
 
 func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	mi := &file_homestead_v1_storage_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -987,7 +1205,7 @@ func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageMountStatus.ProtoReflect.Descriptor instead.
 func (*StorageMountStatus) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StorageMountStatus) GetContainer() string {
@@ -1018,6 +1236,13 @@ func (x *StorageMountStatus) GetReadySince() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *StorageMountStatus) GetShares() []*StorageShareProblem {
+	if x != nil {
+		return x.Shares
+	}
+	return nil
+}
+
 var File_homestead_v1_storage_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_storage_proto_rawDesc = "" +
@@ -1035,13 +1260,14 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x04size\x18\t \x01(\rR\x04size\x12\x12\n" +
 	"\x04data\x18\n" +
 	" \x01(\fR\x04data\x123\n" +
-	"\asetattr\x18\v \x01(\v2\x19.homestead.v1.FileSetattrR\asetattr\"\x89\x01\n" +
+	"\asetattr\x18\v \x01(\v2\x19.homestead.v1.FileSetattrR\asetattr\"\xa1\x01\n" +
 	"\rFileOpenFlags\x12\x14\n" +
 	"\x05write\x18\x01 \x01(\bR\x05write\x12\x1a\n" +
 	"\btruncate\x18\x02 \x01(\bR\btruncate\x12\x1c\n" +
 	"\texclusive\x18\x03 \x01(\bR\texclusive\x12\x12\n" +
 	"\x04sync\x18\x04 \x01(\bR\x04sync\x12\x14\n" +
-	"\x05dsync\x18\x05 \x01(\bR\x05dsync\"\xd3\x01\n" +
+	"\x05dsync\x18\x05 \x01(\bR\x05dsync\x12\x16\n" +
+	"\x06append\x18\x06 \x01(\bR\x06append\"\xd3\x01\n" +
 	"\vFileSetattr\x12\x17\n" +
 	"\x04mode\x18\x01 \x01(\rH\x00R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04size\x18\x02 \x01(\x04H\x01R\x04size\x88\x01\x01\x12+\n" +
@@ -1085,16 +1311,33 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x1fStorageClientServiceSyncRequest\x122\n" +
 	"\x06mounts\x18\x01 \x03(\v2\x1a.homestead.v1.StorageMountR\x06mounts\"\\\n" +
 	" StorageClientServiceSyncResponse\x128\n" +
-	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"B\n" +
+	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"w\n" +
 	"\fStorageMount\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
-	"\x05local\x18\x02 \x03(\tR\x05local\"\xbe\x01\n" +
+	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
+	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\"q\n" +
+	"\rStorageRemote\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +
+	"\x05share\x18\x02 \x01(\v2\x18.homestead.v1.ShareLoginR\x05share\x12\x1c\n" +
+	"\tsubfolder\x18\x03 \x01(\tR\tsubfolder\"\x90\x01\n" +
+	"\n" +
+	"ShareLogin\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\amachine\x18\x03 \x01(\tR\amachine\x12\x14\n" +
+	"\x05share\x18\x04 \x01(\tR\x05share\x12\x12\n" +
+	"\x04user\x18\x05 \x01(\tR\x04user\x12\x1a\n" +
+	"\bpassword\x18\x06 \x01(\tR\bpassword\"J\n" +
+	"\x13StorageShareProblem\x12\x19\n" +
+	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\"\xf9\x01\n" +
 	"\x12StorageMountStatus\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x125\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1f.homestead.v1.StorageMountStateR\x05state\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12;\n" +
 	"\vready_since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"readySince*\x86\x03\n" +
+	"readySince\x129\n" +
+	"\x06shares\x18\x05 \x03(\v2!.homestead.v1.StorageShareProblemR\x06shares*\x86\x03\n" +
 	"\x06FileOp\x12\x17\n" +
 	"\x13FILE_OP_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rFILE_OP_LSTAT\x10\x01\x12\x11\n" +
@@ -1139,7 +1382,7 @@ func file_homestead_v1_storage_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_storage_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_homestead_v1_storage_proto_goTypes = []any{
 	(FileOp)(0),                              // 0: homestead.v1.FileOp
 	(StorageMountState)(0),                   // 1: homestead.v1.StorageMountState
@@ -1153,8 +1396,11 @@ var file_homestead_v1_storage_proto_goTypes = []any{
 	(*StorageClientServiceSyncRequest)(nil),  // 9: homestead.v1.StorageClientServiceSyncRequest
 	(*StorageClientServiceSyncResponse)(nil), // 10: homestead.v1.StorageClientServiceSyncResponse
 	(*StorageMount)(nil),                     // 11: homestead.v1.StorageMount
-	(*StorageMountStatus)(nil),               // 12: homestead.v1.StorageMountStatus
-	(*timestamppb.Timestamp)(nil),            // 13: google.protobuf.Timestamp
+	(*StorageRemote)(nil),                    // 12: homestead.v1.StorageRemote
+	(*ShareLogin)(nil),                       // 13: homestead.v1.ShareLogin
+	(*StorageShareProblem)(nil),              // 14: homestead.v1.StorageShareProblem
+	(*StorageMountStatus)(nil),               // 15: homestead.v1.StorageMountStatus
+	(*timestamppb.Timestamp)(nil),            // 16: google.protobuf.Timestamp
 }
 var file_homestead_v1_storage_proto_depIdxs = []int32{
 	0,  // 0: homestead.v1.FileCallRequest.op:type_name -> homestead.v1.FileOp
@@ -1164,16 +1410,19 @@ var file_homestead_v1_storage_proto_depIdxs = []int32{
 	7,  // 4: homestead.v1.FileCallResponse.entries:type_name -> homestead.v1.FileDirEntry
 	8,  // 5: homestead.v1.FileCallResponse.statfs:type_name -> homestead.v1.FileStatfs
 	11, // 6: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
-	12, // 7: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	1,  // 8: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
-	13, // 9: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
-	9,  // 10: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
-	10, // 11: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
-	11, // [11:12] is the sub-list for method output_type
-	10, // [10:11] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	15, // 7: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
+	12, // 8: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
+	13, // 9: homestead.v1.StorageRemote.share:type_name -> homestead.v1.ShareLogin
+	1,  // 10: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
+	16, // 11: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
+	14, // 12: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
+	9,  // 13: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
+	10, // 14: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
+	14, // [14:15] is the sub-list for method output_type
+	13, // [13:14] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_storage_proto_init() }
@@ -1188,7 +1437,7 @@ func file_homestead_v1_storage_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_storage_proto_rawDesc), len(file_homestead_v1_storage_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   11,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -140,6 +142,8 @@ const port = "445"
 
 // Conn is a share connected to, as Connect logs in to it.
 type Conn struct {
+	login   Login
+	conn    net.Conn
 	session *smb2.Session
 	Share   *smb2.Share
 }
@@ -166,12 +170,46 @@ func Connect(ctx context.Context, d Dialer, l Login) (*Conn, error) {
 		session.Logoff()
 		return nil, problemOf(l, stepOpen, errors.Join(err, ctx.Err()))
 	}
-	return &Conn{session: session, Share: share}, nil
+	return &Conn{login: l, conn: conn, session: session, Share: share}, nil
 }
 
 // Close closes the share, logs off, and closes the connection, within ctx.
+// The connection is closed however the rest turns out.
 func (c *Conn) Close(ctx context.Context) error {
 	return errors.Join(c.Share.WithContext(ctx).Umount(), c.session.WithContext(ctx).Logoff())
+}
+
+// Echo asks the machine for an answer, within ctx: whether the connection
+// still works.
+func (c *Conn) Echo(ctx context.Context) error {
+	return c.session.WithContext(ctx).Echo()
+}
+
+// Abort closes the connection at once, with no word to the machine: every
+// call that waits on it fails.
+func (c *Conn) Abort() error {
+	return c.conn.Close()
+}
+
+// CheckFolder returns nil if sub, a path in the share with / between names,
+// is a folder there, within ctx, and otherwise why not, in a few words for
+// the page, wrapping its cause.
+func (c *Conn) CheckFolder(ctx context.Context, sub string) error {
+	info, err := c.Share.WithContext(ctx).Stat(sub)
+	words := ""
+	switch {
+	case err == nil && info.IsDir():
+		return nil
+	case err == nil || errors.Is(err, os.ErrNotExist):
+		words = "no folder " + sub
+	case errors.Is(err, os.ErrPermission):
+		words = "no access to " + sub
+	case errors.Is(err, context.DeadlineExceeded):
+		words = "no answer from " + c.login.Machine
+	default:
+		words = fmt.Sprintf("can't open %s: %v", sub, err)
+	}
+	return &problem{words: words, cause: err}
 }
 
 // testTimeout bounds Test: a machine that answers takes well under a second.
@@ -218,6 +256,14 @@ type problem struct {
 
 func (p *problem) Error() string { return p.words }
 func (p *problem) Unwrap() error { return p.cause }
+
+// LogValue is the problem as a log shows it: its words, and its cause.
+func (p *problem) LogValue() slog.Value {
+	if p.cause == nil {
+		return slog.StringValue(p.words)
+	}
+	return slog.StringValue(p.words + ": " + p.cause.Error())
+}
 
 // problemOf returns err, which step of connecting to l failed with, in a
 // few words.

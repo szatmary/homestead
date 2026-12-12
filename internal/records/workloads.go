@@ -33,6 +33,7 @@ type Workload struct {
 	Placement quadlet.Placement
 	Ports     []quadlet.HostPort // the host ports its file takes
 	Local     []string           // the paths in the container of its Local folders, in file order
+	Remote    []quadlet.Remote   // its Remote folders, in file order
 	Devices   []string           // the shares its file names in Device=
 	Created   time.Time
 }
@@ -64,7 +65,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Devices: def.Devices, Created: w.GetCreated().AsTime()}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Devices: def.Devices, Created: w.GetCreated().AsTime()}, nil
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under

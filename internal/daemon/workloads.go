@@ -30,7 +30,9 @@ import (
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
 // to no node runs nowhere. The erase records beside them say which removed
-// containers' Local folders the node deletes (setWorkloads). Stopping the
+// containers' Local folders the node deletes (setWorkloads), and the share
+// records, or a worker's list's logins, how it logs in to the shares of
+// their Remote folders (folderStorage.setLogins). Stopping the
 // daemon stops no container; leaving the cluster removes them all, and has
 // the storage-client let go of their folders (removeWorkloads).
 
@@ -103,15 +105,17 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads takes in the workload, assignment and erase records of the
-// store this node holds (setWorkloads). It serializes the reloads (listMu),
-// so that the last taken in are the store's latest: each record stored is
+// reloadWorkloads takes in the workload, assignment, erase and share records
+// of the store this node holds (setWorkloads), the shares with their
+// passwords opened by its keyring. It serializes the reloads (listMu), so
+// that the last taken in are the store's latest: each record stored is
 // taken in after it is (applied). A record the store holds that
 // records.Check refuses is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
-	s := c.heldStore("reloadWorkloads").store
+	h := c.heldStore("reloadWorkloads")
+	s := h.store
 	ws, err := records.Workloads(s)
 	if err != nil {
 		return fmt.Errorf("daemon: load the workload records: %w", err)
@@ -124,6 +128,11 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the erase records: %w", err)
 	}
+	logins, unopened, err := h.keyring.ShareLogins(s)
+	if err != nil {
+		return fmt.Errorf("daemon: load the share records: %w", err)
+	}
+	c.folders.setLogins(logins, unopened)
 	c.setWorkloads(ws, as, erased)
 	return nil
 }
@@ -185,7 +194,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote})
 		}
 	}
 	return specs

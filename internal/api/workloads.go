@@ -111,11 +111,11 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file. A definition that breaks a rule, or
 // whose Nodes= names a node that is no APPROVED member, or whose Device=
-// names no share, or that uses a key or value quadlet.Allow refuses, is
-// InvalidArgument. The node and share checks are made here, as
-// the container is saved, and not by records.Check: a node a container
-// names may be removed later, and a share unshared, and the record must
-// still be accepted from the other nodes then.
+// names no share, or whose Remote= names no share, or that uses a key or
+// value quadlet.Allow refuses, is InvalidArgument. The node and share checks
+// are made here, as the container is saved, and not by records.Check: a node
+// a container names may be removed later, and a share unshared, and the
+// record must still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
@@ -144,6 +144,15 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 		}
 		if !ok {
 			return nil, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
+		}
+	}
+	for _, r := range def.Remote {
+		_, ok, err := s.node.Store().Get(records.ShareKey(r.Share))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "Remote=%s: no share has the ID %s", r, r.Share)
 		}
 	}
 	value, err := records.WorkloadValue(name, file, created)
@@ -315,7 +324,7 @@ var workloadWakes = map[store.Kind]bool{
 // view returns every container, as this node sees them now: the definitions
 // and the leader's assignments from its store, and the state of each copy on
 // its assigned nodes from this node's own report and the latest heartbeats of
-// the others.
+// the others; and every share, with the problems the same reports give.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	st, table := s.node.Store(), s.node.Table()
 	nodeList, err := records.Nodes(st)
@@ -326,9 +335,13 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	for _, rec := range nodeList {
 		nodes[rec.GetId()] = rec
 	}
-	reports := nodeReports{self: s.node.ID(), reported: map[uuid.UUID][]workload.Status{s.node.ID(): s.node.SelfReport().Workloads}}
+	self := s.node.SelfReport()
+	reports := nodeReports{self: s.node.ID(), reported: map[uuid.UUID][]workload.Status{s.node.ID(): self.Workloads}}
+	problems := shareProblems{}
+	problems.add(nodes, s.node.ID(), self.Shares)
 	for _, p := range table.Connected() {
 		reports.reported[p.From] = p.Workloads
+		problems.add(nodes, p.From, p.Shares)
 	}
 
 	ws, err := records.Workloads(st)
@@ -353,7 +366,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 		}
 		view.Workloads = append(view.Workloads, out)
 	}
-	if view.Shares, err = sharesView(st); err != nil {
+	if view.Shares, err = sharesView(st, ws, problems); err != nil {
 		return nil, err
 	}
 	return view, nil
@@ -599,6 +612,9 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Devices:  f.GetDevices(),
 		Local:    f.GetLocal(),
 	}
+	for _, r := range f.GetRemote() {
+		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Sub: r.GetSubfolder(), Path: r.GetPath()})
+	}
 	if !f.GetAllNodes() {
 		switch f.GetFailover() {
 		case pb.Failover_FAILOVER_MOVE:
@@ -639,6 +655,9 @@ func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
 	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
+	}
+	for _, r := range f.Remote {
+		out.Remote = append(out.Remote, &pb.RemoteFolder{ShareId: r.Share, Subfolder: r.Sub, Path: r.Path})
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})

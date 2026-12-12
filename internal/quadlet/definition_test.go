@@ -403,13 +403,13 @@ func TestCheckLocal(t *testing.T) {
 		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $, which systemd would expand"},
 		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a is too long"},
 		{"[Homestead]\nLocal=" + escapeLimit + "-\n", 2, "Local=" + escapeLimit + "- is too long"},
-		{"[Homestead]\nLocal=/data\nLocal=/data\n", 3, "Local=/data is set twice"},
-		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/srv/x:/data\n", 2, "Local=/data is also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/data\n", 2, "Local=/data is also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,dst=/data\n", 2, "Local=/data is also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "Local=/data is also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,destination=/data\n", 2, "Local=/data is also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nTmpfs=/data:size=1m\n", 2, "Local=/data is also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\nLocal=/data\n", 3, "/data is a folder twice"},
+		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/srv/x:/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,dst=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,destination=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocal=/data\n[Container]\nTmpfs=/data:size=1m\n", 2, "/data is a folder, and also mounted by line 4"},
 	} {
 		file := tc.in
 		if !strings.Contains(file, "[Container]") {
@@ -419,8 +419,39 @@ func TestCheckLocal(t *testing.T) {
 	}
 }
 
+// Remote= names a share's folder, or the whole share, at a path in the
+// container, which no other folder has.
+func TestCheckRemote(t *testing.T) {
+	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
+	ok := map[string][]Remote{
+		"Remote=" + share + ":/media":                             {{Share: share, Path: "/media"}},
+		"Remote=" + share + "/Movies/2024:/movies":                {{Share: share, Sub: "Movies/2024", Path: "/movies"}},
+		"Local=/config\nRemote=" + share + "/TV Shows:/config/tv": {{Share: share, Sub: "TV Shows", Path: "/config/tv"}},
+	}
+	for in, want := range ok {
+		def, err := Check("x", container("[Homestead]\n"+in+"\n"))
+		if err != nil || !reflect.DeepEqual(def.Remote, want) {
+			t.Errorf("Check(%q) = %+v, %v; want Remote %+v", in, def.Remote, err, want)
+		}
+	}
+	for in, msg := range map[string]string{
+		"Remote=/media":       "Remote=/media: write <share ID>[/<folder>]:<path>",
+		"Remote=media:/media": `Remote=media:/media: "media" is not a share ID`,
+		"Remote=" + strings.ToUpper(share) + ":/media": "is not a share ID",
+		"Remote=" + share + "/:/media":                 "has an empty, . or .. name",
+		"Remote=" + share + "/a/../b:/media":           "has an empty, . or .. name",
+		"Remote=" + share + "/a*b:/media":              "has one of",
+		"Remote=" + share + ":media":                   "Remote=media is not an absolute path",
+		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
+	} {
+		file := container("[Homestead]\n" + in + "\n")
+		line := 2 + strings.Count(in, "\n")
+		problemAt(t, file, line, msg)
+	}
+}
+
 func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
-	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device= and Local=")
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device=, Local= and Remote=")
 }
 
 // Device= names a shared device. It repeats, each value a container name

@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -10,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -249,4 +252,84 @@ func TestRemoveRemovesAShare(t *testing.T) {
 	}
 	_, err := s.Remove(t.Context(), &pb.SharesServiceRemoveRequest{Id: id})
 	wantCode(t, "Remove", err, connect.CodeNotFound, "no share has the ID")
+}
+
+// remoteFile is a container with a Remote folder of the share id at /media.
+func remoteFile(id string) string {
+	return "[Homestead]\nRemote=" + id + "/Movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
+}
+
+// A container names a share that exists, which the view says it uses; a
+// share in use is not removed, and one no longer used is.
+func TestSharesInUse(t *testing.T) {
+	n, s, _ := sharesFixture(t)
+	id := save(t, s, media())
+	w := n.service(t)
+	_, err := w.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource(remoteFile(uuid.NewString()))})
+	wantCode(t, "Create naming no share", err, connect.CodeInvalidArgument, "no share has the ID")
+	create(t, w, "jellyfin", remoteFile(id))
+	create(t, w, "plex", remoteFile(id))
+	view, err := w.view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.GetShares()[0].GetUsedBy(); len(got) != 2 || got[0] != "jellyfin" || got[1] != "plex" {
+		t.Errorf("used by %q, want jellyfin and plex", got)
+	}
+	_, err = s.Remove(t.Context(), &pb.SharesServiceRemoveRequest{Id: id})
+	wantCode(t, "Remove", err, connect.CodeFailedPrecondition, "used by jellyfin, plex")
+	for _, name := range []string{"jellyfin", "plex"} {
+		if _, err := w.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Remove(t.Context(), &pb.SharesServiceRemoveRequest{Id: id}); err != nil {
+		t.Errorf("Remove once no container uses it = %v", err)
+	}
+}
+
+func TestFieldsCarryRemote(t *testing.T) {
+	_, s, _ := sharesFixture(t)
+	id := save(t, s, media())
+	w := newFakeNode(t).service(t)
+	resp, err := w.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: remoteFile(id)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := resp.GetFields().GetRemote()
+	if len(got) != 1 || got[0].GetShareId() != id || got[0].GetSubfolder() != "Movies" || got[0].GetPath() != "/media" {
+		t.Fatalf("FieldsFromFile's Remote folders = %v, want Movies at /media", got)
+	}
+	made, err := w.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: resp.GetFields()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(made.GetFile(), "Remote="+id+"/Movies:/media\n") {
+		t.Errorf("FileFromFields = %q, want the Remote line", made.GetFile())
+	}
+}
+
+// The view shows the problems this node and its connected peers report with
+// each share, named as the nodes are, in the Nodes list's order.
+func TestViewShowsShareProblems(t *testing.T) {
+	n, s, _ := sharesFixture(t)
+	id := save(t, s, media())
+	peer := uuid.New()
+	n.addNode(t, n.id, "nuc-office", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, peer, "hub1", pb.NodeState_NODE_STATE_APPROVED)
+	n.setReport(membership.Report{Shares: []membership.ShareProblem{{Share: id, Problem: "can't reach nas.example"}}})
+	n.hear(peer, membership.Report{Shares: []membership.ShareProblem{{Share: id, Problem: "wrong user or password"}}})
+
+	view, err := n.service(t).view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*pb.ShareProblem{
+		{NodeId: peer.String(), NodeName: "hub1", Problem: "wrong user or password"},
+		{NodeId: n.id.String(), NodeName: "nuc-office", Problem: "can't reach nas.example"},
+	}
+	got := view.GetShares()[0].GetProblems()
+	if !slices.EqualFunc(got, want, func(a, b *pb.ShareProblem) bool { return proto.Equal(a, b) }) {
+		t.Errorf("problems %v, want %v", got, want)
+	}
 }

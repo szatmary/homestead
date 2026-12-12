@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -312,6 +313,7 @@ type withWorkloads struct {
 	workloads   []*pb.Record
 	assignments []*pb.Record
 	erase       []*pb.Record
+	shares      []*pb.ShareLogin
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -319,7 +321,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase, Shares: w.shares}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -535,5 +537,81 @@ func TestMemberListCarriesErase(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), want[0].Key.ID) {
 		t.Fatalf("FollowMembers = %v, want an error naming the record %s", err, want[0].Key.ID)
+	}
+}
+
+const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
+
+// writeShare has core write share Media, of ID id, with password pw.
+func writeShare(t *testing.T, core *daemon.Core, id string) {
+	t.Helper()
+	dk, err := core.Keyring().Current(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secrets.SealSharePassword(dk, id, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: dk.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(records.ShareKey(id), value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The member list carries how to log in to each share, its password opened,
+// and is sent again when a share changes.
+func TestMemberListCarriesShareLogins(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	stream := l.members(t, t.Context())
+	if msg, err := stream.Receive(); err != nil || len(msg.GetShares()) != 0 {
+		t.Fatalf("the first list: %v, %v; want no shares", msg.GetShares(), err)
+	}
+	writeShare(t, l.core, mediaID)
+	want := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
+	msg, err := stream.Receive()
+	if err != nil || len(msg.GetShares()) != 1 || !proto.Equal(msg.GetShares()[0], want) {
+		t.Fatalf("the list after a share's write: %v, %v; want %v", msg.GetShares(), err, want)
+	}
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Shares) != 1 || !proto.Equal(list.Shares[mediaID], want) {
+		t.Errorf("MemberList.Shares = %v, want %v", list.Shares, want)
+	}
+}
+
+// FollowMembers ends with an error at a list with a share login that breaks
+// the rules, or one named twice.
+func TestCheckListRefusesBadShareLogins(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	login := func(change func(*pb.ShareLogin)) *pb.ShareLogin {
+		sh := &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
+		change(sh)
+		return sh
+	}
+	same := func(*pb.ShareLogin) {}
+	for name, tc := range map[string]struct {
+		shares []*pb.ShareLogin
+		want   string
+	}{
+		"an ID in upper case": {[]*pb.ShareLogin{login(func(s *pb.ShareLogin) { s.Id = strings.ToUpper(mediaID) })}, "canonical"},
+		"no password":         {[]*pb.ShareLogin{login(func(s *pb.ShareLogin) { s.Password = "" })}, "password is empty"},
+		"a share named twice": {[]*pb.ShareLogin{login(same), login(same)}, "twice"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, shares: tc.shares})
+			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+				t.Error("FollowMembers applied a list with a bad share login")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("FollowMembers = %v, want an error containing %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -15,13 +15,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -483,4 +487,79 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFolders(t, false, old)
+}
+
+// writeShare has core, which leads, store share Media, of ID id, on
+// nas.example, with password pw.
+func writeShare(t *testing.T, core *Core, id string) {
+	t.Helper()
+	dk, err := core.Keyring().Current(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secrets.SealSharePassword(dk, id, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: sealed, DataKeyId: dk.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(records.ShareKey(id), value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
+
+// remoteSpec is the container name, whose /media is the subfolder movies of
+// the share of ID share.
+func remoteSpec(name, share string) workload.Spec {
+	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Remote: []quadlet.Remote{{Share: share, Sub: "movies", Path: "/media"}}}
+}
+
+// mediaLogin is how a node logs in to the share writeShare stores.
+var mediaLogin = &pb.ShareLogin{Id: mediaID, Name: "Media", Machine: "nas.example", Share: "media", User: "alice", Password: "pw"}
+
+// A Remote folder is mounted with its share's login, its password opened. A
+// container whose share this node has no login for waits, unmounted. The
+// shares the storage-client can't use go into this node's report, each once.
+func TestMountGivesRemoteFoldersTheirLogins(t *testing.T) {
+	core, dir := folderCore(t, clock.NewFake(start))
+	writeShare(t, core, mediaID)
+	problem := []*pb.StorageShareProblem{{ShareId: mediaID, Problem: "can't reach nas.example"}}
+	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"films":  {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "waiting for Media", Shares: problem},
+		"photos": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: "waiting for Media", Shares: problem},
+	}}
+	serveStorageClient(t, dir, f)
+	got, err := core.folders.Mount(t.Context(), []workload.Spec{remoteSpec("films", mediaID), remoteSpec("photos", mediaID), remoteSpec("lost", "0b7e3c1d-5a2f-4e86-b1c4-9d0f6a3e2b57")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["lost"].Detail != waitsShare || got["films"].Detail != "waiting for Media" {
+		t.Errorf("states %+v, want lost waiting for its share, films for Media", got)
+	}
+	want := &pb.StorageMount{Container: "films", Remote: []*pb.StorageRemote{{Path: "/media", Share: mediaLogin, Subfolder: "movies"}}}
+	if synced := f.synced[len(f.synced)-1]; len(synced) != 2 || !proto.Equal(synced[0], want) {
+		t.Errorf("synced %v, want films as %v, and photos", synced, want)
+	}
+	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: mediaID, Problem: "can't reach nas.example"}}) {
+		t.Errorf("the report's shares %+v, want Media's problem once", shares)
+	}
+}
+
+// A worker logs in to shares with the logins of its member list.
+func TestWorkerTakesItsListsShareLogins(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+	writeShare(t, first, mediaID)
+	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := worker.folders.mountOf(remoteSpec("films", mediaID))
+	if !ok || !proto.Equal(m.GetRemote()[0].GetShare(), mediaLogin) {
+		t.Errorf("mountOf = %v, %v; want films with %v", m, ok, mediaLogin)
+	}
 }

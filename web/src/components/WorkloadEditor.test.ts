@@ -6,6 +6,7 @@ import HELLO_WORLD from "../../../examples/hello.container?raw";
 import App from "../App.svelte";
 import {
   NodeDeviceSchema,
+  ShareSchema,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -769,7 +770,9 @@ describe("WorkloadEditor", () => {
 
   describe("folders", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
-    const HINT = "Kept on the node it runs on. A new node starts empty.";
+    const HINT = "Local stays on the node it runs on. A new node starts empty.";
+    const MEDIA_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
+    const MEDIA = create(ShareSchema, { id: MEDIA_ID, name: "Media", machine: "nas.example", share: "media", user: "alice" });
 
     function folderBox(n: number): HTMLInputElement {
       return screen.getByLabelText(`Folder ${n} in the container`) as HTMLInputElement;
@@ -792,6 +795,47 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: ["/data"] });
+    });
+
+    it("offers no share and no database hint while there is none", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
+      const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
+      expect([...where.options].map((o) => o.text)).toEqual(["Local"]);
+      expect(screen.queryByText("Keep databases Local.")).toBeNull();
+    });
+
+    it("keeps a folder on a share's subfolder, which the next file carries", async () => {
+      const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+      const view = viewOf();
+      view.shares = [MEDIA];
+      renderEditor("#/workloads/new", view, { fileFromFields });
+      await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+      expect(screen.getByText("Keep databases Local.")).toBeTruthy();
+      expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
+      await fireEvent.input(folderBox(1), { target: { value: "/media" } });
+      await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: MEDIA_ID } });
+      await fireEvent.input(screen.getByLabelText("Folder 1 in the share"), { target: { value: "movies" } });
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+      expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
+        local: [],
+        remote: [{ shareId: MEDIA_ID, subfolder: "movies", path: "/media" }],
+      });
+    });
+
+    it("shows a share no share has as unknown", async () => {
+      const fields = create(WorkloadFieldsSchema, {
+        image: IMAGE,
+        copies: 1,
+        failover: Failover.MOVE,
+        remote: [{ shareId: MEDIA_ID, path: "/media" }],
+      });
+      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
+      expect(where.selectedOptions[0]?.text).toBe("Unknown share");
     });
 
     it("shows an existing container's folders", async () => {

@@ -22,26 +22,39 @@ import (
 )
 
 // The FUSE file system of a mounted path: a go-fuse tree over a fileServer,
-// the one place every file operation of a container's folder passes. Every file and folder is shown as owned by
-// the user and group of the process asking; chown succeeds and changes
-// nothing; the mode bits are those of the real files.
+// the one place every file operation of a container's folder passes. Every
+// file and folder is shown as owned by the user and group of the process
+// asking; chown succeeds and changes nothing; the mode bits are those of the
+// real files.
 //
 // The kernel keeps no attributes (its timeout is 0): it keeps them per file,
-// not per caller, so a second user would see the first one's ownership. The
-// file system keeps them itself instead, never the owner, which is safe
-// because the storage-client alone changes a Local folder.
+// not per caller, so a second user would see the first one's ownership. A
+// Local folder's file system keeps them itself instead, never the owner,
+// which is safe because the storage-client alone changes a Local folder. A
+// shared one, a Remote folder, which other machines change too, keeps
+// nothing: each stat asks its share.
 
 // errNotLinux is the error of a mount anywhere but Linux.
 var errNotLinux = errors.New("storage: folders mount only on Linux")
 
+// sharedEntryTimeout is how long the kernel keeps a name of a shared
+// folder, or that a name isn't there: what another machine makes or removes
+// is seen within it.
+const sharedEntryTimeout = time.Second
+
 // mountFUSE mounts files at dir, an empty folder, and serves it until it is
-// unmounted. go-fuse's own complaints go to log.
-func mountFUSE(dir string, files fileServer, log *slog.Logger) (*fuse.Server, error) {
+// unmounted. A shared folder, which other machines change too, gets no
+// write-back cache, and its names are kept only for sharedEntryTimeout.
+// go-fuse's own complaints go to log.
+func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errNotLinux
 	}
 	logger := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	attrTimeout, entryTimeout := time.Duration(0), time.Hour
+	if shared {
+		entryTimeout = sharedEntryTimeout
+	}
 	options := &fs.Options{
 		AttrTimeout:     &attrTimeout,
 		EntryTimeout:    &entryTimeout,
@@ -55,10 +68,12 @@ func mountFUSE(dir string, files fileServer, log *slog.Logger) (*fuse.Server, er
 			Logger:        logger,
 		},
 	}
-	// The kernel caches writes, and sends them on, or at a sync: with one
-	// client per folder, no one else could see them sooner.
-	options.ExtraCapabilities |= fuse.CAP_WRITEBACK_CACHE
-	server, err := fs.Mount(dir, &fsNode{files: files}, options)
+	// The kernel caches a Local folder's writes, and sends them on, or at a
+	// sync: with one client per folder, no one else could see them sooner.
+	if !shared {
+		options.ExtraCapabilities |= fuse.CAP_WRITEBACK_CACHE
+	}
+	server, err := fs.Mount(dir, &fsNode{files: files, shared: shared}, options)
 	if err != nil {
 		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
 	}
@@ -77,7 +92,7 @@ func unmountLazily(dir string) error {
 }
 
 // fileFlags are the FileOpenFlags of flags, the open(2) flags the
-// kernel passes. The kernel does O_APPEND itself, with its write-back cache.
+// kernel passes.
 func fileFlags(flags uint32) *pb.FileOpenFlags {
 	sync := flags&syscall.O_SYNC == syscall.O_SYNC
 	return &pb.FileOpenFlags{
@@ -86,6 +101,7 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 		Exclusive: flags&syscall.O_EXCL != 0,
 		Sync:      sync,
 		Dsync:     !sync && flags&syscall.O_DSYNC != 0,
+		Append:    flags&syscall.O_APPEND != 0,
 	}
 }
 
@@ -93,7 +109,8 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 // keeps of it.
 type fsNode struct {
 	fs.Inode
-	files fileServer
+	files  fileServer
+	shared bool // other machines change the folder too: no attributes are kept
 
 	mu     sync.Mutex
 	cached *pb.FileAttr       // never changed: replaced
@@ -118,7 +135,11 @@ var (
 	_ fs.NodeFsyncer    = (*fsNode)(nil)
 )
 
+// remember keeps a, unless the folder is shared.
 func (n *fsNode) remember(a *pb.FileAttr) {
+	if n.shared {
+		return
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.cached = a
@@ -248,7 +269,7 @@ func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 // newChild returns the inode of a, which go-fuse may hold already, and
 // remembers a on it.
 func (n *fsNode) newChild(ctx context.Context, a *pb.FileAttr) *fs.Inode {
-	child := n.NewInode(ctx, &fsNode{files: n.files}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
+	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
 	child.Operations().(*fsNode).remember(a)
 	return child
 }

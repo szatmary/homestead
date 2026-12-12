@@ -142,6 +142,41 @@ func TestHeartbeatCarriesDevices(t *testing.T) {
 	}
 }
 
+// A heartbeat carries the shares the sender can't use, and why, which the
+// table hands out as copies of its own; one with no ID or no problem is
+// refused.
+func TestHeartbeatCarriesShares(t *testing.T) {
+	r := idle
+	r.Shares = []ShareProblem{{Share: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Problem: "wrong user or password"}}
+	hb := heartbeat(a, r, start)
+	got, _, err := decodeHeartbeat(wire(hb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, hb) {
+		t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+	}
+	for field, change := range map[string]func(*pb.HeartbeatShare){
+		"shares[0].share_id": func(s *pb.HeartbeatShare) { s.ShareId = "" },
+		"shares[0].problem":  func(s *pb.HeartbeatShare) { s.Problem = "" },
+	} {
+		m := wire(hb)
+		change(m.GetShares()[0])
+		if _, _, err := decodeHeartbeat(m); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("an empty %s: err = %v, want one naming it", field, err)
+		}
+	}
+
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(a, r, clk.Now()))
+	p, _ := tb.Peer(a)
+	p.Shares[0].Problem = "changed"
+	if again, _ := tb.Peer(a); again.Shares[0].Problem != "wrong user or password" {
+		t.Fatalf("changing a returned Peer's shares changed the table: %+v", again.Shares)
+	}
+}
+
 func TestEncodeRefusesBadWorkload(t *testing.T) {
 	for name, st := range map[string]workload.Status{
 		"state 0":        {Name: "web"},

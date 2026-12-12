@@ -136,7 +136,7 @@
     <p class="hint">reading the image's platforms</p>
   {/if}
 
-  {#if !removed}<WorkloadEditor {workloads} approved={store.approved} {workload} />{/if}
+  {#if !removed}<WorkloadEditor {workloads} approved={store.approved} shares={view?.shares ?? []} {workload} />{/if}
 {/if}
 
 {#if moving}
