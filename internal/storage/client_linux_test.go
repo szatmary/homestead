@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -177,8 +178,8 @@ func (s *serverTest) waitResumed(t *testing.T) {
 }
 
 // A remote mount whose hold's stream breaks, and is resumed inside the
-// grace, stays mounted, READY since it was before, and a file open through it
-// reads on: its container runs on.
+// grace, stays mounted, and READY since it was before all the while, and a
+// file open through it reads on: its container runs on.
 func TestSyncKeepsMountAcrossABrokenStream(t *testing.T) {
 	needFUSE(t)
 	s := newServerTestOver(t, true)
@@ -195,6 +196,11 @@ func TestSyncKeepsMountAcrossABrokenStream(t *testing.T) {
 
 	s.port.stop()
 	s.waitBroken(t)
+	for end := time.Now().Add(2 * retryPause); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if st := heldState(t, client); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !st.GetHeldSince().AsTime().Equal(before.GetHeldSince().AsTime()) {
+			t.Fatalf("with its hold's stream broken, the mount is %v; want it READY since %v", st, before.GetHeldSince().AsTime())
+		}
+	}
 	s.port = s.cluster.serveAt(t, s.port.addr, s.storage, s.server, true)
 	s.waitResumed(t)
 	after := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY)

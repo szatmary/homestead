@@ -1063,8 +1063,10 @@ export const StorageClientService: GenService<{
    * old one is released. A record held anew, as after its storage node
    * restarts, is OFFLINE until it is mounted afresh, once the old mount has
    * ended, and then READY with a new held_since: the files open before are
-   * gone, and nothing the kernel kept of them is seen. A hold resumed after
-   * its stream broke keeps its mounts and its held_since.
+   * gone, and nothing the kernel kept of them is seen. A mount whose hold's
+   * stream breaks stays READY for 10 seconds from the break, as the client
+   * resumes the hold, which keeps its mounts and its held_since; one not
+   * resumed by then is OFFLINE.
    *
    *   Refusal                                                Code
    *   a container name, ID, address or path isn't valid,     InvalidArgument

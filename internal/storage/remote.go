@@ -135,14 +135,18 @@ func NewServiceClient(h *http.Client, baseURL string) pbconnect.StorageServiceCl
 
 // holdStatus is how a remote's hold on its record stands.
 type holdStatus struct {
-	state  pb.StorageMountState // READY while held
+	state  pb.StorageMountState // READY while held, its grace included
 	holder string               // while WAITING, the node that holds the record
-	detail string               // why it isn't held, if it isn't
+	detail string               // why it isn't held, if it isn't, or why its stream broke
 	// generation counts the holds granted anew: under each, the files opened
 	// under the one before are closed. A hold resumed after its stream broke
 	// keeps its generation, and its files.
 	generation uint64
-	overTCP    bool // the hold goes over TCP: UDP doesn't get through
+	// brokenAt is when the hold's stream was seen to break, while it is
+	// resumed; zero while the stream lasts. The storage node keeps the hold
+	// for holdGrace, and the hold is READY till then (ended, lapse).
+	brokenAt time.Time
+	overTCP  bool // the hold goes over TCP: UDP doesn't get through
 }
 
 // remote is a node's hold on a record that another node keeps, and the file
@@ -407,18 +411,42 @@ func (r *remote) update(ctx context.Context, change func(st *holdStatus)) {
 // ended records the end of an attempt with err, after the record was held if
 // wasHeld. The status says it in a few words (holdOutcome); err itself is
 // logged as the hold starts to fail, which, unlike a storage node that is
-// away or not ready, nothing but a fix ends.
+// away or not ready, nothing but a fix ends. A hold whose stream breaks, or
+// whose resuming gets no answer, which leaves it OFFLINE, stays READY for
+// holdGrace from the break, as the storage node keeps it: its container runs
+// on, its file operations waiting for the hold (lapse).
 func (r *remote) ended(ctx context.Context, err error, wasHeld bool) {
 	state, detail := holdOutcome(err, wasHeld)
 	failing := false
 	r.update(ctx, func(st *holdStatus) {
 		failing = state == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && (st.state != state || st.detail != detail)
-		*st = holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
+		next := holdStatus{state: state, detail: detail, generation: st.generation, overTCP: st.overTCP}
+		if state == pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE && st.state == pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
+			next.state, next.brokenAt = st.state, st.brokenAt
+			if next.brokenAt.IsZero() {
+				next.brokenAt = time.Now()
+				time.AfterFunc(holdGrace, func() { r.lapse(next.brokenAt) })
+			}
+		}
+		*st = next
 		r.service = nil
 	})
 	if failing {
 		r.log.Warn("storage: a hold failed: "+detail, "container", r.container, "err", err)
 	}
+}
+
+// lapse ends the grace of the hold whose stream broke at brokenAt, unless a
+// Hold has resumed it since, or it ended otherwise: it is OFFLINE, as its
+// stream broke, or its resuming last failed.
+func (r *remote) lapse(brokenAt time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !r.st.brokenAt.Equal(brokenAt) {
+		return
+	}
+	r.st.state, r.st.brokenAt = pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, time.Time{}
+	r.signal()
 }
 
 // holdOutcome is the state of a hold that ended with err, and its detail, a

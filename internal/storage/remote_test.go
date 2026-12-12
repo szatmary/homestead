@@ -175,15 +175,45 @@ func TestHoldTriesQUICAgain(t *testing.T) {
 	}
 }
 
+// waitBreak waits until the remote has seen its hold's stream break, and
+// tried to resume it, and fails the test unless the hold is READY, of the
+// generation before, all the while: the storage node keeps it for holdGrace.
+// It returns the hold's status.
+func (r *remoteTest) waitBreak(t *testing.T, before holdStatus) holdStatus {
+	t.Helper()
+	var broken holdStatus
+	eventually(t, "the remote sees the break", func() bool {
+		st := r.remote.status()
+		if st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || st.generation != before.generation {
+			t.Fatalf("with its stream broken, the hold is %+v; want it READY, as %+v was", st, before)
+		}
+		broken = st
+		return !st.brokenAt.IsZero()
+	})
+	time.Sleep(2 * retryPause) // a Hold to resume it goes unanswered
+	if st := r.remote.status(); st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !st.brokenAt.Equal(broken.brokenAt) {
+		t.Fatalf("as it is resumed, the hold is %+v; want it READY since the break, %+v", st, broken)
+	}
+	return broken
+}
+
 // restart stops the storage node's port, which breaks the hold's stream, and
 // serves it again, with QUIC if withQUIC, once the remote has seen the break.
-// It returns the hold that follows: the one before, resumed.
+// It returns the hold that follows: the one before, resumed, READY all the
+// while.
 func (r *remoteTest) restart(t *testing.T, before holdStatus, withQUIC bool) holdStatus {
 	t.Helper()
 	r.port.stop()
-	eventually(t, "the remote sees the break", func() bool { return r.remote.status().state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY })
+	r.waitBreak(t, before)
 	r.port = r.cluster.serveAt(t, r.port.addr, r.storage, r.server, withQUIC)
-	again := r.waitHeld(t)
+	var again holdStatus
+	eventually(t, "the hold resumed", func() bool {
+		again = r.remote.status()
+		if again.state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
+			t.Fatalf("as it is resumed, the hold is %+v; want it READY", again)
+		}
+		return again.brokenAt.IsZero()
+	})
 	if again.generation != before.generation {
 		t.Fatalf("held again: %+v, after %+v; want the hold resumed", again, before)
 	}
@@ -241,6 +271,21 @@ func TestHoldAfterGraceIsNew(t *testing.T) {
 	})
 	if read := r.read(t, handle); read.GetErrno() != uint32(syscall.EIO) {
 		t.Fatalf("READ with a handle from the hold before = %v, want errno EIO", read)
+	}
+}
+
+// A hold whose stream breaks, and isn't resumed, is READY for holdGrace from
+// the break, and then OFFLINE: the storage node has ended it.
+func TestHoldOfflineAfterGrace(t *testing.T) {
+	r := newRemoteTest(t, true)
+	first := r.waitHeld(t)
+	r.port.stop()
+	broken := r.waitBreak(t, first)
+	eventually(t, "the grace passes", func() bool {
+		return r.remote.status().state != pb.StorageMountState_STORAGE_MOUNT_STATE_READY
+	})
+	if st, after := r.remote.status(), time.Since(broken.brokenAt); st.state != pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE || after < holdGrace || st.generation != first.generation {
+		t.Errorf("%v after the break, the hold is %+v; want it OFFLINE once %v had passed", after, st, holdGrace)
 	}
 }
 
