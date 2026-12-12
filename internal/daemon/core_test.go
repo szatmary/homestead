@@ -59,6 +59,9 @@ func testConfig(dir string, c clock.Clock) Config {
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
+		ListenPacket: func(addr string) (net.PacketConn, error) {
+			return nil, errNoNetwork
+		},
 		Discoverer: &discoverytest.LAN{},
 		GPU:        noGPU{},
 		Engine:     workloadtest.New(c),
@@ -86,6 +89,17 @@ func TestConfigRequiresADiscoverer(t *testing.T) {
 	}
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("New with no Discoverer = %v, want an error saying %q", err, says)
+	}
+}
+
+// A Config with no ListenPacket is refused, naming it: every node serves its
+// port over QUIC too, which paired storage reaches it by.
+func TestConfigRequiresListenPacket(t *testing.T) {
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.ListenPacket = nil
+	const says = "Config.ListenPacket is required"
+	if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("NewCore with no ListenPacket = %v, want an error saying %q", err, says)
 	}
 }
 
@@ -630,10 +644,10 @@ func TestIssueCertsSignsTheRecordedKeys(t *testing.T) {
 	if err := verify([][]byte{der(t, certs.Node)}); err != nil {
 		t.Errorf("the issued node certificate does not pass the peer checks: %v", err)
 	}
-	if _, err := keyPair(certs.Node, peer.CertKey, "node.crt"); err != nil {
+	if _, err := nodefiles.KeyPair(certs.Node, peer.CertKey, "node.crt"); err != nil {
 		t.Error(err)
 	}
-	if _, err := keyPair(certs.Web, peer.WebKey, "web.crt"); err != nil {
+	if _, err := nodefiles.KeyPair(certs.Web, peer.WebKey, "web.crt"); err != nil {
 		t.Error(err)
 	}
 	web, err := x509.ParseCertificate(der(t, certs.Web))

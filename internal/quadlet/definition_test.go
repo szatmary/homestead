@@ -328,3 +328,104 @@ func TestWithKey(t *testing.T) {
 		}
 	}
 }
+
+func TestWithLine(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"keeps the key's other lines", "[Container]\nVolume=/a:/a\nImage=r.io/x\n", "[Container]\nVolume=/a:/a\nImage=r.io/x\nVolume=/m:/data\n"},
+		{"adds the section", "[Unit]\nDescription=x\n", "[Unit]\nDescription=x\n\n[Container]\nVolume=/m:/data\n"},
+		{"keeps CRLF", "[Container]\r\nVolume=/a:/a\r\n[Service]\r\n", "[Container]\r\nVolume=/a:/a\r\nVolume=/m:/data\r\n[Service]\r\n"},
+		{"no final line ending", "[Container]\r\nImage=r.io/x", "[Container]\r\nImage=r.io/x\r\nVolume=/m:/data\r\n"},
+	} {
+		if got := string(WithLine([]byte(tc.in), "Container", "Volume", "/m:/data")); got != tc.want {
+			t.Errorf("%s: WithLine = %q; want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestHasLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{"has it", "# a comment\n[Unit]\nBindsTo=b.service\n[Container]\nImage=r.io/x\n", true},
+		{"has it with CRLF", "[Unit]\r\nBindsTo=b.service\r\n", true},
+		{"has it continued", "[Unit]\nBindsTo=\\\nb.service\n", true},
+		{"a longer value", "[Unit]\nBindsTo=b.service \\\nc.service\n", false},
+		{"in another section", "[Service]\nBindsTo=b.service\n", false},
+		{"another value", "[Unit]\nBindsTo=c.service\n", false},
+		{"commented out", "[Unit]\n#BindsTo=b.service\n", false},
+	} {
+		got, err := HasLine([]byte(tc.in), "Unit", "BindsTo", "b.service")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: HasLine = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := HasLine([]byte("Image=r.io/x\n"), "Unit", "BindsTo", "b.service"); err == nil {
+		t.Error("HasLine of a file that is no unit file gave no error")
+	}
+}
+
+func TestCheckPairedStorage(t *testing.T) {
+	const node = "PairedStorageNode=" + nodeA + "\n"
+	// A path names a mount point, the path in hex, and a folder, the path
+	// escaped as systemd escapes one into a unit name ('-' as \x2d): each name
+	// may be 255 bytes at most.
+	hexLimit, escapeLimit := "/"+strings.Repeat("a", 126), "/"+strings.Repeat("-", 63)
+	ok := map[string]Paired{
+		"[Homestead]\nPairedStorage=" + hexLimit + "\n" + node:                              {uuid.MustParse(nodeA), []string{hexLimit}},
+		"[Homestead]\nPairedStorage=" + escapeLimit + "\n" + node:                           {uuid.MustParse(nodeA), []string{escapeLimit}},
+		"[Homestead]\nCopies=1\nPairedStorage=/data\n" + node:                               {uuid.MustParse(nodeA), []string{"/data"}},
+		"[Homestead]\nPairedStorage=/data\nPairedStorage=/data/db\n" + node:                 {uuid.MustParse(nodeA), []string{"/data", "/data/db"}},
+		"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/srv/x:/other\n": {uuid.MustParse(nodeA), []string{"/data"}},
+		"[Homestead]\n": {},
+	}
+	for in, want := range ok {
+		file := in
+		if !strings.Contains(in, "[Container]") {
+			file += "[Container]\n"
+		}
+		def, err := Check("x", []byte(file+"Image=r.io/x\n"))
+		if err != nil || !reflect.DeepEqual(def.Paired, want) {
+			t.Errorf("Check(%q) = %+v, %v; want paired %+v", in, def.Paired, err, want)
+		}
+	}
+	type refusal struct {
+		in   string
+		line int
+		msg  string
+	}
+	for _, tc := range []refusal{
+		{"[Homestead]\nPairedStorage=data\n" + node, 2, "PairedStorage=data is not an absolute path"},
+		{"[Homestead]\nPairedStorage=/data/\n" + node, 2, "PairedStorage=/data/ is not a clean path: write /data"},
+		{"[Homestead]\nPairedStorage=/data/../x\n" + node, 2, "PairedStorage=/data/../x is not a clean path: write /x"},
+		{"[Homestead]\nPairedStorage=/\n" + node, 2, "PairedStorage= can't be /"},
+		{"[Homestead]\nPairedStorage=/data:x\n" + node, 2, "PairedStorage=/data:x has a colon, which Volume= would split"},
+		{"[Homestead]\nPairedStorage=/data/%h\n" + node, 2, "PairedStorage=/data/%h has a % or $, which systemd would expand"},
+		{"[Homestead]\nPairedStorage=/data/${HOME}\n" + node, 2, "PairedStorage=/data/${HOME} has a % or $, which systemd would expand"},
+		{"[Homestead]\nPairedStorage=" + hexLimit + "a\n" + node, 2, "PairedStorage=" + hexLimit + "a is too long"},
+		{"[Homestead]\nPairedStorage=" + escapeLimit + "-\n" + node, 2, "PairedStorage=" + escapeLimit + "- is too long"},
+		{"[Homestead]\nPairedStorage=/data\nPairedStorage=/data\n" + node, 3, "PairedStorage=/data is set twice"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + node, 4, "PairedStorageNode= is set twice"},
+		{"[Homestead]\nPairedStorage=/data\nPairedStorageNode=abc\n", 3, `PairedStorageNode= has "abc", which is not a node ID`},
+		{"[Homestead]\nPairedStorage=/data\n", 2, "PairedStorage= needs PairedStorageNode="},
+		{"[Homestead]\n" + node, 2, "PairedStorageNode= needs PairedStorage="},
+		{"[Homestead]\nCopies=2\nPairedStorage=/data\n" + node, 2, "PairedStorage= needs Copies=1"},
+		{"[Homestead]\nCopies=all\nPairedStorage=/data\n" + node, 2, "PairedStorage= needs Copies=1"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/srv/x:/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nVolume=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=tmpfs,dst=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nMount=type=tmpfs,destination=/data\n", 2, "PairedStorage=/data is also mounted by line 5"},
+		{"[Homestead]\nPairedStorage=/data\n" + node + "[Container]\nTmpfs=/data:size=1m\n", 2, "PairedStorage=/data is also mounted by line 5"},
+	} {
+		file := tc.in
+		if !strings.Contains(file, "[Container]") {
+			file += "[Container]\n"
+		}
+		problemAt(t, []byte(file+"Image=r.io/x\n"), tc.line, tc.msg)
+	}
+}
+
+func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=")
+}

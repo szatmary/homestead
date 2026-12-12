@@ -15,6 +15,7 @@ import {
 } from "../lib/format";
 import { nodeHref } from "../lib/route";
 import { held } from "../testing/dialog";
+import { keptView } from "../testing/workloads";
 import {
   ELIGIBLE_ID,
   fixtureSnapshot,
@@ -23,6 +24,7 @@ import {
   LEADER_VERSION,
   PENDING_ID,
   snapshotThenHold,
+  viewThenHold,
   WORKER_ID,
   type FixtureOverrides,
 } from "../testing/fixtures";
@@ -39,6 +41,11 @@ async function renderNode(id: string, overrides: FixtureOverrides = {}): Promise
 // The Machine list's Disk encryption value.
 function encryption(): string | undefined {
   return screen.getByText("Disk encryption").nextElementSibling?.textContent?.trim();
+}
+
+// The page's panels, by their headings, in order.
+function panels(): (string | null)[] {
+  return screen.getAllByRole("region").map((r) => within(r).getByRole("heading", { level: 2 }).textContent);
 }
 
 afterEach(() => {
@@ -178,6 +185,71 @@ describe("NodeDetail", () => {
     expect(screen.getByText("stores the CA")).toBeTruthy();
   });
 
+  describe("kept storage", () => {
+    const KEPT = [
+      { id: "rec-1", container: "web", nodeId: WORKER_ID },
+      { id: "rec-2", container: "blog", nodeId: WORKER_ID, deleting: true },
+      { id: "rec-3", container: "elsewhere", nodeId: ELIGIBLE_ID },
+    ];
+
+    function withKept(extra: FixtureOverrides["workloads"] = {}): FixtureOverrides {
+      return { workloads: { watch: (_req, ctx) => viewThenHold(keptView(...KEPT), ctx.signal), ...extra } };
+    }
+
+    it("lists only this node's records: a container with Delete…, or deleting", async () => {
+      await renderNode(WORKER_ID, withKept());
+      expect(await screen.findByRole("heading", { name: "Kept storage" })).toBeTruthy();
+      expect(screen.getByText("web")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Delete… web" })).toBeTruthy();
+      expect(screen.getByText("blog")).toBeTruthy();
+      expect(screen.getByText("deleting")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Delete… blog" })).toBeNull();
+      expect(screen.queryByText("elsewhere")).toBeNull();
+    });
+
+    it("is its own panel, between Settings and Remove", async () => {
+      await renderNode(WORKER_ID, withKept());
+      const panel = within(await screen.findByRole("region", { name: "Kept storage" }));
+      expect(panel.getByRole("button", { name: "Delete… web" })).toBeTruthy();
+      expect(panel.getByText("deleting")).toBeTruthy();
+      expect(panels()).toEqual(["Usage", "Machine", "Settings", "Kept storage", "Remove"]);
+    });
+
+    it("has no section on a node with none", async () => {
+      await renderNode(LEADER_ID, withKept());
+      await screen.findByRole("heading", { name: "Usage" });
+      expect(screen.queryByRole("heading", { name: "Kept storage" })).toBeNull();
+    });
+
+    it("asks, naming the container and the node, then calls DeleteStorage with the record's id", async () => {
+      const deleteStorage = vi.fn((_req: { id: string }) => ({}));
+      await renderNode(WORKER_ID, withKept({ deleteStorage }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Delete… web" }));
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.querySelector("h2")?.textContent).toBe("Delete the stored data of web on pi-attic?");
+      expect(deleteStorage).not.toHaveBeenCalled();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await vi.waitFor(() => expect(deleteStorage).toHaveBeenCalledTimes(1));
+      expect(deleteStorage.mock.calls[0]?.[0]).toMatchObject({ id: "rec-1" });
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("shows a refused deletion in the dialog", async () => {
+      await renderNode(
+        WORKER_ID,
+        withKept({
+          deleteStorage: () => {
+            throw new ConnectError("no such record", Code.NotFound);
+          },
+        }),
+      );
+      await fireEvent.click(await screen.findByRole("button", { name: "Delete… web" }));
+      const dialog = screen.getByRole("dialog");
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      expect((await within(dialog).findByRole("alert")).textContent).toMatch(/no such record/);
+    });
+  });
+
   it("returns to the node list once a removal is confirmed", async () => {
     await renderNode(WORKER_ID, { nodes: { remove: () => ({ confirmed: true }) } });
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
@@ -288,8 +360,6 @@ describe("NodeDetail", () => {
   });
 
   it("shows Usage, Machine, Settings and Remove, in that order, for an approved node, and Machine alone for a pending one", async () => {
-    const panels = () =>
-      screen.getAllByRole("region").map((r) => within(r).getByRole("heading", { level: 2 }).textContent);
     await renderNode(LEADER_ID);
     expect(panels()).toEqual(["Usage", "Machine", "Settings", "Remove"]);
     cleanup();

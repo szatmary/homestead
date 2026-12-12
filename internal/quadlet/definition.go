@@ -118,6 +118,7 @@ type Definition struct {
 	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
+	Paired    Paired     // the paths it keeps on a node; zero for none
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -149,8 +150,14 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	var image string
 	var sawImage, sawExec bool
 	var ports []HostPort
+	var mounts []mount
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for _, l := range lines {
+		if l.kind == kindAssignment && l.section == containerSection {
+			if m, ok := mountOf(l); ok {
+				mounts = append(mounts, m)
+			}
+		}
 		switch {
 		case l.kind != kindAssignment:
 		case l.section == homesteadSection:
@@ -188,6 +195,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	if p.placement.All && p.failover != 0 {
 		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
 	}
+	problems = append(problems, p.pairedProblems(mounts)...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
@@ -195,7 +203,7 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Paired: p.paired()}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -203,6 +211,10 @@ type placementReader struct {
 	placement Placement
 	copies    int // the line of Copies=, or 0
 	failover  int // the line of Failover=, or 0
+
+	pairedPaths    []pairedPath // the PairedStorage= lines
+	pairedNode     uuid.UUID
+	pairedNodeLine int // the line of PairedStorageNode=, or 0
 }
 
 // read applies one assignment of the [Homestead] section; bad is true, and
@@ -252,10 +264,14 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		default:
 			return fail("Failover=%s is not a failover: use stay or move", l.value)
 		}
+	case "PairedStorage":
+		return p.readPairedPath(l)
+	case "PairedStorageNode":
+		return p.readPairedNode(l)
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes= and Failover=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=", l.key)
 	}
 	return Problem{}, false
 }
@@ -336,15 +352,28 @@ func WithDefault(file []byte, section, key, value string) []byte {
 // file must parse as a unit file: one that does not is a bug, and WithKey
 // panics.
 func WithKey(file []byte, section, key, value string) []byte {
+	return withLine("WithKey", file, section, key, value, true)
+}
+
+// WithLine returns file with key=value as the last line of section, as
+// WithKey does, but keeps the other lines of section that set key: for a key
+// that may repeat, as Volume= does.
+func WithLine(file []byte, section, key, value string) []byte {
+	return withLine("WithLine", file, section, key, value, false)
+}
+
+// withLine is WithKey, which caller names, if replace is true, and WithLine
+// otherwise.
+func withLine(caller string, file []byte, section, key, value string, replace bool) []byte {
 	lines, problems := parse(file)
 	if len(problems) > 0 {
-		panic(errors.New("quadlet.WithKey: file is not a unit file: " + problems.Error()))
+		panic(errors.New("quadlet." + caller + ": file is not a unit file: " + problems.Error()))
 	}
 	end := -1 // the index in lines of the section's last header or assignment
 	e := newEditor(lines)
 	for i, l := range lines {
 		switch {
-		case l.kind == kindAssignment && l.section == section && l.key == key:
+		case replace && l.kind == kindAssignment && l.section == section && l.key == key:
 			e.remove[i] = true
 			end = i
 		case (l.kind == kindAssignment || l.kind == kindHeader) && l.section == section:
@@ -360,4 +389,20 @@ func WithKey(file []byte, section, key, value string) []byte {
 		e.add(last, key+"="+value)
 	}
 	return e.assemble(true)
+}
+
+// HasLine says whether file sets key to value in section, as WithLine adds
+// it: a value continued onto more lines counts once joined. It is an error,
+// the Problems, if file is not a unit file.
+func HasLine(file []byte, section, key, value string) (bool, error) {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		return false, problems
+	}
+	for _, l := range lines {
+		if l.kind == kindAssignment && l.section == section && l.key == key && l.value == value {
+			return true, nil
+		}
+	}
+	return false, nil
 }

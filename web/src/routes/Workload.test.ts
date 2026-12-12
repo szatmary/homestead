@@ -376,6 +376,38 @@ describe("Workload", () => {
     expect(screen.getByText("A=2")).toBeTruthy();
   });
 
+  it("shows its paired storage: the paths, then the node that keeps them", async () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: IMAGE,
+      copies: 1,
+      failover: Failover.MOVE,
+      pairedPaths: ["/data", "/data/db"],
+      pairedNode: ELIGIBLE_ID,
+    });
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
+    await screen.findByRole("table");
+    expect(defined("Storage")).toEqual(["/data, /data/db on pi-garage"]);
+  });
+
+  it("shows no storage row without paired storage", async () => {
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
+    await screen.findByRole("table");
+    expect(screen.queryByText("Storage", { selector: "dt" })).toBeNull();
+  });
+
+  it("calls a storage node it cannot name by its start, as a removed node is", async () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: IMAGE,
+      copies: 1,
+      failover: Failover.MOVE,
+      pairedPaths: ["/data"],
+      pairedNode: REMOVED_ID,
+    });
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes: [REMOVED_ID] })));
+    await screen.findByRole("table");
+    expect(defined("Storage")).toEqual(["/data on removed node 5e0c93d1…"]);
+  });
+
   it("confirms a removal, naming the container and its nodes, then calls Remove and goes to the list", async () => {
     const remove = vi.fn((_req: { name: string }) => ({}));
     renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED, BLOCKED])), "#/workloads/whoami", {

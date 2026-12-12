@@ -138,6 +138,15 @@ func (v *memberView) ownState() (state pb.NodeState, priority pb.Priority, ok bo
 	return n.state, n.priority, ok
 }
 
+// state returns the state of node id's record; ok is false if the view holds
+// none.
+func (v *memberView) state(id uuid.UUID) (state pb.NodeState, ok bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	n, ok := v.nodes[id]
+	return n.state, ok
+}
+
 // holdsOwn reports whether the view holds a record of this node itself.
 func (v *memberView) holdsOwn() bool {
 	v.mu.RLock()

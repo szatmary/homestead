@@ -82,6 +82,9 @@ const (
 	WorkloadsServiceUpdateProcedure = "/homestead.v1.WorkloadsService/Update"
 	// WorkloadsServiceRemoveProcedure is the procedure name of the WorkloadsService's Remove RPC.
 	WorkloadsServiceRemoveProcedure = "/homestead.v1.WorkloadsService/Remove"
+	// WorkloadsServiceDeleteStorageProcedure is the procedure name of the WorkloadsService's
+	// DeleteStorage RPC.
+	WorkloadsServiceDeleteStorageProcedure = "/homestead.v1.WorkloadsService/DeleteStorage"
 	// WorkloadsServiceMoveProcedure is the procedure name of the WorkloadsService's Move RPC.
 	WorkloadsServiceMoveProcedure = "/homestead.v1.WorkloadsService/Move"
 	// WorkloadsServiceFieldsFromFileProcedure is the procedure name of the WorkloadsService's
@@ -1253,6 +1256,13 @@ var (
 			Procedure:  WorkloadsServiceRemoveProcedure,
 		}
 	})
+	workloadsServiceDeleteStorageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("DeleteStorage"),
+			Procedure:  WorkloadsServiceDeleteStorageProcedure,
+		}
+	})
 	workloadsServiceMoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -1307,8 +1317,15 @@ type WorkloadsServiceClient interface {
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
-	// NotFound when no container has the name.
+	// NotFound when no container has the name. With delete_data, the storage
+	// it keeps on its node is deleted too; without, it stays, and the view
+	// lists it as kept.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// DeleteStorage asks for kept paired storage to be deleted from its node.
+	// Access: write. NotFound, "no kept storage has the ID X"; FailedPrecondition,
+	// "X still uses it", while a container's file names it. Asking twice is
+	// no error.
+	DeleteStorage(context.Context, *v1.WorkloadsServiceDeleteStorageRequest) (*v1.WorkloadsServiceDeleteStorageResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -1380,8 +1397,15 @@ type WorkloadsServiceHandler interface {
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
-	// NotFound when no container has the name.
+	// NotFound when no container has the name. With delete_data, the storage
+	// it keeps on its node is deleted too; without, it stays, and the view
+	// lists it as kept.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// DeleteStorage asks for kept paired storage to be deleted from its node.
+	// Access: write. NotFound, "no kept storage has the ID X"; FailedPrecondition,
+	// "X still uses it", while a container's file names it. Asking twice is
+	// no error.
+	DeleteStorage(context.Context, *v1.WorkloadsServiceDeleteStorageRequest) (*v1.WorkloadsServiceDeleteStorageResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -1418,6 +1442,7 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceCreateSpec(), Handler: adapter.create},
 		connect.Method{Spec: workloadsServiceUpdateSpec(), Handler: adapter.update},
 		connect.Method{Spec: workloadsServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: workloadsServiceDeleteStorageSpec(), Handler: adapter.deleteStorage},
 		connect.Method{Spec: workloadsServiceMoveSpec(), Handler: adapter.move},
 		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
 		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
@@ -1454,6 +1479,10 @@ func (UnimplementedWorkloadsServiceHandler) Update(context.Context, *v1.Workload
 
 func (UnimplementedWorkloadsServiceHandler) Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Remove is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) DeleteStorage(context.Context, *v1.WorkloadsServiceDeleteStorageRequest) (*v1.WorkloadsServiceDeleteStorageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.DeleteStorage is not implemented")
 }
 
 func (UnimplementedWorkloadsServiceHandler) Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error) {
@@ -1499,6 +1528,14 @@ func (c *workloadsServiceClient) Update(ctx context.Context, req *v1.WorkloadsSe
 func (c *workloadsServiceClient) Remove(ctx context.Context, req *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
 	var res v1.WorkloadsServiceRemoveResponse
 	if err := c.client.CallUnary(ctx, workloadsServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) DeleteStorage(ctx context.Context, req *v1.WorkloadsServiceDeleteStorageRequest) (*v1.WorkloadsServiceDeleteStorageResponse, error) {
+	var res v1.WorkloadsServiceDeleteStorageResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceDeleteStorageSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1576,6 +1613,18 @@ func (h workloadsServiceHandler) remove(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) deleteStorage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceDeleteStorageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteStorage(ctx, &req)
 	if err != nil {
 		return err
 	}

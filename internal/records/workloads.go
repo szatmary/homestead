@@ -32,6 +32,7 @@ type Workload struct {
 	Image     string // Image= of its file
 	Placement quadlet.Placement
 	Ports     []quadlet.HostPort // the host ports its file takes
+	Paired    quadlet.Paired     // the paths its file keeps on a node; zero for none
 	Created   time.Time
 }
 
@@ -62,7 +63,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Created: w.GetCreated().AsTime()}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Paired: def.Paired, Created: w.GetCreated().AsTime()}, nil
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under

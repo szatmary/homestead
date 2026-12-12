@@ -1,10 +1,7 @@
 package daemon
 
 import (
-	"crypto"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"time"
 
@@ -12,27 +9,6 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
-
-// keyPair returns the TLS certificate of certPEM, read from file, and key. As
-// tls.X509KeyPair does, it refuses a certificate that does not carry key's
-// public key, and the error names the file: certificates are saved one file
-// at a time (nodefiles.SaveCerts), so a crash can leave one that belongs to
-// another key.
-func keyPair(certPEM []byte, key crypto.Signer, file string) (*tls.Certificate, error) {
-	block, _ := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, fmt.Errorf("daemon: %s holds no PEM certificate", file)
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("daemon: parse the certificate in %s: %w", file, err)
-	}
-	pub, ok := leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
-	if !ok || !pub.Equal(key.Public()) {
-		return nil, fmt.Errorf("daemon: the certificate in %s does not carry this node's key for it", file)
-	}
-	return &tls.Certificate{Certificate: [][]byte{block.Bytes}, PrivateKey: key, Leaf: leaf}, nil
-}
 
 // heldCerts is this node's certificates as it holds them: as saved, and its
 // node and web certificates as the transport presents them. Renewal
@@ -43,13 +19,13 @@ type heldCerts struct {
 }
 
 // holdCerts returns certs, node id's, as this node holds them. Each must
-// carry id's key for it (keyPair).
+// carry id's key for it (nodefiles.KeyPair).
 func holdCerts(id *nodefiles.Identity, certs nodefiles.Certs) (*heldCerts, error) {
-	node, err := keyPair(certs.Node, id.CertKey, "node.crt")
+	node, err := nodefiles.KeyPair(certs.Node, id.CertKey, "node.crt")
 	if err != nil {
 		return nil, err
 	}
-	web, err := keyPair(certs.Web, id.WebKey, "web.crt")
+	web, err := nodefiles.KeyPair(certs.Web, id.WebKey, "web.crt")
 	if err != nil {
 		return nil, err
 	}

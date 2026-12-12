@@ -6,22 +6,28 @@ import (
 	"regexp"
 )
 
-// dataDirChars are the characters a data directory may hold. The directory
-// goes into quadlet files, where systemd would read a space as the end of a
-// word and a % as the start of a specifier.
-var dataDirChars = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+// unitPathChars are the characters a path the engine writes into a unit file
+// may hold: the data directory, in quadlet files and the storage-client's
+// unit, and the homestead binary, in that unit. systemd would read a space as
+// the end of a word and a % as the start of a specifier.
+var unitPathChars = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 // validateDataDir, which only the engine that writes quadlet files needs,
-// refuses a data directory that is not absolute and clean, or
-// that holds anything but letters, digits, "/", ".", "_" and "-".
+// refuses a data directory that checkUnitPath refuses.
 func validateDataDir(dataDir string) error {
+	return checkUnitPath("the data directory", dataDir)
+}
+
+// checkUnitPath refuses path, the path of what, unless it is absolute and
+// clean, and holds only letters, digits, "/", ".", "_" and "-".
+func checkUnitPath(what, path string) error {
 	switch {
-	case !filepath.IsAbs(dataDir):
-		return fmt.Errorf("the data directory %q is not an absolute path", dataDir)
-	case filepath.Clean(dataDir) != dataDir:
-		return fmt.Errorf("the data directory %q is not a clean path (it would be %q)", dataDir, filepath.Clean(dataDir))
-	case !dataDirChars.MatchString(dataDir):
-		return fmt.Errorf("the data directory %q holds a character other than a letter, a digit, \"/\", \".\", \"_\" or \"-\"", dataDir)
+	case !filepath.IsAbs(path):
+		return fmt.Errorf("%s %q is not an absolute path", what, path)
+	case filepath.Clean(path) != path:
+		return fmt.Errorf("%s %q is not a clean path (it would be %q)", what, path, filepath.Clean(path))
+	case !unitPathChars.MatchString(path):
+		return fmt.Errorf("%s %q holds a character other than a letter, a digit, \"/\", \".\", \"_\" or \"-\"", what, path)
 	}
 	return nil
 }

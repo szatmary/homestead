@@ -321,19 +321,20 @@ func (c *Cluster) Readdress(n *Node) {
 // config is n's daemon configuration.
 func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
-		DataDir:    n.dir,
-		ListenAddr: net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
-		Hostname:   n.hostname,
-		Facts:      n.facts,
-		Version:    testVersion,
-		Clock:      n.clock,
-		Dialer:     c.net.dialer(n.addr),
-		Listen:     c.listener(n),
-		Discoverer: discoverer{lan: c.lan, node: n},
-		GPU:        n.gpu,
-		Engine:     n.engine,
-		Registry:   everyPlatform{},
-		Log:        n.logger(),
+		DataDir:      n.dir,
+		ListenAddr:   net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
+		Hostname:     n.hostname,
+		Facts:        n.facts,
+		Version:      testVersion,
+		Clock:        n.clock,
+		Dialer:       c.net.dialer(n.addr),
+		Listen:       c.listener(n),
+		ListenPacket: listenPacket,
+		Discoverer:   discoverer{lan: c.lan, node: n},
+		GPU:          n.gpu,
+		Engine:       n.engine,
+		Registry:     everyPlatform{},
+		Log:          n.logger(),
 	}
 }
 

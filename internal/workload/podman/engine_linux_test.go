@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -23,6 +24,7 @@ type fakeSystemd struct {
 	version string
 	props   map[string]map[string]any // unit -> "Interface.Property" -> value; a unit not here is not loaded
 	calls   []string                  // "start homestead-a.service replace", "reset-failed homestead-a.service"
+	result  string                    // how each job ends, sent on its channel: "done" if ""
 	closed  bool
 	reloads int
 }
@@ -56,7 +58,7 @@ func (f *fakeSystemd) read(unit, iface, prop string) (*dbus.Property, error) {
 func (f *fakeSystemd) job(verb string, unit, mode string, ch chan<- string) (int, error) {
 	f.calls = append(f.calls, verb+" "+unit+" "+mode)
 	if ch != nil {
-		ch <- "done"
+		ch <- cmp.Or(f.result, "done")
 	}
 	return 1, nil
 }
@@ -105,8 +107,12 @@ func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
 	e.dir = dir
 	e.root = t.TempDir()
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
+	e.binary = testBinary
 	return e
 }
+
+// testBinary is the Homestead program a test engine runs as.
+const testBinary = "/usr/local/bin/homestead"
 
 func TestStateReadsProperties(t *testing.T) {
 	since := time.UnixMicro(1_700_000_000_123_456)
@@ -384,6 +390,24 @@ func TestWriteRendersAndReload(t *testing.T) {
 	}
 }
 
+// The file Write makes for a container with paired storage reads as paired;
+// one without, as not.
+func TestPairedReadsTheWrittenFile(t *testing.T) {
+	e := testEngine(t, t.TempDir(), &fakeSystemd{})
+	q := []byte("[Container]\nImage=x\n")
+	for _, s := range []workload.Spec{
+		{Name: "web", Quadlet: q, Paired: &workload.Paired{Paths: []string{"/data"}}},
+		{Name: "hello", Quadlet: q},
+	} {
+		if _, err := e.Write(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.Paired(t.Context(), s.Name); err != nil || got != (s.Paired != nil) {
+			t.Errorf("Paired(%s) = %v, %v; want %v", s.Name, got, err, s.Paired != nil)
+		}
+	}
+}
+
 func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
@@ -579,5 +603,137 @@ func TestNewRefusesAnOddDataDir(t *testing.T) {
 	}
 	if _, err := New("/var/lib/homestead"); err != nil {
 		t.Errorf("New(/var/lib/homestead) = %v", err)
+	}
+}
+
+// The storage-client's unit is written with Homestead's header, 0600, and
+// systemd reloaded once for it; a unit that holds that already is left, with
+// no reload.
+func TestStartStorageClientWritesUnit(t *testing.T) {
+	sd := &fakeSystemd{}
+	e := testEngine(t, t.TempDir(), sd)
+	if err := e.StartStorageClient(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName)
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Header + "\n" +
+		"[Unit]\n" +
+		"Description=Homestead paired storage\n" +
+		"\n" +
+		"[Service]\n" +
+		"Type=notify\n" +
+		"ExecStart=" + testBinary + " storage-client --data-dir " + e.dataDir + "\n" +
+		"Restart=always\n" +
+		"RestartSec=2s\n" +
+		"UMask=0077\n"
+	if string(got) != want {
+		t.Errorf("the unit is\n%s\nwant\n%s", got, want)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the unit's mode: %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	if sd.reloads != 1 {
+		t.Errorf("systemd was reloaded %d times, want once", sd.reloads)
+	}
+	if err := e.StartStorageClient(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sd.reloads != 1 {
+		t.Errorf("a unit written already reloaded systemd: %d reloads, want 1", sd.reloads)
+	}
+
+	e.binary = "/opt/my homestead/homestead"
+	if err := e.StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), e.binary) {
+		t.Errorf("StartStorageClient as %q = %v, want an error naming it", e.binary, err)
+	}
+}
+
+// A storage-client that isn't running is started: one not loaded, inactive or
+// failed.
+func TestStartStorageClientStartsInactive(t *testing.T) {
+	for _, props := range []map[string]any{nil, {"Unit.ActiveState": "inactive"}, {"Unit.ActiveState": "failed"}} {
+		sd := &fakeSystemd{props: map[string]map[string]any{}}
+		if props != nil {
+			sd.props[storageUnitName] = props
+		}
+		e := testEngine(t, t.TempDir(), sd)
+		if err := e.StartStorageClient(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"start " + storageUnitName + " replace"}; !slices.Equal(sd.calls, want) {
+			t.Errorf("with the unit %v, systemd was asked to %q, want %q", props, sd.calls, want)
+		}
+	}
+}
+
+// runningClient is the fake systemd of a running storage-client whose main
+// process, 4242, runs exe, as /proc in the engine's root says.
+func runningClient(t *testing.T, e *engine, exe string) {
+	t.Helper()
+	proc := e.rootPath("/proc/4242")
+	if err := os.MkdirAll(proc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, filepath.Join(proc, "exe")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// staleClient is the fake systemd of a running storage-client whose program,
+// as after an update replaced it, is gone.
+func staleClient(t *testing.T, sd *fakeSystemd) *engine {
+	t.Helper()
+	sd.props = map[string]map[string]any{storageUnitName: {"Unit.ActiveState": "active", "Service.MainPID": uint32(4242)}}
+	e := testEngine(t, t.TempDir(), sd)
+	runningClient(t, e, testBinary+" (deleted)")
+	return e
+}
+
+// A storage-client that runs another program than this one, as after an
+// update replaced it, is stopped, and then started: never restarted, which
+// would restart the containers bound to it, and start each before the new
+// client had mounted anything.
+func TestStartStorageClientRestartsStale(t *testing.T) {
+	sd := &fakeSystemd{}
+	e := staleClient(t, sd)
+	if err := e.StartStorageClient(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"stop " + storageUnitName + " replace", "start " + storageUnitName + " replace"}; !slices.Equal(sd.calls, want) {
+		t.Errorf("systemd was asked to %q, want %q", sd.calls, want)
+	}
+}
+
+// Each job on the storage-client's unit is waited for: one that doesn't end
+// "done" fails the start, and a stop that fails starts nothing.
+func TestStartStorageClientWaitsForItsJobs(t *testing.T) {
+	inactive := &fakeSystemd{props: map[string]map[string]any{}, result: "timeout"}
+	if err := testEngine(t, t.TempDir(), inactive).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `start homestead_storage.service: systemd's job ended "timeout"`) {
+		t.Errorf("with its start timing out, StartStorageClient = %v, want the job's end", err)
+	}
+
+	stale := &fakeSystemd{result: "failed"}
+	if err := staleClient(t, stale).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `stop homestead_storage.service: systemd's job ended "failed"`) {
+		t.Errorf("with its stop failing, StartStorageClient = %v, want the job's end", err)
+	}
+	if want := []string{"stop " + storageUnitName + " replace"}; !slices.Equal(stale.calls, want) {
+		t.Errorf("with its stop failing, systemd was asked to %q, want %q", stale.calls, want)
+	}
+}
+
+// A storage-client that runs this program is left running.
+func TestStartStorageClientLeavesCurrent(t *testing.T) {
+	sd := &fakeSystemd{props: map[string]map[string]any{storageUnitName: {"Unit.ActiveState": "active", "Service.MainPID": uint32(4242)}}}
+	e := testEngine(t, t.TempDir(), sd)
+	runningClient(t, e, testBinary)
+	if err := e.StartStorageClient(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sd.calls) != 0 {
+		t.Errorf("systemd was asked to %q, want nothing", sd.calls)
 	}
 }

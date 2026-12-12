@@ -59,6 +59,8 @@ func TestNodeCommandsParseAsTheToolsDo(t *testing.T) {
 		{args: []string{"fix", "extra"}, exit: 2, stderr: `homestead: fix takes no argument "extra"` + "\nusage:\n"},
 		{args: []string{"fix", "--bogus"}, exit: 2, stderr: "homestead: fix: flag provided but not defined: -bogus\nusage:\n"},
 		{args: []string{"daemon", "--help"}, exit: 0, stdout: "usage:\n"},
+		{args: []string{"storage-client", "--bogus"}, exit: 2, stderr: "homestead: storage-client: flag provided but not defined: -bogus\nusage:\n"},
+		{args: []string{"storage-client", "extra"}, exit: 2, stderr: `homestead: storage-client takes no argument "extra"` + "\nusage:\n"},
 	} {
 		code, stdout, stderr := homestead(t, tc.args...)
 		if code != tc.exit || !strings.HasPrefix(stdout, tc.stdout) || !strings.HasPrefix(stderr, tc.stderr) || (tc.stdout == "") != (stdout == "") || (tc.stderr == "") != (stderr == "") {
@@ -137,5 +139,16 @@ func TestDaemonPrintsItsExitErrorWithNoLogFile(t *testing.T) {
 	code, _, stderr := homestead(t, "daemon", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
 	if code != 1 || strings.Count(stderr, dataDir) != 1 || !strings.Contains(stderr, "homestead: ") {
 		t.Errorf("the daemon exited %d, printing %q; want 1, printing its error once", code, stderr)
+	}
+}
+
+// The storage-client runs in the daemon's data directory, and makes none: one
+// that is missing is an error naming it, printed once, and it exits 1, as the
+// daemon does with one it cannot make.
+func TestStorageClientRefusesAMissingDataDir(t *testing.T) {
+	dataDir := failingDataDir(t)
+	code, _, stderr := homestead(t, "storage-client", "--data-dir", dataDir)
+	if code != 1 || strings.Count(stderr, dataDir) != 1 || !strings.Contains(stderr, "homestead: ") {
+		t.Errorf("the storage-client exited %d, printing %q; want 1, printing its error once", code, stderr)
 	}
 }

@@ -83,6 +83,12 @@ export const REMOVE_WORKLOAD: Meanings = {
   [Code.NotFound]: "No container has this name; it may already be removed.",
 };
 
+// WorkloadsService.DeleteStorage.
+export const DELETE_STORAGE: Meanings = {
+  [Code.NotFound]: "No kept storage has this id any more.",
+  [Code.FailedPrecondition]: "A container uses this storage now.",
+};
+
 // WorkloadsService.Create. Its AlreadyExists message names the container
 // itself.
 export const CREATE_WORKLOAD: Meanings = {

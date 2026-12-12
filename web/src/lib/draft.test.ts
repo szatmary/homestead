@@ -405,7 +405,31 @@ describe("the form's fields", () => {
       allNodes: false,
       nodes: [],
       failover: Failover.MOVE,
+      pairedPaths: [],
+      pairedNode: "",
     });
+  });
+
+  it("round-trip paired storage: its paths and its node", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "nginx",
+      copies: 1,
+      failover: Failover.MOVE,
+      pairedPaths: ["/data", "/data/db"],
+      pairedNode: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    });
+    const form = formOf(fields);
+    expect(form).toMatchObject({ pairedPaths: ["/data", "/data/db"], pairedNode: fields.pairedNode });
+    expect(fieldsOf(form)).toEqual(fields);
+  });
+
+  it("send no storage node without a path, even when one is chosen", () => {
+    const form = blankForm();
+    form.image = "nginx";
+    form.pairedNode = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    expect(fieldsOf(form)).toMatchObject({ pairedPaths: [], pairedNode: "" });
+    form.pairedPaths = ["/data"];
+    expect(fieldsOf(form)).toMatchObject({ pairedPaths: ["/data"], pairedNode: form.pairedNode });
   });
 
   it("send a port the server can judge, and name one the wire cannot carry", () => {

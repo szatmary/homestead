@@ -24,15 +24,18 @@ const housekeepingInterval = 60 * time.Second
 //   - session sweep deletes the record of each session that has expired
 //     (auth.Service.SweepSessions, spec §15);
 //   - removed-node trim trims each REMOVED record written before removal
-//     trimmed records (Core.trimOldRemoved, spec §5.5).
+//     trimmed records (Core.trimOldRemoved, spec §5.5);
+//   - paired storage writes, prepares, erases and deletes the paired records
+//     (Core.tendPaired).
 //
 // It runs every job when this node begins leading and every
-// housekeepingInterval, and wrap housekeeping after every store change to a
-// node record or a key wrap too (wakeHousekeeping). It runs none while this
-// node does not lead: the node that leads runs its own, and a failure a job
-// logged while this node led is closed (stopped). Nothing announces that this
-// node begins leading, as when its probation passes, so it looks every
-// membership.Interval, as the replicator does.
+// housekeepingInterval, and wrap housekeeping and paired storage after every
+// store change to a node, workload or paired record, or a key wrap, too
+// (wakeHousekeeping). It runs none while this node does not lead: the node
+// that leads runs its own, and a failure a job logged while this node led is
+// closed (stopped). Nothing announces that this node begins leading, as when
+// its probation passes, so it looks every membership.Interval, as the
+// replicator does.
 //
 // Rounds never overlap. A round covers every change announced before it
 // starts, so a change announced during a round calls for one more, after it.
@@ -81,8 +84,8 @@ type housekeeping struct {
 // housekeepingJob is one job of housekeeping.
 type housekeepingJob struct {
 	name string // in its log lines
-	// onStoreChange is whether a store change to a node record or a key
-	// wrap sets the job off, beside the interval and the start of a lead.
+	// onStoreChange is whether a store change that wakes housekeeping sets
+	// the job off, beside the interval and the start of a lead.
 	onStoreChange bool
 	run           func(ctx context.Context) error
 	failures      *failurelog.Log[struct{}] // of its runs
@@ -97,6 +100,8 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 		c.newHousekeepingJob("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
 		c.newHousekeepingJob("session sweep", false, func(context.Context) error { return c.auth.SweepSessions() }),
 		c.newHousekeepingJob("removed-node trim", false, func(context.Context) error { return c.trimOldRemoved(h.store) }),
+		// Last: its calls to other nodes may each take pairedCallTimeout.
+		c.newHousekeepingJob("paired storage", true, func(ctx context.Context) error { return c.tendPaired(ctx, h.store) }),
 	}}
 }
 

@@ -152,6 +152,15 @@ message AssignmentRecord {
   repeated string removed_nodes = 8; // IDs in Nodes= that name removed nodes
 }
 
+// PairedRecord is a container's paired storage on one node, stored under a
+// random UUID. The leader writes it when it creates the folders there.
+message PairedRecord {
+  string container = 1; // the container it belongs to
+  string node_id = 2; // the node that keeps the folders
+  repeated string created = 3; // the container paths whose folders exist
+  bool erase = 4; // the user asked for its data to go
+}
+
 // Platform is one build of an image: an operating system and architecture,
 // and a variant where the architecture has them (as v8 of arm64).
 message Platform {

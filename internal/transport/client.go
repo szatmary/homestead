@@ -88,24 +88,32 @@ type Dialer interface {
 func NodeClient(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
 	conns := &connections{dialer: d}
 	return newClient(&nodeTransport{
-		base: newTransport(conns, &tls.Config{
-			ServerName: NodeServerName,
-			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				return cert.current(errNoNodeCertificate)
-			},
-			// Go's own check would demand a hostname; VerifyConnection
-			// applies the peer checks instead.
-			InsecureSkipVerify: true,
-			VerifyConnection: func(cs tls.ConnectionState) error {
-				_, err := verify.check(cs.PeerCertificates, false)
-				return err
-			},
-			SessionTicketsDisabled: true,
-		}),
+		base:   newTransport(conns, nodeClientTLS(cert, verify)),
 		conns:  conns,
 		verify: verify,
 		cert:   cert,
 	})
+}
+
+// nodeClientTLS is the TLS configuration of a node client's connections,
+// which the transport limits to the post-quantum key exchanges: it sends
+// NodeServerName, presents cert's current certificate, and applies the peer
+// checks to the server at the handshake. It keeps no TLS sessions.
+func nodeClientTLS(cert CertSource, verify PeerVerifier) *tls.Config {
+	return &tls.Config{
+		ServerName: NodeServerName,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return cert.current(errNoNodeCertificate)
+		},
+		// Go's own check would demand a hostname; VerifyConnection applies
+		// the peer checks instead.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			_, err := verify.check(cs.PeerCertificates, false)
+			return err
+		},
+		SessionTicketsDisabled: true,
+	}
 }
 
 // expectedPeerKey is the context key under which WithPeer names the node a
@@ -125,17 +133,30 @@ func WithPeer(ctx context.Context, id uuid.UUID) context.Context {
 // the member that answered is misbehaving.
 var ErrUnexpectedPeer = errors.New("transport: a node other than the one the call was meant for answered")
 
-// nodeTransport is NodeClient's RoundTripper. The handshake checks the server
-// when a connection opens; nodeTransport checks it again on every response
-// that the connection carries, as RequireNode checks every request.
+// nodeTransport is the RoundTripper of NodeClient, over HTTP/2, and of
+// NodeH3Client, over HTTP/3. The handshake checks the server when a
+// connection opens; nodeTransport checks it again on every response that the
+// connection carries, as RequireNode checks every request.
 type nodeTransport struct {
-	base   *http.Transport
-	conns  *connections // base's Dialer
+	base   idleCloser      // an *http.Transport or an *http3.Transport
+	conns  openConnections // the connections base opened
 	verify PeerVerifier
 	cert   CertSource
 
 	mu         sync.Mutex // serializes presentCurrent
 	presenting []byte     // the DER of the certificate the open connections present, if any
+}
+
+// openConnections are the connections a nodeTransport's base has open, which
+// it closes to refuse a server, or to present a renewed certificate. A
+// closed connection fails every call and stream on it, and the next call to
+// its address dials again. Each returns once the base has let go of the
+// connections it closed, or ctx ends.
+type openConnections interface {
+	// drop closes every connection open to addr, host:port as dialled.
+	drop(ctx context.Context, addr string) error
+	// dropAll closes every open connection.
+	dropAll(ctx context.Context) error
 }
 
 // RoundTrip sends req only if it names the node it is meant for, and returns

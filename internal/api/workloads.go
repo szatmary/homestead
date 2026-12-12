@@ -46,7 +46,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	value, err := s.valueOf(name, file, s.node.Clock().Now())
+	value, _, err := s.valueOf(name, file, s.node.Clock().Now())
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	value, err := s.valueOf(name, file, w.Created)
+	value, def, err := s.valueOf(name, file, w.Created)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 		case versionOf(current.Stamp) != req.GetVersion():
 			return errChanged
 		}
-		return nil
+		return s.checkStorageStays(current, def.Paired)
 	})
 	if err != nil {
 		return nil, err
@@ -106,38 +106,80 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 }
 
 // valueOf returns the value of the record of the container name, created at
-// created, whose definition is file. A definition that breaks a rule, or
-// whose Nodes= names a node that is no APPROVED member, or that uses a key
-// or value quadlet.Allow refuses, is InvalidArgument.
+// created, whose definition is file, and what the file says. A definition
+// that breaks a rule, or whose Nodes= or PairedStorageNode= names a node that
+// is no APPROVED member, or whose PairedStorageNode= names a Mac, or that
+// uses a key or value quadlet.Allow refuses, is InvalidArgument.
 // The node check is made here, as the container is saved, and not by
 // records.Check: a node a container names may be removed later, and the
 // record must still be accepted from the other nodes then.
-func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
+func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, quadlet.Definition, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
 	if err := quadlet.Allow(file, s.dataDirs...); err != nil {
-		return nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
 	// The node list is read before WriteIf, so a node removed in that window
 	// passes; that is fine, as a later removal never makes a stored record invalid.
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
-		return nil, err
+		return nil, quadlet.Definition{}, err
+	}
+	approved := func(id uuid.UUID) (*pb.NodeRecord, error) {
+		i := slices.IndexFunc(nodes, func(n *pb.NodeRecord) bool {
+			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
+		})
+		if i < 0 {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+		}
+		return nodes[i], nil
 	}
 	for _, id := range def.Placement.Nodes {
-		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
-			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
-		}) {
-			return nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+		if _, err := approved(id); err != nil {
+			return nil, quadlet.Definition{}, err
+		}
+	}
+	if def.Paired.Node != uuid.Nil {
+		node, err := approved(def.Paired.Node)
+		if err != nil {
+			return nil, quadlet.Definition{}, err
+		}
+		if node.GetFacts().GetOs() == "darwin" {
+			return nil, quadlet.Definition{}, connect.NewError(connect.CodeInvalidArgument, "paired storage can't be kept on a Mac yet")
 		}
 	}
 	value, err := records.WorkloadValue(name, file, created)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
-	return value, nil
+	return value, def, nil
+}
+
+// checkStorageStays returns FailedPrecondition if stored, the container's
+// record as it is now, keeps paired storage on another node than paired
+// does, and that node is not REMOVED: its data is there, and moving it is
+// not supported yet. A container that keeps nothing on a node, in either
+// file, may take any node.
+func (s workloadsService) checkStorageStays(stored store.Record, paired quadlet.Paired) error {
+	old, err := records.CheckedWorkload(stored)
+	if err != nil {
+		return err
+	}
+	if old.Paired.Node == uuid.Nil || paired.Node == uuid.Nil || old.Paired.Node == paired.Node {
+		return nil
+	}
+	node, ok, err := records.Node(s.node.Store(), old.Paired.Node)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("api: the file of container %s keeps storage on node %s, which has no record", old.Name, old.Paired.Node)
+	case node.GetState() == pb.NodeState_NODE_STATE_REMOVED:
+		return nil
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, "moving paired storage to another node isn't supported yet")
 }
 
 // errChanged is an Update at a version the container has left.
@@ -150,19 +192,96 @@ func noContainer(name string) error {
 }
 
 // Remove deletes the container's record, only if the container exists: the
-// check and the delete are one step under the node's write lock.
+// check and the delete are one step under the node's write lock. Its paired
+// storage stays, to be listed as kept; with delete_data, it is marked for
+// erasure too, and if that write fails, the container is gone and its
+// storage is kept, for DeleteStorage.
 func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	name := req.GetName()
-	err := s.node.DeleteIf(store.Key{Kind: store.KindWorkload, ID: name}, func(_ store.Record, ok bool) error {
+	var removed records.Workload
+	err := s.node.DeleteIf(store.Key{Kind: store.KindWorkload, ID: name}, func(current store.Record, ok bool) error {
 		if !ok {
 			return noContainer(name)
 		}
-		return nil
+		var err error
+		removed, err = records.CheckedWorkload(current)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	if !req.GetDeleteData() || removed.Paired.Node == uuid.Nil {
+		return &pb.WorkloadsServiceRemoveResponse{}, nil
+	}
+	ps, err := records.PairedRecords(s.node.Store())
+	if err != nil {
+		return nil, fmt.Errorf("container %s is removed, but its stored data is not marked for deletion: %w", name, err)
+	}
+	if p, ok := records.LivePaired(ps, name, removed.Paired.Node); ok {
+		if err := s.markErase(p); err != nil {
+			return nil, fmt.Errorf("container %s is removed, but its stored data is not marked for deletion; delete it from the kept storage: %w", name, err)
+		}
+	}
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
+}
+
+// DeleteStorage marks kept paired storage for erasure: the leader deletes
+// its folders on the node.
+func (s workloadsService) DeleteStorage(_ context.Context, req *pb.WorkloadsServiceDeleteStorageRequest) (*pb.WorkloadsServiceDeleteStorageResponse, error) {
+	ps, err := records.PairedRecords(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(ps, func(p records.Paired) bool { return p.ID.String() == req.GetId() })
+	if i < 0 {
+		return nil, noStorage(req.GetId())
+	}
+	if ps[i].Erase {
+		return &pb.WorkloadsServiceDeleteStorageResponse{}, nil
+	}
+	if err := s.markErase(ps[i]); err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadsServiceDeleteStorageResponse{}, nil
+}
+
+// noStorage is the error of a call that names kept storage that does not
+// exist.
+func noStorage(id string) error {
+	return connect.Errorf(connect.CodeNotFound, "no kept storage has the ID %s", id)
+}
+
+// markErase writes p, as read, with erase set, only if it is still as read
+// and no container uses it: the check and the write are one step under the
+// node's write lock.
+func (s workloadsService) markErase(p records.Paired) error {
+	rec := proto.Clone(p.Rec).(*pb.PairedRecord)
+	rec.Erase = true
+	value, err := records.PairedValue(p.ID, rec)
+	if err != nil {
+		return err
+	}
+	_, err = s.node.WriteIf(store.Key{Kind: store.KindPaired, ID: p.ID.String()}, value, func(current store.Record, ok bool) error {
+		switch {
+		case !ok:
+			return noStorage(p.ID.String())
+		case current.Stamp != p.Stamp:
+			return connect.NewError(connect.CodeAborted, "this storage changed; try again")
+		}
+		ps, err := records.PairedRecords(s.node.Store())
+		if err != nil {
+			return err
+		}
+		ws, err := records.Workloads(s.node.Store())
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(records.Kept(ps, ws), func(k records.Paired) bool { return k.ID == p.ID }) {
+			return connect.Errorf(connect.CodeFailedPrecondition, "%s still uses it", p.Container)
+		}
+		return nil
+	})
+	return err
 }
 
 // Move takes the copy of a container with Failover=stay off its node, which
@@ -248,10 +367,12 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
 // Watch: the containers, where they are assigned, the nodes it lists them
-// on, and the tokens and sessions that its caller's credential names.
+// on, their paired storage, and the tokens and sessions that its caller's
+// credential names.
 var workloadWakes = map[store.Kind]bool{
 	store.KindWorkload:   true,
 	store.KindAssignment: true,
+	store.KindPaired:     true,
 	store.KindNode:       true,
 	store.KindToken:      true,
 	store.KindSession:    true,
@@ -284,7 +405,14 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	if err != nil {
 		return nil, err
 	}
+	paired, err := records.PairedRecords(st)
+	if err != nil {
+		return nil, err
+	}
 	view := &pb.WorkloadsView{}
+	for _, p := range records.Kept(paired, ws) {
+		view.Kept = append(view.Kept, &pb.KeptStorage{Id: p.ID.String(), Container: p.Container, NodeId: p.Node.String(), Deleting: p.Erase})
+	}
 	for _, w := range ws {
 		out, err := workloadOf(w)
 		if err != nil {
@@ -521,6 +649,9 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Copies:   f.GetCopies(),
 		AllNodes: f.GetAllNodes(),
 		Nodes:    f.GetNodes(),
+
+		PairedPaths: f.GetPairedPaths(),
+		PairedNode:  f.GetPairedNode(),
 	}
 	if !f.GetAllNodes() {
 		switch f.GetFailover() {
@@ -559,7 +690,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, PairedPaths: f.PairedPaths, PairedNode: f.PairedNode}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

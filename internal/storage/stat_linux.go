@@ -1,0 +1,71 @@
+package storage
+
+import (
+	"os"
+	"strconv"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+)
+
+// attrOf is the attributes of info, a file's as os.Lstat and os.File.Stat
+// give them.
+func attrOf(info os.FileInfo) *pb.StorageAttr {
+	st := info.Sys().(*syscall.Stat_t)
+	return &pb.StorageAttr{
+		Ino:           st.Ino,
+		Size:          uint64(st.Size),
+		Blocks:        uint64(st.Blocks),
+		Mode:          st.Mode,
+		Nlink:         uint32(st.Nlink),
+		AtimeUnixNano: st.Atim.Nano(),
+		MtimeUnixNano: st.Mtim.Nano(),
+		CtimeUnixNano: st.Ctim.Nano(),
+	}
+}
+
+// statfsOf is the statistics of the file system that holds dir.
+func statfsOf(dir *os.File) (*pb.StorageStatfs, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Fstatfs(int(dir.Fd()), &st); err != nil {
+		return nil, err
+	}
+	return &pb.StorageStatfs{
+		Blocks:  st.Blocks,
+		Bfree:   st.Bfree,
+		Bavail:  st.Bavail,
+		Files:   st.Files,
+		Ffree:   st.Ffree,
+		Bsize:   uint32(st.Bsize),
+		NameLen: uint32(st.Namelen),
+		Frsize:  uint32(st.Frsize),
+	}, nil
+}
+
+// setTimes sets the access and modification times of file, in Unix
+// nanoseconds; a nil one is left as it is. Go has no futimens: utimensat on
+// the file's /proc/self/fd entry reaches the open file, unlinked or not.
+func setTimes(file *os.File, atime, mtime *int64) error {
+	ts := []unix.Timespec{timespecOf(atime), timespecOf(mtime)}
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var setErr error
+	if err := conn.Control(func(fd uintptr) {
+		setErr = unix.UtimesNanoAt(unix.AT_FDCWD, "/proc/self/fd/"+strconv.Itoa(int(fd)), ts, 0)
+	}); err != nil {
+		return err
+	}
+	return setErr
+}
+
+// timespecOf is the time of nsec, or UTIME_OMIT when it is nil.
+func timespecOf(nsec *int64) unix.Timespec {
+	if nsec == nil {
+		return unix.Timespec{Nsec: unix.UTIME_OMIT}
+	}
+	return unix.NsecToTimespec(*nsec)
+}

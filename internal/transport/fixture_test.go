@@ -640,7 +640,11 @@ func resuming(t *testing.T, client *http.Client, cache tls.ClientSessionCache) *
 	case *http.Transport:
 		base = rt
 	case *nodeTransport:
-		base = rt.base
+		h2, ok := rt.base.(*http.Transport)
+		if !ok {
+			t.Fatalf("resuming: a node client that sends through %T, not HTTP/2", rt.base)
+		}
+		base = h2
 	default:
 		t.Fatalf("resuming: a client that sends through %T", rt)
 	}

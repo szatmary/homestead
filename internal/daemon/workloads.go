@@ -12,6 +12,7 @@ import (
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -28,8 +29,10 @@ import (
 // list is the workload records the store's assignment records name this node
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
-// to no node runs nowhere. Stopping the daemon stops no container; leaving
-// the cluster removes them all (removeWorkloads).
+// to no node runs nowhere. The same records, with the paired ones, are the
+// view of the gate of the paired storage this node keeps (setWorkloads).
+// Stopping the daemon stops no container; leaving the cluster removes them
+// all, and has the storage-client let go of their storage (removeWorkloads).
 
 // DoctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.
@@ -97,12 +100,11 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads gives the reconciler as its list the containers whose
-// workload records the store this node holds has, and whose assignment
-// records name this node (assignedTo). It serializes the reloads (listMu), so
-// that the last list given is the store's latest: each record stored is taken
-// in after it is (applied). A record the store holds that records.Check
-// refuses is an error.
+// reloadWorkloads takes in the workload, assignment and paired records of the
+// store this node holds (setWorkloads). It serializes the reloads (listMu),
+// so that the last taken in are the store's latest: each record stored is
+// taken in after it is (applied). A record the store holds that
+// records.Check refuses is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
@@ -115,40 +117,62 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the assignment records: %w", err)
 	}
-	c.reconciler.SetList(assignedTo(c.id.ID, ws, as))
+	ps, err := records.PairedRecords(s)
+	if err != nil {
+		return fmt.Errorf("daemon: load the paired records: %w", err)
+	}
+	c.setWorkloads(ws, as, ps)
 	return nil
 }
 
-// listedWorkloads returns the containers of the member list list that are
-// assigned to node self, as the reconciler's list takes them. A record that
-// records.Check refuses is an error, which join's check of each list it
-// receives rules out.
-func listedWorkloads(self uuid.UUID, list join.MemberList) ([]workload.Spec, error) {
-	ws := make([]records.Workload, len(list.Workloads))
-	for i, r := range list.Workloads {
-		w, err := records.CheckedWorkload(r)
-		if err != nil {
-			return nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
-		}
-		ws[i] = w
+// setWorkloads gives the gate its view of the paired records ps by the
+// assignments as (pairedView), and then the reconciler, as its list, the
+// containers of ws that as assigns to this node (assignedTo): a pass that
+// claims a container's storage from the gate finds it assigned here.
+func (c *Core) setWorkloads(ws []records.Workload, as []records.Assignment, ps []records.Paired) {
+	c.gate.SetView(pairedView(c.id.ID, as, ps))
+	c.reconciler.SetList(assignedTo(c.id.ID, ws, as, ps))
+}
+
+// listedWorkloads returns the workload, assignment and paired records of the
+// member list list, each checked. A record that records.Check refuses is an
+// error, which join's check of each list it receives rules out.
+func listedWorkloads(list join.MemberList) ([]records.Workload, []records.Assignment, []records.Paired, error) {
+	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("daemon: the member list's workload records: %w", err)
 	}
-	as := make([]records.Assignment, len(list.Assignments))
-	for i, r := range list.Assignments {
-		a, err := records.CheckedAssignment(r)
-		if err != nil {
-			return nil, fmt.Errorf("daemon: the member list's assignment records: %w", err)
-		}
-		as[i] = a
+	as, err := checkedAll(list.Assignments, records.CheckedAssignment)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("daemon: the member list's assignment records: %w", err)
 	}
-	return assignedTo(self, ws, as), nil
+	ps, err := checkedAll(list.Paired, records.CheckedPaired)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("daemon: the member list's paired records: %w", err)
+	}
+	return ws, as, ps, nil
+}
+
+// checkedAll returns each of rs, as check decodes and checks it.
+func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) ([]T, error) {
+	out := make([]T, len(rs))
+	for i, r := range rs {
+		v, err := check(r)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
 }
 
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
-// [Homestead] section, which only Homestead reads (quadlet.Quadlet). A
-// container with no assignment runs nowhere, and an assignment for a
-// container that has no workload is ignored.
-func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
+// [Homestead] section, which only Homestead reads (quadlet.Quadlet), and its
+// paired storage, with its live record in ps (specPaired). A container with
+// no assignment runs nowhere, and an assignment for a container that has no
+// workload is ignored.
+func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, ps []records.Paired) []workload.Spec {
 	mine := make(map[string]bool, len(as))
 	for _, a := range as {
 		mine[a.Name] = slices.Contains(a.Nodes, self)
@@ -156,14 +180,15 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if mine[w.Name] {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Paired: specPaired(w, ps)})
 		}
 	}
 	return specs
 }
 
 // removeWorkloads stops and deletes every container on this node, then
-// reloads the engine (workload.RemoveAll), as the node leaves its cluster
+// reloads the engine (workload.RemoveAll), and has the storage-client let go
+// of every mount (pairedStorage.release), as the node leaves its cluster
 // (spec §6.4, "Leaving"); it gives up after removeWorkloadsTimeout. A failure
 // is logged at Error, and the node leaves all the same: what it could not
 // remove stays on the machine.
@@ -181,5 +206,8 @@ func (c *Core) removeWorkloads() {
 	defer cancel()
 	if err := workload.RemoveAll(ctx, c.cfg.Engine); err != nil {
 		c.cfg.Log.Error("removing this node's containers as it leaves its cluster failed: it leaves all the same, and what it could not remove stays on the machine", "err", err)
+	}
+	if err := c.paired.release(ctx); err != nil {
+		c.cfg.Log.Error("letting go of this node's paired storage as it leaves its cluster failed: it leaves all the same", "err", err)
 	}
 }

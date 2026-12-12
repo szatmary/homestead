@@ -31,7 +31,7 @@ func count(file []byte, line string) int {
 
 func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 	in := "[Unit]\nDescription=x\nAfter=network-online.target\n[Container]\nImage=x\n[Install]\nWantedBy=default.target\n"
-	got := string(render([]byte(in), "a", testDataDir))
+	got := string(render([]byte(in), "a", testDataDir, nil))
 	for _, gone := range []string{"After=", "[Install]", "WantedBy="} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s: %q", gone, got)
@@ -43,7 +43,7 @@ func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 }
 
 func TestRenderAddsTheEnginesKeys(t *testing.T) {
-	got := render(examples.Hello(), "hello", testDataDir)
+	got := render(examples.Hello(), "hello", testDataDir, nil)
 	if !bytes.HasPrefix(got, []byte(Header+"\n")) {
 		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
 	}
@@ -62,33 +62,66 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 }
 
 func TestRenderAddsTimeoutToExistingService(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n"), "a", testDataDir)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nRestart=always\n"), "a", testDataDir, nil)
 	if count(got, "TimeoutStartSec=900") != 1 || count(got, "Restart=always") != 1 || count(got, "[Service]") != 1 {
 		t.Errorf("render = %q, want one [Service] with Restart and the timeout", got)
 	}
 }
 
 func TestRenderKeepsFilesTimeout(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"), "a", testDataDir)
+	got := render([]byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n"), "a", testDataDir, nil)
 	if count(got, "TimeoutStartSec=30") != 1 || count(got, "TimeoutStartSec=900") != 0 {
 		t.Errorf("render = %q, want the file's timeout alone", got)
 	}
 }
 
 func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
-	got := render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n"), "a", testDataDir)
+	got := render([]byte("[Container]\nImage=x\nTimeoutStartSec=30\n"), "a", testDataDir, nil)
 	if count(got, "TimeoutStartSec=900") != 1 {
 		t.Errorf("render = %q, want the timeout in a [Service] section", got)
 	}
 }
 
 func TestRenderKeepsCRLF(t *testing.T) {
-	got := string(render([]byte("[Container]\r\nImage=x"), "a", testDataDir))
+	got := string(render([]byte("[Container]\r\nImage=x"), "a", testDataDir, nil))
 	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 		t.Errorf("render has a bare LF: %q", got)
 	}
 	if !strings.HasPrefix(got, Header+"\r\n[Container]\r\nImage=x\r\n") || !strings.Contains(got, "TimeoutStartSec=900\r\n") {
 		t.Errorf("render = %q", got)
+	}
+}
+
+// Each paired path is bound from its mount point, and the container's unit is
+// bound to the storage-client's: a client that stops stops the container
+// first, and one that starts is started before it.
+func TestRenderPaired(t *testing.T) {
+	got := render([]byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"), "web", testDataDir, []string{"/data", "/var/lib/my-app"})
+	for _, line := range []string{
+		"Volume=/srv/cache:/cache",
+		"Volume=/var/lib/homestead/mounts/web/2f64617461:/data",
+		"Volume=/var/lib/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
+		"BindsTo=homestead_storage.service",
+		"After=homestead_storage.service",
+	} {
+		if n := count(got, line); n != 1 {
+			t.Errorf("render has %d lines %q, want 1:\n%s", n, line, got)
+		}
+	}
+	unit := strings.Index(string(got), "[Unit]")
+	if unit < 0 || strings.Index(string(got), "BindsTo=") < unit {
+		t.Errorf("render has no [Unit] section holding BindsTo=:\n%s", got)
+	}
+}
+
+// A container without paired storage is rendered as ever: no mount point,
+// and nothing bound to the storage-client.
+func TestRenderWithoutPaired(t *testing.T) {
+	got := string(render(examples.Hello(), "hello", testDataDir, nil))
+	for _, gone := range []string{"/mounts/", "homestead_storage"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("render holds %s:\n%s", gone, got)
+		}
 	}
 }
 
@@ -103,7 +136,7 @@ func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
 	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
 		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
 	}
-	if got := render(quadlet.Quadlet(file), "a", testDataDir); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+	if got := render(quadlet.Quadlet(file), "a", testDataDir, nil); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
 		t.Errorf("render holds a BOM: %q", got)
 	}
 }
@@ -231,6 +264,31 @@ func TestSymlinkIsForeign(t *testing.T) {
 				t.Errorf("installed = %v, %v; want [a] alone", got, err)
 			}
 		})
+	}
+}
+
+// A container's file says whether it has paired storage, by the line that
+// binds it to the storage-client's unit (render). A missing file binds
+// nothing; one Homestead did not write isn't read.
+func TestBindsStorage(t *testing.T) {
+	dir := t.TempDir()
+	q := []byte("[Container]\nImage=x\n")
+	for _, w := range []struct {
+		name   string
+		paired []string
+	}{{"web", []string{"/data"}}, {"hello", nil}} {
+		if _, err := writeFile(dir, w.name, render(q, w.name, testDataDir, w.paired)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, dir, "homestead-x.container", "[Unit]\nBindsTo=homestead_storage.service\n")
+	for name, want := range map[string]bool{"web": true, "hello": false, "gone": false} {
+		if got, err := bindsStorage(dir, name); err != nil || got != want {
+			t.Errorf("bindsStorage(%s) = %v, %v; want %v", name, got, err, want)
+		}
+	}
+	if _, err := bindsStorage(dir, "x"); !errors.Is(err, workload.ErrForeignFile) {
+		t.Errorf("bindsStorage of a file Homestead did not write = %v, want ErrForeignFile", err)
 	}
 }
 

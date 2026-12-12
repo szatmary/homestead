@@ -1,0 +1,548 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os/exec"
+	"path"
+	"runtime"
+	"slices"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/hanwen/go-fuse/v2/fs"
+	"github.com/hanwen/go-fuse/v2/fuse"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+)
+
+// The FUSE file system of a mounted path (the paired storage design, 5.4): a
+// go-fuse tree over a fileServer. Every file and folder is shown as owned by
+// the user and group of the process asking; chown succeeds and changes
+// nothing; the mode bits are those of the real files.
+//
+// The kernel keeps no attributes (its timeout is 0): it keeps them per file,
+// not per caller, so a second user would see the first one's ownership. The
+// file system keeps them itself instead, never the owner, which is safe
+// because one node at a time holds a folder: no other client changes it.
+
+// errNotLinux is the error of a mount anywhere but Linux.
+var errNotLinux = errors.New("storage: paired storage mounts only on Linux")
+
+// mountFUSE mounts files at dir, an empty folder, and serves it until it is
+// unmounted. go-fuse's own complaints go to log.
+func mountFUSE(dir string, files fileServer, log *slog.Logger) (*fuse.Server, error) {
+	if runtime.GOOS != "linux" {
+		return nil, errNotLinux
+	}
+	logger := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+	attrTimeout, entryTimeout := time.Duration(0), time.Hour
+	options := &fs.Options{
+		AttrTimeout:     &attrTimeout,
+		EntryTimeout:    &entryTimeout,
+		NegativeTimeout: &entryTimeout,
+		Logger:          logger,
+		MountOptions: fuse.MountOptions{
+			AllowOther:    true,
+			DisableXAttrs: true,
+			FsName:        "homestead",
+			Name:          "homestead",
+			Logger:        logger,
+		},
+	}
+	// The kernel caches writes, and sends them on, or at a sync: with one
+	// client per folder, no one else could see them sooner.
+	options.ExtraCapabilities |= fuse.CAP_WRITEBACK_CACHE
+	server, err := fs.Mount(dir, &fsNode{files: files}, options)
+	if err != nil {
+		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
+	}
+	return server, nil
+}
+
+// unmountLazily detaches the mount at dir at once. Its server goes on
+// serving whoever still uses it, such as a container that binds it, and
+// ends when the last of them lets go.
+func unmountLazily(dir string) error {
+	out, err := exec.Command("fusermount3", "-u", "-z", dir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("storage: fusermount3 -u -z %s: %w: %s", dir, err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// storageFlags are the StorageOpenFlags of flags, the open(2) flags the
+// kernel passes. The kernel does O_APPEND itself, with its write-back cache.
+func storageFlags(flags uint32) *pb.StorageOpenFlags {
+	sync := flags&syscall.O_SYNC == syscall.O_SYNC
+	return &pb.StorageOpenFlags{
+		Write:     flags&syscall.O_ACCMODE != syscall.O_RDONLY,
+		Truncate:  flags&syscall.O_TRUNC != 0,
+		Exclusive: flags&syscall.O_EXCL != 0,
+		Sync:      sync,
+		Dsync:     !sync && flags&syscall.O_DSYNC != 0,
+	}
+}
+
+// fsNode is a file or folder of a mount, and the attributes the file system
+// keeps of it.
+type fsNode struct {
+	fs.Inode
+	files fileServer
+
+	mu     sync.Mutex
+	cached *pb.StorageAttr    // never changed: replaced
+	open   map[*fsHandle]bool // the files open on n
+}
+
+var (
+	_ fs.NodeLookuper   = (*fsNode)(nil)
+	_ fs.NodeGetattrer  = (*fsNode)(nil)
+	_ fs.NodeSetattrer  = (*fsNode)(nil)
+	_ fs.NodeReaddirer  = (*fsNode)(nil)
+	_ fs.NodeOpener     = (*fsNode)(nil)
+	_ fs.NodeCreater    = (*fsNode)(nil)
+	_ fs.NodeMkdirer    = (*fsNode)(nil)
+	_ fs.NodeUnlinker   = (*fsNode)(nil)
+	_ fs.NodeRmdirer    = (*fsNode)(nil)
+	_ fs.NodeRenamer    = (*fsNode)(nil)
+	_ fs.NodeLinker     = (*fsNode)(nil)
+	_ fs.NodeSymlinker  = (*fsNode)(nil)
+	_ fs.NodeReadlinker = (*fsNode)(nil)
+	_ fs.NodeStatfser   = (*fsNode)(nil)
+	_ fs.NodeFsyncer    = (*fsNode)(nil)
+)
+
+func (n *fsNode) remember(a *pb.StorageAttr) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.cached = a
+}
+
+func (n *fsNode) recall() *pb.StorageAttr {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cached
+}
+
+func (n *fsNode) forget() { n.remember(nil) }
+
+// grow records a write that may have made the file longer. The kernel keeps
+// the times itself, with its write-back cache.
+func (n *fsNode) grow(end uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.cached != nil && end > n.cached.GetSize() {
+		grown := proto.CloneOf(n.cached)
+		grown.Size = end
+		n.cached = grown
+	}
+}
+
+// forgetChild forgets the attributes of the child called name, whose link
+// count or ctime an operation changes.
+func (n *fsNode) forgetChild(name string) {
+	if child := n.GetChild(name); child != nil {
+		child.Operations().(*fsNode).forget()
+	}
+}
+
+// opened records h, a file open on n.
+func (n *fsNode) opened(h *fsHandle) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.open == nil {
+		n.open = map[*fsHandle]bool{}
+	}
+	n.open[h] = true
+}
+
+// released forgets h, a file open on n.
+func (n *fsNode) released(h *fsHandle) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.open, h)
+}
+
+// anyOpen returns a file open on n, or nil if none is.
+func (n *fsNode) anyOpen() *fsHandle {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for h := range n.open {
+		return h
+	}
+	return nil
+}
+
+// path returns n's path in its folder. A node that has left the tree, as a
+// file unlinked, or renamed over, while open does, has none: ENOENT.
+func (n *fsNode) path() (string, syscall.Errno) {
+	var names []string
+	for in := n.EmbeddedInode(); !in.IsRoot(); {
+		name, parent := in.Parent()
+		if parent == nil {
+			return "", syscall.ENOENT
+		}
+		names = append(names, name)
+		in = parent
+	}
+	slices.Reverse(names)
+	return path.Join(append([]string{"."}, names...)...), 0
+}
+
+// child returns the path of n's child called name.
+func (n *fsNode) child(name string) (string, syscall.Errno) {
+	p, errno := n.path()
+	if errno != 0 {
+		return "", errno
+	}
+	return path.Join(p, name), 0
+}
+
+// target names n for an operation the kernel sent with f, a file open on n,
+// or nil: f's handle; otherwise n's path; and once n has left the tree, the
+// handle of a file open on it, as go-fuse finds one for GETATTR. A node that
+// has left the tree with no file open on it is gone: ENOENT.
+func (n *fsNode) target(f fs.FileHandle) (p string, fh uint64, errno syscall.Errno) {
+	if h, ok := f.(*fsHandle); ok {
+		return "", h.fh, 0
+	}
+	if at, errno := n.path(); errno == 0 {
+		return at, 0, 0
+	}
+	if h := n.anyOpen(); h != nil {
+		return "", h.fh, 0
+	}
+	return "", 0, syscall.ENOENT
+}
+
+// do runs req in n's folder, and returns its response, and its errno. The
+// request's context isn't passed on: its interrupt ends no call (fileServer).
+func (n *fsNode) do(req *pb.StorageServiceCallRequest) (*pb.StorageServiceCallResponse, syscall.Errno) {
+	resp := n.files.call(req)
+	return resp, syscall.Errno(resp.GetErrno())
+}
+
+// fill sets out to a, owned by the caller ctx names.
+func fill(ctx context.Context, a *pb.StorageAttr, out *fuse.Attr) {
+	out.Ino = a.GetIno()
+	out.Size = a.GetSize()
+	out.Blocks = a.GetBlocks()
+	out.Mode = a.GetMode()
+	out.Nlink = a.GetNlink()
+	out.Blksize = 4096
+	atime, mtime, ctime := time.Unix(0, a.GetAtimeUnixNano()), time.Unix(0, a.GetMtimeUnixNano()), time.Unix(0, a.GetCtimeUnixNano())
+	out.SetTimes(&atime, &mtime, &ctime)
+	caller, ok := fuse.FromContext(ctx)
+	if !ok {
+		panic("storage: a FUSE request names no caller")
+	}
+	out.Uid, out.Gid = caller.Uid, caller.Gid
+}
+
+// newChild returns the inode of a, which go-fuse may hold already, and
+// remembers a on it.
+func (n *fsNode) newChild(ctx context.Context, a *pb.StorageAttr) *fs.Inode {
+	child := n.NewInode(ctx, &fsNode{files: n.files}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
+	child.Operations().(*fsNode).remember(a)
+	return child
+}
+
+// entry answers an operation that made or found a child with resp's
+// attributes.
+func (n *fsNode) entry(ctx context.Context, resp *pb.StorageServiceCallResponse, out *fuse.EntryOut) *fs.Inode {
+	fill(ctx, resp.GetAttr(), &out.Attr)
+	return n.newChild(ctx, resp.GetAttr())
+}
+
+func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return nil, errno
+	}
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: p})
+	if errno != 0 {
+		return nil, errno
+	}
+	return n.entry(ctx, resp, out), 0
+}
+
+func (n *fsNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	if a := n.recall(); a != nil {
+		fill(ctx, a, &out.Attr)
+		return 0
+	}
+	p, fh, errno := n.target(f)
+	if errno != 0 {
+		return errno
+	}
+	req := &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LSTAT, Path: p}
+	if fh != 0 {
+		req = &pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSTAT, Handle: fh}
+	}
+	resp, errno := n.do(req)
+	if errno != 0 {
+		return errno
+	}
+	n.remember(resp.GetAttr())
+	fill(ctx, resp.GetAttr(), &out.Attr)
+	return 0
+}
+
+// Setattr changes the mode, size and times asked for. An owner asked for is
+// left as it is: chown succeeds and changes nothing.
+func (n *fsNode) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	p, fh, errno := n.target(f)
+	if errno != 0 {
+		return errno
+	}
+	set := &pb.StorageSetattr{}
+	if mode, ok := in.GetMode(); ok {
+		set.Mode = &mode
+	}
+	if size, ok := in.GetSize(); ok {
+		set.Size = &size
+	}
+	if atime, ok := in.GetATime(); ok {
+		set.AtimeUnixNano = proto.Int64(atime.UnixNano())
+	}
+	if mtime, ok := in.GetMTime(); ok {
+		set.MtimeUnixNano = proto.Int64(mtime.UnixNano())
+	}
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_SETATTR, Path: p, Handle: fh, Setattr: set})
+	if errno != 0 {
+		n.forget()
+		return errno
+	}
+	n.remember(resp.GetAttr())
+	fill(ctx, resp.GetAttr(), &out.Attr)
+	return 0
+}
+
+func (n *fsNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
+	p, errno := n.path()
+	if errno != 0 {
+		return nil, errno
+	}
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READDIR, Path: p})
+	if errno != 0 {
+		return nil, errno
+	}
+	entries := make([]fuse.DirEntry, len(resp.GetEntries()))
+	for i, e := range resp.GetEntries() {
+		entries[i] = fuse.DirEntry{Name: e.GetName(), Mode: e.GetMode()}
+	}
+	return fs.NewListDirStream(entries), 0
+}
+
+// Open opens n by its path: a file that has left the tree, as one unlinked
+// while open has, isn't opened again, as by /proc/self/fd: ENOENT.
+func (n *fsNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	p, errno := n.path()
+	if errno != 0 {
+		return nil, 0, errno
+	}
+	open := storageFlags(flags)
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_OPEN, Path: p, Flags: open})
+	if open.GetTruncate() {
+		n.forget()
+	}
+	if errno != 0 {
+		return nil, 0, errno
+	}
+	return n.newHandle(resp.GetHandle()), 0, 0
+}
+
+func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return nil, nil, 0, errno
+	}
+	n.forget()
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_CREATE, Path: p, Flags: storageFlags(flags), Mode: mode})
+	if errno != 0 {
+		return nil, nil, 0, errno
+	}
+	child := n.entry(ctx, resp, out)
+	return child, child.Operations().(*fsNode).newHandle(resp.GetHandle()), 0, 0
+}
+
+func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return nil, errno
+	}
+	n.forget()
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_MKDIR, Path: p, Mode: mode})
+	if errno != 0 {
+		return nil, errno
+	}
+	return n.entry(ctx, resp, out), 0
+}
+
+func (n *fsNode) Unlink(_ context.Context, name string) syscall.Errno {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return errno
+	}
+	n.forget()
+	n.forgetChild(name)
+	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_REMOVE, Path: p})
+	return errno
+}
+
+func (n *fsNode) Rmdir(_ context.Context, name string) syscall.Errno {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return errno
+	}
+	n.forget()
+	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_REMOVE, Path: p})
+	return errno
+}
+
+// Rename renames, replacing what is at the new name. RENAME_NOREPLACE and
+// RENAME_EXCHANGE are refused with EINVAL.
+func (n *fsNode) Rename(_ context.Context, name string, newParent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
+	if flags != 0 {
+		return syscall.EINVAL
+	}
+	to := newParent.EmbeddedInode().Operations().(*fsNode)
+	from, errno := n.child(name)
+	if errno != 0 {
+		return errno
+	}
+	dest, errno := to.child(newName)
+	if errno != 0 {
+		return errno
+	}
+	n.forget()
+	to.forget()
+	n.forgetChild(name)
+	to.forgetChild(newName)
+	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_RENAME, Path: from, NewPath: dest})
+	return errno
+}
+
+func (n *fsNode) Link(ctx context.Context, target fs.InodeEmbedder, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	linked := target.EmbeddedInode().Operations().(*fsNode)
+	from, errno := linked.path()
+	if errno != 0 {
+		return nil, errno
+	}
+	dest, errno := n.child(name)
+	if errno != 0 {
+		return nil, errno
+	}
+	n.forget()
+	linked.forget()
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_LINK, Path: from, NewPath: dest})
+	if errno != 0 {
+		return nil, errno
+	}
+	return n.entry(ctx, resp, out), 0
+}
+
+func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	p, errno := n.child(name)
+	if errno != 0 {
+		return nil, errno
+	}
+	n.forget()
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_SYMLINK, Target: target, Path: p})
+	if errno != 0 {
+		return nil, errno
+	}
+	return n.entry(ctx, resp, out), 0
+}
+
+func (n *fsNode) Readlink(context.Context) ([]byte, syscall.Errno) {
+	p, errno := n.path()
+	if errno != 0 {
+		return nil, errno
+	}
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READLINK, Path: p})
+	if errno != 0 {
+		return nil, errno
+	}
+	return []byte(resp.GetTarget()), 0
+}
+
+func (n *fsNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
+	resp, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_STATFS})
+	if errno != 0 {
+		return errno
+	}
+	s := resp.GetStatfs()
+	out.Blocks, out.Bfree, out.Bavail = s.GetBlocks(), s.GetBfree(), s.GetBavail()
+	out.Files, out.Ffree = s.GetFiles(), s.GetFfree()
+	out.Bsize, out.NameLen, out.Frsize = s.GetBsize(), s.GetNameLen(), s.GetFrsize()
+	return 0
+}
+
+// Fsync returns once the file, or the folder, is on the storage node's disk.
+// A folder's fsync comes here too, with go-fuse's own handle for it.
+func (n *fsNode) Fsync(_ context.Context, f fs.FileHandle, _ uint32) syscall.Errno {
+	if h, ok := f.(*fsHandle); ok {
+		_, errno := n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNC, Handle: h.fh})
+		return errno
+	}
+	p, errno := n.path()
+	if errno != 0 {
+		return errno
+	}
+	_, errno = n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_FSYNCDIR, Path: p})
+	return errno
+}
+
+// fsHandle is a file open in a folder, under the handle the folder gave it.
+type fsHandle struct {
+	n  *fsNode
+	fh uint64
+}
+
+// newHandle returns the file open on n under fh.
+func (n *fsNode) newHandle(fh uint64) *fsHandle {
+	h := &fsHandle{n: n, fh: fh}
+	n.opened(h)
+	return h
+}
+
+var (
+	_ fs.FileReader   = (*fsHandle)(nil)
+	_ fs.FileWriter   = (*fsHandle)(nil)
+	_ fs.FileFlusher  = (*fsHandle)(nil)
+	_ fs.FileReleaser = (*fsHandle)(nil)
+)
+
+func (h *fsHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	resp, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_READ, Handle: h.fh, Offset: off, Size: uint32(len(dest))})
+	if errno != 0 {
+		return nil, errno
+	}
+	return fuse.ReadResultData(resp.GetData()), 0
+}
+
+func (h *fsHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	resp, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
+	if errno != 0 {
+		h.n.forget()
+		return 0, errno
+	}
+	h.n.grow(uint64(off) + uint64(resp.GetWritten()))
+	return resp.GetWritten(), 0
+}
+
+// Flush has nothing to send: every write has reached the folder already.
+func (h *fsHandle) Flush(context.Context) syscall.Errno { return 0 }
+
+func (h *fsHandle) Release(context.Context) syscall.Errno {
+	h.n.released(h)
+	_, errno := h.n.do(&pb.StorageServiceCallRequest{Op: pb.StorageOp_STORAGE_OP_RELEASE, Handle: h.fh})
+	return errno
+}

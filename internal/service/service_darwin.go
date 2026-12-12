@@ -95,7 +95,8 @@ func awaitUnloaded(ctx context.Context, h Host) error {
 
 // uninstall stops the daemon, unloads it from launchd, removes its plist,
 // and says what it left: the account, its home, which is the data
-// directory, and the logs.
+// directory, and the logs. With no account to read the home of, it still
+// removes the service, and then says it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -103,15 +104,15 @@ func uninstall(ctx context.Context, h Host) error {
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
 	}
-	home, err := h.readAccount(ctx, "NFSHomeDirectory")
-	if err != nil {
-		return err
-	}
 	if err := h.run(ctx, "launchctl", "bootout", "system/"+label); err != nil {
 		return fmt.Errorf("service: launchd did not unload the service: if it is not loaded, as launchctl print system/%s tells, remove %s by hand: %w", label, unitPath, err)
 	}
 	if err := removeFile(h.path(unitPath)); err != nil {
 		return err
+	}
+	home, err := h.readAccount(ctx, "NFSHomeDirectory")
+	if err != nil {
+		return fmt.Errorf("service: stopped Homestead and removed its plist, but can't tell where its data is: %w", err)
 	}
 	fmt.Fprintf(h.Out, "Stopped Homestead and removed its plist. It left the %s account, its data and its logs. To remove them:\n", macAccount)
 	fmt.Fprintf(h.Out, "  sudo dscl . -delete /Users/%s\n  sudo dscl . -delete /Groups/%s\n  %s\n", macAccount, macAccount, doctor.CommandLine([]string{"sudo", "rm", "-rf", home, logDir}))
