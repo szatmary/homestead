@@ -17,6 +17,7 @@
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
   import Settings from "../routes/Settings.svelte";
+  import Storage from "../routes/Storage.svelte";
   import Workload from "../routes/Workload.svelte";
   import Workloads from "../routes/Workloads.svelte";
 
@@ -105,6 +106,7 @@
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
     <a href="#/workloads" aria-current={inWorkloads ? "page" : undefined}>Workloads</a>
+    <a href="#/storage" aria-current={route.page === "storage" ? "page" : undefined}>Storage</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
   </nav>
@@ -135,6 +137,8 @@
       {/key}
     {:else if route.page === "workload-new"}
       <NewWorkload workloads={clients.workloads} {store} />
+    {:else if route.page === "storage"}
+      <Storage view={workloads.view} shares={clients.shares} />
     {:else if route.page === "doctor"}
       <Doctor {store} />
     {:else if route.page === "settings"}

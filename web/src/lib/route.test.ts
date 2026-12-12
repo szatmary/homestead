@@ -10,8 +10,9 @@ describe("parseRoute", () => {
     expect(parseRoute("#/")).toEqual({ page: "overview" });
   });
 
-  it("opens the node list, a node, the Doctor, and the settings", () => {
+  it("opens the node list, a node, the storage, the Doctor, and the settings", () => {
     expect(parseRoute("#/nodes")).toEqual({ page: "nodes" });
+    expect(parseRoute("#/storage")).toEqual({ page: "storage" });
     expect(parseRoute(`#/nodes/${ID}`)).toEqual({ page: "node", id: ID });
     expect(parseRoute("#/doctor")).toEqual({ page: "doctor" });
     expect(parseRoute("#/settings")).toEqual({ page: "settings" });

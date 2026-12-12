@@ -2,10 +2,12 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ShareSchema,
   WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceWatchResponseSchema,
   WorkloadsViewSchema,
+  type Share,
   type Workload,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
@@ -217,6 +219,31 @@ describe("the contract", () => {
       expect(h.store.view?.workloads.map((w) => w.name)).toEqual(["whoami"]);
     });
   }
+
+  const share = (id: string, name: string) => create(ShareSchema, { id, name, machine: "nas.example", share: "media", user: "alice" });
+  const shareBreaks: [string, Share[], string][] = [
+    ["two shares of one ID", [share("s1", "Media"), share("s1", "Photos")], "Watch sent two shares with the ID s1"],
+    ["two shares of one name, in any case", [share("s1", "Media"), share("s2", "MEDIA")], "Watch sent two shares called MEDIA"],
+  ];
+  for (const [what, shares, why] of shareBreaks) {
+    it(`is broken by ${what}`, async () => {
+      const h = started();
+      await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
+      feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { shares }) }));
+      await vi.waitFor(() =>
+        expect(h.store.error).toBe(`Live updates of containers stopped: The server broke the API's contract: ${why}.`),
+      );
+    });
+  }
+
+  it("holds the shares", async () => {
+    const h = started();
+    await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
+    const shares = [share("s1", "Media"), share("s2", "Photos")];
+    feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { shares }) }));
+    await vi.waitFor(() => expect(h.store.live).toBe(true));
+    expect(h.store.view?.shares.map((s) => s.name)).toEqual(["Media", "Photos"]);
+  });
 
   it("is kept by a container that sets a variable twice and publishes a host port twice", async () => {
     const h = started();

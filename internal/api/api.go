@@ -13,7 +13,7 @@
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
 //   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go,
-//     workloads.go: one service each;
+//     shares.go, workloads.go: one service each;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
@@ -40,6 +40,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/shares"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -137,6 +138,9 @@ type Config struct {
 	// Port is the port this node's own web page is at, which Node.address
 	// names.
 	Port string
+	// TestShare connects to a share from this node, as shares.Test does,
+	// and says why it can't in a few words: SharesService.Save's test.
+	TestShare func(context.Context, shares.Login) error
 	// Log is where a call that fails for a reason no caller is told is
 	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
@@ -169,6 +173,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
+	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, test: cfg.TestShare})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: dataDirs(cfg.DataDir)})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

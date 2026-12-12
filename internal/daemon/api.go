@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
+	"github.com/szatmary/homestead/internal/shares"
 )
 
 // mountAPI serves the public API (api.Mount) on mux, the public mux of a run
@@ -29,7 +31,10 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		},
 		DataDir: c.cfg.DataDir,
 		Port:    c.port,
-		Log:     c.cfg.Log,
+		TestShare: func(ctx context.Context, l shares.Login) error {
+			return shares.Test(ctx, c.cfg.Dialer, l)
+		},
+		Log: c.cfg.Log,
 	})
 }
 

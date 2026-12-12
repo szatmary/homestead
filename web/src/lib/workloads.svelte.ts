@@ -1,10 +1,11 @@
 // The store the Frame reads for containers: every container and how each
-// node runs it, kept current by WorkloadsService.Watch, which sends the
+// node runs it, and every share, kept current by WorkloadsService.Watch, which sends the
 // whole view with each message. It checks every view against public.proto's
 // contract, so the screens can rely on what it holds.
 
 import type { Client } from "@connectrpc/connect";
 import type {
+  Share,
   Workload,
   WorkloadFields,
   WorkloadsService,
@@ -18,9 +19,11 @@ import { WatchLoop } from "./watch";
 // A container as the store holds it: checked against the contract.
 export type HeldWorkload = Workload & { fields: WorkloadFields };
 
-// The view as the store holds it: every container, by name, each once.
+// The view as the store holds it: every container, by name, each once, and
+// every share, by name, no two of one name in any case.
 export interface HeldView {
   readonly workloads: readonly HeldWorkload[];
+  readonly shares: readonly Share[];
 }
 
 export class WorkloadsStore {
@@ -69,7 +72,16 @@ function checkedView(view: WorkloadsView): HeldView {
     names.add(w.name);
     return checkedWorkload(w);
   });
-  return { workloads };
+  const ids = new Set<string>();
+  const shareNames = new Set<string>();
+  for (const s of view.shares) {
+    if (ids.has(s.id)) throw contractError(`Watch sent two shares with the ID ${s.id}`);
+    ids.add(s.id);
+    const name = s.name.toLowerCase();
+    if (shareNames.has(name)) throw contractError(`Watch sent two shares called ${s.name}`);
+    shareNames.add(name);
+  }
+  return { workloads, shares: view.shares };
 }
 
 function checkedWorkload(w: Workload): HeldWorkload {

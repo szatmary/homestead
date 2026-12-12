@@ -8,6 +8,7 @@ type Route =
   | { page: "workloads" }
   | { page: "workload"; name: string }
   | { page: "workload-new" }
+  | { page: "storage" }
   | { page: "doctor" }
   | { page: "settings" }
   | { page: "missing"; hash: string };
@@ -16,6 +17,7 @@ export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, "");
   if (path === "" || path === "/") return { page: "overview" };
   if (path === "/nodes") return { page: "nodes" };
+  if (path === "/storage") return { page: "storage" };
   if (path === "/doctor") return { page: "doctor" };
   if (path === "/settings") return { page: "settings" };
   if (path === "/workloads") return { page: "workloads" };

@@ -1,0 +1,122 @@
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import App from "../App.svelte";
+import {
+  ShareSchema,
+  WorkloadsViewSchema,
+  type SharesServiceRemoveRequest,
+  type SharesServiceSaveRequest,
+  type WorkloadsView,
+} from "../gen/homestead/v1/public_pb";
+import { createClients } from "../lib/api";
+import { fixtureTransport, viewThenHold, type FixtureOverrides } from "../testing/fixtures";
+
+const MEDIA = create(ShareSchema, {
+  id: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70",
+  name: "Media",
+  machine: "nas.example",
+  share: "media",
+  user: "alice",
+});
+const PHOTOS = create(ShareSchema, {
+  id: "9e1c3a5b-7d2f-4b6e-a8c0-2d4f6a8b0c19",
+  name: "Photos",
+  machine: "192.0.2.10",
+  share: "photos",
+  user: "bob",
+});
+
+function renderStorage(view: WorkloadsView, shares: FixtureOverrides["shares"] = {}) {
+  location.hash = "#/storage";
+  const transport = fixtureTransport(undefined, {
+    workloads: { watch: (_req, ctx) => viewThenHold(view, ctx.signal) },
+    shares,
+  });
+  render(App, { props: { clients: createClients(transport) } });
+}
+
+function dialog(): HTMLElement {
+  return screen.getByRole("dialog");
+}
+
+function box(label: string): HTMLInputElement {
+  return within(dialog()).getByLabelText(label) as HTMLInputElement;
+}
+
+afterEach(() => {
+  location.hash = "";
+});
+
+describe("Storage", () => {
+  it("says when there are no shares", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}));
+    expect(await screen.findByText("No shares yet.")).toBeTruthy();
+  });
+
+  it("lists each share with where it is and its user", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, PHOTOS] }));
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(rows.map((r) => [...r.querySelectorAll("td")].slice(0, 3).map((c) => c.textContent))).toEqual([
+      ["Media", "nas.example/media", "alice"],
+      ["Photos", "192.0.2.10/photos", "bob"],
+    ]);
+  });
+
+  it("adds a share, which the cluster tests as it saves it", async () => {
+    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
+    renderStorage(create(WorkloadsViewSchema, {}), { save });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    expect(within(dialog()).queryByText("Leave empty to keep it.")).toBeNull();
+    await fireEvent.input(box("Name"), { target: { value: "Media" } });
+    await fireEvent.input(box("Machine"), { target: { value: "nas.example" } });
+    await fireEvent.input(box("Share"), { target: { value: "media" } });
+    await fireEvent.input(box("User"), { target: { value: "alice" } });
+    await fireEvent.input(box("Password"), { target: { value: "pw" } });
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(save.mock.calls[0]?.[0]).toMatchObject({
+      id: "",
+      name: "Media",
+      machine: "nas.example",
+      share: "media",
+      user: "alice",
+      password: "pw",
+    });
+  });
+
+  it("keeps the dialog open on a share that fails its test, saying why", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}), {
+      save: () => {
+        throw new ConnectError("wrong user or password", Code.FailedPrecondition);
+      },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
+    expect(await within(dialog()).findByText("wrong user or password")).toBeTruthy();
+  });
+
+  it("edits a share, with its password left empty to keep it", async () => {
+    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { save });
+    await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
+    expect(box("Machine").value).toBe("nas.example");
+    expect(box("Password").value).toBe("");
+    expect(within(dialog()).getByText("Leave empty to keep it.")).toBeTruthy();
+    await fireEvent.input(box("Machine"), { target: { value: "192.0.2.20" } });
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", machine: "192.0.2.20", password: "" });
+  });
+
+  it("removes a share once asked", async () => {
+    const remove = vi.fn((_req: SharesServiceRemoveRequest) => ({}));
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { remove });
+    await fireEvent.click(await screen.findByRole("button", { name: "Remove Media" }));
+    expect(within(dialog()).getByText("The files on the share stay.")).toBeTruthy();
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(remove.mock.calls[0]?.[0].id).toBe(MEDIA.id);
+  });
+});

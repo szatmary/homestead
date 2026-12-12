@@ -231,6 +231,20 @@ message DeviceRecord {
 // deletes it.
 message EraseRecord {}
 
+// ShareRecord is a share on another machine that containers' Remote folders
+// name, stored under its ID, a canonical UUID: renaming it changes no
+// container. Its password is sealed under the data key data_key_id names,
+// bound to the share's ID (secrets.SealSharePassword), so it opens only
+// with that key, and only as this share's.
+message ShareRecord {
+  string name = 1; // what the page shows; no other share has it, in any case
+  string machine = 2; // a host name or an IP address
+  string share = 3; // the share's name on the machine
+  string user = 4; // the user name it logs in as
+  bytes password = 5; // sealed
+  string data_key_id = 6; // the data key the password is sealed under
+}
+
 // Platform is one build of an image: an operating system and architecture,
 // and a variant where the architecture has them (as v8 of arm64).
 message Platform {

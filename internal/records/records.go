@@ -333,6 +333,9 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //   - device: its value is at most 8 KiB (maxDeviceRecordBytes) and decodes;
 //     it is a share that devices.ShareFromProto takes; and it is stored
 //     under its name.
+//   - share: its value is at most 2 KiB (maxShareRecordBytes) and decodes;
+//     it is stored under a canonical UUID; its fields follow the rules of
+//     shares; and it names a data key and seals a password.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -364,6 +367,8 @@ func Check(r store.Record) error {
 		_, err = CheckedErase(r)
 	case store.KindDevice:
 		_, err = CheckedDevice(r)
+	case store.KindShare:
+		_, err = CheckedShare(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

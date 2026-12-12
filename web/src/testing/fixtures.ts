@@ -27,6 +27,7 @@ import {
   NodesServiceWatchResponseSchema,
   NodeUsageSchema,
   SetupService,
+  SharesService,
   TokenSchema,
   TokenScope,
   TokenService,
@@ -158,6 +159,9 @@ function passingChecks(): DoctorCheck[] {
     create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
   ];
 }
+
+// The ID SharesService.Save gives a share.
+export const SAVED_SHARE_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
 
 export const LEADER_VERSION = "v0.0.0-20261205205953-1e615bf69afa";
 
@@ -379,6 +383,7 @@ export interface FixtureOverrides {
   cluster?: Partial<ServiceImpl<typeof ClusterService>>;
   nodes?: Partial<ServiceImpl<typeof NodesService>>;
   workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
+  shares?: Partial<ServiceImpl<typeof SharesService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -526,6 +531,17 @@ export function fixtureTransport(
         yield* viewThenHold(fixtureWorkloads(), ctx.signal);
       },
       ...overrides.workloads,
+    });
+    service(SharesService, {
+      save: () => {
+        session();
+        return { id: SAVED_SHARE_ID };
+      },
+      remove: () => {
+        session();
+        return {};
+      },
+      ...overrides.shares,
     });
   });
 }

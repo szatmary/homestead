@@ -60,6 +60,14 @@ export const TOKEN_CREATE: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the token's name or scope.",
 };
 
+export const SHARE_SAVE: Meanings = {
+  [Code.NotFound]: "This share was removed.",
+};
+
+export const SHARE_REMOVE: Meanings = {
+  [Code.NotFound]: "This share was removed already.",
+};
+
 export const TOKEN_REVOKE: Meanings = {
   [Code.NotFound]: "No token has this id any more.",
 };

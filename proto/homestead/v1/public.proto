@@ -687,6 +687,42 @@ message SecretsServiceListNamesResponse {
   repeated string names = 1; // every secret's name, sorted, the system secrets left out; empty when there are none
 }
 
+// SharesService keeps the shares on other machines that containers'
+// Remote folders use: SMB shares, as a NAS or a Mac offers them. The
+// shares are in WorkloadsView. A share's password travels only inward: no
+// call returns it.
+service SharesService {
+  // Save adds a share, or changes one, once it has tested it from the node
+  // that saves it: it connects to the machine, logs in and opens the share.
+  // Access: write. InvalidArgument for a field that breaks its rule, or a
+  // new share with no password; AlreadyExists for a name another share has,
+  // in any case; NotFound for an ID no share has; FailedPrecondition, with
+  // the reason in a few words, when the test fails; Aborted when the share
+  // changed while it was tested.
+  rpc Save(SharesServiceSaveRequest) returns (SharesServiceSaveResponse);
+  // Remove removes a share. Access: write. NotFound for an ID no share has.
+  rpc Remove(SharesServiceRemoveRequest) returns (SharesServiceRemoveResponse);
+}
+
+message SharesServiceSaveRequest {
+  string id = 1; // the share to change; empty for a new one
+  string name = 2; // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
+  string machine = 3; // a host name, or an IP address
+  string share = 4; // 1 to 80 characters, with no control character and none of \ / : * ? " < > |
+  string user = 5; // 1 to 256 bytes of UTF-8 with no control character
+  string password = 6; // at most 256 bytes; empty keeps a share's password, and is refused for a new one
+}
+
+message SharesServiceSaveResponse {
+  string id = 1; // the share's ID
+}
+
+message SharesServiceRemoveRequest {
+  string id = 1;
+}
+
+message SharesServiceRemoveResponse {}
+
 // WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
 // container is a Podman container, stored as a Quadlet file whose
 // [Homestead] section says where it runs: its copies, a number or one on
@@ -907,11 +943,21 @@ message WorkloadUnplaced {
   string reason = 3; // in words for the page, never empty
 }
 
-// WorkloadsView is every container, ordered by name.
+// WorkloadsView is every container, ordered by name, and every share.
 message WorkloadsView {
   reserved 2;
   reserved "kept";
   repeated Workload workloads = 1;
+  repeated Share shares = 3; // ordered by name
+}
+
+// Share is a share as SharesService keeps it, with no password.
+message Share {
+  string id = 1; // a canonical UUID
+  string name = 2;
+  string machine = 3;
+  string share = 4;
+  string user = 5;
 }
 
 message WorkloadsServiceCreateRequest {

@@ -9,6 +9,7 @@ import {
   ClusterService,
   NodesService,
   SetupService,
+  SharesService,
   TokenService,
   WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
@@ -20,6 +21,7 @@ export interface Clients {
   cluster: Client<typeof ClusterService>;
   nodes: Client<typeof NodesService>;
   workloads: Client<typeof WorkloadsService>;
+  shares: Client<typeof SharesService>;
   // Calls listener whenever any call through these clients fails
   // Unauthenticated, the API's one code for "log in" (public.proto). Returns
   // a function that unsubscribes the listener.
@@ -47,6 +49,7 @@ export function createClients(transport: Transport): Clients {
     cluster: createClient(ClusterService, watched),
     nodes: createClient(NodesService, watched),
     workloads: createClient(WorkloadsService, watched),
+    shares: createClient(SharesService, watched),
     onUnauthenticated(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

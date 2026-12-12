@@ -24,6 +24,8 @@ const (
 	NodesServiceName = "homestead.v1.NodesService"
 	// SecretsServiceName is the fully-qualified name of the SecretsService service.
 	SecretsServiceName = "homestead.v1.SecretsService"
+	// SharesServiceName is the fully-qualified name of the SharesService service.
+	SharesServiceName = "homestead.v1.SharesService"
 	// WorkloadsServiceName is the fully-qualified name of the WorkloadsService service.
 	WorkloadsServiceName = "homestead.v1.WorkloadsService"
 )
@@ -80,6 +82,10 @@ const (
 	SecretsServiceDeleteProcedure = "/homestead.v1.SecretsService/Delete"
 	// SecretsServiceListNamesProcedure is the procedure name of the SecretsService's ListNames RPC.
 	SecretsServiceListNamesProcedure = "/homestead.v1.SecretsService/ListNames"
+	// SharesServiceSaveProcedure is the procedure name of the SharesService's Save RPC.
+	SharesServiceSaveProcedure = "/homestead.v1.SharesService/Save"
+	// SharesServiceRemoveProcedure is the procedure name of the SharesService's Remove RPC.
+	SharesServiceRemoveProcedure = "/homestead.v1.SharesService/Remove"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -1363,6 +1369,124 @@ func (h secretsServiceHandler) listNames(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.ListNames(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	sharesServiceSaveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Save"),
+			Procedure:  SharesServiceSaveProcedure,
+		}
+	})
+	sharesServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Remove"),
+			Procedure:  SharesServiceRemoveProcedure,
+		}
+	})
+)
+
+// SharesServiceClient is a client for the homestead.v1.SharesService service.
+type SharesServiceClient interface {
+	// Save adds a share, or changes one, once it has tested it from the node
+	// that saves it: it connects to the machine, logs in and opens the share.
+	// Access: write. InvalidArgument for a field that breaks its rule, or a
+	// new share with no password; AlreadyExists for a name another share has,
+	// in any case; NotFound for an ID no share has; FailedPrecondition, with
+	// the reason in a few words, when the test fails; Aborted when the share
+	// changed while it was tested.
+	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
+	// Remove removes a share. Access: write. NotFound for an ID no share has.
+	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+}
+
+// NewSharesServiceClient constructs a client for the homestead.v1.SharesService service. Multiple
+// service clients may share a single connect.Client.
+func NewSharesServiceClient(client *connect.Client) SharesServiceClient {
+	return &sharesServiceClient{client: client}
+}
+
+// SharesServiceHandler is an implementation of the homestead.v1.SharesService service.
+type SharesServiceHandler interface {
+	// Save adds a share, or changes one, once it has tested it from the node
+	// that saves it: it connects to the machine, logs in and opens the share.
+	// Access: write. InvalidArgument for a field that breaks its rule, or a
+	// new share with no password; AlreadyExists for a name another share has,
+	// in any case; NotFound for an ID no share has; FailedPrecondition, with
+	// the reason in a few words, when the test fails; Aborted when the share
+	// changed while it was tested.
+	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
+	// Remove removes a share. Access: write. NotFound for an ID no share has.
+	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+}
+
+// RegisterSharesServiceHandler registers svc as the homestead.v1.SharesService implementation on
+// server.
+func RegisterSharesServiceHandler(server *connect.Server, svc SharesServiceHandler) {
+	adapter := sharesServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: sharesServiceSaveSpec(), Handler: adapter.save},
+		connect.Method{Spec: sharesServiceRemoveSpec(), Handler: adapter.remove},
+	)
+}
+
+// UnimplementedSharesServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedSharesServiceHandler struct{}
+
+func (UnimplementedSharesServiceHandler) Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Save is not implemented")
+}
+
+func (UnimplementedSharesServiceHandler) Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Remove is not implemented")
+}
+
+type sharesServiceClient struct {
+	client *connect.Client
+}
+
+func (c *sharesServiceClient) Save(ctx context.Context, req *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error) {
+	var res v1.SharesServiceSaveResponse
+	if err := c.client.CallUnary(ctx, sharesServiceSaveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sharesServiceClient) Remove(ctx context.Context, req *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
+	var res v1.SharesServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, sharesServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type sharesServiceHandler struct{ svc SharesServiceHandler }
+
+func (h sharesServiceHandler) save(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SharesServiceSaveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Save(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sharesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SharesServiceRemoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Remove(ctx, &req)
 	if err != nil {
 		return err
 	}

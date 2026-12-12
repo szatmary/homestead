@@ -1,0 +1,86 @@
+<!-- The Storage tab: the shares on other machines that containers' folders
+     use (public.proto, SharesService), which it adds, edits and removes. -->
+<script lang="ts">
+  import type { Client } from "@connectrpc/connect";
+  import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
+  import ShareDialog from "../components/ShareDialog.svelte";
+  import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
+  import type { HeldView } from "../lib/workloads.svelte";
+
+  // view is undefined until the first view arrives.
+  let { view, shares }: { view: HeldView | undefined; shares: Client<typeof SharesService> } = $props();
+
+  // The share the dialog edits, or "new" while it adds one.
+  let editing = $state.raw<Share | "new" | null>(null);
+  let removing = $state.raw<Share | null>(null);
+</script>
+
+<div class="head">
+  <h1>Storage</h1>
+  <button type="button" class="primary" onclick={() => (editing = "new")}>Add a share</button>
+</div>
+<p class="hint">SMB shares on a NAS or a Mac, for containers' folders.</p>
+
+{#if view === undefined}
+  <p class="hint">Loading…</p>
+{:else if view.shares.length === 0}
+  <p class="hint">No shares yet.</p>
+{:else}
+  <table>
+    <thead>
+      <tr><th scope="col">Name</th><th scope="col">Where</th><th scope="col">User</th><th></th></tr>
+    </thead>
+    <tbody>
+      {#each view.shares as s (s.id)}
+        <tr>
+          <td><bdi>{s.name}</bdi></td>
+          <td><bdi>{s.machine}/{s.share}</bdi></td>
+          <td><bdi>{s.user}</bdi></td>
+          <td class="actions">
+            <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
+            <button type="button" class="danger" aria-label="Remove {s.name}" onclick={() => (removing = s)}>Remove</button>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
+
+{#if editing !== null}
+  <ShareDialog share={editing === "new" ? null : editing} {shares} onclose={() => (editing = null)} />
+{/if}
+{#if removing !== null}
+  <RemoveShareDialog share={removing} {shares} onclose={() => (removing = null)} />
+{/if}
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th,
+  td {
+    padding: 0.4rem 0.5rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+
+  th {
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .actions {
+    text-align: right;
+    white-space: nowrap;
+  }
+</style>

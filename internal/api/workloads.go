@@ -301,11 +301,13 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
 // Watch: the containers, where they are assigned, the nodes it lists them
-// on, and the tokens and sessions that its caller's credential names.
+// on, the shares, and the tokens and sessions that its caller's credential
+// names.
 var workloadWakes = map[store.Kind]bool{
 	store.KindWorkload:   true,
 	store.KindAssignment: true,
 	store.KindNode:       true,
+	store.KindShare:      true,
 	store.KindToken:      true,
 	store.KindSession:    true,
 }
@@ -350,6 +352,9 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 			}
 		}
 		view.Workloads = append(view.Workloads, out)
+	}
+	if view.Shares, err = sharesView(st); err != nil {
+		return nil, err
 	}
 	return view, nil
 }
