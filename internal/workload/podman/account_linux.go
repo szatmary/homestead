@@ -132,16 +132,17 @@ func thousands(n uint64) string {
 	return s
 }
 
-// lingerCheck is the Doctor's check that systemd keeps the account's manager
-// running without a login: it has a file in /var/lib/systemd/linger.
-func (e *engine) lingerCheck() doctor.Check {
-	c := doctor.Check{Name: "Linger", Fix: doctor.InstallCommand}
+// startsAtBootCheck is the Doctor's check that the account's containers start
+// at boot and run with nobody logged in: systemd keeps the account's manager
+// running (linger), which a file in /var/lib/systemd/linger says.
+func (e *engine) startsAtBootCheck() doctor.Check {
+	c := doctor.Check{Name: "Starts at boot", Fix: doctor.InstallCommand}
 	_, err := os.Stat(e.rootPath("/var/lib/systemd/linger/" + e.account))
 	switch {
 	case err == nil:
-		c.OK, c.Fix, c.Found = true, "", "on"
+		c.OK, c.Fix, c.Found = true, "", "yes"
 	case errors.Is(err, fs.ErrNotExist):
-		c.Found = "off"
+		c.Found = "no"
 	default:
 		c.Found = err.Error()
 	}
