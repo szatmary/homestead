@@ -153,6 +153,28 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	return states, nil
 }
 
+// waitsOffline is the detail of a container whose paired storage waits for
+// node, which is offline.
+func waitsOffline(node string) string {
+	return fmt.Sprintf("waiting for its storage on %s: offline", node)
+}
+
+// waitsPreparing is the detail of a container whose paired storage waits for
+// its folders to be made on node.
+func waitsPreparing(node string) string {
+	return fmt.Sprintf("waiting for its storage on %s: preparing", node)
+}
+
+// waitsStopping is the detail of a container whose paired storage waits for
+// the copy on holder, the node it ran on before, to stop.
+func waitsStopping(holder string) string {
+	return fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", holder)
+}
+
+// waitsClosing is the detail of a container whose paired storage waits for
+// its old mount to close.
+const waitsClosing = "waiting for its storage: the old mount is closing"
+
 // mountOf returns the mount of s, a container with paired storage, to ask of
 // the storage-client; or, if it isn't to be asked, nil, and why it waits.
 func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
@@ -164,7 +186,7 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 		return nil, "its storage node was removed"
 	}
 	if sp.Record == uuid.Nil || !sp.Prepared {
-		return nil, fmt.Sprintf("waiting for its storage on %s: preparing", node)
+		return nil, waitsPreparing(node)
 	}
 	m := &pb.StorageMount{Container: s.Name, RecordId: sp.Record.String(), NodeId: sp.Node.String(), Paths: sp.Paths}
 	if sp.Node == c.id.ID {
@@ -178,11 +200,11 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 			// only a newer list can say otherwise.
 			return nil, "waiting for its storage: not granted here"
 		}
-		return nil, fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", c.nodeLabel(holder))
+		return nil, waitsStopping(c.nodeLabel(holder))
 	}
 	addr, ok := c.addressOf(sp.Node)
 	if !ok {
-		return nil, fmt.Sprintf("waiting for its storage on %s: offline", node)
+		return nil, waitsOffline(node)
 	}
 	m.Address = addr
 	return m, ""
@@ -198,7 +220,7 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 	}
 	if st.GetRecordId() != s.Paired.Record.String() {
 		// The client lets the container's old record go first.
-		return waits("waiting for its storage: the old mount is closing")
+		return waits(waitsClosing)
 	}
 	switch st.GetState() {
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_READY:
@@ -207,21 +229,21 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 		}
 		return workload.StorageState{Ready: true, Since: st.GetHeldSince().AsTime()}, nil
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE:
-		return waits(fmt.Sprintf("waiting for its storage on %s: offline", c.nodeLabel(node)))
+		return waits(waitsOffline(c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING:
 		holder, err := uuid.Parse(st.GetHolder())
 		if err != nil {
 			return workload.StorageState{}, fmt.Errorf("daemon: the storage-client says the mount of %s waits for %q, which is no node ID", s.Name, st.GetHolder())
 		}
-		return waits(fmt.Sprintf("waiting for its storage: the old copy on %s is stopping", c.nodeLabel(holder)))
+		return waits(waitsStopping(c.nodeLabel(holder)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_MISSING:
 		return waits(fmt.Sprintf("its stored data is missing on %s", c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_UNPREPARED:
-		return waits(fmt.Sprintf("waiting for its storage on %s: preparing", c.nodeLabel(node)))
+		return waits(waitsPreparing(c.nodeLabel(node)))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED:
 		return waits("can't mount its storage: " + st.GetDetail())
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING:
-		return waits("waiting for its storage: the old mount is closing")
+		return waits(waitsClosing)
 	}
 	return workload.StorageState{}, fmt.Errorf("daemon: the storage-client gives the mount of %s the state %v", s.Name, st.GetState())
 }
