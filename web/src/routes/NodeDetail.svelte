@@ -1,5 +1,6 @@
 <!-- One node's page (spec §16), in panels: its standing under its name, then
-     its usage with the last hour beside each figure, its machine, its
+     its usage with the last hour beside each figure, the devices it lists
+     for containers (when it lists any), its machine, its
      settings, the paired storage it keeps for containers that no longer use
      it, and removal. A PENDING node shows its join code and machine, and the
      Approve dialog. A missing data key or a skewed clock is a banner under
@@ -9,6 +10,7 @@
   import type { Client } from "@connectrpc/connect";
   import ApproveDialog from "../components/ApproveDialog.svelte";
   import DeleteStorageDialog from "../components/DeleteStorageDialog.svelte";
+  import DeviceList from "../components/DeviceList.svelte";
   import RemoveDialog from "../components/RemoveDialog.svelte";
   import Sparkline from "../components/Sparkline.svelte";
   import type { KeptStorage, NodesService, WorkloadsService } from "../gen/homestead/v1/public_pb";
@@ -181,6 +183,13 @@
           <p class="hint" title="none reported since the node serving this page started">No usage reported yet</p>
         {/if}
       </section>
+
+      {#if node.devices.length > 0}
+        <section class="page-section panel" aria-labelledby="devices-title">
+          <h2 id="devices-title">Devices</h2>
+          <DeviceList {node} {nodes} />
+        </section>
+      {/if}
     {/if}
 
     <section class="page-section panel" aria-labelledby="machine-title">

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"runtime"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -39,6 +40,11 @@ func (engine) FailedRun(context.Context, string, int) ([]string, error) {
 	return nil, errNotLinux
 }
 
+// DevicesCheck shows nothing: no container runs, so none uses a device.
+func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, []string, bool) {
+	return doctor.Check{}, nil, false
+}
+
 // PortStart returns 0: there is no low-port limit where no container runs.
 func (engine) PortStart(context.Context) (uint16, error)           { return 0, nil }
 func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }
@@ -47,3 +53,6 @@ func (engine) StartStorageClient(context.Context) error            { return errN
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }
+
+// Devices returns none: no container runs here to be given one.
+func (engine) Devices(context.Context) ([]devices.Device, error) { return nil, nil }

@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
@@ -88,6 +89,18 @@ func (l localService) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.
 		ports = append(ports, uint32(p))
 	}
 	return &pb.LocalServicePortsResponse{Ports: ports}, nil
+}
+
+func (l localService) Devices(context.Context, *pb.LocalServiceDevicesRequest) (*pb.LocalServiceDevicesResponse, error) {
+	list, listed := l.d.shares()
+	if !listed {
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
+	}
+	var shares []*pb.DeviceRecord
+	for _, s := range list {
+		shares = append(shares, devices.ShareToProto(s))
+	}
+	return &pb.LocalServiceDevicesResponse{Shares: shares}, nil
 }
 
 // localError gives err its Connect code, as local.proto's tables say: the

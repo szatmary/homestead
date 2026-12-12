@@ -1,16 +1,31 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import {
+  NodeDeviceSchema,
+  NodeFactsSchema,
   WorkloadFieldsSchema,
   WorkloadOnNodeSchema,
   WorkloadSchema,
+  WorkloadSparesSchema,
+  WorkloadUnplacedSchema,
   type Workload,
   type WorkloadFields,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { LEADER_ID, REMOVED_ID, UNKNOWN_ID, WORKER_ID } from "../testing/fixtures";
 import { container, copiesOf, onNode } from "../testing/workloads";
-import { listedNames, listedUnnamed, runningOn, runningWords, trouble, waitsForItsNode } from "./workload";
+import {
+  ifNodeGoesDown,
+  listedNames,
+  listedUnnamed,
+  runningOn,
+  runningWords,
+  shortReason,
+  trouble,
+  waitsForItsNode,
+  whyCannotRun,
+  whyShort,
+} from "./workload";
 import type { HeldWorkload } from "./workloads.svelte";
 
 function on(...states: WorkloadState[]): Workload {
@@ -52,6 +67,144 @@ describe("runningWords", () => {
   it("says copy and node for one", () => {
     expect(runningWords(held(copiesOf(IMAGE, 1), RUNNING))).toBe("running 1 of 1 copy");
     expect(runningWords(held(EVERY_NODE, STOPPED))).toBe("running on 0 of 1 node");
+  });
+});
+
+describe("shortReason", () => {
+  it("says the leader's long reasons in a few words", () => {
+    expect(shortReason("can't run here: containers run on Linux nodes only, for now")).toBe("needs Linux");
+    expect(shortReason("doesn't have the device gpu")).toBe("no gpu");
+    expect(shortReason("can't run here: the image has no linux/arm64 build")).toBe("no linux/arm64 build");
+  });
+
+  it("gives any other reason as the leader does", () => {
+    expect(shortReason("offline")).toBe("offline");
+    expect(shortReason("port 8080/tcp is used here by web")).toBe("port 8080/tcp is used here by web");
+  });
+});
+
+describe("whyShort", () => {
+  // A container whose copies run on the given states' nodes, and that the
+  // leader gives reasons for the nodes it does not run on.
+  function short(fields: WorkloadFields, states: WorkloadState[], unplaced: [string, string][]): HeldWorkload {
+    return {
+      ...held(fields, ...states),
+      unplaced: unplaced.map(([nodeName, reason]) =>
+        create(WorkloadUnplacedSchema, { nodeId: `id-${nodeName}`, nodeName, reason }),
+      ),
+    };
+  }
+
+  it("groups the reasons, shortened, in the leader's order of the nodes, while copies are missing", () => {
+    const w = short(copiesOf(IMAGE, 2), [RUNNING], [
+      ["hub1", "doesn't have the device gpu"],
+      ["hub2", "offline"],
+      ["hub3", "doesn't have the device gpu"],
+    ]);
+    expect(whyShort(w)).toEqual([
+      { reason: "no gpu", nodes: ["hub1", "hub3"] },
+      { reason: "offline", nodes: ["hub2"] },
+    ]);
+  });
+
+  it("is nothing while every copy runs", () => {
+    expect(whyShort(short(copiesOf(IMAGE, 1), [RUNNING], [["hub2", "offline"]]))).toEqual([]);
+  });
+
+  it("is nothing while every copy is placed, though one is not running: its row says why", () => {
+    for (const state of [WorkloadState.STARTING, FAILED, BLOCKED, OFFLINE]) {
+      expect(whyShort(short(copiesOf(IMAGE, 1), [state], [["hub1", "doesn't have the device gpu"]]))).toEqual([]);
+    }
+  });
+
+  it("skips the nodes left out of the container's node list", () => {
+    const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: ["id-hub1"] });
+    const w = short(fields, [], [
+      ["hub1", "offline"],
+      ["hub2", "not in this container's node list"],
+    ]);
+    expect(whyShort(w)).toEqual([{ reason: "offline", nodes: ["hub1"] }]);
+  });
+
+  it("is nothing for a container on every node, even short of a copy: its rows say why", () => {
+    const linuxOnly = "can't run here: containers run on Linux nodes only, for now";
+    expect(whyShort(short(EVERY_NODE, [RUNNING, FAILED], [["frame", linuxOnly]]))).toEqual([]);
+  });
+});
+
+describe("whyCannotRun", () => {
+  // A node of os with a device plugged in under each share named.
+  function node(os: string, ...shares: string[]) {
+    return {
+      facts: create(NodeFactsSchema, { os, arch: "arm64" }),
+      devices: shares.map((share) =>
+        create(NodeDeviceSchema, { share, device: { kind: DeviceKind.USB, name: share, path: `usb/${share}` } }),
+      ),
+    };
+  }
+
+  it("is nothing for a Linux node with every device used plugged in", () => {
+    expect(whyCannotRun(node("linux", "gpu", "ups"), ["ups", "gpu"])).toBe("");
+    expect(whyCannotRun(node("linux"), [])).toBe("");
+  });
+
+  it("names every device used that the node does not have, in the form's order", () => {
+    expect(whyCannotRun(node("linux", "tuner"), ["gpu", "tuner", "ups"])).toBe("no gpu, ups");
+  });
+
+  it("counts a share whose device is unplugged as a device the node does not have", () => {
+    const waiting = node("linux", "gpu");
+    waiting.devices.push(create(NodeDeviceSchema, { share: "tuner", note: "waiting for the device" }));
+    expect(whyCannotRun(waiting, ["gpu", "tuner"])).toBe("no tuner");
+  });
+
+  it("says a node that is not Linux needs Linux, before any device", () => {
+    expect(whyCannotRun(node("darwin"), ["gpu"])).toBe("needs Linux");
+  });
+
+  it("says it in the words the leader's reasons are shortened to", () => {
+    expect(whyCannotRun(node("darwin"), [])).toBe(shortReason("can't run here: containers run on Linux nodes only, for now"));
+    expect(whyCannotRun(node("linux"), ["gpu"])).toBe(shortReason("doesn't have the device gpu"));
+  });
+});
+
+describe("ifNodeGoesDown", () => {
+  // A container of copies that fail over as failover says, running on the
+  // nodes named, with the spares the leader recorded, if any.
+  function placed(copies: number, failover: Failover, running: string[], spares?: string[]): HeldWorkload {
+    return {
+      ...container("jellyfin", IMAGE, []),
+      fields: copiesOf(IMAGE, copies, failover),
+      nodes: running.map((name) => create(WorkloadOnNodeSchema, { nodeId: `id-${name}`, nodeName: name, state: RUNNING })),
+      spares:
+        spares === undefined
+          ? undefined
+          : create(WorkloadSparesSchema, { nodes: spares.map((name) => ({ nodeId: `id-${name}`, nodeName: name })) }),
+    };
+  }
+
+  it("names the spares the leader recorded, which a copy that moves goes to", () => {
+    expect(ifNodeGoesDown(placed(1, Failover.MOVE, ["zone6"], ["hub1", "hub2"]))).toBe("if zone6 goes down: hub1, hub2");
+    expect(ifNodeGoesDown(placed(2, Failover.MOVE, ["zone6", "hub3"], ["hub1"]))).toBe("if a node goes down: hub1");
+  });
+
+  it("says a copy that moves has nowhere to go when the leader recorded no spare", () => {
+    expect(ifNodeGoesDown(placed(1, Failover.MOVE, ["zone6"], []))).toBe("if zone6 goes down: nowhere to go");
+    expect(ifNodeGoesDown(placed(2, Failover.MOVE, ["zone6", "hub1"], []))).toBe("if a node goes down: nowhere to go");
+  });
+
+  it("says nothing of a copy that moves while the leader has recorded no list of spares", () => {
+    expect(ifNodeGoesDown(placed(1, Failover.MOVE, ["zone6"]))).toBe("");
+  });
+
+  it("says a copy that waits for its node waits", () => {
+    expect(ifNodeGoesDown(placed(1, Failover.STAY, ["zone6"]))).toBe("if zone6 goes down: waits for it");
+    expect(ifNodeGoesDown(placed(3, Failover.STAY, ["zone6", "hub1"]))).toBe("if a node goes down: waits for it");
+  });
+
+  it("says nothing while no copy runs, nor for a container on every node", () => {
+    expect(ifNodeGoesDown(placed(1, Failover.MOVE, [], ["hub1"]))).toBe("");
+    expect(ifNodeGoesDown(held(EVERY_NODE, RUNNING))).toBe("");
   });
 });
 

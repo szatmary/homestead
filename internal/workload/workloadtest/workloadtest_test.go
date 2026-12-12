@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -192,5 +193,22 @@ func TestStateOfNoUnitIsInactive(t *testing.T) {
 	e := New(clock.NewFake(t0))
 	if u, err := e.State(t.Context(), "none"); err != nil || u != (workload.UnitState{Active: "inactive"}) {
 		t.Errorf("State = %+v, %v; want not found and inactive", u, err)
+	}
+}
+
+// Devices lists what SetDevices set, none until then, and isn't recorded as
+// a call: it only reads.
+func TestDevicesAreSet(t *testing.T) {
+	e := New(clock.NewFake(t0))
+	if ds, err := e.Devices(t.Context()); ds != nil || err != nil {
+		t.Errorf("before SetDevices, Devices = %+v, %v; want none", ds, err)
+	}
+	gpio := devices.Device{Kind: devices.KindGPIO, Name: "gpiochip0", Path: "platform/soc/3f200000.gpio/gpiochip0", Nodes: []devices.Node{{Path: "/dev/gpiochip0", Subsystem: "gpio"}}}
+	e.SetDevices([]devices.Device{gpio})
+	if ds, err := e.Devices(t.Context()); err != nil || len(ds) != 1 || ds[0].Name != "gpiochip0" {
+		t.Errorf("Devices = %+v, %v; want gpiochip0", ds, err)
+	}
+	if calls := e.Take(); calls != nil {
+		t.Errorf("Devices was recorded: %q", calls)
 	}
 }

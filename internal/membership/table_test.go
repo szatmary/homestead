@@ -2,6 +2,7 @@ package membership
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 )
@@ -900,6 +902,41 @@ func TestPeerCopiesNewSlices(t *testing.T) {
 	again, _ := tb.Peer(a)
 	if again.Checks[0].Name != "Podman" || again.Workloads[0].Name != "web" {
 		t.Fatalf("changing a returned Peer changed the table: %+v", again)
+	}
+}
+
+// The devices that count are this node's own, each connected peer's, and
+// each that was last heard from less than away ago, marked so; a peer
+// heard from longer ago, or never, lists none.
+func TestDeviceListings(t *testing.T) {
+	const away = 5 * time.Minute
+	stick := func(port string) []devices.Device {
+		return []devices.Device{{Kind: devices.KindUSB, Name: "stick", Path: "pci0000:00/0000:00:14.0/usb1/" + port, Port: port}}
+	}
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	r := idle
+	r.Devices = stick("1-2")
+	tb.Observe(heartbeat(b, r, clk.Now()))
+	clk.Advance(time.Second)
+	r.Devices = stick("1-3")
+	tb.Observe(heartbeat(c, r, clk.Now()))
+	clk.Advance(away - time.Second)
+	r.Devices = stick("1-4")
+	tb.Observe(heartbeat(a, r, clk.Now()))
+
+	got := tb.DeviceListings([]uuid.UUID{self, a, b, c, d}, stick("1-1"), away)
+	want := []devices.Listing{
+		{Node: self, Connected: true, Devices: stick("1-1")},
+		{Node: a, Connected: true, Devices: stick("1-4")},
+		{Node: c, Devices: stick("1-3")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DeviceListings =\n%+v\nwant\n%+v", got, want)
+	}
+	got[1].Devices[0].Name = "changed"
+	if again := tb.DeviceListings([]uuid.UUID{a}, nil, away); again[0].Devices[0].Name != "stick" {
+		t.Errorf("changing a returned listing changed the table: %+v", again)
 	}
 }
 

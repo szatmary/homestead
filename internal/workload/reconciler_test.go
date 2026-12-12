@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -1187,6 +1188,25 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 	})
 }
 
+// Shares gives each share the list names once, sorted by name, however many
+// containers name it; before the first list, none, and says it has no list.
+func TestReconcilerShares(t *testing.T) {
+	c := clock.NewFake(t0)
+	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
+	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
+	a, b, d := spec("a", 1), spec("b", 1), spec("d", 1)
+	a.Devices, b.Devices = []devices.Share{sdr, gpu}, []devices.Share{gpu}
+	if got, listed := r.Shares(); got != nil || listed {
+		t.Errorf("before SetList, Shares = %+v, %v; want none, not listed", got, listed)
+	}
+	r.SetList([]workload.Spec{b, a, d})
+	if got, listed := r.Shares(); !slices.Equal(got, []devices.Share{gpu, sdr}) || !listed {
+		t.Errorf("Shares = %+v, %v; want %+v, listed", got, listed, []devices.Share{gpu, sdr})
+	}
+}
+
 // A port limit the node cannot read is taken as 1024, and logged.
 func TestAPortStartErrorIsTakenAs1024(t *testing.T) {
 	reconcile(t, func(x *harness) {
@@ -1378,4 +1398,33 @@ func TestRemovesBeforeReleasingStorage(t *testing.T) {
 			x.t.Errorf("the storage's calls are %q, want one Hold of nothing", got)
 		}
 	})
+}
+
+// The Devices check names the containers whose shares fail, and those alone:
+// the node holds the others back by no check, and runs them.
+func TestReconcilerDevicesCheckNamesContainersOfFailingShares(t *testing.T) {
+	c := clock.NewFake(t0)
+	e := workloadtest.New(c)
+	r := workload.NewReconciler(e, workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
+	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	ups := devices.Share{Name: "ups", Node: node, Vendor: "051d", Product: "0002"}
+	a, b, plain := spec("a", 1), spec("b", 1), spec("c", 1)
+	a.Devices, b.Devices = []devices.Share{gpu}, []devices.Share{ups}
+	r.SetList([]workload.Spec{b, plain, a})
+
+	e.SetFailingShares("gpu")
+	got, shown := r.DevicesCheck(t.Context())
+	if !shown || got.OK || !slices.Equal(got.Containers, []string{"a"}) {
+		t.Errorf("with the gpu failing, DevicesCheck = %+v, %v; want a failure naming a", got, shown)
+	}
+	if blocking, ok := doctor.Blocking([]doctor.Check{got}); ok {
+		t.Errorf("Blocking = %+v, want the node not blocked", blocking)
+	}
+
+	e.SetFailingShares("gpu", "ups")
+	got, _ = r.DevicesCheck(t.Context())
+	if !slices.Equal(got.Containers, []string{"a", "b"}) {
+		t.Errorf("with both failing, DevicesCheck names %v, want a and b", got.Containers)
+	}
 }

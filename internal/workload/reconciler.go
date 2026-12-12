@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
 )
@@ -182,6 +183,24 @@ func (r *Reconciler) Ports() []uint16 {
 	return slices.Compact(ports)
 }
 
+// Shares returns the shares the current list names, sorted by name, each
+// once: the first spec's that names it; and whether there is a list, which
+// there is not until SetList is first called.
+func (r *Reconciler) Shares() ([]devices.Share, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var shares []devices.Share
+	for _, s := range r.list {
+		for _, d := range s.Devices {
+			if !slices.ContainsFunc(shares, func(o devices.Share) bool { return o.Name == d.Name }) {
+				shares = append(shares, d)
+			}
+		}
+	}
+	slices.SortFunc(shares, func(a, b devices.Share) int { return strings.Compare(a.Name, b.Name) })
+	return shares, r.listed
+}
+
 // LowPortsCheck is the Doctor's check of the current list's ports against
 // this node's limit (LowPorts).
 func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
@@ -189,6 +208,27 @@ func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
 	list := r.list
 	r.mu.Unlock()
 	return LowPorts(list, r.portStart(ctx))
+}
+
+// DevicesCheck is the Doctor's check of the devices the current list's
+// containers use (Engine.DevicesCheck); shown is false if they use none. A
+// failure names the containers that use a share that fails, sorted: those
+// alone are held back.
+func (r *Reconciler) DevicesCheck(ctx context.Context) (check doctor.Check, shown bool) {
+	shares, _ := r.Shares()
+	check, failing, shown := r.engine.DevicesCheck(ctx, shares)
+	if check.OK || len(failing) == 0 {
+		return check, shown
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.list {
+		if slices.ContainsFunc(s.Devices, func(d devices.Share) bool { return slices.Contains(failing, d.Name) }) {
+			check.Containers = append(check.Containers, s.Name)
+		}
+	}
+	slices.Sort(check.Containers)
+	return check, shown
 }
 
 // portStart reads the lowest port this node's processes may listen on. One

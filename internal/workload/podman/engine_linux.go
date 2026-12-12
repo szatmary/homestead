@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -12,10 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
@@ -70,7 +73,13 @@ type engine struct {
 
 	// root is the prefix of the system files the checks read: "" on a node, a
 	// temporary directory in a test.
-	root       string
+	root string
+	sys  fs.FS // the files under root, which the devices are read from
+	// acl reads a device node's access ACL, as devices.ReadACL does.
+	acl func(path string) ([]byte, error)
+	// h is the device group's ID in the account's namespace, as the User
+	// namespaces check last found it; 0 when the namespace doesn't map it.
+	h          atomic.Uint32
 	euid       int    // the effective user ID of this process
 	account    string // the user name of this process: the homestead account
 	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
@@ -116,6 +125,8 @@ func newEngine(dataDir string) *engine {
 		logDir:        logDir(dataDir),
 		dataDir:       dataDir,
 		podmanPath:    "podman",
+		sys:           os.DirFS("/"),
+		acl:           devices.ReadACL,
 		euid:          os.Geteuid(),
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
@@ -191,16 +202,31 @@ func (e *engine) Paired(ctx context.Context, name string) (bool, error) {
 }
 
 // Write writes the container's file, with the engine's keys (render), once
-// the definition passes the allowlist. One that does not is refused: the
-// container's earlier file is removed, as Remove does, so that it does not go
-// on running a definition the node would now refuse.
+// the definition passes the allowlist, with its bind sources resolved on this
+// host (quadlet.AllowResolved), and its devices are here for it
+// (deviceLines). One that does not is refused: its unit stops and its
+// earlier file is removed, so that it does not go on running a definition the
+// node would now refuse, or with a device that isn't there. A definition
+// refused loses its logs too, as Remove does; one whose device isn't here
+// keeps them, which say what it did before the device went.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
-	if err := quadlet.Allow(s.Quadlet, e.dataDir); err != nil {
-		refused := fmt.Errorf("refused on this node: %w", err)
-		if rerr := e.Remove(ctx, s.Name); rerr != nil {
-			return false, errors.Join(refused, rerr)
+	err := quadlet.Allow(s.Quadlet, e.dataDir)
+	if err == nil {
+		err = quadlet.AllowResolved(s.Quadlet, filepath.EvalSymlinks)
+	}
+	if err != nil {
+		return false, refuse(fmt.Errorf("refused on this node: %w", err), e.Remove(ctx, s.Name))
+	}
+	h := e.h.Load()
+	var devs []string
+	if len(s.Devices) > 0 {
+		var refusal, err error
+		if devs, refusal, err = e.deviceLines(s.Devices, h); err != nil {
+			return false, err
 		}
-		return false, refused
+		if refusal != nil {
+			return false, refuse(refusal, e.remove(ctx, s.Name))
+		}
 	}
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
@@ -209,7 +235,138 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if s.Paired != nil {
 		paired = s.Paired.Paths
 	}
-	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired))
+	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir, paired, devs, h))
+}
+
+// refuse returns why Write refuses a container, refusal, once its unit is
+// stopped and its file removed, with removeErr, the error of that, if it
+// failed.
+func refuse(refusal, removeErr error) error {
+	if removeErr != nil {
+		return errors.Join(refusal, removeErr)
+	}
+	return refusal
+}
+
+// shareVerdict is how one share stands on this host: its device, if found,
+// and what the device group lacks to open it. find is why it has no device.
+type shareVerdict struct {
+	device devices.Device
+	find   error
+	lack   devices.Lack
+}
+
+// judge reads the host and gives the verdict on each of shares, in order. It
+// is the one place that decides whether a share's device is here and open
+// (deviceLines, DevicesCheck). err is a failure to read the host.
+func (e *engine) judge(shares []devices.Share) ([]shareVerdict, error) {
+	list, err := devices.Read(e.sys)
+	if err != nil {
+		return nil, err
+	}
+	host, err := devices.ReadHost(e.sys, e.acl)
+	if err != nil {
+		return nil, err
+	}
+	verdicts := make([]shareVerdict, len(shares))
+	for i, s := range shares {
+		v := &verdicts[i]
+		if v.device, v.find = s.Find(list); v.find != nil {
+			continue
+		}
+		if v.lack, err = host.Lacks(v.device); err != nil {
+			return nil, err
+		}
+	}
+	return verdicts, nil
+}
+
+// deviceLines returns the AddDevice= values that give a container the devices
+// of shares, as they are on this host now, where the account's namespace maps
+// the device group at h. refusal is why the node refuses the container
+// instead: the namespace doesn't map the group, or a share's device isn't
+// here, matches twice, can't be shared, or doesn't let the group open it. err
+// is a failure to read the host.
+func (e *engine) deviceLines(shares []devices.Share, h uint32) (lines []string, refusal, err error) {
+	if h == 0 {
+		return nil, errors.New("no device group here: " + doctor.InstallCommand), nil
+	}
+	verdicts, err := e.judge(shares)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, s := range shares {
+		v := verdicts[i]
+		switch {
+		case errors.Is(v.find, devices.ErrAbsent):
+			return nil, fmt.Errorf("waiting for the device %s", s.Name), nil
+		case v.find != nil:
+			return nil, v.find, nil
+		case !v.lack.None():
+			return nil, fmt.Errorf("can't open %s: %s", s.Name, doctor.FixCommand), nil
+		}
+		lines = append(lines, devices.Lines(s, v.device)...)
+	}
+	return lines, nil, nil
+}
+
+// DevicesCheck is the Doctor's check of the devices that shares name, which
+// the node's containers use: it is shown only if there are some. It reaches
+// deviceLines' verdict on each, so that it fails when a container would be
+// refused. Found says the first that applies: no device group is mapped; a
+// device the group can't open, with the fix; a device not here; any other
+// refusal; a host that can't be read. failing names the shares that fail, in
+// order: all of them, if the host has no device group or can't be read.
+func (e *engine) DevicesCheck(ctx context.Context, shares []devices.Share) (c doctor.Check, failing []string, shown bool) {
+	if len(shares) == 0 {
+		return doctor.Check{}, nil, false
+	}
+	c = doctor.Check{Name: "Devices"}
+	if e.h.Load() == 0 {
+		c.Found, c.Fix = "no device group", doctor.InstallCommand
+		return c, shareNames(shares), true
+	}
+	verdicts, err := e.judge(shares)
+	if err != nil {
+		c.Found = err.Error()
+		return c, shareNames(shares), true
+	}
+	var closed, absent []string
+	var other error
+	for i, s := range shares {
+		v := verdicts[i]
+		switch {
+		case errors.Is(v.find, devices.ErrAbsent):
+			absent = append(absent, s.Name)
+		case v.find != nil:
+			other = cmp.Or(other, v.find)
+		case !v.lack.None():
+			closed = append(closed, s.Name)
+		default:
+			continue
+		}
+		failing = append(failing, s.Name)
+	}
+	switch {
+	case len(closed) > 0:
+		c.Found, c.Fix = "can't open "+strings.Join(closed, ", "), doctor.FixCommand
+	case len(absent) > 0:
+		c.Found = strings.Join(absent, ", ") + " missing"
+	case other != nil:
+		c.Found = other.Error()
+	default:
+		c.OK = true
+		c.Found = strings.Join(shareNames(shares), ", ")
+	}
+	return c, failing, true
+}
+
+func shareNames(shares []devices.Share) []string {
+	names := make([]string, len(shares))
+	for i, s := range shares {
+		names[i] = s.Name
+	}
+	return names
 }
 
 // Remove stops the container's unit, deletes its file and its two log files.
@@ -474,6 +631,11 @@ func (e *engine) PortStart(ctx context.Context) (uint16, error) {
 		return 0, fmt.Errorf("read the lowest unprivileged port from %s: %w", portStartPath, err)
 	}
 	return uint16(port), nil
+}
+
+// Devices reads the host's devices from sysfs.
+func (e *engine) Devices(ctx context.Context) ([]devices.Device, error) {
+	return devices.Read(e.sys)
 }
 
 // Refusals runs the generator's dry run once, and picks the reason for each

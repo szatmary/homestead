@@ -789,6 +789,41 @@ func TestViewUnplacedReasons(t *testing.T) {
 	}
 }
 
+// The spares are the leader's, with the nodes' current names, ordered as the
+// Nodes list is; a node no longer APPROVED is left out. An assignment with no
+// spares recorded gives none.
+func TestViewSpares(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	a, b, gone := uuid.New(), uuid.New(), uuid.New()
+	n.addNode(t, a, "a-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, b, "b-node", pb.NodeState_NODE_STATE_APPROVED)
+	n.addNode(t, gone, "gone", pb.NodeState_NODE_STATE_APPROVED)
+	create(t, s, "hello", stayFile)
+	n.assign(t, "hello", assigned(n.id))
+	if w := list(t, s).GetWorkloads()[0]; w.Spares != nil {
+		t.Errorf("with no spares recorded, spares = %v, want unset", w.Spares)
+	}
+
+	rec := assigned(n.id)
+	rec.Spares = &pb.NodeIDs{Ids: []string{b.String(), gone.String(), a.String()}}
+	n.assign(t, "hello", rec)
+	n.removeNode(t, gone)
+	var got []string
+	for _, spare := range list(t, s).GetWorkloads()[0].GetSpares().GetNodes() {
+		got = append(got, spare.GetNodeName()+" "+spare.GetNodeId())
+	}
+	if want := []string{"a-node " + a.String(), "b-node " + b.String()}; !slices.Equal(got, want) {
+		t.Errorf("spares = %q, want %q", got, want)
+	}
+
+	rec.Spares = &pb.NodeIDs{}
+	n.assign(t, "hello", rec)
+	if w := list(t, s).GetWorkloads()[0]; w.Spares == nil || len(w.Spares.GetNodes()) != 0 {
+		t.Errorf("with none spare, spares = %v, want set and empty", w.Spares)
+	}
+}
+
 // A node that was removed leaves the assignment a moment after, in the
 // leader's next pass; until then it is left out, and that is no error.
 func TestViewLeavesOutRemovedNodes(t *testing.T) {
@@ -820,6 +855,11 @@ func TestViewUnknownNodeIsAnError(t *testing.T) {
 		"unplaced": func() *pb.AssignmentRecord {
 			a := assigned()
 			a.Unplaced = []*pb.Unplaced{unplaced(ghost, "offline")}
+			return a
+		},
+		"spare": func() *pb.AssignmentRecord {
+			a := assigned()
+			a.Spares = &pb.NodeIDs{Ids: []string{ghost.String()}}
 			return a
 		},
 	} {
@@ -1316,14 +1356,68 @@ func TestUpdateRefusesADisallowedKey(t *testing.T) {
 	wantCode(t, "Update with Pod=", err, connect.CodeInvalidArgument, "Pod= is not allowed")
 }
 
-func TestFieldsFromFileRefusesADisallowedKey(t *testing.T) {
+// jellyfin is a usual quadlet file from the internet, with lines Homestead
+// refuses: two named volumes and a device.
+const jellyfin = `[Unit]
+Description=Jellyfin media server
+
+[Container]
+Image=docker.io/jellyfin/jellyfin:latest
+PublishPort=8096:8096
+Volume=jellyfin-config:/config
+Volume=jellyfin-cache:/cache
+Volume=/srv/media:/media:ro
+AddDevice=/dev/dri/renderD128
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
+`
+
+// The lines Homestead refuses are taken out of a file, which the answer
+// gives, with its fields, and lists them; the named volumes become paired
+// storage.
+func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 	s := newFakeNode(t).service(t)
-	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=r.io/x\nAddCapability=NET_ADMIN\n"})
+	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: jellyfin})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.GetFields() != nil || len(resp.GetProblems()) != 1 || resp.GetProblems()[0].GetLine() != 3 || !strings.Contains(resp.GetProblems()[0].GetMessage(), "AddCapability=") {
-		t.Errorf("FieldsFromFile = %v, want one problem at line 3 naming AddCapability=", resp)
+	f := resp.GetFields()
+	if len(resp.GetProblems()) != 0 || f.GetImage() != "docker.io/jellyfin/jellyfin:latest" ||
+		!slices.Equal(f.GetPairedPaths(), []string{"/config", "/cache"}) || f.GetPairedNode() != "" ||
+		len(f.GetPorts()) != 1 || f.GetPorts()[0].GetHost() != 8096 {
+		t.Errorf("FieldsFromFile(jellyfin) = %v, want its image, port 8096 and the paths /config and /cache", resp)
+	}
+	var leftOut []string
+	for _, p := range resp.GetLeftOut() {
+		leftOut = append(leftOut, fmt.Sprintf("%d %s", p.GetLine(), p.GetMessage()))
+	}
+	if want := []string{
+		"7 Volume=jellyfin-config:/config: moved to Storage",
+		"8 Volume=jellyfin-cache:/cache: moved to Storage",
+		"10 AddDevice=/dev/dri/renderD128: pick it under Devices",
+	}; !slices.Equal(leftOut, want) {
+		t.Errorf("left out = %q, want %q", leftOut, want)
+	}
+	file := resp.GetFile()
+	if strings.Contains(file, "AddDevice") || strings.Contains(file, "jellyfin-c") || !strings.Contains(file, "\n[Homestead]\nPairedStorage=/config\nPairedStorage=/cache\n") {
+		t.Errorf("file = %q, want it without the lines left out, keeping /config and /cache", file)
+	}
+	if err := quadlet.Allow([]byte(file), s.dataDirs...); err != nil {
+		t.Errorf("Allow(file) = %v, want nil", err)
+	}
+	// The ignored lines are the file's: [Install], three lines up.
+	if ignored := resp.GetIgnored(); len(ignored) != 1 || ignored[0].GetLine() != 12 {
+		t.Errorf("ignored = %v, want [Install] at line 12 of the file", ignored)
+	}
+
+	// A file with nothing to leave out gives no file.
+	resp, err = s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: whoami})
+	if err != nil || resp.GetFields() == nil || resp.GetFile() != "" || len(resp.GetLeftOut()) != 0 {
+		t.Errorf("FieldsFromFile(whoami) = %v, %v; want its fields, and no file or lines left out", resp, err)
 	}
 }
 

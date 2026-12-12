@@ -119,17 +119,18 @@ func (p *placementReader) readPairedNode(l line) (Problem, bool) {
 }
 
 // pairedProblems returns what is wrong with the paired storage as a whole,
-// once every line is read: the keys it needs together, its Copies=, and the
-// mounts it must not share a destination with.
-func (p *placementReader) pairedProblems(mounts []mount) Problems {
+// once every line is read: the keys it needs together, but for its node
+// with node nodeOptional, its Copies=, and the mounts it must not share a
+// destination with.
+func (p *placementReader) pairedProblems(mounts []mount, node storageNode) Problems {
 	var problems Problems
 	switch {
-	case len(p.pairedPaths) > 0 && p.pairedNodeLine == 0:
+	case len(p.pairedPaths) > 0 && p.pairedNodeLine == 0 && node == nodeRequired:
 		problems = append(problems, Problem{p.pairedPaths[0].line, "PairedStorage= needs PairedStorageNode="})
 	case len(p.pairedPaths) == 0 && p.pairedNodeLine != 0:
 		problems = append(problems, Problem{p.pairedNodeLine, "PairedStorageNode= needs PairedStorage="})
 	}
-	if len(p.pairedPaths) > 0 && p.copies != 0 && (p.placement.All || p.placement.Copies != 1) {
+	if len(p.pairedPaths) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "PairedStorage= needs Copies=1"})
 	}
 	for _, kept := range p.pairedPaths {

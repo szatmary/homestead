@@ -1,0 +1,25 @@
+<!-- The new container's page (spec §6.8): the container editor, for a
+     container not stored yet. -->
+<script lang="ts">
+  import type { Client } from "@connectrpc/connect";
+  import WorkloadEditor from "../components/WorkloadEditor.svelte";
+  import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { ClusterStore } from "../lib/state.svelte";
+
+  // store gives the nodes a container may be limited to.
+  let { workloads, store }: { workloads: Client<typeof WorkloadsService>; store: ClusterStore } = $props();
+</script>
+
+<p class="back"><a href="#/workloads">← All containers</a></p>
+<h1>New container</h1>
+<WorkloadEditor {workloads} approved={store.approved} workload={null} />
+
+<style>
+  .back {
+    margin: 0 0 0.5rem;
+  }
+
+  h1 {
+    margin: 0 0 0.5rem;
+  }
+</style>

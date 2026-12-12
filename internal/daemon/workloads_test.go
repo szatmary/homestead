@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -19,6 +20,7 @@ import (
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -515,6 +517,17 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 	}
 }
 
+// A container's spec carries the shares its assignment holds.
+func TestAssignedToCarriesDevices(t *testing.T) {
+	me := uuid.New()
+	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
+	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
+	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
+		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
+	}
+}
+
 // A failed check that names containers blocks those containers on its node,
 // not the node: the placer does not take the node as blocked for it.
 func TestPlacerIgnoresAContainersCheck(t *testing.T) {
@@ -620,4 +633,88 @@ func TestLocalPorts(t *testing.T) {
 	if got, want := ports(), []uint32{80, 8088}; !slices.Equal(got, want) {
 		t.Errorf("Ports = %v, want %v", got, want)
 	}
+}
+
+// The local socket's Devices lists the shares that the node's containers
+// name, each once, for the fix: none before the node is a member.
+func TestLocalDevicesListsShares(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	shares := func() []devices.Share {
+		resp, err := r.client.Devices(t.Context(), &pb.LocalServiceDevicesRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []devices.Share
+		for _, rec := range resp.GetShares() {
+			s, err := devices.ShareFromProto(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, s)
+		}
+		return got
+	}
+	if got := shares(); len(got) != 0 {
+		t.Errorf("an uninitialized node lists the shares %+v, want none", got)
+	}
+	r.initialized(t)
+	node := r.member(t).ID()
+	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
+	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
+	r.member(t).reconciler.SetList([]workload.Spec{
+		{Name: "jellyfin", Devices: []devices.Share{gpu}},
+		{Name: "adsb", Devices: []devices.Share{sdr, gpu}},
+	})
+	if got, want := shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
+		t.Errorf("Devices = %+v, want %+v", got, want)
+	}
+}
+
+// A member that has no list of its containers yet, as just after the daemon
+// starts, answers Devices with Unavailable: an empty list would have the fix
+// take back every device. Once it has a list, an empty one included, it
+// answers.
+func TestLocalDevicesWaitsForTheList(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(time.Now()))
+	l := localService{&Daemon{state: Member, core: core}}
+	if _, err := l.Devices(t.Context(), &pb.LocalServiceDevicesRequest{}); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Errorf("Devices before the list = %v, want Unavailable", err)
+	}
+	core.reconciler.SetList(nil)
+	if resp, err := l.Devices(t.Context(), &pb.LocalServiceDevicesRequest{}); err != nil || len(resp.GetShares()) != 0 {
+		t.Errorf("Devices after an empty list = %v, %v; want no shares", resp, err)
+	}
+}
+
+// The Doctor's checks include Devices when the list names a share, and not
+// when it names none.
+func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		core, _ := bootstrapped(t, fake)
+		runTask(t, "the doctor", core.runDoctor)
+		synctest.Wait()
+		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
+			t.Errorf("with no share in the list, the Doctor's checks are %+v, want %+v", got, want)
+		}
+		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
+		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
+		fake.Advance(DoctorInterval)
+		synctest.Wait()
+		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
+		if got := core.latestChecks(); !reflect.DeepEqual(got, want) {
+			t.Errorf("with a share in the list, the Doctor's checks are %+v, want %+v", got, want)
+		}
+		engineOf(core).SetFailingShares("gpu")
+		fake.Advance(DoctorInterval)
+		synctest.Wait()
+		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"jellyfin"}}
+		checks := core.latestChecks()
+		if got := checks[len(checks)-1]; !got.Equal(failed) {
+			t.Errorf("with the gpu failing, the Doctor's Devices check is %+v, want %+v", got, failed)
+		}
+		if blocking, ok := doctor.Blocking(checks); ok {
+			t.Errorf("the node is blocked by %+v, want only jellyfin held back", blocking)
+		}
+	})
 }

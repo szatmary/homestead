@@ -13,11 +13,11 @@
   import type { WorkloadsStore } from "../lib/workloads.svelte";
   import Doctor from "../routes/Doctor.svelte";
   import NodeDetail from "../routes/NodeDetail.svelte";
+  import NewWorkload from "../routes/NewWorkload.svelte";
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
   import Settings from "../routes/Settings.svelte";
   import Workload from "../routes/Workload.svelte";
-  import WorkloadEditor from "../routes/WorkloadEditor.svelte";
   import Workloads from "../routes/Workloads.svelte";
 
   let {
@@ -67,12 +67,10 @@
   });
 
   const route = $derived(parseRoute(hash));
-  // The Workloads area: the list, a container's page, and its editor.
+  // The Workloads area: the list, a container's page, and the new
+  // container's.
   const inWorkloads = $derived(
-    route.page === "workloads" ||
-      route.page === "workload" ||
-      route.page === "workload-new" ||
-      route.page === "workload-edit",
+    route.page === "workloads" || route.page === "workload" || route.page === "workload-new",
   );
   const health = $derived(clusterHealth(store, workloads.view));
 
@@ -136,11 +134,7 @@
         <Workload view={workloads.view} workloads={clients.workloads} {store} name={route.name} />
       {/key}
     {:else if route.page === "workload-new"}
-      <WorkloadEditor view={workloads.view} workloads={clients.workloads} {store} name={null} />
-    {:else if route.page === "workload-edit"}
-      {#key route.name}
-        <WorkloadEditor view={workloads.view} workloads={clients.workloads} {store} name={route.name} />
-      {/key}
+      <NewWorkload workloads={clients.workloads} {store} />
     {:else if route.page === "doctor"}
       <Doctor {store} />
     {:else if route.page === "settings"}

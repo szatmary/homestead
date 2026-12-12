@@ -2,7 +2,9 @@ package quadlet
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,28 +69,50 @@ func setOf(keys ...string) map[string]bool {
 // where Homestead keeps its own files: no volume or mount may reach one, or a
 // directory above it.
 func Allow(file []byte, dataDirs ...string) error {
-	lines, problems := parse(file)
-	var refused Problems
-	refused = append(refused, problems...)
-	refusedSection := map[string]bool{}
-	for _, l := range lines {
-		switch l.kind {
-		case kindHeader:
-			if l.section == homesteadSection || l.section == "Container" || l.section == installSection || otherKeys[l.section] != nil || refusedSection[l.section] {
-				continue
-			}
-			refusedSection[l.section] = true
-			refused = append(refused, Problem{l.number, fmt.Sprintf("[%s] is not allowed: a container definition may only have [Unit], [Service], [Container] and [Homestead]", l.section)})
-		case kindAssignment:
-			if reason := refuseKey(l, dataDirs); reason != "" {
-				refused = append(refused, Problem{l.number, reason})
-			}
-		}
+	lines, refused := parse(file)
+	for _, r := range refusals(lines, dataDirs) {
+		refused = append(refused, r.problem(lines))
 	}
 	if len(refused) == 0 {
 		return nil
 	}
 	slices.SortStableFunc(refused, func(a, b Problem) int { return a.Line - b.Line })
+	return refused
+}
+
+// refusal is a line Allow refuses: what it refuses there, and why.
+type refusal struct {
+	at     int    // the index of the line in its file's lines
+	what   string // its key, as K=, with its value, as K=V, when the value is refused, or its section's header
+	reason string
+}
+
+func (r refusal) problem(lines []line) Problem {
+	return Problem{lines[r.at].number, notAllowed(r.what, r.reason)}
+}
+
+func notAllowed(what, reason string) string { return what + " is not allowed: " + reason }
+
+// refusals returns the lines of lines that Allow refuses, in order: each
+// assignment it refuses, and the first header of each section it refuses,
+// whose lines go with that header.
+func refusals(lines []line, dataDirs []string) []refusal {
+	var refused []refusal
+	refusedSection := map[string]bool{}
+	for i, l := range lines {
+		switch l.kind {
+		case kindHeader:
+			if l.section == homesteadSection || l.section == containerSection || l.section == installSection || otherKeys[l.section] != nil || refusedSection[l.section] {
+				continue
+			}
+			refusedSection[l.section] = true
+			refused = append(refused, refusal{i, "[" + l.section + "]", "a container definition may only have [Unit], [Service], [Container] and [Homestead]"})
+		case kindAssignment:
+			if what, reason := refuseKey(l, dataDirs); reason != "" {
+				refused = append(refused, refusal{i, what, reason})
+			}
+		}
+	}
 	return refused
 }
 
@@ -127,28 +151,36 @@ func WithoutIgnored(file []byte) []byte {
 	return out
 }
 
-// refuseKey returns the message for the assignment l, or "" if it is allowed.
-func refuseKey(l line, dataDirs []string) string {
+// useDevice is why AddDevice= is refused: a container is given a device by
+// the name it is shared as, with Device=.
+const useDevice = "use Device="
+
+// refuseKey returns why Allow refuses the assignment l, and what it refuses:
+// the key, as K=, or the key with its value, as K=V, when the value is
+// refused. reason is "" if l is allowed.
+func refuseKey(l line, dataDirs []string) (what, reason string) {
+	key := l.key + "="
 	switch l.section {
 	case homesteadSection:
-		return ""
-	case "Container":
-		if !containerKeys[l.key] {
-			if idMapKeys[l.key] {
-				return fmt.Sprintf("%s= is not allowed: it conflicts with UserNS=auto, which Homestead sets", l.key)
-			}
-			return fmt.Sprintf("%s= is not allowed: Homestead does not let a container use it without root", l.key)
+	case containerSection:
+		switch {
+		case l.key == "AddDevice":
+			return key, useDevice
+		case idMapKeys[l.key]:
+			return key, "it conflicts with UserNS=auto, which Homestead sets"
+		case !containerKeys[l.key]:
+			return key, "Homestead does not let a container use it without root"
 		}
 		if reason := refuseValue(l.key, l.value, dataDirs); reason != "" {
-			return fmt.Sprintf("%s=%s is not allowed: %s", l.key, l.value, reason)
+			return key + l.value, reason
 		}
 	default:
 		// Sections that are not allowed are refused at their header.
 		if keys, ok := otherKeys[l.section]; ok && !keys[l.key] && !ignoredUnitKey(l) {
-			return fmt.Sprintf("%s= is not allowed: only %s may be set in [%s]", l.key, strings.Join(sortedKeys(keys), ", "), l.section)
+			return key, fmt.Sprintf("only %s may be set in [%s]", strings.Join(sortedKeys(keys), ", "), l.section)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -261,6 +293,14 @@ func refuseMount(value string, dataDirs []string) string {
 	return "Mount= may only be type=tmpfs or type=bind"
 }
 
+// devSource is why a source in /dev is refused: a device node there is given
+// through Device=, which shares it with containers.
+const devSource = "a source under /dev: use Device="
+
+// namedVolume is why a source that is no path, the name of a volume, is
+// refused: paired storage keeps a container's data instead.
+const namedVolume = "a named volume is not supported: use PairedStorage="
+
 // refuseSource returns why src may not be the source of a volume or a bind
 // mount, or "".
 func refuseSource(src string, dataDirs []string) string {
@@ -268,11 +308,14 @@ func refuseSource(src string, dataDirs []string) string {
 	case strings.ContainsAny(src, "%$"):
 		return "a source may not hold % or $"
 	case !strings.Contains(src, "/"):
-		return "a named volume is not supported: use an absolute path"
+		return namedVolume
 	case !strings.HasPrefix(src, "/"):
 		return "a source must be an absolute path"
 	}
 	clean := filepath.Clean(src)
+	if inDev(clean) {
+		return devSource
+	}
 	for _, dir := range dataDirs {
 		dir = filepath.Clean(dir)
 		if clean == dir || isInside(dir, clean) || isInside(clean, dir) {
@@ -282,7 +325,68 @@ func refuseSource(src string, dataDirs []string) string {
 	return ""
 }
 
+// inDev reports whether path, clean and absolute, is /dev or lies inside it.
+func inDev(path string) bool { return path == "/dev" || isInside(path, "/dev") }
+
 // isInside reports whether path lies inside dir, both clean and absolute.
 func isInside(path, dir string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// AllowResolved checks the bind sources of file, which Allow accepts, as
+// resolve finds them on this node, through their symlinks: one that resolves
+// to /dev, or under it, is refused, as Allow refuses one written so. A source
+// that resolve finds missing is left to Podman, which says so; any other
+// error of resolve refuses it. It returns Problems, one for each line it
+// refuses, or nil.
+func AllowResolved(file []byte, resolve func(path string) (string, error)) error {
+	lines, _ := parse(file)
+	var refused Problems
+	for _, l := range lines {
+		src, ok := bindSource(l)
+		if !ok {
+			continue
+		}
+		var reason string
+		switch path, err := resolve(src); {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			reason = err.Error()
+		case inDev(path):
+			reason = devSource
+		}
+		if reason != "" {
+			refused = append(refused, Problem{l.number, notAllowed(l.key+"="+l.value, reason)})
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	return refused
+}
+
+// bindSource returns the host path that l, a line Allow accepts, binds into
+// the container: the source of a Volume= with more than one field, or of a
+// Mount=type=bind. ok is false for any other line.
+func bindSource(l line) (src string, ok bool) {
+	if l.kind != kindAssignment || l.section != containerSection {
+		return "", false
+	}
+	switch l.key {
+	case "Volume":
+		src, _, ok = strings.Cut(l.value, ":")
+		return src, ok
+	case "Mount":
+		var typ string
+		for _, opt := range strings.Split(l.value, ",") {
+			switch k, v, _ := strings.Cut(opt, "="); k {
+			case "type":
+				typ = v
+			case "source", "src":
+				src = v
+			}
+		}
+		return src, typ == "bind"
+	}
+	return "", false
 }

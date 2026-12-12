@@ -23,6 +23,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
@@ -83,6 +84,10 @@ type Report struct {
 	// sent a value this build does not know (decodeHeartbeat). Like Version,
 	// it is no table change.
 	Disk nodeinfo.DiskState
+	// Devices are the devices the node's latest read of its host found,
+	// none before the first that worked. Like Checks, they are no table
+	// change: the placer reads them every membership.Interval.
+	Devices []devices.Device
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -177,6 +182,9 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		}
 		m.Workloads = append(m.Workloads, wm)
 	}
+	for _, d := range hb.Devices {
+		m.Devices = append(m.Devices, devices.DeviceToProto(d))
+	}
 	return m, nil
 }
 
@@ -253,9 +261,10 @@ type unknownValue string
 // refuses a tier outside 1 to 4. A value this build does not know is no
 // error, and unknown holds it: a container's status in such a state, which
 // the heartbeat goes without, so the container shows as no report from the
-// sender; and a disk encryption, which the heartbeat goes without too, so the
+// sender; a disk encryption, which the heartbeat goes without too, so the
 // sender's disk shows as not reported, as from a daemon built before the
-// field.
+// field; and a device's kind, which the heartbeat goes without the device
+// for.
 func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err error) {
 	if m == nil {
 		return Heartbeat{}, nil, errors.New("heartbeat: missing")
@@ -324,6 +333,17 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 		default:
 			hb.Workloads = append(hb.Workloads, ws)
 		}
+	}
+	for i, d := range m.GetDevices() {
+		if _, known := pb.DeviceKind_name[int32(d.GetKind())]; !known {
+			unknown = append(unknown, unknownValue(fmt.Sprintf("device %s of kind %d", d.GetPath(), d.GetKind())))
+			continue
+		}
+		device, err := devices.DeviceFromProto(d)
+		if err != nil {
+			return Heartbeat{}, nil, fieldError(fmt.Sprintf("devices[%d]", i), err)
+		}
+		hb.Devices = append(hb.Devices, device)
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err

@@ -119,6 +119,7 @@ type Definition struct {
 	Placement Placement
 	Ports     []HostPort // the host ports it takes, in file order, without duplicates
 	Paired    Paired     // the paths it keeps on a node; zero for none
+	Devices   []string   // the shares it names in Device=, in file order
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -127,17 +128,29 @@ func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
 		return Definition{}, err
 	}
-	_, def, problems := checkFile(file)
+	_, def, problems := checkFile(file, nodeRequired)
 	if len(problems) > 0 {
 		return Definition{}, problems
 	}
 	return def, nil
 }
 
+// storageNode says whether checkFile requires paired storage to name its
+// node.
+type storageNode bool
+
+const (
+	nodeRequired storageNode = false
+	// nodeOptional lets paired storage name no node yet, as the form reads a
+	// file: its Kept on chooses one. The file it reads is then no
+	// Definition: its Paired.Node is uuid.Nil.
+	nodeOptional storageNode = true
+)
+
 // checkFile applies the rules of spec §6.1 that do not depend on the
-// container's name. It returns the parsed lines even when it also returns
-// problems.
-func checkFile(file []byte) ([]line, Definition, Problems) {
+// container's name, but for PairedStorageNode= with node nodeOptional. It
+// returns the parsed lines even when it also returns problems.
+func checkFile(file []byte, node storageNode) ([]line, Definition, Problems) {
 	if len(file) > MaxFileBytes {
 		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
@@ -195,7 +208,10 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	if p.placement.All && p.failover != 0 {
 		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
 	}
-	problems = append(problems, p.pairedProblems(mounts)...)
+	if len(p.devices) > 0 && p.manyCopies() {
+		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
+	}
+	problems = append(problems, p.pairedProblems(mounts, node)...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})
 	}
@@ -203,14 +219,15 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Paired: p.paired()}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Paired: p.paired(), Devices: p.devices}, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
 type placementReader struct {
 	placement Placement
-	copies    int // the line of Copies=, or 0
-	failover  int // the line of Failover=, or 0
+	copies    int      // the line of Copies=, or 0
+	failover  int      // the line of Failover=, or 0
+	devices   []string // the Device= values, in order
 
 	pairedPaths    []pairedPath // the PairedStorage= lines
 	pairedNode     uuid.UUID
@@ -264,6 +281,11 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		default:
 			return fail("Failover=%s is not a failover: use stay or move", l.value)
 		}
+	case "Device":
+		if problem := deviceProblem(l.value, p.devices); problem != "" {
+			return fail("%s", problem)
+		}
+		p.devices = append(p.devices, l.value)
 	case "PairedStorage":
 		return p.readPairedPath(l)
 	case "PairedStorageNode":
@@ -271,9 +293,27 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, PairedStorage= and PairedStorageNode=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device=, PairedStorage= and PairedStorageNode=", l.key)
 	}
 	return Problem{}, false
+}
+
+// manyCopies says whether the section's Copies= asks for more than one copy,
+// or a copy on every node.
+func (p *placementReader) manyCopies() bool {
+	return p.copies != 0 && (p.placement.All || p.placement.Copies != 1)
+}
+
+// deviceProblem returns why name, a Device= value after the values earlier,
+// breaks a rule, or "": it is a container name, named once.
+func deviceProblem(name string, earlier []string) string {
+	if err := CheckName(name); err != nil {
+		return fmt.Sprintf("Device=%s: %v", name, err)
+	}
+	if slices.Contains(earlier, name) {
+		return fmt.Sprintf("Device=%s is named twice", name)
+	}
+	return ""
 }
 
 // sortProblems orders problems by line, the whole-file ones last.

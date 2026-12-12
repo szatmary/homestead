@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"github.com/szatmary/homestead/internal/cli"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -70,7 +72,8 @@ func run(args []string) int {
 // os.UserConfigDir for when a command needs it (cli.Env), the network, on
 // which a .local name is resolved by mDNS (discovery.Dialer), whether
 // standard input is a terminal, whether this is Linux, whether this is root,
-// and how homestead fix runs commands and looks at the machine.
+// and how homestead fix runs commands, writes files and looks at the
+// machine.
 func toolEnv() cli.Env {
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
@@ -79,9 +82,38 @@ func toolEnv() cli.Env {
 		Linux:      runtime.GOOS == "linux",
 		Root:       os.Geteuid() == 0,
 		Run:        runCommand,
-		ReadFile:   os.ReadFile,
+		FS:         os.DirFS("/"),
+		ACL:        devices.ReadACL,
 		LookPath:   exec.LookPath,
+		WriteFile:  writeFile,
 	}
+}
+
+// writeFile writes text to the file at path whole, with exactly mode, which
+// neither the umask nor the mode of a file there before changes: it writes a
+// file beside it, whose name doesn't end as path's does, gives it mode, and
+// renames it over path.
+func writeFile(path string, text []byte, mode fs.FileMode) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(f.Name()))
+		}
+	}()
+	_, err = f.Write(text)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // runCommand runs the command that args is, with its output on out, and

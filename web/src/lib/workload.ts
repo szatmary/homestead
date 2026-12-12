@@ -1,9 +1,11 @@
 // What a container's rows on the nodes and its node list add up to, for the
-// Workloads list, a container's page and its editor (spec §5.10).
+// Workloads list, a container's page and its editor (spec §5.10), and which
+// nodes can run it.
 
 import type { Node, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { removedNode, unknownNode } from "./format";
+import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
 
 // How many nodes run the container.
@@ -11,18 +13,105 @@ export function runningOn(w: Workload): number {
   return w.nodes.filter((on) => on.state === WorkloadState.RUNNING).length;
 }
 
+// How many copies the container should run: the copies of its fields, so
+// that a copy no node took counts as missing; or, for one on every node, the
+// nodes it is assigned.
+function wanted(w: HeldWorkload): number {
+  return w.fields.allNodes ? w.nodes.length : w.fields.copies;
+}
+
 // How many copies run, of those the container wants: "running 2 of 3
-// copies", counting the copies of its fields, so that a copy no node took
-// counts as missing; or, for one on every node, "running on 5 of 6 nodes",
-// counting the nodes it is assigned.
+// copies", or, for one on every node, "running on 5 of 6 nodes".
 export function runningWords(w: HeldWorkload): string {
   const running = runningOn(w);
-  if (w.fields.allNodes) {
-    const nodes = w.nodes.length;
-    return `running on ${running} of ${nodes} ${nodes === 1 ? "node" : "nodes"}`;
+  const of = wanted(w);
+  if (w.fields.allNodes) return `running on ${running} of ${of} ${of === 1 ? "node" : "nodes"}`;
+  return `running ${running} of ${of} ${of === 1 ? "copy" : "copies"}`;
+}
+
+// Where a copy goes if its node goes down (spec §5.4), in a few words, for a
+// number of copies while one runs: "if zone6 goes down: hub1, hub2", naming the
+// node of a single copy, or "if a node goes down: …" for several. A copy that
+// moves goes to one of the spares the leader recorded, or "nowhere to go"
+// without one; a copy that waits "waits for it". Empty for a container on
+// every node, which no copy leaves, while no copy runs, and for a copy that
+// moves while the leader has recorded no spares.
+export function ifNodeGoesDown(w: HeldWorkload): string {
+  if (w.fields.allNodes) return "";
+  const [first] = w.nodes.filter((on) => on.state === WorkloadState.RUNNING);
+  if (first === undefined) return "";
+  const which = w.fields.copies === 1 ? first.nodeName : "a node";
+  if (w.fields.failover === Failover.STAY) return `if ${which} goes down: waits for it`;
+  if (w.spares === undefined) return "";
+  const spares = w.spares.nodes.map((n) => n.nodeName);
+  return `if ${which} goes down: ${spares.length === 0 ? "nowhere to go" : spares.join(", ")}`;
+}
+
+// The few words the page says a node can't run a container in, which the
+// leader's reasons, shortened, and the node picker share: a node that is not
+// Linux, and one without some of the devices the container uses.
+const NEEDS_LINUX = "needs Linux";
+function lacking(shares: readonly string[]): string {
+  return `no ${shares.join(", ")}`;
+}
+
+// The leader's reason that a node does not run a container (internal/
+// placement, whyNotEligible and whyNotChosen), in the page's few words where
+// the leader's are long; any other as the leader gives it. The texts matched
+// here are pinned by TestWhyCannotRunReasonsThePageShortens there.
+export function shortReason(reason: string): string {
+  if (reason === "can't run here: containers run on Linux nodes only, for now") return NEEDS_LINUX;
+  const device = /^doesn't have the device (.+)$/.exec(reason)?.[1];
+  if (device !== undefined) return lacking([device]);
+  const build = /^can't run here: the image has no (.+) build$/.exec(reason)?.[1];
+  if (build !== undefined) return `no ${build} build`;
+  return reason;
+}
+
+// Whether a device shared under share is plugged in on the node. A share
+// whose device is unplugged, or whose node is gone, has a row with no device.
+export function hasDevice(node: Pick<HeldNode, "devices">, share: string): boolean {
+  return node.devices.some((d) => d.device !== undefined && d.share === share);
+}
+
+// Why the node can't run a container that uses devices, the shares named, in
+// the page's few words; empty when it can. The node picker asks it of the
+// facts the page holds: a node that is not Linux, and one without every
+// device used plugged in. The leader's placement stays the authority, which
+// also weighs the image's platforms, ports, and devices in use.
+export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices: readonly string[]): string {
+  if (node.facts.os !== "linux") return NEEDS_LINUX;
+  const missing = devices.filter((share) => !hasDevice(node, share));
+  return missing.length === 0 ? "" : lacking(missing);
+}
+
+// One reason no more of a container's copies are placed, and the names of
+// the nodes it holds for.
+interface ShortReason {
+  reason: string;
+  nodes: string[];
+}
+
+// Why no more of a container's copies are placed, while the leader has placed
+// fewer than it wants: the leader's reasons for the nodes it does not run on,
+// shortened, each once with its nodes, in the order the view gives the nodes.
+// A node left out of the container's node list is no reason: the user chose
+// that. None while every copy is placed, running or not, as the leader then
+// gives reasons only for nodes that can't run it, and a placed copy that does
+// not run has a row that says why; and none for a container on every node,
+// whose missing copies are on its rows too.
+export function whyShort(w: HeldWorkload): ShortReason[] {
+  if (w.fields.allNodes || w.nodes.length >= w.fields.copies) return [];
+  const listed = w.fields.nodes;
+  const groups = new Map<string, string[]>();
+  for (const u of w.unplaced) {
+    if (listed.length > 0 && !listed.includes(u.nodeId)) continue;
+    const reason = shortReason(u.reason);
+    const nodes = groups.get(reason);
+    if (nodes === undefined) groups.set(reason, [u.nodeName]);
+    else nodes.push(u.nodeName);
   }
-  const copies = w.fields.copies;
-  return `running ${running} of ${copies} ${copies === 1 ? "copy" : "copies"}`;
+  return [...groups].map(([reason, nodes]) => ({ reason, nodes }));
 }
 
 // The copy on the node waits for it, and Move can take it to another node

@@ -8,7 +8,6 @@ type Route =
   | { page: "workloads" }
   | { page: "workload"; name: string }
   | { page: "workload-new" }
-  | { page: "workload-edit"; name: string }
   | { page: "doctor" }
   | { page: "settings" }
   | { page: "missing"; hash: string };
@@ -28,10 +27,10 @@ export function parseRoute(hash: string): Route {
     const id = decodedOrNull(node[1]);
     if (id !== null) return { page: "node", id };
   }
-  const workload = /^\/workloads\/([^/]+)(\/edit)?$/.exec(path);
+  const workload = /^\/workloads\/([^/]+)$/.exec(path);
   if (workload?.[1] !== undefined) {
     const name = decodedOrNull(workload[1]);
-    if (name !== null) return workload[2] === undefined ? { page: "workload", name } : { page: "workload-edit", name };
+    if (name !== null) return { page: "workload", name };
   }
   return { page: "missing", hash };
 }
@@ -53,8 +52,4 @@ export function nodeHref(id: string): string {
 
 export function workloadHref(name: string): string {
   return `#/workloads/${encodeURIComponent(name)}`;
-}
-
-export function workloadEditHref(name: string): string {
-  return `${workloadHref(name)}/edit`;
 }

@@ -57,6 +57,9 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		default:
 		}
 		checks := append(c.cfg.Engine.Checks(ctx), c.reconciler.LowPortsCheck(ctx))
+		if devs, shown := c.reconciler.DevicesCheck(ctx); shown {
+			checks = append(checks, devs)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -168,19 +171,21 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
-// [Homestead] section, which only Homestead reads (quadlet.Quadlet), and its
-// paired storage, with its live record in ps (specPaired). A container with
-// no assignment runs nowhere, and an assignment for a container that has no
-// workload is ignored.
+// [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
+// shares its assignment holds, and its paired storage, with its live record
+// in ps (specPaired). A container with no assignment runs nowhere, and an
+// assignment for a container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, ps []records.Paired) []workload.Spec {
-	mine := make(map[string]bool, len(as))
+	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {
-		mine[a.Name] = slices.Contains(a.Nodes, self)
+		if slices.Contains(a.Nodes, self) {
+			mine[a.Name] = a
+		}
 	}
 	var specs []workload.Spec
 	for _, w := range ws {
-		if mine[w.Name] {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Paired: specPaired(w, ps)})
+		if a, ok := mine[w.Name]; ok {
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Paired: specPaired(w, ps)})
 		}
 	}
 	return specs

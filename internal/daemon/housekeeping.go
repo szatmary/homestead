@@ -25,6 +25,8 @@ const housekeepingInterval = 60 * time.Second
 //     (auth.Service.SweepSessions, spec §15);
 //   - removed-node trim trims each REMOVED record written before removal
 //     trimmed records (Core.trimOldRemoved, spec §5.5);
+//   - stranded shares deletes each share that stays on a node that is gone
+//     (Core.deleteStrandedShares);
 //   - paired storage writes, prepares, erases and deletes the paired records
 //     (Core.tendPaired).
 //
@@ -100,6 +102,7 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 		c.newHousekeepingJob("pending-join expiry", false, func(context.Context) error { return c.joins.ExpirePending(c.cfg.Clock.Now()) }),
 		c.newHousekeepingJob("session sweep", false, func(context.Context) error { return c.auth.SweepSessions() }),
 		c.newHousekeepingJob("removed-node trim", false, func(context.Context) error { return c.trimOldRemoved(h.store) }),
+		c.newHousekeepingJob("stranded shares", false, func(context.Context) error { return c.deleteStrandedShares(h.store) }),
 		// Last: its calls to other nodes may each take pairedCallTimeout.
 		c.newHousekeepingJob("paired storage", true, func(ctx context.Context) error { return c.tendPaired(ctx, h.store) }),
 	}}

@@ -105,6 +105,52 @@ func TestPlaceAll(t *testing.T) {
 	wantReason(t, d, 5, "can't run here: the image has no linux/arm64 build")
 }
 
+// A number of copies has spares: the eligible nodes the decision did not
+// choose that could take a copy, in node order. An offline node, a blocked
+// one, one where a later container's copy holds a port, and the node Move
+// leaves out are none. A container on every node has none.
+func TestPlaceSpares(t *testing.T) {
+	off := node(3)
+	off.Connected, off.DisconnectedFor = false, time.Minute
+	blocked := node(4)
+	blocked.Blocked = "Podman: not installed"
+	mac := node(6)
+	mac.OS = "darwin"
+	nodes := []Node{node(1), node(2), off, blocked, node(5), mac, node(7)}
+	port := []quadlet.HostPort{{Port: 8080, Proto: "tcp"}}
+	c := ctr("a", 0, 1)
+	c.Ports, c.Assigned = port, ids(1)
+	later := ctr("b", 1, 1)
+	later.Ports, later.Assigned, later.Placement.Nodes = port, ids(5), ids(5)
+
+	d := Place(nodes, []Container{c, later})["a"]
+	wantNodes(t, d, 1)
+	if want := ids(2, 7); !slices.Equal(d.Spares, want) {
+		t.Errorf("spares = %v, want %v", d.Spares, want)
+	}
+
+	c.Exclude = id(1)
+	d = Place(nodes, []Container{c, later})["a"]
+	wantNodes(t, d, 2)
+	if want := ids(7); !slices.Equal(d.Spares, want) {
+		t.Errorf("with node 1 left out by Move, spares = %v, want %v", d.Spares, want)
+	}
+
+	c.Exclude = uuid.Nil
+	added := ctr("c", 2, 1)
+	added.Ports, added.Placement.Nodes = port, ids(7)
+	d = Place(nodes, []Container{c, later, added})["a"]
+	if want := ids(2); !slices.Equal(d.Spares, want) {
+		t.Errorf("with a later container placed on node 7 this pass, spares = %v, want %v", d.Spares, want)
+	}
+
+	all := ctr("all", 0, 0)
+	all.Placement.All = true
+	if d := Place([]Node{node(1), node(2)}, []Container{all})["all"]; d.Spares != nil {
+		t.Errorf("a container on every node has spares %v, want none", d.Spares)
+	}
+}
+
 func TestPlaceNodesList(t *testing.T) {
 	c := ctr("a", 0, 1)
 	c.Placement.Nodes = ids(2)
@@ -454,4 +500,50 @@ func TestMoveSpareMustBeHealthy(t *testing.T) {
 			wantNodes(t, Place([]Node{away, node(2), three, node(4)}, []Container{c, other})["a"], 4, 2)
 		})
 	}
+}
+
+// A container runs only where its device is: the other nodes say why.
+func TestPlaceFollowsDevice(t *testing.T) {
+	c := ctr("jellyfin", 0, 1)
+	c.Devices = []Device{{Share: "gpu", Node: id(2), Many: true}}
+	d := Place([]Node{node(1), node(2), node(3)}, []Container{c})["jellyfin"]
+	wantNodes(t, d, 2)
+	wantReason(t, d, 1, "doesn't have the device gpu")
+	wantReason(t, d, 3, "doesn't have the device gpu")
+}
+
+// A container whose device waits runs nowhere, and every node gives the
+// reason it waits.
+func TestPlaceWaitsForDevice(t *testing.T) {
+	c := ctr("adsb", 0, 1)
+	c.Assigned = ids(1)
+	c.Devices = []Device{{Share: "sdr", Waiting: "waiting for the device sdr"}}
+	d := Place([]Node{node(1), node(2)}, []Container{c})["adsb"]
+	wantNodes(t, d)
+	wantReason(t, d, 1, "waiting for the device sdr")
+	wantReason(t, d, 2, "waiting for the device sdr")
+}
+
+// A device one container may use at a time goes to the earliest created of
+// those that name it.
+func TestPlaceOneUseFirstCreated(t *testing.T) {
+	sdr := []Device{{Share: "sdr", Node: id(1)}}
+	adsb, radio := ctr("adsb", 0, 1), ctr("radio", 1, 1)
+	adsb.Devices, radio.Devices = sdr, sdr
+	radio.Assigned = ids(1)
+	d := Place([]Node{node(1), node(2)}, []Container{radio, adsb})
+	wantNodes(t, d["adsb"], 1)
+	wantNodes(t, d["radio"])
+	wantReason(t, d["radio"], 1, "sdr is used by adsb")
+	wantReason(t, d["radio"], 2, "doesn't have the device sdr")
+}
+
+// A device many containers may use runs them all.
+func TestPlaceManyShared(t *testing.T) {
+	gpu := []Device{{Share: "gpu", Node: id(1), Many: true}}
+	jellyfin, plex := ctr("jellyfin", 0, 1), ctr("plex", 1, 1)
+	jellyfin.Devices, plex.Devices = gpu, gpu
+	d := Place([]Node{node(1), node(2)}, []Container{jellyfin, plex})
+	wantNodes(t, d["jellyfin"], 1)
+	wantNodes(t, d["plex"], 1)
 }

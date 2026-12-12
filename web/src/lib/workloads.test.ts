@@ -180,7 +180,7 @@ describe("the contract", () => {
     [
       "rows before its image's platforms are read",
       [hello(NOT_READ)],
-      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+      "hello has rows, reasons, spares or platforms, but no list of its image's platforms has been read",
     ],
     [
       "reasons before its image's platforms are read",
@@ -190,12 +190,17 @@ describe("the contract", () => {
           unplaced: [{ nodeId: "id-1", nodeName: "node-1", reason: "offline" }],
         }),
       ],
-      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+      "hello has rows, reasons, spares or platforms, but no list of its image's platforms has been read",
+    ],
+    [
+      "spares before its image's platforms are read",
+      [container("hello", "busybox", [], { ...NOT_READ, spares: { nodes: [] } })],
+      "hello has rows, reasons, spares or platforms, but no list of its image's platforms has been read",
     ],
     [
       "platforms before its image's platforms are read",
       [container("hello", "busybox", [], { platformsRead: undefined })],
-      "hello has rows, reasons or platforms, but no list of its image's platforms has been read",
+      "hello has rows, reasons, spares or platforms, but no list of its image's platforms has been read",
     ],
   ];
   for (const [what, workloads, why] of breaks) {

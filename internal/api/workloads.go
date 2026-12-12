@@ -108,11 +108,12 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file, and what the file says. A definition
 // that breaks a rule, or whose Nodes= or PairedStorageNode= names a node that
-// is no APPROVED member, or whose PairedStorageNode= names a Mac, or that
-// uses a key or value quadlet.Allow refuses, is InvalidArgument.
-// The node check is made here, as the container is saved, and not by
-// records.Check: a node a container names may be removed later, and the
-// record must still be accepted from the other nodes then.
+// is no APPROVED member, or whose Device= names no share, or whose
+// PairedStorageNode= names a Mac, or that uses a key or value quadlet.Allow
+// refuses, is InvalidArgument. The node and share checks are made here, as
+// the container is saved, and not by records.Check: a node a container
+// names may be removed later, and a share unshared, and the record must
+// still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, quadlet.Definition, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
@@ -139,6 +140,15 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 	for _, id := range def.Placement.Nodes {
 		if _, err := approved(id); err != nil {
 			return nil, quadlet.Definition{}, err
+		}
+	}
+	for _, share := range def.Devices {
+		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: share})
+		if err != nil {
+			return nil, quadlet.Definition{}, err
+		}
+		if !ok {
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
 		}
 	}
 	if def.Paired.Node != uuid.Nil {
@@ -298,19 +308,31 @@ func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMove
 	return &pb.WorkloadsServiceMoveResponse{}, nil
 }
 
-// FieldsFromFile reads the fields out of the file; problems with it are
-// part of the answer, and so are the lines Homestead ignores.
+// FieldsFromFile reads the fields out of the file, without the lines
+// Homestead refuses (quadlet.LeaveOut): the answer lists them, and gives the
+// file they leave, which its fields and the lines Homestead ignores are of.
+// Problems with the file are part of the answer.
 func (s workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
-	f, settings, err := quadlet.FieldsFromFile([]byte(req.GetFile()))
-	if err == nil {
-		err = quadlet.Allow([]byte(req.GetFile()), s.dataDirs...)
-	}
+	file, leftOut, err := quadlet.LeaveOut([]byte(req.GetFile()), s.dataDirs...)
 	if problems, ok := problemsOf(err); ok {
 		return &pb.WorkloadsServiceFieldsFromFileResponse{Problems: problems}, nil
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings), Ignored: problemMessages(quadlet.Ignored([]byte(req.GetFile())))}, nil
+	f, settings, err := quadlet.FieldsFromFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("api: quadlet.LeaveOut gave a file that quadlet.FieldsFromFile cannot read: %w", err)
+	}
+	resp := &pb.WorkloadsServiceFieldsFromFileResponse{
+		Fields:   fieldsMessage(f),
+		FileOnly: settingsOf(settings),
+		Ignored:  problemMessages(quadlet.Ignored(file)),
+		LeftOut:  problemMessages(leftOut),
+	}
+	if len(leftOut) > 0 {
+		resp.File = string(file)
+	}
+	return resp, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one
@@ -431,10 +453,12 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 
 // showAssignment adds to out, the container as the API reports it, what the
 // leader's assignment a says: the rows of its assigned nodes, the reasons for
-// the others, each ordered as the Nodes list is (nodeOrder), and the image's
-// platforms. nodes holds every node record by id.
+// the others, its spares if the record has them, each ordered as the Nodes
+// list is (nodeOrder), and the image's platforms. nodes holds every node
+// record by id.
 //
-// A node that is no longer APPROVED is left out of the rows and the reasons.
+// A node that is no longer APPROVED is left out of the rows, the reasons and
+// the spares.
 // That is expected: a removal is stored at once, and the leader drops the node
 // from the assignment in its next pass, a moment later. A node with no record
 // at all is a bug, since records of nodes are never deleted: an error.
@@ -479,6 +503,21 @@ func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb
 	slices.SortFunc(out.Unplaced, func(x, y *pb.WorkloadUnplaced) int {
 		return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
 	})
+	if spares := a.Rec.GetSpares(); spares != nil {
+		out.Spares = &pb.WorkloadSpares{}
+		for _, id := range spares.GetIds() {
+			rec, ok, err := approved(id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out.Spares.Nodes = append(out.Spares.Nodes, &pb.WorkloadSpare{NodeId: id, NodeName: rec.GetName()})
+			}
+		}
+		slices.SortFunc(out.Spares.Nodes, func(x, y *pb.WorkloadSpare) int {
+			return nodeOrder(x.GetNodeName(), x.GetNodeId(), y.GetNodeName(), y.GetNodeId())
+		})
+	}
 	for _, p := range a.Rec.GetPlatforms() {
 		out.Platforms = append(out.Platforms, &pb.WorkloadPlatform{Os: p.GetOs(), Arch: p.GetArch(), Variant: p.GetVariant()})
 	}
@@ -649,6 +688,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Copies:   f.GetCopies(),
 		AllNodes: f.GetAllNodes(),
 		Nodes:    f.GetNodes(),
+		Devices:  f.GetDevices(),
 
 		PairedPaths: f.GetPairedPaths(),
 		PairedNode:  f.GetPairedNode(),
@@ -690,7 +730,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, PairedPaths: f.PairedPaths, PairedNode: f.PairedNode}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, PairedPaths: f.PairedPaths, PairedNode: f.PairedNode}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

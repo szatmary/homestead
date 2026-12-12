@@ -3,16 +3,22 @@ package podman
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+	"github.com/google/uuid"
+	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -106,9 +112,33 @@ func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
 	e := newEngine(dataDir)
 	e.dir = dir
 	e.root = t.TempDir()
+	e.sys = os.DirFS(e.root)
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	e.binary = testBinary
 	return e
+}
+
+// Devices lists the devices sysfs shows under the engine's root, through
+// its links, as a node's own sysfs makes them.
+func TestDevicesReadsTheRoot(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	const chip = "/sys/devices/platform/soc/3f200000.gpio/gpiochip0"
+	writeRoot(t, e.root, chip+"/uevent", "MAJOR=254\nMINOR=0\nDEVNAME=gpiochip0\n")
+	for link, target := range map[string]string{
+		"/sys/dev/char/254:0": "../../devices/platform/soc/3f200000.gpio/gpiochip0",
+		chip + "/subsystem":   "../../../../bus/gpio",
+	} {
+		if err := os.MkdirAll(filepath.Dir(e.rootPath(link)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, e.rootPath(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds, err := e.Devices(t.Context())
+	if err != nil || len(ds) != 1 || ds[0].Name != "gpiochip0" || len(ds[0].Nodes) != 1 || ds[0].Nodes[0].Path != "/dev/gpiochip0" {
+		t.Errorf("Devices = %+v, %v; want gpiochip0, with /dev/gpiochip0", ds, err)
+	}
 }
 
 // testBinary is the Homestead program a test engine runs as.
@@ -408,6 +438,207 @@ func TestPairedReadsTheWrittenFile(t *testing.T) {
 	}
 }
 
+// deviceRoot returns the root of a host as Write reads it: /etc/group, which
+// gives the device group the ID 990, and no device yet.
+func deviceRoot() fstest.MapFS {
+	return fstest.MapFS{"etc/group": {Data: []byte("root:x:0:\nhomestead-devices:x:990:\n")}}
+}
+
+// addNode adds a device node to root, as sysfs shows it: its entry under
+// sys/dev, entry, as char/MAJOR:MINOR or block/MAJOR:MINOR, which leads to
+// its directory dir, under sys/devices; its uevent, which names it devname in
+// /dev; and its subsystem.
+func addNode(root fstest.MapFS, entry, dir, devname, subsystem string) {
+	dir = "sys/devices/" + dir
+	root["sys/dev/"+entry] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/" + dir)}
+	root[dir+"/uevent"] = &fstest.MapFile{Data: []byte("DEVNAME=" + devname + "\n")}
+	root[dir+"/subsystem"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/class/" + subsystem)}
+}
+
+// addAttrs adds the files of attrs, each "name=text", to the directory dir,
+// under sys/devices.
+func addAttrs(root fstest.MapFS, dir string, attrs ...string) {
+	for _, a := range attrs {
+		name, text, _ := strings.Cut(a, "=")
+		root["sys/devices/"+dir+"/"+name] = &fstest.MapFile{Data: []byte(text + "\n")}
+	}
+}
+
+// sdrPort is the USB port of the RTL-SDR that addSDR adds, and sdrShare
+// shares it by its serial number.
+const sdrPort = "1-1.2"
+
+var sdrShare = devices.Share{Name: "sdr", Node: uuid.MustParse("00000000-0000-4000-8000-00000000000a"), Vendor: "0bda", Product: "2838", Serial: "00000001"}
+
+// addSDR adds an RTL-SDR, serial number 00000001, to root, at USB port port,
+// as /dev/bus/usb/001/<num>.
+func addSDR(root fstest.MapFS, port, num string) {
+	dir := "platform/soc/3f980000.usb/usb1/" + port
+	addNode(root, "char/189:"+port, dir, "bus/usb/001/"+num, "usb")
+	addAttrs(root, dir, "idVendor=0bda", "idProduct=2838", "busnum=1", "serial=00000001", "product=RTL2838UHIDIR", "bDeviceClass=00")
+}
+
+// gpuShare shares the Intel GPU that addGPU adds, by its path.
+var gpuShare = devices.Share{Name: "gpu", Node: sdrShare.Node, Path: "pci0000:00/0000:00:02.0", Many: true}
+
+// addGPU adds an Intel GPU to root, with its render node, renderD128.
+func addGPU(root fstest.MapFS) {
+	addNode(root, "char/226:128", gpuShare.Path+"/drm/renderD128", "dri/renderD128", "drm")
+	root["sys/devices/"+gpuShare.Path+"/drm/renderD128/device"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/devices/" + gpuShare.Path)}
+	root["sys/devices/"+gpuShare.Path+"/subsystem"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("/sys/bus/pci")}
+	addAttrs(root, gpuShare.Path, "vendor=0x8086", "device=0x3184")
+}
+
+// granted is the ACL of a node that gives the device group, 990, read and
+// write; notGranted that of a node without one.
+func granted(string) ([]byte, error) {
+	acl := binary.LittleEndian.AppendUint32(nil, 2)   // the version
+	acl = binary.LittleEndian.AppendUint16(acl, 0x08) // a named group's entry
+	acl = binary.LittleEndian.AppendUint16(acl, 6)    // read and write
+	return binary.LittleEndian.AppendUint32(acl, 990), nil
+}
+
+func notGranted(string) ([]byte, error) { return nil, nil }
+
+// deviceEngine is a test engine whose host's root is root, whose nodes'
+// ACLs acl reads, and whose account's namespace maps the device group at
+// 5000.
+func deviceEngine(t *testing.T, dir string, sd *fakeSystemd, root fstest.MapFS, acl func(string) ([]byte, error)) *engine {
+	t.Helper()
+	e := testEngine(t, dir, sd)
+	e.sys, e.acl = root, acl
+	e.h.Store(5000)
+	return e
+}
+
+// A device that a replug renumbers changes the container's file, which
+// restarts it, with the device at its new path.
+func TestWriteFollowsReplug(t *testing.T) {
+	dir, root := t.TempDir(), deviceRoot()
+	addSDR(root, sdrPort, "002")
+	e := deviceEngine(t, dir, &fakeSystemd{}, root, granted)
+	s := workload.Spec{Name: "adsb", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{sdrShare}}
+	if changed, err := e.Write(t.Context(), s); err != nil || !changed {
+		t.Fatalf("the first Write = %v, %v; want the file written", changed, err)
+	}
+	addSDR(root, sdrPort, "004")
+	if changed, err := e.Write(t.Context(), s); err != nil || !changed {
+		t.Fatalf("Write after the replug = %v, %v; want the file changed", changed, err)
+	}
+	file, err := os.ReadFile(filepath.Join(dir, "homestead-adsb.container"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"UserNS=auto:gidmapping=1023:5000:1",
+		"PodmanArgs=--log-opt=path=" + e.logDir + "/adsb.log --log-opt=max-size=1mb --group-add=1023",
+		"AddDevice=/dev/bus/usb/001/004",
+	}
+	if keys := containerKeys(file); !slices.Equal(keys, want) {
+		t.Errorf("the file's [Container] keys are %q, want %q", keys, want)
+	}
+}
+
+// writeLogs gives the container name both its logs, in e's log directory,
+// and returns their paths.
+func writeLogs(t *testing.T, e *engine, name string) []string {
+	t.Helper()
+	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte("the last run\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
+}
+
+// A container whose device isn't here is refused, as a definition the
+// allowlist refuses is: its file goes, its unit stops, and the error says
+// what it waits for. Its logs stay, which say what it did before the device
+// went.
+func TestWriteWaitsForAbsentDevice(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-adsb.container", Header+"\n[Container]\nImage=x\nAddDevice=/dev/bus/usb/001/002\n")
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-adsb.service": loadedUnit("active", "success")}}
+	e := deviceEngine(t, dir, sd, deviceRoot(), granted)
+	logs := writeLogs(t, e, "adsb")
+	_, err := e.Write(t.Context(), workload.Spec{Name: "adsb", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{sdrShare}})
+	for _, p := range logs {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a log after the refused Write: %v, want it kept", err)
+		}
+	}
+	if err == nil || err.Error() != "waiting for the device sdr" {
+		t.Fatalf("Write = %v, want \"waiting for the device sdr\"", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-adsb.container")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old file after the refused Write: %v, want it gone", err)
+	}
+	if !slices.Contains(sd.calls, "stop homestead-adsb.service replace") {
+		t.Errorf("calls = %v, want a stop of homestead-adsb.service", sd.calls)
+	}
+}
+
+// A device whose nodes don't give the device group access is refused, with
+// the command that gives it.
+func TestWriteNotOpen(t *testing.T) {
+	root := deviceRoot()
+	addGPU(root)
+	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, notGranted)
+	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	if err == nil || err.Error() != "can't open gpu: sudo homestead fix" {
+		t.Errorf("Write = %v, want \"can't open gpu: sudo homestead fix\"", err)
+	}
+}
+
+// A node whose account's namespace doesn't map the device group refuses a
+// container with a device; one without is written as ever.
+func TestWriteNoGroup(t *testing.T) {
+	root := deviceRoot()
+	addGPU(root)
+	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, granted)
+	e.h.Store(0)
+	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	if err == nil || err.Error() != "no device group here: sudo homestead install" {
+		t.Errorf("Write = %v, want \"no device group here: sudo homestead install\"", err)
+	}
+	if _, err := e.Write(t.Context(), workload.Spec{Name: "hello", Quadlet: []byte("[Container]\nImage=x\n")}); err != nil {
+		t.Errorf("Write of a container without devices = %v", err)
+	}
+}
+
+// A share that matches two devices here, or a device that can't be shared,
+// is refused: neither is given.
+func TestWriteRefusesAmbiguousOrRefusedDevice(t *testing.T) {
+	two := deviceRoot()
+	addSDR(two, sdrPort, "002")
+	addSDR(two, "1-1.3", "003")
+	disk := deviceRoot()
+	const sda = "pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda"
+	addNode(disk, "block/8:0", sda, "sda", "block")
+	diskShare := devices.Share{Name: "disk", Node: sdrShare.Node, Path: sda}
+	for _, tc := range []struct {
+		name  string
+		root  fstest.MapFS
+		share devices.Share
+		want  string
+	}{
+		{"two matches", two, sdrShare, "sdr matches 2 devices here"},
+		{"a disk", disk, diskShare, "disk: can't be used in containers: a disk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, granted)
+			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{tc.share}})
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("Write = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
@@ -510,13 +741,20 @@ func TestStateReadsExitStatus(t *testing.T) {
 }
 
 // A definition the allowlist refuses is an error that says so and names the
-// key; the container's earlier file goes, and its unit is stopped.
+// key; the container's earlier file goes, with its logs, as Remove does, and
+// its unit is stopped.
 func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-web.container", Header+"\n[Container]\nImage=docker.io/library/nginx\n")
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-web.service": loadedUnit("active", "success")}}
 	e := testEngine(t, dir, sd)
+	logs := writeLogs(t, e, "web")
 	_, err := e.Write(context.Background(), workload.Spec{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\nAddCapability=NET_ADMIN\n")})
+	for _, p := range logs {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a log after the refused Write: %v, want it gone", err)
+		}
+	}
 	if err == nil || !strings.HasPrefix(err.Error(), "refused on this node:") || !strings.Contains(err.Error(), "AddCapability=") {
 		t.Fatalf("Write = %v, want \"refused on this node:\" naming AddCapability=", err)
 	}
@@ -525,6 +763,37 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	}
 	if !slices.Contains(sd.calls, "stop homestead-web.service replace") {
 		t.Errorf("calls = %v, want a stop of homestead-web.service", sd.calls)
+	}
+}
+
+// A bind source whose symlinks lead into /dev is refused, as one written so
+// is: /proc/self/root/dev, or a link to /dev/null. One that leads elsewhere,
+// or that isn't there, is written.
+func TestWriteResolvesBindSources(t *testing.T) {
+	dir := t.TempDir()
+	null := filepath.Join(dir, "null")
+	if err := os.Symlink("/dev/null", null); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, line string
+		refused    bool
+	}{
+		{"proc-root", "Volume=/proc/self/root/dev:/dev", true},
+		{"link-to-null", "Mount=type=bind,source=" + null + ",destination=/null", true},
+		{"data", "Volume=" + dir + ":/data", false},
+		{"missing", "Volume=" + filepath.Join(dir, "missing") + ":/data", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEngine(t, t.TempDir(), &fakeSystemd{})
+			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n" + tc.line + "\n")})
+			switch {
+			case tc.refused && (err == nil || !strings.HasPrefix(err.Error(), "refused on this node: line 3: ") || !strings.HasSuffix(err.Error(), "a source under /dev: use Device=")):
+				t.Errorf("Write of %s = %v, want it refused: a source under /dev", tc.line, err)
+			case !tc.refused && err != nil:
+				t.Errorf("Write of %s = %v, want it written", tc.line, err)
+			}
+		})
 	}
 }
 
@@ -735,5 +1004,55 @@ func TestStartStorageClientLeavesCurrent(t *testing.T) {
 	}
 	if len(sd.calls) != 0 {
 		t.Errorf("systemd was asked to %q, want nothing", sd.calls)
+	}
+}
+
+// The Doctor's Devices row is shown only for a node whose containers share
+// a device, and says what each container start would: the device group is
+// mapped, each device is here, and the group can open it.
+func TestDevicesCheck(t *testing.T) {
+	both := deviceRoot()
+	addGPU(both)
+	addSDR(both, sdrPort, "002")
+	gpuOnly := deviceRoot()
+	addGPU(gpuOnly)
+	// Neither share's node can be opened, nor its group mapped, as asked.
+	for _, tc := range []struct {
+		name   string
+		root   fstest.MapFS
+		acl    func(string) ([]byte, error)
+		h      uint32
+		shares []devices.Share
+		want   *doctor.Check
+		failed []string // the shares that fail
+	}{
+		{"no shares", gpuOnly, granted, 5000, nil, nil, nil},
+		{"openable", gpuOnly, granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu"}, nil},
+		{"two openable", both, granted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", OK: true, Found: "gpu, sdr"}, nil},
+		{"not open", gpuOnly, notGranted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}, []string{"gpu"}},
+		{"two not open", both, notGranted, 5000, []devices.Share{gpuShare, sdrShare}, &doctor.Check{Name: "Devices", Found: "can't open gpu, sdr", Fix: doctor.FixCommand}, []string{"gpu", "sdr"}},
+		{"no group", gpuOnly, granted, 0, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "no device group", Fix: doctor.InstallCommand}, []string{"gpu"}},
+		{"absent", deviceRoot(), granted, 5000, []devices.Share{gpuShare}, &doctor.Check{Name: "Devices", Found: "gpu missing"}, []string{"gpu"}},
+		{"absent and not open", both, func(p string) ([]byte, error) {
+			if strings.Contains(p, "renderD128") {
+				return notGranted(p)
+			}
+			return granted(p)
+		}, 5000, []devices.Share{gpuShare, {Name: "ups", Node: sdrShare.Node, Path: "no/such/path"}}, &doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand}, []string{"gpu", "ups"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, tc.root, tc.acl)
+			e.h.Store(tc.h)
+			got, failed, shown := e.DevicesCheck(t.Context(), tc.shares)
+			if shown != (tc.want != nil) {
+				t.Fatalf("DevicesCheck shown = %v, want %v", shown, tc.want != nil)
+			}
+			if tc.want != nil && !got.Equal(*tc.want) {
+				t.Errorf("DevicesCheck = %+v, want %+v", got, *tc.want)
+			}
+			if !slices.Equal(failed, tc.failed) {
+				t.Errorf("DevicesCheck's failing shares = %v, want %v", failed, tc.failed)
+			}
+		})
 	}
 }

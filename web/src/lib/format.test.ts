@@ -12,7 +12,7 @@ import {
   WorkloadPlatformSchema,
   WorkloadProblemSchema,
 } from "../gen/homestead/v1/public_pb";
-import { DiskEncryption, Failover, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import {
   bytes,
@@ -20,10 +20,11 @@ import {
   caOnPlainDisk,
   clockTime,
   dateTime,
+  deviceKindName,
+  deviceNameFor,
   diskUsage,
   diskWords,
   encryption,
-  failoverName,
   offline,
   fullestDisk,
   gpu,
@@ -339,14 +340,53 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("failoverName", () => {
-  it("says what a copy does when its node goes away", () => {
-    expect(failoverName(Failover.STAY)).toBe("wait for it");
-    expect(failoverName(Failover.MOVE)).toBe("move to another node");
+describe("deviceNameFor", () => {
+  it("names a device by its kind, in lower case, with a dash for a space", () => {
+    expect(deviceNameFor(DeviceKind.GPU)).toBe("gpu");
+    expect(deviceNameFor(DeviceKind.TV_TUNER)).toBe("tv-tuner");
+    expect(deviceNameFor(DeviceKind.I2C)).toBe("i2c-bus");
+  });
+});
+
+describe("deviceKindName", () => {
+  it("gives every kind its label", () => {
+    expect(
+      [
+        DeviceKind.USB,
+        DeviceKind.SERIAL,
+        DeviceKind.GPIO,
+        DeviceKind.I2C,
+        DeviceKind.SPI,
+        DeviceKind.VIDEO,
+        DeviceKind.SOUND,
+        DeviceKind.GPU,
+        DeviceKind.ACCELERATOR,
+        DeviceKind.TV_TUNER,
+        DeviceKind.OPTICAL,
+        DeviceKind.KVM,
+        DeviceKind.DMA_HEAP,
+        DeviceKind.OTHER,
+      ].map(deviceKindName),
+    ).toEqual([
+      "USB",
+      "serial port",
+      "GPIO",
+      "I2C bus",
+      "SPI",
+      "video",
+      "sound",
+      "GPU",
+      "accelerator",
+      "TV tuner",
+      "optical drive",
+      "KVM",
+      "DMA heap",
+      "other",
+    ]);
   });
 
-  it("refuses UNSPECIFIED, which the page never holds", () => {
-    expect(() => failoverName(Failover.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  it("refuses UNSPECIFIED, which the API never sends", () => {
+    expect(() => deviceKindName(DeviceKind.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
   });
 });
 

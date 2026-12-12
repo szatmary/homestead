@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
 )
@@ -78,6 +79,7 @@ type Spec struct {
 	Name    string
 	Quadlet []byte
 	Ports   []quadlet.HostPort // the host ports its file publishes
+	Devices []devices.Share    // the shares its file names in Device=
 	Paired  *Paired            // its paired storage; nil if it has none
 }
 
@@ -223,6 +225,11 @@ type Engine interface {
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)
+	// DevicesCheck is the Doctor's check of shares, the devices the node's
+	// containers use: whether each is here and the device group can open
+	// it. It is shown only if there are shares; failing names those that
+	// fail it, in order.
+	DevicesCheck(ctx context.Context, shares []devices.Share) (check doctor.Check, failing []string, shown bool)
 	// StartStorageClient makes the storage-client run as a unit of its own,
 	// which holds the mounts of paired storage (Storage): it writes the
 	// unit, reloading if it changed, starts it if it isn't running, and
@@ -240,6 +247,9 @@ type Engine interface {
 	// each reload, its answer serving every such container, and again only
 	// once it failed, or a reload by someone else took a unit away.
 	Refusals(ctx context.Context) (Refusals, error)
+	// Devices reads the devices of this node's host: none where containers
+	// can't be given them.
+	Devices(ctx context.Context) ([]devices.Device, error)
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote

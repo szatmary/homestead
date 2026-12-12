@@ -150,7 +150,7 @@ message ReplicateResponse {
 
 // Record is one versioned store record.
 message Record {
-  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting, workload, assignment or paired
+  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, paired or device
   string id = 2; // never empty
   bytes value = 3; // the record's protobuf encoding; empty for a deleted record
   Stamp stamp = 4;
@@ -208,6 +208,10 @@ message Heartbeat {
   string version = 13; // the sender's build: Main.Version from runtime/debug.ReadBuildInfo; empty from a daemon built before this field
   DiskEncryption disk_encryption = 14; // whether the sender's data-directory disk is encrypted, probed at its daemon start; UNSPECIFIED from a daemon built before this field
   string disk_encryption_reason = 15; // why the sender can't tell; empty unless UNKNOWN
+  // The sender's devices, as it last read them from sysfs, sorted by path.
+  // Empty for a node that isn't Linux, and from a daemon built before this
+  // field.
+  repeated Device devices = 16;
 }
 
 // HeartbeatCheck is one Doctor check on the sender.

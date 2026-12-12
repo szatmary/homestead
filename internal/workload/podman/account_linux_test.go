@@ -34,6 +34,7 @@ func accountEngine(t *testing.T) *engine {
 	writeRoot(t, e.root, "/etc/subuid", "homestead:100000:4194304\n")
 	writeRoot(t, e.root, "/etc/subgid", "homestead:100000:4194304\n")
 	writeRoot(t, e.root, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\nhomestead:x:998:998::"+e.dataDir+":/usr/sbin/nologin\n")
+	writeRoot(t, e.root, "/etc/group", "root:x:0:\nhomestead:x:998:\n")
 	return e
 }
 
@@ -119,7 +120,7 @@ func TestUserNamespacesCheck(t *testing.T) {
 	if c := e.userNamespacesCheck(context.Background()); c.Name != "User namespaces" || !c.OK {
 		t.Errorf("a working podman unshare = %+v, want OK", c)
 	}
-	if want := []string{"podman", "unshare", "true"}; !slices.Equal(ran, want) {
+	if want := []string{"podman", "unshare", "cat", "/proc/self/gid_map"}; !slices.Equal(ran, want) {
 		t.Errorf("ran %v, want %v", ran, want)
 	}
 
@@ -197,5 +198,54 @@ func TestUserNamespacesCheck(t *testing.T) {
 	e.lookPath = hasUidmap
 	if c := e.userNamespacesCheck(context.Background()); c.Found != "exit status 125" {
 		t.Errorf("Found = %q, want the error", c.Found)
+	}
+}
+
+// gidMap is what podman unshare cat /proc/self/gid_map says for an account
+// whose /etc/subgid gives it the device group, 990, after its range: a
+// warning, then the account's namespace's map, where 990 is 4194305.
+const gidMap = "WARN[0000] \"/\" is not a shared mount\n" +
+	"         0        998          1\n" +
+	"         1     100000    4194304\n" +
+	"   4194305        990          1\n"
+
+// The check keeps the device group's ID in the account's namespace, and the
+// placeholder that holds it there; 0 where the namespace doesn't map the
+// group, or there is no group.
+func TestUserNamespacesReadsH(t *testing.T) {
+	for _, tc := range []struct {
+		name, group string
+		want        uint32
+	}{
+		{"mapped", "homestead-devices:x:990:\n", 4194305},
+		{"not in the account's map", "homestead-devices:x:991:\n", 0},
+		{"no group", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := accountEngine(t)
+			writeRoot(t, e.root, "/etc/group", "root:x:0:\n"+tc.group)
+			var ran []string
+			e.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+				ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+				if args[0] == "unshare" {
+					return []byte(gidMap), nil
+				}
+				return []byte("4194305\n"), nil // the placeholder holds it already
+			}
+			e.h.Store(7)
+			if c := e.userNamespacesCheck(t.Context()); !c.OK || c.Found != "allowed" {
+				t.Errorf("userNamespacesCheck = %+v, want OK, allowed", c)
+			}
+			if got := e.h.Load(); got != tc.want {
+				t.Errorf("h = %d, want %d", got, tc.want)
+			}
+			want := []string{"podman unshare cat /proc/self/gid_map"}
+			if tc.want != 0 {
+				want = append(want, `podman container inspect --format {{index .Config.Labels "homestead.hold"}} homestead-devices-hold`)
+			}
+			if !slices.Equal(ran, want) {
+				t.Errorf("ran %q, want %q", ran, want)
+			}
+		})
 	}
 }

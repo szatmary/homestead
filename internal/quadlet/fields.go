@@ -34,8 +34,10 @@ type Fields struct {
 	// AllNodes, where nothing moves, FileFromFields does not use it, and
 	// writes no Failover=.
 	Failover Failover
+	Devices  []string // the shares it names in Device=, in order
 	// PairedPaths are the container paths kept in a folder on PairedNode, the
-	// ID of that node; both are empty for none.
+	// ID of that node; both are empty for none. PairedNode is empty too,
+	// read from a file that names no node yet (FieldsFromFile).
 	PairedPaths []string
 	PairedNode  string
 }
@@ -72,6 +74,7 @@ type homesteadLines struct {
 	copies   int   // index of the Copies= line; -1 if none
 	failover int   // index of the Failover= line; -1 if none
 	nodes    []int // every Nodes= line
+	devices  []int // every Device= line
 
 	pairedPaths []int // every PairedStorage= line
 	pairedNode  int   // index of the PairedStorageNode= line; -1 if none
@@ -87,18 +90,21 @@ type modelVar struct {
 	env EnvVar
 }
 
-// readModel reads file as fields. It applies the file rules of Check, then
-// the rules only the form needs. Its error is Problems.
+// readModel reads file as fields. It applies the file rules of Check, but
+// lets paired storage name no node yet, as the form's Kept on chooses one
+// (nodeOptional), then the rules only the form needs. Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, def, problems := checkFile(file)
+	lines, def, problems := checkFile(file, nodeOptional)
 	placement := def.Placement
 	m := &model{lines: lines, image: -1, exec: -1, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1, pairedNode: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
+	m.fields.Devices = def.Devices
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
-	if len(def.Paired.Paths) > 0 {
-		m.fields.PairedPaths, m.fields.PairedNode = def.Paired.Paths, def.Paired.Node.String()
+	m.fields.PairedPaths = def.Paired.Paths
+	if def.Paired.Node != uuid.Nil {
+		m.fields.PairedNode = def.Paired.Node.String()
 	}
 	for i, l := range lines {
 		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
@@ -121,6 +127,8 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.failover = i
 			case "Nodes":
 				m.homestead.nodes = append(m.homestead.nodes, i)
+			case "Device":
+				m.homestead.devices = append(m.homestead.devices, i)
 			case "PairedStorage":
 				m.homestead.pairedPaths = append(m.homestead.pairedPaths, i)
 			case "PairedStorageNode":
@@ -164,8 +172,9 @@ func readModel(file []byte) (*model, error) {
 }
 
 // FieldsFromFile reads the form's fields out of file, with the settings
-// that exist only in the file. Its error is Problems; on error the fields
-// are zero.
+// that exist only in the file. It reads paired storage that names no node
+// yet, which Check refuses, as the form chooses one. Its error is Problems;
+// on error the fields are zero.
 func FieldsFromFile(file []byte) (Fields, []Setting, error) {
 	m, err := readModel(file)
 	if err != nil {
@@ -275,6 +284,7 @@ func checkFields(f Fields) error {
 	for _, p := range f.PairedPaths {
 		oneLine("a paired path", p)
 	}
+	checkDeviceFields(f, add)
 	checkPairedFields(f, add)
 	for _, p := range f.Ports {
 		if p.Host == 0 || p.Container == 0 {
@@ -294,6 +304,18 @@ func checkFields(f Fields) error {
 		return problems
 	}
 	return nil
+}
+
+// checkDeviceFields reports what is wrong with f's devices.
+func checkDeviceFields(f Fields, add func(format string, args ...any)) {
+	for i, name := range f.Devices {
+		if problem := deviceProblem(name, f.Devices[:i]); problem != "" {
+			add("%s", problem)
+		}
+	}
+	if len(f.Devices) > 0 && (f.AllNodes || f.Copies != 1) {
+		add("Device= needs Copies=1")
+	}
 }
 
 // checkPairedFields reports what is wrong with f's paired storage.
@@ -359,6 +381,9 @@ func newFile(f Fields) []byte {
 	if !f.AllNodes && f.Failover == FailoverStay {
 		b.WriteString(failoverStayLine + "\n")
 	}
+	for _, name := range f.Devices {
+		b.WriteString(deviceLine(name) + "\n")
+	}
 	for _, p := range f.PairedPaths {
 		b.WriteString(pairedPathLine(p) + "\n")
 	}
@@ -386,6 +411,8 @@ func copiesLine(f Fields) string {
 	}
 	return "Copies=" + strconv.FormatUint(uint64(f.Copies), 10)
 }
+
+func deviceLine(name string) string { return "Device=" + name }
 
 func pairedPathLine(p string) string { return "PairedStorage=" + p }
 
@@ -517,48 +544,65 @@ func (m *model) editHomestead(e *editor, f Fields) {
 		// The file's Failover= line says stay, as the fields read it.
 		e.remove[h.failover] = true
 	}
+	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editPaired(e, f)...)
+	e.addToHomestead(h.header, h.last, added)
+}
+
+// addToHomestead adds the lines texts to the [Homestead] section: after
+// last, the index of the section's last assignment, or else after header,
+// that of its first header; with neither, both -1, into a new section at
+// the file's end, after a blank line.
+func (e *editor) addToHomestead(header, last int, texts []string) {
 	switch {
-	case len(added) == 0:
-	case h.last >= 0:
-		for _, text := range added {
-			e.add(h.last, text)
-		}
-	case h.header >= 0:
-		for _, text := range added {
-			e.add(h.header, text)
-		}
-	default:
-		last := len(m.lines) - 1
-		e.add(last, "")
-		e.add(last, "["+homesteadSection+"]")
-		for _, text := range added {
+	case len(texts) == 0:
+	case last >= 0:
+		for _, text := range texts {
 			e.add(last, text)
 		}
+	case header >= 0:
+		for _, text := range texts {
+			e.add(header, text)
+		}
+	default:
+		end := len(e.lines) - 1
+		e.add(end, "")
+		e.add(end, "["+homesteadSection+"]")
+		for _, text := range texts {
+			e.add(end, text)
+		}
 	}
+}
+
+// editLines changes the lines at, each of a repeated key, to hold the values
+// want, each written by line, and returns the lines for the section's end:
+// a line gone is removed, and one added goes after the last of at; with
+// none, it is returned.
+func (m *model) editLines(e *editor, at []int, want []string, line func(string) string) (added []string) {
+	old := make([]string, len(at))
+	for k, i := range at {
+		old[k] = m.lines[i].value
+	}
+	gone, novel := diff(old, want)
+	for _, k := range gone {
+		e.remove[at[k]] = true
+	}
+	for _, k := range novel {
+		if len(at) > 0 {
+			e.add(at[len(at)-1], line(want[k]))
+		} else {
+			added = append(added, line(want[k]))
+		}
+	}
+	return added
 }
 
 // editPaired changes the paired storage lines to hold f's, and returns the
 // lines for the section's end. A path added goes after the last
 // PairedStorage= line; with none, it is returned with the others.
-func (m *model) editPaired(e *editor, f Fields) (added []string) {
+func (m *model) editPaired(e *editor, f Fields) []string {
 	h := m.homestead
-	oldPaths := make([]string, len(h.pairedPaths))
-	for k, at := range h.pairedPaths {
-		oldPaths[k] = m.lines[at].value
-	}
-	gone, newPaths := diff(oldPaths, f.PairedPaths)
-	for _, k := range gone {
-		e.remove[h.pairedPaths[k]] = true
-	}
-	for _, k := range newPaths {
-		text := pairedPathLine(f.PairedPaths[k])
-		if len(h.pairedPaths) > 0 {
-			e.add(h.pairedPaths[len(h.pairedPaths)-1], text)
-		} else {
-			added = append(added, text)
-		}
-	}
+	added := m.editLines(e, h.pairedPaths, f.PairedPaths, pairedPathLine)
 	switch {
 	case h.pairedNode >= 0 && f.PairedNode == "":
 		e.remove[h.pairedNode] = true

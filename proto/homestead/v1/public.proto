@@ -9,7 +9,8 @@ import "homestead/v1/records.proto";
 // The public API (spec §15): what browsers, the command-line tool and
 // scripts call. Every node serves it on its one port, as Connect and as JSON
 // over HTTPS. Its messages are its own: it takes only the NodeState,
-// Priority, WorkloadState, Failover and DiskEncryption enums from
+// Priority, WorkloadState, Failover, DiskEncryption and DeviceKind enums, and
+// the Device message, which a node reports as it reads it, from
 // records.proto, so that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
@@ -290,6 +291,41 @@ service NodesService {
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
   rpc Update(NodesServiceUpdateRequest) returns (NodesServiceUpdateResponse);
+  // ShareDevice shares the device at path on a node with containers, under
+  // name, which a container gives in Device=. The leader records the
+  // device's identity: a USB device with a serial number of its own is
+  // followed to any node it is plugged into; any other device stays on that
+  // node, and a USB one on that port. Whether one container or many may use
+  // it follows from its kind. Access: write.
+  //
+  //   Outcome                                               Code
+  //   shared                                                OK
+  //   the name is not a container name, or the id is not   InvalidArgument
+  //     a canonical UUID
+  //   the node's latest report has no device at path:       NotFound
+  //     "no device at <path> on this node"
+  //   the device is refused:                                FailedPrecondition
+  //     "can't be used in containers: <reason>"
+  //   a share already matches the device on that node:      AlreadyExists
+  //     "this device is already named <name>"
+  //   another device is shared under name:                  AlreadyExists
+  //     "the name <name> is taken"
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
+  rpc ShareDevice(NodesServiceShareDeviceRequest) returns (NodesServiceShareDeviceResponse);
+  // UnshareDevice ends a share. The containers that name it stop, and wait
+  // for a device shared under that name; the node's access goes the next
+  // time `sudo homestead fix` runs there. Access: write.
+  //
+  //   Outcome                                               Code
+  //   unshared                                              OK
+  //   no device is shared under name:                       NotFound
+  //     "no device named <name>"
+  //   no leader is known                                    Unavailable
+  //   no valid session or token came with the call          Unauthenticated
+  //   the token's scope does not allow the call             PermissionDenied
+  rpc UnshareDevice(NodesServiceUnshareDeviceRequest) returns (NodesServiceUnshareDeviceResponse);
 }
 
 // Node is one node of the cluster, as the answering node sees it: its
@@ -373,6 +409,23 @@ message Node {
   // before the field, are UNKNOWN, and the reason says so.
   DiskEncryption disk_encryption = 22;
   string disk_encryption_reason = 23; // why it is UNKNOWN; empty otherwise
+
+  // The node's devices, as its latest report lists them, ordered by path,
+  // then a row for each share made on this node that matches no device on
+  // any node. Empty for a PENDING node, and for one the answering node has
+  // not heard from since it started.
+  repeated NodeDevice devices = 24;
+}
+
+// NodeDevice is one row of a node's devices: a device, with its share if it
+// has one, or a share with no device.
+message NodeDevice {
+  Device device = 1; // unset for a share that matches no device
+  string share = 2; // the name it is shared under; empty if it isn't shared
+  repeated string used_by = 3; // the containers whose definition names the share, ordered by name
+  // What the page says of it, such as "can't be used in containers: a
+  // disk" or "waiting for the device"; empty for nothing.
+  string note = 4;
 }
 
 // DoctorCheck is one thing a node's Doctor checked.
@@ -579,6 +632,20 @@ message NodesServiceUpdateResponse {
   bool confirmed = 1;
 }
 
+message NodesServiceShareDeviceRequest {
+  string node_id = 1; // the node the device is on, canonical UUID text
+  string path = 2; // the device's path, as Device.path gives it
+  string name = 3; // the name to share it under: a container name
+}
+
+message NodesServiceShareDeviceResponse {}
+
+message NodesServiceUnshareDeviceRequest {
+  string name = 1; // the name it is shared under
+}
+
+message NodesServiceUnshareDeviceResponse {}
+
 // SecretsService stores secret values (spec §8). Values travel only inward:
 // no call returns one. Its rules:
 //   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
@@ -675,7 +742,8 @@ service WorkloadsService {
   rpc Move(WorkloadsServiceMoveRequest) returns (WorkloadsServiceMoveResponse);
   // FieldsFromFile reads the form's fields out of a file. A file with
   // problems is not an error: the problems come back, and the fields are
-  // empty. Access: read.
+  // empty. Lines Homestead refuses are no problem: they are taken out, and
+  // the fields come back with the file they leave. Access: read.
   rpc FieldsFromFile(WorkloadsServiceFieldsFromFileRequest) returns (WorkloadsServiceFieldsFromFileResponse);
   // FileFromFields makes the file for the form's fields, by editing
   // current_file when it is given, so that every line the fields do not
@@ -725,10 +793,11 @@ message WorkloadFields {
   // with all_nodes: the failover a number of copies would have.
   Failover failover = 9;
   // The container paths kept in a folder on one node, and that node's ID
-  // (paired_node, empty without paths). The container stops while that node
-  // is down.
+  // (paired_node, empty without paths, and read from a file that names no
+  // node yet). The container stops while that node is down.
   repeated string paired_paths = 10;
   string paired_node = 11;
+  repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -795,8 +864,8 @@ message Workload {
   // The image's platforms, as last read. Where the image's platforms have not
   // been read yet (the leader has not made its first pass over the container,
   // or its first read is pending), platforms_read is unset and so are
-  // platforms_error, platforms, nodes and unplaced: that is "not read yet",
-  // not "can't run anywhere".
+  // platforms_error, platforms, nodes, unplaced and spares: that is "not read
+  // yet", not "can't run anywhere".
   repeated WorkloadPlatform platforms = 8;
   // Why the last read of the platforms failed; empty if it worked. The
   // platforms in use, if any, are the last list that was read.
@@ -813,6 +882,22 @@ message Workload {
   // The lines of the file that Homestead ignores, with the note for each, in
   // line order.
   repeated WorkloadProblem ignored = 13;
+  // For a number of copies: the nodes a copy could move to if its node went
+  // down, as the leader's assignment gives them, ordered as nodes is. Unset
+  // for a container on every node, while the image's platforms have not
+  // been read, and while the assignment predates the list.
+  WorkloadSpares spares = 14;
+}
+
+// WorkloadSpares is the APPROVED nodes a container's copy could move to.
+message WorkloadSpares {
+  repeated WorkloadSpare nodes = 1;
+}
+
+// WorkloadSpare is one node a container's copy could move to.
+message WorkloadSpare {
+  string node_id = 1; // the node's UUID, canonical text
+  string node_name = 2;
 }
 
 // WorkloadPlatform is one build of an image.
@@ -894,6 +979,15 @@ message WorkloadsServiceFieldsFromFileResponse {
   repeated WorkloadSetting file_only = 2;
   repeated WorkloadProblem problems = 3; // in line order, the whole file's last; empty when the file is read
   repeated WorkloadProblem ignored = 4; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
+  // The lines taken out of the file, as Homestead refuses them, in line
+  // order: each at its line in the file as sent, its message the line's text
+  // and what became of it, such as "Volume=data:/config: moved to Storage".
+  // A section Homestead refuses goes whole, with one entry, at its header.
+  repeated WorkloadProblem left_out = 5;
+  // The file without the lines left_out lists, with a PairedStorage= line in
+  // [Homestead] for each named volume's path; set only when left_out is not
+  // empty. fields, file_only and ignored are this file's.
+  string file = 6;
 }
 
 message WorkloadsServiceFileFromFieldsRequest {

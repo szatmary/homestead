@@ -1,12 +1,14 @@
 package records
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 )
@@ -35,6 +37,10 @@ func TestCheckAssignment(t *testing.T) {
 	badUnplaced.Unplaced[0].NodeId = "not-a-node"
 	badRemoved := good()
 	badRemoved.RemovedNodes = []string{"not-a-node"}
+	withSpares := good()
+	withSpares.Spares = &pb.NodeIDs{Ids: []string{uuid.New().String()}}
+	badSpare := good()
+	badSpare.Spares = &pb.NodeIDs{Ids: []string{"not-a-node"}}
 
 	runCheckCases(t, map[string]checkCase{
 		"node IDs that are UUIDs":        {r: assignmentRecord(t, "hello", good())},
@@ -45,6 +51,8 @@ func TestCheckAssignment(t *testing.T) {
 		"an unplaced node, no reason":    {r: assignmentRecord(t, "hello", noReason), wantErr: "reason"},
 		"an unplaced ID that is no UUID": {r: assignmentRecord(t, "hello", badUnplaced), wantErr: "not-a-node"},
 		"a removed ID that is no UUID":   {r: assignmentRecord(t, "hello", badRemoved), wantErr: "not-a-node"},
+		"spares":                         {r: assignmentRecord(t, "hello", withSpares)},
+		"a spare ID that is no UUID":     {r: assignmentRecord(t, "hello", badSpare), wantErr: "not-a-node"},
 		"a name in capitals":             {r: assignmentRecord(t, "Hello", good()), wantErr: "Hello"},
 		"the reserved name new":          {r: assignmentRecord(t, "new", good()), wantErr: "new"},
 		"a value that won't parse":       {r: store.Record{Key: store.Key{Kind: store.KindAssignment, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode assignment record"},
@@ -69,6 +77,28 @@ func TestAssignmentsSortedAndLive(t *testing.T) {
 	}
 	if want := []uuid.UUID{a, b}; len(got[0].Nodes) != 2 || got[0].Nodes[0] != want[0] || got[0].Nodes[1] != want[1] {
 		t.Fatalf("alpha's nodes = %v, want %v, in order", got[0].Nodes, want)
+	}
+}
+
+// An assignment carries the shares its container names, each checked as a
+// device record is.
+func TestAssignmentDevicesRoundTrip(t *testing.T) {
+	gpu := devices.Share{Name: "gpu", Node: uuid.New(), Path: "pci0000:00/0000:00:02.0", Many: true}
+	r, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{devices.ShareToProto(gpu), devices.ShareToProto(sdr)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := CheckedAssignment(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []devices.Share{gpu, sdr}; !slices.Equal(a.Devices, want) {
+		t.Errorf("the assignment's devices = %+v, want %+v, in order", a.Devices, want)
+	}
+	bad := devices.ShareToProto(sdr)
+	bad.Port = "1-1"
+	if _, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{bad}}); err == nil || !strings.Contains(err.Error(), "two kinds of identity") {
+		t.Errorf("AssignmentRecord of a share with two identities = %v, want Check's error", err)
 	}
 }
 
