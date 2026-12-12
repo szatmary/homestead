@@ -3452,7 +3452,7 @@ type SharesServiceSaveRequest struct {
 	Machine       string                 `protobuf:"bytes,3,opt,name=machine,proto3" json:"machine,omitempty"`   // a host name, or an IP address
 	Share         string                 `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`       // 1 to 80 characters, with no control character and none of \ / : * ? " < > |
 	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`         // 1 to 256 bytes of UTF-8 with no control character
-	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"` // at most 256 bytes; empty keeps a share's password, and is refused for a new one
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"` // at most 256 bytes; empty keeps a share's password, and is refused for a new one, or for an edit of the machine or the user
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

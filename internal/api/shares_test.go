@@ -190,27 +190,41 @@ func TestSaveRefusesANameTaken(t *testing.T) {
 	save(t, s, renamed)
 }
 
-// An edit with no password keeps the share's, and tests with it; one with a
-// password replaces it.
+// An edit with no password keeps the share's, and tests with it, while the
+// machine and the user stay; one that changes either needs the password, so
+// the share's never goes to another machine or user. An edit with a password
+// replaces it.
 func TestSaveEditsAShare(t *testing.T) {
 	n, s, tester := sharesFixture(t)
 	id := save(t, s, media())
 	edit := media()
-	edit.Id, edit.Machine, edit.Password = id, "192.0.2.10", ""
+	edit.Id, edit.Name, edit.Share, edit.Password = id, "Films", "films", ""
 	if got := save(t, s, edit); got != id {
 		t.Fatalf("Save of an edit = %s, want its ID %s", got, id)
 	}
-	if got := tester.logins[1]; got.Machine != "192.0.2.10" || got.Password != "pw" {
-		t.Errorf("tested %v, want the new machine with the old password", got)
+	if got := tester.logins[1]; got.Share != "films" || got.Password != "pw" {
+		t.Errorf("tested %v, want the new share with the old password", got)
 	}
 	stored, password := n.storedShare(t, id)
-	if stored.GetMachine() != "192.0.2.10" || password != "pw" {
-		t.Errorf("stored %v with password %q, want the new machine and the old password", stored, password)
+	if stored.GetName() != "Films" || stored.GetShare() != "films" || password != "pw" {
+		t.Errorf("stored %v with password %q, want the new name and share, and the old password", stored, password)
 	}
-	edit.Password = "new"
+	for what, change := range map[string]func(*pb.SharesServiceSaveRequest){
+		"machine": func(r *pb.SharesServiceSaveRequest) { r.Machine = "192.0.2.10" },
+		"user":    func(r *pb.SharesServiceSaveRequest) { r.User = "bob" },
+	} {
+		moved := proto.CloneOf(edit)
+		change(moved)
+		_, err := s.Save(t.Context(), moved)
+		wantCode(t, "Save of a new "+what+" with no password", err, connect.CodeInvalidArgument, "password needed")
+	}
+	if len(tester.logins) != 2 {
+		t.Errorf("tested %d times, want no test of an edit that needs the password", len(tester.logins))
+	}
+	edit.Machine, edit.Password = "192.0.2.10", "new"
 	save(t, s, edit)
-	if _, password := n.storedShare(t, id); password != "new" {
-		t.Errorf("stored password %q, want new", password)
+	if stored, password := n.storedShare(t, id); stored.GetMachine() != "192.0.2.10" || password != "new" {
+		t.Errorf("stored %v with password %q, want the new machine and password new", stored, password)
 	}
 }
 
@@ -286,6 +300,27 @@ func TestSharesInUse(t *testing.T) {
 	if _, err := s.Remove(t.Context(), &pb.SharesServiceRemoveRequest{Id: id}); err != nil {
 		t.Errorf("Remove once no container uses it = %v", err)
 	}
+}
+
+// A share removed between a save's read and its write isn't named: the
+// check that the share exists is made with the write, under the node's
+// write lock, as Remove checks that no container uses it.
+func TestSaveChecksTheShareWithTheWrite(t *testing.T) {
+	n, s, _ := sharesFixture(t)
+	id := save(t, s, media())
+	removeShare := func() {
+		if _, err := n.st.Delete(n.stamp, records.ShareKey(id)); err != nil {
+			t.Error(err)
+		}
+	}
+	racing := workloadsService{node: &interleavingNode{fakeNode: n, between: removeShare}}
+	_, err := racing.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource(remoteFile(id))})
+	wantCode(t, "Create as its share is removed", err, connect.CodeInvalidArgument, "no share has the ID")
+
+	id = save(t, s, media())
+	version := create(t, n.service(t), "jellyfin", "[Container]\nImage=docker.io/library/busybox:1.37\n")
+	_, err = racing.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: version, Source: fileSource(remoteFile(id))})
+	wantCode(t, "Update as its share is removed", err, connect.CodeInvalidArgument, "no share has the ID")
 }
 
 func TestFieldsCarryRemote(t *testing.T) {

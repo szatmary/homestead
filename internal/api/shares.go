@@ -28,10 +28,11 @@ type sharesService struct {
 
 // Save checks the share a request gives, tests it from this node, and
 // stores it, as public.proto states. An edit with no password tests and
-// keeps the share's own. Whether the name is taken is checked before the
-// test, so that a clash is told at once, and again under the node's write
-// lock, with the write, which also refuses the edit of a share that changed
-// while it was tested.
+// keeps the share's own, unless it changes the machine or the user: the
+// password never goes to another. Whether the name is taken is checked
+// before the test, so that a clash is told at once, and again under the
+// node's write lock, with the write, which also refuses the edit of a share
+// that changed while it was tested.
 func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveRequest) (*pb.SharesServiceSaveResponse, error) {
 	rec := &pb.ShareRecord{Name: req.GetName(), Machine: req.GetMachine(), Share: req.GetShare(), User: req.GetUser()}
 	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckMachine(rec.Machine), shares.CheckShare(rec.Share), shares.CheckUser(rec.User)} {
@@ -60,6 +61,9 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		old, err := records.CheckedShare(read)
 		if err != nil {
 			return nil, err
+		}
+		if old.GetMachine() != rec.Machine || old.GetUser() != rec.User {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "password needed")
 		}
 		if password, err = s.node.Keyring().OpenSharePassword(old); err != nil {
 			return nil, err

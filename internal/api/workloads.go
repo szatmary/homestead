@@ -50,7 +50,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	value, err := s.valueOf(name, file, s.node.Clock().Now())
+	value, remote, err := s.valueOf(name, file, s.node.Clock().Now())
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 		if ok {
 			return connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
 		}
-		return nil
+		return s.sharesExist(remote)
 	})
 	if err != nil {
 		return nil, err
@@ -93,7 +93,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	value, err := s.valueOf(name, file, w.Created)
+	value, remote, err := s.valueOf(name, file, w.Created)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 		case versionOf(current.Stamp) != req.GetVersion():
 			return errChanged
 		}
-		return nil
+		return s.sharesExist(remote)
 	})
 	if err != nil {
 		return nil, err
@@ -113,57 +113,66 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 }
 
 // valueOf returns the value of the record of the container name, created at
-// created, whose definition is file. A definition that breaks a rule, or
-// whose Nodes= names a node that is no APPROVED member, or whose Device=
-// names no share, or whose Remote= names no share, or that uses a key or
-// value quadlet.Allow refuses, is InvalidArgument. The node and share checks
-// are made here, as the container is saved, and not by records.Check: a node
-// a container names may be removed later, and a share unshared, and the
-// record must still be accepted from the other nodes then.
-func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
+// created, whose definition is file, and the definition's Remote folders,
+// whose shares the write checks (sharesExist). A definition that breaks a
+// rule, or whose Nodes= names a node that is no APPROVED member, or whose
+// Device= names no share, or that uses a key or value quadlet.Allow refuses,
+// is InvalidArgument. The node and device checks are made here, as the
+// container is saved, and not by records.Check: a node a container names may
+// be removed later, and a device unshared, and the record must still be
+// accepted from the other nodes then.
+func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, []quadlet.Remote, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, nil, badDefinition(err)
 	}
 	if err := quadlet.Allow(file, s.dataDirs...); err != nil {
-		return nil, badDefinition(err)
+		return nil, nil, badDefinition(err)
 	}
 	// The node list is read before WriteIf, so a node removed in that window
 	// passes; that is fine, as a later removal never makes a stored record invalid.
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range def.Placement.Nodes {
 		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
 			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
 		}) {
-			return nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+			return nil, nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
 		}
 	}
 	for _, share := range def.Devices {
 		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: share})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !ok {
-			return nil, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
-		}
-	}
-	for _, r := range def.Remote {
-		_, ok, err := s.node.Store().Get(records.ShareKey(r.Share))
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, connect.Errorf(connect.CodeInvalidArgument, "Remote=%s: no share has the ID %s", r, r.Share)
+			return nil, nil, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
 		}
 	}
 	value, err := records.WorkloadValue(name, file, created)
 	if err != nil {
-		return nil, badDefinition(err)
+		return nil, nil, badDefinition(err)
 	}
-	return value, nil
+	return value, def.Remote, nil
+}
+
+// sharesExist returns InvalidArgument if a folder of remote names no share.
+// It is checked with the write, under the node's write lock, as a share's
+// Remove checks that no container uses it: no container is saved naming a
+// share removed meanwhile.
+func (s workloadsService) sharesExist(remote []quadlet.Remote) error {
+	for _, r := range remote {
+		_, ok, err := s.node.Store().Get(records.ShareKey(r.Share))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return connect.Errorf(connect.CodeInvalidArgument, "Remote=%s: no share has the ID %s", r, r.Share)
+		}
+	}
+	return nil
 }
 
 // errChanged is an Update at a version the container has left.

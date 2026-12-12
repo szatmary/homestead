@@ -1769,7 +1769,7 @@ export type SharesServiceSaveRequest = Message<"homestead.v1.SharesServiceSaveRe
   user: string;
 
   /**
-   * at most 256 bytes; empty keeps a share's password, and is refused for a new one
+   * at most 256 bytes; empty keeps a share's password, and is refused for a new one, or for an edit of the machine or the user
    *
    * @generated from field: string password = 6;
    */
@@ -3426,7 +3426,8 @@ export const SharesService: GenService<{
    * Save adds a share, or changes one, once it has tested it from the node
    * that saves it: it connects to the machine, logs in and opens the share.
    * Access: write. InvalidArgument for a field that breaks its rule, or a
-   * new share with no password; AlreadyExists for a name another share has,
+   * new share with no password, or "password needed" for an edit of the
+   * machine or the user with none; AlreadyExists for a name another share has,
    * in any case; NotFound for an ID no share has; FailedPrecondition, with
    * the reason in a few words, when the test fails; Aborted when the share
    * changed while it was tested.
