@@ -380,6 +380,55 @@ func TestStorageDetails(t *testing.T) {
 	}
 }
 
+// A container whose storage isn't mounted yet says its storage node is
+// offline only while that node is: not while the node is connected, or is
+// this node, nor while its address is unknown and it is connected.
+func TestStorageOfflineOnlyWhileTheNodeIs(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := pairedCore(t, fake)
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED) // hinted, never heard
+	near := peerNamed(t, core, "near", pb.NodeState_NODE_STATE_APPROVED)
+	unaddressed, err := nodefiles.NewIdentity("unaddressed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putNode(t, core, recordstest.NodeOf(t, unaddressed, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)) // never hinted
+	for _, id := range []uuid.UUID{near, unaddressed.ID} {
+		core.Table().Observe(membership.Heartbeat{From: id, Report: membership.Report{Tier: 3}, Wall: fake.Now()})
+	}
+	local := localRecord(t, core, core.ID())
+	notMounted := func() *pb.StorageMountStatus {
+		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE, Detail: "not mounted yet"}
+	}
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"far": notMounted(), "nearby": notMounted(), "web": notMounted(),
+	}})
+
+	spec := func(name string, node, record uuid.UUID) workload.Spec {
+		return workload.Spec{Name: name, Paired: &workload.Paired{Node: node, Record: record, Paths: []string{"/data"}, Prepared: true}}
+	}
+	got, err := core.paired.Hold(t.Context(), []workload.Spec{
+		spec("far", keeper, uuid.New()),
+		spec("nearby", near, uuid.New()),
+		spec("unaddressed", unaddressed.ID, uuid.New()),
+		spec("web", core.ID(), local),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"far":         "waiting for its storage on keeper: offline",
+		"nearby":      "waiting for its storage on near",
+		"unaddressed": "waiting for its storage on unaddressed",
+		"web":         "waiting for its storage on first",
+	}
+	for name, w := range want {
+		if g := got[name]; g.Ready || g.Detail != w {
+			t.Errorf("%s's storage is %+v, want the detail %q", name, g, w)
+		}
+	}
+}
+
 // A storage-client that never answers holds no pass up for long: each call of
 // it has a deadline, so a hung client blocks the containers with paired
 // storage alone, and every other container still runs. Before the gate is

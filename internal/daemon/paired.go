@@ -16,6 +16,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
@@ -154,10 +155,15 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 	return states, nil
 }
 
-// waitsOffline is the detail of a container whose paired storage waits for
-// node, which is offline.
-func waitsOffline(node string) string {
-	return fmt.Sprintf("waiting for its storage on %s: offline", node)
+// waitsOn is the detail of a container whose paired storage waits to be
+// mounted from node, its storage node: offline only while node isn't
+// connected, as the page shows it. This node never is.
+func (c *Core) waitsOn(node uuid.UUID) string {
+	detail := "waiting for its storage on " + c.nodeLabel(node)
+	if node != c.id.ID && !slices.ContainsFunc(c.table.Connected(), func(p membership.Peer) bool { return p.From == node }) {
+		detail += ": offline"
+	}
+	return detail
 }
 
 // waitsPreparing is the detail of a container whose paired storage waits for
@@ -205,7 +211,7 @@ func (p *pairedStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	}
 	addr, ok := c.addressOf(sp.Node)
 	if !ok {
-		return nil, waitsOffline(node)
+		return nil, c.waitsOn(sp.Node)
 	}
 	m.Address = addr
 	return m, ""
@@ -230,7 +236,7 @@ func (p *pairedStorage) stateOf(s workload.Spec, st *pb.StorageMountStatus) (wor
 		}
 		return workload.StorageState{Ready: true, Since: st.GetHeldSince().AsTime()}, nil
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_OFFLINE:
-		return waits(waitsOffline(c.nodeLabel(node)))
+		return waits(c.waitsOn(node))
 	case pb.StorageMountState_STORAGE_MOUNT_STATE_WAITING:
 		holder, err := uuid.Parse(st.GetHolder())
 		if err != nil {
