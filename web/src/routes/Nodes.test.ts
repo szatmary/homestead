@@ -20,15 +20,26 @@ describe("Nodes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Nodes" })).toBeTruthy();
   });
 
-  it("heads the encryption column Disk encryption, beside Store CA", async () => {
+  it("heads its columns, with no Store CA: a node's box is on its page", async () => {
     await renderNodes();
-    const heading = screen.getByText("Disk encryption");
-    expect(heading.nextElementSibling?.textContent).toBe("Store CA");
-    expect(screen.queryByText("Disk")).toBeNull();
+    const head = screen.getByText("Disk encryption").parentElement;
+    expect([...(head?.children ?? [])].map((c) => c.textContent)).toEqual([
+      "",
+      "Name",
+      "Role",
+      "Version",
+      "Disk encryption",
+      "CPU",
+      "Memory",
+      "Disk use",
+      "GPU",
+    ]);
+    expect(screen.queryByRole("checkbox", { name: "Store CA" })).toBeNull();
   });
 
-  it("lists every approved node, one row each", async () => {
+  it("lists every approved node, one row each, its name a link to its page", async () => {
     await renderNodes();
-    expect(screen.getAllByRole("checkbox", { name: "Store CA" })).toHaveLength(3);
+    const links = screen.getAllByRole("link").filter((a) => a.getAttribute("href")?.startsWith("#/nodes/"));
+    expect(links).toHaveLength(3);
   });
 });

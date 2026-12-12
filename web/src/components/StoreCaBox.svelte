@@ -8,12 +8,11 @@
   import type { HeldNode } from "../lib/state.svelte";
   import StoreCaDialog from "./StoreCaDialog.svelte";
 
-  // id: the box's id, for a <label for> beside it. describedby: the ids,
-  // space-separated, of what describes the box: the element that names the
-  // node, for a box that has other nodes' boxes beside it, and the warning
-  // of a CA on an unencrypted disk. disabled: the box's screen has a call in
-  // flight. The box and its dialog must not sit inside a <label>: a click in
-  // the dialog would activate the box.
+  // id: the box's id, for a <label for> beside it. describedby: the id of
+  // the warning of a CA on an unencrypted disk, while there is one.
+  // disabled: the box's screen has a call in flight. The box and its dialog
+  // must not sit inside a <label>: a click in the dialog would activate the
+  // box.
   let {
     node,
     nodes,
@@ -23,7 +22,7 @@
   }: {
     node: HeldNode;
     nodes: Client<typeof NodesService>;
-    id?: string;
+    id: string;
     describedby?: string;
     disabled?: boolean;
   } = $props();
