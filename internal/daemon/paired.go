@@ -64,6 +64,7 @@ type pairedStorage struct {
 	c      *Core
 	client pbconnect.StorageClientServiceClient
 	seeds  *failurelog.Log[struct{}] // of the seed task's tries (seedPaired)
+	starts *failurelog.Log[struct{}] // of Hold's starts of the storage-client
 
 	// mu serializes Hold, seed and release, so that no SetLocal drops a
 	// record that a Hold has just claimed.
@@ -78,6 +79,7 @@ func newPairedStorage(c *Core) *pairedStorage {
 		c:      c,
 		client: storage.NewLocalClient(c.cfg.DataDir),
 		seeds:  failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
 	}
 }
 
@@ -85,11 +87,13 @@ func newPairedStorage(c *Core) *pairedStorage {
 // list that has some, and let go of every other mount, and returns the state
 // of each such container. A node with no paired storage and no storage-client
 // does nothing. Otherwise the client is started, unless it runs, and the gate
-// learns what it holds first, if it hasn't (seed). A container is not asked
-// of the client while its storage node was removed or isn't known, its
-// record isn't prepared, or, kept on another node, that node's address isn't
-// known; one kept on this node is first claimed from the gate. The gate is
-// then told every record the client holds.
+// learns what it holds first, if it hasn't (seed). A start that fails is
+// logged, and the client asked all the same: the containers wait on its
+// answer alone. A container is not asked of the client while its storage
+// node was removed or isn't known, its record isn't prepared, or, kept on
+// another node, that node's address isn't known; one kept on this node is
+// first claimed from the gate. The gate is then told every record the client
+// holds.
 func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -105,7 +109,9 @@ func (p *pairedStorage) Hold(ctx context.Context, list []workload.Spec) (map[str
 		}
 	}
 	if err := p.c.cfg.Engine.StartStorageClient(ctx); err != nil {
-		return nil, fmt.Errorf("daemon: start the storage-client: %w", err)
+		p.starts.Failed(struct{}{}, "starting the storage-client failed", err)
+	} else {
+		p.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	if err := p.seedLocked(ctx); err != nil {
 		return nil, err
