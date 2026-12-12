@@ -4,7 +4,7 @@
 //
 // Every call is served behind Forwarder, which sends what this node cannot
 // serve to the leader, and behind two Connect interceptors: errorCodes, which
-// gives each error its code, and NewInterceptor, which lets a call through
+// gives each error its code, and newInterceptor, which lets a call through
 // only if its caller has the access its policy states (Policies).
 //
 // The files split it by responsibility:
@@ -162,7 +162,7 @@ const maxRequestBytes = 256 << 10
 // field stands for would be answered as Internal.
 func Mount(mux *http.ServeMux, cfg Config) {
 	cfg.Errors.mustBeSet()
-	rpc := connect.NewServer(errorCodes(cfg.Errors, cfg.Log), NewInterceptor(cfg.Auth))
+	rpc := connect.NewServer(errorCodes(cfg.Errors, cfg.Log), newInterceptor(cfg.Auth))
 	pbconnect.RegisterSetupServiceHandler(rpc, setupService{auth: cfg.Auth})
 	pbconnect.RegisterAuthServiceHandler(rpc, authService{auth: cfg.Auth})
 	pbconnect.RegisterTokenServiceHandler(rpc, tokenService{node: cfg.Node, auth: cfg.Auth})

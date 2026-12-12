@@ -33,7 +33,7 @@ func (s authService) Login(ctx context.Context, req *pb.AuthServiceLoginRequest)
 }
 
 // Logout ends the session whose cookie the call carries, which
-// NewInterceptor has found to be a live session.
+// newInterceptor has found to be a live session.
 func (s authService) Logout(ctx context.Context, _ *pb.AuthServiceLogoutRequest) (*pb.AuthServiceLogoutResponse, error) {
 	h, err := credentials(ctx)
 	if err != nil {

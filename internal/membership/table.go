@@ -27,7 +27,7 @@ type Peer struct {
 	LastSeen time.Time
 	// Skewed says the pair's clocks are too far apart to share records:
 	// the heartbeat says the peer is Resyncing, its Wall was more than
-	// SkewLimit from LastSeen, or MarkSkewed marked the peer since.
+	// skewLimit from LastSeen, or MarkSkewed marked the peer since.
 	Skewed bool
 	// Rank is the peer's rank when Ranked, and the zero Rank otherwise:
 	// rank.New of the priority that the member view records for the peer,
@@ -141,7 +141,7 @@ func NewTable(self uuid.UUID, c clock.Clock, member func(id uuid.UUID) (p pb.Pri
 
 // Observe records a heartbeat that arrived from its sender now: LastSeen is
 // now, and the peer is Skewed if hb says it is Resyncing, or if hb.Wall is
-// more than SkewLimit from now. hb's usage sample is added to the table's
+// more than skewLimit from now. hb's usage sample is added to the table's
 // history.
 // Each of hb.Peers is then an address hint, as for Hint. Observe takes the
 // sender as the transport proved it, so the member view is not consulted for
@@ -184,7 +184,7 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 	}
 	wasConnected, before, pairs := e.connected(now), e.state(), t.skewedPairs(now)
 	e.hb, e.lastSeen = hb, now
-	e.skewed = hb.Resyncing || hb.Wall.Sub(now).Abs() > SkewLimit
+	e.skewed = hb.Resyncing || hb.Wall.Sub(now).Abs() > skewLimit
 	e.seen, e.up = true, true
 	if calledAddr != "" && calledAddr == e.addr {
 		e.answered = now

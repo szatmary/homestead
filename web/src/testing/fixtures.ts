@@ -488,8 +488,6 @@ export function fixtureTransport(
       info: () =>
         create(ClusterServiceInfoResponseSchema, {
           caFingerprint: CA_FINGERPRINT,
-          leaderId: LEADER_ID,
-          leaderName: "nuc-office",
           caCertPem: CLUSTER_CA_CERT_PEM,
           webCaCertPem: WEB_CA_CERT_PEM,
         }),

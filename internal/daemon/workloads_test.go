@@ -312,7 +312,7 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 
 		noPodman := []doctor.Check{{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"}, workloadtest.CanRun[1]}
 		engineOf(core).SetChecks(noPodman)
-		fake.Advance(DoctorInterval)
+		fake.Advance(doctorInterval)
 		synctest.Wait()
 		hb = core.heartbeatStatus()
 		if want := slices.Concat(noPodman, noLowPorts); !reflect.DeepEqual(hb.Checks, want) {
@@ -329,7 +329,7 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 // limit on them.
 var noLowPorts = []doctor.Check{{Name: "Low ports", OK: true, Found: "0"}}
 
-// The Doctor runs its checks as it starts, and every DoctorInterval.
+// The Doctor runs its checks as it starts, and every doctorInterval.
 func TestDoctorRunsAtStartAndEveryInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
@@ -343,15 +343,15 @@ func TestDoctorRunsAtStartAndEveryInterval(t *testing.T) {
 		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
 			t.Errorf("the Doctor's latest checks are %+v, want %+v", got, want)
 		}
-		fake.Advance(DoctorInterval - time.Nanosecond)
+		fake.Advance(doctorInterval - time.Nanosecond)
 		synctest.Wait()
 		if calls := e.Take(); len(calls) != 0 {
-			t.Errorf("before DoctorInterval passed, the engine is called %q, want nothing", calls)
+			t.Errorf("before doctorInterval passed, the engine is called %q, want nothing", calls)
 		}
 		fake.Advance(time.Nanosecond)
 		synctest.Wait()
 		if calls := e.Take(); !slices.Equal(calls, []string{"Checks"}) {
-			t.Errorf("once DoctorInterval passed, the engine is called %q, want its checks", calls)
+			t.Errorf("once doctorInterval passed, the engine is called %q, want its checks", calls)
 		}
 	})
 }
@@ -699,14 +699,14 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 		}
 		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
 		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
-		fake.Advance(DoctorInterval)
+		fake.Advance(doctorInterval)
 		synctest.Wait()
 		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
 		if got := core.latestChecks(); !reflect.DeepEqual(got, want) {
 			t.Errorf("with a share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}
 		engineOf(core).SetFailingShares("gpu")
-		fake.Advance(DoctorInterval)
+		fake.Advance(doctorInterval)
 		synctest.Wait()
 		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"jellyfin"}}
 		checks := core.latestChecks()

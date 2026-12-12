@@ -26,9 +26,9 @@ import (
 // image's containers and places them by it. The passes stay the only writers
 // of assignment records.
 
-// PlatformReader reads the platforms an image is published for from its
+// platformReader reads the platforms an image is published for from its
 // registry: a *registry.Client, or a test's own.
-type PlatformReader interface {
+type platformReader interface {
 	Platforms(ctx context.Context, image string) ([]registry.Platform, error)
 }
 

@@ -874,8 +874,6 @@ type ClusterServiceInfoResponse struct {
 	// as 64 lowercase hex digits (ca.Fingerprint). `homestead status` and the
 	// web page's Settings screen show the same text.
 	CaFingerprint string `protobuf:"bytes,1,opt,name=ca_fingerprint,json=caFingerprint,proto3" json:"ca_fingerprint,omitempty"`
-	LeaderId      string `protobuf:"bytes,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`       // the leader's UUID, canonical text; empty when the answering node knows of no leader
-	LeaderName    string `protobuf:"bytes,3,opt,name=leader_name,json=leaderName,proto3" json:"leader_name,omitempty"` // the leader's display name; empty when leader_id is empty
 	// The cluster CA certificate, PEM: the only CA that the command-line tool
 	// trusts, which it saves on `homestead login`.
 	CaCertPem string `protobuf:"bytes,4,opt,name=ca_cert_pem,json=caCertPem,proto3" json:"ca_cert_pem,omitempty"`
@@ -920,20 +918,6 @@ func (*ClusterServiceInfoResponse) Descriptor() ([]byte, []int) {
 func (x *ClusterServiceInfoResponse) GetCaFingerprint() string {
 	if x != nil {
 		return x.CaFingerprint
-	}
-	return ""
-}
-
-func (x *ClusterServiceInfoResponse) GetLeaderId() string {
-	if x != nil {
-		return x.LeaderId
-	}
-	return ""
-}
-
-func (x *ClusterServiceInfoResponse) GetLeaderName() string {
-	if x != nil {
-		return x.LeaderName
 	}
 	return ""
 }
@@ -5465,14 +5449,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x19TokenServiceRevokeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1c\n" +
 	"\x1aTokenServiceRevokeResponse\"\x1b\n" +
-	"\x19ClusterServiceInfoRequest\"\xc8\x01\n" +
+	"\x19ClusterServiceInfoRequest\"\xae\x01\n" +
 	"\x1aClusterServiceInfoResponse\x12%\n" +
-	"\x0eca_fingerprint\x18\x01 \x01(\tR\rcaFingerprint\x12\x1b\n" +
-	"\tleader_id\x18\x02 \x01(\tR\bleaderId\x12\x1f\n" +
-	"\vleader_name\x18\x03 \x01(\tR\n" +
-	"leaderName\x12\x1e\n" +
+	"\x0eca_fingerprint\x18\x01 \x01(\tR\rcaFingerprint\x12\x1e\n" +
 	"\vca_cert_pem\x18\x04 \x01(\tR\tcaCertPem\x12%\n" +
-	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPem\"\xca\a\n" +
+	"\x0fweb_ca_cert_pem\x18\x05 \x01(\tR\fwebCaCertPemJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\tleader_idR\vleader_name\"\xca\a\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +

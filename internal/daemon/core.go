@@ -145,7 +145,7 @@ type Config struct {
 	// Registry reads the platforms of each container's image, which the
 	// leader's placer places it by (platforms.go). The daemon passes a
 	// *registry.Client over HTTPS; tests pass their own.
-	Registry PlatformReader
+	Registry platformReader
 	Log      *slog.Logger
 }
 

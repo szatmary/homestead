@@ -34,9 +34,9 @@ import (
 // Stopping the daemon stops no container; leaving the cluster removes them
 // all, and has the storage-client let go of their storage (removeWorkloads).
 
-// DoctorInterval is how often the Doctor runs its checks on a node, after
+// doctorInterval is how often the Doctor runs its checks on a node, after
 // the run with which each run of the node's tasks starts.
-const DoctorInterval = 60 * time.Second
+const doctorInterval = 60 * time.Second
 
 // removeWorkloadsTimeout bounds the removal of a node's containers as it
 // leaves its cluster: an engine that does not answer, such as a systemd that
@@ -44,11 +44,11 @@ const DoctorInterval = 60 * time.Second
 const removeWorkloadsTimeout = 30 * time.Second
 
 // runDoctor runs the Doctor's checks on this node (workload.Engine.Checks) at
-// once, and then every DoctorInterval, until ctx ends, and takes in the
+// once, and then every doctorInterval, until ctx ends, and takes in the
 // results of each run (takeChecks). A run that ctx ends is not taken in: what
 // it found is the end of ctx, not the node.
 func (c *Core) runDoctor(ctx context.Context) error {
-	tick := c.cfg.Clock.NewTicker(DoctorInterval)
+	tick := c.cfg.Clock.NewTicker(doctorInterval)
 	defer tick.Stop()
 	for {
 		// This run answers every tick so far.

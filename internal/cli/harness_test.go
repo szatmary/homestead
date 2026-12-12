@@ -696,7 +696,7 @@ const stubToken, stubTokenID = "stub-token", "stub-token-id"
 // loggedIn saves, as u's login, a login to s, with token, whose id is id.
 func (s stubNode) loggedIn(t *testing.T, u *user, token, id string) {
 	t.Helper()
-	if _, err := saveConfig(u.env.ConfigDir, ClientConfig{URL: s.url, Token: token, TokenID: id, CACertPEM: string(s.ca)}); err != nil {
+	if _, err := saveConfig(u.env.ConfigDir, clientConfig{URL: s.url, Token: token, TokenID: id, CACertPEM: string(s.ca)}); err != nil {
 		t.Fatal(err)
 	}
 }
