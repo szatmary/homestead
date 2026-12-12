@@ -25,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -144,6 +145,35 @@ func TestPlacerWritesAssignmentDevices(t *testing.T) {
 			t.Errorf("the assignment gives the reasons %v, want the worker's: doesn't have the device gpu", got)
 		}
 	})
+}
+
+// The leader's housekeeping deletes each share that stays on a node, by port
+// or by path, whose node is removed or has no record: no page shows it, and
+// a node that joins again has a new ID. A share that follows its device by
+// serial number stays, as does one on a member.
+func TestHousekeepingDeletesStrandedShares(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	removed, unknown := uuid.New(), uuid.New()
+	putNode(t, core, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	zigbee := devices.Share{Name: "zigbee", Node: removed, Vendor: "10c4", Product: "ea60", Port: "1-3"}
+	tuner := devices.Share{Name: "tuner", Node: unknown, Path: "pci0000:00/0000:00:1c.0"}
+	sdr := devices.Share{Name: "sdr", Node: removed, Vendor: "0bda", Product: "2838", Serial: "00000001"}
+	gpu := devices.NewShare("gpu", core.ID(), intelGPU, nil)
+	for _, s := range []devices.Share{zigbee, tuner, sdr, gpu} {
+		writeDevice(t, core, s)
+	}
+
+	if leading := newHousekeeping(core, core.held.Load()).round(t.Context(), true); !leading {
+		t.Fatal("the node does not lead, to run its housekeeping")
+	}
+	shares, err := records.Devices(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []devices.Share{gpu, sdr}; !slices.Equal(shares, want) {
+		t.Errorf("after housekeeping, the shares are %+v, want %+v", shares, want)
+	}
 }
 
 // flakyDevices is an engine whose Devices fails while fail is set.

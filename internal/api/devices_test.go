@@ -171,7 +171,7 @@ func wantRows(t *testing.T, what string, got, want []*pb.NodeDevice) {
 // of a device loses to a connected one's.
 func TestDeviceRows(t *testing.T) {
 	a, b, away := uuid.New(), uuid.New(), uuid.New()
-	label := func(id uuid.UUID) string { return map[uuid.UUID]string{a: "node-a", b: "node-b", away: "away"}[id] }
+	names := map[uuid.UUID]string{a: "node-a", b: "node-b", away: "away"}
 	listings := []devices.Listing{
 		{Node: a, Connected: true, Devices: []devices.Device{intelGPU, zigbee, dog, rtlSDR}},
 		{Node: b, Connected: true, Devices: []devices.Device{rtlSDR}},
@@ -186,20 +186,46 @@ func TestDeviceRows(t *testing.T) {
 	users := map[string][]string{"gpu": {"jellyfin", "plex"}, "sdr": {"adsb"}, "tuner": {"tv"}}
 	sdrRow := &pb.NodeDevice{Device: devices.DeviceToProto(rtlSDR), Share: "sdr", UsedBy: []string{"adsb"}, Note: "matches 2 devices: node-a, node-b"}
 
-	wantRows(t, "node-a's rows", deviceRows(a, listings, shares, users, label), []*pb.NodeDevice{
+	wantRows(t, "node-a's rows", deviceRows(a, listings, shares, users, names), []*pb.NodeDevice{
 		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"jellyfin", "plex"}},
 		{Device: devices.DeviceToProto(zigbee), Note: "stays on port 1-3: no serial number of its own"},
 		{Device: devices.DeviceToProto(dog), Note: "can't be shared: it can restart this machine"},
 		sdrRow,
 		{Share: "tuner", UsedBy: []string{"tv"}, Note: "waiting for the device"},
 	})
-	wantRows(t, "node-b's rows", deviceRows(b, listings, shares, users, label), []*pb.NodeDevice{
+	wantRows(t, "node-b's rows", deviceRows(b, listings, shares, users, names), []*pb.NodeDevice{
 		sdrRow,
 		{Share: "camera", Note: "waiting for the device"},
 	})
-	if got := deviceRows(uuid.New(), listings, shares, users, label); got != nil {
+	if got := deviceRows(uuid.New(), listings, shares, users, names); got != nil {
 		t.Errorf("a node with no listing and no share has the rows %v, want none", got)
 	}
+}
+
+// A share by serial number whose node is gone, and which matches no device,
+// waits on every node's page, where it can be unshared; once it matches a
+// device, it shows there alone. A share by port of a node that is gone shows
+// nowhere: housekeeping deletes it.
+func TestDeviceRowsOrphanSerialShare(t *testing.T) {
+	a, b, gone := uuid.New(), uuid.New(), uuid.New()
+	names := map[uuid.UUID]string{a: "node-a", b: "node-b"}
+	shares := []devices.Share{
+		{Name: "sdr", Node: gone, Vendor: "0bda", Product: "2838", Serial: "00000001"},
+		{Name: "zigbee", Node: gone, Vendor: "10c4", Product: "ea60", Port: "1-3"},
+	}
+	users := map[string][]string{"sdr": {"adsb"}}
+	gpuRow := &pb.NodeDevice{Device: devices.DeviceToProto(intelGPU)}
+	waiting := &pb.NodeDevice{Share: "sdr", UsedBy: []string{"adsb"}, Note: "waiting for the device"}
+
+	listings := []devices.Listing{{Node: a, Connected: true, Devices: []devices.Device{intelGPU}}}
+	wantRows(t, "node-a's rows", deviceRows(a, listings, shares, users, names), []*pb.NodeDevice{gpuRow, waiting})
+	wantRows(t, "node-b's rows", deviceRows(b, listings, shares, users, names), []*pb.NodeDevice{waiting})
+
+	listings = append(listings, devices.Listing{Node: b, Connected: true, Devices: []devices.Device{rtlSDR}})
+	wantRows(t, "node-a's rows, the stick on node-b", deviceRows(a, listings, shares, users, names), []*pb.NodeDevice{gpuRow})
+	wantRows(t, "node-b's rows, the stick there", deviceRows(b, listings, shares, users, names), []*pb.NodeDevice{
+		{Device: devices.DeviceToProto(rtlSDR), Share: "sdr", UsedBy: []string{"adsb"}},
+	})
 }
 
 // The view gives each approved node its rows, with the containers whose

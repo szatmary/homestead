@@ -152,7 +152,7 @@ func (s nodesService) deviceSight(recs []*pb.NodeRecord, self membership.Report)
 
 // rows returns node's rows of devices (deviceRows).
 func (d deviceSight) rows(node uuid.UUID) []*pb.NodeDevice {
-	return deviceRows(node, d.listings, d.shares, d.users, func(id uuid.UUID) string { return d.names[id] })
+	return deviceRows(node, d.listings, d.shares, d.users, d.names)
 }
 
 // nodeOf returns the node whose record is rec, as this node sees it in

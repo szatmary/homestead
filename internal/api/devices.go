@@ -123,9 +123,12 @@ func shareOf(shares []devices.Share, node uuid.UUID, d devices.Device) (devices.
 // deviceRows returns the rows of node's devices: each device that ls, the
 // devices that count, lists on it, with the share that matches it there
 // (shareOf), the containers users gives for the share, and a note, if one
-// applies; then each share made on node that matches no device in ls,
-// waiting for it. label names a node.
-func deviceRows(node uuid.UUID, ls []devices.Listing, shares []devices.Share, users map[string][]string, label func(uuid.UUID) string) []*pb.NodeDevice {
+// applies; then each share that matches no device in ls, waiting for it:
+// one made on node, or one that follows its device by serial number whose
+// node is gone, so that it can be unshared on any node's page. names holds
+// the name of each node the view lists: any other is gone.
+func deviceRows(node uuid.UUID, ls []devices.Listing, shares []devices.Share, users map[string][]string, names map[uuid.UUID]string) []*pb.NodeDevice {
+	label := func(id uuid.UUID) string { return names[id] }
 	var rows []*pb.NodeDevice
 	for _, d := range devicesOn(ls, node) {
 		row := &pb.NodeDevice{Device: devices.DeviceToProto(d)}
@@ -146,7 +149,8 @@ func deviceRows(node uuid.UUID, ls []devices.Listing, shares []devices.Share, us
 		rows = append(rows, row)
 	}
 	for _, s := range shares {
-		if s.Node == node && len(devices.Locate(s, ls)) == 0 {
+		_, listed := names[s.Node]
+		if (s.Node == node || s.Follows() && !listed) && len(devices.Locate(s, ls)) == 0 {
 			rows = append(rows, &pb.NodeDevice{Share: s.Name, UsedBy: users[s.Name], Note: "waiting for the device"})
 		}
 	}

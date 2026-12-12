@@ -2,14 +2,18 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/placement"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // sampleDevices reads this node's devices (readDevices) at once, and then
@@ -65,6 +69,55 @@ func (c *Core) deviceListings(nodes []placement.Node) []devices.Listing {
 		ids[i] = n.ID
 	}
 	return c.table.DeviceListings(ids, c.latestDevices(), placement.MoveAfter)
+}
+
+// errShareChanged is deleteStrandedShares' answer for a share that changed
+// since it looked: it is left as it is.
+var errShareChanged = errors.New("daemon: the share changed")
+
+// deleteStrandedShares deletes each share in s that stays on its node, by
+// port or by path, whose node is REMOVED or has no record: the node's page,
+// where it would be unshared, is gone, and a node that joins again has a new
+// ID, so the share would match nothing again. A share that follows its device
+// by serial number stays, as its device may turn up on any node.
+func (c *Core) deleteStrandedShares(s *store.Store) error {
+	nodes, err := records.Nodes(s)
+	if err != nil {
+		return err
+	}
+	members := map[string]bool{}
+	for _, n := range nodes {
+		if n.GetState() != pb.NodeState_NODE_STATE_REMOVED {
+			members[n.GetId()] = true
+		}
+	}
+	shares, err := records.Devices(s)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sh := range shares {
+		if sh.Follows() || members[sh.Node.String()] {
+			continue
+		}
+		err := c.DeleteIf(store.Key{Kind: store.KindDevice, ID: sh.Name}, func(current store.Record, ok bool) error {
+			if !ok {
+				return errShareChanged
+			}
+			now, err := records.CheckedDevice(current)
+			if err != nil {
+				return err
+			}
+			if now != sh {
+				return errShareChanged
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errShareChanged) {
+			errs = append(errs, fmt.Errorf("daemon: delete the share %s of a node that is gone: %w", sh.Name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // placementDevices returns the devices that a container whose file names
