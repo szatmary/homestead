@@ -425,6 +425,32 @@ func localData(t *testing.T, dir, name string) string {
 	return nodefiles.LocalDir(dir, name)
 }
 
+// readOnly makes a folder in folder with a file in it, and makes both
+// folders read-only, as a container may, until the end of the test.
+func readOnly(t *testing.T, folder string) {
+	t.Helper()
+	sub := filepath.Join(folder, "read-only")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "file"), []byte("x"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{sub, folder} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The test's own cleanup removes what is left.
+	t.Cleanup(func() {
+		for _, d := range []string{folder, sub} {
+			if err := os.Chmod(d, 0o700); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Error(err)
+			}
+		}
+	})
+}
+
 // wantFolders fails the test unless each of dirs is there, or gone, as there
 // says.
 func wantFolders(t *testing.T, there bool, dirs ...string) {
@@ -438,8 +464,9 @@ func wantFolders(t *testing.T, there bool, dirs ...string) {
 
 // The Local folders of a container marked for deletion are deleted by the
 // pass after the mark is stored, once the node neither runs the container nor
-// mounts its folders; never those of a container it runs, nor of one whose
-// mount it is letting go of. With no storage-client, nothing is mounted.
+// mounts its folders, folders its container made read-only included; never
+// those of a container it runs, nor of one whose mount it is letting go of.
+// With no storage-client, nothing is mounted.
 func TestMountErasesMarkedFolders(t *testing.T) {
 	dir := shortDir(t)
 	core, lines := newLoggingCore(t, dir, clock.NewFake(start))
@@ -447,6 +474,7 @@ func TestMountErasesMarkedFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, web, closing, kept := localData(t, dir, "old"), localData(t, dir, "web"), localData(t, dir, "closing"), localData(t, dir, "kept")
+	readOnly(t, nodefiles.LocalFolder(dir, "old", "/data"))
 	for _, name := range []string{"old", "web", "closing", "gone"} {
 		writeErase(t, core, name)
 	}
