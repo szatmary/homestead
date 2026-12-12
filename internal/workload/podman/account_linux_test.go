@@ -96,15 +96,15 @@ func TestAccountCheck(t *testing.T) {
 	}
 }
 
-func TestLingerCheck(t *testing.T) {
+func TestStartsAtBootCheck(t *testing.T) {
 	e := accountEngine(t)
-	c := e.lingerCheck()
-	if c.Name != "Linger" || c.OK || c.Found != "off" || c.Fix != "sudo homestead install" {
-		t.Errorf("lingerCheck without the file = %+v", c)
+	c := e.startsAtBootCheck()
+	if c.Name != "Starts at boot" || c.OK || c.Found != "no" || c.Fix != "sudo homestead install" {
+		t.Errorf("startsAtBootCheck without the file = %+v", c)
 	}
 	writeRoot(t, e.root, "/var/lib/systemd/linger/homestead", "")
-	if c := e.lingerCheck(); !c.OK || c.Found != "on" {
-		t.Errorf("lingerCheck with the file = %+v, want OK", c)
+	if c := e.startsAtBootCheck(); !c.OK || c.Found != "yes" {
+		t.Errorf("startsAtBootCheck with the file = %+v, want OK", c)
 	}
 }
 

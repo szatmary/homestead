@@ -421,7 +421,7 @@ func TestChecksWithoutSystemd(t *testing.T) {
 			t.Errorf("check = %+v, want a failure that says what and how to fix", c)
 		}
 	}
-	if want := []string{"Account", "Linger", "Podman", "systemd", "User namespaces"}; !slices.Equal(names, want) {
+	if want := []string{"Account", "Starts at boot", "Podman", "systemd", "User namespaces"}; !slices.Equal(names, want) {
 		t.Fatalf("checks = %v, want %v", names, want)
 	}
 	// The fix is a command alone; the other cause is said in what was found.

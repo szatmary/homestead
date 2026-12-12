@@ -139,7 +139,7 @@ func unitName(name string) string { return filePrefix + name + ".service" }
 func (e *engine) Checks(ctx context.Context) []doctor.Check {
 	return []doctor.Check{
 		e.accountCheck(),
-		e.lingerCheck(),
+		e.startsAtBootCheck(),
 		e.podmanCheck(ctx),
 		e.systemdCheck(ctx),
 		e.userNamespacesCheck(ctx),
