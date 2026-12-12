@@ -262,9 +262,22 @@ func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientService
 // stop, which removes the socket, or the end of the test.
 func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func()) {
 	t.Helper()
-	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	stop, err := listenStorageClient(t, dir, f)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return stop
+}
+
+// listenStorageClient is serveStorageClient for a goroutine other than the
+// test's, which may not call t.Fatal: it returns the failure instead. Its
+// stop has removed the socket when it returns, so that another client may
+// listen there at once: the server closes the listener only once Serve has
+// taken it, which its goroutine may not have done yet.
+func listenStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServiceHandler) (stop func(), err error) {
+	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dir))
+	if err != nil {
+		return nil, err
 	}
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, f)
@@ -276,9 +289,12 @@ func serveStorageClient(t *testing.T, dir string, f pbconnect.StorageClientServi
 		if err := srv.Close(); err != nil {
 			t.Error(err)
 		}
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
 	})
 	t.Cleanup(stop)
-	return stop
+	return stop, nil
 }
 
 // pairedCore returns a new cluster's first node, in a directory short enough
@@ -588,7 +604,9 @@ func TestPairedWaitsForTheNewStorageClient(t *testing.T) {
 	engine := engineOf(core)
 	engine.During("StartStorageClient", func(context.Context) error {
 		stopOld()
-		serveStorageClient(t, dir, fresh)
+		if _, err := listenStorageClient(t, dir, fresh); err != nil {
+			return err
+		}
 		engine.During("StartStorageClient", nil) // it runs this program now
 		return nil
 	})
