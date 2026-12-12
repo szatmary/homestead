@@ -555,6 +555,28 @@ func TestTendPairedReusesKeptRecord(t *testing.T) {
 	}
 }
 
+// Two live records of one container on one node, as a leader change before
+// the first replicated can leave, are logged once, at Warn, naming the one
+// used: the one with folders made, though the other is newer.
+func TestTendPairedWarnsOfDuplicates(t *testing.T) {
+	core, lines := newLoggingCore(t, t.TempDir(), clock.NewFake(start))
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	keeper := peerNamed(t, core, "keeper", pb.NodeState_NODE_STATE_APPROVED)
+	made := uuid.New()
+	writePaired(t, core, made, &pb.PairedRecord{Container: "web", NodeId: keeper.String(), Created: []string{"/data"}})
+	writePaired(t, core, uuid.New(), &pb.PairedRecord{Container: "web", NodeId: keeper.String()})
+	writeWorkload(t, core, "web", pairedFile(keeper, "/data"))
+	lines.Take()
+	for range 2 {
+		if err := core.tendPaired(t.Context(), core.Store()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantOneLogLine(t, lines, "WARN", made.String())
+}
+
 // The records of a node that was removed, or that the cluster no longer
 // knows, are deleted: the cluster forgets a removed node, and its data with
 // it.

@@ -95,14 +95,50 @@ func PairedValue(id uuid.UUID, rec *pb.PairedRecord) ([]byte, error) {
 }
 
 // LivePaired returns the record in ps of the container's storage on node
-// that is not marked for erasure; ok is false if there is none.
+// that is not marked for erasure; ok is false if there is none. A leader
+// change before the first record replicated can leave more than one
+// (LivePairedCount): the container's is the one with folders made, and of
+// those the oldest.
 func LivePaired(ps []Paired, container string, node uuid.UUID) (Paired, bool) {
+	var best Paired
+	found := false
 	for _, p := range ps {
-		if p.Container == container && p.Node == node && !p.Erase {
-			return p, true
+		if !p.liveOf(container, node) {
+			continue
+		}
+		if !found || before(p, best) {
+			best, found = p, true
 		}
 	}
-	return Paired{}, false
+	return best, found
+}
+
+// LivePairedCount returns how many records in ps of the container's storage
+// on node are not marked for erasure: one, or none, but for a leader change's
+// doing (LivePaired).
+func LivePairedCount(ps []Paired, container string, node uuid.UUID) int {
+	n := 0
+	for _, p := range ps {
+		if p.liveOf(container, node) {
+			n++
+		}
+	}
+	return n
+}
+
+// liveOf reports whether p is a record of the container's storage on node,
+// not marked for erasure.
+func (p Paired) liveOf(container string, node uuid.UUID) bool {
+	return p.Container == container && p.Node == node && !p.Erase
+}
+
+// before reports whether a is the container's record rather than b: it has
+// folders made and b none, or, if neither or both do, it is older.
+func before(a, b Paired) bool {
+	if made := len(a.Created) > 0; made != (len(b.Created) > 0) {
+		return made
+	}
+	return a.Stamp.Compare(b.Stamp) < 0
 }
 
 // Kept returns the records in ps that no container uses: each marked for

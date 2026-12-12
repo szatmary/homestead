@@ -391,7 +391,8 @@ func pairedKey(id uuid.UUID) store.Key {
 //     forgets a removed node, and its data;
 //   - writes a record for each container that keeps paired storage on an
 //     approved node and has none there (records.LivePaired): a container
-//     saved again takes over the record kept for its name;
+//     saved again takes over the record kept for its name; one with more
+//     than one is logged (pairedDuplicates);
 //   - has each record in use made on its node, while its folders aren't all
 //     made, and records the paths made;
 //   - has the folders of each record marked for erasure deleted on its node,
@@ -408,6 +409,7 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 		return fmt.Errorf("daemon: load the workload records: %w", err)
 	}
 	var errs []error
+	duplicates := map[string]error{}
 	var live []records.Paired
 	for _, p := range ps {
 		if state, ok := c.view.state(p.Node); ok && state != pb.NodeState_NODE_STATE_REMOVED {
@@ -424,6 +426,9 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 			continue
 		}
 		p, ok := records.LivePaired(live, w.Name, w.Paired.Node)
+		if n := records.LivePairedCount(live, w.Name, w.Paired.Node); n > 1 {
+			duplicates[w.Name] = fmt.Errorf("%d records, %s used", n, p.ID)
+		}
 		switch {
 		case !ok:
 			errs = append(errs, c.writePaired(w))
@@ -431,6 +436,7 @@ func (c *Core) tendPaired(ctx context.Context, s *store.Store) error {
 			errs = append(errs, c.preparePaired(ctx, p, w.Paired.Paths))
 		}
 	}
+	c.pairedDuplicates.Settle(duplicates, "duplicate paired records", "one paired record again")
 	for _, p := range live {
 		if p.Erase {
 			errs = append(errs, c.erasePaired(ctx, p))
