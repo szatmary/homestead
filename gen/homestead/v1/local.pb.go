@@ -987,6 +987,86 @@ func (x *LocalServiceResetPasswordResponse) GetSetupCode() string {
 	return ""
 }
 
+type LocalServicePortsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocalServicePortsRequest) Reset() {
+	*x = LocalServicePortsRequest{}
+	mi := &file_homestead_v1_local_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalServicePortsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalServicePortsRequest) ProtoMessage() {}
+
+func (x *LocalServicePortsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_local_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalServicePortsRequest.ProtoReflect.Descriptor instead.
+func (*LocalServicePortsRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{14}
+}
+
+type LocalServicePortsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ports         []uint32               `protobuf:"varint,1,rep,packed,name=ports,proto3" json:"ports,omitempty"` // ascending, each once
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocalServicePortsResponse) Reset() {
+	*x = LocalServicePortsResponse{}
+	mi := &file_homestead_v1_local_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalServicePortsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalServicePortsResponse) ProtoMessage() {}
+
+func (x *LocalServicePortsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_local_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalServicePortsResponse.ProtoReflect.Descriptor instead.
+func (*LocalServicePortsResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *LocalServicePortsResponse) GetPorts() []uint32 {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
 var File_homestead_v1_local_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_local_proto_rawDesc = "" +
@@ -1043,7 +1123,10 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	" LocalServiceResetPasswordRequest\"B\n" +
 	"!LocalServiceResetPasswordResponse\x12\x1d\n" +
 	"\n" +
-	"setup_code\x18\x01 \x01(\tR\tsetupCode*~\n" +
+	"setup_code\x18\x01 \x01(\tR\tsetupCode\"\x1a\n" +
+	"\x18LocalServicePortsRequest\"1\n" +
+	"\x19LocalServicePortsResponse\x12\x14\n" +
+	"\x05ports\x18\x01 \x03(\rR\x05ports*~\n" +
 	"\vDaemonState\x12\x1c\n" +
 	"\x18DAEMON_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aDAEMON_STATE_UNINITIALIZED\x10\x01\x12\x18\n" +
@@ -1053,13 +1136,14 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"\x15NODE_ROLE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10NODE_ROLE_LEADER\x10\x01\x12\x14\n" +
 	"\x10NODE_ROLE_RANKED\x10\x02\x12\x14\n" +
-	"\x10NODE_ROLE_WORKER\x10\x032\xe7\x03\n" +
+	"\x10NODE_ROLE_WORKER\x10\x032\xc1\x04\n" +
 	"\fLocalService\x12U\n" +
 	"\x04Init\x12%.homestead.v1.LocalServiceInitRequest\x1a&.homestead.v1.LocalServiceInitResponse\x12W\n" +
 	"\x04Join\x12%.homestead.v1.LocalServiceJoinRequest\x1a&.homestead.v1.LocalServiceJoinResponse0\x01\x12X\n" +
 	"\x05Leave\x12&.homestead.v1.LocalServiceLeaveRequest\x1a'.homestead.v1.LocalServiceLeaveResponse\x12[\n" +
 	"\x06Status\x12'.homestead.v1.LocalServiceStatusRequest\x1a(.homestead.v1.LocalServiceStatusResponse\x12p\n" +
-	"\rResetPassword\x12..homestead.v1.LocalServiceResetPasswordRequest\x1a/.homestead.v1.LocalServiceResetPasswordResponseB\xab\x01\n" +
+	"\rResetPassword\x12..homestead.v1.LocalServiceResetPasswordRequest\x1a/.homestead.v1.LocalServiceResetPasswordResponse\x12X\n" +
+	"\x05Ports\x12&.homestead.v1.LocalServicePortsRequest\x1a'.homestead.v1.LocalServicePortsResponseB\xab\x01\n" +
 	"\x10com.homestead.v1B\n" +
 	"LocalProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
@@ -1076,7 +1160,7 @@ func file_homestead_v1_local_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_local_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_homestead_v1_local_proto_goTypes = []any{
 	(DaemonState)(0),                          // 0: homestead.v1.DaemonState
 	(NodeRole)(0),                             // 1: homestead.v1.NodeRole
@@ -1094,32 +1178,36 @@ var file_homestead_v1_local_proto_goTypes = []any{
 	(*StatusPeer)(nil),                        // 13: homestead.v1.StatusPeer
 	(*LocalServiceResetPasswordRequest)(nil),  // 14: homestead.v1.LocalServiceResetPasswordRequest
 	(*LocalServiceResetPasswordResponse)(nil), // 15: homestead.v1.LocalServiceResetPasswordResponse
-	(JoinState)(0),                            // 16: homestead.v1.JoinState
-	(*SkewedPair)(nil),                        // 17: homestead.v1.SkewedPair
-	(*timestamppb.Timestamp)(nil),             // 18: google.protobuf.Timestamp
+	(*LocalServicePortsRequest)(nil),          // 16: homestead.v1.LocalServicePortsRequest
+	(*LocalServicePortsResponse)(nil),         // 17: homestead.v1.LocalServicePortsResponse
+	(JoinState)(0),                            // 18: homestead.v1.JoinState
+	(*SkewedPair)(nil),                        // 19: homestead.v1.SkewedPair
+	(*timestamppb.Timestamp)(nil),             // 20: google.protobuf.Timestamp
 }
 var file_homestead_v1_local_proto_depIdxs = []int32{
 	6,  // 0: homestead.v1.LocalServiceJoinResponse.clusters_found:type_name -> homestead.v1.ClustersFound
 	8,  // 1: homestead.v1.LocalServiceJoinResponse.outcome:type_name -> homestead.v1.JoinOutcome
 	7,  // 2: homestead.v1.ClustersFound.clusters:type_name -> homestead.v1.FoundCluster
-	16, // 3: homestead.v1.JoinOutcome.state:type_name -> homestead.v1.JoinState
+	18, // 3: homestead.v1.JoinOutcome.state:type_name -> homestead.v1.JoinState
 	0,  // 4: homestead.v1.LocalServiceStatusResponse.state:type_name -> homestead.v1.DaemonState
 	1,  // 5: homestead.v1.LocalServiceStatusResponse.role:type_name -> homestead.v1.NodeRole
 	13, // 6: homestead.v1.LocalServiceStatusResponse.peers:type_name -> homestead.v1.StatusPeer
-	17, // 7: homestead.v1.LocalServiceStatusResponse.skewed_pairs:type_name -> homestead.v1.SkewedPair
-	18, // 8: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
+	19, // 7: homestead.v1.LocalServiceStatusResponse.skewed_pairs:type_name -> homestead.v1.SkewedPair
+	20, // 8: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
 	2,  // 9: homestead.v1.LocalService.Init:input_type -> homestead.v1.LocalServiceInitRequest
 	4,  // 10: homestead.v1.LocalService.Join:input_type -> homestead.v1.LocalServiceJoinRequest
 	9,  // 11: homestead.v1.LocalService.Leave:input_type -> homestead.v1.LocalServiceLeaveRequest
 	11, // 12: homestead.v1.LocalService.Status:input_type -> homestead.v1.LocalServiceStatusRequest
 	14, // 13: homestead.v1.LocalService.ResetPassword:input_type -> homestead.v1.LocalServiceResetPasswordRequest
-	3,  // 14: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
-	5,  // 15: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
-	10, // 16: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
-	12, // 17: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
-	15, // 18: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
-	14, // [14:19] is the sub-list for method output_type
-	9,  // [9:14] is the sub-list for method input_type
+	16, // 14: homestead.v1.LocalService.Ports:input_type -> homestead.v1.LocalServicePortsRequest
+	3,  // 15: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
+	5,  // 16: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
+	10, // 17: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
+	12, // 18: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
+	15, // 19: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
+	17, // 20: homestead.v1.LocalService.Ports:output_type -> homestead.v1.LocalServicePortsResponse
+	15, // [15:21] is the sub-list for method output_type
+	9,  // [9:15] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
@@ -1144,7 +1232,7 @@ func file_homestead_v1_local_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_local_proto_rawDesc), len(file_homestead_v1_local_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   14,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

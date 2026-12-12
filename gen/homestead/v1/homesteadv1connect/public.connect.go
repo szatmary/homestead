@@ -70,10 +70,6 @@ const (
 	NodesServiceRemoveProcedure = "/homestead.v1.NodesService/Remove"
 	// NodesServiceUpdateProcedure is the procedure name of the NodesService's Update RPC.
 	NodesServiceUpdateProcedure = "/homestead.v1.NodesService/Update"
-	// NodesServiceRunFixProcedure is the procedure name of the NodesService's RunFix RPC.
-	NodesServiceRunFixProcedure = "/homestead.v1.NodesService/RunFix"
-	// NodesServiceFixRunProcedure is the procedure name of the NodesService's FixRun RPC.
-	NodesServiceFixRunProcedure = "/homestead.v1.NodesService/FixRun"
 	// SecretsServiceSetProcedure is the procedure name of the SecretsService's Set RPC.
 	SecretsServiceSetProcedure = "/homestead.v1.SecretsService/Set"
 	// SecretsServiceDeleteProcedure is the procedure name of the SecretsService's Delete RPC.
@@ -663,20 +659,6 @@ var (
 			Procedure:  NodesServiceUpdateProcedure,
 		}
 	})
-	nodesServiceRunFixSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("RunFix"),
-			Procedure:  NodesServiceRunFixProcedure,
-		}
-	})
-	nodesServiceFixRunSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NodesService").Methods().ByName("FixRun"),
-			Procedure:  NodesServiceFixRunProcedure,
-		}
-	})
 )
 
 // NodesServiceClient is a client for the homestead.v1.NodesService service.
@@ -760,34 +742,6 @@ type NodesServiceClient interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
-	// RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
-	// that node (spec §6.13). The node runs the commands that its own latest
-	// Doctor run gives the check (DoctorCheck.run), never commands a request
-	// sends. It runs one fix at a time, and a run goes on to its end whatever
-	// the caller does; FixRun shows it. A node whose Homestead is not root
-	// runs the commands with sudo, which may need the password of the account
-	// the node's Homestead runs as. Access: session: no token allows it.
-	//
-	//   Outcome                                               Code
-	//   the run started; a password is needed; sudo refused   OK, with the outcome
-	//     the password; or a run is going already
-	//   the node has no check of that name; the check         FailedPrecondition
-	//     passes now, or its fix has no commands; or the
-	//     node cannot run it, as one whose Homestead is not
-	//     root and that has no sudo
-	//   sudo failed otherwise, in its own words               Internal
-	//   no APPROVED node has the id                           NotFound
-	//   the node is not connected: "<node> is offline"        Unavailable
-	//   the id is not a canonical UUID                        InvalidArgument
-	//   no valid session or token came with the call          Unauthenticated
-	//   a token came with the call                            PermissionDenied
-	RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error)
-	// FixRun returns an APPROVED node's latest run of a fix, going on or
-	// ended, which the node keeps in memory until its next run or its
-	// daemon's restart. Access: session. NotFound when no APPROVED node has
-	// the id; Unavailable, "<node> is offline", when the node is not
-	// connected; InvalidArgument when the id is not a canonical UUID.
-	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 
 // NewNodesServiceClient constructs a client for the homestead.v1.NodesService service. Multiple
@@ -897,34 +851,6 @@ type NodesServiceHandler interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error)
-	// RunFix runs the fix of one of an APPROVED node's failed Doctor checks on
-	// that node (spec §6.13). The node runs the commands that its own latest
-	// Doctor run gives the check (DoctorCheck.run), never commands a request
-	// sends. It runs one fix at a time, and a run goes on to its end whatever
-	// the caller does; FixRun shows it. A node whose Homestead is not root
-	// runs the commands with sudo, which may need the password of the account
-	// the node's Homestead runs as. Access: session: no token allows it.
-	//
-	//   Outcome                                               Code
-	//   the run started; a password is needed; sudo refused   OK, with the outcome
-	//     the password; or a run is going already
-	//   the node has no check of that name; the check         FailedPrecondition
-	//     passes now, or its fix has no commands; or the
-	//     node cannot run it, as one whose Homestead is not
-	//     root and that has no sudo
-	//   sudo failed otherwise, in its own words               Internal
-	//   no APPROVED node has the id                           NotFound
-	//   the node is not connected: "<node> is offline"        Unavailable
-	//   the id is not a canonical UUID                        InvalidArgument
-	//   no valid session or token came with the call          Unauthenticated
-	//   a token came with the call                            PermissionDenied
-	RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error)
-	// FixRun returns an APPROVED node's latest run of a fix, going on or
-	// ended, which the node keeps in memory until its next run or its
-	// daemon's restart. Access: session. NotFound when no APPROVED node has
-	// the id; Unavailable, "<node> is offline", when the node is not
-	// connected; InvalidArgument when the id is not a canonical UUID.
-	FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error)
 }
 
 // RegisterNodesServiceHandler registers svc as the homestead.v1.NodesService implementation on
@@ -940,8 +866,6 @@ func RegisterNodesServiceHandler(server *connect.Server, svc NodesServiceHandler
 		connect.Method{Spec: nodesServiceRejectSpec(), Handler: adapter.reject},
 		connect.Method{Spec: nodesServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: nodesServiceUpdateSpec(), Handler: adapter.update},
-		connect.Method{Spec: nodesServiceRunFixSpec(), Handler: adapter.runFix},
-		connect.Method{Spec: nodesServiceFixRunSpec(), Handler: adapter.fixRun},
 	)
 }
 
@@ -993,14 +917,6 @@ func (UnimplementedNodesServiceHandler) Remove(context.Context, *v1.NodesService
 
 func (UnimplementedNodesServiceHandler) Update(context.Context, *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.Update is not implemented")
-}
-
-func (UnimplementedNodesServiceHandler) RunFix(context.Context, *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.RunFix is not implemented")
-}
-
-func (UnimplementedNodesServiceHandler) FixRun(context.Context, *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NodesService.FixRun is not implemented")
 }
 
 type nodesServiceClient struct {
@@ -1066,22 +982,6 @@ func (c *nodesServiceClient) Remove(ctx context.Context, req *v1.NodesServiceRem
 func (c *nodesServiceClient) Update(ctx context.Context, req *v1.NodesServiceUpdateRequest) (*v1.NodesServiceUpdateResponse, error) {
 	var res v1.NodesServiceUpdateResponse
 	if err := c.client.CallUnary(ctx, nodesServiceUpdateSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *nodesServiceClient) RunFix(ctx context.Context, req *v1.NodesServiceRunFixRequest) (*v1.NodesServiceRunFixResponse, error) {
-	var res v1.NodesServiceRunFixResponse
-	if err := c.client.CallUnary(ctx, nodesServiceRunFixSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *nodesServiceClient) FixRun(ctx context.Context, req *v1.NodesServiceFixRunRequest) (*v1.NodesServiceFixRunResponse, error) {
-	var res v1.NodesServiceFixRunResponse
-	if err := c.client.CallUnary(ctx, nodesServiceFixRunSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1175,30 +1075,6 @@ func (h nodesServiceHandler) update(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Update(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h nodesServiceHandler) runFix(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NodesServiceRunFixRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RunFix(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h nodesServiceHandler) fixRun(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NodesServiceFixRunRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.FixRun(ctx, &req)
 	if err != nil {
 		return err
 	}

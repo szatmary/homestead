@@ -98,13 +98,14 @@ func (f *fakeSystemd) ReloadContext(ctx context.Context) error { f.reloads++; re
 
 func (f *fakeSystemd) Close() { f.closed = true }
 
-func testEngine(dir string, sd *fakeSystemd) *engine {
-	return &engine{
-		dir: dir,
-		connect: func(context.Context) (systemd, error) {
-			return sd, nil
-		},
-	}
+func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
+	t.Helper()
+	dataDir := t.TempDir()
+	e := newEngine(dataDir)
+	e.dir = dir
+	e.root = t.TempDir()
+	e.connect = func(context.Context) (systemd, error) { return sd, nil }
+	return e
 }
 
 func TestStateReadsProperties(t *testing.T) {
@@ -117,6 +118,7 @@ func TestStateReadsProperties(t *testing.T) {
 			"Unit.ActiveEnterTimestamp": uint64(since.UnixMicro()),
 			"Unit.InvocationID":         []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
 			"Service.NRestarts":         uint32(3),
+			"Service.ExecMainStatus":    int32(125),
 		},
 		"homestead-b.service": {
 			"Unit.LoadState":            "not-found",
@@ -125,17 +127,18 @@ func TestStateReadsProperties(t *testing.T) {
 			"Unit.ActiveEnterTimestamp": uint64(0),
 			"Unit.InvocationID":         make([]byte, 16),
 			"Service.NRestarts":         uint32(0),
+			"Service.ExecMainStatus":    int32(0),
 		},
 	}}
-	e := testEngine(t.TempDir(), sd)
+	e := testEngine(t, t.TempDir(), sd)
 
 	got, err := e.State(context.Background(), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3, InvocationID: invocation}
+	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3, ExitStatus: 125, InvocationID: "0123456789abcdef0123456789abcdef"}
 	if !got.ActiveSince.Equal(want.ActiveSince) || got.Found != want.Found || got.Active != want.Active ||
-		got.Result != want.Result || got.SystemdRestarts != want.SystemdRestarts {
+		got.Result != want.Result || got.SystemdRestarts != want.SystemdRestarts || got.ExitStatus != want.ExitStatus || got.InvocationID != want.InvocationID {
 		t.Errorf("State(a) = %+v, want %+v", got, want)
 	}
 
@@ -157,7 +160,7 @@ func TestStateOfARunningUnitWithNoFile(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{
 		"homestead-a.service": {"Unit.LoadState": "not-found", "Unit.ActiveState": "active"},
 	}}
-	got, err := testEngine(t.TempDir(), sd).State(context.Background(), "a")
+	got, err := testEngine(t, t.TempDir(), sd).State(context.Background(), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +171,7 @@ func TestStateOfARunningUnitWithNoFile(t *testing.T) {
 
 // A unit that systemd has none of is inactive.
 func TestStateOfNoUnitIsInactive(t *testing.T) {
-	got, err := testEngine(t.TempDir(), &fakeSystemd{}).State(context.Background(), "a")
+	got, err := testEngine(t, t.TempDir(), &fakeSystemd{}).State(context.Background(), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +182,7 @@ func TestStateOfNoUnitIsInactive(t *testing.T) {
 
 func TestStartAndRestartUseReplace(t *testing.T) {
 	sd := &fakeSystemd{}
-	e := testEngine(t.TempDir(), sd)
+	e := testEngine(t, t.TempDir(), sd)
 	ctx := context.Background()
 	if err := e.Start(ctx, "a", false); err != nil {
 		t.Fatal(err)
@@ -196,7 +199,7 @@ func TestStartAndRestartUseReplace(t *testing.T) {
 func TestStartDoesNotWait(t *testing.T) {
 	// A fake whose job never finishes: Start must return anyway.
 	sd := &hangingSystemd{}
-	e := testEngine(t.TempDir(), &sd.fakeSystemd)
+	e := testEngine(t, t.TempDir(), &sd.fakeSystemd)
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	done := make(chan error, 1)
 	go func() { done <- e.Start(context.Background(), "a", false) }()
@@ -219,7 +222,7 @@ func (h *hangingSystemd) StartUnitContext(ctx context.Context, name, mode string
 // loadedUnit is the properties of a loaded unit that is active, or failed,
 // as active says, for fakeSystemd.
 func loadedUnit(active, result string) map[string]any {
-	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Unit.InvocationID": make([]byte, 16), "Service.NRestarts": uint32(0)}
+	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Unit.InvocationID": make([]byte, 16), "Service.NRestarts": uint32(0), "Service.ExecMainStatus": int32(0)}
 }
 
 // Remove stops the unit, resets its failed state, and deletes the file. A
@@ -239,7 +242,7 @@ func TestRemoveStopsResetsThenDeletes(t *testing.T) {
 			dir := t.TempDir()
 			put(t, dir, "homestead-a.container", Header+"\n")
 			sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit(tc.active, tc.result)}}
-			e := testEngine(dir, sd)
+			e := testEngine(t, dir, sd)
 			if err := e.Remove(context.Background(), "a"); err != nil {
 				t.Fatal(err)
 			}
@@ -268,7 +271,7 @@ func TestRemoveStopsARunningUnitWithNoFile(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{
 		"homestead-a.service": {"Unit.LoadState": "not-found", "Unit.ActiveState": "active"},
 	}}
-	if err := testEngine(dir, sd).Remove(context.Background(), "a"); err != nil {
+	if err := testEngine(t, dir, sd).Remove(context.Background(), "a"); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"stop homestead-a.service replace", "reset-failed homestead-a.service"}; !slices.Equal(sd.calls, want) {
@@ -282,7 +285,7 @@ func TestRemoveStopsARunningUnitWithNoFile(t *testing.T) {
 // Stop leaves an inactive unit, and one systemd has none of, alone.
 func TestStopLeavesAnInactiveUnitAlone(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("inactive", "success")}}
-	e := testEngine(t.TempDir(), sd)
+	e := testEngine(t, t.TempDir(), sd)
 	for _, name := range []string{"a", "never-loaded"} {
 		if err := e.Stop(context.Background(), name); err != nil {
 			t.Fatal(err)
@@ -306,7 +309,7 @@ func TestRemoveFailsWhenTheResetIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-a.container", Header+"\n")
 	sd := &refusingResetSystemd{fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("failed", "exit-code")}}}
-	e := testEngine(dir, &sd.fakeSystemd)
+	e := testEngine(t, dir, &sd.fakeSystemd)
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	if err := e.Remove(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "reset the failed state of homestead-a.service") {
 		t.Fatalf("Remove = %v, want the refused reset", err)
@@ -320,7 +323,7 @@ func TestRemoveForeignStopsNothing(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-a.container", "[Container]\n")
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": {}}}
-	e := testEngine(dir, sd)
+	e := testEngine(t, dir, sd)
 	if err := e.Remove(context.Background(), "a"); !errors.Is(err, workload.ErrForeignFile) {
 		t.Errorf("error = %v, want ErrForeignFile", err)
 	}
@@ -335,7 +338,7 @@ func TestRemoveForeignStopsNothing(t *testing.T) {
 // for any other.
 func TestRefusalsRunsOneDryRunForEveryContainer(t *testing.T) {
 	dir := t.TempDir()
-	e := testEngine(dir, nil)
+	e := testEngine(t, dir, nil)
 	line := `converting "homestead-a.container": unsupported key 'Memory' in group 'Container' in ` + dir + `/homestead-a.container`
 	e.generatorPath = generatorAt(t, line, 1)
 	refusals, err := e.Refusals(context.Background())
@@ -357,7 +360,7 @@ func TestRefusalsRunsOneDryRunForEveryContainer(t *testing.T) {
 
 // A dry run that fails is Refusals' error.
 func TestRefusalsWithNoGenerator(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
+	e := testEngine(t, t.TempDir(), nil)
 	e.generatorPath = filepath.Join(t.TempDir(), "no-such-generator")
 	if _, err := e.Refusals(context.Background()); err == nil || !strings.Contains(err.Error(), e.generatorPath) {
 		t.Errorf("Refusals = %v, want an error that names %s", err, e.generatorPath)
@@ -367,7 +370,7 @@ func TestRefusalsWithNoGenerator(t *testing.T) {
 func TestWriteRendersAndReload(t *testing.T) {
 	dir := t.TempDir()
 	sd := &fakeSystemd{}
-	e := testEngine(dir, sd)
+	e := testEngine(t, dir, sd)
 	changed, err := e.Write(context.Background(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")})
 	if err != nil || !changed {
 		t.Fatalf("Write = %v, %v", changed, err)
@@ -382,42 +385,60 @@ func TestWriteRendersAndReload(t *testing.T) {
 }
 
 func TestChecksWithoutSystemd(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
+	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
 	e.podmanPath = "homestead-no-such-podman"
+	e.euid = 0 // so that the account check fails too
+	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }
 	checks := e.Checks(context.Background())
-	if len(checks) != 2 {
-		t.Fatalf("checks = %+v, want 2", checks)
-	}
+	var names []string
 	for _, c := range checks {
+		names = append(names, c.Name)
 		if c.OK || c.Found == "" || c.Fix == "" {
 			t.Errorf("check = %+v, want a failure that says what and how to fix", c)
 		}
 	}
-	if checks[1].Name != "systemd" || checks[1].Fix != "containers need systemd as the init system, reachable on the system D-Bus" {
-		t.Errorf("systemd check = %+v", checks[1])
+	if want := []string{"Account", "Starts at boot", "Podman", "systemd", "User namespaces"}; !slices.Equal(names, want) {
+		t.Fatalf("checks = %v, want %v", names, want)
+	}
+	// The fix is a command alone; the other cause is said in what was found.
+	if c := checks[3]; c.Fix != "sudo homestead install" || c.Found != "connect to systemd: no bus; Debian and Ubuntu need dbus-user-session" {
+		t.Errorf("systemd check = %+v", c)
 	}
 }
 
 func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
+	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
-	e.osReleasePath = filepath.Join(t.TempDir(), "os-release")
 	c := e.podmanCheck(context.Background())
-	if c.OK || c.Found != "not installed" || c.Fix != "install Podman 4.4 or later" {
+	if c.OK || c.Found != "not installed" || c.Fix != "install Podman 4.9 or later" {
 		t.Errorf("check = %+v, want not installed with the general fix", c)
 	}
 }
 
-func TestPodmanCheckOSReleaseUnreadableIsSaid(t *testing.T) {
-	e := testEngine(t.TempDir(), nil)
+func TestPodmanCheckMissingOnDebianIsFixedByHomesteadFix(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
-	e.osReleasePath = t.TempDir() // a directory: reading it fails, not with "does not exist"
+	writeRoot(t, e.root, "/etc/os-release", "ID=debian\nVERSION_ID=\"13\"\n")
+	c := e.podmanCheck(context.Background())
+	if c.OK || c.Found != "not installed" || c.Fix != "sudo homestead fix" {
+		t.Errorf("check = %+v, want not installed, fixed by sudo homestead fix", c)
+	}
+}
+
+func TestPodmanCheckOSReleaseUnreadableIsSaid(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	e.podmanPath = "homestead-no-such-podman"
+	// A directory: reading it fails, not with "does not exist".
+	if err := os.MkdirAll(e.rootPath("/etc/os-release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	c := e.podmanCheck(context.Background())
 	if c.OK || c.Found != "not installed" {
 		t.Fatalf("check = %+v, want not installed", c)
 	}
-	if !strings.HasPrefix(c.Fix, "install Podman 4.4 or later; ") || !strings.Contains(c.Fix, "is a directory") {
+	if !strings.HasPrefix(c.Fix, "install Podman 4.9 or later; ") || !strings.Contains(c.Fix, "is a directory") {
 		t.Errorf("Fix = %q, want the general fix and the read error", c.Fix)
 	}
 }
@@ -453,17 +474,110 @@ func TestRealSystemd(t *testing.T) {
 	}
 }
 
-// FailedRun reads the journal of the run with the invocation ID, through the
-// engine's command runner.
-func TestFailedRun(t *testing.T) {
-	f := &fakeRun{out: records("boom\n")}
-	e := &engine{run: f.run}
-	got, err := e.FailedRun(t.Context(), "a", invocation)
-	if err != nil || !slices.Equal(got, []string{"boom"}) {
-		t.Fatalf("FailedRun = %q, %v, want boom", got, err)
+// A State that reads the unit's exit status: 125 is podman's own failure.
+func TestStateReadsExitStatus(t *testing.T) {
+	unit := loadedUnit("failed", "exit-code")
+	unit["Service.ExecMainStatus"] = int32(125)
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": unit}}
+	got, err := testEngine(t, t.TempDir(), sd).State(context.Background(), "a")
+	if err != nil || got.ExitStatus != 125 {
+		t.Errorf("State = %+v, %v; want ExitStatus 125", got, err)
 	}
-	f.err = errors.New("no journal")
-	if _, err := e.FailedRun(t.Context(), "a", invocation); !errors.Is(err, f.err) || !strings.Contains(err.Error(), "homestead-a.service") {
-		t.Errorf("FailedRun = %v, want one wrapping the runner's error and naming the unit", err)
+}
+
+// A definition the allowlist refuses is an error that says so and names the
+// key; the container's earlier file goes, and its unit is stopped.
+func TestWriteRefusesADisallowedDefinition(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-web.container", Header+"\n[Container]\nImage=docker.io/library/nginx\n")
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-web.service": loadedUnit("active", "success")}}
+	e := testEngine(t, dir, sd)
+	_, err := e.Write(context.Background(), workload.Spec{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\nAddCapability=NET_ADMIN\n")})
+	if err == nil || !strings.HasPrefix(err.Error(), "refused on this node:") || !strings.Contains(err.Error(), "AddCapability=") {
+		t.Fatalf("Write = %v, want \"refused on this node:\" naming AddCapability=", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-web.container")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old file after the refused Write: %v, want it gone", err)
+	}
+	if !slices.Contains(sd.calls, "stop homestead-web.service replace") {
+		t.Errorf("calls = %v, want a stop of homestead-web.service", sd.calls)
+	}
+}
+
+// The engine's quadlet directory, its generator and its
+// log directory, which Write creates 0700.
+func TestEngineDirectories(t *testing.T) {
+	e, ok := mustNew(t, "/d").(*engine)
+	if !ok {
+		t.Fatal("New does not return the Linux engine")
+	}
+	if e.dir != "/d/.config/containers/systemd" || e.logDir != "/d/logs" {
+		t.Errorf("dir = %q, logDir = %q", e.dir, e.logDir)
+	}
+	if e.generatorPath != "/usr/lib/systemd/user-generators/podman-user-generator" || !slices.Equal(e.generatorArgs, []string{"--user", "--dryrun"}) {
+		t.Errorf("generator = %q %q", e.generatorPath, e.generatorArgs)
+	}
+
+	data := t.TempDir()
+	w := newEngine(data)
+	w.connect = func(context.Context) (systemd, error) { return &fakeSystemd{}, nil }
+	if _, err := w.Write(context.Background(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\n")}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(data, "logs"))
+	if err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the log directory: %v, %v; want mode 0700", fi, err)
+	}
+}
+
+// Start empties both logs, so that a failure's lines are this run's;
+// Remove deletes both log files.
+func TestStartEmptiesTheRunLog(t *testing.T) {
+	e := testEngine(t, t.TempDir(), &fakeSystemd{})
+	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run, ctr := filepath.Join(e.logDir, "a.podman.log"), filepath.Join(e.logDir, "a.log")
+	for _, f := range []string{run, ctr} {
+		if err := os.WriteFile(f, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.Start(context.Background(), "a", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{run, ctr} {
+		if got, err := os.ReadFile(f); err != nil || len(got) != 0 {
+			t.Errorf("%s after Start = %q, %v; want it empty", filepath.Base(f), got, err)
+		}
+	}
+	put(t, e.dir, "homestead-a.container", Header+"\n")
+	if err := e.Remove(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{run, ctr} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s after Remove: %v, want it gone", f, err)
+		}
+	}
+}
+
+func mustNew(t *testing.T, dataDir string) workload.Engine {
+	t.Helper()
+	e, err := New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestNewRefusesAnOddDataDir(t *testing.T) {
+	for _, dir := range []string{"relative", "/var/lib/home stead", "/var/%h", "/var/lib/../homestead", "/var/lib/homestead/", ""} {
+		if _, err := New(dir); err == nil {
+			t.Errorf("New(%q) = no error, want one", dir)
+		}
+	}
+	if _, err := New("/var/lib/homestead"); err != nil {
+		t.Errorf("New(/var/lib/homestead) = %v", err)
 	}
 }

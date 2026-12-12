@@ -30,6 +30,9 @@ import (
 type workloadsService struct {
 	node Node
 	auth *auth.Service // authenticates a Watch's caller again as it wakes
+	// dataDirs are the directories where Homestead keeps its own files, which
+	// a container may not mount (quadlet.Allow).
+	dataDirs []string
 }
 
 // Create stores the container's definition, only if no container has the
@@ -56,7 +59,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp)}, nil
+	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // Update replaces the container's definition, only if the container is
@@ -99,18 +102,22 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp)}, nil
+	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file. A definition that breaks a rule, or
-// whose Nodes= names a node that is no APPROVED member, is InvalidArgument.
+// whose Nodes= names a node that is no APPROVED member, or that uses a key
+// or value quadlet.Allow refuses, is InvalidArgument.
 // The node check is made here, as the container is saved, and not by
 // records.Check: a node a container names may be removed later, and the
 // record must still be accepted from the other nodes then.
 func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
+		return nil, badDefinition(err)
+	}
+	if err := quadlet.Allow(file, s.dataDirs...); err != nil {
 		return nil, badDefinition(err)
 	}
 	// The node list is read before WriteIf, so a node removed in that window
@@ -173,15 +180,18 @@ func (s workloadsService) Move(ctx context.Context, req *pb.WorkloadsServiceMove
 }
 
 // FieldsFromFile reads the fields out of the file; problems with it are
-// part of the answer.
-func (workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
+// part of the answer, and so are the lines Homestead ignores.
+func (s workloadsService) FieldsFromFile(_ context.Context, req *pb.WorkloadsServiceFieldsFromFileRequest) (*pb.WorkloadsServiceFieldsFromFileResponse, error) {
 	f, settings, err := quadlet.FieldsFromFile([]byte(req.GetFile()))
+	if err == nil {
+		err = quadlet.Allow([]byte(req.GetFile()), s.dataDirs...)
+	}
 	if problems, ok := problemsOf(err); ok {
 		return &pb.WorkloadsServiceFieldsFromFileResponse{Problems: problems}, nil
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings)}, nil
+	return &pb.WorkloadsServiceFieldsFromFileResponse{Fields: fieldsMessage(f), FileOnly: settingsOf(settings), Ignored: problemMessages(quadlet.Ignored([]byte(req.GetFile())))}, nil
 }
 
 // FileFromFields makes the file for the fields, editing current_file if one
@@ -194,7 +204,7 @@ func (workloadsService) FileFromFields(_ context.Context, req *pb.WorkloadsServi
 	} else if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceFileFromFieldsResponse{File: string(file)}, nil
+	return &pb.WorkloadsServiceFileFromFieldsResponse{File: string(file), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // List returns the containers as this node sees them.
@@ -365,6 +375,7 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
 		OpenPorts: openPortsOf(f.Ports),
+		Ignored:   problemMessages(quadlet.Ignored(w.Rec.GetFile())),
 	}, nil
 }
 
@@ -477,10 +488,16 @@ func problemsOf(err error) (problems []*pb.WorkloadProblem, ok bool) {
 	if !ok {
 		return nil, false
 	}
+	return problemMessages(ps), true
+}
+
+// problemMessages returns ps as the API reports them.
+func problemMessages(ps quadlet.Problems) []*pb.WorkloadProblem {
+	var messages []*pb.WorkloadProblem
 	for _, p := range ps {
-		problems = append(problems, &pb.WorkloadProblem{Line: uint32(p.Line), Message: p.Message})
+		messages = append(messages, &pb.WorkloadProblem{Line: uint32(p.Line), Message: p.Message})
 	}
-	return problems, true
+	return messages
 }
 
 // settingsOf returns settings, the lines only in a file, as the API reports

@@ -954,7 +954,7 @@ func TestChecksChangeIsNoTableChange(t *testing.T) {
 	if closed(changed) {
 		t.Fatal("a heartbeat that changed only Checks and Workloads fired OnChange")
 	}
-	if p, _ := tb.Peer(a); len(p.Checks) != 3 || len(p.Workloads) != 5 {
+	if p, _ := tb.Peer(a); len(p.Checks) != 4 || len(p.Workloads) != 5 {
 		t.Fatalf("the table did not keep the new report: %+v", p)
 	}
 }

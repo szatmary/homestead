@@ -152,6 +152,10 @@ export class WorkloadDraft {
   // anything, the file has no fields, and the Form tab says to fix the file
   // first.
   fileProblems = $state.raw<readonly WorkloadProblem[]>([]);
+  // The lines of the file that Homestead ignores, with a note for each, as the
+  // file was last read, or as the API gave them for the stored container or the
+  // file the fields made. Not problems: they never stop a save.
+  ignored = $state.raw<readonly WorkloadProblem[]>([]);
   // What is wrong with the fields, as they were last written to a file.
   // While there is anything, the file is the last one written from fields
   // with none.
@@ -225,12 +229,19 @@ export class WorkloadDraft {
   }
 
   // Starts again from a stored container: its file, and the fields and the
-  // settings only in the file that the API read from it.
-  load(file: string, fields: WorkloadFields, fileOnly: readonly WorkloadSetting[]): void {
+  // settings only in the file and the lines Homestead ignores, that the API
+  // read from it.
+  load(
+    file: string,
+    fields: WorkloadFields,
+    fileOnly: readonly WorkloadSetting[],
+    ignored: readonly WorkloadProblem[],
+  ): void {
     this.#replaced();
     this.file = file;
     this.form = formOf(fields);
     this.fileOnly = fileOnly;
+    this.ignored = ignored;
     this.dirty = false;
   }
 
@@ -300,6 +311,7 @@ export class WorkloadDraft {
     this.edited = null;
     this.fileProblems = [];
     this.formProblems = [];
+    this.ignored = [];
     this.error = null;
   }
 
@@ -336,6 +348,7 @@ export class WorkloadDraft {
     if (!this.#current(revision)) return;
     this.fileProblems = answer.problems;
     this.formProblems = [];
+    this.ignored = answer.ignored;
     if (answer.problems.length === 0) {
       this.form = formOf(required(answer.fields, "the fields of a file with no problems"));
       this.fileOnly = answer.fileOnly;
@@ -355,7 +368,10 @@ export class WorkloadDraft {
     const answer = await this.#client.fileFromFields({ fields, currentFile: this.file });
     if (!this.#current(revision)) return;
     this.formProblems = answer.problems;
-    if (answer.problems.length === 0) this.file = answer.file;
+    if (answer.problems.length === 0) {
+      this.file = answer.file;
+      this.ignored = answer.ignored;
+    }
     this.edited = null;
   }
 

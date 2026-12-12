@@ -1,2 +1,2 @@
-Loading source unit file /etc/containers/systemd/homestead-whoami.container
+Loading source unit file /var/lib/homestead/.config/containers/systemd/homestead-whoami.container
 Warning: homestead-whoami.container specifies an image name that is not a fully qualified image name: whoami

@@ -1,18 +1,34 @@
 <!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
      needs to run containers. Nodes with a failed check come first. A failure
-     shows its fix as text to copy; a note shows what it says as plain text.
-     An offline node shows only that it is offline: its last results are
+     shows its fix, and a fix typed at the node says on which node, with a
+     button that copies it; a note shows what it says as plain text. An
+     offline node shows only that it is offline: its last results are
      stale. -->
 <script lang="ts">
-  import type { Client } from "@connectrpc/connect";
-  import FixRun from "../components/FixRun.svelte";
-  import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { problemsOf } from "../lib/doctor";
   import { offline, version } from "../lib/format";
+  import { errorText } from "../lib/outcomes";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
 
-  let { store, nodes: nodesClient }: { store: ClusterStore; nodes: Client<typeof NodesService> } = $props();
+  let { store }: { store: ClusterStore } = $props();
+
+  // The two fixes typed at the node, by a person with sudo (doctor.FixCommand
+  // and doctor.InstallCommand). The page copies its own text of one, and only
+  // for a fix that is exactly it: never other text a node sent.
+  const TYPED_AT_NODE = ["sudo homestead fix", "sudo homestead install"];
+
+  // What the last Copy said, by the node and check it was for.
+  let copyNote = $state<{ key: string; text: string } | null>(null);
+
+  async function copy(key: string, fix: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(fix);
+      copyNote = { key, text: "Copied." };
+    } catch (err) {
+      copyNote = { key, text: `Could not copy: ${errorText(err)}` };
+    }
+  }
 
   // The problems of a node that reports: none for an offline node.
   const failing = (node: HeldNode): boolean => node.connected && problemsOf(node).length > 0;
@@ -40,7 +56,7 @@
       <ul>
         <!-- Unkeyed: the names come from the node, which the page does not
              trust to keep them apart. -->
-        {#each node.checks as check}
+        {#each node.checks as check, i}
           <li>
             {#if check.note}
               <span class="mark note" role="img" aria-label="note">i</span>
@@ -54,9 +70,24 @@
             {#if check.note}
               <bdi class="says">{check.fix}</bdi>
             {:else if !check.ok}
+              {#if check.containers.length > 0}
+                <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
+              {/if}
               <code class="fix">{check.fix}</code>
+              {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
+              {#if command}
+                {@const key = `${node.id}/${i}`}
+                <div class="copy">
+                  <span>on <bdi>{node.name}</bdi></span>
+                  <button
+                    type="button"
+                    aria-label={`Copy the ${check.name} fix for ${node.name}`}
+                    onclick={() => copy(key, command)}>Copy</button
+                  >
+                  {#if copyNote?.key === key}<span role="status">{copyNote.text}</span>{/if}
+                </div>
+              {/if}
             {/if}
-            <FixRun nodes={nodesClient} {node} {check} />
           </li>
         {/each}
       </ul>
@@ -135,6 +166,18 @@
 
   .says {
     grid-column: 3;
+  }
+
+  .affects {
+    grid-column: 3;
+  }
+
+  .copy {
+    grid-column: 3;
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    color: var(--muted);
   }
 
   /* One click selects the whole fix, to copy. */

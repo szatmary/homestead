@@ -1,15 +1,18 @@
 package service
 
 import (
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-// These tests read the units' text alone: Install and Uninstall change the
-// machine's services, and run only on a machine whose owner said so.
+// These tests read the units' text, and check the binary Install refuses
+// (checkBinary). install_linux_test.go and install_darwin_test.go run Install
+// and Uninstall on a temporary root, with a fake Run.
 
 // unitTexts are the two units, each with its golden file and the data
 // directory it is checked with: the default of its system
@@ -20,14 +23,14 @@ var unitTexts = []struct {
 	golden  string
 	dataDir string
 }{
-	{"linux", systemdUnit, "testdata/homestead.service", "/var/lib/homestead"},
+	{"linux", func(binaryPath, dataDir string) string { return systemdUnit(binaryPath, dataDir, 999) }, "testdata/homestead.service", "/var/lib/homestead"},
 	{"darwin", launchdPlist, "testdata/org.homestead.daemon.plist", "/Library/Application Support/Homestead"},
 }
 
-// Each system's unit runs `homestead daemon --data-dir <dir>` as root, at
-// boot, after the network is up, and again whenever it stops: on macOS with
-// --log-file, and its stderr in a crash log of its own. unitFile is this
-// system's.
+// Each system's unit runs `homestead daemon --data-dir <dir>` as the
+// homestead account, at boot, after the network is up, and again whenever it
+// stops: on macOS with --log-file, and its stderr in a crash log of its own.
+// The Linux golden file is the unit for the user ID 999.
 func TestUnitFileContents(t *testing.T) {
 	for _, c := range unitTexts {
 		t.Run(c.goos, func(t *testing.T) {
@@ -38,12 +41,19 @@ func TestUnitFileContents(t *testing.T) {
 			if got := c.text("/usr/local/bin/homestead", c.dataDir); got != string(want) {
 				t.Errorf("the %s unit is\n%s\nwant %s:\n%s", c.goos, got, c.golden, want)
 			}
-			if c.goos == runtime.GOOS {
-				if got := unitFile("/usr/local/bin/homestead", c.dataDir); got != string(want) {
-					t.Errorf("unitFile on %s is\n%s\nwant %s:\n%s", runtime.GOOS, got, c.golden, want)
-				}
-			}
 		})
+	}
+}
+
+// The unit takes none of the hardening that the daemon's containers cannot
+// live under (spec §7.1): their rootless Podman needs the account's own
+// namespaces, mounts and temporary files.
+func TestUnitHasNoHardening(t *testing.T) {
+	unit := systemdUnit("/usr/local/bin/homestead", "/var/lib/homestead", 999)
+	for _, key := range []string{"NoNewPrivileges", "ProtectSystem", "ReadWritePaths", "PrivateTmp"} {
+		if strings.Contains(unit, key) {
+			t.Errorf("the unit holds %s:\n%s", key, unit)
+		}
 	}
 }
 
@@ -57,13 +67,94 @@ func TestUnitFileQuotesPaths(t *testing.T) {
 		text func(binaryPath, dataDir string) string
 		want string
 	}{
-		{"linux", systemdUnit, `ExecStart="/opt/my \"tools\"/homestead" daemon --data-dir "/srv/100%%/$$HOME&<data>\\"` + "\n"},
+		{"linux", func(binaryPath, dataDir string) string { return systemdUnit(binaryPath, dataDir, 999) }, `ExecStart="/opt/my \"tools\"/homestead" daemon --data-dir "/srv/100%%/$$HOME&<data>\\"` + "\n"},
 		{"darwin", launchdPlist, "\t\t<string>/opt/my &#34;tools&#34;/homestead</string>\n\t\t<string>daemon</string>\n\t\t<string>--data-dir</string>\n\t\t<string>/srv/100%/$HOME&amp;&lt;data&gt;\\</string>\n"},
 	} {
 		if got := c.text(binary, dataDir); !strings.Contains(got, c.want) {
 			t.Errorf("the %s unit for %q and %q is\n%s\nwant it to hold\n%s", c.goos, binary, dataDir, got, c.want)
 		}
 	}
+}
+
+// symlinkTrap is what a daemon that was taken over could leave in its data
+// directory, which its account owns, for root to follow:
+// .config/containers/containers.conf, a symlink to a file of root's outside
+// the directory.
+type symlinkTrap struct {
+	dataDir string            // the data directory, under the host's root
+	target  string            // the file the symlink points to
+	before  map[string]string // what the data directory held, as tree reads it
+}
+
+const targetText = "root's file\n"
+
+func setSymlinkTrap(t *testing.T, h Host, dataDir string) symlinkTrap {
+	t.Helper()
+	dir := filepath.Join(h.path(dataDir), ".config", "containers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := h.path("/target")
+	if err := os.WriteFile(target, []byte(targetText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "containers.conf")); err != nil {
+		t.Fatal(err)
+	}
+	return symlinkTrap{dataDir: dataDir, target: target, before: tree(t, h.path(dataDir))}
+}
+
+// check fails t if install changed anything in the data directory, or the
+// file the symlink points to, or ran a command that names a path in the
+// directory.
+func (s symlinkTrap) check(t *testing.T, h Host, commands []string) {
+	t.Helper()
+	if after := tree(t, h.path(s.dataDir)); !maps.Equal(after, s.before) {
+		t.Errorf("the data directory held\n%v\nbefore install, and\n%v\nafter", s.before, after)
+	}
+	if text, err := os.ReadFile(s.target); err != nil || string(text) != targetText {
+		t.Errorf("the symlink's target holds %q (%v), want %q", text, err, targetText)
+	}
+	for _, c := range commands {
+		if strings.Contains(c, s.dataDir+"/") {
+			t.Errorf("ran %q, which names a path in the data directory", c)
+		}
+	}
+}
+
+// tree describes each entry in dir, symlinks unfollowed, by its path: its
+// mode, and a symlink's target or a file's content.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var what []byte
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			what = []byte(target)
+		case info.Mode().IsRegular():
+			if what, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+		entries[path] = fmt.Sprintf("%v %q", info.Mode(), what)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 // binaryIn makes a homestead binary in a directory of its own inside a
@@ -101,10 +192,10 @@ func binaryIn(t *testing.T) string {
 	return path
 }
 
-// Install runs the binary as root, so it refuses one that group or others
+// Install and fix run the binary as root, so Install refuses one that group or others
 // may write, or that lies in a directory they may write, where they could
 // put another in its place: the error names the path. The checks are made
-// on the binary alone (checkBinary): Install itself is never run here.
+// on the binary alone (checkBinary).
 func TestInstallRefusesAWritableBinary(t *testing.T) {
 	if err := checkBinary(binaryIn(t)); err != nil {
 		t.Fatalf("a binary only its owner may write, in such a directory, is refused: %v", err)

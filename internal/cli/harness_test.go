@@ -32,7 +32,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
-	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
@@ -109,7 +108,6 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		GPU:        gpu,
 		Engine:     workloadtest.New(c),
 		Registry:   noRegistry{},
-		FixAccount: fixrun.Account{Root: true, Name: "root"},
 		Log:        slog.New(slog.DiscardHandler),
 	}
 }
@@ -525,13 +523,16 @@ func stubDaemon(t *testing.T, local stubLocal) string {
 
 // stubLocal is the LocalService of stubDaemon: its Leave answers as leave
 // says; its Join sends join, and then waits for the caller to go away; and
-// its Status reports states, one a call, and the last of them from then on.
+// its Status reports states, one a call, and the last of them from then on;
+// and its Ports lists ports, or fails with portsErr.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
 	leave    func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
 	join     []*pb.LocalServiceJoinResponse
 	states   []pb.DaemonState
 	statuses *atomic.Int32 // the Status calls taken
+	ports    []uint32      // what Ports lists
+	portsErr error         // what Ports fails with, if anything
 }
 
 // sendsCode is what the Join of a stubLocal sends that is waiting for its
@@ -555,6 +556,13 @@ func (s stubLocal) Join(ctx context.Context, _ *pb.LocalServiceJoinRequest, stre
 func (s stubLocal) Status(context.Context, *pb.LocalServiceStatusRequest) (*pb.LocalServiceStatusResponse, error) {
 	n := int(s.statuses.Add(1))
 	return &pb.LocalServiceStatusResponse{State: s.states[min(n, len(s.states))-1]}, nil
+}
+
+func (s stubLocal) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.LocalServicePortsResponse, error) {
+	if s.portsErr != nil {
+		return nil, s.portsErr
+	}
+	return &pb.LocalServicePortsResponse{Ports: s.ports}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

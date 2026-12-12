@@ -1,1 +1,1 @@
-quadlet-generator[812]: error loading "/etc/containers/systemd/homestead-whoami.container", file contains line 1: "Imagee=whoami": invalid line
+quadlet-generator[812]: error loading "/var/lib/homestead/.config/containers/systemd/homestead-whoami.container", file contains line 1: "Imagee=whoami": invalid line

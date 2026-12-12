@@ -17,8 +17,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"os/user"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 	"time"
@@ -30,7 +30,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery"
-	"github.com/szatmary/homestead/internal/fixrun"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -66,14 +65,28 @@ func run(args []string) int {
 // toolEnv is the command-line tool's Env, from this process: the system's
 // data directory, the user's config directory, which the tool asks
 // os.UserConfigDir for when a command needs it (cli.Env), the network, on
-// which a .local name is resolved by mDNS (discovery.Dialer), and whether
-// standard input is a terminal.
+// which a .local name is resolved by mDNS (discovery.Dialer), whether
+// standard input is a terminal, whether this is Linux, whether this is root,
+// and how homestead fix runs commands and looks at the machine.
 func toolEnv() cli.Env {
 	return cli.Env{
 		DataDir:    nodefiles.DefaultDir(),
 		Dialer:     discovery.NewDialer(),
 		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
+		Linux:      runtime.GOOS == "linux",
+		Root:       os.Geteuid() == 0,
+		Run:        runCommand,
+		ReadFile:   os.ReadFile,
+		LookPath:   exec.LookPath,
 	}
+}
+
+// runCommand runs the command that args is, with its output on out, and
+// returns its error.
+func runCommand(ctx context.Context, args []string, out io.Writer) error {
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // parse parses args, the arguments of command, one of the node's own
@@ -156,9 +169,9 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	account, err := fixAccount()
+	engine, err := podman.New(dataDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("set up the container engine: %w", err)
 	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
@@ -171,9 +184,8 @@ func runDaemon(args []string) (err error) {
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Discoverer: lan,
 		GPU:        nodeinfo.DetectGPU(),
-		Engine:     podman.New(),
+		Engine:     engine,
 		Registry:   &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
-		FixAccount: account,
 		Log:        log,
 	})
 	if err != nil {
@@ -184,28 +196,15 @@ func runDaemon(args []string) (err error) {
 	return d.Run(ctx)
 }
 
-// fixAccount returns the account this daemon runs as, which says how a
-// Doctor fix's commands run (daemon.Config.FixAccount): whether it is root,
-// its name, and the path of the machine's sudo, "" if it has none.
-func fixAccount() (fixrun.Account, error) {
-	u, err := user.Current()
-	if err != nil {
-		return fixrun.Account{}, fmt.Errorf("find the account this daemon runs as: %w", err)
-	}
-	sudo, err := exec.LookPath("sudo")
-	if errors.Is(err, exec.ErrNotFound) {
-		sudo = ""
-	} else if err != nil {
-		return fixrun.Account{}, fmt.Errorf("look for sudo: %w", err)
-	}
-	return fixrun.Account{Root: os.Geteuid() == 0, Name: u.Username, Sudo: sudo}, nil
-}
-
-// install is `homestead install`: it makes this binary's daemon the system
-// service, with the data directory that --data-dir names.
+// install is `homestead install`: it sets up the homestead account, and makes
+// this binary's daemon the system service, run as that account, with the data
+// directory that --data-dir names.
 func install(args []string) error {
 	var dataDir string
 	if err := parse("install", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+		return err
+	}
+	if err := checkRoot("install"); err != nil {
 		return err
 	}
 	dataDir, err := filepath.Abs(dataDir)
@@ -219,14 +218,38 @@ func install(args []string) error {
 	if binary, err = filepath.EvalSymlinks(binary); err != nil {
 		return fmt.Errorf("find this binary: %w", err)
 	}
-	return service.Install(binary, dataDir)
+	return service.Install(context.Background(), systemHost(), binary, dataDir)
 }
 
 // uninstall is `homestead uninstall`: it removes the system service, and
-// leaves the data directory.
+// leaves the account and the data directory, its home, and says how to
+// remove them.
 func uninstall(args []string) error {
 	if err := parse("uninstall", args, func(*flag.FlagSet) {}); err != nil {
 		return err
 	}
-	return service.Uninstall()
+	if err := checkRoot("uninstall"); err != nil {
+		return err
+	}
+	return service.Uninstall(context.Background(), systemHost())
+}
+
+// checkRoot refuses command unless it runs as root, which alone may change
+// the machine's accounts and services.
+func checkRoot(command string) error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("homestead %s changes the machine's accounts and services, and must run as root: run it with sudo", command)
+	}
+	return nil
+}
+
+// systemHost is this machine, as service changes it: its own paths, its
+// commands, and this process's standard output.
+func systemHost() service.Host {
+	return service.Host{
+		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		},
+		Out: os.Stdout,
+	}
 }

@@ -8,13 +8,16 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -26,12 +29,13 @@ const (
 
 	versionTimeout = 10 * time.Second
 
-	// generatorPath is Podman's quadlet generator, on every Podman checked.
-	generatorPath = "/usr/lib/systemd/system-generators/podman-system-generator"
+	// userGeneratorPath is Podman's quadlet generator for a user's manager.
+	userGeneratorPath = "/usr/lib/systemd/user-generators/podman-user-generator"
 	// dryRunTimeout bounds the generator's dry run.
 	dryRunTimeout = 30 * time.Second
 
-	systemdFix = "containers need systemd as the init system, reachable on the system D-Bus"
+	// portStartPath says the lowest port a process without root may listen on.
+	portStartPath = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
 )
 
 // systemd is the part of go-systemd's *dbus.Conn that the engine uses, so
@@ -48,42 +52,67 @@ type systemd interface {
 	Close()
 }
 
-// engine is Podman with systemd on this node.
+// engine is Podman with systemd on this node, in the manager of the homestead
+// account.
 type engine struct {
-	dir           string // where the quadlet files are
-	podmanPath    string // the podman command
-	osReleasePath string // the file that says which OS this is
-	generatorPath string // Podman's quadlet generator
-	// run runs a command, as journalctl for failedRun.
-	run runner
-	// connect opens a connection to systemd's manager. A connection is made
-	// for each call that needs one, so a systemd that restarts is no problem.
-	connect func(ctx context.Context) (systemd, error)
+	dir string // where the quadlet files are: the account's
+	// connect opens a connection to the account's manager, by the session bus
+	// address that its unit sets. A connection is made for each call that
+	// needs one, so a systemd that restarts is no problem.
+	connect       func(ctx context.Context) (systemd, error)
+	generatorPath string   // Podman's quadlet generator for the account's manager
+	generatorArgs []string // its arguments: --user --dryrun
+	logDir        string   // where the container logs are
+
+	dataDir    string // the homestead account's home
+	podmanPath string // the podman command
+
+	// root is the prefix of the system files the checks read: "" on a node, a
+	// temporary directory in a test.
+	root       string
+	euid       int    // the effective user ID of this process
+	account    string // the user name of this process: the homestead account
+	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
+	// run runs a command and returns what it wrote to stdout and stderr.
+	run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// lookPath finds a command on the path, as exec.LookPath.
+	lookPath func(file string) (string, error)
 }
 
-// New returns the engine for this OS: Podman with systemd, which connects to
-// the system bus on each call that needs it.
-func New() workload.Engine {
+// New returns the engine for this OS: Podman with systemd, in the manager of
+// the homestead account whose home is dataDir, which connects to its bus on
+// each call that needs it. It is an error if dataDir is not an absolute,
+// clean path of letters, digits, "/", ".", "_" and "-".
+func New(dataDir string) (workload.Engine, error) {
+	if err := validateDataDir(dataDir); err != nil {
+		return nil, err
+	}
+	u, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("find the user this process runs as: %w", err)
+	}
+	e := newEngine(dataDir)
+	e.account, e.accountUID = u.Username, u.Uid
+	return e, nil
+}
+
+func newEngine(dataDir string) *engine {
 	return &engine{
-		dir:           Dir,
-		podmanPath:    "podman",
-		osReleasePath: "/etc/os-release",
-		generatorPath: generatorPath,
-		run:           runCommand,
+		dir: filepath.Join(dataDir, ".config", "containers", "systemd"),
 		connect: func(ctx context.Context) (systemd, error) {
-			return dbus.NewSystemConnectionContext(ctx)
+			return dbus.NewUserConnectionContext(ctx)
 		},
+		generatorPath: userGeneratorPath,
+		generatorArgs: []string{"--user", "--dryrun"},
+		logDir:        logDir(dataDir),
+		dataDir:       dataDir,
+		podmanPath:    "podman",
+		euid:          os.Geteuid(),
+		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		},
+		lookPath: exec.LookPath,
 	}
-}
-
-// runCommand runs the command and returns its standard output. A command
-// that fails gives an error with what it wrote to standard error.
-func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
-	}
-	return out, err
 }
 
 // withSystemd runs fn on a connection to systemd, and closes it.
@@ -99,7 +128,13 @@ func (e *engine) withSystemd(ctx context.Context, fn func(systemd) error) error 
 func unitName(name string) string { return filePrefix + name + ".service" }
 
 func (e *engine) Checks(ctx context.Context) []doctor.Check {
-	return []doctor.Check{e.podmanCheck(ctx), e.systemdCheck(ctx)}
+	return []doctor.Check{
+		e.accountCheck(),
+		e.startsAtBootCheck(),
+		e.podmanCheck(ctx),
+		e.systemdCheck(ctx),
+		e.userNamespacesCheck(ctx),
+	}
 }
 
 func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
@@ -108,7 +143,7 @@ func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
 	out, runErr := exec.CommandContext(ctx, e.podmanPath, "--version").Output()
 	// A node without an os-release is "elsewhere", which gets the general
 	// fix; one whose os-release cannot be read says why.
-	osRelease, err := os.ReadFile(e.osReleasePath)
+	osRelease, err := os.ReadFile(e.rootPath("/etc/os-release"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		c := podmanCheck(string(out), runErr, nil)
 		if !c.OK && c.Found == "not installed" {
@@ -127,8 +162,10 @@ func (e *engine) systemdCheck(ctx context.Context) doctor.Check {
 		return err
 	})
 	if err != nil {
-		c.Found = err.Error()
-		c.Fix = systemdFix
+		// Install sets up the account's manager; its bus comes from a
+		// package, which install does not add.
+		c.Found = err.Error() + "; Debian and Ubuntu need dbus-user-session"
+		c.Fix = doctor.InstallCommand
 		return c
 	}
 	c.OK = true
@@ -140,11 +177,40 @@ func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
+// Write writes the container's file, with the engine's keys (render), once
+// the definition passes the allowlist. One that does not is refused: the
+// container's earlier file is removed, as Remove does, so that it does not go
+// on running a definition the node would now refuse.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
-	return writeFile(e.dir, s.Name, render(s.Quadlet))
+	if err := quadlet.Allow(s.Quadlet, e.dataDir); err != nil {
+		refused := fmt.Errorf("refused on this node: %w", err)
+		if rerr := e.Remove(ctx, s.Name); rerr != nil {
+			return false, errors.Join(refused, rerr)
+		}
+		return false, refused
+	}
+	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
+		return false, fmt.Errorf("create %s: %w", e.logDir, err)
+	}
+	return writeFile(e.dir, s.Name, render(s.Quadlet, s.Name, e.dataDir))
 }
 
+// Remove stops the container's unit, deletes its file and its two log files.
 func (e *engine) Remove(ctx context.Context, name string) error {
+	if err := e.remove(ctx, name); err != nil {
+		return err
+	}
+	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", filepath.Base(path), err)
+		}
+	}
+	return nil
+}
+
+// remove stops the container's unit and deletes its file, if Homestead wrote
+// it.
+func (e *engine) remove(ctx context.Context, name string) error {
 	if _, err := ownFile(filepath.Join(e.dir, fileName(name))); err != nil {
 		return err // not Homestead's: its unit is not either
 	}
@@ -205,7 +271,18 @@ func (e *engine) Reload(ctx context.Context) error {
 	})
 }
 
+// Start empties the container's two logs, so that what they hold is of this
+// run alone (conmon appends to the container's log), then starts the unit, or
+// restarts it if restart is true.
 func (e *engine) Start(ctx context.Context, name string, restart bool) error {
+	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", e.logDir, err)
+	}
+	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return fmt.Errorf("empty %s: %w", filepath.Base(path), err)
+		}
+	}
 	return e.withSystemd(ctx, func(s systemd) error {
 		verb, job := "start", s.StartUnitContext
 		if restart {
@@ -230,10 +307,11 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 }
 
 // unitState reads a unit. LoadState, ActiveState, ActiveEnterTimestamp and
-// InvocationID are of systemd's Unit interface; Result and NRestarts are of its Service
-// interface. A unit that systemd has none of is inactive. A unit with no
-// file, as after the generator refused a changed one, may still run: only
-// its ActiveState is read, since it has no Service interface.
+// InvocationID are of systemd's Unit interface; Result, NRestarts and
+// ExecMainStatus are of its Service interface. A unit that systemd has none
+// of is inactive. A unit with no file, as after the generator refused a
+// changed one, may still run: only its ActiveState is read, since it has no
+// Service interface.
 func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState, error) {
 	var st workload.UnitState
 	load, err := property[string](ctx, s, unit, "Unit", "LoadState")
@@ -271,23 +349,41 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 		return st, err
 	}
 	st.SystemdRestarts = int(restarts)
+	status, err := property[int32](ctx, s, unit, "Service", "ExecMainStatus")
+	if err != nil {
+		return st, err
+	}
+	st.ExitStatus = int(status)
 	return st, nil
 }
 
-// FailedRun reads the journal of the run of the container's unit with the
-// invocation ID (spec §5.11).
-func (e *engine) FailedRun(ctx context.Context, name, invocation string) ([]string, error) {
-	lines, err := failedRun(ctx, e.run, invocation)
+// FailedRun reads the logs of the container's last run, by the exit status of
+// its unit (spec §5.11).
+func (e *engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error) {
+	lines, err := failedRun(e.logDir, name, exitStatus)
 	if err != nil {
 		return nil, fmt.Errorf("read why %s failed: %w", unitName(name), err)
 	}
 	return lines, nil
 }
 
+// PortStart reads the lowest port that a process without root may listen on.
+func (e *engine) PortStart(ctx context.Context) (uint16, error) {
+	text, err := os.ReadFile(portStartPath)
+	if err != nil {
+		return 0, fmt.Errorf("read the lowest unprivileged port: %w", err)
+	}
+	port, err := strconv.ParseUint(strings.TrimSpace(string(text)), 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("read the lowest unprivileged port from %s: %w", portStartPath, err)
+	}
+	return uint16(port), nil
+}
+
 // Refusals runs the generator's dry run once, and picks the reason for each
 // container's file out of what it says (spec §6.12).
 func (e *engine) Refusals(ctx context.Context) (workload.Refusals, error) {
-	stderr, err := dryRun(ctx, e.generatorPath, dryRunTimeout)
+	stderr, err := dryRun(ctx, e.generatorPath, e.generatorArgs, dryRunTimeout)
 	if err != nil {
 		return nil, err
 	}

@@ -256,14 +256,6 @@ func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*p
 	panic("membership test: a Runner sends only heartbeats, but it called IssueSetupCode")
 }
 
-func (clientFunc) RunFix(context.Context, *pb.RunFixRequest) (*pb.RunFixResponse, error) {
-	panic("membership test: a Runner sends only heartbeats, but it called RunFix")
-}
-
-func (clientFunc) FixRun(context.Context, *pb.FixRunRequest) (*pb.FixRunResponse, error) {
-	panic("membership test: a Runner sends only heartbeats, but it called FixRun")
-}
-
 // handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names. The network has
 // no remote addresses, so it learns none from the call.

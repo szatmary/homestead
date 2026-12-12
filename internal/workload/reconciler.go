@@ -38,7 +38,12 @@ const ReloadLimit = time.Minute
 const (
 	callList   = "listing this node's containers"
 	callReload = "reloading the engine"
+	// callPortStart: a failure is taken as the default limit, 1024.
+	callPortStart = "reading the lowest port this node may listen on"
 )
+
+// defaultPortStart is the lowest unprivileged port when the node cannot say.
+const defaultPortStart = 1024
 
 // Reconciler runs this node's containers through its Engine, and reports
 // the state of each (spec §6.4). Its inputs are the containers the node is
@@ -98,13 +103,13 @@ type container struct {
 	// the unit too, so finding it ends the container's, and a later refusal
 	// is read afresh (spec §6.12).
 	refusal *Refusal
-	// failure is the journal of the failed run last read, so that each run is
+	// failure is the log of the failed run last read, so that each run is
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
 }
 
-// failure is the journal of one run of a container's unit that failed.
+// failure is the log of one run of a container's unit that failed.
 type failure struct {
 	invocation string // the run's invocation ID
 	detail     string // Status.Detail for it
@@ -137,12 +142,49 @@ func (r *Reconciler) SetList(specs []Spec) {
 }
 
 // SetChecks sets the Doctor's latest checks, and calls for a pass. A check
-// that failed, a note included, blocks every container (doctor.Blocking).
+// that failed, a note included, blocks every container, unless it names
+// containers (doctor.Blocking).
 func (r *Reconciler) SetChecks(checks []doctor.Check) {
 	r.mu.Lock()
 	r.checks, r.checked = slices.Clone(checks), true
 	r.mu.Unlock()
 	r.wake()
+}
+
+// Ports returns the host ports the current list publishes, sorted, each
+// once.
+func (r *Reconciler) Ports() []uint16 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ports []uint16
+	for _, s := range r.list {
+		for _, p := range s.Ports {
+			ports = append(ports, p.Port)
+		}
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
+}
+
+// LowPortsCheck is the Doctor's check of the current list's ports against
+// this node's limit (LowPorts).
+func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
+	r.mu.Lock()
+	list := r.list
+	r.mu.Unlock()
+	return LowPorts(list, r.portStart(ctx))
+}
+
+// portStart reads the lowest port this node's processes may listen on. One
+// it cannot read is logged, and taken as defaultPortStart.
+func (r *Reconciler) portStart(ctx context.Context) uint16 {
+	start, err := r.engine.PortStart(ctx)
+	if err != nil {
+		r.nodeFailures.Failed(callPortStart, callPortStart+" failed; taking it as 1024", err)
+		return defaultPortStart
+	}
+	r.nodeFailures.Recovered(callPortStart, callPortStart+" works again")
+	return start
 }
 
 // wake calls for a pass, unless one is called for already.
@@ -184,8 +226,10 @@ func (r *Reconciler) Statuses() []Status {
 	return slices.Clone(r.statuses)
 }
 
-// pass runs spec §6.4's steps 1 to 5 once. A pass cut short because ctx
-// ended reports and logs nothing: the node stops, and no call failed.
+// pass runs spec §6.4's steps 1 to 5 once. A container that publishes a port
+// below the node's lowest unprivileged port is blocked alone (runList). A
+// pass cut short because ctx ended reports and logs nothing: the node stops,
+// and no call failed.
 func (r *Reconciler) pass(ctx context.Context) {
 	select {
 	case <-r.due: // this pass covers the call for it
@@ -276,9 +320,15 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		r.reloadDue = true
 	}
 
+	start := r.portStart(ctx)
 	written := make([]string, 0, len(list)) // the containers whose files are the list's
 	for _, s := range list {
 		c := r.container(s.Name)
+		if low := s.lowPorts(start); len(low) > 0 {
+			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
+			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
+			continue
+		}
 		changed, err := r.engine.Write(ctx, s)
 		if err != nil {
 			o.add(c.failed(s.Name, err.Error(), time.Time{}), fmt.Errorf("write its file: %w", err))
@@ -407,7 +457,7 @@ func (r *Reconciler) refused(ctx context.Context, name string, c *container, u U
 	return c.failed(name, c.refusal.Detail, time.Time{}), nil
 }
 
-// status is the container's status (container.status), with the journal of
+// status is the container's status (container.status), with the log of
 // a failed unit's run as its detail (spec §5.11).
 func (r *Reconciler) status(ctx context.Context, name string, c *container, u UnitState, err error) (Status, error) {
 	s, err := c.status(name, u, err)
@@ -418,10 +468,10 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 }
 
 // failedDetail says why the container's unit, u, which failed, did: "failed: "
-// and the last lines its run wrote to the journal. The journal is read once
-// per run, which the invocation ID tells apart. A journal that cannot be
-// read, or a unit with no run, is said, with systemd's result beside it, and
-// is tried again on the next pass.
+// and the last lines its run wrote to its logs. The logs are read once per
+// run, which the invocation ID tells apart. A log that cannot be read, or a
+// unit with no run, is said, with systemd's result beside it, and is tried
+// again on the next pass.
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
@@ -429,7 +479,7 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 	if c.failure != nil && c.failure.invocation == u.InvocationID {
 		return c.failure.detail
 	}
-	lines, err := r.engine.FailedRun(ctx, name, u.InvocationID)
+	lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
 	if err != nil {
 		return unreadable(err, u)
 	}
@@ -437,10 +487,10 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 	return c.failure.detail
 }
 
-// unreadable is the detail of a failed unit whose run's journal cannot be
+// unreadable is the detail of a failed unit whose run's log cannot be
 // read, for the reason err.
 func unreadable(err error, u UnitState) string {
-	return fmt.Sprintf("failed; can't read its journal: %v (systemd's result: %s)", err, u.Result)
+	return fmt.Sprintf("failed; can't read its log: %v (systemd's result: %s)", err, u.Result)
 }
 
 // read reads the container's unit, and takes in what it says. A unit found

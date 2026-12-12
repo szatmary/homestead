@@ -45,6 +45,19 @@ func TestCheckHelloExample(t *testing.T) {
 	}
 }
 
+func TestHelloPublishesItsPort(t *testing.T) {
+	def, err := Check("hello", examples.Hello())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if want := []HostPort{{8088, "tcp"}}; !slices.Equal(def.Ports, want) {
+		t.Errorf("the hello world takes the ports %v, want %v", def.Ports, want)
+	}
+	if strings.Contains(string(examples.Hello()), "Network=") {
+		t.Error("the hello world has a Network= line; it should publish its port instead")
+	}
+}
+
 func TestCheckRefusesName(t *testing.T) {
 	if _, err := Check("New", []byte(valid)); err == nil {
 		t.Fatal("Check accepted an invalid name")
@@ -295,5 +308,23 @@ func TestHostPortsOfEveryPort(t *testing.T) {
 func TestPublishPortRefusals(t *testing.T) {
 	for _, in := range []string{"abc:80", "8080:abc", "8080:80/icmp", "0:80", "9000-8000:80", "::1:8080:80", "65536:80", "", "1:2:3:4"} {
 		problemAt(t, []byte("[Container]\nImage=r.io/x\nPublishPort="+in+"\n"), 3, "PublishPort=")
+	}
+}
+
+func TestWithKey(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"replaces a key", "[Service]\nT=1\nU=2\n", "[Service]\nU=2\nT=9\n"},
+		{"replaces every copy", "[Service]\nT=1\nT=2\n[Container]\nImage=r.io/x\n", "[Service]\nT=9\n[Container]\nImage=r.io/x\n"},
+		{"adds at the section's end", "[Service]\nU=2\n\n[Container]\nImage=r.io/x\n", "[Service]\nU=2\nT=9\n\n[Container]\nImage=r.io/x\n"},
+		{"leaves another section's key", "[Container]\nT=1\n", "[Container]\nT=1\n\n[Service]\nT=9\n"},
+		{"adds the section", "[Container]\nImage=r.io/x\n", "[Container]\nImage=r.io/x\n\n[Service]\nT=9\n"},
+		{"keeps a BOM", "\xEF\xBB\xBF[Service]\nT=1\n", "\xEF\xBB\xBF[Service]\nT=9\n"},
+		{"keeps CRLF", "[Service]\r\nT=1\r\n[Container]\r\n", "[Service]\r\nT=9\r\n[Container]\r\n"},
+		{"no final line ending", "[Service]\r\nT=1", "[Service]\r\nT=9\r\n"},
+		{"a continued value", "[Service]\nT=1 \\\n2\nU=3\n", "[Service]\nU=3\nT=9\n"},
+	} {
+		if got := string(WithKey([]byte(tc.in), "Service", "T", "9")); got != tc.want {
+			t.Errorf("%s: WithKey = %q; want %q", tc.name, got, tc.want)
+		}
 	}
 }

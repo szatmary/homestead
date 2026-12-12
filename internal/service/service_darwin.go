@@ -1,35 +1,119 @@
 package service
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"time"
+
+	"github.com/szatmary/homestead/internal/doctor"
 )
 
 // unitPath is where launchd reads the service's plist from, at boot.
 const unitPath = "/Library/LaunchDaemons/" + label + ".plist"
 
-// unitFile is the service's unit on macOS: a launchd daemon's plist.
-func unitFile(binaryPath, dataDir string) string { return launchdPlist(binaryPath, dataDir) }
+// notLoaded is launchctl bootout's exit status for a service that launchd
+// has not loaded: 3, "No such process".
+const notLoaded = 3
 
-// install writes unit, and loads it into launchd's system domain, which
-// starts the daemon now (RunAtLoad); launchd loads it at every boot. If
-// launchd does not load it, the unit is removed again: nothing of the
-// service is left.
-func install(unit string) error {
-	if err := writeFile(unitPath, unit); err != nil {
-		return err
-	}
-	if err := run("launchctl", "bootstrap", "system", unitPath); err != nil {
-		return errors.Join(fmt.Errorf("service: launchd did not load the service: %w", err), removeFile(unitPath))
-	}
-	return nil
+// unknownService is launchctl print's exit status for a service that launchd
+// does not know: 113, "Could not find service".
+const unknownService = 113
+
+// unloadPoll and unloadWait are how often, and for how long, install asks
+// whether launchd has finished removing the daemon it booted out. They are
+// variables so that tests can shorten them.
+var (
+	unloadPoll = 100 * time.Millisecond
+	unloadWait = 10 * time.Second
+)
+
+// exitError is the error of a command that exited with a status, as an
+// *exec.ExitError is.
+type exitError interface {
+	error
+	ExitCode() int
 }
 
-// uninstall stops the daemon, unloads it from launchd, and removes its
-// plist. The logs stay, with the data directory.
-func uninstall() error {
-	if err := run("launchctl", "bootout", "system/"+label); err != nil {
+// install sets up the _homestead account and its directories, boots the
+// daemon out of launchd's system domain, writes the plist, and loads it
+// again, which starts the daemon (RunAtLoad): so every install restarts it.
+// launchd loads it at every boot.
+func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
+	if err := ensureAccount(ctx, h, dataDir); err != nil {
+		return err
+	}
+	if err := h.makeDirs(ctx, macAccount, dataDir, logDir); err != nil {
+		return err
+	}
+	// A daemon that is not loaded, as at the first install, has nothing to
+	// boot out, and nothing to wait for. One that was loaded is still known
+	// to launchd for a moment after bootout returns, and a bootstrap then
+	// fails with an input/output error.
+	switch err := h.run(ctx, "launchctl", "bootout", "system/"+label); {
+	case err == nil:
+		if err := awaitUnloaded(ctx, h); err != nil {
+			return err
+		}
+	default:
+		if exit, ok := errors.AsType[exitError](err); !ok || exit.ExitCode() != notLoaded {
+			return err
+		}
+	}
+	if _, err := writeIfChanged(h.path(unitPath), launchdPlist(binaryPath, dataDir), fileMode); err != nil {
+		return err
+	}
+	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+}
+
+// awaitUnloaded waits until launchd no longer knows the daemon. launchctl
+// print succeeds for a job launchd knows, and exits with unknownService for
+// one it does not; any other failure is an error.
+func awaitUnloaded(ctx context.Context, h Host) error {
+	deadline := time.Now().Add(unloadWait)
+	for {
+		out, err := h.Run(ctx, "launchctl", "print", "system/"+label)
+		if err != nil {
+			if exit, ok := errors.AsType[exitError](err); ok && exit.ExitCode() == unknownService {
+				return nil
+			}
+			return fmt.Errorf("service: launchctl print system/%s: %w: %s", label, err, bytes.TrimSpace(out))
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("service: %s is still loaded after %v: launchd did not finish removing it, so it cannot be loaded again", label, unloadWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(unloadPoll):
+		}
+	}
+}
+
+// uninstall stops the daemon, unloads it from launchd, removes its plist,
+// and says what it left: the account, its home, which is the data
+// directory, and the logs.
+func uninstall(ctx context.Context, h Host) error {
+	switch _, err := os.Stat(h.path(unitPath)); {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
+	case err != nil:
+		return fmt.Errorf("service: check for an installed service: %w", err)
+	}
+	home, err := h.readAccount(ctx, "NFSHomeDirectory")
+	if err != nil {
+		return err
+	}
+	if err := h.run(ctx, "launchctl", "bootout", "system/"+label); err != nil {
 		return fmt.Errorf("service: launchd did not unload the service: if it is not loaded, as launchctl print system/%s tells, remove %s by hand: %w", label, unitPath, err)
 	}
-	return removeFile(unitPath)
+	if err := removeFile(h.path(unitPath)); err != nil {
+		return err
+	}
+	fmt.Fprintf(h.Out, "Stopped Homestead and removed its plist. It left the %s account, its data and its logs. To remove them:\n", macAccount)
+	fmt.Fprintf(h.Out, "  sudo dscl . -delete /Users/%s\n  sudo dscl . -delete /Groups/%s\n  %s\n", macAccount, macAccount, doctor.CommandLine([]string{"sudo", "rm", "-rf", home, logDir}))
+	return nil
 }

@@ -1,0 +1,2 @@
+Loading source unit file /var/lib/homestead/.config/containers/systemd/homestead-whoami.container
+Error occurred resolving path "/etc/containers/systemd/users/1001": lstat /etc/containers/systemd/users: no such file or directory

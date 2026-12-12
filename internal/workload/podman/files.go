@@ -1,6 +1,7 @@
 // Package podman is the workload engine of Podman with systemd (spec §6.4):
-// a container is a quadlet file in /etc/containers/systemd, which Podman's
-// generator makes a systemd unit of, and systemd is driven over D-Bus.
+// a container is a quadlet file in the homestead account's own quadlet
+// directory, which Podman's generator makes a unit of in the account's
+// systemd manager, driven over D-Bus.
 //
 // This file is the part that compiles on every OS: the files, and the
 // parsing of what the Doctor reads.
@@ -19,11 +20,9 @@ import (
 
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/workload"
 )
-
-// Dir is where Podman's quadlet generator looks for system containers.
-const Dir = "/etc/containers/systemd"
 
 // Header is the first line of every file Homestead writes. It is how
 // Homestead knows its own files from anyone else's.
@@ -73,16 +72,37 @@ func startsWithHeader(path string) (bool, error) {
 	return string(bytes.TrimSuffix(line, []byte("\r"))) == Header, nil
 }
 
+// logDir is where the account's container logs are, in dataDir.
+func logDir(dataDir string) string { return filepath.Join(dataDir, "logs") }
+
+// runLogPath is the file that systemd appends what Podman wrote in a run of
+// the container to, and containerLogPath the k8s-file log of what the
+// container wrote, both in logDir.
+func runLogPath(logDir, name string) string       { return filepath.Join(logDir, name+".podman.log") }
+func containerLogPath(logDir, name string) string { return filepath.Join(logDir, name+".log") }
+
 // render is the content of a container's file: the Header, then q, the
-// stored quadlet, with TimeoutStartSec=900 in its [Service] section unless q
-// sets one there (quadlet.WithDefault). The Header ends with q's own line
-// ending, as the lines WithDefault adds do: CRLF if q's first line ends so.
-func render(q []byte) []byte {
+// stored quadlet, without the lines that decide when it starts
+// (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
+// own user namespace, and logs that the account can read, in dataDir, the
+// container's own capped at a mebibyte (Podman reads max-size=1mb as
+// 1,048,576 bytes). It has TimeoutStartSec=900 in its [Service] section
+// unless q sets one there (quadlet.WithDefault). q must pass quadlet.Allow.
+// The Header ends with q's own line ending, as the lines added do: CRLF if
+// q's first line ends so.
+func render(q []byte, name, dataDir string) []byte {
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
 		eol = "\r\n"
 	}
-	return append([]byte(Header+eol), quadlet.WithDefault(q, "Service", "TimeoutStartSec", startTimeout)...)
+	dir := logDir(dataDir)
+	file := quadlet.WithoutIgnored(q)
+	file = quadlet.WithKey(file, "Container", "UserNS", "auto")
+	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
+	file = quadlet.WithKey(file, "Container", "PodmanArgs", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb")
+	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
+	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
+	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
 }
 
 // installed returns the names of the containers whose files in dir Homestead
@@ -140,7 +160,7 @@ func ownFile(path string) (exists bool, err error) {
 }
 
 // writeFile writes homestead-<name>.container in dir, creating dir if it is
-// missing, atomically and readable by its owner alone: environment values
+// missing, 0700, atomically and readable by its owner alone: environment values
 // may be private. changed is false if the file held content already. A file
 // that Homestead did not write is not touched.
 func writeFile(dir, name string, content []byte) (changed bool, err error) {
@@ -158,7 +178,7 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 			return false, nil
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, ".homestead-*.tmp") // mode 0600
@@ -197,11 +217,15 @@ func removeFile(dir, name string) error {
 	return nil
 }
 
-// minMajor and minMinor are the first Podman with quadlets.
+// minMajor and minMinor are the oldest Podman that Homestead runs: Quadlet
+// has UserNS= and LogDriver= from 4.5, and 4.9 is the oldest tested.
 const (
 	minMajor = 4
-	minMinor = 4
+	minMinor = 9
 )
+
+// installPodman is the fix for a node with no Podman that Homestead runs.
+var installPodman = fmt.Sprintf("install Podman %d.%d or later", minMajor, minMinor)
 
 // parsePodmanVersion reads the output of `podman --version`:
 // "podman version 4.9.3".
@@ -223,7 +247,10 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	if runErr != nil {
 		if errors.Is(runErr, exec.ErrNotFound) {
 			c.Found = "not installed"
-			c.Fix, c.Run = installFix(osRelease)
+			c.Fix = installPodman
+			if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
+				c.Fix = doctor.FixCommand
+			}
 			return c
 		}
 		c.Found = "podman --version failed: " + runErr.Error()
@@ -233,46 +260,14 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	major, minor, patch, err := parsePodmanVersion(out)
 	if err != nil {
 		c.Found = err.Error()
-		c.Fix = "install Podman 4.4 or later"
+		c.Fix = installPodman
 		return c
 	}
 	c.Found = fmt.Sprintf("%d.%d.%d", major, minor, patch)
 	if major < minMajor || (major == minMajor && minor < minMinor) {
-		c.Fix = "quadlets need Podman 4.4 or later; this node has " + c.Found
+		c.Fix = fmt.Sprintf("quadlets need Podman %d.%d or later; this node has %s", minMajor, minMinor, c.Found)
 		return c
 	}
 	c.OK = true
 	return c
-}
-
-// installFix is the fix for a node without Podman, by the family of its OS,
-// read from the ID and ID_LIKE of its /etc/os-release: the one-line fix, and
-// the commands that run it on the node, none for an OS of no family it
-// knows (spec §6.13).
-//
-// apt-get runs with no one to answer its questions, as DEBIAN_FRONTEND says.
-// It is set with env, in the command, because sudo does not pass it on.
-func installFix(osRelease []byte) (fix string, run [][]string) {
-	var ids []string
-	for _, line := range strings.Split(string(osRelease), "\n") {
-		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && (key == "ID" || key == "ID_LIKE") {
-			ids = append(ids, strings.Fields(strings.Trim(val, `"'`))...)
-		}
-	}
-	for _, id := range ids {
-		switch id {
-		case "debian", "ubuntu", "raspbian":
-			return "sudo apt install podman", [][]string{
-				{"apt-get", "update"},
-				{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "podman"},
-			}
-		}
-	}
-	for _, id := range ids {
-		if id == "fedora" {
-			return "sudo dnf install podman", [][]string{{"dnf", "install", "-y", "podman"}}
-		}
-	}
-	return "install Podman 4.4 or later", nil
 }

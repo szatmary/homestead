@@ -8,10 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 )
 
 // LinuxOnly says why a node that is not Linux runs no containers: its
@@ -70,6 +75,50 @@ type Status struct {
 type Spec struct {
 	Name    string
 	Quadlet []byte
+	Ports   []quadlet.HostPort // the host ports its file publishes
+}
+
+// lowPorts returns the ports of s below start, ascending, without repeats.
+func (s Spec) lowPorts(start uint16) []uint16 {
+	var low []uint16
+	for _, p := range s.Ports {
+		if p.Port < start {
+			low = append(low, p.Port)
+		}
+	}
+	slices.Sort(low)
+	return slices.Compact(low)
+}
+
+// LowPorts is the Doctor's check of the host ports specs publish against
+// start, the lowest port a process without root may listen on: it fails,
+// naming the containers that publish one below it, which cannot start until
+// sudo homestead fix lowers the limit.
+func LowPorts(specs []Spec, start uint16) doctor.Check {
+	low := map[string][]uint16{} // by container
+	for _, s := range specs {
+		if ports := s.lowPorts(start); len(ports) > 0 {
+			low[s.Name] = ports
+		}
+	}
+	if len(low) == 0 {
+		return doctor.Check{Name: "Low ports", OK: true, Found: strconv.Itoa(int(start))}
+	}
+	names := slices.Sorted(maps.Keys(low))
+	parts := make([]string, len(names))
+	for i, name := range names {
+		words := []string{name}
+		for _, p := range low[name] {
+			words = append(words, strconv.Itoa(int(p)))
+		}
+		parts[i] = strings.Join(words, " ")
+	}
+	return doctor.Check{
+		Name:       "Low ports",
+		Found:      fmt.Sprintf("ports below %d: %s", start, strings.Join(parts, ", ")),
+		Fix:        doctor.FixCommand,
+		Containers: names,
+	}
 }
 
 // UnitState is what systemd says of a container's unit.
@@ -79,6 +128,7 @@ type UnitState struct {
 	Result          string    // systemd's Result: "exit-code", for one
 	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
+	ExitStatus      int       // systemd's ExecMainStatus: the exit status of the unit's main process; 125 is Podman's own failure
 	// InvocationID is systemd's InvocationID of the unit's last run, 32
 	// lowercase hex digits: all zeros, or "", if the unit never ran.
 	InvocationID string
@@ -129,11 +179,16 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
-	// FailedRun reads what the run of the container's unit with the
-	// invocation ID wrote to the journal: its last lines, at most 10 and
-	// 2 KiB in all, message text only (spec §5.11). It is an error if the
-	// journal cannot be read, or has no line of that run.
-	FailedRun(ctx context.Context, name string, invocation string) ([]string, error)
+	// FailedRun says why the container's unit failed, by the exit status
+	// of its main process: the last lines, at most 10 and 2 KiB in all,
+	// that Podman wrote (status 125, 126 or 127, which are its own), or
+	// "exit status N" and the last lines of the container's own output
+	// (spec §5.11); "exit status N" alone if the log has no line. It is an
+	// error if the log cannot be read.
+	FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error)
+	// PortStart is the lowest port that a process without root may listen
+	// on; 0 where there is no such limit.
+	PortStart(ctx context.Context) (uint16, error)
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which
 	// reads them all (spec §6.12). Its answer gives a reason for any

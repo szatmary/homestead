@@ -11,14 +11,15 @@ private report instead: on this repository's **Security** tab, choose
 **Report a vulnerability**.
 
 Tell us what you found, how to reproduce it, and which version you ran
-(the Nodes page shows each machine's version). We'll answer as soon as we can, and credit you in the
-fix unless you'd rather we didn't. There is no bug bounty.
+(the Nodes page shows each machine's version). We'll answer as soon as we
+can, and credit you in the fix unless you'd rather we didn't. There is no
+bug bounty.
 
 ## Set the admin password first
 
 **A new cluster is open.** Until you set the admin password, anyone who can
 reach port 7443 on any of your machines can manage the cluster. Today that
-also means running commands as root on every machine in it (see "What
+also means running containers on every machine in it (see "What
 Homestead does not protect against yet").
 
 Set the password as soon as your first machine is up. The page shows a red
@@ -51,11 +52,11 @@ banner until you do.
 - **The admin**, with the admin password. The cluster keeps only an
   Argon2id hash of it. A browser login lasts 30 days.
 - **Scripts**, with API tokens, each either read-only or read-write. The
-  cluster keeps
-  only a hash of each token and of each login session, never the token or
-  session itself.
-- **Someone at the machine**, through a local socket that only root can
-  open: the local commands are run with `sudo homestead ...`.
+  cluster keeps only a hash of each token and of each login session, never
+  the token or session itself.
+- **Someone at the machine**, through a local socket that only the
+  `homestead` account and root can open: the local commands are run with
+  `sudo homestead ...`.
 - **A machine is not the admin.** A machine's certificate can't be used to
   act as the admin.
 
@@ -90,7 +91,7 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
   own page says that anyone who takes the disk can read the CA key and
   secrets.
 - **Each machine's own private key** is on its disk, readable only by
-  root.
+  the `homestead` account.
 
 In the store:
 
@@ -147,31 +148,41 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 
 ## What Homestead does not protect against yet
 
-- **The daemon runs as root.** A bug in it could give an attacker root on
-  every machine in the cluster.
-- **A container definition can do anything root can.** Homestead passes
-  most container settings to Podman without checking them. Anyone who can
-  save a container can take over every machine. Give the admin password,
-  or a read-write token, only to people you would give root to.
+- **The daemon is not root, but it holds the cluster.** It runs as the
+  `homestead` account (`_homestead` on macOS). An attacker who takes it
+  over gets that account's files and containers, and the cluster's data
+  and secrets on machines with Store CA on. They don't get root, other
+  accounts' files beyond what those let anyone read, or the power to
+  install software or change system files.
+- **A container definition gets a user namespace, not root.** Each
+  container runs in a user namespace of its own, with neither root nor the
+  account's files. Homestead refuses the container settings that would
+  break out of it, and names the setting and its line in the error. Still,
+  anyone who can save a container can run software on every machine as the
+  account, and use the machine's network. Give the admin password, or a
+  read-write token, only to people you trust with that.
+- **A kernel bug could lead to root.** A bug in the kernel's user
+  namespaces would let a container reach root. Every rootless container
+  system shares this risk.
 - **Container definitions are plain outside the store.** Each machine's
   quadlet files, and Podman's own state, keep the definitions of the
   containers it runs, `Environment=` values included, readable on its disk.
 - **Browsers don't trust the page's certificate.** It comes from the
   cluster's own CA, so your browser warns you the first time.
-- **The Doctor's Run button runs commands as root.** It runs only the
-  Doctor's own fix for a check, such as installing Podman, never a command
-  sent from the page. It is still root, from a web page.
+- **Some fixes need root, and a person runs them.** The page has no
+  button that runs a fix as root. A fix that needs root shows as `sudo
+  homestead fix`, to copy and type at that machine. `homestead fix` builds
+  its commands in its own code, not from anything the daemon sends. The
+  only data it takes from the daemon is port numbers, and it uses one only
+  if it is a whole number from 1 to 1023. Running it after a daemon was
+  taken over is the one way up to root that the attacker doesn't have by
+  themselves.
+- **A container that asks for a port below the machine's limit waits.** It
+  waits until a person runs `sudo homestead fix` at that machine, which
+  lowers the limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The
+  machine's other containers keep running.
 - **Finding machines on the network is open.** Homestead announces itself
   on your local network, so anyone there can see that it runs.
-
-## What we're working on
-
-These are designs, not yet built, and they may change.
-
-- **Running without root.** The daemon and its containers would run as
-  their own account, each container in a user namespace of its own, with
-  a short list of container settings that are allowed. Root would be used
-  only by a person typing `sudo` at the machine.
 
 ## Running Homestead more safely today
 
@@ -180,5 +191,6 @@ These are designs, not yet built, and they may change.
 - Turn Store CA off for machines that could be stolen, or that you trust
   less.
 - Encrypt the disks of the machines with Store CA on, where you can.
-- Treat the admin password like the root password of every machine in the
-  cluster, because today it is.
+- Guard the admin password as you would a login to every machine in the
+  cluster: whoever has it can run software on each, as the `homestead`
+  account.

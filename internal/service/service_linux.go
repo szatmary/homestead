@@ -1,6 +1,16 @@
 package service
 
-import "fmt"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/szatmary/homestead/internal/doctor"
+)
 
 // unitName is the systemd unit's name, and unitPath where systemd reads it.
 const (
@@ -8,35 +18,96 @@ const (
 	unitPath = "/etc/systemd/system/" + unitName
 )
 
-// unitFile is the service's unit on Linux: a systemd unit.
-func unitFile(binaryPath, dataDir string) string { return systemdUnit(binaryPath, dataDir) }
+const (
+	// managerPoll and managerWait are how often, and for how long, install
+	// asks whether the account's systemd user manager runs.
+	managerPoll = 500 * time.Millisecond
+	managerWait = 30 * time.Second
+)
 
-// install writes unit, has systemd read it, and starts the service now and
-// at every boot. A service that does not start keeps its unit, so that
-// systemctl status shows why; uninstall removes it.
-func install(unit string) error {
-	if err := writeFile(unitPath, unit); err != nil {
+// install sets up the homestead account, its data directory and its linger,
+// writes the unit, and restarts the service, as the steps of Install on Linux.
+func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
+	uid, err := ensureAccount(ctx, h, dataDir)
+	if err != nil {
 		return err
 	}
-	err := run("systemctl", "daemon-reload")
-	if err == nil {
-		err = run("systemctl", "enable", "--now", unitName)
+	if err := h.makeDirs(ctx, accountName, dataDir); err != nil {
+		return err
 	}
+	if err := h.run(ctx, "loginctl", "enable-linger", accountName); err != nil {
+		return err
+	}
+	if err := awaitManager(ctx, h, uid); err != nil {
+		return err
+	}
+	changed, err := writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode)
 	if err != nil {
-		return fmt.Errorf("service: the unit is written, at %s, but the service did not start: see systemctl status %s, and run homestead uninstall to remove it: %w", unitPath, unitName, err)
+		return err
 	}
-	return nil
+	if changed {
+		if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+	}
+	if err := h.run(ctx, "systemctl", "enable", unitName); err != nil {
+		return err
+	}
+	return h.run(ctx, "systemctl", "restart", unitName)
+}
+
+// awaitManager waits until the account's systemd user manager runs, which
+// linger starts: the unit needs it. systemctl is-active answers "active" for
+// a unit that runs, and fails with another word for one that does not, which
+// is an answer here, not an error.
+func awaitManager(ctx context.Context, h Host, uid int) error {
+	unit := fmt.Sprintf("user@%d.service", uid)
+	deadline := time.Now().Add(managerWait)
+	for {
+		out, err := h.Run(ctx, "systemctl", "is-active", unit)
+		state := strings.TrimSpace(string(out))
+		if state == "active" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("service: %s is not active after %v (systemctl says %q, %v): the account's systemd user manager did not start", unit, managerWait, state, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(managerPoll):
+		}
+	}
 }
 
 // uninstall stops the service, keeps systemd from starting it at boot,
-// removes its unit, and has systemd read its units again, so that it holds
-// none of the service.
-func uninstall() error {
-	if err := run("systemctl", "disable", "--now", unitName); err != nil {
+// removes its unit, has systemd read its units again, and says what it left,
+// by the account's entry in /etc/passwd.
+func uninstall(ctx context.Context, h Host) error {
+	switch _, err := os.Stat(h.path(unitPath)); {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("service: the service is not installed: %s does not exist", unitPath)
+	case err != nil:
+		return fmt.Errorf("service: check for an installed service: %w", err)
+	}
+	entry, found, err := h.lookup()
+	if err != nil {
 		return err
 	}
-	if err := removeFile(unitPath); err != nil {
+	if !found {
+		return fmt.Errorf("service: %s is not in /etc/passwd", accountName)
+	}
+	if err := h.run(ctx, "systemctl", "disable", "--now", unitName); err != nil {
 		return err
 	}
-	return run("systemctl", "daemon-reload")
+	if err := removeFile(h.path(unitPath)); err != nil {
+		return err
+	}
+	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
+	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", entry.home}))
+	fmt.Fprintf(h.Out, "Podman may also leave /dev/shm/libpod_rootless_lock_%d and /var/tmp/intermediate-mountpoint-%d.0.\n", entry.uid, entry.uid)
+	return nil
 }

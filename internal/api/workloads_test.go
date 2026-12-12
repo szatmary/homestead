@@ -49,7 +49,7 @@ Copies=all
 Image=docker.io/traefik/whoami:latest
 PublishPort=8089:80
 Environment=TZ=America/Los_Angeles
-Memory=128m
+Timezone=local
 
 [Service]
 Restart=always
@@ -188,7 +188,7 @@ func (n *fakeNode) hear(peer uuid.UUID, report membership.Report) {
 
 func (n *fakeNode) service(t *testing.T) workloadsService {
 	t.Helper()
-	return workloadsService{node: n, auth: auth.NewService(openNode{n}, n.clk)}
+	return workloadsService{node: n, auth: auth.NewService(openNode{n}, n.clk), dataDirs: []string{"/var/lib/homestead"}}
 }
 
 // openNode is the node an auth.Service runs on: a cluster with no password.
@@ -549,8 +549,8 @@ func TestFieldsFromFileProblems(t *testing.T) {
 		len(resp.GetFields().GetPorts()) != 1 || len(resp.GetFileOnly()) != 2 {
 		t.Errorf("FieldsFromFile(whoami) = %v, want the fields, and the two settings only in the file", resp)
 	}
-	if got := resp.GetFileOnly()[0]; got.GetSection() != "Container" || got.GetKey() != "Memory" || got.GetValue() != "128m" || got.GetLine() != 8 {
-		t.Errorf("the first setting only in the file = %v, want Container Memory=128m at line 8", got)
+	if got := resp.GetFileOnly()[0]; got.GetSection() != "Container" || got.GetKey() != "Timezone" || got.GetValue() != "local" || got.GetLine() != 8 {
+		t.Errorf("the first setting only in the file = %v, want Container Timezone=local at line 8", got)
 	}
 
 	resp, err = s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=r.io/x\nnot a line\n"})
@@ -575,8 +575,8 @@ func TestFileFromFields(t *testing.T) {
 	}
 	edited, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{
 		Fields: &pb.WorkloadFields{Image: "r.io/x", AllNodes: true}, CurrentFile: whoami})
-	if err != nil || !strings.Contains(edited.GetFile(), "Memory=128m") || !strings.Contains(edited.GetFile(), "Image=r.io/x") {
-		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Memory", edited, err)
+	if err != nil || !strings.Contains(edited.GetFile(), "Timezone=local") || !strings.Contains(edited.GetFile(), "Image=r.io/x") {
+		t.Fatalf("FileFromFields of the whoami file = %v, %v; want its edit, keeping Timezone", edited, err)
 	}
 
 	// One answer lists every problem: the port's, and the missing image.
@@ -923,7 +923,7 @@ func TestViewOpenPorts(t *testing.T) {
 	for _, w := range list(t, s).GetWorkloads() {
 		got[w.GetName()] = w.GetOpenPorts()
 	}
-	want := map[string][]uint32{"hello": nil, "whoami": {8089}, "ports": {80, 8090}}
+	want := map[string][]uint32{"hello": {8088}, "whoami": {8089}, "ports": {80, 8090}}
 	for name, ports := range want {
 		if !slices.Equal(got[name], ports) {
 			t.Errorf("the open ports of %s = %v, want %v", name, got[name], ports)
@@ -933,7 +933,7 @@ func TestViewOpenPorts(t *testing.T) {
 
 // Node.checks is this node's own latest checks, and a peer's from its
 // heartbeat, whether or not it is connected still; none for a node not
-// heard from. A fix's commands are each one line, shell-quoted.
+// heard from.
 func TestNodeChecks(t *testing.T) {
 	n := newFakeNode(t)
 	heard, silent := uuid.New(), uuid.New()
@@ -941,8 +941,9 @@ func TestNodeChecks(t *testing.T) {
 	n.addNode(t, silent, "silent", pb.NodeState_NODE_STATE_APPROVED)
 	own := []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}}
 	peers := []doctor.Check{
-		{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}, {"sh", "-c", "echo it's done"}}},
+		{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 		{Name: "Linux", OK: true, Found: "macOS", Note: true},
+		{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
 	}
 	n.setReport(membership.Report{Checks: own})
 	n.hear(heard, membership.Report{Checks: peers})
@@ -959,8 +960,9 @@ func TestNodeChecks(t *testing.T) {
 	want := map[string][]*pb.DoctorCheck{
 		"self": {{Name: "Podman", Ok: true, Found: "5.4.2"}},
 		"heard": {
-			{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: []string{"apt-get update", `sh -c 'echo it'\''s done'`}},
+			{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 			{Name: "Linux", Ok: true, Found: "macOS", Note: true},
+			{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
 		},
 		"silent": nil,
 	}
@@ -1292,5 +1294,132 @@ func TestMoveAsksTheNode(t *testing.T) {
 	wantCode(t, "Move with a node_id not in canonical form", err, connect.CodeInvalidArgument, "is not a node ID")
 	if n.name != "" {
 		t.Error("Move with a node_id that is not a node ID asked the node to move a copy")
+	}
+}
+
+func TestCreateRefusesADisallowedKey(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	file := "[Container]\nImage=r.io/x\nAddCapability=NET_ADMIN\n"
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(file)})
+	wantCode(t, "Create of a file with AddCapability=", err, connect.CodeInvalidArgument, "line 3: AddCapability= is not allowed")
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource("[Container]\nImage=r.io/x\nVolume=/var/lib/homestead:/x\n")})
+	wantCode(t, "Create of a file that mounts the data directory", err, connect.CodeInvalidArgument, "is not allowed")
+	if got := list(t, s).GetWorkloads(); len(got) != 0 {
+		t.Errorf("the refused calls stored %v", got)
+	}
+}
+
+func TestUpdateRefusesADisallowedKey(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	_, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(string(examples.Hello()) + "Pod=p\n")})
+	wantCode(t, "Update with Pod=", err, connect.CodeInvalidArgument, "Pod= is not allowed")
+}
+
+func TestFieldsFromFileRefusesADisallowedKey(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=r.io/x\nAddCapability=NET_ADMIN\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetFields() != nil || len(resp.GetProblems()) != 1 || resp.GetProblems()[0].GetLine() != 3 || !strings.Contains(resp.GetProblems()[0].GetMessage(), "AddCapability=") {
+		t.Errorf("FieldsFromFile = %v, want one problem at line 3 naming AddCapability=", resp)
+	}
+}
+
+// A record stored before the allowlist, or from another node, is still
+// listed and read.
+func TestListShowsAStoredRefusedDefinition(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	file := "[Container]\nImage=r.io/x\n\n[Quadlet]\nX=y\n"
+	value, err := records.WorkloadValue("old", []byte(file), n.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.WriteIf(store.Key{Kind: store.KindWorkload, ID: "old"}, value, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := list(t, s).GetWorkloads()
+	if len(got) != 1 || got[0].GetName() != "old" || got[0].GetFile() != file {
+		t.Errorf("List = %v, want the stored container with its file", got)
+	}
+}
+
+const startOrderFile = "[Unit]\nDescription=x\nAfter=network-online.target\n\n[Container]\nImage=r.io/x\n\n[Install]\nWantedBy=default.target\n"
+
+// wantIgnored checks that ignored names the After= line and the [Install]
+// header of startOrderFile, with their notes.
+func wantIgnored(t *testing.T, what string, ignored []*pb.WorkloadProblem) {
+	t.Helper()
+	if len(ignored) != 2 ||
+		ignored[0].GetLine() != 3 || ignored[0].GetMessage() != "After= is ignored: Homestead decides when containers start" ||
+		ignored[1].GetLine() != 8 || ignored[1].GetMessage() != "[Install] is ignored: Homestead decides when containers start" {
+		t.Errorf("%s: ignored = %v, want the After= line 3 and the [Install] line 8", what, ignored)
+	}
+}
+
+func wantStoredAsWritten(t *testing.T, n *fakeNode, name string) {
+	t.Helper()
+	stored, ok, err := records.WorkloadNamed(n.Store(), name)
+	if err != nil || !ok || string(stored.Rec.GetFile()) != startOrderFile {
+		t.Errorf("the stored file = %q (%v, %v), want the file as written", stored.Rec.GetFile(), ok, err)
+	}
+}
+
+func TestCreateReportsIgnoredLines(t *testing.T) {
+	n := newFakeNode(t)
+	resp, err := n.service(t).Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(startOrderFile)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIgnored(t, "Create", resp.GetIgnored())
+	wantStoredAsWritten(t, n, "hello")
+}
+
+func TestUpdateReportsIgnoredLines(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	resp, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(startOrderFile)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIgnored(t, "Update", resp.GetIgnored())
+	wantStoredAsWritten(t, n, "hello")
+}
+
+func TestFieldsFromFileReportsIgnoredLines(t *testing.T) {
+	resp, err := newFakeNode(t).service(t).FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: startOrderFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetProblems()) != 0 || resp.GetFields() == nil {
+		t.Errorf("FieldsFromFile = %v, want fields and no problems", resp)
+	}
+	wantIgnored(t, "FieldsFromFile", resp.GetIgnored())
+}
+
+func TestListCarriesTheIgnoredLinesOfAStoredFile(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	create(t, s, "hello", startOrderFile)
+	got := list(t, s).GetWorkloads()
+	if len(got) != 1 {
+		t.Fatalf("List = %v, want one container", got)
+	}
+	wantIgnored(t, "List", got[0].GetIgnored())
+}
+
+func TestFileFromFieldsReportsIgnoredLines(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	resp, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: helloFields, CurrentFile: startOrderFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetProblems()) != 0 {
+		t.Fatalf("FileFromFields problems = %v", resp.GetProblems())
+	}
+	if len(resp.GetIgnored()) != 2 || resp.GetIgnored()[0].GetMessage() != "After= is ignored: Homestead decides when containers start" || resp.GetIgnored()[1].GetMessage() != "[Install] is ignored: Homestead decides when containers start" {
+		t.Errorf("FileFromFields ignored = %v, want the After= and [Install] notes", resp.GetIgnored())
 	}
 }

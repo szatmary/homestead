@@ -141,6 +141,25 @@ describe("WorkloadEditor", () => {
     expect(screen.getByText("line 2: Image= is empty")).toBeTruthy();
   });
 
+  it("notes the lines Homestead ignores", async () => {
+    const note =
+      "After= is ignored: Homestead decides when containers start";
+    renderEditor("#/workloads/new", viewOf(), {
+      fieldsFromFile: () => ({
+        fields: { image: "nginx:1.27", allNodes: true, failover: Failover.MOVE },
+        ignored: [{ line: 2, message: note }],
+      }),
+    });
+    await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+    await typeFile("[Unit]\nAfter=x.service\n[Container]\nImage=nginx:1.27\n");
+    expect(await screen.findByText(`line 2: ${note}`)).toBeTruthy();
+    expect(screen.getByText("Homestead ignores these lines:")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveButton().disabled).toBe(false);
+    await fireEvent.click(tab("Form"));
+    expect(screen.getByText(`line 2: ${note}`)).toBeTruthy();
+  });
+
   it("ties the file's problems to the File box, in a region that announces them", async () => {
     renderEditor("#/workloads/new", viewOf(), {
       fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }] }),
@@ -603,6 +622,19 @@ describe("WorkloadEditor", () => {
       expect(within(nodeList()).queryByRole("checkbox", { name: "node 0a1b2c3d…" })).toBeNull();
       expect((await sent(fileFromFields))?.nodes).toEqual([WORKER_ID]);
     });
+  });
+
+  it("notes the ignored lines of the container it opens", async () => {
+    renderEditor(
+      "#/workloads/whoami/edit",
+      viewOf(
+        container("whoami", "traefik/whoami", [RUNNING], {
+          ignored: [{ line: 3, message: "[Install] is ignored" }],
+        }),
+      ),
+    );
+    expect(await screen.findByText("Homestead ignores these lines:")).toBeTruthy();
+    expect(screen.getByText("line 3: [Install] is ignored")).toBeTruthy();
   });
 
   it("lists the settings only in the file, to edit on the File tab", async () => {

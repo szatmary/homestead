@@ -107,16 +107,6 @@ export const MOVE: Meanings = {
   [Code.NotFound]: CONTAINER_GONE,
 };
 
-// NodesService.RunFix and NodesService.FixRun. Unavailable is a node that is
-// not connected, which the server's message names, or no leader known to
-// forward the call to. A run that sudo refused for any reason but a wrong
-// password is Internal, which has no meaning here: sudo's own words show.
-export const FIX: Meanings = {
-  [Code.NotFound]: NOT_APPROVED,
-  [Code.Unavailable]: "The node or the cluster's leader cannot be reached now.",
-  [Code.FailedPrecondition]: "The node will not run this fix now.",
-};
-
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "At least one node must store the CA: turn it on for another node first.",

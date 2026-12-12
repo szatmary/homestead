@@ -51,22 +51,39 @@ func TestBlockingIncludesNotes(t *testing.T) {
 	}
 }
 
-// Equal compares every field, the commands of Run included; no Run and an
-// empty one are the same.
+// A failed check that names containers blocks those containers, not the
+// node: Blocking passes it by.
+func TestBlockingSkipsAContainersCheck(t *testing.T) {
+	lowPorts := Check{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}}
+	if got, ok := Blocking([]Check{podmanOK, lowPorts}); ok {
+		t.Errorf("Blocking = %v, true, want none", got)
+	}
+	if got, ok := Blocking([]Check{lowPorts, systemdDown}); !ok || !got.Equal(systemdDown) {
+		t.Errorf("Blocking = %v, %t, want %v, true", got, ok, systemdDown)
+	}
+	// A failure that names no containers blocks the node, however it holds
+	// none.
+	none := systemdDown
+	none.Containers = []string{}
+	if got, ok := Blocking([]Check{podmanOK, none}); !ok || !got.Equal(none) {
+		t.Errorf("Blocking = %v, %t, want %v, true", got, ok, none)
+	}
+	if n := Problems([]Check{lowPorts}); n != 1 {
+		t.Errorf("Problems = %d, want 1: the check is a problem on the page", n)
+	}
+}
+
 func TestCheckEqual(t *testing.T) {
-	withRun := podmanMissing
-	withRun.Run = [][]string{{"apt-get", "update"}, {"apt-get", "install", "-y", "podman"}}
 	for _, tc := range []struct {
 		name string
 		a, b Check
 		want bool
 	}{
-		{"the same", withRun, withRun, true},
-		{"no Run and an empty one", podmanMissing, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{}}, true},
+		{"the same", podmanMissing, podmanMissing, true},
 		{"another field", podmanOK, podmanMissing, false},
-		{"a Run and none", withRun, podmanMissing, false},
-		{"another command", withRun, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}, {"apt-get", "install", "podman"}}}, false},
-		{"one command fewer", withRun, Check{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman", Run: [][]string{{"apt-get", "update"}}}, false},
+		{"the same containers", Check{Name: "L", Containers: []string{"a"}}, Check{Name: "L", Containers: []string{"a"}}, true},
+		{"other containers", Check{Name: "L", Containers: []string{"a"}}, Check{Name: "L", Containers: []string{"b"}}, false},
+		{"another fix", podmanMissing, Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.a.Equal(tc.b); got != tc.want {

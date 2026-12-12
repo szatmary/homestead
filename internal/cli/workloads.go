@@ -49,17 +49,29 @@ func (c *invocation) addWorkload(args []string) error {
 			continue
 		}
 		req := &pb.WorkloadsServiceUpdateRequest{Name: name, Version: w.GetVersion(), Source: source}
-		if _, err := r.workloads.Update(context.Background(), req); err != nil {
+		resp, err := r.workloads.Update(context.Background(), req)
+		if err != nil {
 			return r.fail(err)
 		}
 		fmt.Fprintf(c.out, "Replaced container %s.\n", name)
+		c.printIgnored(resp.GetIgnored())
 		return nil
 	}
-	if _, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: source}); err != nil {
+	resp, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: source})
+	if err != nil {
 		return r.fail(err)
 	}
 	fmt.Fprintf(c.out, "Added container %s.\n", name)
+	c.printIgnored(resp.GetIgnored())
 	return nil
+}
+
+// printIgnored prints a note for each line of the file that Homestead
+// ignores.
+func (c *invocation) printIgnored(ignored []*pb.WorkloadProblem) {
+	for _, p := range ignored {
+		fmt.Fprintf(c.out, "line %d: %s\n", p.GetLine(), p.GetMessage())
+	}
 }
 
 // listWorkloads is `homestead workload list`: a row for each container, with
