@@ -36,6 +36,11 @@ import (
 //
 // The kernel holds back no writes either: it has no write-back cache, so
 // each write reaches the folder before write(2) returns.
+//
+// The kernel leaves the umask of a process that makes a file to the file
+// system (CAP_DONT_MASK), which passes it to the folder beside the mode:
+// the folder applies it as POSIX does, ignoring it where a default ACL
+// gives the file its access (folder.create).
 
 // errNotLinux is the error of a mount anywhere but Linux.
 var errNotLinux = errors.New("storage: folders mount only on Linux")
@@ -85,11 +90,54 @@ func mountFUSE(dir string, files fileServer, opts mountOptions, log *slog.Logger
 			Logger:        logger,
 		},
 	}
-	server, err := fs.Mount(dir, &fsNode{files: files, shared: opts.shared}, options)
+	options.MountOptions.ExtraCapabilities = fuse.CAP_DONT_MASK
+	umasks := &umaskFS{}
+	umasks.RawFileSystem = fs.NewNodeFS(&fsNode{files: files, shared: opts.shared, umasks: umasks}, options)
+	server, err := fuse.NewServer(umasks, dir, &options.MountOptions)
 	if err != nil {
 		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
 	}
+	go server.Serve()
+	if err := server.WaitMount(); err != nil {
+		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
+	}
 	return server, nil
+}
+
+// umaskFS is the raw file system of a mount, go-fuse's for its nodes, but
+// for the umask of each create and mkdir, which it keeps while the call
+// runs, for the node that makes the file (umaskOf): the kernel passes it
+// beside the mode, and go-fuse passes its nodes the mode alone. A call's
+// cancel channel, its own while it runs, is its key.
+type umaskFS struct {
+	fuse.RawFileSystem
+	running sync.Map // the umask of each create and mkdir running, by its cancel channel
+}
+
+func (u *umaskFS) Create(cancel <-chan struct{}, in *fuse.CreateIn, name string, out *fuse.CreateOut) fuse.Status {
+	u.running.Store(cancel, in.Umask)
+	defer u.running.Delete(cancel)
+	return u.RawFileSystem.Create(cancel, in, name, out)
+}
+
+func (u *umaskFS) Mkdir(cancel <-chan struct{}, in *fuse.MkdirIn, name string, out *fuse.EntryOut) fuse.Status {
+	u.running.Store(cancel, in.Umask)
+	defer u.running.Delete(cancel)
+	return u.RawFileSystem.Mkdir(cancel, in, name, out)
+}
+
+// umaskOf returns the umask of the create or mkdir that ctx, as go-fuse
+// gives its node, is of; EIO if it is of no such call running.
+func (u *umaskFS) umaskOf(ctx context.Context) (uint32, syscall.Errno) {
+	c, ok := ctx.(*fuse.Context)
+	if !ok {
+		return 0, syscall.EIO
+	}
+	umask, ok := u.running.Load(c.Cancel)
+	if !ok {
+		return 0, syscall.EIO
+	}
+	return umask.(uint32), 0
 }
 
 // unmountLazily detaches the mount at dir at once. Its server goes on
@@ -122,7 +170,8 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 type fsNode struct {
 	fs.Inode
 	files  fileServer
-	shared bool // other nodes change the folder too: no attributes are kept
+	shared bool     // other nodes change the folder too: no attributes are kept
+	umasks *umaskFS // the umasks of the creates and mkdirs running
 
 	mu     sync.Mutex
 	cached *pb.FileAttr       // never changed: replaced
@@ -283,7 +332,7 @@ func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fs.
 			return child
 		}
 	}
-	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
+	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared, umasks: n.umasks}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
 	child.Operations().(*fsNode).remember(a)
 	return child
 }
@@ -398,8 +447,12 @@ func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uin
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
+	umask, errno := n.umasks.umaskOf(ctx)
+	if errno != 0 {
+		return nil, nil, 0, errno
+	}
 	n.forget()
-	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: p, Flags: fileFlags(flags), Mode: mode})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: p, Flags: fileFlags(flags), Mode: mode, Umask: umask})
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -412,8 +465,12 @@ func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.
 	if errno != 0 {
 		return nil, errno
 	}
+	umask, errno := n.umasks.umaskOf(ctx)
+	if errno != 0 {
+		return nil, errno
+	}
 	n.forget()
-	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: p, Mode: mode})
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: p, Mode: mode, Umask: umask})
 	if errno != 0 {
 		return nil, errno
 	}

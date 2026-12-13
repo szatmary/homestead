@@ -35,13 +35,13 @@ const (
 	FileOp_FILE_OP_SETATTR     FileOp = 3  // handle, or path when handle is 0; setattr; attr
 	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries
 	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle
-	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode; handle, attr
+	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode, umask; handle, attr
 	FileOp_FILE_OP_READ        FileOp = 7  // handle, offset, size; data
 	FileOp_FILE_OP_WRITE       FileOp = 8  // handle, offset, data; written
 	FileOp_FILE_OP_FSYNC       FileOp = 9  // handle
 	FileOp_FILE_OP_FSYNCDIR    FileOp = 10 // path
 	FileOp_FILE_OP_RELEASE     FileOp = 11 // handle
-	FileOp_FILE_OP_MKDIR       FileOp = 12 // path, mode; attr
+	FileOp_FILE_OP_MKDIR       FileOp = 12 // path, mode, umask; attr
 	FileOp_FILE_OP_REMOVE      FileOp = 13 // path: a file, link or empty folder
 	FileOp_FILE_OP_RENAME      FileOp = 14 // path, new_path
 	FileOp_FILE_OP_LINK        FileOp = 15 // path, the existing file; new_path, the new name; attr
@@ -245,18 +245,23 @@ func (StorageMountState) EnumDescriptor() ([]byte, []int) {
 
 // FileCallRequest is one file operation in a folder.
 type FileCallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Op            FileOp                 `protobuf:"varint,1,opt,name=op,proto3,enum=homestead.v1.FileOp" json:"op,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                      // relative to the folder; "." is the folder itself
-	NewPath       string                 `protobuf:"bytes,3,opt,name=new_path,json=newPath,proto3" json:"new_path,omitempty"` // relative to the folder
-	Target        string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
-	Handle        uint64                 `protobuf:"varint,5,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
-	Flags         *FileOpenFlags         `protobuf:"bytes,6,opt,name=flags,proto3" json:"flags,omitempty"`
-	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for: setuid and setgid are never set
-	Offset        int64                  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
-	Size          uint32                 `protobuf:"varint,9,opt,name=size,proto3" json:"size,omitempty"` // the most bytes to read
-	Data          []byte                 `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
-	Setattr       *FileSetattr           `protobuf:"bytes,11,opt,name=setattr,proto3" json:"setattr,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Op      FileOp                 `protobuf:"varint,1,opt,name=op,proto3,enum=homestead.v1.FileOp" json:"op,omitempty"`
+	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                      // relative to the folder; "." is the folder itself
+	NewPath string                 `protobuf:"bytes,3,opt,name=new_path,json=newPath,proto3" json:"new_path,omitempty"` // relative to the folder
+	Target  string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
+	Handle  uint64                 `protobuf:"varint,5,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
+	Flags   *FileOpenFlags         `protobuf:"bytes,6,opt,name=flags,proto3" json:"flags,omitempty"`
+	Mode    uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for: setuid and setgid are never set
+	// CREATE and MKDIR: the umask of the process that makes the file, which
+	// mode doesn't take in yet. The backend follows POSIX: in a folder with
+	// a default ACL the file takes its ACL from it and from mode, and the
+	// umask is ignored; elsewhere its mode is mode without the umask's bits.
+	Umask         uint32       `protobuf:"varint,12,opt,name=umask,proto3" json:"umask,omitempty"`
+	Offset        int64        `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
+	Size          uint32       `protobuf:"varint,9,opt,name=size,proto3" json:"size,omitempty"` // the most bytes to read
+	Data          []byte       `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
+	Setattr       *FileSetattr `protobuf:"bytes,11,opt,name=setattr,proto3" json:"setattr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -336,6 +341,13 @@ func (x *FileCallRequest) GetFlags() *FileOpenFlags {
 func (x *FileCallRequest) GetMode() uint32 {
 	if x != nil {
 		return x.Mode
+	}
+	return 0
+}
+
+func (x *FileCallRequest) GetUmask() uint32 {
+	if x != nil {
+		return x.Umask
 	}
 	return 0
 }
@@ -2049,7 +2061,7 @@ var File_homestead_v1_storage_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\n" +
-	"\x1ahomestead/v1/storage.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd2\x02\n" +
+	"\x1ahomestead/v1/storage.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe8\x02\n" +
 	"\x0fFileCallRequest\x12$\n" +
 	"\x02op\x18\x01 \x01(\x0e2\x14.homestead.v1.FileOpR\x02op\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
@@ -2057,7 +2069,8 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x06target\x18\x04 \x01(\tR\x06target\x12\x16\n" +
 	"\x06handle\x18\x05 \x01(\x04R\x06handle\x121\n" +
 	"\x05flags\x18\x06 \x01(\v2\x1b.homestead.v1.FileOpenFlagsR\x05flags\x12\x12\n" +
-	"\x04mode\x18\a \x01(\rR\x04mode\x12\x16\n" +
+	"\x04mode\x18\a \x01(\rR\x04mode\x12\x14\n" +
+	"\x05umask\x18\f \x01(\rR\x05umask\x12\x16\n" +
 	"\x06offset\x18\b \x01(\x03R\x06offset\x12\x12\n" +
 	"\x04size\x18\t \x01(\rR\x04size\x12\x12\n" +
 	"\x04data\x18\n" +

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"syscall"
@@ -75,4 +76,18 @@ func timespecOf(nsec *int64) unix.Timespec {
 		return unix.Timespec{Nsec: unix.UTIME_OMIT}
 	}
 	return unix.NsecToTimespec(*nsec)
+}
+
+// hasDefaultACL reports whether dir, an open folder, has a default ACL,
+// which a file made in it takes its ACL from, the umask ignored. A
+// filesystem that keeps no ACLs has none.
+func hasDefaultACL(dir *os.File) (bool, error) {
+	switch _, err := unix.Fgetxattr(int(dir.Fd()), "system.posix_acl_default", nil); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, unix.ENODATA), errors.Is(err, unix.EOPNOTSUPP):
+		return false, nil
+	default:
+		return false, &os.PathError{Op: "getxattr", Path: dir.Name(), Err: err}
+	}
 }
