@@ -418,6 +418,8 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 		}
 		if len(w.Synced) > 0 {
 			containers[i].Synced, containers[i].Positions = w.Synced, positionsOfContainer(w.Name, in.positions)
+			r, ok := in.synced[w.Name]
+			containers[i].PreviousGone = !ok || r.Previous == uuid.Nil || c.gone(r.Previous)
 		}
 		if w.Name == move.name {
 			containers[i].Exclude = move.from
@@ -458,7 +460,7 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 				rec.Devices = append(rec.Devices, devices.ShareToProto(s))
 			}
 		}
-		if err := c.writeOwner(w, d, in.synced); err != nil {
+		if err := c.writeOwner(w, d, in.synced, in.positions); err != nil {
 			return nil, err
 		}
 		if current, ok := in.assignments[w.Name]; ok && proto.Equal(rec, current.Rec) {
@@ -486,8 +488,11 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 
 // writeOwner writes the synced record of w, a container with Synced
 // folders, if d, its decision, places its one copy on a node the record of
-// it in synced doesn't name as owner, or if it has none.
-func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[string]records.Synced) error {
+// it in synced doesn't name as owner, or if it has none: with the owner it
+// names as previous if that node started as owner, by positions
+// (startedAsOwner), and the previous owner it names otherwise
+// (records.NextSynced).
+func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[string]records.Synced, positions map[uuid.UUID][]membership.MirrorPosition) error {
 	if len(w.Synced) == 0 || len(d.Nodes) != 1 {
 		return nil
 	}
@@ -495,7 +500,7 @@ func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[s
 	if ok && current.Owner == d.Nodes[0] {
 		return nil
 	}
-	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0])
+	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0], ok && startedAsOwner(current, w.Synced, positions))
 	if err != nil {
 		return err
 	}
@@ -503,6 +508,22 @@ func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[s
 		return fmt.Errorf("daemon: write the synced record of %s: %w", w.Name, err)
 	}
 	return nil
+}
+
+// startedAsOwner reports whether the owner r names started its container
+// as the owner of its Synced folders, at r's generation, by positions, the
+// latest each node reported, connected or not: its copy of each folder
+// holds its own log of that generation. One whose takeover waits, or was
+// cut off, holds none: its container never ran there as r's.
+func startedAsOwner(r records.Synced, folders []string, positions map[uuid.UUID][]membership.MirrorPosition) bool {
+	for _, folder := range folders {
+		if !slices.ContainsFunc(positions[r.Owner], func(p membership.MirrorPosition) bool {
+			return p.Container == r.Name && p.Folder == folder && p.Owner == r.Owner && p.Generation == r.Generation && p.LogNumber != 0
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // sortedIDs returns the node IDs that m is keyed by, in node-ID order.

@@ -50,6 +50,12 @@ type Container struct {
 	// copy is incomplete, or holds no call while another holds some
 	// (copyProblem).
 	Positions map[uuid.UUID][]membership.MirrorPosition
+	// PreviousGone says the owner of its Synced folders before the current
+	// one, as its synced record names it, is gone by the cluster's view
+	// (removed, or not heard from for MoveAfter), or that it names none: a
+	// copy left partly copied on an assigned node can then never be
+	// completed, and the node keeps the container no longer (copyProblem).
+	PreviousGone bool
 }
 
 // Device is a share a container names, as the leader finds its device: on

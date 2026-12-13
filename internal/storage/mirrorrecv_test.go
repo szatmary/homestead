@@ -585,7 +585,7 @@ func TestReceiverRefusesItsLogUnderAnotherNumber(t *testing.T) {
 // TestEveryCopyReportsAPosition reports the position of each copy the view
 // lists with no stream open, after a restart: as its file holds it; none
 // for a copy that has none; one that differs for a copy found dirty. A copy
-// the node owns is its storage-client's to report.
+// the node owns, which its storage-client doesn't hold, is reported too.
 func TestEveryCopyReportsAPosition(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	s := m.openOwner(t, 0)
@@ -605,6 +605,7 @@ func TestEveryCopyReportsAPosition(t *testing.T) {
 	want := []CopyPosition{
 		{Container: mirroredContainer, Folder: "/config"},
 		{Container: mirroredContainer, Folder: mirroredPath, Owner: m.owner.id, Generation: 1, LogNumber: 1, Applied: 2},
+		{Container: "own", Folder: mirroredPath},
 	}
 	if got := m.server.Positions(); !slices.Equal(got, want) {
 		t.Fatalf("the positions after a restart are %+v, want %+v", got, want)

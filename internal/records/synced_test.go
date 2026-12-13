@@ -37,22 +37,38 @@ func TestCheckedSynced(t *testing.T) {
 }
 
 // The first owner of a container's Synced folders is generation 1, with no
-// owner before; each owner after is one more, with the owner it follows.
+// owner before; each owner after is one more, with the owner it follows if
+// that one started as owner, and the one before it if not. An owner that
+// follows itself so has none.
 func TestNextSynced(t *testing.T) {
-	hub1, hub2 := uuid.New(), uuid.New()
-	r, err := NextSynced("db", Synced{}, false, hub1)
-	if err != nil {
-		t.Fatal(err)
+	hub1, hub2, nuc := uuid.New(), uuid.New(), uuid.New()
+	next := func(current Synced, ok bool, owner uuid.UUID, started bool) Synced {
+		t.Helper()
+		r, err := NextSynced("db", current, ok, owner, started)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := CheckedSynced(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
 	}
-	first, err := CheckedSynced(r)
-	if want := (Synced{Name: "db", Owner: hub1, Generation: 1}); err != nil || first != want {
-		t.Fatalf("the first record = %+v, %v; want %+v", first, err, want)
+	first := next(Synced{}, false, hub1, false)
+	if want := (Synced{Name: "db", Owner: hub1, Generation: 1}); first != want {
+		t.Fatalf("the first record = %+v; want %+v", first, want)
 	}
-	if r, err = NextSynced("db", first, true, hub2); err != nil {
-		t.Fatal(err)
+	second := next(first, true, hub2, true)
+	if want := (Synced{Name: "db", Owner: hub2, Generation: 2, Previous: hub1}); second != want {
+		t.Fatalf("the record after an owner that started = %+v; want %+v", second, want)
 	}
-	second, err := CheckedSynced(r)
-	if want := (Synced{Name: "db", Owner: hub2, Generation: 2, Previous: hub1}); err != nil || second != want {
-		t.Fatalf("the next record = %+v, %v; want %+v", second, err, want)
+	if got, want := next(second, true, nuc, false), (Synced{Name: "db", Owner: nuc, Generation: 3, Previous: hub1}); got != want {
+		t.Errorf("the record after an owner that never started = %+v; want %+v", got, want)
+	}
+	if got, want := next(second, true, hub1, false), (Synced{Name: "db", Owner: hub1, Generation: 3}); got != want {
+		t.Errorf("the record back to the previous owner, after one that never started = %+v; want %+v", got, want)
+	}
+	if got, want := next(first, true, hub2, false), (Synced{Name: "db", Owner: hub2, Generation: 2}); got != want {
+		t.Errorf("the record after a first owner that never started = %+v; want %+v", got, want)
 	}
 }

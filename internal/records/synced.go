@@ -75,12 +75,23 @@ func checkSynced(name string, rec *pb.SyncedRecord) (Synced, error) {
 
 // NextSynced returns the synced record that makes node owner of the Synced
 // folders of the container name, after current, its record now, if ok: one
-// more generation, with current's owner as the previous one. With no record
-// yet, it is the first generation, with no previous owner.
-func NextSynced(name string, current Synced, ok bool, owner uuid.UUID) (store.Record, error) {
+// more generation. Its previous owner is current's owner if that node
+// started as owner (started); if it never did, as while its takeover
+// waited, it wrote nothing, and current's previous owner stays, whose copy
+// holds what the next owner lacks. A previous owner that is owner is none:
+// its own copy is the newest. With no record yet, it is the first
+// generation, with no previous owner.
+func NextSynced(name string, current Synced, ok bool, owner uuid.UUID, started bool) (store.Record, error) {
 	rec := &pb.SyncedRecord{Owner: owner.String(), Generation: 1}
 	if ok {
-		rec.Generation, rec.Previous = current.Generation+1, current.Owner.String()
+		previous := current.Previous
+		if started {
+			previous = current.Owner
+		}
+		rec.Generation = current.Generation + 1
+		if previous != uuid.Nil && previous != owner {
+			rec.Previous = previous.String()
+		}
 	}
 	value, err := proto.Marshal(rec)
 	if err != nil {

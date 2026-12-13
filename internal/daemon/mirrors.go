@@ -64,18 +64,30 @@ func copiesOn(self uuid.UUID, containers map[string]syncedContainer) storage.Mir
 
 // mirrorPositions returns how far this node's copies of Synced folders have
 // come, as its heartbeats carry them, in order of container and folder: the
-// logs of those it owns, by the storage-client's last answer, and each copy
-// it keeps for other nodes, open or not.
+// logs of those it owns and mounts, by the storage-client's last answer, and
+// every other copy, as the mirror server finds it. The storage-client's
+// answer is the one of a copy both report, as one it mounted after the
+// mirror server read it.
 func (c *Core) mirrorPositions() []membership.MirrorPosition {
-	out := append(c.folders.syncedPositions(), copyPositions(c.mirrors.Positions())...)
+	out := c.folders.syncedPositions()
+	type copyKey struct{ container, folder string }
+	mounted := map[copyKey]bool{}
+	for _, p := range out {
+		mounted[copyKey{p.Container, p.Folder}] = true
+	}
+	for _, p := range copyPositions(c.mirrors.Positions()) {
+		if !mounted[copyKey{p.Container, p.Folder}] {
+			out = append(out, p)
+		}
+	}
 	slices.SortFunc(out, func(a, b membership.MirrorPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
 	})
 	return out
 }
 
-// copyPositions returns the positions of copies, which this node keeps of
-// other nodes' Synced folders, as its heartbeats carry them.
+// copyPositions returns the positions of copies of Synced folders, as the
+// mirror server gives them, as this node's heartbeats carry them.
 func copyPositions(copies []storage.CopyPosition) []membership.MirrorPosition {
 	out := make([]membership.MirrorPosition, 0, len(copies))
 	for _, p := range copies {

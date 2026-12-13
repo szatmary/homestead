@@ -172,45 +172,49 @@ type CopyPosition struct {
 	CatchingUp bool
 }
 
-// Positions returns the position of each copy the view lists that this
-// node keeps for another, in order of container and folder: of a copy open,
-// as of its last call; of any other, as its position file holds it, which
-// differs if it is dirty, as its node stopped before it was synced, or
-// can't be read, as while the storage-client has the copy open
-// (readPosition). A copy partly copied is catching up. The copies this node
-// owns are the storage-client's to report.
+// Positions returns the position of each copy of the view's Synced folders
+// on this node, in order of container and folder: of a copy this node keeps
+// for another and has open, as of its last call; of any other, as its
+// position file holds it, which differs if it is dirty, as its node stopped
+// before it was synced, or can't be read, as while the storage-client has
+// the copy open (readPosition). A copy partly copied is catching up. A copy
+// this node owns is reported while its storage-client doesn't hold it, as
+// while its mount waits on a takeover, or its container doesn't run here:
+// while it does, the storage-client reports it.
 func (s *MirrorServer) Positions() []CopyPosition {
-	s.mu.Lock()
-	var out []CopyPosition
-	type shown struct {
-		pos        copyPosition
-		catchingUp bool
+	type copyOf struct {
+		key   mirrorKey
+		owned bool
+		open  *mirrorCopy // kept for another, and open
 	}
-	open := map[mirrorKey]shown{}
+	s.mu.Lock()
+	var copies []copyOf
 	for name, mc := range s.view {
-		if mc.Owner == s.cfg.Self {
-			continue
-		}
 		for _, folder := range mc.Folders {
 			key := mirrorKey{container: name, folder: folder}
-			if c := s.copies[key]; c != nil {
-				open[key] = shown{pos: c.position(), catchingUp: c.catchingUp.Load()}
-			}
-			out = append(out, CopyPosition{Container: name, Folder: folder})
+			copies = append(copies, copyOf{key: key, owned: mc.Owner == s.cfg.Self, open: s.copies[key]})
 		}
 	}
 	s.mu.Unlock()
-	for i := range out {
-		key := mirrorKey{container: out[i].Container, folder: out[i].Folder}
-		o, ok := open[key]
-		pos, differs := o.pos, o.pos.state.differs()
-		if !ok {
+	var out []CopyPosition
+	for _, c := range copies {
+		var pos copyPosition
+		var catchingUp, differs bool
+		if c.open != nil {
+			pos, catchingUp = c.open.position(), c.open.catchingUp.Load()
+			differs = pos.state.differs()
+		} else {
 			var err error
-			pos, err = readPosition(nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder))
+			pos, err = readPosition(nodefiles.SyncedLog(s.cfg.Dir, c.key.container, c.key.folder))
+			if c.owned && errors.Is(err, errCopyInUse) {
+				continue
+			}
 			differs = err != nil || pos.state != copyClean
 		}
-		out[i].Owner, out[i].Generation, out[i].LogNumber, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.logNumber, pos.seq, differs
-		out[i].CatchingUp = o.catchingUp || pos.state == copyPartial
+		out = append(out, CopyPosition{
+			Container: c.key.container, Folder: c.key.folder, Owner: pos.owner, Generation: pos.generation, LogNumber: pos.logNumber, Applied: pos.seq,
+			Differs: differs, CatchingUp: catchingUp || pos.state == copyPartial,
+		})
 	}
 	slices.SortFunc(out, func(a, b CopyPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))

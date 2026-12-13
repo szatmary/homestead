@@ -8,26 +8,30 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// copyProblem says why node id, which c doesn't run on, can't take c's
-// copy, by its copies of c's Synced folders, or "" when it can: one is
-// incomplete, as a catch-up or a takeover that stopped midway left it
-// partly copied, or holds no call while another node's copy of that folder
-// holds some. Nothing then starts on mixed data, or on none, while real
-// data is elsewhere. A new container's copies all hold no call: any node
-// can take it. A node c runs on keeps it: its copy is partial only while
-// its own takeover completes it.
+// copyProblem says why node id can't take c's copy, by its copies of c's
+// Synced folders, or "" when it can: one is incomplete, as a catch-up or a
+// takeover that stopped midway left it partly copied, or holds no call
+// while another node's copy of that folder holds some. Nothing then starts
+// on mixed data, or on none, while real data is elsewhere. A new
+// container's copies all hold no call: any node can take it. A node c runs
+// on keeps it, as its own copy is incomplete or holds no call only while
+// its takeover from the previous owner completes it; unless that owner is
+// gone (PreviousGone) and the copy is incomplete, which nothing can then
+// complete.
 func copyProblem(id uuid.UUID, c Container) string {
-	if slices.Contains(c.Assigned, id) {
-		return ""
-	}
 	own := map[string]membership.MirrorPosition{}
 	for _, p := range c.Positions[id] {
 		own[p.Folder] = p
 	}
-	for _, folder := range c.Synced {
-		if own[folder].CatchingUp {
+	incomplete := slices.ContainsFunc(c.Synced, func(folder string) bool { return own[folder].CatchingUp })
+	if slices.Contains(c.Assigned, id) {
+		if incomplete && c.PreviousGone {
 			return "copy incomplete"
 		}
+		return ""
+	}
+	if incomplete {
+		return "copy incomplete"
 	}
 	for _, folder := range c.Synced {
 		if own[folder].LogNumber == 0 && anyCopyHolds(c, folder) {

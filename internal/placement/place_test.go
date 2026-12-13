@@ -684,7 +684,9 @@ func TestNewSyncedContainerStartsOnAnyCopy(t *testing.T) {
 
 // The node that runs a Synced container keeps it while its own copy is
 // partly copied, as while its takeover from the previous owner completes
-// it: placement doesn't move the copy away from that.
+// it: placement doesn't move the copy away from that. Once the previous
+// owner is gone, nothing can complete the copy: the container moves to a
+// whole copy.
 func TestSyncedCopyStaysThroughItsTakeover(t *testing.T) {
 	c := ctr("db", 0, 1)
 	c.Placement.Nodes = ids(1, 2)
@@ -694,5 +696,13 @@ func TestSyncedCopyStaysThroughItsTakeover(t *testing.T) {
 		id(1): {incomplete("/data", 2, 3, 10)},
 		id(2): {copyOf("/data", 2, 3, 12)},
 	}
+	wantNodes(t, Place([]Node{node(1), node(2)}, []Container{c})["db"], 1)
+
+	c.PreviousGone = true
+	d := Place([]Node{node(1), node(2)}, []Container{c})["db"]
+	wantNodes(t, d, 2)
+	wantReason(t, d, 1, "copy incomplete")
+
+	c.Positions[id(1)] = []membership.MirrorPosition{copyOf("/data", 2, 3, 10)}
 	wantNodes(t, Place([]Node{node(1), node(2)}, []Container{c})["db"], 1)
 }

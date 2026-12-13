@@ -129,7 +129,8 @@ func TestCopiesOn(t *testing.T) {
 
 // The leader writes a Synced container's synced record as it assigns it:
 // generation 1 at first, then one more, with the old owner as previous,
-// when its copy moves.
+// when its copy moves from an owner that started, as its heartbeats show:
+// its copy holds its own log of its generation.
 func TestPlacerWritesTheSyncedRecord(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -146,13 +147,15 @@ func TestPlacerWritesTheSyncedRecord(t *testing.T) {
 	if from == x {
 		to = y
 	}
+	started := membership.MirrorPosition{Container: "db", Folder: "/data", Owner: from, Generation: 1, LogNumber: 1, Applied: 3}
+	hearCopies(core, fake, from, started)
 	fake.Advance(membership.DownAfter + time.Second)
-	hear(core, fake, to)
+	hearCopies(core, fake, to, started)
 	if err := core.MoveCopy(t.Context(), "db", from); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := syncedOf(t, core, "db"), (records.Synced{Name: "db", Owner: to, Generation: 2, Previous: from}); got != want {
-		t.Fatalf("after a move, the synced record is %+v, want %+v", got, want)
+		t.Fatalf("after a move from an owner that started, the synced record is %+v, want %+v", got, want)
 	}
 	placeNow(t, core)
 	if got := syncedOf(t, core, "db"); got.Generation != 2 {
@@ -164,6 +167,150 @@ func TestPlacerWritesTheSyncedRecord(t *testing.T) {
 // its copies of Synced folders at positions.
 func hearCopies(core *Core, c clock.Clock, node uuid.UUID, positions ...membership.MirrorPosition) {
 	core.Table().Observe(membership.Heartbeat{From: node, Report: membership.Report{Tier: 3, Mirrors: positions}, Wall: c.Now()})
+}
+
+// writeSynced has core, which leads, store r, a synced record.
+func writeSynced(t *testing.T, core *Core, r records.Synced) {
+	t.Helper()
+	rec := &pb.SyncedRecord{Owner: r.Owner.String(), Generation: r.Generation}
+	if r.Previous != uuid.Nil {
+		rec.Previous = r.Previous.String()
+	}
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(records.SyncedKey(r.Name), value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// syncedMove is db, one copy with the Synced folder /data, on three
+// workers, placed, whose synced record then says the copy moved at
+// generation 2 to the node it runs on, owner, from previous: whole is the
+// third.
+type syncedMove struct {
+	fake                   *clock.Fake
+	core                   *Core
+	previous, owner, whole uuid.UUID
+	nodes                  []uuid.UUID
+}
+
+func newSyncedMove(t *testing.T) *syncedMove {
+	t.Helper()
+	m := &syncedMove{fake: clock.NewFake(start)}
+	m.core, _ = bootstrapped(t, m.fake)
+	m.nodes = []uuid.UUID{addWorker(t, m.core, "hub1"), addWorker(t, m.core, "nuc-office"), addWorker(t, m.core, "pi-den")}
+	for _, id := range m.nodes {
+		hear(m.core, m.fake, id)
+	}
+	writeWorkload(t, m.core, "db", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(m.nodes...), "Synced=/data"))
+	placeNow(t, m.core)
+	m.owner = assignmentOf(t, m.core, "db").Nodes[0]
+	others := slices.DeleteFunc(slices.Clone(m.nodes), func(id uuid.UUID) bool { return id == m.owner })
+	m.previous, m.whole = others[0], others[1]
+	writeSynced(t, m.core, records.Synced{Name: "db", Owner: m.owner, Generation: 2, Previous: m.previous})
+	return m
+}
+
+// copyOfPrevious is a copy of /data that holds previous's log of
+// generation 1 up to applied.
+func (m *syncedMove) copyOfPrevious(applied uint64) membership.MirrorPosition {
+	return membership.MirrorPosition{Container: "db", Folder: "/data", Owner: m.previous, Generation: 1, LogNumber: 1, Applied: applied}
+}
+
+// mounted is db's Synced folders as the record r has a node mount them.
+func (m *syncedMove) mounted(r records.Synced) *pb.StorageSynced {
+	return m.core.folders.storageSynced([]string{"/data"}, syncedContainer{record: r, nodes: m.nodes})
+}
+
+// A container whose new owner's takeover was cut off midway, leaving its
+// copy incomplete, moves on once its previous owner is removed, to a node
+// whose copy is whole: that node takes it from no one, and starts on its
+// own copy. While the previous owner is still in the cluster's view, the
+// container stays, and waits for its takeover.
+func TestSyncedContainerLeavesACopyNothingCanComplete(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "previous owner connected", true: "previous owner removed"}[removed], func(t *testing.T) {
+			m := newSyncedMove(t)
+			incomplete := m.copyOfPrevious(5)
+			incomplete.Differs, incomplete.CatchingUp = true, true
+			hearCopies(m.core, m.fake, m.owner, incomplete)
+			hearCopies(m.core, m.fake, m.whole, m.copyOfPrevious(9))
+			if removed {
+				putNode(t, m.core, recordstest.Node(t, m.previous, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NEVER))
+			} else {
+				hearCopies(m.core, m.fake, m.previous, membership.MirrorPosition{Container: "db", Folder: "/data", Owner: m.previous, Generation: 1, LogNumber: 1, Applied: 9})
+			}
+			placeNow(t, m.core)
+			if !removed {
+				if got := assignmentOf(t, m.core, "db").Nodes; !slices.Equal(got, []uuid.UUID{m.owner}) {
+					t.Fatalf("db is assigned to %v, want %v, whose takeover can still complete", got, m.owner)
+				}
+				return
+			}
+			if got := assignmentOf(t, m.core, "db").Nodes; !slices.Equal(got, []uuid.UUID{m.whole}) {
+				t.Fatalf("db is assigned to %v, want %v, whose copy is whole", got, m.whole)
+			}
+			r := syncedOf(t, m.core, "db")
+			if want := (records.Synced{Name: "db", Owner: m.whole, Generation: 3, Previous: m.previous}); r != want {
+				t.Fatalf("the synced record is %+v, want %+v", r, want)
+			}
+			if got := m.mounted(r); !got.GetPreviousGone() {
+				t.Errorf("db's new owner mounts it as %v, want its previous owner gone: it starts on its own copy", got)
+			}
+		})
+	}
+}
+
+// An owner started as owner once each Synced folder's copy on it holds its
+// own log of its generation, by its latest heartbeat: not a log of its own
+// of an older generation, nor another node's, nor for some folders alone.
+func TestStartedAsOwner(t *testing.T) {
+	hub, nuc := uuid.MustParse(hubNodeID), uuid.New()
+	r := records.Synced{Name: "db", Owner: hub, Generation: 3, Previous: nuc}
+	at := func(folder string, owner uuid.UUID, generation, logNumber uint64) membership.MirrorPosition {
+		return membership.MirrorPosition{Container: "db", Folder: folder, Owner: owner, Generation: generation, LogNumber: logNumber, Applied: 4}
+	}
+	for _, tc := range []struct {
+		what      string
+		positions []membership.MirrorPosition
+		want      bool
+	}{
+		{"its own logs of its generation", []membership.MirrorPosition{at("/config", hub, 3, 1), at("/data", hub, 3, 2)}, true},
+		{"no copies reported", nil, false},
+		{"one folder's alone", []membership.MirrorPosition{at("/data", hub, 3, 1)}, false},
+		{"the previous owner's log", []membership.MirrorPosition{at("/config", nuc, 2, 1), at("/data", nuc, 2, 1)}, false},
+		{"its own logs of an older generation", []membership.MirrorPosition{at("/config", hub, 1, 1), at("/data", hub, 1, 1)}, false},
+		{"another container's", []membership.MirrorPosition{{Container: "web", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1}, at("/data", hub, 3, 1)}, false},
+	} {
+		if got := startedAsOwner(r, []string{"/config", "/data"}, map[uuid.UUID][]membership.MirrorPosition{hub: tc.positions}); got != tc.want {
+			t.Errorf("%s: started %v, want %v", tc.what, got, tc.want)
+		}
+	}
+}
+
+// A container that moves while its owner's takeover still waits, as its
+// owner never started it, keeps the previous owner it had: the next owner
+// takes the calls that node's copy has, which the waiting owner's lacks,
+// as it would from the waiting owner (TestNewOwnerTakesThePreviousOwnersLog
+// in storage). Here the previous owner is away a moment, not gone.
+func TestMoveWhileATakeoverWaitsKeepsThePreviousOwner(t *testing.T) {
+	m := newSyncedMove(t)
+	hearCopies(m.core, m.fake, m.owner, m.copyOfPrevious(5))
+	hearCopies(m.core, m.fake, m.previous, membership.MirrorPosition{Container: "db", Folder: "/data", Owner: m.previous, Generation: 1, LogNumber: 1, Applied: 9})
+	m.fake.Advance(membership.DownAfter + time.Second)
+	hearCopies(m.core, m.fake, m.whole, m.copyOfPrevious(5))
+	if err := m.core.MoveCopy(t.Context(), "db", m.owner); err != nil {
+		t.Fatal(err)
+	}
+	r := syncedOf(t, m.core, "db")
+	if want := (records.Synced{Name: "db", Owner: m.whole, Generation: 3, Previous: m.previous}); r != want {
+		t.Fatalf("after a move from an owner that never started, the synced record is %+v, want %+v", r, want)
+	}
+	if got := m.mounted(r); got.GetPrevious().GetNodeId() != m.previous.String() || got.GetPreviousGone() {
+		t.Errorf("db's new owner mounts it as %v, want it to take %s's calls", got, m.previous)
+	}
 }
 
 // A Synced container whose node has been gone for placement.MoveAfter moves
@@ -304,6 +451,34 @@ func TestHeartbeatCarriesEveryCopysPosition(t *testing.T) {
 	want := []membership.MirrorPosition{{Container: "db", Folder: "/config"}, {Container: "db", Folder: "/data"}}
 	if got := core.SelfReport().Mirrors; !slices.Equal(got, want) {
 		t.Errorf("the report's mirrors %+v, want %+v", got, want)
+	}
+}
+
+// A copy this node owns is reported once: as the storage-client gives it,
+// while it mounts the copy, and as the mirror server reads it from its file
+// otherwise, as while its takeover waits.
+func TestOwnedCopyIsReportedOnce(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	hub := uuid.MustParse(hubNodeID)
+	w := records.Workload{Name: "db", Synced: []string{"/data"}, Created: start}
+	w.Placement.Nodes = []uuid.UUID{hub, core.ID()}
+	core.setWorkloads(listed{workloads: []records.Workload{w}, synced: []records.Synced{{Name: "db", Owner: core.ID(), Generation: 2, Previous: hub}}})
+	wantFromFile := []membership.MirrorPosition{{Container: "db", Folder: "/data"}}
+	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantFromFile) {
+		t.Errorf("before its mount, the report's mirrors %+v, want %+v", got, wantFromFile)
+	}
+	position := &pb.StorageSyncedPosition{Path: "/data", Generation: 2, LogNumber: 1, Last: 3}
+	serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"db": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start), Synced: []*pb.StorageSyncedPosition{position}},
+	}})
+	spec := workload.Spec{Name: "db", Quadlet: []byte("[Container]\nImage=" + busybox + "\n"), Synced: []string{"/data"}, Created: start}
+	if _, err := core.folders.Mount(t.Context(), []workload.Spec{spec}); err != nil {
+		t.Fatal(err)
+	}
+	wantMounted := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, LogNumber: 1, Applied: 3}}
+	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMounted) {
+		t.Errorf("once mounted, the report's mirrors %+v, want %+v", got, wantMounted)
 	}
 }
 

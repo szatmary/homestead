@@ -394,8 +394,10 @@ func (m *moveTest) cutMidway(n *moveNode) {
 // A takeover whose stream to the previous owner drops midway through its
 // comparison leaves the new owner's copy incomplete: its mount waits, and
 // the copy never starts as the owner's, not even once the cluster counts
-// the previous owner gone. The takeover completes once that node answers
-// again.
+// the previous owner gone. The node's positions show the copy incomplete
+// meanwhile, so the leader can move the container to a complete copy. The
+// takeover completes once that node answers again; the storage-client
+// then reports the copy.
 func TestTakeoverCutOffMidwayLeavesItsCopyIncomplete(t *testing.T) {
 	m := newMoveTest(t)
 	fa, fh, closeA := m.start(t)
@@ -413,11 +415,17 @@ func TestTakeoverCutOffMidwayLeavesItsCopyIncomplete(t *testing.T) {
 	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
 		t.Fatalf("b's copy is at %+v with its previous owner gone, want it still partial", pos)
 	}
+	if ps := m.b.server.Positions(); len(ps) != 1 || ps[0].Owner != m.a.id || ps[0].Generation != 1 || !ps[0].CatchingUp {
+		t.Fatalf("b reports its copies at %+v as its mount waits, want its copy of a's calls, incomplete", ps)
+	}
 
 	m.a.calls.setOnRead(nil)
 	m.serve(t, m.a)
 	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+	if ps := m.b.server.Positions(); len(ps) != 0 {
+		t.Errorf("b's mirror server reports %+v of the copy its storage-client has open, want none", ps)
+	}
 }
 
 // A takeover whose storage-client stops midway through its comparison, as

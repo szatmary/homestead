@@ -116,14 +116,15 @@ type MirrorPosition struct {
 	// stopped unsynced; 0 for none.
 	LogNumber uint64
 	Applied   uint64 // the sequence of the last call, in that log; 0 for none
-	// NotSynced is the owner's alone: no other node of the list is
+	// NotSynced is the mounted owner's alone: no other node of the list is
 	// connected, and a sync returns once its own copy alone is synced.
 	NotSynced bool
-	// Differs is the other nodes' alone: the copy differs from its
-	// owner's, and waits for a catch-up.
+	// Differs is of a copy not mounted as the owner's: it differs from its
+	// owner's, and waits for a catch-up, or a takeover.
 	Differs bool
-	// CatchingUp is the other nodes' alone: the copy catches up from its
-	// owner's by comparison, or a comparison left it partly copied, through
+	// CatchingUp is of a copy not mounted as the owner's: it catches up
+	// from its owner's by comparison, or a comparison left it partly
+	// copied, as a catch-up or an owner's takeover cut off midway, through
 	// any restart. It differs, and is incomplete, until one is done:
 	// placement passes over it.
 	CatchingUp bool
