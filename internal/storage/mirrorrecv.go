@@ -142,7 +142,8 @@ type CopyPosition struct {
 // Positions returns the position of each copy the view lists, in order of
 // container and folder: of a copy open, as of its last call; of any other,
 // as its position file holds it, which differs if it is dirty, as its node
-// stopped before it was synced, or can't be read.
+// stopped before it was synced, or can't be read, as while the
+// storage-client has the copy open (readPosition).
 func (s *MirrorServer) Positions() []CopyPosition {
 	s.mu.Lock()
 	var out []CopyPosition

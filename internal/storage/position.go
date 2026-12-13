@@ -100,34 +100,55 @@ func openPositionFile(dir string) (*positionFile, copyPosition, error) {
 	if err != nil {
 		return nil, copyPosition{}, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			err = errCopyInUse
-		}
-		return nil, copyPosition{}, errors.Join(err, f.Close())
+	err = lockPositionFile(f, unix.LOCK_EX)
+	var pos copyPosition
+	if err == nil {
+		pos, err = readLockedPosition(f, dir)
 	}
-	b, err := io.ReadAll(f)
 	if err != nil {
 		return nil, copyPosition{}, errors.Join(err, f.Close())
-	}
-	if len(b) == 0 {
-		return &positionFile{f: f}, copyPosition{}, nil
-	}
-	pos, err := decodePosition(b)
-	if err != nil {
-		return nil, copyPosition{}, errors.Join(fmt.Errorf("the copy's position in %s: %w", dir, err), f.Close())
 	}
 	return &positionFile{f: f}, pos, nil
 }
 
 // readPosition returns the position in the position file in dir, of a copy
-// not open in this process: none if there is no file.
+// not open in this process: none if there is no file. It holds the file's
+// lock, shared, as it reads, so it never reads a save half made. One
+// another process has open is errCopyInUse.
 func readPosition(dir string) (copyPosition, error) {
-	b, err := os.ReadFile(filepath.Join(dir, copyPositionFile))
-	if errors.Is(err, os.ErrNotExist) || err == nil && len(b) == 0 {
+	f, err := os.Open(filepath.Join(dir, copyPositionFile))
+	if errors.Is(err, os.ErrNotExist) {
 		return copyPosition{}, nil
 	}
 	if err != nil {
+		return copyPosition{}, err
+	}
+	err = lockPositionFile(f, unix.LOCK_SH)
+	var pos copyPosition
+	if err == nil {
+		pos, err = readLockedPosition(f, dir)
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return copyPosition{}, err
+	}
+	return pos, nil
+}
+
+// lockPositionFile takes the lock of f, a position file, as how says,
+// without waiting: one another process holds is errCopyInUse.
+func lockPositionFile(f *os.File, how int) error {
+	err := unix.Flock(int(f.Fd()), how|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return errCopyInUse
+	}
+	return err
+}
+
+// readLockedPosition reads the position in f, the position file in dir,
+// locked: none if it is empty.
+func readLockedPosition(f *os.File, dir string) (copyPosition, error) {
+	b, err := io.ReadAll(f)
+	if err != nil || len(b) == 0 {
 		return copyPosition{}, err
 	}
 	pos, err := decodePosition(b)
