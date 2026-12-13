@@ -33,7 +33,7 @@ const (
 	FileOp_FILE_OP_LSTAT       FileOp = 1  // path; attr
 	FileOp_FILE_OP_FSTAT       FileOp = 2  // handle; attr
 	FileOp_FILE_OP_SETATTR     FileOp = 3  // handle, or path when handle is 0; setattr; attr
-	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries
+	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries, each with its attributes, as LSTAT answers them
 	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle
 	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode, umask; handle, attr
 	FileOp_FILE_OP_READ        FileOp = 7  // handle, offset, size; data
@@ -745,10 +745,12 @@ func (x *FileAttr) GetCtimeUnixNano() int64 {
 	return 0
 }
 
+// FileDirEntry is an entry of a folder that READDIR answers: an entry gone
+// by the time its attributes are read is left out.
 type FileDirEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Mode          uint32                 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"` // the file type bits alone
+	Attr          *FileAttr              `protobuf:"bytes,3,opt,name=attr,proto3" json:"attr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -790,11 +792,11 @@ func (x *FileDirEntry) GetName() string {
 	return ""
 }
 
-func (x *FileDirEntry) GetMode() uint32 {
+func (x *FileDirEntry) GetAttr() *FileAttr {
 	if x != nil {
-		return x.Mode
+		return x.Attr
 	}
-	return 0
+	return nil
 }
 
 type FileStatfs struct {
@@ -2101,10 +2103,10 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05nlink\x18\x05 \x01(\rR\x05nlink\x12&\n" +
 	"\x0fatime_unix_nano\x18\x06 \x01(\x03R\ratimeUnixNano\x12&\n" +
 	"\x0fmtime_unix_nano\x18\a \x01(\x03R\rmtimeUnixNano\x12&\n" +
-	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"6\n" +
+	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"Z\n" +
 	"\fFileDirEntry\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04mode\x18\x02 \x01(\rR\x04mode\"\xc7\x01\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12*\n" +
+	"\x04attr\x18\x03 \x01(\v2\x16.homestead.v1.FileAttrR\x04attrJ\x04\b\x02\x10\x03R\x04mode\"\xc7\x01\n" +
 	"\n" +
 	"FileStatfs\x12\x16\n" +
 	"\x06blocks\x18\x01 \x01(\x04R\x06blocks\x12\x14\n" +
@@ -2286,40 +2288,41 @@ var file_homestead_v1_storage_proto_depIdxs = []int32{
 	7,  // 3: homestead.v1.FileCallResponse.attr:type_name -> homestead.v1.FileAttr
 	8,  // 4: homestead.v1.FileCallResponse.entries:type_name -> homestead.v1.FileDirEntry
 	9,  // 5: homestead.v1.FileCallResponse.statfs:type_name -> homestead.v1.FileStatfs
-	1,  // 6: homestead.v1.ShareFolderRefusal.problem:type_name -> homestead.v1.ShareFolderProblem
-	3,  // 7: homestead.v1.ShareServiceCallRequest.call:type_name -> homestead.v1.FileCallRequest
-	6,  // 8: homestead.v1.ShareServiceCallResponse.result:type_name -> homestead.v1.FileCallResponse
-	1,  // 9: homestead.v1.ShareServiceBrowseResponse.unlisted:type_name -> homestead.v1.ShareFolderProblem
-	1,  // 10: homestead.v1.ShareServiceBrowseResponse.problem:type_name -> homestead.v1.ShareFolderProblem
-	21, // 11: homestead.v1.ShareServiceBrowseResponse.folders:type_name -> homestead.v1.ShareBrowseFolder
-	1,  // 12: homestead.v1.ShareBrowseFolder.problem:type_name -> homestead.v1.ShareFolderProblem
-	30, // 13: homestead.v1.StorageClientServiceStatusResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	27, // 14: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
-	30, // 15: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	28, // 16: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
-	22, // 17: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
-	2,  // 18: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
-	31, // 19: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
-	29, // 20: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
-	11, // 21: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
-	13, // 22: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
-	17, // 23: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
-	19, // 24: homestead.v1.ShareService.Browse:input_type -> homestead.v1.ShareServiceBrowseRequest
-	15, // 25: homestead.v1.ShareService.Close:input_type -> homestead.v1.ShareServiceCloseRequest
-	25, // 26: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
-	23, // 27: homestead.v1.StorageClientService.Status:input_type -> homestead.v1.StorageClientServiceStatusRequest
-	12, // 28: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
-	14, // 29: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
-	18, // 30: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
-	20, // 31: homestead.v1.ShareService.Browse:output_type -> homestead.v1.ShareServiceBrowseResponse
-	16, // 32: homestead.v1.ShareService.Close:output_type -> homestead.v1.ShareServiceCloseResponse
-	26, // 33: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
-	24, // 34: homestead.v1.StorageClientService.Status:output_type -> homestead.v1.StorageClientServiceStatusResponse
-	28, // [28:35] is the sub-list for method output_type
-	21, // [21:28] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	7,  // 6: homestead.v1.FileDirEntry.attr:type_name -> homestead.v1.FileAttr
+	1,  // 7: homestead.v1.ShareFolderRefusal.problem:type_name -> homestead.v1.ShareFolderProblem
+	3,  // 8: homestead.v1.ShareServiceCallRequest.call:type_name -> homestead.v1.FileCallRequest
+	6,  // 9: homestead.v1.ShareServiceCallResponse.result:type_name -> homestead.v1.FileCallResponse
+	1,  // 10: homestead.v1.ShareServiceBrowseResponse.unlisted:type_name -> homestead.v1.ShareFolderProblem
+	1,  // 11: homestead.v1.ShareServiceBrowseResponse.problem:type_name -> homestead.v1.ShareFolderProblem
+	21, // 12: homestead.v1.ShareServiceBrowseResponse.folders:type_name -> homestead.v1.ShareBrowseFolder
+	1,  // 13: homestead.v1.ShareBrowseFolder.problem:type_name -> homestead.v1.ShareFolderProblem
+	30, // 14: homestead.v1.StorageClientServiceStatusResponse.mounts:type_name -> homestead.v1.StorageMountStatus
+	27, // 15: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
+	30, // 16: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
+	28, // 17: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
+	22, // 18: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
+	2,  // 19: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
+	31, // 20: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
+	29, // 21: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
+	11, // 22: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
+	13, // 23: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
+	17, // 24: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
+	19, // 25: homestead.v1.ShareService.Browse:input_type -> homestead.v1.ShareServiceBrowseRequest
+	15, // 26: homestead.v1.ShareService.Close:input_type -> homestead.v1.ShareServiceCloseRequest
+	25, // 27: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
+	23, // 28: homestead.v1.StorageClientService.Status:input_type -> homestead.v1.StorageClientServiceStatusRequest
+	12, // 29: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
+	14, // 30: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
+	18, // 31: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
+	20, // 32: homestead.v1.ShareService.Browse:output_type -> homestead.v1.ShareServiceBrowseResponse
+	16, // 33: homestead.v1.ShareService.Close:output_type -> homestead.v1.ShareServiceCloseResponse
+	26, // 34: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
+	24, // 35: homestead.v1.StorageClientService.Status:output_type -> homestead.v1.StorageClientServiceStatusResponse
+	29, // [29:36] is the sub-list for method output_type
+	22, // [22:29] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_storage_proto_init() }

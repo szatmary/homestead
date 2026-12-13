@@ -68,6 +68,9 @@ func (u unnumbered) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	if resp.Attr != nil {
 		resp.Attr.Ino = 0
 	}
+	for _, e := range resp.GetEntries() {
+		e.Attr.Ino = 0
+	}
 	return resp
 }
 

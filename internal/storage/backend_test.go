@@ -76,6 +76,42 @@ func TestBackendConfined(t *testing.T) {
 	}
 }
 
+// READDIR answers each entry with its attributes, as LSTAT of its name
+// answers them: a symbolic link's own, never its target's.
+func TestReaddirAnswersEachEntrysAttributes(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	shows := filepath.Join(dir, "shows")
+	if err := os.MkdirAll(filepath.Join(shows, "season 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shows, "pilot.mkv"), []byte("episode"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("season 1", filepath.Join(shows, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: "shows"})
+	if resp.GetErrno() != 0 {
+		t.Fatalf("READDIR = %v", syscall.Errno(resp.GetErrno()))
+	}
+	got := map[string]*pb.FileAttr{}
+	for _, e := range resp.GetEntries() {
+		got[e.GetName()] = e.GetAttr()
+	}
+	if len(got) != 3 {
+		t.Errorf("READDIR answered %v, want 3 entries", resp.GetEntries())
+	}
+	for _, name := range []string{"season 1", "pilot.mkv", "latest"} {
+		want, err := f.lstat(filepath.Join("shows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(got[name], want) {
+			t.Errorf("READDIR answered %s with %v, want what LSTAT answers, %v", name, got[name], want)
+		}
+	}
+}
+
 func second[T any](_ T, err error) error { return err }
 
 func third[T, U any](_ T, _ U, err error) error { return err }

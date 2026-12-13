@@ -294,40 +294,25 @@ func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
 	return f.attrOf(info), nil
 }
 
+// readdir returns the entries of the folder at path, each with its
+// attributes, as lstat gives them: each is read with fstatat on the folder
+// open, never following a link. An entry gone by the time it is read is
+// left out (os.File.Readdir).
 func (f *folder) readdir(path string) ([]*pb.FileDirEntry, error) {
 	dir, err := f.root.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(-1)
+	infos, err := dir.Readdir(-1)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*pb.FileDirEntry, len(entries))
-	for i, e := range entries {
-		out[i] = &pb.FileDirEntry{Name: e.Name(), Mode: typeBits(e.Type())}
+	out := make([]*pb.FileDirEntry, len(infos))
+	for i, info := range infos {
+		out[i] = &pb.FileDirEntry{Name: info.Name(), Attr: f.attrOf(info)}
 	}
 	return out, nil
-}
-
-// typeBits returns the file type bits of mode.
-func typeBits(mode os.FileMode) uint32 {
-	switch {
-	case mode.IsDir():
-		return syscall.S_IFDIR
-	case mode&os.ModeSymlink != 0:
-		return syscall.S_IFLNK
-	case mode&os.ModeNamedPipe != 0:
-		return syscall.S_IFIFO
-	case mode&os.ModeSocket != 0:
-		return syscall.S_IFSOCK
-	case mode&os.ModeCharDevice != 0:
-		return syscall.S_IFCHR
-	case mode&os.ModeDevice != 0:
-		return syscall.S_IFBLK
-	}
-	return syscall.S_IFREG
 }
 
 // openFlags are the open(2) flags of flags. A file opened to write is opened

@@ -419,7 +419,7 @@ func (n *fsNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
 	}
 	entries := make([]fuse.DirEntry, len(resp.GetEntries()))
 	for i, e := range resp.GetEntries() {
-		entries[i] = fuse.DirEntry{Name: e.GetName(), Mode: e.GetMode()}
+		entries[i] = fuse.DirEntry{Name: e.GetName(), Mode: e.GetAttr().GetMode()}
 	}
 	return fs.NewListDirStream(entries), 0
 }

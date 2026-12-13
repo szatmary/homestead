@@ -13,7 +13,7 @@ enum FileOp {
   FILE_OP_LSTAT = 1; // path; attr
   FILE_OP_FSTAT = 2; // handle; attr
   FILE_OP_SETATTR = 3; // handle, or path when handle is 0; setattr; attr
-  FILE_OP_READDIR = 4; // path; entries
+  FILE_OP_READDIR = 4; // path; entries, each with its attributes, as LSTAT answers them
   FILE_OP_OPEN = 5; // path, flags; handle
   FILE_OP_CREATE = 6; // path, flags, mode, umask; handle, attr
   FILE_OP_READ = 7; // handle, offset, size; data
@@ -101,9 +101,13 @@ message FileAttr {
   int64 ctime_unix_nano = 8;
 }
 
+// FileDirEntry is an entry of a folder that READDIR answers: an entry gone
+// by the time its attributes are read is left out.
 message FileDirEntry {
+  reserved 2;
+  reserved "mode";
   string name = 1;
-  uint32 mode = 2; // the file type bits alone
+  FileAttr attr = 3;
 }
 
 message FileStatfs {
