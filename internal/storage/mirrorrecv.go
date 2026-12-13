@@ -434,11 +434,13 @@ func (c *mirrorCopy) position() copyPosition { return *c.shown.Load() }
 // names, or 0 for none. The copy must hold the calls of that log, of the
 // container's owner and generation, up to the call before the first the log
 // keeps, or past it; or none, and be empty, and the log must have begun on
-// an empty copy. Otherwise it is refused, and catches up (behind): it
-// differs from the owner's, or lacks calls the log no longer keeps. A
-// generation other than the copy's is refused for now: this node's view of
-// the folder's owner is behind, or ahead. So is a stream while the copy
-// catches up.
+// an empty copy, and still keep its first call: the copy then holds that
+// log's calls up to none, which its position says from now on, so that it
+// reads level with the owner's before the owner's first call. Otherwise it
+// is refused, and catches up (behind): it differs from the owner's, or
+// lacks calls the log no longer keeps. A generation other than the copy's
+// is refused for now: this node's view of the folder's owner is behind, or
+// ahead. So is a stream while the copy catches up.
 func (c *mirrorCopy) hello(h mirrorHello) (applied uint64, behind bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -456,20 +458,34 @@ func (c *mirrorCopy) hello(h mirrorHello) (applied uint64, behind bool, err erro
 		return 0, true, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, number %d, of generation %d, not of node %s's log %s, number %d, of generation %d",
 			pos.owner, pos.log, pos.logNumber, pos.generation, c.owner, h.log, h.logNumber, c.generation))
 	case pos.held() && pos.seq+1 < h.first:
-		return 0, true, connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s lacks calls from %d on, which the log no longer keeps: it catches up", c.key.folder, c.key.container, pos.seq+1)
+		return 0, true, c.lacks(pos.seq + 1)
 	case pos.held():
 		return pos.seq, false, nil
 	case !h.fromEmpty:
 		return 0, true, c.refuse(fmt.Errorf("it holds no call, and node %s's log %s didn't begin on an empty copy", c.owner, h.log))
 	}
 	empty, err := folderEmpty(c.folder)
-	if err != nil {
+	switch {
+	case err != nil:
 		return 0, false, connect.Errorf(connect.CodeInternal, "storage: read the copy of %s in %s: %v", c.key.folder, c.key.container, err)
-	}
-	if !empty {
+	case !empty:
 		return 0, true, c.refuse(errors.New("it holds no call, and isn't empty"))
+	case h.first > 1:
+		return 0, true, c.lacks(1)
 	}
+	pos = copyPosition{owner: c.owner, generation: c.generation, log: h.log, logNumber: h.logNumber, state: copyClean}
+	if err := c.place.save(pos); err != nil {
+		return 0, false, connect.Errorf(connect.CodeInternal, "storage: the copy of %s in %s: %v", c.key.folder, c.key.container, err)
+	}
+	c.pos = pos
+	c.shown.Store(&pos)
 	return 0, false, nil
+}
+
+// lacks is the refusal of a copy that lacks the calls from seq on, which
+// the log no longer keeps: it catches up, and differs from no one's.
+func (c *mirrorCopy) lacks(seq uint64) error {
+	return connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s lacks calls from %d on, which the log no longer keeps: it catches up", c.key.folder, c.key.container, seq)
 }
 
 // busy is the refusal of a stream while the copy catches up.

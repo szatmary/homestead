@@ -513,6 +513,24 @@ func TestCopyThatHoldsNoCallTakesOnlyAnEmptyLog(t *testing.T) {
 	})
 }
 
+// TestCopyThatTakesAnEmptyLogSavesItsPosition has an empty copy that takes
+// a log begun on an empty copy hold that log's calls up to none, before the
+// owner's first call, through a restart: it is level with the owner's, as
+// placement and the page read it, and takes the owner's stream again.
+func TestCopyThatTakesAnEmptyLogSavesItsPosition(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	want := CopyPosition{Owner: m.owner.id, Generation: 1, LogNumber: 1}
+	m.wantPosition(t, want)
+	s.cancel()
+	m.server.Close()
+	m.port.stop()
+
+	m.startServer(t)
+	m.wantPosition(t, want)
+	m.openOwner(t, 0)
+}
+
 // TestMirrorCopyFoundDirtyDiffers restarts a mirror as a crash past its
 // last sync would leave its position: dirty. The copy then differs, and
 // the owner's calls since that sync aren't applied again: not the rename

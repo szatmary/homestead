@@ -682,6 +682,19 @@ func TestNewSyncedContainerStartsOnAnyCopy(t *testing.T) {
 	wantNodes(t, Place([]Node{node(1), node(2), node(3)}, []Container{c, busy})["db"], 2)
 }
 
+// A Synced container whose owner died before its first changing call moves
+// to a copy that took the owner's log, which holds no call yet: each copy
+// that took it holds that log up to none, as the owner's does.
+func TestSyncedMovesBeforeItsFirstCall(t *testing.T) {
+	notYet := copyOf("/data", 1, 1, 0)
+	nodes, cs := syncedOn([]string{"/data"}, map[uuid.UUID][]membership.MirrorPosition{
+		id(1): {notYet},
+		id(2): {notYet},
+		id(3): {notYet},
+	}, 3)
+	wantNodes(t, Place(nodes, cs)["db"], 2)
+}
+
 // The node that runs a Synced container keeps it while its own copy is
 // partly copied, as while its takeover from the previous owner completes
 // it: placement doesn't move the copy away from that. Once the previous

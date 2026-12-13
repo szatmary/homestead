@@ -473,6 +473,29 @@ func TestCopyThatDiffersCatchesUpAsItsOwnerStreams(t *testing.T) {
 	}
 }
 
+// A new copy, empty, whose owner's log began on an empty copy but no longer
+// keeps its first call, as of a node added to the list once the log was
+// trimmed, catches up by comparison, and then takes the owner's stream.
+func TestNewCopyCatchesUpFromALogThatNoLongerKeepsItsFirstCall(t *testing.T) {
+	m := newCatchUpTest(t)
+	fh := mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	data := make([]byte, maxRead)
+	for i := range mirrorSegmentBytes/maxRead + 1 {
+		mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	}
+	if err := m.folder.log.trim(m.folder.log.last()); err != nil {
+		t.Fatal(err)
+	}
+	if !m.folder.log.fromEmpty || m.folder.log.first() == 1 {
+		t.Fatalf("the owner's log began on an empty copy %v, and keeps calls from %d; want a log begun empty, trimmed", m.folder.log.fromEmpty, m.folder.log.first())
+	}
+	s, copied := m.keepCopy(t)
+	eventually(t, "the copy caught up", func() bool { return caughtUp(s, m.folder.log.last()) })
+	eventually(t, "the owner streams to the copy", func() bool { return !m.folder.position().GetNotSynced() })
+	mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	wantSameTree(t, m.ownerDir(), copied)
+}
+
 // The owner's daemon serves its copy to the nodes of the list alone; it
 // refuses a path that is no clean one in the folder, a file no longer
 // there, and one that is no regular file.

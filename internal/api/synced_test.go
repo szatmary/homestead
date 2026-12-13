@@ -144,6 +144,33 @@ func TestViewReportsSyncedCopies(t *testing.T) {
 	}
 }
 
+// Before the owner's first changing call, each copy that took its log holds
+// that log up to none, as the owner's does: every copy is in sync.
+func TestViewSyncedCopiesBeforeTheFirstCall(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	hub1, hub2 := uuid.New(), uuid.New()
+	n.addLinuxNode(t, hub1, "hub1")
+	n.addLinuxNode(t, hub2, "hub2")
+	create(t, s, "db", syncedFile(hub1, hub2))
+	n.own(t, "db", hub1)
+	notYet := []membership.MirrorPosition{
+		{Container: "db", Folder: "/config", Owner: hub1, Generation: 1, LogNumber: 1},
+		{Container: "db", Folder: "/data", Owner: hub1, Generation: 1, LogNumber: 1},
+	}
+	n.hear(hub1, membership.Report{Mirrors: notYet})
+	n.hear(hub2, membership.Report{Mirrors: notYet})
+	want := []syncedRow{
+		{"hub1", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub2", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub1", "/config", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub2", "/config", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+	}
+	if got := syncedRows(t, s); !slices.Equal(got, want) {
+		t.Fatalf("the copies = %v\nwant %v", got, want)
+	}
+}
+
 // A copy ahead of the owner's last report is in sync: the nodes report at
 // different moments, so one that took the owner's calls since is ahead of
 // it. A copy of a later generation than the synced record's is catching
