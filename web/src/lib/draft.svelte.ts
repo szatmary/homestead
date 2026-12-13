@@ -39,12 +39,11 @@ export interface FormVariable {
 }
 
 // A folder: its path in the container, and where it is kept: on the node it
-// runs on (a Local folder, share empty), or in the subfolder of the share
-// whose ID share is (a Remote folder).
+// runs on (a Local folder, share empty), or the whole share whose ID share
+// is (a Remote folder).
 export interface FormFolder {
   path: string;
   share: string;
-  subfolder: string;
 }
 
 // The form's fields, as its inputs hold them. A container runs on every
@@ -103,8 +102,8 @@ export function formOf(fields: WorkloadFields): FormFields {
     nodes: [...fields.nodes],
     failover: fields.failover,
     folders: [
-      ...fields.local.map((path) => ({ path, share: "", subfolder: "" })),
-      ...fields.remote.map((r) => ({ path: r.path, share: r.shareId, subfolder: r.subfolder })),
+      ...fields.local.map((path) => ({ path, share: "" })),
+      ...fields.remote.map((r) => ({ path: r.path, share: r.shareId })),
     ],
     devices: [...fields.devices],
   };
@@ -155,9 +154,7 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
     local: form.folders.filter((f) => f.share === "").map((f) => f.path),
-    remote: form.folders
-      .filter((f) => f.share !== "")
-      .map((f) => ({ shareId: f.share, subfolder: f.subfolder, path: f.path })),
+    remote: form.folders.filter((f) => f.share !== "").map((f) => ({ shareId: f.share, path: f.path })),
     devices: [...form.devices],
   });
 }
@@ -287,7 +284,7 @@ export class WorkloadDraft {
     const added = paths.filter((path) => !kept.some((f) => f.path === path));
     this.#offered = added;
     if (kept.length === this.form.folders.length && added.length === 0) return;
-    this.form.folders = [...kept, ...added.map((path) => ({ path, share: "", subfolder: "" }))];
+    this.form.folders = [...kept, ...added.map((path) => ({ path, share: "" }))];
     this.formEdited();
   }
 

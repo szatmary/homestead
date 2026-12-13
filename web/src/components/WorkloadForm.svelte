@@ -4,7 +4,7 @@
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
-     node it runs on, or in a share's subfolder; and, read-only, the settings
+     node it runs on, or each a whole share; and, read-only, the settings
      only in its file. It edits fields in place, and calls onedit after every
      change, and onimage, if given, once an image is entered. -->
 <script lang="ts">
@@ -99,7 +99,7 @@
   );
 
   function addFolder(): void {
-    fields.folders.push({ path: "", share: "", subfolder: "" });
+    fields.folders.push({ path: "", share: "" });
     onedit();
   }
 
@@ -326,15 +326,6 @@
           {#if shares.length === 0}<option value="remote" disabled>Remote</option>{/if}
           {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
-        {#if folder.share !== ""}
-          <input
-            aria-label="Folder {i + 1} in the share"
-            placeholder="Subfolder (optional)"
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={folder.subfolder}
-          />
-        {/if}
         <button type="button" aria-label="Remove folder {i + 1}" onclick={() => removeFolder(i)}>Remove</button>
       </div>
     {/each}

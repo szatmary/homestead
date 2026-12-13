@@ -308,7 +308,7 @@ describe("WorkloadDraft", () => {
       await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
       nth(h.fileCalls, 0).answer.resolve(answer);
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.draft.form.folders).toEqual([{ path: "/data", share: "", subfolder: "" }]);
+      expect(h.draft.form.folders).toEqual([{ path: "/data", share: "" }]);
       expect(h.draft.file).toBe(RAW);
       // The text holds the lines, so saving it would be refused; the ignored
       // lines are the file left's, which the File tab does not hold yet.
@@ -531,13 +531,13 @@ describe("the form's fields", () => {
       copies: 1,
       failover: Failover.MOVE,
       local: ["/data", "/data/db"],
-      remote: [{ shareId: SHARE_ID, subfolder: "movies", path: "/media" }],
+      remote: [{ shareId: SHARE_ID, path: "/media" }],
     });
     const form = formOf(fields);
     expect(form.folders).toEqual([
-      { path: "/data", share: "", subfolder: "" },
-      { path: "/data/db", share: "", subfolder: "" },
-      { path: "/media", share: SHARE_ID, subfolder: "movies" },
+      { path: "/data", share: "" },
+      { path: "/data/db", share: "" },
+      { path: "/media", share: SHARE_ID },
     ]);
     expect(fieldsOf(form)).toEqual(fields);
   });
