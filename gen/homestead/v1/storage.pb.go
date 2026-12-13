@@ -249,7 +249,7 @@ type FileCallRequest struct {
 	Target        string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
 	Handle        uint64                 `protobuf:"varint,5,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
 	Flags         *FileOpenFlags         `protobuf:"bytes,6,opt,name=flags,proto3" json:"flags,omitempty"`
-	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for, setuid, setgid and sticky included
+	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for: setuid and setgid are never set
 	Offset        int64                  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
 	Size          uint32                 `protobuf:"varint,9,opt,name=size,proto3" json:"size,omitempty"` // the most bytes to read
 	Data          []byte                 `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
@@ -457,10 +457,11 @@ func (x *FileOpenFlags) GetAppend() bool {
 }
 
 // FileSetattr changes a file's attributes; each field that is set is
-// changed. A file's owner is never changed.
+// changed. A file's owner is never changed, and setuid and setgid are never
+// set.
 type FileSetattr struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mode          *uint32                `protobuf:"varint,1,opt,name=mode,proto3,oneof" json:"mode,omitempty"` // the mode bits, setuid, setgid and sticky included
+	Mode          *uint32                `protobuf:"varint,1,opt,name=mode,proto3,oneof" json:"mode,omitempty"` // the mode bits
 	Size          *uint64                `protobuf:"varint,2,opt,name=size,proto3,oneof" json:"size,omitempty"`
 	AtimeUnixNano *int64                 `protobuf:"varint,3,opt,name=atime_unix_nano,json=atimeUnixNano,proto3,oneof" json:"atime_unix_nano,omitempty"`
 	MtimeUnixNano *int64                 `protobuf:"varint,4,opt,name=mtime_unix_nano,json=mtimeUnixNano,proto3,oneof" json:"mtime_unix_nano,omitempty"`

@@ -324,16 +324,13 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), nil
 }
 
-// fileMode is the os.FileMode of mode bits: os.Root and os.File spell
-// setuid, setgid and sticky with bits of their own.
+// fileMode is the os.FileMode of mode bits, but setuid and setgid, which a
+// folder never gives a file or folder: one made setuid in a share's folder
+// would run as the homestead account for anyone on the node who can reach
+// it. Through a mount, which is nosuid, neither does anything. os.Root and
+// os.File spell sticky with a bit of their own.
 func fileMode(mode uint32) os.FileMode {
 	m := os.FileMode(mode & 0o777)
-	if mode&syscall.S_ISUID != 0 {
-		m |= os.ModeSetuid
-	}
-	if mode&syscall.S_ISGID != 0 {
-		m |= os.ModeSetgid
-	}
 	if mode&syscall.S_ISVTX != 0 {
 		m |= os.ModeSticky
 	}
@@ -341,9 +338,9 @@ func fileMode(mode uint32) os.FileMode {
 }
 
 // create opens the file at path, making it with mode if it isn't there. The
-// file it makes gets mode exactly, special bits included and whatever the
-// umask: os.Root makes a file with no more than the permission bits, so it
-// is set afterwards. A file that was there keeps its mode.
+// file it makes gets mode exactly (fileMode), whatever the umask: os.Root
+// makes a file with no more than the permission bits, so it is set
+// afterwards. A file that was there keeps its mode.
 func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint64, *pb.FileAttr, error) {
 	file, err := f.root.OpenFile(path, openFlags(flags)|os.O_CREATE|os.O_EXCL, fileMode(mode&0o777))
 	made := err == nil
@@ -489,10 +486,11 @@ func (f *folder) truncate(path string, size int64) error {
 	return errors.Join(file.Truncate(size), file.Close())
 }
 
-// mkdir makes the folder at path with mode exactly, special bits included
-// and whatever the umask: os.Root makes a folder with no more than the
-// permission bits, so it is set afterwards. The runtime makes a nested
-// folder's mount point with mode 01755.
+// mkdir makes the folder at path with mode exactly (fileMode), whatever the
+// umask: os.Root makes a folder with no more than the permission bits, so
+// it is set afterwards, which also takes away the setgid a folder gets from
+// one above it. The runtime makes a nested folder's mount point with mode
+// 01755.
 func (f *folder) mkdir(path string, mode uint32) (*pb.FileAttr, error) {
 	if err := f.root.Mkdir(path, fileMode(mode&0o777)); err != nil {
 		return nil, err

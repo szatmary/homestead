@@ -38,7 +38,7 @@ message FileCallRequest {
   string target = 4; // a symbolic link's text, as given
   uint64 handle = 5; // an open file, as OPEN or CREATE answered it
   FileOpenFlags flags = 6;
-  uint32 mode = 7; // the mode bits asked for, setuid, setgid and sticky included
+  uint32 mode = 7; // the mode bits asked for: setuid and setgid are never set
   int64 offset = 8;
   uint32 size = 9; // the most bytes to read
   bytes data = 10;
@@ -62,9 +62,10 @@ message FileOpenFlags {
 }
 
 // FileSetattr changes a file's attributes; each field that is set is
-// changed. A file's owner is never changed.
+// changed. A file's owner is never changed, and setuid and setgid are never
+// set.
 message FileSetattr {
-  optional uint32 mode = 1; // the mode bits, setuid, setgid and sticky included
+  optional uint32 mode = 1; // the mode bits
   optional uint64 size = 2;
   optional int64 atime_unix_nano = 3;
   optional int64 mtime_unix_nano = 4;

@@ -45,9 +45,10 @@ var errNotLinux = errors.New("storage: folders mount only on Linux")
 // seen within it.
 const sharedEntryTimeout = time.Second
 
-// mountFUSE mounts files at dir, an empty folder, and serves it until it is
-// unmounted. A shared folder, which other nodes change too, has its names
-// kept only for sharedEntryTimeout. go-fuse's own complaints go to log.
+// mountFUSE mounts files at dir, an empty folder, nosuid and nodev, and
+// serves it until it is unmounted. A shared folder, which other nodes change
+// too, has its names kept only for sharedEntryTimeout. go-fuse's own
+// complaints go to log.
 func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errNotLinux
@@ -67,7 +68,10 @@ func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fu
 			DisableXAttrs: true,
 			FsName:        "homestead",
 			Name:          "homestead",
-			Logger:        logger,
+			// fusermount3 mounts so for any account but root; asked for,
+			// a mount is so for root too.
+			Options: []string{"nosuid", "nodev"},
+			Logger:  logger,
 		},
 	}
 	server, err := fs.Mount(dir, &fsNode{files: files, shared: shared}, options)

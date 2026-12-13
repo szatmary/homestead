@@ -171,6 +171,20 @@ func TestMountOwnerIsCaller(t *testing.T) {
 	}
 }
 
+// A mount is nosuid and nodev: no file in it runs as its owner, and no
+// device file in it opens.
+func TestMountIsNosuidAndNodev(t *testing.T) {
+	f, _ := testFolder(t, 1)
+	mnt := mountTest(t, f)
+	var st unix.Statfs_t
+	if err := unix.Statfs(mnt, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Flags&unix.ST_NOSUID == 0 || st.Flags&unix.ST_NODEV == 0 {
+		t.Errorf("the mount's flags are %#x, want nosuid (%#x) and nodev (%#x)", st.Flags, unix.ST_NOSUID, unix.ST_NODEV)
+	}
+}
+
 // A file unlinked while open keeps attributes of its own: fchmod and
 // futimens reach the open file, never the folder; and reopening it by /proc
 // fails, rather than open the folder.

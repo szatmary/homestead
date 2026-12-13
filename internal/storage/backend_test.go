@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
@@ -78,8 +80,8 @@ func second[T any](_ T, err error) error { return err }
 
 func third[T, U any](_ T, _ U, err error) error { return err }
 
-// The modes the container asks for are kept, special bits included, whatever
-// the process's umask.
+// The modes the container asks for are kept, the sticky bit included,
+// whatever the process's umask.
 func TestCreateKeepsAskedMode(t *testing.T) {
 	old := syscall.Umask(0o077)
 	t.Cleanup(func() { syscall.Umask(old) })
@@ -106,6 +108,48 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 	}
 	if attr.GetMode()&0o7777 != 0o644 {
 		t.Errorf("create answered mode %o, want 644", attr.GetMode()&0o7777)
+	}
+}
+
+// A folder never gives a file or folder setuid or setgid, however it is
+// asked to: a file made setuid in a share's folder would run as the
+// homestead account for anyone on the node who can reach it.
+func TestFolderNeverSetsSetuidOrSetgid(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if _, err := f.mkdir("d", 0o3755); err != nil {
+		t.Fatal(err)
+	}
+	fh, _, err := f.create("made", writable, 0o4755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.release(fh); err != nil {
+		t.Fatal(err)
+	}
+	fh, _, err = f.create("changed", writable, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.setattr("", fh, &pb.FileSetattr{Mode: proto.Uint32(0o6755)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.release(fh); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "named"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.setattr("named", 0, &pb.FileSetattr{Mode: proto.Uint32(0o6755)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"d": os.ModeDir | os.ModeSticky | 0o755, "made": 0o755, "changed": 0o755, "named": 0o755} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != want {
+			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
+		}
 	}
 }
 
