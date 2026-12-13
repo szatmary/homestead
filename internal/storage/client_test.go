@@ -227,6 +227,23 @@ func TestRemoteFolderWaitsForItsShare(t *testing.T) {
 	}
 }
 
+// A share on this node whose folder leads, through a symbolic link, to the
+// node's own files isn't mounted: its containers wait, saying why.
+func TestShareOnThisNodeNeverReachesItsOwnFiles(t *testing.T) {
+	dir := shortDir(t)
+	folder := filepath.Join(t.TempDir(), "media")
+	if err := os.Symlink(dir, folder); err != nil {
+		t.Fatal(err)
+	}
+	client := runClient(t, dir, failingDialer{})
+	r := remoteFolder("/media", "movies")
+	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
+	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
+	if got.GetDetail() != "Homestead's own folder" {
+		t.Errorf("detail %q, want \"Homestead's own folder\"", got.GetDetail())
+	}
+}
+
 // A folder to mount anew makes a mount PENDING at once, so that the Sync
 // that asks for it never answers READY before it is mounted; a share's new
 // address, used as it is next mounted, doesn't.

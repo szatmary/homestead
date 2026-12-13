@@ -123,6 +123,68 @@ func (FileOp) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{0}
 }
 
+// ShareFolderProblem is why a folder on a node can't be a share's.
+type ShareFolderProblem int32
+
+const (
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED  ShareFolderProblem = 0
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_MISSING      ShareFolderProblem = 1 // nothing is at the path
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_NOT_A_FOLDER ShareFolderProblem = 2 // something other than a folder is
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ    ShareFolderProblem = 3 // the homestead account can't open the folder
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE   ShareFolderProblem = 4 // the homestead account can't make and remove a file in it
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD    ShareFolderProblem = 5 // it is, holds, or lies inside a directory where Homestead keeps its own files
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES      ShareFolderProblem = 6 // it is /dev, or a folder inside it
+)
+
+// Enum value maps for ShareFolderProblem.
+var (
+	ShareFolderProblem_name = map[int32]string{
+		0: "SHARE_FOLDER_PROBLEM_UNSPECIFIED",
+		1: "SHARE_FOLDER_PROBLEM_MISSING",
+		2: "SHARE_FOLDER_PROBLEM_NOT_A_FOLDER",
+		3: "SHARE_FOLDER_PROBLEM_CANT_READ",
+		4: "SHARE_FOLDER_PROBLEM_CANT_WRITE",
+		5: "SHARE_FOLDER_PROBLEM_HOMESTEAD",
+		6: "SHARE_FOLDER_PROBLEM_DEVICES",
+	}
+	ShareFolderProblem_value = map[string]int32{
+		"SHARE_FOLDER_PROBLEM_UNSPECIFIED":  0,
+		"SHARE_FOLDER_PROBLEM_MISSING":      1,
+		"SHARE_FOLDER_PROBLEM_NOT_A_FOLDER": 2,
+		"SHARE_FOLDER_PROBLEM_CANT_READ":    3,
+		"SHARE_FOLDER_PROBLEM_CANT_WRITE":   4,
+		"SHARE_FOLDER_PROBLEM_HOMESTEAD":    5,
+		"SHARE_FOLDER_PROBLEM_DEVICES":      6,
+	}
+)
+
+func (x ShareFolderProblem) Enum() *ShareFolderProblem {
+	p := new(ShareFolderProblem)
+	*p = x
+	return p
+}
+
+func (x ShareFolderProblem) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ShareFolderProblem) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_storage_proto_enumTypes[1].Descriptor()
+}
+
+func (ShareFolderProblem) Type() protoreflect.EnumType {
+	return &file_homestead_v1_storage_proto_enumTypes[1]
+}
+
+func (x ShareFolderProblem) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ShareFolderProblem.Descriptor instead.
+func (ShareFolderProblem) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{1}
+}
+
 type StorageMountState int32
 
 const (
@@ -162,11 +224,11 @@ func (x StorageMountState) String() string {
 }
 
 func (StorageMountState) Descriptor() protoreflect.EnumDescriptor {
-	return file_homestead_v1_storage_proto_enumTypes[1].Descriptor()
+	return file_homestead_v1_storage_proto_enumTypes[2].Descriptor()
 }
 
 func (StorageMountState) Type() protoreflect.EnumType {
-	return &file_homestead_v1_storage_proto_enumTypes[1]
+	return &file_homestead_v1_storage_proto_enumTypes[2]
 }
 
 func (x StorageMountState) Number() protoreflect.EnumNumber {
@@ -175,7 +237,7 @@ func (x StorageMountState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StorageMountState.Descriptor instead.
 func (StorageMountState) EnumDescriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{1}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{2}
 }
 
 // FileCallRequest is one file operation in a folder.
@@ -819,6 +881,52 @@ func (x *FileStatfs) GetFrsize() uint32 {
 	return 0
 }
 
+// ShareFolderRefusal is the detail of ShareService's FailedPrecondition for a
+// folder that can't be a share's.
+type ShareFolderRefusal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Problem       ShareFolderProblem     `protobuf:"varint,1,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // never UNSPECIFIED
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShareFolderRefusal) Reset() {
+	*x = ShareFolderRefusal{}
+	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShareFolderRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShareFolderRefusal) ProtoMessage() {}
+
+func (x *ShareFolderRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShareFolderRefusal.ProtoReflect.Descriptor instead.
+func (*ShareFolderRefusal) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ShareFolderRefusal) GetProblem() ShareFolderProblem {
+	if x != nil {
+		return x.Problem
+	}
+	return ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
+}
+
 type ShareServiceOpenRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // canonical UUID text
@@ -828,7 +936,7 @@ type ShareServiceOpenRequest struct {
 
 func (x *ShareServiceOpenRequest) Reset() {
 	*x = ShareServiceOpenRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+	mi := &file_homestead_v1_storage_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -840,7 +948,7 @@ func (x *ShareServiceOpenRequest) String() string {
 func (*ShareServiceOpenRequest) ProtoMessage() {}
 
 func (x *ShareServiceOpenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[7]
+	mi := &file_homestead_v1_storage_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -853,7 +961,7 @@ func (x *ShareServiceOpenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceOpenRequest.ProtoReflect.Descriptor instead.
 func (*ShareServiceOpenRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{7}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ShareServiceOpenRequest) GetShareId() string {
@@ -872,7 +980,7 @@ type ShareServiceOpenResponse struct {
 
 func (x *ShareServiceOpenResponse) Reset() {
 	*x = ShareServiceOpenResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[8]
+	mi := &file_homestead_v1_storage_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -884,7 +992,7 @@ func (x *ShareServiceOpenResponse) String() string {
 func (*ShareServiceOpenResponse) ProtoMessage() {}
 
 func (x *ShareServiceOpenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[8]
+	mi := &file_homestead_v1_storage_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -897,7 +1005,7 @@ func (x *ShareServiceOpenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceOpenResponse.ProtoReflect.Descriptor instead.
 func (*ShareServiceOpenResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{8}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ShareServiceOpenResponse) GetSession() string {
@@ -918,7 +1026,7 @@ type ShareServiceCallRequest struct {
 
 func (x *ShareServiceCallRequest) Reset() {
 	*x = ShareServiceCallRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[9]
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -930,7 +1038,7 @@ func (x *ShareServiceCallRequest) String() string {
 func (*ShareServiceCallRequest) ProtoMessage() {}
 
 func (x *ShareServiceCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[9]
+	mi := &file_homestead_v1_storage_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -943,7 +1051,7 @@ func (x *ShareServiceCallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceCallRequest.ProtoReflect.Descriptor instead.
 func (*ShareServiceCallRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{9}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ShareServiceCallRequest) GetShareId() string {
@@ -976,7 +1084,7 @@ type ShareServiceCallResponse struct {
 
 func (x *ShareServiceCallResponse) Reset() {
 	*x = ShareServiceCallResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	mi := &file_homestead_v1_storage_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -988,7 +1096,7 @@ func (x *ShareServiceCallResponse) String() string {
 func (*ShareServiceCallResponse) ProtoMessage() {}
 
 func (x *ShareServiceCallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[10]
+	mi := &file_homestead_v1_storage_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1001,7 +1109,7 @@ func (x *ShareServiceCallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceCallResponse.ProtoReflect.Descriptor instead.
 func (*ShareServiceCallResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ShareServiceCallResponse) GetResult() *FileCallResponse {
@@ -1020,7 +1128,7 @@ type ShareServiceCheckRequest struct {
 
 func (x *ShareServiceCheckRequest) Reset() {
 	*x = ShareServiceCheckRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[11]
+	mi := &file_homestead_v1_storage_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1032,7 +1140,7 @@ func (x *ShareServiceCheckRequest) String() string {
 func (*ShareServiceCheckRequest) ProtoMessage() {}
 
 func (x *ShareServiceCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[11]
+	mi := &file_homestead_v1_storage_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1045,7 +1153,7 @@ func (x *ShareServiceCheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceCheckRequest.ProtoReflect.Descriptor instead.
 func (*ShareServiceCheckRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{11}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ShareServiceCheckRequest) GetPath() string {
@@ -1063,7 +1171,7 @@ type ShareServiceCheckResponse struct {
 
 func (x *ShareServiceCheckResponse) Reset() {
 	*x = ShareServiceCheckResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[12]
+	mi := &file_homestead_v1_storage_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1183,7 @@ func (x *ShareServiceCheckResponse) String() string {
 func (*ShareServiceCheckResponse) ProtoMessage() {}
 
 func (x *ShareServiceCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[12]
+	mi := &file_homestead_v1_storage_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +1196,7 @@ func (x *ShareServiceCheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareServiceCheckResponse.ProtoReflect.Descriptor instead.
 func (*ShareServiceCheckResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{12}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{13}
 }
 
 // StorageShare is a share as a node mounts it: a folder on the share's node.
@@ -1112,7 +1220,7 @@ type StorageShare struct {
 
 func (x *StorageShare) Reset() {
 	*x = StorageShare{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[13]
+	mi := &file_homestead_v1_storage_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1124,7 +1232,7 @@ func (x *StorageShare) String() string {
 func (*StorageShare) ProtoMessage() {}
 
 func (x *StorageShare) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[13]
+	mi := &file_homestead_v1_storage_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1137,7 +1245,7 @@ func (x *StorageShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageShare.ProtoReflect.Descriptor instead.
 func (*StorageShare) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{13}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StorageShare) GetId() string {
@@ -1218,7 +1326,7 @@ type StorageClientServiceSyncRequest struct {
 
 func (x *StorageClientServiceSyncRequest) Reset() {
 	*x = StorageClientServiceSyncRequest{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[14]
+	mi := &file_homestead_v1_storage_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1338,7 @@ func (x *StorageClientServiceSyncRequest) String() string {
 func (*StorageClientServiceSyncRequest) ProtoMessage() {}
 
 func (x *StorageClientServiceSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[14]
+	mi := &file_homestead_v1_storage_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1351,7 @@ func (x *StorageClientServiceSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageClientServiceSyncRequest.ProtoReflect.Descriptor instead.
 func (*StorageClientServiceSyncRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{14}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StorageClientServiceSyncRequest) GetMounts() []*StorageMount {
@@ -1262,7 +1370,7 @@ type StorageClientServiceSyncResponse struct {
 
 func (x *StorageClientServiceSyncResponse) Reset() {
 	*x = StorageClientServiceSyncResponse{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[15]
+	mi := &file_homestead_v1_storage_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1382,7 @@ func (x *StorageClientServiceSyncResponse) String() string {
 func (*StorageClientServiceSyncResponse) ProtoMessage() {}
 
 func (x *StorageClientServiceSyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[15]
+	mi := &file_homestead_v1_storage_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1395,7 @@ func (x *StorageClientServiceSyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageClientServiceSyncResponse.ProtoReflect.Descriptor instead.
 func (*StorageClientServiceSyncResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{15}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StorageClientServiceSyncResponse) GetMounts() []*StorageMountStatus {
@@ -1309,7 +1417,7 @@ type StorageMount struct {
 
 func (x *StorageMount) Reset() {
 	*x = StorageMount{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[16]
+	mi := &file_homestead_v1_storage_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1321,7 +1429,7 @@ func (x *StorageMount) String() string {
 func (*StorageMount) ProtoMessage() {}
 
 func (x *StorageMount) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[16]
+	mi := &file_homestead_v1_storage_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1334,7 +1442,7 @@ func (x *StorageMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageMount.ProtoReflect.Descriptor instead.
 func (*StorageMount) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *StorageMount) GetContainer() string {
@@ -1371,7 +1479,7 @@ type StorageRemote struct {
 
 func (x *StorageRemote) Reset() {
 	*x = StorageRemote{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[17]
+	mi := &file_homestead_v1_storage_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1383,7 +1491,7 @@ func (x *StorageRemote) String() string {
 func (*StorageRemote) ProtoMessage() {}
 
 func (x *StorageRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[17]
+	mi := &file_homestead_v1_storage_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1396,7 +1504,7 @@ func (x *StorageRemote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageRemote.ProtoReflect.Descriptor instead.
 func (*StorageRemote) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{17}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *StorageRemote) GetPath() string {
@@ -1431,7 +1539,7 @@ type StorageShareProblem struct {
 
 func (x *StorageShareProblem) Reset() {
 	*x = StorageShareProblem{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[18]
+	mi := &file_homestead_v1_storage_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1443,7 +1551,7 @@ func (x *StorageShareProblem) String() string {
 func (*StorageShareProblem) ProtoMessage() {}
 
 func (x *StorageShareProblem) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[18]
+	mi := &file_homestead_v1_storage_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1456,7 +1564,7 @@ func (x *StorageShareProblem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageShareProblem.ProtoReflect.Descriptor instead.
 func (*StorageShareProblem) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{18}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *StorageShareProblem) GetShareId() string {
@@ -1486,7 +1594,7 @@ type StorageMountStatus struct {
 
 func (x *StorageMountStatus) Reset() {
 	*x = StorageMountStatus{}
-	mi := &file_homestead_v1_storage_proto_msgTypes[19]
+	mi := &file_homestead_v1_storage_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1498,7 +1606,7 @@ func (x *StorageMountStatus) String() string {
 func (*StorageMountStatus) ProtoMessage() {}
 
 func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_storage_proto_msgTypes[19]
+	mi := &file_homestead_v1_storage_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1511,7 +1619,7 @@ func (x *StorageMountStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageMountStatus.ProtoReflect.Descriptor instead.
 func (*StorageMountStatus) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{19}
+	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *StorageMountStatus) GetContainer() string {
@@ -1613,7 +1721,9 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05ffree\x18\x05 \x01(\x04R\x05ffree\x12\x14\n" +
 	"\x05bsize\x18\x06 \x01(\rR\x05bsize\x12\x19\n" +
 	"\bname_len\x18\a \x01(\rR\anameLen\x12\x16\n" +
-	"\x06frsize\x18\b \x01(\rR\x06frsize\"4\n" +
+	"\x06frsize\x18\b \x01(\rR\x06frsize\"P\n" +
+	"\x12ShareFolderRefusal\x12:\n" +
+	"\aproblem\x18\x01 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\"4\n" +
 	"\x17ShareServiceOpenRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\"4\n" +
 	"\x18ShareServiceOpenResponse\x12\x18\n" +
@@ -1677,7 +1787,15 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\fFILE_OP_LINK\x10\x0f\x12\x13\n" +
 	"\x0fFILE_OP_SYMLINK\x10\x10\x12\x14\n" +
 	"\x10FILE_OP_READLINK\x10\x11\x12\x12\n" +
-	"\x0eFILE_OP_STATFS\x10\x12*\xbb\x01\n" +
+	"\x0eFILE_OP_STATFS\x10\x12*\x92\x02\n" +
+	"\x12ShareFolderProblem\x12$\n" +
+	" SHARE_FOLDER_PROBLEM_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cSHARE_FOLDER_PROBLEM_MISSING\x10\x01\x12%\n" +
+	"!SHARE_FOLDER_PROBLEM_NOT_A_FOLDER\x10\x02\x12\"\n" +
+	"\x1eSHARE_FOLDER_PROBLEM_CANT_READ\x10\x03\x12#\n" +
+	"\x1fSHARE_FOLDER_PROBLEM_CANT_WRITE\x10\x04\x12\"\n" +
+	"\x1eSHARE_FOLDER_PROBLEM_HOMESTEAD\x10\x05\x12 \n" +
+	"\x1cSHARE_FOLDER_PROBLEM_DEVICES\x10\x06*\xbb\x01\n" +
 	"\x11StorageMountState\x12#\n" +
 	"\x1fSTORAGE_MOUNT_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19STORAGE_MOUNT_STATE_READY\x10\x01\x12\x1f\n" +
@@ -1704,62 +1822,65 @@ func file_homestead_v1_storage_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_storage_proto_rawDescData
 }
 
-var file_homestead_v1_storage_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_homestead_v1_storage_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_homestead_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_homestead_v1_storage_proto_goTypes = []any{
 	(FileOp)(0),                              // 0: homestead.v1.FileOp
-	(StorageMountState)(0),                   // 1: homestead.v1.StorageMountState
-	(*FileCallRequest)(nil),                  // 2: homestead.v1.FileCallRequest
-	(*FileOpenFlags)(nil),                    // 3: homestead.v1.FileOpenFlags
-	(*FileSetattr)(nil),                      // 4: homestead.v1.FileSetattr
-	(*FileCallResponse)(nil),                 // 5: homestead.v1.FileCallResponse
-	(*FileAttr)(nil),                         // 6: homestead.v1.FileAttr
-	(*FileDirEntry)(nil),                     // 7: homestead.v1.FileDirEntry
-	(*FileStatfs)(nil),                       // 8: homestead.v1.FileStatfs
-	(*ShareServiceOpenRequest)(nil),          // 9: homestead.v1.ShareServiceOpenRequest
-	(*ShareServiceOpenResponse)(nil),         // 10: homestead.v1.ShareServiceOpenResponse
-	(*ShareServiceCallRequest)(nil),          // 11: homestead.v1.ShareServiceCallRequest
-	(*ShareServiceCallResponse)(nil),         // 12: homestead.v1.ShareServiceCallResponse
-	(*ShareServiceCheckRequest)(nil),         // 13: homestead.v1.ShareServiceCheckRequest
-	(*ShareServiceCheckResponse)(nil),        // 14: homestead.v1.ShareServiceCheckResponse
-	(*StorageShare)(nil),                     // 15: homestead.v1.StorageShare
-	(*StorageClientServiceSyncRequest)(nil),  // 16: homestead.v1.StorageClientServiceSyncRequest
-	(*StorageClientServiceSyncResponse)(nil), // 17: homestead.v1.StorageClientServiceSyncResponse
-	(*StorageMount)(nil),                     // 18: homestead.v1.StorageMount
-	(*StorageRemote)(nil),                    // 19: homestead.v1.StorageRemote
-	(*StorageShareProblem)(nil),              // 20: homestead.v1.StorageShareProblem
-	(*StorageMountStatus)(nil),               // 21: homestead.v1.StorageMountStatus
-	(*timestamppb.Timestamp)(nil),            // 22: google.protobuf.Timestamp
+	(ShareFolderProblem)(0),                  // 1: homestead.v1.ShareFolderProblem
+	(StorageMountState)(0),                   // 2: homestead.v1.StorageMountState
+	(*FileCallRequest)(nil),                  // 3: homestead.v1.FileCallRequest
+	(*FileOpenFlags)(nil),                    // 4: homestead.v1.FileOpenFlags
+	(*FileSetattr)(nil),                      // 5: homestead.v1.FileSetattr
+	(*FileCallResponse)(nil),                 // 6: homestead.v1.FileCallResponse
+	(*FileAttr)(nil),                         // 7: homestead.v1.FileAttr
+	(*FileDirEntry)(nil),                     // 8: homestead.v1.FileDirEntry
+	(*FileStatfs)(nil),                       // 9: homestead.v1.FileStatfs
+	(*ShareFolderRefusal)(nil),               // 10: homestead.v1.ShareFolderRefusal
+	(*ShareServiceOpenRequest)(nil),          // 11: homestead.v1.ShareServiceOpenRequest
+	(*ShareServiceOpenResponse)(nil),         // 12: homestead.v1.ShareServiceOpenResponse
+	(*ShareServiceCallRequest)(nil),          // 13: homestead.v1.ShareServiceCallRequest
+	(*ShareServiceCallResponse)(nil),         // 14: homestead.v1.ShareServiceCallResponse
+	(*ShareServiceCheckRequest)(nil),         // 15: homestead.v1.ShareServiceCheckRequest
+	(*ShareServiceCheckResponse)(nil),        // 16: homestead.v1.ShareServiceCheckResponse
+	(*StorageShare)(nil),                     // 17: homestead.v1.StorageShare
+	(*StorageClientServiceSyncRequest)(nil),  // 18: homestead.v1.StorageClientServiceSyncRequest
+	(*StorageClientServiceSyncResponse)(nil), // 19: homestead.v1.StorageClientServiceSyncResponse
+	(*StorageMount)(nil),                     // 20: homestead.v1.StorageMount
+	(*StorageRemote)(nil),                    // 21: homestead.v1.StorageRemote
+	(*StorageShareProblem)(nil),              // 22: homestead.v1.StorageShareProblem
+	(*StorageMountStatus)(nil),               // 23: homestead.v1.StorageMountStatus
+	(*timestamppb.Timestamp)(nil),            // 24: google.protobuf.Timestamp
 }
 var file_homestead_v1_storage_proto_depIdxs = []int32{
 	0,  // 0: homestead.v1.FileCallRequest.op:type_name -> homestead.v1.FileOp
-	3,  // 1: homestead.v1.FileCallRequest.flags:type_name -> homestead.v1.FileOpenFlags
-	4,  // 2: homestead.v1.FileCallRequest.setattr:type_name -> homestead.v1.FileSetattr
-	6,  // 3: homestead.v1.FileCallResponse.attr:type_name -> homestead.v1.FileAttr
-	7,  // 4: homestead.v1.FileCallResponse.entries:type_name -> homestead.v1.FileDirEntry
-	8,  // 5: homestead.v1.FileCallResponse.statfs:type_name -> homestead.v1.FileStatfs
-	2,  // 6: homestead.v1.ShareServiceCallRequest.call:type_name -> homestead.v1.FileCallRequest
-	5,  // 7: homestead.v1.ShareServiceCallResponse.result:type_name -> homestead.v1.FileCallResponse
-	18, // 8: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
-	21, // 9: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	19, // 10: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
-	15, // 11: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
-	1,  // 12: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
-	22, // 13: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
-	20, // 14: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
-	9,  // 15: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
-	11, // 16: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
-	13, // 17: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
-	16, // 18: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
-	10, // 19: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
-	12, // 20: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
-	14, // 21: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
-	17, // 22: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
-	19, // [19:23] is the sub-list for method output_type
-	15, // [15:19] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	4,  // 1: homestead.v1.FileCallRequest.flags:type_name -> homestead.v1.FileOpenFlags
+	5,  // 2: homestead.v1.FileCallRequest.setattr:type_name -> homestead.v1.FileSetattr
+	7,  // 3: homestead.v1.FileCallResponse.attr:type_name -> homestead.v1.FileAttr
+	8,  // 4: homestead.v1.FileCallResponse.entries:type_name -> homestead.v1.FileDirEntry
+	9,  // 5: homestead.v1.FileCallResponse.statfs:type_name -> homestead.v1.FileStatfs
+	1,  // 6: homestead.v1.ShareFolderRefusal.problem:type_name -> homestead.v1.ShareFolderProblem
+	3,  // 7: homestead.v1.ShareServiceCallRequest.call:type_name -> homestead.v1.FileCallRequest
+	6,  // 8: homestead.v1.ShareServiceCallResponse.result:type_name -> homestead.v1.FileCallResponse
+	20, // 9: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
+	23, // 10: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
+	21, // 11: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
+	17, // 12: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
+	2,  // 13: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
+	24, // 14: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
+	22, // 15: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
+	11, // 16: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
+	13, // 17: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
+	15, // 18: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
+	18, // 19: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
+	12, // 20: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
+	14, // 21: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
+	16, // 22: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
+	19, // 23: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
+	20, // [20:24] is the sub-list for method output_type
+	16, // [16:20] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_storage_proto_init() }
@@ -1768,7 +1889,7 @@ func file_homestead_v1_storage_proto_init() {
 		return
 	}
 	file_homestead_v1_storage_proto_msgTypes[2].OneofWrappers = []any{}
-	file_homestead_v1_storage_proto_msgTypes[13].OneofWrappers = []any{
+	file_homestead_v1_storage_proto_msgTypes[14].OneofWrappers = []any{
 		(*StorageShare_Folder)(nil),
 		(*StorageShare_Address)(nil),
 	}
@@ -1777,8 +1898,8 @@ func file_homestead_v1_storage_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_storage_proto_rawDesc), len(file_homestead_v1_storage_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   20,
+			NumEnums:      3,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

@@ -462,7 +462,7 @@ func NewCore(cfg Config) (*Core, error) {
 		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	c.folders = newFolderStorage(c)
-	c.shares = storage.NewShareServer(cfg.Log)
+	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

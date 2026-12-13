@@ -312,17 +312,44 @@ func refuseSource(src string, dataDirs []string) string {
 	case !strings.HasPrefix(src, "/"):
 		return "a source must be an absolute path"
 	}
-	clean := filepath.Clean(src)
-	if inDev(clean) {
+	switch err := CheckHostFolder(filepath.Clean(src), dataDirs); {
+	case errors.Is(err, ErrDeviceFolder):
 		return devSource
+	case err != nil:
+		return err.Error()
+	}
+	return ""
+}
+
+// ErrDeviceFolder is CheckHostFolder's refusal of /dev, or a folder inside
+// it: a device node there is given through Device=.
+var ErrDeviceFolder = errors.New("quadlet: /dev, or a folder inside it")
+
+// OwnFolderError is CheckHostFolder's refusal of a folder that is Dir, a
+// directory where Homestead keeps its own files, holds it, or lies inside
+// it.
+type OwnFolderError struct{ Dir string }
+
+func (e *OwnFolderError) Error() string { return "Homestead keeps its own files in " + e.Dir }
+
+// CheckHostFolder returns nil unless path, a clean, absolute path on a node,
+// is a folder of the node that no container may be given, as the source of
+// a volume or a bind mount, or as a share's folder: /dev, or a folder inside
+// it (ErrDeviceFolder); or one of dataDirs, the directories where Homestead
+// keeps its own files, a folder that holds one, or one inside one
+// (*OwnFolderError). It reads nothing: a caller that can resolves path's
+// symbolic links first.
+func CheckHostFolder(path string, dataDirs []string) error {
+	if inDev(path) {
+		return ErrDeviceFolder
 	}
 	for _, dir := range dataDirs {
 		dir = filepath.Clean(dir)
-		if clean == dir || isInside(dir, clean) || isInside(clean, dir) {
-			return "Homestead keeps its own files in " + dir
+		if path == dir || isInside(dir, path) || isInside(path, dir) {
+			return &OwnFolderError{Dir: dir}
 		}
 	}
-	return ""
+	return nil
 }
 
 // inDev reports whether path, clean and absolute, is /dev or lies inside it.

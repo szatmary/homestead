@@ -2,19 +2,16 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 
-	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
-	"github.com/szatmary/homestead/internal/transport"
 )
 
 // The shares that containers' Remote folders use: each is a folder on a
@@ -58,56 +55,28 @@ func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment
 }
 
 // checkShareFolder is api.Config.CheckShareFolder: node checks that path, a
-// folder there, can be a share's (storage.CheckFolder), over its port unless
-// it is this node. Each failure is a few words for the page, which name the
-// node, wrapping its cause.
+// folder there, can be a share's, over its port unless it is this node
+// (storage.CheckFolder, storage.CheckRemoteFolder). Each failure is a few
+// words for the page, which may name the node; its cause is logged.
 func (c *Core) checkShareFolder(ctx context.Context, node uuid.UUID, path string) error {
+	err := c.folderCheck(ctx, node, path)
+	if err != nil {
+		c.cfg.Log.Warn("daemon: a share's folder didn't pass its check", "node", node, "folder", path, "err", err)
+	}
+	return err
+}
+
+// folderCheck is checkShareFolder, unlogged.
+func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) error {
 	name := c.nodeLabel(node)
 	if node == c.id.ID {
-		return folderProblem(name, storage.CheckFolder(path))
+		return storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
 	}
 	addr, ok := c.addressOf(node)
 	if !ok {
-		return &shareCheckProblem{words: name + " is offline", cause: fmt.Errorf("daemon: no address is known for node %s", node)}
+		return storage.Offline(name, fmt.Errorf("daemon: no address is known for node %s", node))
 	}
-	ctx, cancel := context.WithTimeout(transport.WithPeer(ctx, node), shareCheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, shareCheckTimeout)
 	defer cancel()
-	_, err := storage.NewShareClient(c.h3, "https://"+addr).Check(ctx, &pb.ShareServiceCheckRequest{Path: path})
-	e, refused := errors.AsType[*connect.Error](err)
-	switch {
-	case err == nil:
-		return nil
-	case !refused || !e.IsRemote() || e.Code() == connect.CodeUnavailable || e.Code() == connect.CodeDeadlineExceeded:
-		return &shareCheckProblem{words: name + " is offline", cause: err}
-	case e.Code() == connect.CodeNotFound:
-		return folderProblem(name, fmt.Errorf("%w: %w", storage.ErrNoFolder, err))
-	case e.Code() == connect.CodePermissionDenied:
-		return folderProblem(name, fmt.Errorf("%w: %w", storage.ErrCantWrite, err))
-	}
-	return &shareCheckProblem{words: name + " can't check the folder", cause: err}
+	return storage.CheckRemoteFolder(ctx, c.h3, node, name, addr, path)
 }
-
-// folderProblem is the failure of the check of a folder on node, by name,
-// that failed with err (storage.CheckFolder), in a few words; nil if err
-// is.
-func folderProblem(node string, err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, storage.ErrNoFolder):
-		return &shareCheckProblem{words: "no such folder on " + node, cause: err}
-	case errors.Is(err, storage.ErrCantWrite):
-		return &shareCheckProblem{words: "Homestead can't write there", cause: err}
-	}
-	return &shareCheckProblem{words: node + " can't check the folder", cause: err}
-}
-
-// shareCheckProblem is why a folder can't be a share's, in a few words for
-// the page, wrapping its cause.
-type shareCheckProblem struct {
-	words string
-	cause error
-}
-
-func (p *shareCheckProblem) Error() string { return p.words }
-func (p *shareCheckProblem) Unwrap() error { return p.cause }

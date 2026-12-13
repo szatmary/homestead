@@ -3,14 +3,11 @@ package storage
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -27,6 +24,7 @@ import (
 // alone (SetView): no node holds a share, and nothing is locked.
 type ShareServer struct {
 	handles *handleSource
+	ownDirs []string // where this node keeps its own files, which no share reaches
 	log     *slog.Logger
 
 	mu       sync.Mutex
@@ -54,10 +52,10 @@ type session struct {
 	path   string // the folder's, as it was opened
 }
 
-// NewShareServer returns the ShareService of this node, which serves no
-// share until SetView.
-func NewShareServer(log *slog.Logger) *ShareServer {
-	return &ShareServer{handles: newHandleSource(), log: log, sessions: map[string]map[uuid.UUID]*session{}}
+// NewShareServer returns the ShareService of this node, whose own files are
+// in ownDirs (nodefiles.OwnDirs), which serves no share until SetView.
+func NewShareServer(ownDirs []string, log *slog.Logger) *ShareServer {
+	return &ShareServer{handles: newHandleSource(), ownDirs: ownDirs, log: log, sessions: map[string]map[uuid.UUID]*session{}}
 }
 
 // SetView sets the shares this node keeps, which the server takes over: the
@@ -101,8 +99,9 @@ func (s *ShareServer) end(sessions []*session) {
 }
 
 // Open starts the caller's session of a share, as storage.proto states.
-// The folder is opened outside the lock, and the view asked again once it
-// is: a view set meanwhile may have taken the share away.
+// The folder is checked and opened outside the lock (openShareFolder), and
+// the view asked again once it is: a view set meanwhile may have taken the
+// share away.
 func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
 	node, err := caller(ctx)
 	if err != nil {
@@ -118,9 +117,9 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, err
 	}
-	f, err := openFolder(sh.Folder, s.handles)
+	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles)
 	if err != nil {
-		return nil, connect.Errorf(connect.CodeFailedPrecondition, "storage: the folder of share %s: %v", id, err).WithCause(err)
+		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
 	}
 	sess := &session{id: rand.Text(), folder: f, path: sh.Folder}
 	s.mu.Lock()
@@ -171,51 +170,17 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 	return &pb.ShareServiceCallResponse{Result: sess.folder.call(req.GetCall())}, nil
 }
 
-// Check checks a folder for a share, as storage.proto states.
+// Check checks a folder for a share, as storage.proto states
+// (checkFolder).
 func (s *ShareServer) Check(_ context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
 	dir := req.GetPath()
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %q isn't an absolute, clean path", dir)
 	}
-	switch err := CheckFolder(dir); {
-	case errors.Is(err, ErrNoFolder):
-		return nil, connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
-	case errors.Is(err, ErrCantWrite):
-		return nil, connect.NewError(connect.CodePermissionDenied, err.Error()).WithCause(err)
-	case err != nil:
-		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
+	if err := checkFolder(dir, s.ownDirs); err != nil {
+		return nil, folderRefusal(err)
 	}
 	return &pb.ShareServiceCheckResponse{}, nil
-}
-
-// The ways a folder can't be a share's (CheckFolder).
-var (
-	ErrNoFolder  = errors.New("no such folder")
-	ErrCantWrite = errors.New("can't make and remove a file there")
-)
-
-// CheckFolder returns nil if dir, a path on this node, can be a share's
-// folder: it is a folder, and this process can make and remove a file in
-// it. Otherwise it returns ErrNoFolder, for no folder there, or
-// ErrCantWrite, wrapping why.
-func CheckFolder(dir string) error {
-	info, err := os.Stat(dir)
-	switch {
-	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-		return fmt.Errorf("storage: %s: %w", dir, ErrNoFolder)
-	case err != nil:
-		return fmt.Errorf("storage: %w: %w", ErrCantWrite, err)
-	case !info.IsDir():
-		return fmt.Errorf("storage: %s is a %v: %w", dir, info.Mode().Type(), ErrNoFolder)
-	}
-	f, err := os.CreateTemp(dir, ".homestead-check-")
-	if err != nil {
-		return fmt.Errorf("storage: %w: %w", ErrCantWrite, err)
-	}
-	if err := errors.Join(f.Close(), os.Remove(f.Name())); err != nil {
-		return fmt.Errorf("storage: %w: %w", ErrCantWrite, err)
-	}
-	return nil
 }
 
 // caller returns the node that made the call whose context ctx is. A call

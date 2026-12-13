@@ -515,6 +515,16 @@ const dirMode = 0o700
 // starts a container in a user namespace, and every file in it is 0600.
 const openDirMask = 0o066
 
+// OwnDirs returns the directories where the node whose data directory is
+// dir keeps its own files, which no container may reach: dir, and
+// DefaultDir, once if they are the same.
+func OwnDirs(dir string) []string {
+	if dir == DefaultDir() {
+		return []string{dir}
+	}
+	return []string{dir, DefaultDir()}
+}
+
 // PrepareDir makes dir, the data directory, with mode 0700, if it does not
 // exist; its parent must. A directory that group or others may list or
 // write in is refused, naming it.

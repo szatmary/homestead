@@ -161,6 +161,12 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   anyone who can save a container can run software on every machine as the
   account, and use the machine's network. Give the admin password, or a
   read-write token, only to people you trust with that.
+- **A share exposes everything in its folder.** A share is a folder on one
+  machine. Every container that uses it, on any machine, can read and
+  write whatever the `homestead` account can reach in that folder, as that
+  account. Homestead refuses a share's folder that is, holds, or lies
+  inside the folder where it keeps its own files, or /dev. It checks again,
+  through any symbolic links, each time the share is opened.
 - **A kernel bug could lead to root.** A bug in the kernel's user
   namespaces would let a container reach root. Every rootless container
   system shares this risk.

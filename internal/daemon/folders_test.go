@@ -776,6 +776,7 @@ func TestCheckShareFolder(t *testing.T) {
 	}{
 		"no such folder on first": {core.ID(), filepath.Join(folder, "gone")},
 		"worker is offline":       {worker.ID(), folder},
+		"Homestead's own folder":  {core.ID(), core.cfg.DataDir},
 	}
 	if os.Geteuid() != 0 {
 		cases["Homestead can't write there"] = struct {

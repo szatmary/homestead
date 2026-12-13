@@ -136,8 +136,9 @@ func (p *shareProblem) LogValue() slog.Value {
 	return slog.StringValue(p.words + ": " + p.cause.Error())
 }
 
-// offline is the problem of a share whose node doesn't answer.
-func offline(node string, cause error) error {
+// Offline is the problem of a share whose node, by name, can't be reached,
+// wrapping cause.
+func Offline(node string, cause error) error {
 	return &shareProblem{words: node + " is offline", cause: cause}
 }
 
@@ -200,16 +201,17 @@ func openRemoteShare(h *http.Client, sh *pb.StorageShare, log *slog.Logger, onBr
 // openProblem is why a session of a share on node, by name, didn't open,
 // with err, in a few words.
 func openProblem(node string, err error) error {
+	if refused := refusedFolder(err); refused != nil {
+		return folderProblem(node, refused, "refused the share")
+	}
 	if !nodeRefused(err) {
-		return offline(node, err)
+		return Offline(node, err)
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodeNotFound, connect.CodePermissionDenied:
 		// The node's records lag this node's, as for a container just
 		// placed here.
 		return &shareProblem{words: "waiting for " + node, cause: err}
-	case connect.CodeFailedPrecondition:
-		return &shareProblem{words: "no such folder on " + node, cause: err}
 	}
 	return &shareProblem{words: node + " refused the share", cause: err}
 }
@@ -261,7 +263,7 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 		case <-time.After(min(retryPause, time.Until(giveUp))):
 		}
 		if !time.Now().Before(giveUp) {
-			r.breakWith(offline(r.nodeName, fmt.Errorf("no answer for %v: %w", r.retryFor, err)))
+			r.breakWith(Offline(r.nodeName, fmt.Errorf("no answer for %v: %w", r.retryFor, err)))
 			return errnoResponse(syscall.EIO)
 		}
 	}

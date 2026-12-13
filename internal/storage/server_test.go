@@ -14,6 +14,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -39,7 +40,7 @@ func newShareTest(t *testing.T) *shareTest {
 	if err := os.Mkdir(s.folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.server = NewShareServer(slog.New(slog.DiscardHandler))
+	s.server = NewShareServer(nodefiles.OwnDirs(s.hub.dir), slog.New(slog.DiscardHandler))
 	s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
 	s.port = c.serve(t, s.hub, s.server)
 	return s
@@ -152,11 +153,32 @@ func TestShareServerRefusesAFolderThatDoesNotOpen(t *testing.T) {
 	s.server.SetView(ShareView{mediaID: {Folder: filepath.Join(s.folder, "gone"), Callers: []uuid.UUID{s.a.id}}})
 	client, ctx := s.client(t, s.a)
 	_, err := client.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: mediaID})
-	wantCode(t, "Open of a share whose folder is gone", err, connect.CodeFailedPrecondition)
+	if !errors.Is(refusedFolder(err), errNoFolder) {
+		t.Errorf("Open of a share whose folder is gone = %v, want its refusal, no folder", err)
+	}
 }
 
-// Check finds a folder the homestead account can make and remove a file in,
-// and leaves nothing there; it tells no folder from one it can't write.
+// A session doesn't open on a folder that leads, through a symbolic link
+// made after the share was saved, to the node's own files.
+func TestShareServerRefusesAFolderThatLeadsToItsOwnFiles(t *testing.T) {
+	s := newShareTest(t)
+	if err := os.Remove(s.folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(s.hub.dir, s.folder); err != nil {
+		t.Fatal(err)
+	}
+	client, ctx := s.client(t, s.a)
+	_, err := client.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: mediaID})
+	if !errors.Is(refusedFolder(err), errHomestead) {
+		t.Errorf("Open of a share whose folder leads to the node's data directory = %v, want its refusal, Homestead's own", err)
+	}
+}
+
+// Check finds a folder the homestead account can list, and make and remove
+// a file in, and leaves nothing there. It refuses any other, saying which
+// way it can't be a share's: one that leads, through its symbolic links, to
+// a directory where the node keeps its own files, or to /dev, among them.
 func TestCheck(t *testing.T) {
 	s := newShareTest(t)
 	client, ctx := s.client(t, s.b)
@@ -174,19 +196,70 @@ func TestCheck(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, "Check of no folder", check(filepath.Join(s.folder, "gone")), connect.CodeNotFound)
-	wantCode(t, "Check of a file", check(file), connect.CodeNotFound)
-	wantCode(t, "Check of a relative path", check("media"), connect.CodeInvalidArgument)
-	wantCode(t, "Check of a path that isn't clean", check(s.folder+"/"), connect.CodeInvalidArgument)
-	if os.Geteuid() == 0 {
-		t.Skip("root writes in any folder")
-	}
-	locked := filepath.Join(s.folder, "locked")
-	if err := os.Mkdir(locked, 0o500); err != nil {
+	inside := filepath.Join(s.hub.dir, "inside")
+	if err := os.Mkdir(inside, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, "Check of a folder the account can't write", check(locked), connect.CodePermissionDenied)
-	if err := CheckFolder(locked); !errors.Is(err, ErrCantWrite) {
-		t.Errorf("CheckFolder of a folder the account can't write = %v, want ErrCantWrite", err)
+	link := filepath.Join(s.folder, "link")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	type checkCase struct {
+		what, path string
+		want       error
+	}
+	cases := []checkCase{
+		{"no folder", filepath.Join(s.folder, "gone"), errNoFolder},
+		{"a file", file, errNotAFolder},
+		{"the data directory", s.hub.dir, errHomestead},
+		{"a folder that holds it", filepath.Dir(s.hub.dir), errHomestead},
+		{"a folder inside it", inside, errHomestead},
+		{"a link to a folder inside it", link, errHomestead},
+		{"/dev", "/dev", errDevices},
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(s.folder, "locked")
+		unlisted := filepath.Join(s.folder, "unlisted")
+		for dir, mode := range map[string]os.FileMode{locked: 0o500, unlisted: 0o300} {
+			if err := os.Mkdir(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cases = append(cases,
+			checkCase{"a folder the account can't write", locked, errCantWrite},
+			checkCase{"a folder the account can't list", unlisted, errCantRead})
+	}
+	for _, tc := range cases {
+		if err := check(tc.path); !errors.Is(refusedFolder(err), tc.want) {
+			t.Errorf("Check of %s = %v, want its refusal, %v", tc.what, err, tc.want)
+		}
+	}
+	wantCode(t, "Check of a relative path", check("media"), connect.CodeInvalidArgument)
+	wantCode(t, "Check of a path that isn't clean", check(s.folder+"/"), connect.CodeInvalidArgument)
+}
+
+// A folder that can't be a share's is told in a few words, which name its
+// node where they say where: checked on this node, or on another.
+func TestFolderCheckWords(t *testing.T) {
+	s := newShareTest(t)
+	h := s.a.h3Client()
+	for _, tc := range []struct{ path, want string }{
+		{filepath.Join(s.folder, "gone"), "no such folder on hub1"},
+		{s.hub.dir, "Homestead's own folder"},
+		{"/dev", "a device folder"},
+	} {
+		if err := CheckFolder("hub1", tc.path, nodefiles.OwnDirs(s.hub.dir)); err == nil || err.Error() != tc.want {
+			t.Errorf("CheckFolder(%s) = %v, want %q", tc.path, err, tc.want)
+		}
+		if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, tc.path); err == nil || err.Error() != tc.want {
+			t.Errorf("CheckRemoteFolder(%s) = %v, want %q", tc.path, err, tc.want)
+		}
+	}
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err != nil {
+		t.Errorf("CheckRemoteFolder of a folder that can be a share's = %v", err)
+	}
+	s.port.stop()
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 is offline" {
+		t.Errorf("CheckRemoteFolder with the node away = %v, want \"hub1 is offline\"", err)
 	}
 }

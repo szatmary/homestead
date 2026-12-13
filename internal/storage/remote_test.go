@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // remoteMedia is Media as node a mounts it from hub1, at the shareTest's
@@ -118,7 +119,7 @@ func TestRemoteShareBreaksOnANodeRestarted(t *testing.T) {
 	s := newShareTest(t)
 	r, breaks := s.openRemote(t)
 	s.port.stop()
-	restarted := NewShareServer(slog.New(slog.DiscardHandler))
+	restarted := NewShareServer(nodefiles.OwnDirs(s.hub.dir), slog.New(slog.DiscardHandler))
 	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
 	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
 	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {

@@ -129,7 +129,8 @@ service ShareService {
   //   a share ID that isn't a canonical UUID                 InvalidArgument
   //   this node keeps no share of that ID                    NotFound
   //   the caller is assigned no container that names it      PermissionDenied
-  //   the share's folder doesn't open                        FailedPrecondition
+  //   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+  //   the share's folder doesn't open for another reason     Internal
   rpc Open(ShareServiceOpenRequest) returns (ShareServiceOpenResponse);
   // Call runs one file operation in a share, in the caller's session. A
   // file error is the result's errno; a Connect error means the operation
@@ -137,13 +138,32 @@ service ShareService {
   // node doesn't keep.
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
   // Check checks that a folder on this node can be a share's: it is a
-  // folder, and the homestead account can make and remove a file in it.
+  // folder, with its symbolic links resolved, that reaches no directory
+  // where Homestead keeps its own files, nor /dev, and the homestead account
+  // can make and remove a file in it.
   //
   //   Refusal                                                Code
   //   a path that isn't absolute and clean                   InvalidArgument
-  //   no folder at the path                                  NotFound
-  //   no file can be made and removed there                  PermissionDenied
+  //   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
+  //   the folder can't be checked                            Internal
   rpc Check(ShareServiceCheckRequest) returns (ShareServiceCheckResponse);
+}
+
+// ShareFolderProblem is why a folder on a node can't be a share's.
+enum ShareFolderProblem {
+  SHARE_FOLDER_PROBLEM_UNSPECIFIED = 0;
+  SHARE_FOLDER_PROBLEM_MISSING = 1; // nothing is at the path
+  SHARE_FOLDER_PROBLEM_NOT_A_FOLDER = 2; // something other than a folder is
+  SHARE_FOLDER_PROBLEM_CANT_READ = 3; // the homestead account can't open the folder
+  SHARE_FOLDER_PROBLEM_CANT_WRITE = 4; // the homestead account can't make and remove a file in it
+  SHARE_FOLDER_PROBLEM_HOMESTEAD = 5; // it is, holds, or lies inside a directory where Homestead keeps its own files
+  SHARE_FOLDER_PROBLEM_DEVICES = 6; // it is /dev, or a folder inside it
+}
+
+// ShareFolderRefusal is the detail of ShareService's FailedPrecondition for a
+// folder that can't be a share's.
+message ShareFolderRefusal {
+  ShareFolderProblem problem = 1; // never UNSPECIFIED
 }
 
 message ShareServiceOpenRequest {

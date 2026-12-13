@@ -69,7 +69,8 @@ type ShareServiceClient interface {
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
 	//   this node keeps no share of that ID                    NotFound
 	//   the caller is assigned no container that names it      PermissionDenied
-	//   the share's folder doesn't open                        FailedPrecondition
+	//   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+	//   the share's folder doesn't open for another reason     Internal
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -77,12 +78,14 @@ type ShareServiceClient interface {
 	// node doesn't keep.
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
-	// folder, and the homestead account can make and remove a file in it.
+	// folder, with its symbolic links resolved, that reaches no directory
+	// where Homestead keeps its own files, nor /dev, and the homestead account
+	// can make and remove a file in it.
 	//
 	//   Refusal                                                Code
 	//   a path that isn't absolute and clean                   InvalidArgument
-	//   no folder at the path                                  NotFound
-	//   no file can be made and removed there                  PermissionDenied
+	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
+	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 }
 
@@ -101,7 +104,8 @@ type ShareServiceHandler interface {
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
 	//   this node keeps no share of that ID                    NotFound
 	//   the caller is assigned no container that names it      PermissionDenied
-	//   the share's folder doesn't open                        FailedPrecondition
+	//   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+	//   the share's folder doesn't open for another reason     Internal
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -109,12 +113,14 @@ type ShareServiceHandler interface {
 	// node doesn't keep.
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
-	// folder, and the homestead account can make and remove a file in it.
+	// folder, with its symbolic links resolved, that reaches no directory
+	// where Homestead keeps its own files, nor /dev, and the homestead account
+	// can make and remove a file in it.
 	//
 	//   Refusal                                                Code
 	//   a path that isn't absolute and clean                   InvalidArgument
-	//   no folder at the path                                  NotFound
-	//   no file can be made and removed there                  PermissionDenied
+	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
+	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 }
 
