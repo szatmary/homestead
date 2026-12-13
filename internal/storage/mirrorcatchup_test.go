@@ -3,11 +3,13 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -128,6 +130,11 @@ type mirrorCalls struct {
 	onRead atomic.Pointer[func(context.Context, *pb.MirrorServiceReadRequest) error]
 	// onHold, if set, answers each Hold in the server's place.
 	onHold atomic.Pointer[func(pbconnect.MirrorServiceHoldServerStream) error]
+	// onListing, if set, answers each Listing in the server's place.
+	onListing atomic.Pointer[func(pbconnect.MirrorServiceListingServerStream) error]
+	// onBlocks, if set, is called with each Blocks before it is answered:
+	// an error it returns is the answer.
+	onBlocks atomic.Pointer[func(*pb.MirrorServiceBlocksRequest) error]
 }
 
 // setOnRead sets onRead; nil for none.
@@ -155,6 +162,15 @@ func (c countingMirror) Read(ctx context.Context, req *pb.MirrorServiceReadReque
 	return c.MirrorServer.Read(ctx, req)
 }
 
+func (c countingMirror) Blocks(ctx context.Context, req *pb.MirrorServiceBlocksRequest, stream pbconnect.MirrorServiceBlocksServerStream) error {
+	if f := c.calls.onBlocks.Load(); f != nil {
+		if err := (*f)(req); err != nil {
+			return err
+		}
+	}
+	return c.MirrorServer.Blocks(ctx, req, stream)
+}
+
 func (c countingMirror) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
 	if f := c.calls.onHold.Load(); f != nil {
 		return (*f)(stream)
@@ -164,6 +180,9 @@ func (c countingMirror) Hold(ctx context.Context, req *pb.MirrorServiceHoldReque
 
 func (c countingMirror) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
 	c.calls.listings.Add(1)
+	if f := c.calls.onListing.Load(); f != nil {
+		return (*f)(stream)
+	}
 	return c.MirrorServer.Listing(ctx, req, stream)
 }
 
@@ -589,4 +608,165 @@ func TestHoldEndsMaxHoldAfterItHolds(t *testing.T) {
 	case <-time.After(patience):
 		t.Fatalf("a hold whose answer took %v to go out still holds", maxHold)
 	}
+}
+
+// A file the owner's container renames away between the owner's listing
+// and its Read or Blocks, as SQLite does its journal, is passed over in
+// that round, and the catch-up goes on: the next round takes it where it
+// is then.
+func TestCatchUpPassesOverAFileRenamedAwayMidway(t *testing.T) {
+	for _, call := range []string{"Read", "Blocks"} {
+		t.Run(call, func(t *testing.T) {
+			m := newCatchUpTest(t)
+			writeFile(t, filepath.Join(m.ownerDir(), "db"), []byte("the database"), 0o600)
+			journal := filepath.Join(m.ownerDir(), "db-journal")
+			writeFile(t, journal, []byte("a transaction"), 0o600)
+			if call == "Blocks" { // the copy has a journal of its own to compare
+				m.catchUp(t)
+				writeFile(t, journal, []byte("another transaction"), 0o600)
+			}
+			var renamed atomic.Bool
+			renameAway := func(p string) error {
+				if p == "db-journal" && renamed.CompareAndSwap(false, true) {
+					return os.Rename(journal, filepath.Join(m.ownerDir(), "db-journal-done"))
+				}
+				return nil
+			}
+			if call == "Read" {
+				m.calls.setOnRead(func(_ context.Context, req *pb.MirrorServiceReadRequest) error { return renameAway(req.GetPath()) })
+			} else {
+				onBlocks := func(req *pb.MirrorServiceBlocksRequest) error { return renameAway(req.GetPath()) }
+				m.calls.onBlocks.Store(&onBlocks)
+			}
+			m.catchUp(t)
+			if !renamed.Load() {
+				t.Fatalf("the catch-up never called %s for the journal", call)
+			}
+			wantSameTree(t, m.ownerDir(), m.copyDir)
+		})
+	}
+}
+
+// A file whose folder the owner's container replaces with a file between
+// the owner's listing and its Read is passed over in that round too.
+func TestCatchUpPassesOverAFileWhoseFolderBecameAFile(t *testing.T) {
+	m := newCatchUpTest(t)
+	cache := filepath.Join(m.ownerDir(), "cache")
+	writeFile(t, filepath.Join(cache, "page"), []byte("a page"), 0o600)
+	var replaced atomic.Bool
+	m.calls.setOnRead(func(_ context.Context, req *pb.MirrorServiceReadRequest) error {
+		if req.GetPath() == "cache/page" && replaced.CompareAndSwap(false, true) {
+			if err := os.RemoveAll(cache); err != nil {
+				return err
+			}
+			return os.WriteFile(cache, []byte("no longer a folder"), 0o600)
+		}
+		return nil
+	})
+	m.catchUp(t)
+	if !replaced.Load() {
+		t.Fatal("the catch-up never read the page")
+	}
+	wantSameTree(t, m.ownerDir(), m.copyDir)
+}
+
+// A file whose read comes short, as the owner's container cut it after the
+// listing, isn't taken as the owner's in that round: it doesn't get the
+// owner's time, and the next round compares it again.
+func TestCatchUpPassesOverAFileCutMidway(t *testing.T) {
+	m := newCatchUpTest(t)
+	data := make([]byte, 2*catchUpBlockBytes)
+	_, _ = rand.NewChaCha8([32]byte{4}).Read(data)
+	db := filepath.Join(m.ownerDir(), "db")
+	writeFile(t, db, data, 0o600)
+	listed, err := os.Stat(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.calls.setOnRead(func(_ context.Context, req *pb.MirrorServiceReadRequest) error {
+		if req.GetBlock() == 0 {
+			return os.Truncate(db, catchUpBlockBytes/2)
+		}
+		return nil
+	})
+	from, ctx := m.from(t)
+	if _, _, err := m.comparison(ctx, from).round(); err != nil {
+		t.Fatal(err)
+	}
+	ours, err := os.Stat(filepath.Join(m.copyDir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ours.ModTime().Equal(listed.ModTime()) {
+		t.Errorf("the copy's file, read short, has the owner's time as listed, %v: the next round would pass it over", listed.ModTime())
+	}
+}
+
+// A listing that names a file twice is refused.
+func TestCatchUpRefusesAListingWithAFileTwice(t *testing.T) {
+	m := newCatchUpTest(t)
+	writeFile(t, filepath.Join(m.ownerDir(), "db"), []byte("x"), 0o600)
+	twice := func(stream pbconnect.MirrorServiceListingServerStream) error {
+		file := &pb.MirrorEntry{Path: "db", Mode: syscall.S_IFREG | 0o600, Size: 1}
+		return stream.Send(&pb.MirrorServiceListingResponse{Entries: []*pb.MirrorEntry{{Path: ".", Mode: syscall.S_IFDIR | 0o700}, file, file}})
+	}
+	m.calls.onListing.Store(&twice)
+	from, ctx := m.from(t)
+	if _, _, err := m.comparison(ctx, from).catchUp(); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("a catch-up from a listing that names db twice: %v, want it refused", err)
+	}
+}
+
+// Under the hold the owner's copy stands still: a file gone, or cut short,
+// between the final pass's listing and its Read is an error, not one to
+// pass over.
+func TestFinalPassFailsOnAFileThatChangesUnderTheHold(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(path string) error
+	}{
+		{"gone", os.Remove},
+		{"cut", func(path string) error { return os.Truncate(path, catchUpBlockBytes/2) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newCatchUpTest(t)
+			db := filepath.Join(m.ownerDir(), "db")
+			writeFile(t, db, make([]byte, 2*catchUpBlockBytes), 0o600)
+			var changed atomic.Bool
+			m.calls.setOnRead(func(_ context.Context, req *pb.MirrorServiceReadRequest) error {
+				if changed.CompareAndSwap(false, true) {
+					return tc.change(db)
+				}
+				return nil
+			})
+			from, ctx := m.from(t)
+			_, _, err := m.comparison(ctx, from).finalPass()
+			if err == nil || errors.Is(err, errChangedMeanwhile) {
+				t.Fatalf("a final pass whose file changed under the hold: %v, want an error", err)
+			}
+		})
+	}
+}
+
+// An owner's folder that can't be written, but by its owner's account
+// still changes, is caught up with again: each round can write in the
+// copy's folder, and gives it the owner's mode after.
+func TestCatchUpWritesInAFolderThatCantBeWritten(t *testing.T) {
+	m := newCatchUpTest(t)
+	own := m.ownerDir()
+	t.Cleanup(func() { _ = os.Chmod(own, 0o700); _ = os.Chmod(m.copyDir, 0o700) })
+	writeFile(t, filepath.Join(own, "a"), []byte("a"), 0o600)
+	if err := os.Chmod(own, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	m.catchUp(t)
+	if err := os.Chmod(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(own, "b"), []byte("b"), 0o600)
+	if err := os.Chmod(own, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	m.catchUp(t)
+	wantSameTree(t, own, m.copyDir)
 }

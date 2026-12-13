@@ -115,13 +115,14 @@ func listCopy(root *os.Root, send func([]*pb.MirrorEntry) error) error {
 
 // openCopyFile opens the regular file at p in the copy in root, to read: a
 // p that isn't a clean path in the copy is InvalidArgument, a file no longer
-// there NotFound, and one that is no regular file FailedPrecondition.
+// there, or whose folder no longer is one, NotFound, and one that is no
+// regular file FailedPrecondition.
 func openCopyFile(root *os.Root, p string) (*os.File, error) {
 	if !fs.ValidPath(p) || p == "." {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %q is no clean path in the folder", p)
 	}
 	f, err := root.Open(p)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, connect.Errorf(connect.CodeNotFound, "storage: no file %s", p)
 	}
 	if err != nil {
@@ -196,6 +197,25 @@ type comparison struct {
 	log        *slog.Logger
 	begin      func() error
 	began      bool
+	held       bool // the round runs under a hold of the owner's calls
+}
+
+// errChangedMeanwhile is a file of the owner's that changed between the
+// owner's listing and its reading, outside a hold: the round passes it
+// over, and the next takes it.
+var errChangedMeanwhile = errors.New("storage: the owner's file changed as it was read")
+
+// meanwhile is err, from reading the owner's file at p. Outside a hold a
+// file no longer there (NotFound), or no longer a regular file
+// (FailedPrecondition), changed meanwhile (errChangedMeanwhile): a copy the
+// owner no longer keeps is NotFound too, and the next round's listing says
+// so. Under a hold the owner's copy stands still, and err is an error.
+func (c *comparison) meanwhile(p string, err error) error {
+	cerr, ok := errors.AsType[*connect.Error](err)
+	if c.held || !ok || !cerr.IsRemote() || (cerr.Code() != connect.CodeNotFound && cerr.Code() != connect.CodeFailedPrecondition) {
+		return err
+	}
+	return fmt.Errorf("%w: %s: %w", errChangedMeanwhile, p, err)
 }
 
 // catchUp makes the copy the same as from's (see above), and returns the
@@ -242,7 +262,9 @@ func (c *comparison) finalPass() (*pb.MirrorHold, map[uint64]string, error) {
 		return nil, nil, err
 	}
 	defer release()
+	c.held = true
 	_, names, err := c.round()
+	c.held = false
 	if err != nil {
 		return nil, nil, err
 	}
@@ -328,11 +350,19 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 			}
 		}
 	}
-	// A folder of ours is written in, or removed from, only with its
-	// owner's write and search bits: the files are the account's own.
+	// A folder of ours, the copy's own too, is written in, or removed
+	// from, only with its owner's write and search bits: the files are the
+	// account's own. Each gets its owner's mode back at the end.
+	self, err := c.root.Lstat(".")
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.writable(".", attrOf(self).GetMode()); err != nil {
+		return 0, nil, err
+	}
 	for p, e := range ours {
-		if e.kind() == syscall.S_IFDIR && e.mode&0o700 != 0o700 {
-			if err := c.root.Chmod(p, fileMode(e.mode|0o700)); err != nil {
+		if e.kind() == syscall.S_IFDIR {
+			if err := c.writable(p, e.mode); err != nil {
 				return 0, nil, err
 			}
 		}
@@ -366,6 +396,15 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 	return differences, names, nil
 }
 
+// writable gives the folder of ours at p, of mode, its owner's write and
+// search bits, if it lacks them.
+func (c *comparison) writable(p string, mode uint32) error {
+	if mode&0o700 == 0o700 {
+		return nil
+	}
+	return c.root.Chmod(p, fileMode(mode|0o700))
+}
+
 // listing returns the owner's listing, checked: every path is clean, once,
 // after its folder, and every entry a folder, file or symbolic link.
 func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
@@ -375,7 +414,7 @@ func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
 	}
 	defer func() { _ = stream.Close() }()
 	var out []*pb.MirrorEntry
-	folders := map[string]bool{}
+	seen, folders := map[string]bool{}, map[string]bool{}
 	for {
 		resp, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
@@ -389,18 +428,18 @@ func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
 			switch kind := e.GetMode() & syscall.S_IFMT; {
 			case !fs.ValidPath(p) || (len(out) == 0) != (p == "."):
 				return nil, fmt.Errorf("storage: the owner's listing names %q where %s goes", p, map[bool]string{true: "the folder", false: "an entry in it"}[len(out) == 0])
+			case seen[p]:
+				return nil, fmt.Errorf("storage: the owner's listing names %s twice", p)
 			case p != "." && !folders[path.Dir(p)]:
 				return nil, fmt.Errorf("storage: the owner's listing names %s before its folder", p)
 			case kind == syscall.S_IFDIR:
-				if folders[p] {
-					return nil, fmt.Errorf("storage: the owner's listing names %s twice", p)
-				}
 				folders[p] = true
 			case kind != syscall.S_IFREG && kind != syscall.S_IFLNK:
 				return nil, fmt.Errorf("storage: the owner's copy holds %s, of mode %#o, which is no file, folder or symbolic link", p, e.GetMode())
 			case p == ".":
 				return nil, errors.New("storage: the owner's folder is no folder")
 			}
+			seen[p] = true
 			out = append(out, e)
 		}
 	}
@@ -500,7 +539,9 @@ func sameNames(names []string, ino uint64, theirs map[string]*pb.MirrorEntry) bo
 // make makes e, an entry of the owner's, in the copy, as ours, the copy's
 // entries by path, has it or not, and returns how many differences it
 // found. A file of the owner's under several names is linked under each
-// but the first, names[e.ino].
+// but the first, names[e.ino]. A file that changed meanwhile counts as a
+// difference, and keeps its own mode and time: the next round compares it
+// again.
 func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names map[uint64]string) (int, error) {
 	p := e.GetPath()
 	o, ok := ours[p]
@@ -526,6 +567,10 @@ func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names ma
 		return c.link(first, p, ok)
 	}
 	differences, err := c.file(e, o, ok)
+	if errors.Is(err, errChangedMeanwhile) {
+		c.log.Debug("storage: a catch-up passes over a file that changed as it read it", "container", c.key.container, "folder", c.key.folder, "path", p, "err", err)
+		return 1, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -587,7 +632,7 @@ func (c *comparison) file(e *pb.MirrorEntry, ours copyEntry, present bool) (int,
 	if present && ours.size > 0 {
 		var err error
 		if theirs, err = c.blocks(p); err != nil {
-			return 0, err
+			return 0, c.meanwhile(p, err)
 		}
 	}
 	f, err := c.root.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
@@ -621,6 +666,13 @@ func (c *comparison) copyBlocks(f *os.File, e *pb.MirrorEntry, theirs [][]byte, 
 		}
 		resp, err := c.from.Read(c.ctx, &pb.MirrorServiceReadRequest{Container: c.key.container, Folder: c.key.folder, Path: e.GetPath(), Block: block})
 		if err != nil {
+			return 0, c.meanwhile(e.GetPath(), err)
+		}
+		if got, want := uint64(len(resp.GetData())), min(catchUpBlockBytes, e.GetSize()-uint64(at)); got != want {
+			err := fmt.Errorf("storage: block %d of the owner's %s holds %d bytes, not the %d its listed size of %d gives", block, e.GetPath(), got, want, e.GetSize())
+			if !c.held {
+				err = fmt.Errorf("%w: %w", errChangedMeanwhile, err)
+			}
 			return 0, err
 		}
 		if _, err := f.WriteAt(resp.GetData(), at); err != nil {
