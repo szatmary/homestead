@@ -89,7 +89,7 @@ func (refusingLeader) Leave(_ context.Context, req *pb.LeaveRequest) (*pb.LeaveR
 	if req.GetForce() {
 		return &pb.LeaveResponse{}, nil
 	}
-	return nil, connect.NewError(connect.CodeAborted, join.ErrNotMoved.Error()+": web didn't move")
+	return nil, (&join.NotMovedError{Words: "web didn't move"}).ConnectError()
 }
 
 // The leader's refusal of a Leave whose planned moves didn't complete ends

@@ -1436,7 +1436,8 @@ export const PeerService: GenService<{
    * refuses it with FailedPrecondition and a NotLeader detail. A caller
    * already removed is refused as removed. Unless force is set, the leader
    * first moves each Synced container the caller owns off it, as Remove
-   * does: one that doesn't move is Aborted, naming it, and the caller stays.
+   * does: one that doesn't move is Aborted, with a NotMoved detail, naming
+   * it, and the caller stays.
    *
    * @generated from rpc homestead.v1.PeerService.Leave
    */

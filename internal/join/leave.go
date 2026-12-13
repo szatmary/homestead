@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectproto"
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -30,8 +30,8 @@ import (
 // the user removes it on the web page as it leaves, has left all the same:
 // RemoveNode refuses it as REMOVED already (ErrRemovedAlready), and Leave
 // answers OK, as for a removal it makes. Without the request's force, a
-// caller whose Synced containers didn't move off it first (ErrNotMoved)
-// isn't removed: Aborted.
+// caller whose Synced containers didn't move off it first isn't removed:
+// NotMovedError's answer.
 func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -43,9 +43,10 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 	switch err := s.d.RemoveNode(caller, req.GetForce()); {
 	case err == nil, errors.Is(err, ErrRemovedAlready):
 		return &pb.LeaveResponse{}, nil
-	case errors.Is(err, ErrNotMoved):
-		return nil, connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
 	default:
+		if nm, ok := errors.AsType[*NotMovedError](err); ok {
+			return nil, nm.ConnectError()
+		}
 		return nil, s.updateError("Leave", err)
 	}
 }
@@ -54,12 +55,51 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 // REMOVED already.
 var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
 
-// ErrNotMoved means a removal's planned move of a Synced container the node
-// owns didn't complete: the container can't move, or didn't start on its
-// new node in time. Nothing was removed; a removal by force removes the
-// node anyway. Its message is the removal's few words, as "not removed: web
-// didn't move".
+// ErrNotMoved is what each NotMovedError wraps.
 var ErrNotMoved = errors.New("not removed")
+
+// NotMovedError is a removal refused as its planned moves didn't complete:
+// a Synced container the node owns can't move off it, or didn't start on
+// its new node in time. The node isn't removed, though what moved stays
+// where it went; a removal by force removes it anyway. Words are the
+// refusal's few words, as "web didn't move".
+type NotMovedError struct {
+	Words string
+}
+
+func (e *NotMovedError) Error() string { return ErrNotMoved.Error() + ": " + e.Words }
+
+func (e *NotMovedError) Unwrap() error { return ErrNotMoved }
+
+// ConnectError is e as every API answers it (public.proto's Remove,
+// local.proto's and peer.proto's Leave): Aborted, with a NotMoved detail,
+// which tells it from a hand-off that timed out, and its few words as the
+// message.
+func (e *NotMovedError) ConnectError() *connect.Error {
+	d, err := connectproto.NewErrorDetail(&pb.NotMoved{})
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, "join: encode the NotMoved detail: "+err.Error()).WithCause(err)
+	}
+	return connect.NewError(connect.CodeAborted, e.Words).WithDetail(d).WithCause(e)
+}
+
+// AsNotMoved returns the refusal that err, the error of a call, carries if
+// the removal it asked for is refused as its planned moves didn't complete:
+// the server's Aborted with a NotMoved detail (ConnectError).
+func AsNotMoved(err error) (*NotMovedError, bool) {
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok || !ce.IsRemote() || ce.Code() != connect.CodeAborted {
+		return nil, false
+	}
+	for _, d := range ce.Details() {
+		if msg, err := connectproto.UnmarshalErrorDetail(d); err == nil {
+			if _, ok := msg.(*pb.NotMoved); ok {
+				return &NotMovedError{Words: ce.Message()}, true
+			}
+		}
+	}
+	return nil, false
+}
 
 // Leave asks the leader to remove node self from its cluster, with Leave,
 // asking peers in turn, and the leader any of them names, as Renew does
@@ -68,13 +108,12 @@ var ErrNotMoved = errors.New("not removed")
 // self as REMOVED. A peer refusing self as removed means it is removed
 // already: the error then satisfies errors.Is(err, transport.ErrRemoved).
 // The leader refusing it as its Synced containers didn't move off it first
-// ends the asking: the error then satisfies errors.Is(err, ErrNotMoved).
-// With force, the leader removes self without moving them first.
+// ends the asking: the error then wraps a *NotMovedError. With force, the leader removes self without moving them first.
 func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
 	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
 		_, err := client(p.Addr).Leave(ctx, &pb.LeaveRequest{Force: force})
-		if cerr, ok := errors.AsType[*connect.Error](err); ok && cerr.IsRemote() && cerr.Code() == connect.CodeAborted {
-			return fmt.Errorf("%w: %s", ErrNotMoved, strings.TrimPrefix(cerr.Message(), ErrNotMoved.Error()+": "))
+		if nm, ok := AsNotMoved(err); ok {
+			return nm
 		}
 		return err
 	})
@@ -93,7 +132,7 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 //
 // A peer refusing this node as removed ends askLeader at once with an error
 // that satisfies errors.Is(err, transport.ErrRemoved), as does the leader's
-// refusal of a removal whose planned moves didn't complete (ErrNotMoved),
+// refusal of a removal whose planned moves didn't complete (NotMovedError),
 // and ctx ending, with its error. Otherwise the error joins each peer's.
 func askLeader(ctx context.Context, peers []membership.PeerAddr, call func(ctx context.Context, p membership.PeerAddr) error) error {
 	asked := map[uuid.UUID]bool{}

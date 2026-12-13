@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
 	"github.com/google/uuid"
 	"github.com/quic-go/quic-go/http3"
 	"go.etcd.io/bbolt"
@@ -1157,5 +1159,23 @@ func TestFreeAddrIsFreeOnTCPAndUDP(t *testing.T) {
 		if err := errors.Join(tcp.Close(), udp.Close()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A leave refused as this node's Synced containers didn't move off it first
+// reaches the CLI as its few words alone, Aborted, with a NotMoved detail,
+// however deep the leave's error wraps the leader's refusal.
+func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
+	err := localError(fmt.Errorf("join: leave: no member removed node %s: at node %s: %w", uuid.New(), uuid.New(), &join.NotMovedError{Words: "db didn't move"}))
+	cerr, ok := errors.AsType[*connect.Error](err)
+	if !ok || cerr.Code() != connect.CodeAborted || cerr.Message() != "db didn't move" {
+		t.Fatalf("the refusal = %v, want Aborted, saying %q alone", err, "db didn't move")
+	}
+	if !slices.ContainsFunc(cerr.Details(), func(d *connect.ErrorDetail) bool {
+		msg, err := connectproto.UnmarshalErrorDetail(d)
+		_, notMoved := msg.(*pb.NotMoved)
+		return err == nil && notMoved
+	}) {
+		t.Errorf("the refusal = %v, want a NotMoved detail", err)
 	}
 }

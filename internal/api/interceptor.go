@@ -112,7 +112,6 @@ func codes(errs Errors) []struct {
 		{records.ErrSecretSize, connect.CodeInvalidArgument},
 		{join.ErrNotPending, connect.CodeNotFound},
 		{join.ErrInvalidPriority, connect.CodeInvalidArgument},
-		{join.ErrNotMoved, connect.CodeAborted},
 		{errs.NoLeader, connect.CodeUnavailable},
 		{errs.NotLeader, connect.CodeUnavailable},
 		{errs.InvalidChange, connect.CodeInvalidArgument},
@@ -130,6 +129,9 @@ const wrongSecret = "api: the password or code is wrong"
 // "Errors"):
 //   - a *connect.Error, which a handler or newInterceptor chose, as it is;
 //   - a wrong password or setup code, PermissionDenied, saying no more;
+//   - a removal whose Synced containers didn't move off the node first, as
+//     join.NotMovedError answers it: Aborted, with a NotMoved detail, and
+//     its few words;
 //   - an error of codes, its code, with its message;
 //   - any other, Internal, saying only "internal error": the node logs the
 //     error, with the call's procedure, and the caller is told nothing of
@@ -147,6 +149,9 @@ func errorCodes(errs Errors, log *slog.Logger) connect.ServerInterceptor {
 			}
 			if errors.Is(err, auth.ErrBadPassword) || errors.Is(err, auth.ErrBadCode) {
 				return connect.NewError(connect.CodePermissionDenied, wrongSecret).WithCause(err)
+			}
+			if nm, ok := errors.AsType[*join.NotMovedError](err); ok {
+				return nm.ConnectError()
 			}
 			for _, c := range coded {
 				if errors.Is(err, c.err) {

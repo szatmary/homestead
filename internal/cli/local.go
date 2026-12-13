@@ -159,7 +159,10 @@ func (d *daemonClient) leaveError(err error) error {
 	case connect.CodeUnavailable:
 		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", a.Message())
 	case connect.CodeAborted:
-		return fmt.Errorf("nothing changed, and this node is still a member (%s): you may retry homestead leave. homestead leave --force leaves anyway, and loses what this node's Synced containers wrote that no other copy took", a.Message())
+		if notMoved(a) {
+			return fmt.Errorf("this node is still a member: %s. You may retry homestead leave; homestead leave --force leaves anyway, and loses what this node's Synced containers wrote that no other copy took", a.Message())
+		}
+		return fmt.Errorf("the hand-off to another leader-eligible node timed out: this node is still a member, and leads. You may retry homestead leave (%s)", a.Message())
 	case connect.CodePermissionDenied:
 		return errors.New("this is the cluster's last leader-eligible node, so leaving would end the cluster. homestead leave --destroy-cluster deletes the cluster for good: its store, its CA, and every secret in it")
 	case connect.CodeInvalidArgument:

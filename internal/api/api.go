@@ -89,8 +89,8 @@ type Node interface {
 	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
 	// Errors.NotApproved. Unless force is set, the Synced containers a
-	// connected node owns move off it first, or the removal is
-	// join.ErrNotMoved.
+	// connected node owns move off it first, or the removal is a
+	// *join.NotMovedError.
 	RemoveNode(id uuid.UUID, force bool) error
 	// MoveCopy takes the copy of the container name off node from, which is
 	// disconnected, and places it on another node (spec §5.4). Its errors

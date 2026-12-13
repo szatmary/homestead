@@ -1,11 +1,11 @@
 <!-- Removes an APPROVED node for good (spec §12, "Leaving and removal"). For a
      leader-eligible node it states the two things removal does not undo. -->
 <script lang="ts">
-  import { Code, type Client } from "@connectrpc/connect";
+  import type { Client } from "@connectrpc/connect";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { REMOVE_TIMEOUT_MS } from "../lib/api";
   import { Call } from "../lib/call.svelte";
-  import { REMOVE, unconfirmed } from "../lib/outcomes";
+  import { notMoved, REMOVE, unconfirmed } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
 
@@ -28,7 +28,7 @@
 
   // Without force, the cluster first moves the node's Synced containers off
   // it; with force, it removes the node at once, as Remove anyway does once
-  // that failed.
+  // one didn't move.
   function remove(force: boolean): void {
     void call.run(
       () => nodes.remove({ id: node.id, force }, { timeoutMs: REMOVE_TIMEOUT_MS }),
@@ -75,7 +75,7 @@
       <button type="button" class="primary" onclick={() => frame.close()}>Close</button>
     {:else}
       <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
-      {#if call.failed === Code.Aborted}
+      {#if call.failure && notMoved(call.failure)}
         <button type="button" class="danger" disabled={call.running} onclick={() => remove(true)}>
           {call.running ? "Removing…" : "Remove anyway"}
         </button>

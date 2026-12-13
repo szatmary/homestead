@@ -267,10 +267,10 @@ service NodesService {
   //   Outcome                                               Code
   //   removed                                               OK, confirmed true
   //   the leader's removal is written, not yet confirmed    OK, confirmed false
-  //   the hand-off timed out: nothing changed; may retry    Aborted
-  //   a Synced container didn't move off the node first:    Aborted
-  //     nothing removed; the message names it, as "not
-  //     removed: web didn't move"; force removes anyway
+  //   the hand-off timed out: not removed; may retry        Aborted
+  //   a Synced container didn't move off the node first:    Aborted, NotMoved
+  //     not removed; the message names it, as "web didn't
+  //     move"; force removes anyway
   //   the node is the last leader-eligible node             FailedPrecondition
   //   no APPROVED node has the id                           NotFound
   //   the id is not a canonical UUID                        InvalidArgument
@@ -608,6 +608,13 @@ message NodesServiceRejectRequest {
 }
 
 message NodesServiceRejectResponse {}
+
+// NotMoved is the detail of an Aborted removal whose planned moves didn't
+// complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
+// a Synced container the node owns didn't move off it first, or didn't
+// start on its new node in time. The message says which in a few words,
+// as "web didn't move". The node isn't removed; force removes it anyway.
+message NotMoved {}
 
 message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text

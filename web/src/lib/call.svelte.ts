@@ -48,8 +48,8 @@ export class Call {
   running = $state(false);
   // Why the last call failed, or why a check made before sending refused it.
   error = $state<string | null>(null);
-  // The code the last call failed with, or null.
-  failed = $state<Code | null>(null);
+  // The last call's failure, or null.
+  failure = $state<ConnectError | null>(null);
 
   readonly #meanings: Meanings;
   // The component that made the call is gone.
@@ -73,14 +73,14 @@ export class Call {
     if (this.running) throw new Error("Call.run: a call is already in flight");
     this.running = true;
     this.error = null;
-    this.failed = null;
+    this.failure = null;
     let answer: T;
     try {
       answer = await send();
     } catch (err) {
       if (!this.#destroyed) {
-        this.error = errorText(err, this.#meanings);
-        this.failed = ConnectError.from(err).code;
+        this.failure = ConnectError.from(err);
+        this.error = errorText(this.failure, this.#meanings);
       }
       return;
     } finally {

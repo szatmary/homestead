@@ -36,9 +36,10 @@ var (
 	// sentence the page shows (spec §7.3): its text has no prefix of its own.
 	ErrLastEligible = errors.New("the last leader-eligible node cannot be demoted or removed. At least one node must store the CA: turn it on for another node first.")
 	// ErrHandoffTimeout means a leader that demotes or removes itself brought
-	// no leader-eligible peer up to date within HandoffTimeout: nothing was
-	// written, and the node still leads.
-	ErrHandoffTimeout = errors.New("daemon: no leader-eligible peer was brought up to date within the hand-off's time, so nothing changed")
+	// no leader-eligible peer up to date within HandoffTimeout: the change
+	// isn't written, though a removal's planned moves may have been
+	// (moveSyncedOff), and the node still leads.
+	ErrHandoffTimeout = errors.New("daemon: no leader-eligible peer was brought up to date within the hand-off's time, so the change isn't made")
 	// ErrHandoffUnconfirmed means a leader that demotes or removes itself
 	// wrote the change, but the peer it handed off to did not confirm that it
 	// holds it within HandoffTimeout. The node keeps its files, and deletes

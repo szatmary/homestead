@@ -106,10 +106,15 @@ func (l localService) Devices(context.Context, *pb.LocalServiceDevicesRequest) (
 
 // localError gives err its Connect code, as local.proto's tables say: the
 // error of a call the daemon's state does not allow, of each refusal of
-// Leave and ResetPassword, and of a Join that finds no cluster to join. Any
+// Leave and ResetPassword, and of a Join that finds no cluster to join. A
+// Leave refused as this node's Synced containers didn't move off it first
+// is answered as join.NotMovedError says, with its few words alone. Any
 // other error keeps the code of the Connect error it wraps, if any: Unknown
 // otherwise.
 func localError(err error) error {
+	if nm, ok := errors.AsType[*join.NotMovedError](err); ok {
+		return nm.ConnectError()
+	}
 	var state stateError
 	code := connect.CodeOf(err)
 	switch {
@@ -122,8 +127,7 @@ func localError(err error) error {
 	case errors.Is(err, ErrNotLastEligible),
 		errors.Is(err, errBadAddress):
 		code = connect.CodeInvalidArgument
-	case errors.Is(err, ErrHandoffTimeout),
-		errors.Is(err, join.ErrNotMoved):
+	case errors.Is(err, ErrHandoffTimeout):
 		code = connect.CodeAborted
 	case errors.Is(err, ErrNoLeaderAnswered),
 		errors.Is(err, ErrNoLeader),

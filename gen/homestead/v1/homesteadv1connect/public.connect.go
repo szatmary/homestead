@@ -745,10 +745,10 @@ type NodesServiceClient interface {
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
-	//   the hand-off timed out: nothing changed; may retry    Aborted
-	//   a Synced container didn't move off the node first:    Aborted
-	//     nothing removed; the message names it, as "not
-	//     removed: web didn't move"; force removes anyway
+	//   the hand-off timed out: not removed; may retry        Aborted
+	//   a Synced container didn't move off the node first:    Aborted, NotMoved
+	//     not removed; the message names it, as "web didn't
+	//     move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
 	//   no APPROVED node has the id                           NotFound
 	//   the id is not a canonical UUID                        InvalidArgument
@@ -894,10 +894,10 @@ type NodesServiceHandler interface {
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
-	//   the hand-off timed out: nothing changed; may retry    Aborted
-	//   a Synced container didn't move off the node first:    Aborted
-	//     nothing removed; the message names it, as "not
-	//     removed: web didn't move"; force removes anyway
+	//   the hand-off timed out: not removed; may retry        Aborted
+	//   a Synced container didn't move off the node first:    Aborted, NotMoved
+	//     not removed; the message names it, as "web didn't
+	//     move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
 	//   no APPROVED node has the id                           NotFound
 	//   the id is not a canonical UUID                        InvalidArgument

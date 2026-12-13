@@ -34,7 +34,7 @@ const RemovalMoveTimeout = 2 * time.Minute
 // if id is connected (see above), and returns once each has started on its
 // new node, by that node's state of it, within RemovalMoveTimeout or until
 // ctx ends. A container no other node can take, or one that doesn't start
-// in time, is join.ErrNotMoved, naming it; what moved stays where it went. A
+// in time, is a *join.NotMovedError, naming it; what moved stays where it went. A
 // node that isn't connected moves nothing here: its containers move as
 // from a node gone, once it is removed.
 func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
@@ -60,7 +60,7 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 			for _, name := range slices.Sorted(maps.Keys(moved)) {
 				words = append(words, name+" didn't start on "+c.nodeLabel(moved[name]))
 			}
-			return fmt.Errorf("%w: %s", join.ErrNotMoved, strings.Join(words, ", "))
+			return &join.NotMovedError{Words: strings.Join(words, ", ")}
 		case <-tick.C():
 		}
 	}
@@ -68,8 +68,8 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 
 // moveOwnedOff takes the Synced containers node id owns, by their synced
 // records, off id in one placement pass, if id is connected, and returns
-// the node each went to, by name. One that no other node can take is
-// join.ErrNotMoved, naming it.
+// the node each went to, by name. One that no other node can take is a
+// *join.NotMovedError, naming it.
 func (c *Core) moveOwnedOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	all, err := records.SyncedAll(c.Store())
 	if err != nil {
@@ -111,7 +111,7 @@ func (c *Core) moveOwnedOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 		moved[name] = d.Nodes[0]
 	}
 	if len(stuck) > 0 {
-		return nil, fmt.Errorf("%w: %s", join.ErrNotMoved, strings.Join(stuck, ", "))
+		return nil, &join.NotMovedError{Words: strings.Join(stuck, ", ")}
 	}
 	return moved, nil
 }

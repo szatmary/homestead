@@ -139,11 +139,11 @@ type LocalServiceClient interface {
 	//   with destroy_cluster, on the last leader-eligible      OK, confirmed true
 	//     node: the cluster is deleted for good
 	//   the leader cannot be reached (without force)           Unavailable
-	//   the hand-off timed out: nothing changed; may retry     Aborted
+	//   the hand-off timed out: still a member; may retry      Aborted
 	//     (without force)
-	//   a Synced container this node owns didn't move off it   Aborted
-	//     first: nothing changed; the message names it
-	//     (without force)
+	//   a Synced container this node owns didn't move off it   Aborted, NotMoved
+	//     first: still a member; the message names it, as
+	//     "web didn't move" (without force)
 	//   the last leader-eligible node, without destroy_cluster PermissionDenied
 	//   destroy_cluster on a node that is not the last         InvalidArgument
 	//     leader-eligible node
@@ -250,11 +250,11 @@ type LocalServiceHandler interface {
 	//   with destroy_cluster, on the last leader-eligible      OK, confirmed true
 	//     node: the cluster is deleted for good
 	//   the leader cannot be reached (without force)           Unavailable
-	//   the hand-off timed out: nothing changed; may retry     Aborted
+	//   the hand-off timed out: still a member; may retry      Aborted
 	//     (without force)
-	//   a Synced container this node owns didn't move off it   Aborted
-	//     first: nothing changed; the message names it
-	//     (without force)
+	//   a Synced container this node owns didn't move off it   Aborted, NotMoved
+	//     first: still a member; the message names it, as
+	//     "web didn't move" (without force)
 	//   the last leader-eligible node, without destroy_cluster PermissionDenied
 	//   destroy_cluster on a node that is not the last         InvalidArgument
 	//     leader-eligible node

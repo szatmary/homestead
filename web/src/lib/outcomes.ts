@@ -3,10 +3,12 @@
 // of wording lives here once.
 
 import { Code, ConnectError } from "@connectrpc/connect";
+import { NotMovedSchema } from "../gen/homestead/v1/public_pb";
 import { REMOVE_TIMEOUT_MS, UNARY_TIMEOUT_MS } from "./api";
 
-// What a code means for one call.
-export type Meanings = Partial<Record<Code, string>>;
+// What a code means for one call: in words, or, for a code that has two
+// meanings, told apart by the error's details, the words for the error.
+export type Meanings = Partial<Record<Code, string | ((err: ConnectError) => string)>>;
 
 // What a code means for every call (public.proto, the file's header), and
 // DeadlineExceeded, the page's own bound on its wait for an answer (api.ts).
@@ -27,7 +29,8 @@ function noAnswerWithin(ms: number): string {
 // so that a sentence the server and the page share shows once.
 export function errorText(err: unknown, meanings: Meanings = {}): string {
   const e = ConnectError.from(err);
-  const meaning = meanings[e.code] ?? EVERY_CALL[e.code];
+  const said = meanings[e.code] ?? EVERY_CALL[e.code];
+  const meaning = typeof said === "function" ? said(e) : said;
   const server = e.rawMessage;
   if (meaning !== undefined) return server === "" || server.includes(meaning) ? meaning : `${meaning} (${server})`;
   if (server !== "") return server;
@@ -85,11 +88,19 @@ export const APPROVE_OR_REJECT: Meanings = {
 const HAND_OFF_TIMED_OUT = "The leader's hand-off timed out, so nothing changed. You can try again.";
 const NOT_APPROVED = "This node is no longer an approved member.";
 
-// NodesService.Remove. Its Aborted is a leader's hand-off that timed out, or
-// a Synced container that didn't move off the node first, as its message
-// says: either way, the dialog offers to remove the node anyway, with force.
+// Whether err refuses a removal as a Synced container didn't move off the
+// node first: Aborted, with a NotMoved detail (public.proto), whose message
+// says which in a few words. Removing the node with force goes past it.
+export function notMoved(err: ConnectError): boolean {
+  return err.code === Code.Aborted && err.findDetails(NotMovedSchema).length > 0;
+}
+
+// NodesService.Remove. Its Aborted is a Synced container that didn't move
+// off the node first (notMoved), or a leader's hand-off that timed out.
+// Neither is "nothing changed": other containers may have moved first.
 export const REMOVE: Meanings = {
-  [Code.Aborted]: "Nothing changed: you can try again, or remove it anyway.",
+  [Code.Aborted]: (err) =>
+    notMoved(err) ? "Not removed." : "The leader's hand-off timed out: not removed. You can try again.",
   [Code.DeadlineExceeded]: noAnswerWithin(REMOVE_TIMEOUT_MS),
   [Code.FailedPrecondition]: "This is the last node that stores the CA, so it cannot be removed.",
   [Code.NotFound]: NOT_APPROVED,

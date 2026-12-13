@@ -1,6 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
+import { NotMovedSchema } from "../gen/homestead/v1/public_pb";
 import { createClients, REMOVE_TIMEOUT_MS } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
 import { forceClose, held, pressEscape } from "../testing/dialog";
@@ -89,8 +90,10 @@ describe("RemoveDialog", () => {
 
     answer.reject(new ConnectError("hand-off timed out", Code.Aborted));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Nothing changed: you can try again, or remove it anyway. (hand-off timed out)",
+      "The leader's hand-off timed out: not removed. You can try again. (hand-off timed out)",
     );
+    expect(screen.queryByRole("button", { name: "Remove anyway" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     expect(p.onclose).not.toHaveBeenCalled();
   });
 
@@ -134,7 +137,9 @@ describe("RemoveDialog", () => {
     const forced: boolean[] = [];
     const remove = (req: { force: boolean }) => {
       forced.push(req.force);
-      if (!req.force) throw new ConnectError("not removed: web didn't move", Code.Aborted);
+      if (!req.force) {
+        throw new ConnectError("web didn't move", Code.Aborted, undefined, [{ desc: NotMovedSchema, value: {} }]);
+      }
       return { confirmed: true };
     };
     const { nodes } = createClients(fixtureTransport(undefined, { nodes: { remove } }));
@@ -142,9 +147,7 @@ describe("RemoveDialog", () => {
     render(RemoveDialog, { props: p });
     expect(screen.queryByRole("button", { name: "Remove anyway" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "Nothing changed: you can try again, or remove it anyway. (not removed: web didn't move)",
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe("Not removed. (web didn't move)");
     await fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
     await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
     expect(forced).toEqual([false, true]);

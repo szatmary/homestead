@@ -86,8 +86,8 @@ const (
 // leader (daemon.ErrNotLeader, daemon.ErrNoLeader), before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error
 // that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
-// set, one whose Synced containers didn't move off it first with one that
-// satisfies errors.Is(err, ErrNotMoved).
+// set, one whose Synced containers didn't move off it first with a
+// *NotMovedError.
 type Deps interface {
 	IsLeader() bool
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
