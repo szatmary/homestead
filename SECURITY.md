@@ -172,10 +172,10 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   opens, and the session serves the folder it checked. It never makes a
   file in a share setuid or setgid.
 - **A `Volume=` source can change after its check.** Each machine checks
-  the sources of `Volume=` and `Mount=` by the same rule each time it
-  writes a container's file, but Podman binds the source by its path
-  later. A source changed into a link after the check is not caught, so
-  never give a container write access to the folder above another
+  the sources of `Volume=` and `Mount=` by the same rule on each pass,
+  every 10 seconds, but Podman binds the source by its path later. A
+  source changed into a link after the check is not caught, so never give
+  a container write access to any folder on the path to another
   container's `Volume=` source.
 - **A kernel bug could lead to root.** A bug in the kernel's user
   namespaces would let a container reach root. Every rootless container

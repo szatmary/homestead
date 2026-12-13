@@ -8,7 +8,9 @@
 // On the node, folders are compared by what they are on disk, their device
 // and inode, not by the text of their paths, so no other path to a
 // directory gets round the rule: one in another case, on a file system that
-// ignores case; a firmlink, on a Mac; a symbolic link; a bind mount. A path
+// ignores case; a firmlink, on a Mac; a symbolic link. A bind mount, which
+// only root makes, of a folder inside one of those directories is not
+// seen: the walk meets the folder, not the directory it lies in. A path
 // is resolved once, through its symbolic links, and then walked from /, one
 // folder at a time, never following a link (walk): a folder that became a
 // link meanwhile is refused (ErrChanged). A folder lies inside one of
