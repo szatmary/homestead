@@ -1,6 +1,7 @@
 package placement
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/registry"
 )
@@ -546,4 +548,76 @@ func TestPlaceManyShared(t *testing.T) {
 	d := Place([]Node{node(1), node(2)}, []Container{jellyfin, plex})
 	wantNodes(t, d["jellyfin"], 1)
 	wantNodes(t, d["plex"], 1)
+}
+
+// copyOf is a copy of the Synced folder path of db that holds the calls of
+// owner's first log of generation, up to applied.
+func copyOf(path string, owner byte, generation, applied uint64) membership.MirrorPosition {
+	return membership.MirrorPosition{Container: "db", Folder: path, Owner: id(owner), Generation: generation, LogNumber: 1, Applied: applied}
+}
+
+// syncedOn is db, one copy with the Synced folders paths, on node 1 of the
+// nodes 1 to 4 it may run on, whose node has been disconnected for
+// MoveAfter: the copy moves. busy runs on each node of loaded, so that load
+// alone would send the copy elsewhere.
+func syncedOn(paths []string, positions map[uuid.UUID][]membership.MirrorPosition, loaded ...byte) ([]Node, []Container) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, MoveAfter
+	c := ctr("db", 0, 1)
+	c.Placement.Nodes = ids(1, 2, 3, 4)
+	c.Assigned = ids(1)
+	c.Synced = paths
+	c.Positions = positions
+	cs := []Container{c}
+	for _, n := range loaded {
+		busy := ctr(fmt.Sprintf("busy%d", n), -1, 1)
+		busy.Placement.Nodes = ids(n)
+		busy.Assigned = ids(n)
+		cs = append(cs, busy)
+	}
+	return []Node{away, node(2), node(3), node(4)}, cs
+}
+
+// A Synced container whose node is gone moves to the copy furthest along,
+// by generation, then by the calls applied, before load.
+func TestSyncedMovesToTheFurthestCopy(t *testing.T) {
+	nodes, cs := syncedOn([]string{"/data"}, map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {copyOf("/data", 1, 3, 10)},
+		id(3): {copyOf("/data", 1, 3, 42)},
+		id(4): {copyOf("/data", 5, 2, 99)},
+	}, 3)
+	wantNodes(t, Place(nodes, cs)["db"], 3)
+}
+
+// Two copies that hold the calls of one generation from two owners, as two
+// leaders writing at once could leave them, are level: neither is further,
+// and load decides between them. A copy of an older generation is behind
+// both.
+func TestSyncedCopiesOfTwoOwnersInOneGenerationAreLevel(t *testing.T) {
+	positions := map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {copyOf("/data", 1, 3, 10)},
+		id(3): {copyOf("/data", 6, 3, 42)},
+		id(4): {copyOf("/data", 5, 2, 99)},
+	}
+	for _, tc := range []struct {
+		loaded []byte
+		want   byte
+	}{
+		{loaded: []byte{3}, want: 2},
+		{loaded: []byte{2}, want: 3},
+		{loaded: []byte{2, 3}, want: 2},
+	} {
+		nodes, cs := syncedOn([]string{"/data"}, positions, tc.loaded...)
+		wantNodes(t, Place(nodes, cs)["db"], tc.want)
+	}
+}
+
+// A container's Synced folders order its copies in order of path: the first
+// folder where one node's copy is further than another's decides.
+func TestSyncedFoldersOrderCopiesByPath(t *testing.T) {
+	nodes, cs := syncedOn([]string{"/media", "/config"}, map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {copyOf("/config", 1, 3, 10), copyOf("/media", 1, 3, 50)},
+		id(3): {copyOf("/config", 1, 3, 11), copyOf("/media", 1, 3, 40)},
+	}, 3)
+	wantNodes(t, Place(nodes, cs)["db"], 3)
 }

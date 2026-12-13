@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/workload"
@@ -151,6 +153,40 @@ func TestPlacerWritesTheSyncedRecord(t *testing.T) {
 	placeNow(t, core)
 	if got := syncedOf(t, core, "db"); got.Generation != 2 {
 		t.Errorf("a pass that changes no owner writes generation %d, want 2", got.Generation)
+	}
+}
+
+// hearCopies has core's table hear a heartbeat from node now, which reports
+// its copies of Synced folders at positions.
+func hearCopies(core *Core, c clock.Clock, node uuid.UUID, positions ...membership.MirrorPosition) {
+	core.Table().Observe(membership.Heartbeat{From: node, Report: membership.Report{Tier: 3, Mirrors: positions}, Wall: c.Now()})
+}
+
+// A Synced container whose node has been gone for placement.MoveAfter moves
+// to the node whose copy is furthest along, by the positions the nodes'
+// heartbeats report, though load alone, by node ID, would pick another.
+func TestPlacerMovesASyncedContainerToItsFurthestCopy(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	nodes := []uuid.UUID{addWorker(t, core, "x"), addWorker(t, core, "y"), addWorker(t, core, "z")}
+	for _, id := range nodes {
+		hear(core, fake, id)
+	}
+	writeWorkload(t, core, "db", containerFile(busybox, "Copies=1", "Failover=move", nodesLine(nodes...), "Synced=/data"))
+	placeNow(t, core)
+	on := assignmentOf(t, core, "db").Nodes[0]
+	others := slices.DeleteFunc(slices.Clone(nodes), func(id uuid.UUID) bool { return id == on })
+	slices.SortFunc(others, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	behind, ahead := others[0], others[1]
+	copyAt := func(applied uint64) membership.MirrorPosition {
+		return membership.MirrorPosition{Container: "db", Folder: "/data", Owner: on, Generation: 1, LogNumber: 1, Applied: applied}
+	}
+	fake.Advance(placement.MoveAfter)
+	hearCopies(core, fake, behind, copyAt(5))
+	hearCopies(core, fake, ahead, copyAt(9))
+	placeNow(t, core)
+	if got := assignmentOf(t, core, "db").Nodes; !slices.Equal(got, []uuid.UUID{ahead}) {
+		t.Fatalf("with its node gone, db is assigned to %v, want %v, whose copy is furthest along", got, ahead)
 	}
 }
 

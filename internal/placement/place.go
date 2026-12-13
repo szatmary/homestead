@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/registry"
 )
@@ -41,6 +42,12 @@ type Container struct {
 	Assigned       []uuid.UUID         // the current assignment, in order
 	Exclude        uuid.UUID           // a node that Move leaves out; uuid.Nil for none
 	Devices        []Device            // the shares its file names in Device=, in order
+	Synced         []string            // the paths of its Synced folders; none for a container with none
+	// Positions are how far each node's copies of its Synced folders have
+	// come, by node, as the nodes report them: a node with no position of
+	// a folder holds no copy of it. A copy that moves goes to the node
+	// whose copies are furthest along (copyOrder).
+	Positions map[uuid.UUID][]membership.MirrorPosition
 }
 
 // Device is a share a container names, as the leader finds its device: on
@@ -281,9 +288,11 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 		}
 	}
 
-	// Candidates are eligible nodes that can take a copy and hold none. The
-	// fewest copies of any container go first, then the lowest ID; nodes are
-	// sorted by ID, so a stable sort gives that.
+	// Candidates are eligible nodes that can take a copy and hold none. For
+	// a container with Synced folders, those whose copies of them are
+	// furthest along go first; then the fewest copies of any container,
+	// then the lowest ID: nodes are sorted by ID, so a stable sort gives
+	// that.
 	var candidates []uuid.UUID
 	var byLoad []Node
 	for _, n := range nodes {
@@ -292,7 +301,8 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 			byLoad = append(byLoad, n)
 		}
 	}
-	slices.SortStableFunc(byLoad, func(a, b Node) int { return copies[a.ID] - copies[b.ID] })
+	order := newCopyOrder(c)
+	slices.SortStableFunc(byLoad, func(a, b Node) int { return cmp.Or(order.compare(b.ID, a.ID), copies[a.ID]-copies[b.ID]) })
 	for _, n := range byLoad {
 		candidates = append(candidates, n.ID)
 	}

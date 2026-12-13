@@ -195,14 +195,15 @@ func (c *Core) nodeLabel(id uuid.UUID) string {
 
 // placementInput is what a pass places from, read at one moment.
 type placementInput struct {
-	now         time.Time                     // the moment
-	workloads   []records.Workload            // every container, by name
-	assignments map[string]records.Assignment // the assignment record of each container that has one, and of any that is gone, by name
-	nodes       []placement.Node              // the approved nodes (placementNodes)
-	removed     map[uuid.UUID]bool            // the IDs of the REMOVED nodes
-	shares      map[string]devices.Share      // every share, by name
-	listings    []devices.Listing             // the devices of the nodes (deviceListings)
-	synced      map[string]records.Synced     // the synced record of each container that has one, by name
+	now         time.Time                                 // the moment
+	workloads   []records.Workload                        // every container, by name
+	assignments map[string]records.Assignment             // the assignment record of each container that has one, and of any that is gone, by name
+	nodes       []placement.Node                          // the approved nodes (placementNodes)
+	removed     map[uuid.UUID]bool                        // the IDs of the REMOVED nodes
+	shares      map[string]devices.Share                  // every share, by name
+	listings    []devices.Listing                         // the devices of the nodes (deviceListings)
+	synced      map[string]records.Synced                 // the synced record of each container that has one, by name
+	positions   map[uuid.UUID][]membership.MirrorPosition // how far the nodes' copies of Synced folders have come, by node (copyPositions)
 }
 
 // readPlacementInput returns what a pass places from now, if this node leads,
@@ -255,8 +256,38 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 	}
 	return placementInput{
 		now: now, workloads: ws, assignments: assignments, nodes: nodes, removed: removed,
-		shares: shares, listings: c.deviceListings(nodes), synced: synced,
+		shares: shares, listings: c.deviceListings(nodes), synced: synced, positions: c.copyPositions(nodes),
 	}, nil
+}
+
+// copyPositions returns how far the copies of Synced folders on nodes have
+// come, by node: this node's as it reads them now (mirrorPositions), and a
+// peer's as its latest heartbeat reports them, whether it is still
+// connected or not. A peer never heard from reports none.
+func (c *Core) copyPositions(nodes []placement.Node) map[uuid.UUID][]membership.MirrorPosition {
+	out := make(map[uuid.UUID][]membership.MirrorPosition, len(nodes))
+	for _, n := range nodes {
+		if n.ID == c.id.ID {
+			out[n.ID] = c.mirrorPositions()
+		} else if p, heard := c.table.Peer(n.ID); heard {
+			out[n.ID] = p.Mirrors
+		}
+	}
+	return out
+}
+
+// positionsOfContainer returns the positions, by node, of the copies of
+// the Synced folders of the container name, of all in positions.
+func positionsOfContainer(name string, positions map[uuid.UUID][]membership.MirrorPosition) map[uuid.UUID][]membership.MirrorPosition {
+	out := map[uuid.UUID][]membership.MirrorPosition{}
+	for node, ps := range positions {
+		for _, p := range ps {
+			if p.Container == name {
+				out[node] = append(out[node], p)
+			}
+		}
+	}
+	return out
 }
 
 // forgetLeading drops what this node knows only while it leads: when it began
@@ -341,7 +372,8 @@ type moveOff struct {
 // placeAll is one pass, from in (spec §5.2–§5.5). It places every container
 // (placement.Place), with move's copy left off its node, by the platforms its
 // assignment record holds, or by the read of its image's that is done since
-// (nextPlatforms), and by where its devices are (placementDevices); writes
+// (nextPlatforms), by where its devices are (placementDevices), and by how
+// far the nodes' copies of its Synced folders have come; writes
 // each container's assignment record whose content changed, with the shares
 // its Device= lines name; deletes each assignment record whose container is
 // gone; and asks for the reads of image platforms that are due
@@ -383,6 +415,9 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			PlatformsKnown: rec.GetPlatformsRead() != nil,
 			Assigned:       current.Nodes,
 			Devices:        placementDevices(w.Devices, in.shares, in.listings, c.nodeLabel),
+		}
+		if len(w.Synced) > 0 {
+			containers[i].Synced, containers[i].Positions = w.Synced, positionsOfContainer(w.Name, in.positions)
 		}
 		if w.Name == move.name {
 			containers[i].Exclude = move.from
