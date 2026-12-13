@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -24,15 +25,20 @@ import (
 // synced-log in its data directory (nodefiles.SyncedLog), and sends from to
 // each other node of the container's list (mirrorSender).
 //
-// The log is a run of segment files, each named by the sequence of its first
-// call (segmentName), in which each call follows as its four-byte big-endian
+// A log has an ID, and says whether it began on an empty copy, in its file
+// mirrorLogFile: the 16 bytes of the ID, and a byte, 1 if it did. Its calls
+// are in a run of segment files, each named by the sequence of its first call
+// (segmentName), in which each call follows as its four-byte big-endian
 // length and the MirrorOp. Calls are appended to the last segment until it
 // holds mirrorSegmentBytes; the next call then starts a segment of its own.
 // A trim, and the cap, remove whole segments, the oldest first, and never the
 // last: an append never copies the log. An append is written, not synced:
-// the owner syncs the log at each FSYNC and FSYNCDIR (mirrorLog.sync).
+// the owner continues a log only after a clean close, which syncs it
+// (openMirroredFolder), and begins a new one otherwise.
 
 const (
+	mirrorLogFile       = "log"
+	mirrorLogFileBytes  = 16 + 1
 	mirrorSegmentPrefix = "ops-"
 	// maxMirrorLogBytes is the most bytes of calls a log keeps: an append
 	// past it removes the oldest segments, whose calls a node that hasn't
@@ -55,7 +61,9 @@ var errTrimmed = errors.New("storage: the mirror log no longer keeps that call")
 // mirrorLog is the log of one Synced folder's changing calls, in sequence,
 // from 1. It is safe for concurrent use.
 type mirrorLog struct {
-	dir string
+	dir       string
+	id        uuid.UUID // the log's: a copy that holds another log's calls differs from its owner's
+	fromEmpty bool      // the log began on an empty copy
 	// lastSeq is the sequence of the last call logged, which only an
 	// append changes: read without l.mu, which a sync or a read holds for
 	// as long as the disk takes.
@@ -88,13 +96,55 @@ func (s *logSegment) end(i int) int64 {
 	return s.size
 }
 
-// openMirrorLog opens the log in dir, made 0700 if it isn't there, with no
-// call if it has no segment yet. A log that doesn't read whole, each call
-// next in sequence, is an error.
-func openMirrorLog(dir string) (*mirrorLog, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("storage: %w", err)
+// newMirrorLog begins a new log in dir, made 0700 if it isn't there, with a
+// new ID, and no call: any log there is removed. fromEmpty says whether it
+// begins on an empty copy.
+func newMirrorLog(dir string, fromEmpty bool) (*mirrorLog, error) {
+	l := &mirrorLog{dir: dir, id: uuid.New(), fromEmpty: fromEmpty}
+	if err := l.begin(); err != nil {
+		return nil, errors.Join(fmt.Errorf("storage: begin a mirror log in %s: %w", dir, err), l.close())
 	}
+	return l, nil
+}
+
+// begin removes the log in l.dir, if any, and writes l's file, synced, and
+// its first segment.
+func (l *mirrorLog) begin() error {
+	if err := os.MkdirAll(l.dir, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == mirrorLogFile || strings.HasPrefix(e.Name(), mirrorSegmentPrefix) {
+			if err := os.Remove(filepath.Join(l.dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	file, err := os.OpenFile(filepath.Join(l.dir, mirrorLogFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	b := append(l.id[:], 0)
+	if l.fromEmpty {
+		b[16] = 1
+	}
+	_, err = file.Write(b)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return l.addSegment(1)
+}
+
+// openMirrorLog opens the log in dir. A log that doesn't read whole, each
+// call next in sequence, is an error.
+func openMirrorLog(dir string) (*mirrorLog, error) {
 	l := &mirrorLog{dir: dir}
 	if err := l.load(); err != nil {
 		return nil, errors.Join(fmt.Errorf("storage: the mirror log in %s: %w", dir, err), l.close())
@@ -103,9 +153,17 @@ func openMirrorLog(dir string) (*mirrorLog, error) {
 	return l, nil
 }
 
-// load opens each segment, in order, and reads the offset of each call, or
-// makes the first segment if there is none.
+// load reads the log's file, opens each segment, in order, and reads the
+// offset of each call.
 func (l *mirrorLog) load() error {
+	b, err := os.ReadFile(filepath.Join(l.dir, mirrorLogFile))
+	if err != nil {
+		return err
+	}
+	if len(b) != mirrorLogFileBytes || b[16] > 1 {
+		return fmt.Errorf("its file %s holds %x", mirrorLogFile, b)
+	}
+	l.id, l.fromEmpty = uuid.UUID(b[:16]), b[16] == 1
 	entries, err := os.ReadDir(l.dir)
 	if err != nil {
 		return err
@@ -123,7 +181,7 @@ func (l *mirrorLog) load() error {
 		firsts = append(firsts, first)
 	}
 	if len(firsts) == 0 {
-		return l.addSegment(1)
+		return errors.New("it has no segment")
 	}
 	slices.Sort(firsts)
 	for _, first := range firsts {
@@ -329,7 +387,7 @@ func (s *logSegment) read(i, j int) ([]*pb.MirrorOp, error) {
 }
 
 // sync returns once every call appended, and every segment made or
-// removed, is on the disk.
+// removed, is on the disk: the log is whole as of its last call.
 func (l *mirrorLog) sync() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

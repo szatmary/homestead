@@ -3,7 +3,6 @@ package storage
 import (
 	"cmp"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -33,16 +31,10 @@ import (
 // other nodes, their owners: MirrorServer applies each changing call an
 // owner logs (mirrorLog) to this node's copy, in synced in its data
 // directory (nodefiles.SyncedFolder), through the same backend as the
-// owner's.
-//
-// A copy's position, the last call it applied, is in a file of its own in
-// synced-log (copyPositionFile): written after each call, as the page
-// cache keeps it across a restart of the daemon, and synced at each FSYNC
-// and FSYNCDIR, after the copy's whole file system is (syncFileSystem). It
-// names the boot it was written in: after another, the calls applied since
-// the last sync may not be on the disk, and unless there were none, the
-// copy differs from the owner's. A copy that differs, as one on which a
-// call fails does, refuses every stream until a catch-up.
+// owner's, and keeps the copy's position (copyPosition): dirty before the
+// first call after a sync, and clean again once a FSYNC or FSYNCDIR has
+// synced the copy's whole file system (syncFolder). A copy that differs from
+// its owner's refuses every stream until a catch-up.
 
 // MirrorServer is MirrorService: it keeps this node's copies of the Synced
 // folders its view lists, for the nodes that own them. It must be served
@@ -118,8 +110,8 @@ func (s *MirrorServer) allows(key mirrorKey, owner uuid.UUID, generation uint64,
 	return ok && mc.Owner == owner && mc.Generation == generation && mc.Created.Equal(created) && slices.Contains(mc.Folders, key.folder)
 }
 
-// Close closes every copy, its position synced, and refuses every stream
-// after. A second Close does nothing.
+// Close closes every copy, synced and saved clean unless it differs, and
+// refuses every stream after. A second Close does nothing.
 func (s *MirrorServer) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -140,19 +132,40 @@ func (s *MirrorServer) closeCopies(copies []*mirrorCopy) {
 // CopyPosition is how far this node's copy of a Synced folder has come.
 type CopyPosition struct {
 	Container, Folder string
-	Generation        uint64
-	Applied           uint64 // the sequence of the last call applied
+	Owner             uuid.UUID // the node whose calls the copy holds; uuid.Nil for none
+	Generation        uint64    // of those calls
+	Applied           uint64    // the sequence of the last call applied
+	Differs           bool      // the copy differs from its owner's: it waits for a catch-up
 }
 
-// Positions returns the position of each copy open, in order of container
-// and folder.
+// Positions returns the position of each copy the view lists, in order of
+// container and folder: of a copy open, as of its last call; of any other,
+// as its position file holds it, which differs if it is dirty, as its node
+// stopped before it was synced, or can't be read.
 func (s *MirrorServer) Positions() []CopyPosition {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var out []CopyPosition
-	for key, c := range s.copies {
-		pos := c.position()
-		out = append(out, CopyPosition{Container: key.container, Folder: key.folder, Generation: pos.generation, Applied: pos.seq})
+	open := map[mirrorKey]copyPosition{}
+	for name, mc := range s.view {
+		for _, folder := range mc.Folders {
+			key := mirrorKey{container: name, folder: folder}
+			if c := s.copies[key]; c != nil {
+				open[key] = c.position()
+			}
+			out = append(out, CopyPosition{Container: name, Folder: folder})
+		}
+	}
+	s.mu.Unlock()
+	for i := range out {
+		key := mirrorKey{container: out[i].Container, folder: out[i].Folder}
+		pos, ok := open[key]
+		differs := pos.state == copyDiffers
+		if !ok {
+			var err error
+			pos, err = readPosition(nodefiles.SyncedLog(s.dir, key.container, key.folder))
+			differs = err != nil || pos.state != copyClean
+		}
+		out[i].Owner, out[i].Generation, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.seq, differs
 	}
 	slices.SortFunc(out, func(a, b CopyPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
@@ -171,12 +184,16 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 	if err != nil {
 		return err
 	}
+	h, err := helloOf(req)
+	if err != nil {
+		return err
+	}
 	key := mirrorKey{container: req.GetContainer(), folder: req.GetFolder()}
 	c, err := s.copyFor(node, key)
 	if err != nil {
 		return err
 	}
-	applied, err := c.hello()
+	applied, err := c.hello(h)
 	if err != nil {
 		return err
 	}
@@ -188,7 +205,7 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 			return connect.Errorf(connect.CodeInvalidArgument, "storage: a stream of %s in %s names %s in %s", key.folder, key.container, req.GetFolder(), req.GetContainer())
 		}
 		for i, op := range req.GetOps() {
-			synced, err := c.apply(op)
+			synced, err := c.apply(h.log, op)
 			if err != nil {
 				s.log.Warn("storage: a Synced folder's call wasn't applied to this node's copy", "container", key.container, "folder", key.folder, "seq", op.GetSeq(), "err", err)
 				return err
@@ -209,6 +226,23 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 	}
 }
 
+// mirrorHello is what the first request of a stream names of the owner's
+// log: the generation it owns the folder at, the log's ID, and whether the
+// log began on an empty copy.
+type mirrorHello struct {
+	generation uint64
+	log        uuid.UUID
+	fromEmpty  bool
+}
+
+func helloOf(req *pb.MirrorServiceApplyRequest) (mirrorHello, error) {
+	log, err := uuid.FromBytes(req.GetLogId())
+	if err != nil || log == uuid.Nil {
+		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names no log: log_id %x", req.GetLogId())
+	}
+	return mirrorHello{generation: req.GetGeneration(), log: log, fromEmpty: req.GetFromEmpty()}, nil
+}
+
 // copyFor returns the copy key, open, if node owns it, by the view. The
 // folder of the container's copies is claimed (claim) and the copy opened
 // outside the lock; a copy another stream opened meanwhile is the one used.
@@ -226,7 +260,10 @@ func (s *MirrorServer) copyFor(node uuid.UUID, key mirrorKey) (*mirrorCopy, erro
 	if err := s.claim(key.container, mc.Created); err != nil {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copies of %s can't be kept yet: %v", key.container, err)
 	}
-	opened, err := openCopy(s.dir, key, mc, s.handles)
+	opened, err := openCopy(s.dir, key, mc, s.handles, s.log)
+	if errors.Is(err, errCopyInUse) {
+		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
+	}
 	if err != nil {
 		s.log.Warn("storage: a Synced folder's copy can't be opened", "container", key.container, "folder", key.folder, "err", err)
 		return nil, connect.Errorf(connect.CodeInternal, "storage: open the copy of %s in %s: %v", key.folder, key.container, err)
@@ -273,6 +310,7 @@ type mirrorCopy struct {
 	owner      uuid.UUID
 	generation uint64
 	created    time.Time
+	log        *slog.Logger
 
 	// shown is pos as Positions reports it, set after each call: read
 	// without mu, which a call holds for as long as the disk takes.
@@ -280,64 +318,113 @@ type mirrorCopy struct {
 
 	mu      sync.Mutex
 	folder  *folder
-	place   *os.File // the copy's position (copyPositionFile)
+	place   *positionFile
 	pos     copyPosition
 	handles map[uint64]uint64 // the files the owner has open to write: its handles, to the copy's
 	epoch   uint32            // of the owner's handles in handles
 	closed  bool
 }
 
-// openCopy opens the copy key of mc in the data directory dir, made if it
-// isn't there, and its position.
-func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource) (*mirrorCopy, error) {
-	at := nodefiles.SyncedFolder(dir, key.container, key.folder)
-	if err := os.MkdirAll(at, 0o700); err != nil {
+// openCopy opens the copy key of mc in the data directory dir, and its
+// position, held: the folder of the container's copies is claimed, and the
+// copy's own folder in it is made if it isn't there. A copy found dirty
+// differs: its node stopped before it was synced. One the storage-client
+// has open, as this node's owner's mount still does, is errCopyInUse.
+func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, log *slog.Logger) (*mirrorCopy, error) {
+	place, pos, err := openPositionFile(nodefiles.SyncedLog(dir, key.container, key.folder))
+	if err != nil {
 		return nil, err
+	}
+	at := nodefiles.SyncedFolder(dir, key.container, key.folder)
+	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, errors.Join(err, place.close())
 	}
 	f, err := openFolder(at, handles)
 	if err != nil {
-		return nil, err
-	}
-	place, pos, err := openPosition(nodefiles.SyncedLog(dir, key.container, key.folder))
-	if err != nil {
-		return nil, errors.Join(err, f.close())
+		return nil, errors.Join(err, place.close())
 	}
 	c := &mirrorCopy{
 		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created,
+		log:    log.With("container", key.container, "folder", key.folder),
 		folder: f, place: place, pos: pos, handles: map[uint64]uint64{},
 	}
 	c.shown.Store(&pos)
+	if pos.state == copyDirty {
+		if err := c.setDiffers(errors.New("its node stopped before it was synced")); err != nil {
+			return nil, errors.Join(err, f.close(), place.close())
+		}
+	}
 	return c, nil
 }
 
 // position returns the copy's position, as of its last call.
 func (c *mirrorCopy) position() copyPosition { return *c.shown.Load() }
 
-// hello returns the sequence of the last call the copy applied of its
-// generation, or 0 for none. A copy that differs from the owner's, or holds
-// the calls of another generation, is refused: it waits for a catch-up.
-func (c *mirrorCopy) hello() (uint64, error) {
+// hello returns the sequence of the last call the copy applied of the log h
+// names, or 0 for none. The copy must hold the calls of that log, of the
+// container's owner and generation; or none, and be empty, and the log must
+// have begun on an empty copy. Otherwise it differs from the owner's: it is
+// refused, and waits for a catch-up. A generation other than the copy's is
+// refused for now: this node's view of the folder's owner is behind, or
+// ahead.
+func (c *mirrorCopy) hello(h mirrorHello) (uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	pos := c.pos
 	switch {
 	case c.closed:
 		return 0, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
-	case c.pos.differs:
+	case h.generation != c.generation:
+		return 0, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
+	case pos.state == copyDiffers:
 		return 0, c.differs()
-	case c.pos.seq != 0 && c.pos.generation != c.generation:
-		return 0, connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s holds generation %d, not %d: it waits for a catch-up", c.key.folder, c.key.container, c.pos.generation, c.generation)
+	case pos.held() && (pos.owner != c.owner || pos.generation != c.generation || pos.log != h.log):
+		return 0, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, of generation %d, not of node %s's log %s, of generation %d",
+			pos.owner, pos.log, pos.generation, c.owner, h.log, c.generation))
+	case pos.held():
+		return pos.seq, nil
+	case !h.fromEmpty:
+		return 0, c.refuse(fmt.Errorf("it holds no call, and node %s's log %s didn't begin on an empty copy", c.owner, h.log))
 	}
-	return c.pos.seq, nil
+	empty, err := folderEmpty(c.folder)
+	if err != nil {
+		return 0, connect.Errorf(connect.CodeInternal, "storage: read the copy of %s in %s: %v", c.key.folder, c.key.container, err)
+	}
+	if !empty {
+		return 0, c.refuse(errors.New("it holds no call, and isn't empty"))
+	}
+	return 0, nil
 }
 
+// differs is the refusal of a copy that differs from its owner's.
 func (c *mirrorCopy) differs() error {
 	return connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s differs from its owner's: it waits for a catch-up", c.key.folder, c.key.container)
 }
 
-// apply applies op, unless the copy has it: a call at or below its position
-// of the same generation is skipped. It reports whether op synced the copy.
-// A call that fails marks the copy as differing.
-func (c *mirrorCopy) apply(op *pb.MirrorOp) (synced bool, err error) {
+// refuse marks the copy as differing, as cause says, and returns the
+// refusal. c.mu is held.
+func (c *mirrorCopy) refuse(cause error) error {
+	if err := c.setDiffers(cause); err != nil {
+		c.log.Error("storage: a Synced folder's copy that differs isn't marked so", "err", err)
+	}
+	return c.differs()
+}
+
+// setDiffers marks the copy as differing, as cause says, which is logged,
+// and saves its position. c.mu is held, or c isn't shared yet.
+func (c *mirrorCopy) setDiffers(cause error) error {
+	c.pos.state = copyDiffers
+	shown := c.pos
+	c.shown.Store(&shown)
+	c.log.Warn("storage: a Synced folder's copy differs from its owner's: it waits for a catch-up", "why", cause)
+	return c.place.save(c.pos)
+}
+
+// apply applies op, of the log named log, unless the copy has it: a call at
+// or below its position is skipped. It reports whether op synced the copy,
+// which made it clean. A copy that is clean is made dirty first, unless op
+// is a sync. A call that fails marks the copy as differing.
+func (c *mirrorCopy) apply(log uuid.UUID, op *pb.MirrorOp) (synced bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	pos := c.pos
@@ -348,37 +435,37 @@ func (c *mirrorCopy) apply(op *pb.MirrorOp) (synced bool, err error) {
 		return false, connect.Errorf(connect.CodeInvalidArgument, "storage: call %d, %v, changes nothing", op.GetSeq(), op.GetCall().GetOp())
 	case op.GetGeneration() != c.generation:
 		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of generation %d; the folder's is %d", op.GetSeq(), op.GetGeneration(), c.generation)
-	case pos.differs:
+	case pos.state == copyDiffers:
 		return false, c.differs()
-	case pos.generation == op.GetGeneration() && op.GetSeq() <= pos.seq:
+	case pos.held() && pos.log != log:
+		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of log %s; the copy holds log %s's", op.GetSeq(), log, pos.log)
+	case pos.held() && op.GetSeq() <= pos.seq:
 		return false, nil
-	case !(pos.generation == op.GetGeneration() && op.GetSeq() == pos.seq+1) && !(pos.seq == 0 && op.GetSeq() == 1):
-		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d doesn't follow the copy's position, %d of generation %d", op.GetSeq(), pos.seq, pos.generation)
+	case op.GetSeq() != pos.seq+1:
+		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d doesn't follow the copy's position, %d", op.GetSeq(), pos.seq)
 	}
 	synced = op.GetCall().GetOp() == pb.FileOp_FILE_OP_FSYNC || op.GetCall().GetOp() == pb.FileOp_FILE_OP_FSYNCDIR
-	if err := c.run(op.GetCall()); err != nil {
-		return false, c.markDiffers(fmt.Errorf("call %d, %v: %w", op.GetSeq(), op.GetCall().GetOp(), err))
+	next := copyPosition{owner: c.owner, generation: c.generation, log: log, seq: pos.seq, state: copyDirty}
+	if !synced && pos.state == copyClean {
+		if err := c.place.save(next); err != nil {
+			return false, c.refuse(err)
+		}
 	}
-	c.pos.generation, c.pos.seq = op.GetGeneration(), op.GetSeq()
+	c.pos = next
+	if err := c.run(op.GetCall()); err != nil {
+		return false, c.refuse(fmt.Errorf("call %d, %v: %w", op.GetSeq(), op.GetCall().GetOp(), err))
+	}
+	c.pos.seq = op.GetSeq()
 	if synced {
-		c.pos.synced = c.pos.seq
+		// run synced the copy's file system.
+		c.pos.state = copyClean
+		if err := c.place.save(c.pos); err != nil {
+			return false, c.refuse(err)
+		}
 	}
 	shown := c.pos
 	c.shown.Store(&shown)
-	if err := savePosition(c.place, c.pos, synced); err != nil {
-		return false, c.markDiffers(err)
-	}
 	return synced, nil
-}
-
-// markDiffers marks the copy as differing from its owner's, as cause says,
-// and returns the refusal.
-func (c *mirrorCopy) markDiffers(cause error) error {
-	c.pos.differs = true
-	if err := savePosition(c.place, c.pos, true); err != nil {
-		cause = errors.Join(cause, err)
-	}
-	return connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s differs from its owner's: %v", c.key.folder, c.key.container, cause)
 }
 
 // run runs call on the copy, under the copy's handles. A FSYNC or FSYNCDIR
@@ -387,7 +474,7 @@ func (c *mirrorCopy) run(call *pb.FileCallRequest) error {
 	req := proto.CloneOf(call)
 	switch call.GetOp() {
 	case pb.FileOp_FILE_OP_FSYNC, pb.FileOp_FILE_OP_FSYNCDIR:
-		return c.syncAll()
+		return syncFolder(c.folder)
 	case pb.FileOp_FILE_OP_OPEN, pb.FileOp_FILE_OP_CREATE:
 		if epoch := uint32(call.GetHandle() >> 32); epoch != c.epoch {
 			// The owner's storage-client started again: the files its
@@ -446,17 +533,7 @@ func (c *mirrorCopy) releaseAll() error {
 	return errors.Join(errs...)
 }
 
-// syncAll returns once the copy's file system is on its disk.
-func (c *mirrorCopy) syncAll() error {
-	root, err := c.folder.root.Open(".")
-	if err != nil {
-		return err
-	}
-	return errors.Join(syncFileSystem(root), root.Close())
-}
-
-// close syncs the copy and saves its position, synced, unless it differs,
-// and closes it.
+// close syncs the copy, if it is dirty, and saves it clean, and closes it.
 func (c *mirrorCopy) close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -465,13 +542,13 @@ func (c *mirrorCopy) close() error {
 	}
 	c.closed = true
 	var err error
-	if !c.pos.differs && c.pos.synced != c.pos.seq {
-		if err = c.syncAll(); err == nil {
-			c.pos.synced = c.pos.seq
-			err = savePosition(c.place, c.pos, true)
+	if c.pos.state == copyDirty {
+		if err = syncFolder(c.folder); err == nil {
+			c.pos.state = copyClean
+			err = c.place.save(c.pos)
 		}
 	}
-	return errors.Join(err, c.folder.close(), c.place.Close())
+	return errors.Join(err, c.folder.close(), c.place.close())
 }
 
 // changingCall reports whether call is one a Synced folder's log keeps
@@ -486,91 +563,4 @@ func changingCall(call *pb.FileCallRequest) bool {
 		return true
 	}
 	return false
-}
-
-// copyPositionFile is the file, in a Synced folder's log folder, of the
-// position of this node's copy: copyPositionBytes, as encodePosition
-// writes them.
-const (
-	copyPositionFile  = "applied"
-	copyPositionBytes = 8 + 8 + 8 + 1 + 16
-)
-
-// copyPosition is how far a copy has come.
-type copyPosition struct {
-	generation, seq uint64 // of the last call applied: 0 for none
-	synced          uint64 // the seq when the copy was last synced
-	differs         bool   // the copy differs from the owner's
-	boot            uuid.UUID
-}
-
-func encodePosition(p copyPosition) []byte {
-	b := make([]byte, 0, copyPositionBytes)
-	b = binary.BigEndian.AppendUint64(b, p.generation)
-	b = binary.BigEndian.AppendUint64(b, p.seq)
-	b = binary.BigEndian.AppendUint64(b, p.synced)
-	differs := byte(0)
-	if p.differs {
-		differs = 1
-	}
-	b = append(b, differs)
-	return append(b, p.boot[:]...)
-}
-
-func decodePosition(b []byte) copyPosition {
-	p := copyPosition{
-		generation: binary.BigEndian.Uint64(b),
-		seq:        binary.BigEndian.Uint64(b[8:]),
-		synced:     binary.BigEndian.Uint64(b[16:]),
-		differs:    b[24] != 0,
-	}
-	copy(p.boot[:], b[25:])
-	return p
-}
-
-// openPosition opens the position file in dir, made 0700 if it isn't
-// there, and returns the copy's position: none for a file just made. One
-// written in an earlier boot, with calls applied since its last sync,
-// differs, as the calls may not have reached the disk.
-func openPosition(dir string) (*os.File, copyPosition, error) {
-	boot, err := bootID()
-	if err != nil {
-		return nil, copyPosition{}, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, copyPosition{}, err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, copyPositionFile), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, copyPosition{}, err
-	}
-	b := make([]byte, copyPositionBytes)
-	switch n, err := f.ReadAt(b, 0); {
-	case n == 0 && errors.Is(err, io.EOF):
-		return f, copyPosition{boot: boot}, nil
-	case err != nil:
-		return nil, copyPosition{}, errors.Join(fmt.Errorf("read the copy's position in %s: %d bytes: %w", dir, n, err), f.Close())
-	}
-	pos := decodePosition(b)
-	if pos.boot != boot {
-		pos.differs = pos.differs || pos.synced != pos.seq
-		pos.boot = boot
-		if err := savePosition(f, pos, true); err != nil {
-			return nil, copyPosition{}, errors.Join(err, f.Close())
-		}
-	}
-	return f, pos, nil
-}
-
-// savePosition writes pos to f, and syncs it if sync is set.
-func savePosition(f *os.File, pos copyPosition, sync bool) error {
-	if _, err := f.WriteAt(encodePosition(pos), 0); err != nil {
-		return fmt.Errorf("save the copy's position: %w", err)
-	}
-	if sync {
-		if err := f.Sync(); err != nil {
-			return fmt.Errorf("sync the copy's position: %w", err)
-		}
-	}
-	return nil
 }

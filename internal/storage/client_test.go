@@ -140,22 +140,28 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/data", "")}
 		},
 		"a path Local and Synced": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1}
+			m.Synced = &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}
 		},
 		"Synced with no path": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Generation: 1}
+			m.Synced = &pb.StorageSynced{Generation: 1, OwnerId: miniID}
 		},
 		"Synced of generation 0": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}}
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, OwnerId: miniID}
+		},
+		"Synced with no owner": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1}
 		},
 		"a mirror with no node": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{}}}
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{}}}
 		},
 		"a mirror twice": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: hubID}, {NodeId: hubID}}}
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID}, {NodeId: hubID}}}
+		},
+		"the owner a mirror": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: miniID}}}
 		},
 		"a mirror at hub1": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: hubID, Address: "hub1"}}}
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID, Address: "hub1"}}}
 		},
 		"a Remote path media/": func(m *pb.StorageMount) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/media/", "")}

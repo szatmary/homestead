@@ -1656,9 +1656,10 @@ func (x *StorageMount) GetSynced() *StorageSynced {
 // once this node's copy alone is synced.
 type StorageSynced struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Paths         []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`            // in the container
-	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"` // as the container's SyncedRecord holds it
-	Mirrors       []*StorageMirror       `protobuf:"bytes,3,rep,name=mirrors,proto3" json:"mirrors,omitempty"`        // the other nodes of its list
+	Paths         []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`                    // in the container
+	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`         // as the container's SyncedRecord holds it
+	Mirrors       []*StorageMirror       `protobuf:"bytes,3,rep,name=mirrors,proto3" json:"mirrors,omitempty"`                // the other nodes of its list
+	OwnerId       string                 `protobuf:"bytes,4,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"` // this node, their owner, as the SyncedRecord names it: canonical UUID text
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1712,6 +1713,13 @@ func (x *StorageSynced) GetMirrors() []*StorageMirror {
 		return x.Mirrors
 	}
 	return nil
+}
+
+func (x *StorageSynced) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
@@ -2146,13 +2154,14 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
 	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\x123\n" +
-	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"|\n" +
+	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"\x97\x01\n" +
 	"\rStorageSynced\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
 	"generation\x125\n" +
-	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\"B\n" +
+	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\x12\x19\n" +
+	"\bowner_id\x18\x04 \x01(\tR\aownerId\"B\n" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\"~\n" +

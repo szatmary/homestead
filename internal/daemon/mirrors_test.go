@@ -187,7 +187,7 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 		t.Errorf("states %+v, want db ready, web waiting to own its folders", got)
 	}
 	want := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{
-		Paths: []string{"/data"}, Generation: 2, Mirrors: []*pb.StorageMirror{{NodeId: worker.ID().String(), Address: "worker.local:7443"}},
+		Paths: []string{"/data"}, Generation: 2, OwnerId: core.ID().String(), Mirrors: []*pb.StorageMirror{{NodeId: worker.ID().String(), Address: "worker.local:7443"}},
 	}}
 	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], want) {
 		t.Errorf("synced %v, want %v alone", synced, want)

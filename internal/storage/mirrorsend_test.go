@@ -2,8 +2,12 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -14,6 +18,8 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // slowMirror is a mirror's MirrorService that applies nothing: it answers
@@ -65,22 +71,36 @@ func (s *slowMirror) recordEncoding(next http.Handler) http.Handler {
 // lists.
 func mirroredTest(t *testing.T, owner *testNode, mirrors ...*pb.StorageMirror) *mirroredFolder {
 	t.Helper()
-	files, err := openFolder(t.TempDir(), &handleSource{epoch: 0x0b})
+	f, _ := ownedFolder(t, owner, t.TempDir(), slog.New(slog.DiscardHandler), mirrors...)
+	return f
+}
+
+// ownedFolder opens node owner's copy of the Synced folder, of generation 1,
+// in its data directory dir, mirrored to mirrors, as its mount does, logging
+// to log. It is closed as the test ends, unless close closed it first.
+func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mirrors ...*pb.StorageMirror) (f *mirroredFolder, close func() error) {
+	t.Helper()
+	at := nodefiles.SyncedFolder(dir, mirroredContainer, mirroredPath)
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files, err := openFolder(at, newHandleSource())
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := openMirrorLog(t.TempDir())
+	synced := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: 1, Mirrors: mirrors, OwnerId: owner.id.String()}
+	f, err = openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
+		owner.h3Client(), context.Background(), log)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, files.close()))
 	}
-	f := newMirroredFolder(files, l, mirroredContainer, mirroredPath, &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: 1, Mirrors: mirrors},
-		owner.h3Client(), context.Background(), slog.New(slog.DiscardHandler))
+	close = sync.OnceValue(f.close)
 	t.Cleanup(func() {
-		if err := f.close(); err != nil {
+		if err := close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return f
+	return f, close
 }
 
 // syncedFile creates a file in f and writes to it, and returns its handle.
@@ -175,4 +195,109 @@ func TestMirroredFolderKeepsTheMirrorsCopySame(t *testing.T) {
 		_, err := f.log.from(1)
 		return err != nil
 	})
+}
+
+// mirrorOf is m's mirror, as its owner's mount names it.
+func mirrorOf(m *mirrorTest) *pb.StorageMirror {
+	return &pb.StorageMirror{NodeId: m.mirror.id.String(), Address: m.port.addr}
+}
+
+// TestOwnerContinuesItsLogOnlyAfterACleanClose opens the owner's folder
+// again after a clean close, which continues its log, and the mirror takes
+// the calls after; and again as a crash would leave it, which begins a new
+// log, with a new ID, so the mirror, which holds the old log's calls,
+// differs, and applies nothing of the new.
+func TestOwnerContinuesItsLogOnlyAfterACleanClose(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	dir := t.TempDir()
+	lines := &logtest.Lines{}
+	f, closeF := ownedFolder(t, m.owner, dir, slog.New(lines), mirrorOf(m))
+	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "first", Mode: 0o755})
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
+	id, last := f.log.id, f.log.last()
+	if err := closeF(); err != nil {
+		t.Fatal(err)
+	}
+
+	f, closeF = ownedFolder(t, m.owner, dir, slog.New(lines), mirrorOf(m))
+	if f.log.id != id || f.log.last() != last {
+		t.Fatalf("after a clean close, the log is %s up to %d, want %s up to %d", f.log.id, f.log.last(), id, last)
+	}
+	eventually(t, "the mirror is connected again", func() bool { return !f.position().GetNotSynced() })
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "second", Mode: 0o755})
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
+	wantSameTree(t, f.folder.root.Name(), m.copyDir())
+	lines.Want(t)
+
+	crashed := snapshot(t, positionPath(dir))
+	id = f.log.id
+	if err := closeF(); err != nil {
+		t.Fatal(err)
+	}
+	crashed()
+	f, _ = ownedFolder(t, m.owner, dir, slog.New(lines), mirrorOf(m))
+	if f.log.id == id || f.log.last() != 0 || f.log.fromEmpty {
+		t.Fatalf("after a crash, the log is %s up to %d, from empty %v; want a new ID, no call, not from empty", f.log.id, f.log.last(), f.log.fromEmpty)
+	}
+	if got := lines.Take(); len(got) != 1 || !strings.Contains(got[0], "log begins anew") || !strings.Contains(got[0], "closed cleanly") {
+		t.Errorf("logged %q, want one line that the log begins anew, as the folder wasn't closed cleanly", got)
+	}
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "third", Mode: 0o755})
+	eventually(t, "the mirror differs", func() bool { return m.server.Positions()[0].Differs })
+	if got := f.position(); !got.GetNotSynced() {
+		t.Errorf("the owner's position is %v, want it not synced", got)
+	}
+	if _, err := os.Lstat(filepath.Join(m.copyDir(), "third")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the new log's call reached the copy that differs: %v", err)
+	}
+}
+
+// TestOwnerOpensAfterAPowerCutDuringATrim opens the owner's folder whose
+// log a trim had cut to its last segment, after a power cut tore that
+// segment's tail: as a crash left it, and as a clean close did, which a
+// disk could lose too. Each begins a new log.
+func TestOwnerOpensAfterAPowerCutDuringATrim(t *testing.T) {
+	dir := t.TempDir()
+	c := newTestCluster(t)
+	owner := c.node(t)
+	f, closeF := ownedFolder(t, owner, dir, slog.New(slog.DiscardHandler))
+	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	data := make([]byte, maxRead)
+	for i := range mirrorSegmentBytes/maxRead + 2 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	}
+	if err := f.log.trim(f.log.last() - 1); err != nil {
+		t.Fatal(err)
+	}
+	logDir := nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath)
+	tear := func(l *mirrorLog) {
+		t.Helper()
+		s := l.segments[len(l.segments)-1]
+		if err := os.Truncate(filepath.Join(logDir, segmentName(s.first)), s.size-3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	crashed := snapshot(t, positionPath(dir))
+	old := f.log
+	if err := closeF(); err != nil {
+		t.Fatal(err)
+	}
+	crashed()
+	tear(old)
+	f, closeF = ownedFolder(t, owner, dir, slog.New(slog.DiscardHandler))
+	if f.log.id == old.id || f.log.last() != 0 {
+		t.Fatalf("after a power cut, the log is %s up to %d, want a new ID, no call", f.log.id, f.log.last())
+	}
+
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o755})
+	old = f.log
+	if err := closeF(); err != nil {
+		t.Fatal(err)
+	}
+	tear(old)
+	f, _ = ownedFolder(t, owner, dir, slog.New(slog.DiscardHandler))
+	if f.log.id == old.id || f.log.last() != 0 {
+		t.Fatalf("after a clean close whose log was torn, the log is %s up to %d, want a new ID, no call", f.log.id, f.log.last())
+	}
 }

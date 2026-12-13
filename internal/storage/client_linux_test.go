@@ -144,7 +144,7 @@ func TestSyncMountsSynced(t *testing.T) {
 	dir := shortDir(t)
 	client := runClient(t, dir, failingDialer{})
 	synced := func(mirrors ...*pb.StorageMirror) *pb.StorageMount {
-		return &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, Mirrors: mirrors}}
+		return &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, Mirrors: mirrors, OwnerId: miniID}}
 	}
 	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced(&pb.StorageMirror{NodeId: hubID})).GetReadySince().AsTime()
 	writeThrough(t, dir)

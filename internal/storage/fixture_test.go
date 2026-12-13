@@ -81,6 +81,10 @@ func (failingDialer) DialContext(context.Context, string, string) (net.Conn, err
 // make no node of it.
 const hubID = "3e5f8a2c-9d14-4b6e-8f07-1a2b3c4d5e6f"
 
+// miniID is the ID of node mini, which owns the Synced folders of the tests
+// that make no node of it.
+const miniID = "8c1d4e7f-2a5b-4c9d-a0e3-6f2b8d1c5a49"
+
 // remoteFolder is a Remote folder at path in the container: the subfolder
 // sub of share Media, on node hub1, at hub1.local:7443.
 func remoteFolder(path, sub string) *pb.StorageRemote {

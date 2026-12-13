@@ -449,9 +449,9 @@ func checkRemote(r *pb.StorageRemote) error {
 }
 
 // checkSynced returns why s is no container's Synced folders, or nil: it
-// needs a path, a generation, from 1, and mirrors each named by a node's
-// canonical ID, once, with an address, if any, that transport.ParseNodeAddr
-// reads.
+// needs a path, a generation, from 1, its owner's canonical ID, and mirrors
+// each named by another node's canonical ID, once, with an address, if any,
+// that transport.ParseNodeAddr reads.
 func checkSynced(s *pb.StorageSynced) error {
 	if len(s.GetPaths()) == 0 {
 		return errors.New("they name no path")
@@ -459,10 +459,16 @@ func checkSynced(s *pb.StorageSynced) error {
 	if s.GetGeneration() == 0 {
 		return errors.New("their generation is 0: generations count from 1")
 	}
+	if err := checkCanonical("their owner", s.GetOwnerId()); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, m := range s.GetMirrors() {
 		if err := checkCanonical("a mirror's node", m.GetNodeId()); err != nil {
 			return err
+		}
+		if m.GetNodeId() == s.GetOwnerId() {
+			return fmt.Errorf("node %s owns them, and is a mirror too", m.GetNodeId())
 		}
 		if seen[m.GetNodeId()] {
 			return fmt.Errorf("node %s is a mirror twice", m.GetNodeId())

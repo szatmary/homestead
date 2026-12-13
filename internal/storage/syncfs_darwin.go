@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -16,17 +15,4 @@ func syncFileSystem(*os.File) error {
 		return fmt.Errorf("storage: sync: %w", err)
 	}
 	return nil
-}
-
-// bootID returns the ID of the system's boot, which each boot gives anew.
-func bootID() (uuid.UUID, error) {
-	s, err := unix.Sysctl("kern.bootsessionuuid")
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("storage: read the boot ID: %w", err)
-	}
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("storage: the boot ID: %w", err)
-	}
-	return id, nil
 }

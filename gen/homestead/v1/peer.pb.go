@@ -23,10 +23,14 @@ const (
 )
 
 type MirrorServiceApplyRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"` // the folder's path in the container
-	Ops           []*MirrorOp            `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`       // in order of sequence
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Container string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
+	Folder    string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"` // the folder's path in the container
+	Ops       []*MirrorOp            `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`       // in order of sequence
+	// The first request's alone:
+	Generation    uint64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`                // the folder's generation (SyncedRecord), as the caller owns it
+	LogId         []byte `protobuf:"bytes,5,opt,name=log_id,json=logId,proto3" json:"log_id,omitempty"`              // the ID of the caller's log, 16 bytes: a new log, as one begun after its owner stopped unsynced, has a new ID
+	FromEmpty     bool   `protobuf:"varint,6,opt,name=from_empty,json=fromEmpty,proto3" json:"from_empty,omitempty"` // the log began on an empty copy: an empty copy that takes it from its first call is the owner's
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -82,9 +86,30 @@ func (x *MirrorServiceApplyRequest) GetOps() []*MirrorOp {
 	return nil
 }
 
+func (x *MirrorServiceApplyRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *MirrorServiceApplyRequest) GetLogId() []byte {
+	if x != nil {
+		return x.LogId
+	}
+	return nil
+}
+
+func (x *MirrorServiceApplyRequest) GetFromEmpty() bool {
+	if x != nil {
+		return x.FromEmpty
+	}
+	return false
+}
+
 type MirrorServiceApplyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Applied       uint64                 `protobuf:"varint,1,opt,name=applied,proto3" json:"applied,omitempty"` // the sequence of the last call the copy has applied; 0 for none
+	Applied       uint64                 `protobuf:"varint,1,opt,name=applied,proto3" json:"applied,omitempty"` // the sequence of the last call the copy has applied of the log; 0 for none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1876,11 +1901,17 @@ var File_homestead_v1_peer_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"{\n" +
+	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\xd1\x01\n" +
 	"\x19MirrorServiceApplyRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12(\n" +
-	"\x03ops\x18\x03 \x03(\v2\x16.homestead.v1.MirrorOpR\x03ops\"6\n" +
+	"\x03ops\x18\x03 \x03(\v2\x16.homestead.v1.MirrorOpR\x03ops\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\x12\x15\n" +
+	"\x06log_id\x18\x05 \x01(\fR\x05logId\x12\x1d\n" +
+	"\n" +
+	"from_empty\x18\x06 \x01(\bR\tfromEmpty\"6\n" +
 	"\x1aMirrorServiceApplyResponse\x12\x18\n" +
 	"\aapplied\x18\x01 \x01(\x04R\aapplied\"\x0e\n" +
 	"\fLeaveRequest\"\x0f\n" +

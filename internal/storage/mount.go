@@ -332,7 +332,7 @@ func (m *mount) failed(f *failure) {
 
 // mountPath mounts the Local or Synced folder w at its mount point: its
 // folder in the data directory, made, 0700, if it isn't there; for a Synced
-// folder, this node's copy, logged and mirrored (openMirrored). If it
+// folder, this node's copy, logged and mirrored (openMirroredFolder). If it
 // can't, it returns why.
 func (m *mount) mountPath(w wantedFolder) *failure {
 	dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
@@ -349,7 +349,8 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 	var files fileServer = local
 	var mirrored *mirroredFolder
 	if w.synced != nil {
-		if mirrored, err = m.openMirrored(w, local); err != nil {
+		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
+		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log); err != nil {
 			return &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, local.close())}
 		}
 		files = mirrored
@@ -371,16 +372,6 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 		m.poke()
 	}()
 	return nil
-}
-
-// openMirrored opens the log of the Synced folder w, whose copy is local,
-// and returns the copy mirrored.
-func (m *mount) openMirrored(w wantedFolder, local *folder) (*mirroredFolder, error) {
-	l, err := openMirrorLog(nodefiles.SyncedLog(m.c.dir, m.container, w.path))
-	if err != nil {
-		return nil, err
-	}
-	return newMirroredFolder(local, l, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log), nil
 }
 
 // unmounted forgets the mount of path, whose server has ended: it closes the

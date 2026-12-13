@@ -380,7 +380,7 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 // node owns them of, as this node mounts them: each other node of its list
 // is a mirror, at its address, or none while none is known.
 func (f *folderStorage) storageSynced(paths []string, sc syncedContainer) *pb.StorageSynced {
-	out := &pb.StorageSynced{Paths: paths, Generation: sc.record.Generation}
+	out := &pb.StorageSynced{Paths: paths, Generation: sc.record.Generation, OwnerId: sc.record.Owner.String()}
 	for _, id := range sc.nodes {
 		if id == f.c.id.ID {
 			continue

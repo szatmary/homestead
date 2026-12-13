@@ -541,24 +541,35 @@ type MirrorServiceClient interface {
 	// Apply streams the changing calls of one Synced folder's log, in order,
 	// from the caller, its owner, to the responder's copy, which applies each
 	// through the same backend as the owner's. Every request names the same
-	// container and folder; the first may carry no call. The first response
-	// is the sequence the copy has applied, which the caller sends the calls
-	// after. The copy skips a call at or below that sequence of the same
-	// generation, applies the next, and answers again after each request's
-	// calls, and after each FSYNC or FSYNCDIR once it has synced the copy and
-	// saved its position: a sequence at or past a sync's has that sync on the
-	// copy's disk.
+	// container and folder; the first, which may carry no call, names the
+	// generation and the log too. The first response is the sequence the
+	// copy has applied of that log, which the caller sends the calls after.
+	// The copy skips a call at or below that sequence, applies the next, and
+	// answers again after each request's calls, and after each FSYNC or
+	// FSYNCDIR once it has synced the copy and saved its position: a sequence
+	// at or past a sync's has that sync on the copy's disk.
+	//
+	// A copy holds the calls of one owner's log, of one generation. One that
+	// holds none takes a log from its first call only if the copy is empty
+	// and the log began on an empty copy (from_empty). A copy that holds
+	// another owner's, generation's or log's calls, or none and can't take
+	// the log, differs from the owner's, as does one on which a call failed,
+	// or that its node stopped before it was synced: it refuses every stream
+	// until a catch-up.
 	//
 	//   Refusal                                                Code
 	//   a request names another container or folder, or a      InvalidArgument
-	//     call that is no changing call
+	//     call that is no changing call; the first request
+	//     names no log
 	//   the caller is not the container's owner                PermissionDenied
 	//   this node keeps no copy of that Synced folder          NotFound
-	//   a call's generation isn't the current one, a call      FailedPrecondition
-	//     doesn't follow the copy's position, or applying it
-	//     fails: the copy differs from the owner's
+	//   the copy differs from the owner's; a call's            FailedPrecondition
+	//     generation isn't the current one, or a call
+	//     doesn't follow the copy's position
 	//   the copy waits for the old data of its name to be      Unavailable
-	//     deleted, or the node is stopping
+	//     deleted, or is still in use on this node, or this
+	//     node holds another generation as current, or is
+	//     stopping
 	Apply(context.Context) (MirrorServiceApplyClientStream, error)
 }
 
@@ -609,24 +620,35 @@ type MirrorServiceHandler interface {
 	// Apply streams the changing calls of one Synced folder's log, in order,
 	// from the caller, its owner, to the responder's copy, which applies each
 	// through the same backend as the owner's. Every request names the same
-	// container and folder; the first may carry no call. The first response
-	// is the sequence the copy has applied, which the caller sends the calls
-	// after. The copy skips a call at or below that sequence of the same
-	// generation, applies the next, and answers again after each request's
-	// calls, and after each FSYNC or FSYNCDIR once it has synced the copy and
-	// saved its position: a sequence at or past a sync's has that sync on the
-	// copy's disk.
+	// container and folder; the first, which may carry no call, names the
+	// generation and the log too. The first response is the sequence the
+	// copy has applied of that log, which the caller sends the calls after.
+	// The copy skips a call at or below that sequence, applies the next, and
+	// answers again after each request's calls, and after each FSYNC or
+	// FSYNCDIR once it has synced the copy and saved its position: a sequence
+	// at or past a sync's has that sync on the copy's disk.
+	//
+	// A copy holds the calls of one owner's log, of one generation. One that
+	// holds none takes a log from its first call only if the copy is empty
+	// and the log began on an empty copy (from_empty). A copy that holds
+	// another owner's, generation's or log's calls, or none and can't take
+	// the log, differs from the owner's, as does one on which a call failed,
+	// or that its node stopped before it was synced: it refuses every stream
+	// until a catch-up.
 	//
 	//   Refusal                                                Code
 	//   a request names another container or folder, or a      InvalidArgument
-	//     call that is no changing call
+	//     call that is no changing call; the first request
+	//     names no log
 	//   the caller is not the container's owner                PermissionDenied
 	//   this node keeps no copy of that Synced folder          NotFound
-	//   a call's generation isn't the current one, a call      FailedPrecondition
-	//     doesn't follow the copy's position, or applying it
-	//     fails: the copy differs from the owner's
+	//   the copy differs from the owner's; a call's            FailedPrecondition
+	//     generation isn't the current one, or a call
+	//     doesn't follow the copy's position
 	//   the copy waits for the old data of its name to be      Unavailable
-	//     deleted, or the node is stopping
+	//     deleted, or is still in use on this node, or this
+	//     node holds another generation as current, or is
+	//     stopping
 	Apply(context.Context, MirrorServiceApplyServerStream) error
 }
 

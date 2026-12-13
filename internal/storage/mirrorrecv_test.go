@@ -5,13 +5,17 @@ import (
 	"context"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -29,12 +33,16 @@ const (
 // mirrorTest is a Synced folder whose owner, node owner, keeps its copy in
 // src, and logs each changing call it makes there, as the storage-client
 // does, to stream to node mirror, whose MirrorServer keeps the other copy.
+// The owner's log has the ID log, and begins on an empty copy if fromEmpty
+// says so, as its streams say.
 type mirrorTest struct {
 	cluster       *testCluster
 	owner, mirror *testNode
 	server        *MirrorServer
 	port          *testPort
 	gen           uint64
+	log           uuid.UUID
+	fromEmpty     bool
 
 	src    *folder
 	srcDir string
@@ -45,20 +53,29 @@ type mirrorTest struct {
 func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
 	t.Helper()
 	c := newTestCluster(t)
-	m := &mirrorTest{cluster: c, owner: c.node(t), mirror: c.node(t), gen: gen, logged: map[uint64]bool{}}
+	m := &mirrorTest{cluster: c, owner: c.node(t), mirror: c.node(t), gen: gen, log: uuid.New(), fromEmpty: true, logged: map[uint64]bool{}}
 	m.src, m.srcDir = testFolder(t, 0x0a)
 	m.startServer(t)
 	return m
 }
 
 // startServer starts the mirror's MirrorServer, with a view that has the
-// owner own the folder at m.gen, and serves it.
+// owner own the folder at m.gen, and serves it. Its claim makes the folder
+// of the container's copies.
 func (m *mirrorTest) startServer(t *testing.T) {
 	t.Helper()
-	m.server = NewMirrorServer(m.mirror.dir, func(string, time.Time) error { return nil }, slog.New(slog.DiscardHandler))
+	claim := func(container string, _ time.Time) error {
+		return os.MkdirAll(nodefiles.SyncedDir(m.mirror.dir, container), 0o700)
+	}
+	m.server = NewMirrorServer(m.mirror.dir, claim, slog.New(slog.DiscardHandler))
 	t.Cleanup(m.server.Close)
-	m.server.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: m.gen, Folders: []string{mirroredPath}}})
+	m.setOwner(m.owner)
 	m.port = m.cluster.serveMirror(t, m.mirror, m.server)
+}
+
+// setOwner sets the mirror's view: owner owns the folder at m.gen.
+func (m *mirrorTest) setOwner(owner *testNode) {
+	m.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: m.gen, Folders: []string{mirroredPath}}})
 }
 
 // copyDir is the mirror's copy of the folder.
@@ -99,8 +116,9 @@ type mirrorStream struct {
 	cancel context.CancelFunc
 }
 
-// open opens an Apply stream from node from, and returns it, with the
-// copy's applied sequence, the first answer, or the stream's error.
+// open opens an Apply stream from node from, of the log m names, and
+// returns it, with the copy's applied sequence, the first answer, or the
+// stream's error.
 func (m *mirrorTest) open(t *testing.T, from *testNode, container, folder string) (*mirrorStream, uint64, error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(transport.WithPeer(context.Background(), m.mirror.id))
@@ -112,7 +130,8 @@ func (m *mirrorTest) open(t *testing.T, from *testNode, container, folder string
 	}
 	s := &mirrorStream{stream: stream, cancel: cancel}
 	t.Cleanup(func() { _ = stream.Close() })
-	if err := stream.Send(&pb.MirrorServiceApplyRequest{Container: container, Folder: folder}); err != nil {
+	hello := &pb.MirrorServiceApplyRequest{Container: container, Folder: folder, Generation: m.gen, LogId: m.log[:], FromEmpty: m.fromEmpty}
+	if err := stream.Send(hello); err != nil {
 		return nil, 0, s.err(err)
 	}
 	resp, err := stream.Receive()
@@ -384,5 +403,170 @@ func TestReceiverRefusesACopyThatDiffers(t *testing.T) {
 	wantCode(t, "a stream to a copy that differs, after a restart", err, connect.CodeFailedPrecondition)
 	if !bytes.Contains([]byte(err.Error()), []byte("differs")) {
 		t.Fatalf("the refusal %q doesn't say the copy differs", err)
+	}
+}
+
+// positionPath is the file of the position of node dir's copy of the
+// folder.
+func positionPath(dir string) string {
+	return filepath.Join(nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), copyPositionFile)
+}
+
+// snapshot keeps what the file at path holds now, and returns what writes
+// it back, as a crash would leave the file on the disk as of now.
+func snapshot(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	kept, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.WriteFile(path, kept, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// wantDiffers fails the test unless err is the refusal of a copy that
+// differs.
+func wantDiffers(t *testing.T, what string, err error) {
+	t.Helper()
+	wantCode(t, what, err, connect.CodeFailedPrecondition)
+	if !strings.Contains(err.Error(), "differs") {
+		t.Fatalf("%s = %v, which doesn't say the copy differs", what, err)
+	}
+}
+
+// wantPosition fails the test unless the mirror reports want alone.
+func (m *mirrorTest) wantPosition(t *testing.T, want CopyPosition) {
+	t.Helper()
+	want.Container, want.Folder = mirroredContainer, mirroredPath
+	if got := m.server.Positions(); len(got) != 1 || got[0] != want {
+		t.Fatalf("the mirror's positions are %+v, want %+v alone", got, want)
+	}
+}
+
+// TestOldOwnerRefusesTheNewOwnersLog has the folder's first owner, now a
+// mirror, refuse the log of the owner that took over: its copy holds its
+// own calls, which the new owner may never have had.
+func TestOldOwnerRefusesTheNewOwnersLog(t *testing.T) {
+	m := newMirrorTest(t, 2)
+	old, closeOld := ownedFolder(t, m.mirror, m.mirror.dir, slog.New(slog.DiscardHandler))
+	syncedFile(t, old)
+	if err := closeOld(); err != nil {
+		t.Fatal(err)
+	}
+	before := treeOf(t, m.copyDir())
+	_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantDiffers(t, "the new owner's stream to the old owner's copy", err)
+	m.wantPosition(t, CopyPosition{Owner: m.mirror.id, Generation: 1, Applied: 2, Differs: true})
+	if after := treeOf(t, m.copyDir()); !maps.Equal(after, before) {
+		t.Fatalf("the refused copy changed: %v, from %v", after, before)
+	}
+}
+
+// TestCopyThatHoldsNoCallTakesOnlyAnEmptyLog refuses a log onto a copy that
+// holds no call but isn't empty, and a log that didn't begin on an empty
+// copy onto one that is, as a node added to the list after a move has.
+func TestCopyThatHoldsNoCallTakesOnlyAnEmptyLog(t *testing.T) {
+	t.Run("a copy that isn't empty", func(t *testing.T) {
+		m := newMirrorTest(t, 1)
+		if err := os.MkdirAll(m.copyDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(m.copyDir(), "left"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+		wantDiffers(t, "a stream to a copy with a file and no position", err)
+		m.wantPosition(t, CopyPosition{Differs: true})
+	})
+	t.Run("a log that didn't begin empty", func(t *testing.T) {
+		m := newMirrorTest(t, 2)
+		m.fromEmpty = false
+		_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+		wantDiffers(t, "a log that didn't begin empty, to an empty copy", err)
+		m.wantPosition(t, CopyPosition{Differs: true})
+	})
+}
+
+// TestMirrorCopyFoundDirtyDiffers restarts a mirror as a crash past its
+// last sync would leave its position: dirty. The copy then differs, and
+// the owner's calls since that sync aren't applied again: not the rename
+// over db, nor the append.
+func TestMirrorCopyFoundDirtyDiffers(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	write := func(path string, flags *pb.FileOpenFlags, data string) {
+		fh := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: path, Flags: flags, Mode: 0o600}).GetHandle()
+		m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Data: []byte(data)})
+		m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	}
+	write("db", writable, "one")
+	write("journal", writable, "one;")
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
+	write("tmp", writable, "two")
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "tmp", NewPath: "db"})
+	write("journal", &pb.FileOpenFlags{Write: true, Append: true}, "two;")
+	m.sendAll(t, s, 1)
+	crashed := snapshot(t, positionPath(m.mirror.dir))
+	s.cancel()
+	m.server.Close()
+	m.port.stop()
+	crashed()
+
+	m.startServer(t)
+	_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantDiffers(t, "a stream to a copy found dirty", err)
+	m.wantPosition(t, CopyPosition{Owner: m.owner.id, Generation: 1, Applied: 7, Differs: true})
+	wantSameTree(t, m.srcDir, m.copyDir())
+}
+
+// TestReceiverRefusesASecondOwnerAtTheSameGeneration has the mirror refuse
+// the log of a node that owns the folder at the generation whose calls of
+// another owner the copy holds, as two leaders could each have written.
+func TestReceiverRefusesASecondOwnerAtTheSameGeneration(t *testing.T) {
+	m := newMirrorTest(t, 2)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "first", Mode: 0o755})
+	m.sendAll(t, s, 1)
+	s.cancel()
+
+	second := m.cluster.node(t)
+	m.setOwner(second)
+	m.log = uuid.New()
+	_, _, err := m.open(t, second, mirroredContainer, mirroredPath)
+	wantDiffers(t, "a second owner's stream at the same generation", err)
+	m.wantPosition(t, CopyPosition{Owner: m.owner.id, Generation: 2, Applied: 1, Differs: true})
+}
+
+// TestEveryCopyReportsAPosition reports the position of each copy the view
+// lists with no stream open, after a restart: as its file holds it; none
+// for a copy that has none; one that differs for a copy found dirty.
+func TestEveryCopyReportsAPosition(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o755})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir/sub", Mode: 0o755})
+	m.sendAll(t, s, 1)
+	dirty := snapshot(t, positionPath(m.mirror.dir))
+	s.cancel()
+	m.server.Close()
+	m.port.stop()
+
+	m.startServer(t)
+	m.server.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath, "/config"}}})
+	want := []CopyPosition{
+		{Container: mirroredContainer, Folder: "/config"},
+		{Container: mirroredContainer, Folder: mirroredPath, Owner: m.owner.id, Generation: 1, Applied: 2},
+	}
+	if got := m.server.Positions(); !slices.Equal(got, want) {
+		t.Fatalf("the positions after a restart are %+v, want %+v", got, want)
+	}
+	dirty()
+	want[1].Applied, want[1].Differs = 0, true
+	if got := m.server.Positions(); !slices.Equal(got, want) {
+		t.Fatalf("the positions with /data's found dirty are %+v, want %+v", got, want)
 	}
 }
