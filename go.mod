@@ -5,7 +5,6 @@ go 1.27
 require (
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/brutella/dnssd v1.2.14
-	github.com/cloudsoda/go-smb2 v0.0.0-20261105190815-95be04a983b8
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/godbus/dbus/v5 v5.1.0
 	github.com/google/uuid v1.6.0
@@ -22,17 +21,8 @@ require (
 )
 
 require (
-	github.com/cloudsoda/sddl v0.0.0-20261105185302-1c8f96799263 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/geoffgarside/ber v1.1.0 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
-	github.com/hashicorp/go-uuid v1.0.3 // indirect
-	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
-	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
-	github.com/jcmturner/gofork v1.7.6 // indirect
-	github.com/jcmturner/goidentity/v6 v6.0.1 // indirect
-	github.com/jcmturner/gokrb5/v8 v8.4.4 // indirect
-	github.com/jcmturner/rpc/v2 v2.0.3 // indirect
 	github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
@@ -46,9 +36,3 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
 )
-
-// A copy of go-smb2 with two changes, each marked "Homestead:": every file
-// is opened sharing read, write and delete, so a file open on a share can be
-// removed or renamed as on Linux, and File.Chtimes sets times through a
-// handle. The library offers neither.
-replace github.com/cloudsoda/go-smb2 => ./third_party/go-smb2

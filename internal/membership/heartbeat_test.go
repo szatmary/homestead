@@ -147,7 +147,7 @@ func TestHeartbeatCarriesDevices(t *testing.T) {
 // refused.
 func TestHeartbeatCarriesShares(t *testing.T) {
 	r := idle
-	r.Shares = []ShareProblem{{Share: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Problem: "wrong user or password"}}
+	r.Shares = []ShareProblem{{Share: "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a", Problem: "hub1 is offline"}}
 	hb := heartbeat(a, r, start)
 	got, _, err := decodeHeartbeat(wire(hb))
 	if err != nil {
@@ -172,7 +172,7 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 	tb.Observe(heartbeat(a, r, clk.Now()))
 	p, _ := tb.Peer(a)
 	p.Shares[0].Problem = "changed"
-	if again, _ := tb.Peer(a); again.Shares[0].Problem != "wrong user or password" {
+	if again, _ := tb.Peer(a); again.Shares[0].Problem != "hub1 is offline" {
 		t.Fatalf("changing a returned Peer's shares changed the table: %+v", again.Shares)
 	}
 }

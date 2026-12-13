@@ -233,20 +233,10 @@ message StorageMount {
 // StorageRemote is a Remote folder: a share's folder at a path in the
 // container.
 message StorageRemote {
-  reserved 2; // a share's login
+  reserved 2;
   string path = 1; // in the container
   StorageShare share = 4;
   string subfolder = 3; // in the share; empty for the whole share
-}
-
-// ShareLogin is a share, with its password, as a node logs in to it.
-message ShareLogin {
-  string id = 1;
-  string name = 2; // what the page calls it
-  string machine = 3;
-  string share = 4;
-  string user = 5;
-  string password = 6;
 }
 
 // StorageShareProblem is why a mount can't use a share now.
