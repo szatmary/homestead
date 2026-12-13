@@ -116,17 +116,16 @@ func (f *folderStorage) shareProblems() []membership.ShareProblem {
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
 // each such container. A container whose Local folders aren't ready to mount
-// (claimLocal), or with a Remote folder whose share can't be found
-// (mountOf), isn't mounted: it waits. It then deletes the Local folders marked for
-// deletion that the client doesn't mount (erase). A node with no
-// folders and no storage-client runs no client. Otherwise the client is
-// started, unless it runs this program, which returns once the client that
-// runs now answers, never an old one whose mounts are going. A start that
-// fails is logged, and the client asked all the same: the containers wait on
-// its answer alone. The recovery is logged once a start succeeds and the
-// client answers: the engine leaves a unit that is activating to systemd, as
-// one restarting after a crash, and its start then says nothing of the
-// client.
+// (claimLocal), or with a Remote folder whose share can't be found (mountOf),
+// isn't mounted: it waits. It then deletes the Local folders marked for
+// deletion that the client doesn't mount (erase). A node with no folders and
+// no storage-client runs no client. Otherwise the client is started, unless
+// it runs this program, which returns once the client that runs now answers,
+// never an old one whose mounts are going. A start that fails is logged, and
+// the client asked all the same: the containers wait on its answer alone. The
+// recovery is logged once a start succeeds and the client answers: the engine
+// leaves a unit that is activating to systemd, as one restarting after a
+// crash, and its start then says nothing of the client.
 func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

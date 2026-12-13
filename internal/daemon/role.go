@@ -68,10 +68,10 @@ var errLeft = errors.New("daemon: this node has left its cluster")
 
 // promote makes ready the files of a worker that list ranks, at priority
 // (spec §12, "Worker to leader-eligible"). In order, it:
-//  1. creates store.db, after removing one that a promotion that failed
-//     left, and seeds it with the cluster's node records, with their stamps,
-//     which list carries, and its workload, assignment, erase and share
-//     records too (createStore): the checks of the node's peers, and its own of them,
+//  1. creates store.db, after removing one that a promotion that failed left,
+//     and seeds it with the cluster's node records, with their stamps, which
+//     list carries, and its workload, assignment, erase and share records too
+//     (createStore): the checks of the node's peers, and its own of them,
 //     read its store (records.CheckReplicator);
 //  2. saves priority in node.json: from here the node holds a store, should
 //     it start again, and NewCore removes members.json (isWorker).

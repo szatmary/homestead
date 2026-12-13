@@ -962,13 +962,13 @@ export const PeerService: GenService<{
   },
   /**
    * Members streams the member list to a worker (spec §13), which holds no
-   * store: every APPROVED and REMOVED node record, the caller's own
-   * included, so it learns its own priority. Any leader-eligible node
-   * serves it, from its own store, to any approved member. The first
-   * message carries the list as the responder holds it, and each later one
-   * the whole list again, after a node, workload, assignment, erase or share
-   * record changes. Every end of the stream carries a code: PermissionDenied once the caller is no longer an
-   * approved member, Unavailable when the responder's store closes or the
+   * store: every APPROVED and REMOVED node record, the caller's own included,
+   * so it learns its own priority. Any leader-eligible node serves it, from
+   * its own store, to any approved member. The first message carries the list
+   * as the responder holds it, and each later one the whole list again, after
+   * a node, workload, assignment, erase or share record changes. Every end of
+   * the stream carries a code: PermissionDenied once the caller is no longer
+   * an approved member, Unavailable when the responder's store closes or the
    * responder stops, and FailedPrecondition from a worker, which holds no
    * list to serve.
    *
