@@ -29,7 +29,7 @@ import (
 
 const (
 	copyPositionFile  = "applied"
-	copyPositionBytes = 16 + 8 + 16 + 8 + 1
+	copyPositionBytes = 16 + 8 + 16 + 8 + 8 + 1
 )
 
 // copyState is whether a copy is as its position says.
@@ -45,7 +45,8 @@ const (
 type copyPosition struct {
 	owner      uuid.UUID // the node whose calls the copy holds: uuid.Nil for none
 	generation uint64    // of those calls
-	log        uuid.UUID // the owner's log they are of
+	log        uuid.UUID // the ID of the owner's log they are of
+	logNumber  uint64    // that log's number (mirrorLog)
 	seq        uint64    // the sequence of the last applied
 	state      copyState
 }
@@ -58,6 +59,7 @@ func encodePosition(p copyPosition) []byte {
 	b = append(b, p.owner[:]...)
 	b = binary.BigEndian.AppendUint64(b, p.generation)
 	b = append(b, p.log[:]...)
+	b = binary.BigEndian.AppendUint64(b, p.logNumber)
 	b = binary.BigEndian.AppendUint64(b, p.seq)
 	return append(b, byte(p.state))
 }
@@ -68,8 +70,9 @@ func decodePosition(b []byte) (copyPosition, error) {
 	}
 	p := copyPosition{
 		generation: binary.BigEndian.Uint64(b[16:]),
-		seq:        binary.BigEndian.Uint64(b[40:]),
-		state:      copyState(b[48]),
+		logNumber:  binary.BigEndian.Uint64(b[40:]),
+		seq:        binary.BigEndian.Uint64(b[48:]),
+		state:      copyState(b[56]),
 	}
 	copy(p.owner[:], b[:16])
 	copy(p.log[:], b[24:40])

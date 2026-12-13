@@ -19,7 +19,7 @@ func writeOp(seq uint64, data []byte) *pb.MirrorOp {
 // newTestLog begins a log in dir, closed as the test ends.
 func newTestLog(t *testing.T, dir string) *mirrorLog {
 	t.Helper()
-	l, err := newMirrorLog(dir, true)
+	l, err := newMirrorLog(dir, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestMirrorLogTrimsPastTheCap(t *testing.T) {
 
 func TestMirrorLogSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
-	l, err := newMirrorLog(dir, true)
+	l, err := newMirrorLog(dir, 7, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,8 +227,8 @@ func TestMirrorLogSurvivesReopen(t *testing.T) {
 	}
 	id := l.id
 	l = reopenTestLog(t, dir)
-	if l.last() != 6 || l.id != id || !l.fromEmpty {
-		t.Fatalf("after reopen, last = %d, ID %s, from empty %v; want 6, %s, true", l.last(), l.id, l.fromEmpty, id)
+	if l.last() != 6 || l.id != id || l.number != 7 || !l.fromEmpty {
+		t.Fatalf("after reopen, last = %d, ID %s, number %d, from empty %v; want 6, %s, 7, true", l.last(), l.id, l.number, l.fromEmpty, id)
 	}
 	ops, err := l.from(1)
 	if err != nil {
@@ -243,8 +243,8 @@ func TestMirrorLogSurvivesReopen(t *testing.T) {
 	wantSeqs(t, ops, 7, 7)
 }
 
-// TestNewMirrorLogReplacesTheOld begins a log over an old one: a new ID, and
-// no call.
+// TestNewMirrorLogReplacesTheOld begins a log over an old one: a new ID, the
+// number given, and no call.
 func TestNewMirrorLogReplacesTheOld(t *testing.T) {
 	dir := t.TempDir()
 	old := newTestLog(t, dir)
@@ -252,7 +252,7 @@ func TestNewMirrorLogReplacesTheOld(t *testing.T) {
 	if err := old.close(); err != nil {
 		t.Fatal(err)
 	}
-	l, err := newMirrorLog(dir, false)
+	l, err := newMirrorLog(dir, 2, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,8 +260,8 @@ func TestNewMirrorLogReplacesTheOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	l = reopenTestLog(t, dir)
-	if l.id == old.id || l.fromEmpty || l.last() != 0 {
-		t.Fatalf("the new log has ID %s, from empty %v, last %d; want an ID not %s, false, 0", l.id, l.fromEmpty, l.last(), old.id)
+	if l.id == old.id || l.number != 2 || l.fromEmpty || l.last() != 0 {
+		t.Fatalf("the new log has ID %s, number %d, from empty %v, last %d; want an ID not %s, 2, false, 0", l.id, l.number, l.fromEmpty, l.last(), old.id)
 	}
 	if names, _ := segmentsIn(t, dir); len(names) != 1 || names[0] != segmentName(1) {
 		t.Fatalf("the new log's segments are %v, want its first alone", names)
@@ -272,7 +272,7 @@ func TestNewMirrorLogReplacesTheOld(t *testing.T) {
 // finds the next op still numbered after the last, after a reopen.
 func TestMirrorLogKeepsItsSequenceOnceTrimmed(t *testing.T) {
 	dir := t.TempDir()
-	l, err := newMirrorLog(dir, true)
+	l, err := newMirrorLog(dir, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestMirrorLogKeepsItsSequenceOnceTrimmed(t *testing.T) {
 // no call, and the next is numbered from that segment's first.
 func TestMirrorLogOpensATruncatedTailAfterATrim(t *testing.T) {
 	dir := t.TempDir()
-	l, err := newMirrorLog(dir, true)
+	l, err := newMirrorLog(dir, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestMirrorLogOpensATruncatedTailAfterATrim(t *testing.T) {
 // torn.
 func TestMirrorLogRefusesATornCall(t *testing.T) {
 	dir := t.TempDir()
-	l, err := newMirrorLog(dir, true)
+	l, err := newMirrorLog(dir, 1, true)
 	if err != nil {
 		t.Fatal(err)
 	}

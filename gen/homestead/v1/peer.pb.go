@@ -31,6 +31,7 @@ type MirrorServiceApplyRequest struct {
 	Generation    uint64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`                // the folder's generation (SyncedRecord), as the caller owns it
 	LogId         []byte `protobuf:"bytes,5,opt,name=log_id,json=logId,proto3" json:"log_id,omitempty"`              // the ID of the caller's log, 16 bytes: a new log, as one begun after its owner stopped unsynced, has a new ID
 	FromEmpty     bool   `protobuf:"varint,6,opt,name=from_empty,json=fromEmpty,proto3" json:"from_empty,omitempty"` // the log began on an empty copy: an empty copy that takes it from its first call is the owner's
+	LogNumber     uint64 `protobuf:"varint,7,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"` // the number of the caller's log: 1 for its first of the generation, and one more for each it begins after
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -105,6 +106,13 @@ func (x *MirrorServiceApplyRequest) GetFromEmpty() bool {
 		return x.FromEmpty
 	}
 	return false
+}
+
+func (x *MirrorServiceApplyRequest) GetLogNumber() uint64 {
+	if x != nil {
+		return x.LogNumber
+	}
+	return 0
 }
 
 type MirrorServiceApplyResponse struct {
@@ -1917,7 +1925,7 @@ var File_homestead_v1_peer_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\xd1\x01\n" +
+	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\xf0\x01\n" +
 	"\x19MirrorServiceApplyRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12(\n" +
@@ -1927,7 +1935,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"generation\x12\x15\n" +
 	"\x06log_id\x18\x05 \x01(\fR\x05logId\x12\x1d\n" +
 	"\n" +
-	"from_empty\x18\x06 \x01(\bR\tfromEmpty\"6\n" +
+	"from_empty\x18\x06 \x01(\bR\tfromEmpty\x12\x1d\n" +
+	"\n" +
+	"log_number\x18\a \x01(\x04R\tlogNumber\"6\n" +
 	"\x1aMirrorServiceApplyResponse\x12\x18\n" +
 	"\aapplied\x18\x01 \x01(\x04R\aapplied\"\x0e\n" +
 	"\fLeaveRequest\"\x0f\n" +

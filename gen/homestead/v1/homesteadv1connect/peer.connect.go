@@ -549,18 +549,18 @@ type MirrorServiceClient interface {
 	// FSYNCDIR once it has synced the copy and saved its position: a sequence
 	// at or past a sync's has that sync on the copy's disk.
 	//
-	// A copy holds the calls of one owner's log, of one generation. One that
-	// holds none takes a log from its first call only if the copy is empty
-	// and the log began on an empty copy (from_empty). A copy that holds
-	// another owner's, generation's or log's calls, or none and can't take
-	// the log, differs from the owner's, as does one on which a call failed,
-	// or that its node stopped before it was synced: it refuses every stream
-	// until a catch-up.
+	// A copy holds the calls of one owner's log, of one generation, which it
+	// knows by the log's ID and number. One that holds none takes a log from
+	// its first call only if the copy is empty and the log began on an empty
+	// copy (from_empty). A copy that holds another owner's, generation's or
+	// log's calls, or none and can't take the log, differs from the owner's,
+	// as does one on which a call failed, or that its node stopped before it
+	// was synced: it refuses every stream until a catch-up.
 	//
 	//   Refusal                                                Code
 	//   a request names another container or folder, or a      InvalidArgument
 	//     call that is no changing call; the first request
-	//     names no log
+	//     names no log, or no log number
 	//   the caller is not the container's owner                PermissionDenied
 	//   this node keeps no copy of that Synced folder          NotFound
 	//   the copy differs from the owner's; a call's            FailedPrecondition
@@ -628,18 +628,18 @@ type MirrorServiceHandler interface {
 	// FSYNCDIR once it has synced the copy and saved its position: a sequence
 	// at or past a sync's has that sync on the copy's disk.
 	//
-	// A copy holds the calls of one owner's log, of one generation. One that
-	// holds none takes a log from its first call only if the copy is empty
-	// and the log began on an empty copy (from_empty). A copy that holds
-	// another owner's, generation's or log's calls, or none and can't take
-	// the log, differs from the owner's, as does one on which a call failed,
-	// or that its node stopped before it was synced: it refuses every stream
-	// until a catch-up.
+	// A copy holds the calls of one owner's log, of one generation, which it
+	// knows by the log's ID and number. One that holds none takes a log from
+	// its first call only if the copy is empty and the log began on an empty
+	// copy (from_empty). A copy that holds another owner's, generation's or
+	// log's calls, or none and can't take the log, differs from the owner's,
+	// as does one on which a call failed, or that its node stopped before it
+	// was synced: it refuses every stream until a catch-up.
 	//
 	//   Refusal                                                Code
 	//   a request names another container or folder, or a      InvalidArgument
 	//     call that is no changing call; the first request
-	//     names no log
+	//     names no log, or no log number
 	//   the caller is not the container's owner                PermissionDenied
 	//   this node keeps no copy of that Synced folder          NotFound
 	//   the copy differs from the owner's; a call's            FailedPrecondition

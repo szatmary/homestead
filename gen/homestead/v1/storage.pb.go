@@ -1785,6 +1785,7 @@ type StorageSyncedPosition struct {
 	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
 	Last          uint64                 `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`                            // the sequence of the last call logged; 0 for none
 	NotSynced     bool                   `protobuf:"varint,4,opt,name=not_synced,json=notSynced,proto3" json:"not_synced,omitempty"` // no other node of its list is connected: a sync returns once this node's copy alone is synced
+	LogNumber     uint64                 `protobuf:"varint,5,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"` // of the log: 1 for the owner's first of the generation, and one more for each it begins after
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1845,6 +1846,13 @@ func (x *StorageSyncedPosition) GetNotSynced() bool {
 		return x.NotSynced
 	}
 	return false
+}
+
+func (x *StorageSyncedPosition) GetLogNumber() uint64 {
+	if x != nil {
+		return x.LogNumber
+	}
+	return 0
 }
 
 // StorageRemote is a Remote folder: a share's folder at a path in the
@@ -2164,7 +2172,7 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\bowner_id\x18\x04 \x01(\tR\aownerId\"B\n" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"~\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x9d\x01\n" +
 	"\x15StorageSyncedPosition\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
 	"\n" +
@@ -2172,7 +2180,9 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"generation\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\x04R\x04last\x12\x1d\n" +
 	"\n" +
-	"not_synced\x18\x04 \x01(\bR\tnotSynced\"y\n" +
+	"not_synced\x18\x04 \x01(\bR\tnotSynced\x12\x1d\n" +
+	"\n" +
+	"log_number\x18\x05 \x01(\x04R\tlogNumber\"y\n" +
 	"\rStorageRemote\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x120\n" +
 	"\x05share\x18\x04 \x01(\v2\x1a.homestead.v1.StorageShareR\x05share\x12\x1c\n" +

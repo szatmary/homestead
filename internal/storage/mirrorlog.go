@@ -25,8 +25,13 @@ import (
 // synced-log in its data directory (nodefiles.SyncedLog), and sends from to
 // each other node of the container's list (mirrorSender).
 //
-// A log has an ID, and says whether it began on an empty copy, in its file
-// mirrorLogFile: the 16 bytes of the ID, and a byte, 1 if it did. Its calls
+// A log has an ID, which a copy knows its calls by, and a number, which
+// orders the logs of one owner and generation: 1 for the owner's first of
+// the generation, and one more for each it begins after (openMirroredFolder).
+// A sequence counts the calls of one log, and a new log's begins again at 1,
+// so copies order by (generation, log number, sequence). The log's file,
+// mirrorLogFile, holds the 16 bytes of the ID, the number, as eight bytes
+// big-endian, and a byte, 1 if the log began on an empty copy. Its calls
 // are in a run of segment files, each named by the sequence of its first call
 // (segmentName), in which each call follows as its four-byte big-endian
 // length and the MirrorOp. Calls are appended to the last segment until it
@@ -38,7 +43,7 @@ import (
 
 const (
 	mirrorLogFile       = "log"
-	mirrorLogFileBytes  = 16 + 1
+	mirrorLogFileBytes  = 16 + 8 + 1
 	mirrorSegmentPrefix = "ops-"
 	// maxMirrorLogBytes is the most bytes of calls a log keeps: an append
 	// past it removes the oldest segments, whose calls a node that hasn't
@@ -63,6 +68,7 @@ var errTrimmed = errors.New("storage: the mirror log no longer keeps that call")
 type mirrorLog struct {
 	dir       string
 	id        uuid.UUID // the log's: a copy that holds another log's calls differs from its owner's
+	number    uint64    // the log's, among its owner's of the generation, from 1
 	fromEmpty bool      // the log began on an empty copy
 	// lastSeq is the sequence of the last call logged, which only an
 	// append changes: read without l.mu, which a sync or a read holds for
@@ -97,10 +103,10 @@ func (s *logSegment) end(i int) int64 {
 }
 
 // newMirrorLog begins a new log in dir, made 0700 if it isn't there, with a
-// new ID, and no call: any log there is removed. fromEmpty says whether it
-// begins on an empty copy.
-func newMirrorLog(dir string, fromEmpty bool) (*mirrorLog, error) {
-	l := &mirrorLog{dir: dir, id: uuid.New(), fromEmpty: fromEmpty}
+// new ID, the number number, and no call: any log there is removed.
+// fromEmpty says whether it begins on an empty copy.
+func newMirrorLog(dir string, number uint64, fromEmpty bool) (*mirrorLog, error) {
+	l := &mirrorLog{dir: dir, id: uuid.New(), number: number, fromEmpty: fromEmpty}
 	if err := l.begin(); err != nil {
 		return nil, errors.Join(fmt.Errorf("storage: begin a mirror log in %s: %w", dir, err), l.close())
 	}
@@ -128,11 +134,14 @@ func (l *mirrorLog) begin() error {
 	if err != nil {
 		return err
 	}
-	b := append(l.id[:], 0)
+	var fromEmpty byte
 	if l.fromEmpty {
-		b[16] = 1
+		fromEmpty = 1
 	}
-	_, err = file.Write(b)
+	b := make([]byte, 0, mirrorLogFileBytes)
+	b = append(b, l.id[:]...)
+	b = binary.BigEndian.AppendUint64(b, l.number)
+	_, err = file.Write(append(b, fromEmpty))
 	if err == nil {
 		err = file.Sync()
 	}
@@ -160,10 +169,10 @@ func (l *mirrorLog) load() error {
 	if err != nil {
 		return err
 	}
-	if len(b) != mirrorLogFileBytes || b[16] > 1 {
+	if len(b) != mirrorLogFileBytes || binary.BigEndian.Uint64(b[16:]) == 0 || b[24] > 1 {
 		return fmt.Errorf("its file %s holds %x", mirrorLogFile, b)
 	}
-	l.id, l.fromEmpty = uuid.UUID(b[:16]), b[16] == 1
+	l.id, l.number, l.fromEmpty = uuid.UUID(b[:16]), binary.BigEndian.Uint64(b[16:]), b[24] == 1
 	entries, err := os.ReadDir(l.dir)
 	if err != nil {
 		return err

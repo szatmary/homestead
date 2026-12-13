@@ -337,6 +337,7 @@ message StorageSyncedPosition {
   uint64 generation = 2;
   uint64 last = 3; // the sequence of the last call logged; 0 for none
   bool not_synced = 4; // no other node of its list is connected: a sync returns once this node's copy alone is synced
+  uint64 log_number = 5; // of the log: 1 for the owner's first of the generation, and one more for each it begins after
 }
 
 // StorageRemote is a Remote folder: a share's folder at a path in the

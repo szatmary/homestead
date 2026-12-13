@@ -34,8 +34,8 @@ import (
 // clean once a clean close has synced the log and the copy: the next open
 // continues the log only then. After a crash or a power cut, or once the
 // folder broke, the copy may not be what its log makes of the copy the log
-// began on, and the owner begins a new log, with a new ID: each mirror holds
-// another log's calls, and waits for a catch-up.
+// began on, and the owner begins a new log, with a new ID and the next
+// number: each mirror holds another log's calls, and waits for a catch-up.
 type mirroredFolder struct {
 	folder     *folder
 	place      *positionFile // the copy's position, held
@@ -71,7 +71,9 @@ var _ fileServer = (*mirroredFolder)(nil)
 // it streams through h until calls ends or it is closed. The log is
 // continued if the position shows the copy as that log left it at a clean
 // close, of the same owner and generation (continuedLog), and begun anew
-// otherwise, which is logged unless the copy held no log's calls before.
+// otherwise, numbered after the copy's log if that was of the same owner and
+// generation, and 1 if not; which is logged unless the copy held no log's
+// calls before.
 // broke is called once a call can't be logged, which breaks the folder
 // (problem). files is closed with the folder, but not on an error.
 func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
@@ -86,15 +88,19 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 		if pos.held() {
 			logger.Warn("storage: a Synced folder's log begins anew: its mirrors wait for a catch-up", "why", why)
 		}
+		number := uint64(1)
+		if pos.owner == owner && pos.generation == generation {
+			number = pos.logNumber + 1
+		}
 		var empty bool
 		if empty, err = folderEmpty(files); err == nil {
-			l, err = newMirrorLog(logDir, empty)
+			l, err = newMirrorLog(logDir, number, empty)
 		}
 		if err != nil {
 			return nil, errors.Join(err, place.close())
 		}
 	}
-	if err := place.save(copyPosition{owner: owner, generation: generation, log: l.id, seq: l.last(), state: copyDirty}); err != nil {
+	if err := place.save(ownPosition(owner, generation, l, copyDirty)); err != nil {
 		return nil, errors.Join(err, l.close(), place.close())
 	}
 	ctx, cancel := context.WithCancel(calls)
@@ -109,8 +115,8 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 
 // continuedLog opens the log in dir if pos, the copy's position, shows the
 // copy as that log left it at a clean close, of owner and generation: clean,
-// of the log's ID, at its last call. Otherwise it returns nil, and why, or
-// no reason if the copy holds no log's calls.
+// of the log's ID and number, at its last call. Otherwise it returns nil,
+// and why, or no reason if the copy holds no log's calls.
 func continuedLog(dir string, pos copyPosition, owner uuid.UUID, generation uint64) (*mirrorLog, error) {
 	switch {
 	case !pos.held():
@@ -126,10 +132,17 @@ func continuedLog(dir string, pos copyPosition, owner uuid.UUID, generation uint
 	if err != nil {
 		return nil, err
 	}
-	if l.id != pos.log || l.last() != pos.seq {
-		return nil, errors.Join(fmt.Errorf("the log is %s up to call %d, and the copy, as it was closed, %s up to call %d", l.id, l.last(), pos.log, pos.seq), l.close())
+	if l.id != pos.log || l.number != pos.logNumber || l.last() != pos.seq {
+		return nil, errors.Join(fmt.Errorf("the log is %s, number %d, up to call %d, and the copy, as it was closed, %s, number %d, up to call %d",
+			l.id, l.number, l.last(), pos.log, pos.logNumber, pos.seq), l.close())
 	}
 	return l, nil
+}
+
+// ownPosition is the position of the owner's copy, of owner and generation,
+// at the last call of l, its log, in state.
+func ownPosition(owner uuid.UUID, generation uint64, l *mirrorLog, state copyState) copyPosition {
+	return copyPosition{owner: owner, generation: generation, log: l.id, logNumber: l.number, seq: l.last(), state: state}
 }
 
 // setMirrors sets the nodes the folder streams to, as mirrors lists them,
@@ -302,7 +315,7 @@ func (f *mirroredFolder) position() *pb.StorageSyncedPosition {
 		connected = connected || s.connected
 	}
 	f.state.Unlock()
-	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, Last: f.log.last(), NotSynced: !connected || f.problem() != nil}
+	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, LogNumber: f.log.number, Last: f.log.last(), NotSynced: !connected || f.problem() != nil}
 }
 
 // problem is why calls can't be logged, or nil while they can.
@@ -334,7 +347,7 @@ func (f *mirroredFolder) saveClean() error {
 	if err := syncFolder(f.folder); err != nil {
 		return fmt.Errorf("storage: sync the Synced folder %s of %s: %w", f.path, f.container, err)
 	}
-	return f.place.save(copyPosition{owner: f.owner, generation: f.generation, log: f.log.id, seq: f.log.last(), state: copyClean})
+	return f.place.save(ownPosition(f.owner, f.generation, f.log, copyClean))
 }
 
 // mirrorSender streams a Synced folder's log to one other node of the
@@ -399,7 +412,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 	defer func() { _ = st.Close() }()
 	hello := &pb.MirrorServiceApplyRequest{
 		Container: s.f.container, Folder: s.f.path,
-		Generation: s.f.generation, LogId: s.f.log.id[:], FromEmpty: s.f.log.fromEmpty,
+		Generation: s.f.generation, LogId: s.f.log.id[:], LogNumber: s.f.log.number, FromEmpty: s.f.log.fromEmpty,
 	}
 	if err := st.Send(hello); err != nil {
 		_, recvErr := st.Receive()

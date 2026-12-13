@@ -134,7 +134,8 @@ type CopyPosition struct {
 	Container, Folder string
 	Owner             uuid.UUID // the node whose calls the copy holds; uuid.Nil for none
 	Generation        uint64    // of those calls
-	Applied           uint64    // the sequence of the last call applied
+	LogNumber         uint64    // of the owner's log they are of (mirrorLog)
+	Applied           uint64    // the sequence of the last call applied, in that log
 	Differs           bool      // the copy differs from its owner's: it waits for a catch-up
 }
 
@@ -165,7 +166,7 @@ func (s *MirrorServer) Positions() []CopyPosition {
 			pos, err = readPosition(nodefiles.SyncedLog(s.dir, key.container, key.folder))
 			differs = err != nil || pos.state != copyClean
 		}
-		out[i].Owner, out[i].Generation, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.seq, differs
+		out[i].Owner, out[i].Generation, out[i].LogNumber, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.logNumber, pos.seq, differs
 	}
 	slices.SortFunc(out, func(a, b CopyPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
@@ -205,7 +206,7 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 			return connect.Errorf(connect.CodeInvalidArgument, "storage: a stream of %s in %s names %s in %s", key.folder, key.container, req.GetFolder(), req.GetContainer())
 		}
 		for i, op := range req.GetOps() {
-			synced, err := c.apply(h.log, op)
+			synced, err := c.apply(h, op)
 			if err != nil {
 				s.log.Warn("storage: a Synced folder's call wasn't applied to this node's copy", "container", key.container, "folder", key.folder, "seq", op.GetSeq(), "err", err)
 				return err
@@ -227,20 +228,24 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 }
 
 // mirrorHello is what the first request of a stream names of the owner's
-// log: the generation it owns the folder at, the log's ID, and whether the
-// log began on an empty copy.
+// log: the generation it owns the folder at, the log's ID and number, and
+// whether the log began on an empty copy.
 type mirrorHello struct {
 	generation uint64
 	log        uuid.UUID
+	logNumber  uint64
 	fromEmpty  bool
 }
 
 func helloOf(req *pb.MirrorServiceApplyRequest) (mirrorHello, error) {
 	log, err := uuid.FromBytes(req.GetLogId())
-	if err != nil || log == uuid.Nil {
+	switch {
+	case err != nil || log == uuid.Nil:
 		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names no log: log_id %x", req.GetLogId())
+	case req.GetLogNumber() == 0:
+		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names log %s, and no log number", log)
 	}
-	return mirrorHello{generation: req.GetGeneration(), log: log, fromEmpty: req.GetFromEmpty()}, nil
+	return mirrorHello{generation: req.GetGeneration(), log: log, logNumber: req.GetLogNumber(), fromEmpty: req.GetFromEmpty()}, nil
 }
 
 // copyFor returns the copy key, open, if node owns it, by the view. The
@@ -378,9 +383,9 @@ func (c *mirrorCopy) hello(h mirrorHello) (uint64, error) {
 		return 0, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
 	case pos.state == copyDiffers:
 		return 0, c.differs()
-	case pos.held() && (pos.owner != c.owner || pos.generation != c.generation || pos.log != h.log):
-		return 0, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, of generation %d, not of node %s's log %s, of generation %d",
-			pos.owner, pos.log, pos.generation, c.owner, h.log, c.generation))
+	case pos.held() && (pos.owner != c.owner || pos.generation != c.generation || pos.log != h.log || pos.logNumber != h.logNumber):
+		return 0, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, number %d, of generation %d, not of node %s's log %s, number %d, of generation %d",
+			pos.owner, pos.log, pos.logNumber, pos.generation, c.owner, h.log, h.logNumber, c.generation))
 	case pos.held():
 		return pos.seq, nil
 	case !h.fromEmpty:
@@ -420,11 +425,11 @@ func (c *mirrorCopy) setDiffers(cause error) error {
 	return c.place.save(c.pos)
 }
 
-// apply applies op, of the log named log, unless the copy has it: a call at
+// apply applies op, of the log h names, unless the copy has it: a call at
 // or below its position is skipped. It reports whether op synced the copy,
 // which made it clean. A copy that is clean is made dirty first, unless op
 // is a sync. A call that fails marks the copy as differing.
-func (c *mirrorCopy) apply(log uuid.UUID, op *pb.MirrorOp) (synced bool, err error) {
+func (c *mirrorCopy) apply(h mirrorHello, op *pb.MirrorOp) (synced bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	pos := c.pos
@@ -437,15 +442,15 @@ func (c *mirrorCopy) apply(log uuid.UUID, op *pb.MirrorOp) (synced bool, err err
 		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of generation %d; the folder's is %d", op.GetSeq(), op.GetGeneration(), c.generation)
 	case pos.state == copyDiffers:
 		return false, c.differs()
-	case pos.held() && pos.log != log:
-		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of log %s; the copy holds log %s's", op.GetSeq(), log, pos.log)
+	case pos.held() && (pos.log != h.log || pos.logNumber != h.logNumber):
+		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of log %s, number %d; the copy holds log %s's, number %d", op.GetSeq(), h.log, h.logNumber, pos.log, pos.logNumber)
 	case pos.held() && op.GetSeq() <= pos.seq:
 		return false, nil
 	case op.GetSeq() != pos.seq+1:
 		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d doesn't follow the copy's position, %d", op.GetSeq(), pos.seq)
 	}
 	synced = op.GetCall().GetOp() == pb.FileOp_FILE_OP_FSYNC || op.GetCall().GetOp() == pb.FileOp_FILE_OP_FSYNCDIR
-	next := copyPosition{owner: c.owner, generation: c.generation, log: log, seq: pos.seq, state: copyDirty}
+	next := copyPosition{owner: c.owner, generation: c.generation, log: h.log, logNumber: h.logNumber, seq: pos.seq, state: copyDirty}
 	if !synced && pos.state == copyClean {
 		if err := c.place.save(next); err != nil {
 			return false, c.refuse(err)

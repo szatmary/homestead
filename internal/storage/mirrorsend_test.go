@@ -205,8 +205,9 @@ func mirrorOf(m *mirrorTest) *pb.StorageMirror {
 // TestOwnerContinuesItsLogOnlyAfterACleanClose opens the owner's folder
 // again after a clean close, which continues its log, and the mirror takes
 // the calls after; and again as a crash would leave it, which begins a new
-// log, with a new ID, so the mirror, which holds the old log's calls,
-// differs, and applies nothing of the new.
+// log, with a new ID and the next number, so the mirror, which holds the old
+// log's calls, differs, and applies nothing of the new. The owner's
+// position and the mirror's name the log by its number.
 func TestOwnerContinuesItsLogOnlyAfterACleanClose(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	dir := t.TempDir()
@@ -216,13 +217,17 @@ func TestOwnerContinuesItsLogOnlyAfterACleanClose(t *testing.T) {
 	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "first", Mode: 0o755})
 	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
 	id, last := f.log.id, f.log.last()
+	if got := f.position(); got.GetLogNumber() != 1 || got.GetLast() != last {
+		t.Fatalf("the owner's first log is at %v, want log 1 up to %d", got, last)
+	}
+	m.wantPosition(t, CopyPosition{Owner: m.owner.id, Generation: 1, LogNumber: 1, Applied: last})
 	if err := closeF(); err != nil {
 		t.Fatal(err)
 	}
 
 	f, closeF = ownedFolder(t, m.owner, dir, slog.New(lines), mirrorOf(m))
-	if f.log.id != id || f.log.last() != last {
-		t.Fatalf("after a clean close, the log is %s up to %d, want %s up to %d", f.log.id, f.log.last(), id, last)
+	if f.log.id != id || f.log.number != 1 || f.log.last() != last {
+		t.Fatalf("after a clean close, the log is %s, number %d, up to %d; want %s, 1, up to %d", f.log.id, f.log.number, f.log.last(), id, last)
 	}
 	eventually(t, "the mirror is connected again", func() bool { return !f.position().GetNotSynced() })
 	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "second", Mode: 0o755})
@@ -237,8 +242,8 @@ func TestOwnerContinuesItsLogOnlyAfterACleanClose(t *testing.T) {
 	}
 	crashed()
 	f, _ = ownedFolder(t, m.owner, dir, slog.New(lines), mirrorOf(m))
-	if f.log.id == id || f.log.last() != 0 || f.log.fromEmpty {
-		t.Fatalf("after a crash, the log is %s up to %d, from empty %v; want a new ID, no call, not from empty", f.log.id, f.log.last(), f.log.fromEmpty)
+	if f.log.id == id || f.log.number != 2 || f.log.last() != 0 || f.log.fromEmpty {
+		t.Fatalf("after a crash, the log is %s, number %d, up to %d, from empty %v; want a new ID, 2, no call, not from empty", f.log.id, f.log.number, f.log.last(), f.log.fromEmpty)
 	}
 	if got := lines.Take(); len(got) != 1 || !strings.Contains(got[0], "log begins anew") || !strings.Contains(got[0], "closed cleanly") {
 		t.Errorf("logged %q, want one line that the log begins anew, as the folder wasn't closed cleanly", got)
