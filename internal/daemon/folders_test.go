@@ -811,6 +811,7 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
 	leader.initialized(t)
 	joiner := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "joiner", c), pb.Priority_PRIORITY_NORMAL)
+	joiner.settledHolder(t)
 	core := leader.member(t)
 	id := joiner.member(t).ID()
 	folder := t.TempDir()
@@ -848,60 +849,90 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	}
 }
 
+// The leader lists a folder on another node, over that node's port: its
+// folders, sorted by name, with why each can't be a share's, and the
+// node's data folder in it as Homestead's own, not to be gone into. That
+// node, which holds a store but doesn't lead, serves the page's calls too,
+// and lists a folder on the leader as well. A node stopped is offline.
 func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 	c := clock.NewFake(time.Now())
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
 	leader.initialized(t)
-	// A worker: a node that may lead takes the store after joining, a role
-	// change that closes its port, and the listing of a long folder below
-	// with it.
-	joiner := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "joiner", c), pb.Priority_PRIORITY_NEVER)
+	home := shortDir(t)
+	joiner := joinedDaemon(t, leader, daemonConfig(t, filepath.Join(home, "data"), "joiner", c), pb.Priority_PRIORITY_NORMAL)
 	core := leader.member(t)
-	id := joiner.member(t).ID()
-	folder := t.TempDir()
+	other := joiner.member(t)
+	joiner.settledHolder(t)
 	for _, dir := range []string{"b", "A", "c"} {
-		if err := os.Mkdir(filepath.Join(folder, dir), 0o700); err != nil {
+		if err := os.Mkdir(filepath.Join(home, dir), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(folder, "file"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"A", "b", "c"}
+	want := []string{"A", "b", "c", "data: Homestead's own folder, closed"}
 	if os.Geteuid() != 0 {
-		if err := os.Mkdir(filepath.Join(folder, "locked"), 0o500); err != nil {
+		if err := os.Mkdir(filepath.Join(home, "locked"), 0o500); err != nil {
 			t.Fatal(err)
 		}
 		want = append(want, "locked: Homestead can't write there")
 	}
 	var got []string
 	leader.await(t, "the joiner lists a folder for the leader", func() bool {
-		resp, err := core.browseShareFolder(t.Context(), id, folder)
-		if err != nil {
-			return false
-		}
-		got = got[:0]
-		for _, f := range resp.GetFolders() {
-			got = append(got, strings.TrimSuffix(f.GetName()+": "+f.GetProblem(), ": "))
-		}
-		return true
+		resp, err := core.browseShareFolder(t.Context(), other.ID(), home)
+		got = browsedRows(resp)
+		return err == nil
 	})
 	if !slices.Equal(got, want) {
 		t.Errorf("the joiner's listing = %q, want %q", got, want)
 	}
-	resp, err := core.browseShareFolder(t.Context(), id, filepath.Dir(joiner.cfg.DataDir))
-	if err != nil {
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "films"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Base(joiner.cfg.DataDir)
-	i := slices.IndexFunc(resp.GetFolders(), func(f *pb.BrowsedFolder) bool { return f.GetName() == name })
-	if i < 0 || resp.GetFolders()[i].GetProblem() != "Homestead's own folder" || resp.GetFolders()[i].GetCanOpen() {
-		t.Errorf("the joiner's data folder in its listing = %v, want Homestead's own folder, not to be opened", resp.GetFolders())
+	resp, err := other.browseShareFolder(t.Context(), core.ID(), folder)
+	if got := browsedRows(resp); err != nil || !slices.Equal(got, []string{"films"}) {
+		t.Errorf("the leader's listing for the joiner = %q, %v; want films", got, err)
 	}
 	if err := joiner.shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := core.browseShareFolder(t.Context(), id, folder); err == nil || err.Error() != "joiner is offline" {
+	if _, err := core.browseShareFolder(t.Context(), other.ID(), home); err == nil || err.Error() != "joiner is offline" {
 		t.Errorf("browseShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
 	}
+}
+
+// browsedRows is each folder resp lists: its name, why it can't be a
+// share's, if it can't, and whether it is closed to the picker.
+func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
+	var rows []string
+	for _, f := range resp.GetFolders() {
+		row := f.GetName()
+		if f.GetProblem() != "" {
+			row += ": " + f.GetProblem()
+		}
+		if !f.GetCanOpen() {
+			row += ", closed"
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// settledHolder waits until r, a node that joined to hold a store, holds
+// it, sealed and compacted. Taking the store, and its first compaction,
+// each run the node's tasks again, its port closed meanwhile, which cuts a
+// call to the node under way.
+func (r *running) settledHolder(t *testing.T) {
+	t.Helper()
+	core := r.member(t)
+	r.await(t, "the node holds its store, sealed and compacted", func() bool {
+		h := core.held.Load()
+		if h == nil || !h.store.Sealing() {
+			return false
+		}
+		due, err := h.store.CompactionDue()
+		return err == nil && !due
+	})
 }
