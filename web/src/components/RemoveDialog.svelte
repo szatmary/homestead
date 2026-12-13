@@ -1,8 +1,9 @@
 <!-- Removes an APPROVED node for good (spec §12, "Leaving and removal"). For a
      leader-eligible node it states the two things removal does not undo. -->
 <script lang="ts">
-  import type { Client } from "@connectrpc/connect";
+  import { Code, type Client } from "@connectrpc/connect";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
+  import { REMOVE_TIMEOUT_MS } from "../lib/api";
   import { Call } from "../lib/call.svelte";
   import { REMOVE, unconfirmed } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
@@ -25,9 +26,12 @@
   // The leader's removal is written, and no other node has confirmed it yet.
   let waiting = $state(false);
 
-  function remove(): void {
+  // Without force, the cluster first moves the node's Synced containers off
+  // it; with force, it removes the node at once, as Remove anyway does once
+  // that failed.
+  function remove(force: boolean): void {
     void call.run(
-      () => nodes.remove({ id: node.id }),
+      () => nodes.remove({ id: node.id, force }, { timeoutMs: REMOVE_TIMEOUT_MS }),
       ({ confirmed }) => {
         if (!confirmed) {
           waiting = true;
@@ -71,9 +75,15 @@
       <button type="button" class="primary" onclick={() => frame.close()}>Close</button>
     {:else}
       <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
-      <button type="button" class="danger" disabled={call.running} onclick={remove}>
-        {call.running ? "Removing…" : "Remove"}
-      </button>
+      {#if call.failed === Code.Aborted}
+        <button type="button" class="danger" disabled={call.running} onclick={() => remove(true)}>
+          {call.running ? "Removing…" : "Remove anyway"}
+        </button>
+      {:else}
+        <button type="button" class="danger" disabled={call.running} onclick={() => remove(false)}>
+          {call.running ? "Removing…" : "Remove"}
+        </button>
+      {/if}
     {/if}
   {/snippet}
 </CallDialog>

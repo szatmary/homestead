@@ -98,10 +98,14 @@ func (c *invocation) rejectNode(args []string) error {
 	return nil
 }
 
-// removeNode is `homestead node remove ID`: it takes a node out of the
-// cluster for good.
+// removeNode is `homestead node remove ID [--force]`: it takes a node out of
+// the cluster for good; with --force, without first moving its Synced
+// containers off it.
 func (c *invocation) removeNode(args []string) error {
-	id, err := c.parse("node remove", args, nodeOperand, noFlags)
+	var force bool
+	id, err := c.parse("node remove", args, nodeOperand, func(flags *flag.FlagSet) {
+		flags.BoolVar(&force, "force", false, "remove the node without first moving its Synced containers off it")
+	})
 	if err != nil {
 		return err
 	}
@@ -110,9 +114,9 @@ func (c *invocation) removeNode(args []string) error {
 		return err
 	}
 	defer r.close()
-	resp, err := r.nodes.Remove(context.Background(), &pb.NodesServiceRemoveRequest{Id: id})
+	resp, err := r.nodes.Remove(context.Background(), &pb.NodesServiceRemoveRequest{Id: id, Force: force})
 	if err != nil {
-		return r.handoffError(err)
+		return r.removeError(err)
 	}
 	if !resp.GetConfirmed() {
 		fmt.Fprintf(c.out, "Node %s led the cluster. %s\n", id, unconfirmedHandoff)
@@ -169,12 +173,23 @@ func (c *invocation) setNode(args []string) error {
 // false means (public.proto).
 const unconfirmedHandoff = "The change is written, but not yet confirmed by another leader-eligible node: the old leader keeps its store until one confirms it, and finishes on its own. There is no need to retry."
 
-// handoffError is the error of a Remove or Update that the cluster refused,
-// as the user is told it: Aborted, a hand-off that timed out, changed
-// nothing, and may be retried (public.proto).
+// handoffError is the error of an Update that the cluster refused, as the
+// user is told it: Aborted, a hand-off that timed out, changed nothing, and
+// may be retried (public.proto).
 func (r *remoteCluster) handoffError(err error) error {
 	if a, ok := answer(err); ok && a.Code() == connect.CodeAborted {
 		return fmt.Errorf("the node led the cluster, and its hand-off to another leader-eligible node timed out, so nothing changed: you may retry (%s)", a.Message())
+	}
+	return r.fail(err)
+}
+
+// removeError is the error of a Remove that the cluster refused, as the user
+// is told it: Aborted, a hand-off that timed out or a Synced container that
+// didn't move off the node first, which the message says, changed nothing,
+// and may be retried (public.proto).
+func (r *remoteCluster) removeError(err error) error {
+	if a, ok := answer(err); ok && a.Code() == connect.CodeAborted {
+		return fmt.Errorf("nothing changed (%s): you may retry. If a Synced container didn't move, homestead node remove --force removes the node without moving it first, and loses what it wrote that no other copy took", a.Message())
 	}
 	return r.fail(err)
 }

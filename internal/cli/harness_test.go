@@ -815,7 +815,11 @@ type stubNodes struct {
 }
 
 func (s stubNodes) Remove(_ context.Context, req *pb.NodesServiceRemoveRequest) (*pb.NodesServiceRemoveResponse, error) {
-	s.calls.add("Remove " + req.GetId())
+	call := "Remove " + req.GetId()
+	if req.GetForce() {
+		call += " force"
+	}
+	s.calls.add(call)
 	if s.err != nil {
 		return nil, s.err
 	}

@@ -124,7 +124,7 @@ func (c *invocation) status(args []string) error {
 func (c *invocation) leave(args []string) error {
 	var force, destroyCluster bool
 	d, _, err := c.localDaemon("leave", args, NoOperand, func(flags *flag.FlagSet) {
-		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached")
+		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached, or this node's Synced containers cannot move off it first")
 		flags.BoolVar(&destroyCluster, "destroy-cluster", false, "on the last leader-eligible node, delete the cluster for good")
 	})
 	if err != nil {
@@ -159,7 +159,7 @@ func (d *daemonClient) leaveError(err error) error {
 	case connect.CodeUnavailable:
 		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", a.Message())
 	case connect.CodeAborted:
-		return fmt.Errorf("the hand-off to another leader-eligible node timed out, and nothing changed: this node is still a member, and leads. You may retry homestead leave (%s)", a.Message())
+		return fmt.Errorf("nothing changed, and this node is still a member (%s): you may retry homestead leave. homestead leave --force leaves anyway, and loses what this node's Synced containers wrote that no other copy took", a.Message())
 	case connect.CodePermissionDenied:
 		return errors.New("this is the cluster's last leader-eligible node, so leaving would end the cluster. homestead leave --destroy-cluster deletes the cluster for good: its store, its CA, and every secret in it")
 	case connect.CodeInvalidArgument:

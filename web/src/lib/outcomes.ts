@@ -3,7 +3,7 @@
 // of wording lives here once.
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { UNARY_TIMEOUT_MS } from "./api";
+import { REMOVE_TIMEOUT_MS, UNARY_TIMEOUT_MS } from "./api";
 
 // What a code means for one call.
 export type Meanings = Partial<Record<Code, string>>;
@@ -13,8 +13,13 @@ export type Meanings = Partial<Record<Code, string>>;
 const EVERY_CALL: Meanings = {
   [Code.ResourceExhausted]: "Too many attempts; wait a while and try again.",
   [Code.Unavailable]: "No leader is known, so the cluster cannot do this now.",
-  [Code.DeadlineExceeded]: `The cluster did not answer within ${UNARY_TIMEOUT_MS / 1000} seconds. A change you asked for may still be made: check before you try again.`,
+  [Code.DeadlineExceeded]: noAnswerWithin(UNARY_TIMEOUT_MS),
 };
+
+// DeadlineExceeded, for a call the page waits ms for.
+function noAnswerWithin(ms: number): string {
+  return `The cluster did not answer within ${ms / 1000} seconds. A change you asked for may still be made: check before you try again.`;
+}
 
 // The words the page shows for a failed call: what the code means for the
 // call, when its table says, then the server's own message in parentheses,
@@ -80,8 +85,12 @@ export const APPROVE_OR_REJECT: Meanings = {
 const HAND_OFF_TIMED_OUT = "The leader's hand-off timed out, so nothing changed. You can try again.";
 const NOT_APPROVED = "This node is no longer an approved member.";
 
+// NodesService.Remove. Its Aborted is a leader's hand-off that timed out, or
+// a Synced container that didn't move off the node first, as its message
+// says: either way, the dialog offers to remove the node anyway, with force.
 export const REMOVE: Meanings = {
-  [Code.Aborted]: HAND_OFF_TIMED_OUT,
+  [Code.Aborted]: "Nothing changed: you can try again, or remove it anyway.",
+  [Code.DeadlineExceeded]: noAnswerWithin(REMOVE_TIMEOUT_MS),
   [Code.FailedPrecondition]: "This is the last node that stores the CA, so it cannot be removed.",
   [Code.NotFound]: NOT_APPROVED,
 };

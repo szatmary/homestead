@@ -1,7 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import { createClients } from "../lib/api";
+import { createClients, REMOVE_TIMEOUT_MS } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
 import { forceClose, held, pressEscape } from "../testing/dialog";
 import { eligibleNode, fixtureTransport, leaderNode, offlineWorkerNode } from "../testing/fixtures";
@@ -89,7 +89,7 @@ describe("RemoveDialog", () => {
 
     answer.reject(new ConnectError("hand-off timed out", Code.Aborted));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "The leader's hand-off timed out, so nothing changed. You can try again. (hand-off timed out)",
+      "Nothing changed: you can try again, or remove it anyway. (hand-off timed out)",
     );
     expect(p.onclose).not.toHaveBeenCalled();
   });
@@ -108,6 +108,46 @@ describe("RemoveDialog", () => {
     answer.resolve({ confirmed: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(p.onremoved).not.toHaveBeenCalled();
+  });
+
+  it("waits for the node's Synced containers to move first, then removes it", async () => {
+    let asked: { force: boolean; timeoutMs: number | undefined } | undefined;
+    const { nodes } = createClients(
+      fixtureTransport(undefined, {
+        nodes: {
+          remove: (req, ctx) => {
+            asked = { force: req.force, timeoutMs: ctx.timeoutMs() };
+            return { confirmed: true };
+          },
+        },
+      }),
+    );
+    const p = { node: checkedNode(offlineWorkerNode()), nodes, onclose: vi.fn(), onremoved: vi.fn() };
+    render(RemoveDialog, { props: p });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
+    expect(asked?.force).toBe(false);
+    expect(asked?.timeoutMs).toBeGreaterThan(REMOVE_TIMEOUT_MS - 1000);
+  });
+
+  it("removes it anyway, with force, once a Synced container didn't move", async () => {
+    const forced: boolean[] = [];
+    const remove = (req: { force: boolean }) => {
+      forced.push(req.force);
+      if (!req.force) throw new ConnectError("not removed: web didn't move", Code.Aborted);
+      return { confirmed: true };
+    };
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { remove } }));
+    const p = { node: checkedNode(offlineWorkerNode()), nodes, onclose: vi.fn(), onremoved: vi.fn() };
+    render(RemoveDialog, { props: p });
+    expect(screen.queryByRole("button", { name: "Remove anyway" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Nothing changed: you can try again, or remove it anyway. (not removed: web didn't move)",
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
+    await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
+    expect(forced).toEqual([false, true]);
   });
 
   it("explains a refusal from the call's code table, with the server's message", async () => {

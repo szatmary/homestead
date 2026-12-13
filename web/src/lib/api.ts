@@ -37,6 +37,12 @@ export interface Clients {
 // Watch, has no bound: it lasts as long as the page keeps it.
 export const UNARY_TIMEOUT_MS = 60_000;
 
+// How long the page waits for the answer of NodesService.Remove without
+// force: five minutes, twice the longest it waits on the cluster, for the
+// node's Synced containers to move off it (daemon.RemovalMoveTimeout, two
+// minutes) and then for a leader's hand-off.
+export const REMOVE_TIMEOUT_MS = 300_000;
+
 export function createClients(transport: Transport): Clients {
   const listeners = new Set<() => void>();
   const watched = reportingUnauthenticated(boundingUnary(transport), () => {

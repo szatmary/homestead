@@ -525,6 +525,40 @@ func TestNodeRemoveAndSetSayHowTheHandoffWent(t *testing.T) {
 	}
 }
 
+// node remove --force reaches the cluster; and a removal refused as a
+// Synced container didn't move off the node first says what didn't move,
+// that nothing changed, and that --force removes the node anyway.
+func TestNodeRemoveForce(t *testing.T) {
+	const id = "4f9d3a8e-7b1c-4f0e-9a2d-6c5b8e1f0a3d"
+	for _, tc := range []struct {
+		args   []string
+		err    error
+		exit   int
+		call   string
+		stdout []string
+		stderr []string
+	}{
+		{args: []string{"node", "remove", id, "--force"}, call: "Remove " + id + " force", stdout: []string{"Removed node " + id}},
+		{args: []string{"node", "remove", id}, err: connect.NewError(connect.CodeAborted, "not removed: web didn't move"), exit: 1, call: "Remove " + id, stderr: []string{"nothing changed", "web didn't move", "--force"}},
+	} {
+		s := newStubNode(t, func(rpc *connect.Server, c *calls) {
+			pbconnect.RegisterNodesServiceHandler(rpc, stubNodes{calls: c, confirmed: true, err: tc.err})
+		})
+		u := userOn(t, t.TempDir())
+		s.loggedIn(t, u, stubToken, stubTokenID)
+		r := u.run("", tc.args...)
+		what := "homestead " + strings.Join(tc.args, " ")
+		if r.code != tc.exit {
+			t.Errorf("%s, answered %v = %v, want exit %d", what, tc.err, r, tc.exit)
+		}
+		if got := s.calls.String(); got != tc.call {
+			t.Errorf("%s called %q, want %q", what, got, tc.call)
+		}
+		wantIn(t, what+"'s output", r.stdout, tc.stdout...)
+		wantIn(t, what+"'s error", r.stderr, tc.stderr...)
+	}
+}
+
 // secret set reads the value from standard input, and it is never shown: not
 // on success, and not when the cluster refuses the name or the value's size,
 // which the cluster's message says.
@@ -838,6 +872,7 @@ func TestLeaveOutcomes(t *testing.T) {
 		args   []string
 		resp   *pb.LocalServiceLeaveResponse
 		code   connect.Code
+		msg    string // the refusal's message, if not the default
 		exit   int
 		stdout []string
 		stderr []string
@@ -847,7 +882,8 @@ func TestLeaveOutcomes(t *testing.T) {
 		{name: "forced", args: []string{"--force"}, resp: &pb.LocalServiceLeaveResponse{Forced: true}, stdout: []string{"remove it on the web page", "offline"}},
 		{name: "destroyed", args: []string{"--destroy-cluster"}, resp: &pb.LocalServiceLeaveResponse{Confirmed: true}, stdout: []string{"destroyed"}},
 		{name: "leader unreachable", code: connect.CodeUnavailable, exit: 1, stderr: []string{"cannot be reached", "--force", "web page"}},
-		{name: "hand-off timed out", code: connect.CodeAborted, exit: 1, stderr: []string{"timed out", "nothing changed", "retry"}},
+		{name: "hand-off timed out", code: connect.CodeAborted, msg: "the hand-off timed out after 30s", exit: 1, stderr: []string{"timed out", "nothing changed", "retry"}},
+		{name: "didn't move", code: connect.CodeAborted, msg: "not removed: web didn't move", exit: 1, stderr: []string{"web didn't move", "nothing changed", "retry", "--force"}},
 		{name: "last leader-eligible", code: connect.CodePermissionDenied, exit: 1, stderr: []string{"last leader-eligible", "--destroy-cluster", "store", "CA", "secret"}},
 		{name: "not the last", args: []string{"--destroy-cluster"}, code: connect.CodeInvalidArgument, exit: 1, stderr: []string{"only for the cluster's last leader-eligible node"}},
 		{name: "not a member", code: connect.CodeFailedPrecondition, exit: 1, stderr: []string{"the daemon is UNINITIALIZED"}},
@@ -859,7 +895,11 @@ func TestLeaveOutcomes(t *testing.T) {
 				if tc.resp != nil {
 					return tc.resp, nil
 				}
-				return nil, connect.NewError(tc.code, "daemon: leave: the daemon is UNINITIALIZED, and leave needs it MEMBER")
+				msg := tc.msg
+				if msg == "" {
+					msg = "daemon: leave: the daemon is UNINITIALIZED, and leave needs it MEMBER"
+				}
+				return nil, connect.NewError(tc.code, msg)
 			}})
 			u := &user{env: Env{DataDir: dir, ConfigDir: t.TempDir(), Dialer: &dials{}}}
 			r := u.run("", append([]string{"leave"}, tc.args...)...)
