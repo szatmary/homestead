@@ -322,11 +322,11 @@ message StorageSynced {
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
-// as the storage-client calls it: as a node, with this node's certificate.
+// as the storage-client calls it: as a node, with this node's certificate,
+// at its address, where the certificate that answers must name node_id.
 message StorageMirror {
   string node_id = 1; // canonical UUID text
   string address = 2; // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
-  bytes cert_public_key = 3; // the PKIX DER key its node certificate must carry
 }
 
 // StorageSyncedPosition is how far the log of a Synced folder of a mount has

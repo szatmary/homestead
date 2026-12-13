@@ -139,6 +139,24 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		"a path Local and Remote": func(m *pb.StorageMount) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/data", "")}
 		},
+		"a path Local and Synced": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1}
+		},
+		"Synced with no path": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Generation: 1}
+		},
+		"Synced of generation 0": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}}
+		},
+		"a mirror with no node": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{}}}
+		},
+		"a mirror twice": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: hubID}, {NodeId: hubID}}}
+		},
+		"a mirror at hub1": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: hubID, Address: "hub1"}}}
+		},
 		"a Remote path media/": func(m *pb.StorageMount) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/media/", "")}
 		},

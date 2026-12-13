@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"cmp"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,30 +20,55 @@ import (
 // leader writes the synced record as it assigns the container
 // (placeAll).
 
-// mirroredBy returns the copies node self keeps for other nodes: of each
-// workload in ws with Synced folders whose list names self, and whose synced
-// record in synced names another node as its owner.
-func mirroredBy(self uuid.UUID, ws []records.Workload, synced []records.Synced) storage.MirrorView {
-	view := storage.MirrorView{}
+// syncedContainer is a container with Synced folders: its synced record,
+// the nodes of its list, each of which keeps a copy of them, the folders'
+// paths in the container, and its creation.
+type syncedContainer struct {
+	record  records.Synced
+	nodes   []uuid.UUID
+	folders []string
+	created time.Time
+}
+
+// syncedContainers returns, by name, each workload in ws with Synced
+// folders that has a synced record in synced.
+func syncedContainers(ws []records.Workload, synced []records.Synced) map[string]syncedContainer {
+	out := map[string]syncedContainer{}
 	for _, w := range ws {
-		if len(w.Synced) == 0 || !slices.Contains(w.Placement.Nodes, self) {
+		if len(w.Synced) == 0 {
 			continue
 		}
-		i := slices.IndexFunc(synced, func(r records.Synced) bool { return r.Name == w.Name })
-		if i < 0 || synced[i].Owner == self {
-			continue
+		if i := slices.IndexFunc(synced, func(r records.Synced) bool { return r.Name == w.Name }); i >= 0 {
+			out[w.Name] = syncedContainer{record: synced[i], nodes: w.Placement.Nodes, folders: w.Synced, created: w.Created}
 		}
-		view[w.Name] = storage.MirroredContainer{Owner: synced[i].Owner, Generation: synced[i].Generation, Created: w.Created, Folders: w.Synced}
+	}
+	return out
+}
+
+// mirroredBy returns the copies node self keeps for other nodes: of each
+// of containers whose list names self, and whose synced record names
+// another node as its owner.
+func mirroredBy(self uuid.UUID, containers map[string]syncedContainer) storage.MirrorView {
+	view := storage.MirrorView{}
+	for name, sc := range containers {
+		if slices.Contains(sc.nodes, self) && sc.record.Owner != self {
+			view[name] = storage.MirroredContainer{Owner: sc.record.Owner, Generation: sc.record.Generation, Created: sc.created, Folders: sc.folders}
+		}
 	}
 	return view
 }
 
 // mirrorPositions returns how far this node's copies of Synced folders have
-// come, as its heartbeats carry them, in order of container and folder.
+// come, as its heartbeats carry them, in order of container and folder: the
+// logs of those it owns, by the storage-client's last answer, and the
+// copies it keeps for other nodes.
 func (c *Core) mirrorPositions() []membership.MirrorPosition {
-	var out []membership.MirrorPosition
+	out := c.folders.syncedPositions()
 	for _, p := range c.mirrors.Positions() {
 		out = append(out, membership.MirrorPosition{Container: p.Container, Folder: p.Folder, Generation: p.Generation, Applied: p.Applied})
 	}
+	slices.SortFunc(out, func(a, b membership.MirrorPosition) int {
+		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
+	})
 	return out
 }

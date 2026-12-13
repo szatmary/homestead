@@ -151,16 +151,18 @@ type listed struct {
 }
 
 // setWorkloads gives the folder storage the marks of the Local folders to
-// delete, the shares, and the copies of Synced folders this node keeps for
+// delete, the shares, the containers with Synced folders
+// (syncedContainers), and the copies of Synced folders this node keeps for
 // other nodes (mirroredBy), which the mirror server is given too; the share
 // server the shares on this node and the nodes that use each
 // (servedShares); and the reconciler, as its list, the containers that l
 // assigns to this node (assignedTo).
 func (c *Core) setWorkloads(l listed) {
-	mirrored := mirroredBy(c.id.ID, l.workloads, l.synced)
+	synced := syncedContainers(l.workloads, l.synced)
+	mirrored := mirroredBy(c.id.ID, synced)
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
-	c.folders.setMirrored(mirrored)
+	c.folders.setSynced(synced, mirrored)
 	c.mirrors.SetView(mirrored)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
@@ -210,8 +212,8 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
 // [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
-// devices its assignment holds, its Local and Remote folders, and when it
-// was created. A container with no assignment runs nowhere, and an
+// devices its assignment holds, its Local, Remote and Synced folders, and
+// when it was created. A container with no assignment runs nowhere, and an
 // assignment for a container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
@@ -223,7 +225,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Created: w.Created})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Created: w.Created})
 		}
 	}
 	return specs

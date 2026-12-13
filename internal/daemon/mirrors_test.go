@@ -9,12 +9,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // syncedData makes this node's copy of the Synced folder /data of the
@@ -47,7 +51,7 @@ func TestEraseRemovesSyncedCopies(t *testing.T) {
 	keptCopies, keptLogs := syncedData(t, dir, "kept", start)
 	writeErase(t, core, "old", start)
 	writeErase(t, core, "kept", start)
-	core.folders.setMirrored(storage.MirrorView{"kept": {Owner: uuid.MustParse(hubNodeID), Generation: 1, Created: start, Folders: []string{"/data"}}})
+	core.folders.setSynced(nil, storage.MirrorView{"kept": {Owner: uuid.MustParse(hubNodeID), Generation: 1, Created: start, Folders: []string{"/data"}}})
 	if _, err := core.folders.Mount(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +116,7 @@ func TestMirroredBy(t *testing.T) {
 		{Name: "local", Owner: owner, Generation: 1},
 	}
 	want := storage.MirrorView{"db": {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data", "/config"}}}
-	if got := mirroredBy(self, ws, synced); !reflect.DeepEqual(got, want) {
+	if got := mirroredBy(self, syncedContainers(ws, synced)); !reflect.DeepEqual(got, want) {
 		t.Errorf("mirroredBy = %v, want %v", got, want)
 	}
 }
@@ -147,6 +151,53 @@ func TestPlacerWritesTheSyncedRecord(t *testing.T) {
 	placeNow(t, core)
 	if got := syncedOf(t, core, "db"); got.Generation != 2 {
 		t.Errorf("a pass that changes no owner writes generation %d, want 2", got.Generation)
+	}
+}
+
+// A container's Synced folders are mounted on their owner, from its copies,
+// claimed for its creation, with the other nodes of its list as mirrors, at
+// their addresses; on any other node, the container waits. The logs'
+// positions, as the storage-client gives them, go into the node's
+// heartbeats.
+func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	worker, _ := newWorker(t, core, fake)
+	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
+		t.Fatal(err)
+	}
+	position := &pb.StorageSyncedPosition{Path: "/data", Generation: 2, Last: 7, NotSynced: true}
+	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
+		"db": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start), Synced: []*pb.StorageSyncedPosition{position}},
+	}}
+	serveStorageClient(t, dir, f)
+	nodes := []uuid.UUID{core.ID(), worker.ID()}
+	core.folders.setSynced(map[string]syncedContainer{
+		"db":  {record: records.Synced{Name: "db", Owner: core.ID(), Generation: 2}, nodes: nodes},
+		"web": {record: records.Synced{Name: "web", Owner: worker.ID(), Generation: 1}, nodes: nodes},
+	}, nil)
+	spec := func(name string) workload.Spec {
+		return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=" + busybox + "\n"), Synced: []string{"/data"}, Created: start}
+	}
+	got, err := core.folders.Mount(t.Context(), []workload.Spec{spec("db"), spec("web")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["db"].Ready || got["web"].Detail != waitsOwner {
+		t.Errorf("states %+v, want db ready, web waiting to own its folders", got)
+	}
+	want := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{
+		Paths: []string{"/data"}, Generation: 2, Mirrors: []*pb.StorageMirror{{NodeId: worker.ID().String(), Address: "worker.local:7443"}},
+	}}
+	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], want) {
+		t.Errorf("synced %v, want %v alone", synced, want)
+	}
+	if got := creationIn(t, nodefiles.SyncedDir(dir, "db")); !got.Equal(start) {
+		t.Errorf("db's copies are marked with %v, want %v", got, start)
+	}
+	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Generation: 2, Applied: 7, NotSynced: true}}
+	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMirrors) {
+		t.Errorf("the report's mirrors %+v, want %+v", got, wantMirrors)
 	}
 }
 

@@ -1715,12 +1715,12 @@ func (x *StorageSynced) GetMirrors() []*StorageMirror {
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
-// as the storage-client calls it: as a node, with this node's certificate.
+// as the storage-client calls it: as a node, with this node's certificate,
+// at its address, where the certificate that answers must name node_id.
 type StorageMirror struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`                        // canonical UUID text
-	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`                                    // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
-	CertPublicKey []byte                 `protobuf:"bytes,3,opt,name=cert_public_key,json=certPublicKey,proto3" json:"cert_public_key,omitempty"` // the PKIX DER key its node certificate must carry
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // canonical UUID text
+	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`             // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1767,13 +1767,6 @@ func (x *StorageMirror) GetAddress() string {
 		return x.Address
 	}
 	return ""
-}
-
-func (x *StorageMirror) GetCertPublicKey() []byte {
-	if x != nil {
-		return x.CertPublicKey
-	}
-	return nil
 }
 
 // StorageSyncedPosition is how far the log of a Synced folder of a mount has
@@ -2159,11 +2152,10 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
 	"generation\x125\n" +
-	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\"j\n" +
+	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\"B\n" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\x12&\n" +
-	"\x0fcert_public_key\x18\x03 \x01(\fR\rcertPublicKey\"~\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"~\n" +
 	"\x15StorageSyncedPosition\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
 	"\n" +

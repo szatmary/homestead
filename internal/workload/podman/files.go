@@ -155,6 +155,9 @@ func render(s workload.Spec, dataDir string, devs []string, h uint32) []byte {
 	for _, r := range s.Remote {
 		file = quadlet.WithLine(file, "Container", "Volume", filepath.Join(nodefiles.ShareMountPoint(dataDir, r.Share), r.Sub)+":"+r.Path)
 	}
+	for _, p := range s.Synced {
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
+	}
 	if len(s.Folders()) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)

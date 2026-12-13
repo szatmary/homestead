@@ -80,17 +80,18 @@ type Spec struct {
 	Devices []devices.Share    // the shares its file names in Device=
 	Local   []string           // the paths in the container of its Local folders, in file order
 	Remote  []quadlet.Remote   // its Remote folders, in file order
-	Created time.Time          // when the container was created: its Local folders are this creation's
+	Synced  []string           // the paths in the container of its Synced folders, in file order
+	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
 }
 
-// Folders returns the paths in the container of every folder s has, Local
-// then Remote, which the storage-client mounts.
+// Folders returns the paths in the container of every folder s has, Local,
+// Remote, then Synced, which the storage-client mounts.
 func (s Spec) Folders() []string {
 	paths := slices.Clone(s.Local)
 	for _, r := range s.Remote {
 		paths = append(paths, r.Path)
 	}
-	return paths
+	return append(paths, s.Synced...)
 }
 
 // StorageState is how a container's folders stand on this node.

@@ -39,7 +39,9 @@ import (
 // a container's file binds the mount point of each Local folder, and the
 // subfolder of each share it uses. Every file operation passes through the
 // FUSE layer (fuse.go) to a backend, its fileServer: for a Local folder, a
-// folder in the data directory (folder); for a share, its folder, if it is
+// folder in the data directory (folder); for a Synced folder, this node's
+// copy, whose changing calls are logged and streamed to the other nodes of
+// the container's list (mirroredFolder); for a share, its folder, if it is
 // on this node, or else a session of it at its node, over HTTP/3
 // (remoteShare).
 
@@ -161,12 +163,13 @@ func readDirIfAny(dir string) ([]string, error) {
 // container, and the shares they use.
 type client struct {
 	dir     string
-	h3      *http.Client // calls the nodes of shares (transport.NodeH3Client)
+	h3      *http.Client // calls the nodes of shares, and of Synced folders' copies (transport.NodeH3Client)
 	log     *slog.Logger
 	handles *handleSource // of the files open in the folders
 
-	// calls is the context of every call to the nodes of shares, which
-	// lasts as long as the client.
+	// calls is the context of every call to the nodes of shares, and of
+	// every stream to those of Synced folders' copies, which lasts as long
+	// as the client.
 	calls    context.Context
 	endCalls context.CancelFunc
 
@@ -331,32 +334,43 @@ type wantedMount struct {
 	folders   []wantedFolder // sorted by path
 }
 
-// wantedFolder is a folder of a mount: a Local folder, or, with remote set,
-// a Remote one.
+// wantedFolder is a folder of a mount: a Local folder; with remote set, a
+// Remote one; or, with synced set, a Synced one, of the container's Synced
+// folders as synced gives them.
 type wantedFolder struct {
 	path   string // in the container
 	remote *pb.StorageRemote
+	synced *pb.StorageSynced
 }
 
 // sameFolder reports whether a and b are the same folder, the same share's
-// name and place included.
+// name and place, or the same mirrors, included.
 func sameFolder(a, b wantedFolder) bool {
-	return a.path == b.path && proto.Equal(a.remote, b.remote)
+	return a.path == b.path && proto.Equal(a.remote, b.remote) && proto.Equal(a.synced, b.synced)
 }
 
 // sameMount reports whether what is mounted for a serves b too: the same
-// Local folder, or the same share's same subfolder. Whether the share's
-// mount serves it is the share's to say (shareMount.want).
+// Local folder, the same share's same subfolder, or the same Synced folder
+// of the same generation, whose mirrors the mount takes as they change
+// (mirroredFolder.setMirrors). Whether the share's mount serves it is the
+// share's to say (shareMount.want).
 func sameMount(a, b wantedFolder) bool {
-	if a.path != b.path || (a.remote == nil) != (b.remote == nil) {
+	if a.path != b.path || (a.remote == nil) != (b.remote == nil) || (a.synced == nil) != (b.synced == nil) {
 		return false
 	}
-	return a.remote == nil || (a.remote.GetShare().GetId() == b.remote.GetShare().GetId() && a.remote.GetSubfolder() == b.remote.GetSubfolder())
+	switch {
+	case a.remote != nil:
+		return a.remote.GetShare().GetId() == b.remote.GetShare().GetId() && a.remote.GetSubfolder() == b.remote.GetSubfolder()
+	case a.synced != nil:
+		return a.synced.GetGeneration() == b.synced.GetGeneration()
+	}
+	return true
 }
 
 // checkMount returns m, checked: a container name, and its folders' paths in
-// the container, each once, and each Remote folder's share and subfolder by
-// the rules of shares and quadlet.
+// the container, each once, each Remote folder's share and subfolder by
+// the rules of shares and quadlet, and its Synced folders' generation and
+// mirrors (checkSynced).
 func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	invalid := func(format string, args ...any) (wantedMount, error) {
 		return wantedMount{}, connect.Errorf(connect.CodeInvalidArgument, "storage: "+format, args...)
@@ -373,6 +387,14 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 			return invalid("the Remote folder at %s: %v", r.GetPath(), err)
 		}
 		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
+	}
+	if synced := m.GetSynced(); synced != nil {
+		if err := checkSynced(synced); err != nil {
+			return invalid("the Synced folders of %s: %v", m.GetContainer(), err)
+		}
+		for _, p := range synced.GetPaths() {
+			folders = append(folders, wantedFolder{path: p, synced: synced})
+		}
 	}
 	if len(folders) == 0 {
 		return invalid("the mount of %s names no path", m.GetContainer())
@@ -422,6 +444,35 @@ func checkRemote(r *pb.StorageRemote) error {
 	}
 	if sub := r.GetSubfolder(); sub != "" {
 		return quadlet.CheckSubfolder(sub)
+	}
+	return nil
+}
+
+// checkSynced returns why s is no container's Synced folders, or nil: it
+// needs a path, a generation, from 1, and mirrors each named by a node's
+// canonical ID, once, with an address, if any, that transport.ParseNodeAddr
+// reads.
+func checkSynced(s *pb.StorageSynced) error {
+	if len(s.GetPaths()) == 0 {
+		return errors.New("they name no path")
+	}
+	if s.GetGeneration() == 0 {
+		return errors.New("their generation is 0: generations count from 1")
+	}
+	seen := map[string]bool{}
+	for _, m := range s.GetMirrors() {
+		if err := checkCanonical("a mirror's node", m.GetNodeId()); err != nil {
+			return err
+		}
+		if seen[m.GetNodeId()] {
+			return fmt.Errorf("node %s is a mirror twice", m.GetNodeId())
+		}
+		seen[m.GetNodeId()] = true
+		if addr := m.GetAddress(); addr != "" {
+			if _, err := transport.ParseNodeAddr(addr); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

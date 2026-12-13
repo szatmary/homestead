@@ -51,6 +51,7 @@ const (
 	waitsShare    = "waiting for its share"
 	waitsRemoved  = "its share's node was removed"
 	waitsErasing  = "waiting for its old data to be deleted"
+	waitsOwner    = "waiting to own its Synced folders"
 )
 
 // creationMark is the file, in the folder of a container's Local folders,
@@ -71,10 +72,14 @@ type folderStorage struct {
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
 	mu       sync.Mutex
-	erased   []records.Erase           // the marks of the Local folders to delete
-	shares   map[string]records.Share  // by ID
-	mirrored storage.MirrorView        // the copies of Synced folders this node keeps for other nodes
-	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
+	erased   []records.Erase            // the marks of the Local folders to delete
+	shares   map[string]records.Share   // by ID
+	synced   map[string]syncedContainer // the containers with Synced folders, by name
+	mirrored storage.MirrorView         // the copies of Synced folders this node keeps for other nodes
+	problems []membership.ShareProblem  // the shares the client can't use, by its last answer, in order of ID
+	// positions are how far the logs of the Synced folders mounted have
+	// come, by the client's last answer.
+	positions []membership.MirrorPosition
 }
 
 var _ workload.Storage = (*folderStorage)(nil)
@@ -97,12 +102,21 @@ func (f *folderStorage) setErased(marks []records.Erase) {
 	f.erased = marks
 }
 
-// setMirrored sets the copies of Synced folders this node keeps for other
-// nodes, which erase leaves.
-func (f *folderStorage) setMirrored(v storage.MirrorView) {
+// setSynced sets the containers with Synced folders, whose folders the
+// next Mount mounts on their owner, and the copies of Synced folders this
+// node keeps for other nodes, which erase leaves.
+func (f *folderStorage) setSynced(synced map[string]syncedContainer, mirrored storage.MirrorView) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.mirrored = v
+	f.synced, f.mirrored = synced, mirrored
+}
+
+// syncedPositions returns how far the logs of the Synced folders mounted
+// have come, by the storage-client's last answer.
+func (f *folderStorage) syncedPositions() []membership.MirrorPosition {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.positions)
 }
 
 // setShares sets the shares, for the Remote folders the next Mount mounts.
@@ -126,9 +140,10 @@ func (f *folderStorage) shareProblems() []membership.ShareProblem {
 
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
-// each such container. A container whose Local folders aren't ready to mount
-// (claim), or with a Remote folder whose share can't be found (mountOf),
-// isn't mounted: it waits. It then deletes the Local folders marked for
+// each such container. A container whose Local folders, or copies of its
+// Synced ones, aren't ready to mount (claimFolders), or with a Remote folder
+// whose share can't be found, or Synced folders this node doesn't own
+// (mountOf), isn't mounted: it waits. It then deletes the Local folders marked for
 // deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
 // it runs this program, which returns once the client that runs now answers,
@@ -147,15 +162,13 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		if len(s.Folders()) == 0 {
 			continue
 		}
-		if len(s.Local) > 0 {
-			wait, err := f.claim(nodefiles.LocalDir(f.c.cfg.DataDir, s.Name), s.Name, s.Created)
-			if err != nil {
-				failing[s.Name], wait = err, waitsMounting
-			}
-			if wait != "" {
-				states[s.Name] = workload.StorageState{Detail: wait}
-				continue
-			}
+		wait, err := f.claimFolders(s)
+		if err != nil {
+			failing[s.Name], wait = err, waitsMounting
+		}
+		if wait != "" {
+			states[s.Name] = workload.StorageState{Detail: wait}
+			continue
 		}
 		if m, wait := f.mountOf(s); wait == "" {
 			req.Mounts = append(req.Mounts, m)
@@ -163,7 +176,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 			states[s.Name] = workload.StorageState{Detail: wait}
 		}
 	}
-	f.claims.Settle(failing, "a container's Local folders can't be made ready: it waits", "a container's Local folders can be made ready again")
+	f.claims.Settle(failing, "a container's folders can't be made ready: it waits", "a container's folders can be made ready again")
 	if len(req.Mounts) == 0 {
 		running, err := f.clientRuns()
 		if err != nil {
@@ -171,7 +184,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 		if !running {
 			f.erase(list, nil)
-			f.problems = nil
+			f.problems, f.positions = nil, nil
 			return states, nil
 		}
 	}
@@ -188,6 +201,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	}
 	f.erase(list, resp.GetMounts())
 	f.problems = problemsOf(resp.GetMounts())
+	f.positions = positionsOf(resp.GetMounts())
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
 		statuses[st.GetContainer()] = st
@@ -202,6 +216,21 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 	}
 	return states, nil
+}
+
+// claimFolders makes the folder of the Local folders of s, and that of its
+// copies of its Synced folders, ready to mount, each that it has (claim,
+// claimSyncedDir), and returns "" once they are, or why s waits.
+func (f *folderStorage) claimFolders(s workload.Spec) (wait string, err error) {
+	if len(s.Local) > 0 {
+		if wait, err := f.claim(nodefiles.LocalDir(f.c.cfg.DataDir, s.Name), s.Name, s.Created); wait != "" || err != nil {
+			return wait, err
+		}
+	}
+	if len(s.Synced) > 0 {
+		return f.claimSyncedDir(s.Name, s.Created)
+	}
+	return "", nil
 }
 
 // claim makes dir, the folder of the Local folders, or of the copies of the
@@ -320,10 +349,19 @@ func markCreation(dir string, created time.Time) error {
 }
 
 // mountOf returns the mount of the folders of s, each Remote folder with
-// where its share is (storageShare), or why s waits: for a share this node
-// has no record of, or one whose node was removed or has no address known.
+// where its share is (storageShare), and its Synced folders with the other
+// nodes of its list (storageSynced), or why s waits: for a share this node
+// has no record of, or one whose node was removed or has no address known;
+// or for its synced record to name this node as their owner.
 func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	m := &pb.StorageMount{Container: s.Name, Local: s.Local}
+	if len(s.Synced) > 0 {
+		sc, ok := f.synced[s.Name]
+		if !ok || sc.record.Owner != f.c.id.ID {
+			return nil, waitsOwner
+		}
+		m.Synced = f.storageSynced(s.Synced, sc)
+	}
 	for _, r := range s.Remote {
 		sh, ok := f.shares[r.Share]
 		if !ok {
@@ -336,6 +374,21 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: share, Subfolder: r.Sub})
 	}
 	return m, ""
+}
+
+// storageSynced returns the Synced folders at paths of sc, a container this
+// node owns them of, as this node mounts them: each other node of its list
+// is a mirror, at its address, or none while none is known.
+func (f *folderStorage) storageSynced(paths []string, sc syncedContainer) *pb.StorageSynced {
+	out := &pb.StorageSynced{Paths: paths, Generation: sc.record.Generation}
+	for _, id := range sc.nodes {
+		if id == f.c.id.ID {
+			continue
+		}
+		addr, _ := f.c.addressOf(id)
+		out.Mirrors = append(out.Mirrors, &pb.StorageMirror{NodeId: id.String(), Address: addr})
+	}
+	return out
 }
 
 // storageShare returns sh as this node mounts it: its folder, if sh is on
@@ -373,6 +426,18 @@ func problemsOf(mounts []*pb.StorageMountStatus) []membership.ShareProblem {
 		}
 	}
 	slices.SortFunc(out, func(a, b membership.ShareProblem) int { return cmp.Compare(a.Share, b.Share) })
+	return out
+}
+
+// positionsOf returns how far the logs of the Synced folders of mounts, the
+// storage-client's statuses, have come.
+func positionsOf(mounts []*pb.StorageMountStatus) []membership.MirrorPosition {
+	var out []membership.MirrorPosition
+	for _, st := range mounts {
+		for _, p := range st.GetSynced() {
+			out = append(out, membership.MirrorPosition{Container: st.GetContainer(), Folder: p.GetPath(), Generation: p.GetGeneration(), Applied: p.GetLast(), NotSynced: p.GetNotSynced()})
+		}
+	}
 	return out
 }
 
@@ -498,7 +563,7 @@ func (f *folderStorage) release(ctx context.Context) error {
 	if _, err := callClient(ctx, f.c, f.client.Sync, &pb.StorageClientServiceSyncRequest{}); err != nil {
 		return fmt.Errorf("daemon: have the storage-client let go of every mount: %w", err)
 	}
-	f.problems = nil
+	f.problems, f.positions = nil, nil
 	return nil
 }
 

@@ -135,6 +135,31 @@ func TestSyncMountsLocal(t *testing.T) {
 	}
 }
 
+// A Synced folder is mounted from this node's copy, made as it is first
+// mounted: what is written through the mount is in the copy, and logged.
+// With no mirror connected, its position reads not synced. A change of its
+// mirrors alone doesn't mount it anew.
+func TestSyncMountsSynced(t *testing.T) {
+	needFUSE(t)
+	dir := shortDir(t)
+	client := runClient(t, dir, failingDialer{})
+	synced := func(mirrors ...*pb.StorageMirror) *pb.StorageMount {
+		return &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, Mirrors: mirrors}}
+	}
+	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced(&pb.StorageMirror{NodeId: hubID})).GetReadySince().AsTime()
+	writeThrough(t, dir)
+	if data, err := os.ReadFile(filepath.Join(nodefiles.SyncedFolder(dir, "db", "/data"), "file")); err != nil || string(data) != "kept" {
+		t.Errorf("the copy holds %q (%v), want the file written through the mount", data, err)
+	}
+	st := status(t, syncMounts(t, client, synced(&pb.StorageMirror{NodeId: hubID, Address: "hub1.local:7443"})))
+	if got := st.GetSynced(); len(got) != 1 || got[0].GetPath() != "/data" || got[0].GetGeneration() != 1 || got[0].GetLast() == 0 || !got[0].GetNotSynced() {
+		t.Errorf("the mount's Synced positions are %v, want /data's, logged, not synced", got)
+	}
+	if !st.GetReadySince().AsTime().Equal(first) {
+		t.Errorf("a change of mirrors mounted the folder anew, READY since %v, not %v", st.GetReadySince().AsTime(), first)
+	}
+}
+
 // A path whose mount ended, as one unmounted from outside, is mounted afresh,
 // READY since then: the files its container had open are gone.
 func TestSyncRemountsAMountThatEnded(t *testing.T) {
