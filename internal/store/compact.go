@@ -26,6 +26,20 @@ func (s *Store) CompactionDue() (bool, error) {
 	return due, err
 }
 
+// SealedInPlace reports whether the sealed mark is set: the store has been
+// sealed in place once (mark.go), so its first compaction is due, or done.
+// Tests use it, with CompactionDue, to wait out a node's first compaction,
+// which runs the node's tasks again.
+func (s *Store) SealedInPlace() (bool, error) {
+	var sealed bool
+	err := s.view(func(tx *bbolt.Tx) error {
+		var err error
+		sealed, err = markSet(tx, sealedMarkKey)
+		return err
+	})
+	return sealed, err
+}
+
 // Compact rewrites the store file at path, which no Store may hold open,
 // without its free pages. A value that was replaced, such as a plain value
 // SealInPlace sealed, stays in a free page of the file until bbolt reuses

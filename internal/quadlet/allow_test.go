@@ -183,7 +183,7 @@ func TestAllowResolvedRefusesALinkToTheDataDirectory(t *testing.T) {
 	if err := os.Symlink(dir, filepath.Join(media, "k")); err != nil {
 		t.Fatal(err)
 	}
-	check := func(p string) error { return hostfolder.CheckSource(p, []string{dir}) }
+	check := func(p string) error { return hostfolder.Check(p, []string{dir}) }
 	file := containerWith("Volume=" + media + "/k:/x")
 	if err := Allow(file, dir); err != nil {
 		t.Fatalf("Allow, which reads nothing, = %v, want nil", err)

@@ -278,17 +278,26 @@ func TestCompactKeepsTheSealedMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openStore(t, path)
-	err := s.view(func(tx *bbolt.Tx) error {
-		sealed, err := markSet(tx, sealedMarkKey)
-		if err == nil && !sealed {
-			err = errors.New("the compacted store does not record that it was sealed in place")
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+	if sealed, err := s.SealedInPlace(); err != nil || !sealed {
+		t.Errorf("SealedInPlace of the compacted store = %v, %v; want true", sealed, err)
 	}
 	if due, err := s.CompactionDue(); err != nil || due {
 		t.Errorf("CompactionDue of the compacted store = %v, %v; want false", due, err)
+	}
+}
+
+// SealedInPlace tells whether a store has been sealed in place once: not a
+// new one, even with a sealer set, until its first SealInPlace.
+func TestSealedInPlace(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "store.db"))
+	s.SetSealer(&fakeSealer{})
+	if sealed, err := s.SealedInPlace(); err != nil || sealed {
+		t.Errorf("SealedInPlace of a new store = %v, %v; want false", sealed, err)
+	}
+	if _, err := s.SealInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if sealed, err := s.SealedInPlace(); err != nil || !sealed {
+		t.Errorf("SealedInPlace after the first SealInPlace = %v, %v; want true", sealed, err)
 	}
 }

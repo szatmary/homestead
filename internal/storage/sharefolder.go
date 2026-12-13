@@ -248,6 +248,15 @@ func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, 
 	if refused := refusedFolder(err); refused != nil {
 		return folderProblem(node, refused, "can't check the folder")
 	}
+	return askProblem(ctx, node, err, "the check", "can't check the folder")
+}
+
+// askProblem is why a call that asked node, by name, about a folder there
+// within ctx, and failed with err, with no verdict on the folder, failed,
+// in a few words, wrapping err: the node didn't answer before ctx's
+// deadline; can't be reached (unreached); refused the call, called what;
+// or else cant, which says what it can't do.
+func askProblem(ctx context.Context, node string, err error, what, cant string) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return &shareProblem{words: node + " didn't answer", cause: err}
 	}
@@ -255,7 +264,7 @@ func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, 
 		return unreached(node, err)
 	}
 	if connect.CodeOf(err) == connect.CodePermissionDenied {
-		return &shareProblem{words: node + " refused the check", cause: err}
+		return &shareProblem{words: node + " refused " + what, cause: err}
 	}
-	return &shareProblem{words: node + " can't check the folder", cause: err}
+	return &shareProblem{words: node + " " + cant, cause: err}
 }

@@ -811,6 +811,7 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
 	leader.initialized(t)
 	joiner := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "joiner", c), pb.Priority_PRIORITY_NORMAL)
+	joiner.settledHolder(t)
 	core := leader.member(t)
 	id := joiner.member(t).ID()
 	folder := t.TempDir()
@@ -846,4 +847,99 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	if err := core.checkShareFolder(t.Context(), id, folder); err == nil || err.Error() != "joiner is offline" {
 		t.Errorf("checkShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
 	}
+}
+
+// The leader lists a folder on another node, over that node's port: its
+// folders, sorted by name, with why each can't be a share's, and the
+// node's data folder in it as Homestead's own, not to be gone into. That
+// node, which holds a store but doesn't lead, serves the page's calls too,
+// and lists a folder on the leader as well. A node stopped is offline.
+func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
+	c := clock.NewFake(time.Now())
+	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
+	leader.initialized(t)
+	home := shortDir(t)
+	joiner := joinedDaemon(t, leader, daemonConfig(t, filepath.Join(home, "data"), "joiner", c), pb.Priority_PRIORITY_NORMAL)
+	core := leader.member(t)
+	other := joiner.member(t)
+	joiner.settledHolder(t)
+	for _, dir := range []string{"b", "A", "c"} {
+		if err := os.Mkdir(filepath.Join(home, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"A", "b", "c", "data: Homestead's own folder, closed"}
+	if os.Geteuid() != 0 {
+		if err := os.Mkdir(filepath.Join(home, "locked"), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, "locked: Homestead can't write there")
+	}
+	var got []string
+	leader.await(t, "the joiner lists a folder for the leader", func() bool {
+		resp, err := core.browseShareFolder(t.Context(), other.ID(), home)
+		got = browsedRows(resp)
+		return err == nil
+	})
+	if !slices.Equal(got, want) {
+		t.Errorf("the joiner's listing = %q, want %q", got, want)
+	}
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "films"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := other.browseShareFolder(t.Context(), core.ID(), folder)
+	if got := browsedRows(resp); err != nil || !slices.Equal(got, []string{"films"}) {
+		t.Errorf("the leader's listing for the joiner = %q, %v; want films", got, err)
+	}
+	if err := joiner.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.browseShareFolder(t.Context(), other.ID(), home); err == nil || err.Error() != "joiner is offline" {
+		t.Errorf("browseShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
+	}
+}
+
+// browsedRows is each folder resp lists: its name, why it can't be a
+// share's, if it can't, and whether it is closed to the picker.
+func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
+	var rows []string
+	for _, f := range resp.GetFolders() {
+		row := f.GetName()
+		if f.GetProblem() != "" {
+			row += ": " + f.GetProblem()
+		}
+		if !f.GetCanOpen() {
+			row += ", closed"
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// settledHolder waits until r, a node that joined to hold a store, has
+// sealed its store in place and compacted it after. Taking the store, and
+// its first compaction, each run the node's tasks again, its port closed
+// meanwhile, which cuts a call to the node under way. The store is sealed
+// in place only once the tasks run, and the compaction clears the mark it
+// set (store.Store.SealedInPlace, CompactionDue). The port may not be open
+// again yet as this returns: the first call to the node goes in an await.
+func (r *running) settledHolder(t *testing.T) {
+	t.Helper()
+	core := r.member(t)
+	r.await(t, "the node's store is sealed in place and compacted", func() bool {
+		h := core.held.Load()
+		if h == nil {
+			return false
+		}
+		sealed, err := h.store.SealedInPlace()
+		if err != nil || !sealed {
+			return false
+		}
+		due, err := h.store.CompactionDue()
+		return err == nil && !due
+	})
 }

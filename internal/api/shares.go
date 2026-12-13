@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strings"
 
@@ -22,6 +23,31 @@ type sharesService struct {
 	// checkFolder has node check that path, a folder there, can be a
 	// share's, and says why not in a few words.
 	checkFolder func(ctx context.Context, node uuid.UUID, path string) error
+	// browseFolder has node list the folders in path, a folder there, and
+	// says why it didn't in a few words.
+	browseFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
+}
+
+// Browse has a node list the folders in a folder there, for a share's
+// folder picker, as public.proto states: the path is held to Save's rule,
+// and the node must be an approved member. A folder whose path the rule
+// refuses is left out: it could be neither gone into nor chosen.
+func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRequest) (*pb.SharesServiceBrowseResponse, error) {
+	if err := shares.CheckPath(req.GetPath()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	node, err := s.approvedNode(req.GetNodeId())
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.browseFolder(ctx, node, req.GetPath())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	}
+	resp.Folders = slices.DeleteFunc(resp.Folders, func(f *pb.BrowsedFolder) bool {
+		return shares.CheckPath(path.Join(req.GetPath(), f.GetName())) != nil
+	})
+	return resp, nil
 }
 
 // Save checks the share a request gives, has its node check its folder, and
@@ -86,19 +112,26 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	return &pb.SharesServiceSaveResponse{Id: id}, nil
 }
 
-// approvedNode returns the node whose ID is id, a canonical UUID, if it is
-// an approved member, and InvalidArgument otherwise.
+// approvedNode returns the node whose ID is id if it is an approved
+// member: InvalidArgument if id is no canonical UUID, and otherwise
+// FailedPrecondition, in a few words that name the node, as its record
+// does, and never give its ID: "no such node", "hub1 isn't approved", or
+// "that node left", as a removed node's record keeps no name.
 func (s sharesService) approvedNode(id string) (uuid.UUID, error) {
 	node, err := uuid.Parse(id)
 	if err != nil || node.String() != id {
 		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "no node has the ID %q", id)
 	}
 	rec, ok, err := records.Node(s.node.Store(), node)
-	if err != nil {
+	switch {
+	case err != nil:
 		return uuid.Nil, err
-	}
-	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "node %s isn't a member", id)
+	case !ok:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, "no such node")
+	case rec.GetState() == pb.NodeState_NODE_STATE_REMOVED:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, "that node left")
+	case rec.GetState() != pb.NodeState_NODE_STATE_APPROVED:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, rec.GetName()+" isn't approved")
 	}
 	return node, nil
 }

@@ -3,7 +3,9 @@
      anyway (Chrome does, on a second Escape with no click between) it opens
      again. A click on the backdrop never closes a modal dialog. So the call's
      outcome is always shown: its error here, or what the owner shows of its
-     answer. The parent hears onclose only when no call is in flight. -->
+     answer. The parent hears onclose only when no call is in flight. A
+     dialog whose calls change nothing, as a listing's, is leavable: it can
+     be left while one is in flight, and its owner drops the answer. -->
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
   import type { Call } from "../lib/call.svelte";
@@ -14,7 +16,15 @@
     title,
     children,
     actions,
-  }: { call: Call; onclose: () => void; title: Snippet; children: Snippet; actions: Snippet } = $props();
+    leavable = false,
+  }: {
+    call: Call;
+    onclose: () => void;
+    title: Snippet;
+    children: Snippet;
+    actions: Snippet;
+    leavable?: boolean;
+  } = $props();
 
   const uid = $props.id();
   let dialog: HTMLDialogElement;
@@ -28,11 +38,11 @@
   }
 
   function refuseWhileRunning(event: Event): void {
-    if (call.running) event.preventDefault();
+    if (call.running && !leavable) event.preventDefault();
   }
 
   function closed(): void {
-    if (call.running) {
+    if (call.running && !leavable) {
       dialog.showModal();
       return;
     }

@@ -86,6 +86,8 @@ const (
 	SharesServiceSaveProcedure = "/homestead.v1.SharesService/Save"
 	// SharesServiceRemoveProcedure is the procedure name of the SharesService's Remove RPC.
 	SharesServiceRemoveProcedure = "/homestead.v1.SharesService/Remove"
+	// SharesServiceBrowseProcedure is the procedure name of the SharesService's Browse RPC.
+	SharesServiceBrowseProcedure = "/homestead.v1.SharesService/Browse"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -1403,6 +1405,13 @@ var (
 			Procedure:  SharesServiceRemoveProcedure,
 		}
 	})
+	sharesServiceBrowseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Browse"),
+			Procedure:  SharesServiceBrowseProcedure,
+		}
+	})
 )
 
 // SharesServiceClient is a client for the homestead.v1.SharesService service.
@@ -1411,16 +1420,28 @@ type SharesServiceClient interface {
 	// its folder: it is a folder, not one where Homestead keeps its own files
 	// nor /dev, and the homestead account can list it, and make and remove a
 	// file in it. An edit that keeps the node and the folder isn't checked
-	// again. Access: write. InvalidArgument for a field that
-	// breaks its rule, or a node that isn't an approved member; AlreadyExists
-	// for a name another share has, in any case; NotFound for an ID no share
-	// has; FailedPrecondition, with the reason in a few words, when the check
-	// fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
-	// can't write there".
+	// again. Access: write. InvalidArgument for a field that breaks its
+	// rule; AlreadyExists for a name another share has, in any case; NotFound
+	// for an ID no share has; FailedPrecondition, with the reason in a few
+	// words, for a node that isn't an approved member, as "no such node",
+	// "hub1 isn't approved" or "that node left", or when the check fails, as
+	// "hub1 is offline", "no such folder on hub1" or "Homestead can't write
+	// there".
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
 	// Remove removes a share. Access: write. NotFound for an ID no share has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+	// Browse lists the folders in a folder on a node, for the folder picker
+	// of a share, each with why it can't be a share's folder, by Save's
+	// check, if it can't, and whether the picker may go into it. The node
+	// reads the names in the folder, never what is in a file; a folder whose
+	// path breaks Save's rule is left out. A folder the node can't list is an
+	// answer, saying why, as "no such folder on hub1".
+	// Access: write. InvalidArgument for a path that breaks Save's rule for
+	// one; FailedPrecondition, with the reason in a few words, for a node that
+	// isn't an approved member, as Save says it, or when the node doesn't
+	// answer, as "hub1 is offline".
+	Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error)
 }
 
 // NewSharesServiceClient constructs a client for the homestead.v1.SharesService service. Multiple
@@ -1435,16 +1456,28 @@ type SharesServiceHandler interface {
 	// its folder: it is a folder, not one where Homestead keeps its own files
 	// nor /dev, and the homestead account can list it, and make and remove a
 	// file in it. An edit that keeps the node and the folder isn't checked
-	// again. Access: write. InvalidArgument for a field that
-	// breaks its rule, or a node that isn't an approved member; AlreadyExists
-	// for a name another share has, in any case; NotFound for an ID no share
-	// has; FailedPrecondition, with the reason in a few words, when the check
-	// fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
-	// can't write there".
+	// again. Access: write. InvalidArgument for a field that breaks its
+	// rule; AlreadyExists for a name another share has, in any case; NotFound
+	// for an ID no share has; FailedPrecondition, with the reason in a few
+	// words, for a node that isn't an approved member, as "no such node",
+	// "hub1 isn't approved" or "that node left", or when the check fails, as
+	// "hub1 is offline", "no such folder on hub1" or "Homestead can't write
+	// there".
 	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
 	// Remove removes a share. Access: write. NotFound for an ID no share has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+	// Browse lists the folders in a folder on a node, for the folder picker
+	// of a share, each with why it can't be a share's folder, by Save's
+	// check, if it can't, and whether the picker may go into it. The node
+	// reads the names in the folder, never what is in a file; a folder whose
+	// path breaks Save's rule is left out. A folder the node can't list is an
+	// answer, saying why, as "no such folder on hub1".
+	// Access: write. InvalidArgument for a path that breaks Save's rule for
+	// one; FailedPrecondition, with the reason in a few words, for a node that
+	// isn't an approved member, as Save says it, or when the node doesn't
+	// answer, as "hub1 is offline".
+	Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error)
 }
 
 // RegisterSharesServiceHandler registers svc as the homestead.v1.SharesService implementation on
@@ -1454,6 +1487,7 @@ func RegisterSharesServiceHandler(server *connect.Server, svc SharesServiceHandl
 	server.Register(
 		connect.Method{Spec: sharesServiceSaveSpec(), Handler: adapter.save},
 		connect.Method{Spec: sharesServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: sharesServiceBrowseSpec(), Handler: adapter.browse},
 	)
 }
 
@@ -1466,6 +1500,10 @@ func (UnimplementedSharesServiceHandler) Save(context.Context, *v1.SharesService
 
 func (UnimplementedSharesServiceHandler) Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Remove is not implemented")
+}
+
+func (UnimplementedSharesServiceHandler) Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Browse is not implemented")
 }
 
 type sharesServiceClient struct {
@@ -1483,6 +1521,14 @@ func (c *sharesServiceClient) Save(ctx context.Context, req *v1.SharesServiceSav
 func (c *sharesServiceClient) Remove(ctx context.Context, req *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
 	var res v1.SharesServiceRemoveResponse
 	if err := c.client.CallUnary(ctx, sharesServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sharesServiceClient) Browse(ctx context.Context, req *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error) {
+	var res v1.SharesServiceBrowseResponse
+	if err := c.client.CallUnary(ctx, sharesServiceBrowseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1508,6 +1554,18 @@ func (h sharesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sharesServiceHandler) browse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SharesServiceBrowseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Browse(ctx, &req)
 	if err != nil {
 		return err
 	}

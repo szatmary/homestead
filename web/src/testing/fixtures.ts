@@ -6,7 +6,7 @@
 // waiting for approval; and a node removed earlier, which NodesService names
 // nowhere, has left only its ID.
 
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { EmptySchema, timestampFromDate, timestampFromMs, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport, type ServiceImpl, type Transport } from "@connectrpc/connect";
 import {
@@ -28,6 +28,7 @@ import {
   NodeUsageSchema,
   SetupService,
   SharesService,
+  SharesServiceBrowseResponseSchema,
   TokenSchema,
   TokenScope,
   TokenService,
@@ -162,6 +163,29 @@ function passingChecks(): DoctorCheck[] {
 
 // The ID SharesService.Save gives a share.
 export const SAVED_SHARE_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
+
+const OWN_FOLDER = "Homestead's own folder";
+
+// The folders on each node, as SharesService.Browse lists them, by the
+// folder they are in: the node keeps its own files in /var/lib/homestead,
+// which /, /var and /var/lib hold too, and Homestead can't read /root.
+// Browse of any other folder says there is no such folder, and of a path
+// that isn't absolute and clean, as Save's rule says, refuses it.
+const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof SharesServiceBrowseResponseSchema>>> = {
+  "/": {
+    problem: OWN_FOLDER,
+    folders: [
+      { name: "root", problem: "Homestead can't read there" },
+      { name: "srv", canOpen: true },
+      { name: "var", problem: OWN_FOLDER, canOpen: true },
+    ],
+  },
+  "/srv": { folders: [{ name: "media", canOpen: true }, { name: "photos", canOpen: true }] },
+  "/srv/media": {},
+  "/srv/photos": {},
+  "/var": { problem: OWN_FOLDER, folders: [{ name: "lib", problem: OWN_FOLDER, canOpen: true }] },
+  "/var/lib": { problem: OWN_FOLDER, folders: [{ name: "homestead", problem: OWN_FOLDER }] },
+};
 
 export const LEADER_VERSION = "v0.0.0-20261205205953-1e615bf69afa";
 
@@ -536,6 +560,16 @@ export function fixtureTransport(
       save: () => {
         session();
         return { id: SAVED_SHARE_ID };
+      },
+      browse: (req) => {
+        session();
+        const node = [leaderNode(), eligibleNode(), offlineWorkerNode()].find((n) => n.id === req.nodeId);
+        if (node === undefined) throw new ConnectError("no such node", Code.FailedPrecondition);
+        if (!/^\/$|^(\/[^/]+)+$/.test(req.path) || /\/\.\.?(\/|$)/.test(req.path)) {
+          throw new ConnectError(`the folder ${req.path} isn't absolute and clean`, Code.InvalidArgument);
+        }
+        if (!node.connected) throw new ConnectError(`${node.name} is offline`, Code.FailedPrecondition);
+        return FIXTURE_FOLDERS[req.path] ?? { unlisted: `no such folder on ${node.name}` };
       },
       remove: () => {
         session();

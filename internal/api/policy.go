@@ -100,6 +100,7 @@ var Policies = map[string]Policy{
 
 	pbconnect.SharesServiceSaveProcedure:   {Access: AccessWrite, Mutates: true},
 	pbconnect.SharesServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.SharesServiceBrowseProcedure: {Access: AccessWrite},
 
 	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},

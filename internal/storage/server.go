@@ -219,21 +219,47 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 // Check checks a folder for a share, as storage.proto states
 // (checkFolder), for a node that may lead.
 func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
-	node, err := caller(ctx)
-	if err != nil {
+	if err := s.mayAsk(ctx, req.GetPath()); err != nil {
 		return nil, err
 	}
-	if !s.mayCheck(node) {
-		return nil, connect.Errorf(connect.CodePermissionDenied, "storage: node %s may not check a folder: only a node that may lead does", node)
-	}
-	dir := req.GetPath()
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %q isn't an absolute, clean path", dir)
-	}
-	if err := checkFolder(dir, s.ownDirs); err != nil {
+	if err := checkFolder(req.GetPath(), s.ownDirs); err != nil {
 		return nil, folderRefusal(err)
 	}
 	return &pb.ShareServiceCheckResponse{}, nil
+}
+
+// Browse lists a folder's folders for a share's folder picker, as
+// storage.proto states (browseFolder), for a node that may lead, until the
+// caller gives up.
+func (s *ShareServer) Browse(ctx context.Context, req *pb.ShareServiceBrowseRequest) (*pb.ShareServiceBrowseResponse, error) {
+	if err := s.mayAsk(ctx, req.GetPath()); err != nil {
+		return nil, err
+	}
+	resp, err := browseFolder(ctx, req.GetPath(), s.ownDirs, s.log)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, err // the caller gave up: its code is the context's
+	case err != nil:
+		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
+	}
+	return resp, nil
+}
+
+// mayAsk returns nil if the caller of ctx may ask about dir, a folder on
+// this node, as Check and Browse do: it may lead, and dir is absolute and
+// clean.
+func (s *ShareServer) mayAsk(ctx context.Context, dir string) error {
+	node, err := caller(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.mayCheck(node) {
+		return connect.Errorf(connect.CodePermissionDenied, "storage: node %s may not ask about a folder: only a node that may lead does", node)
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return connect.Errorf(connect.CodeInvalidArgument, "storage: %q isn't an absolute, clean path", dir)
+	}
+	return nil
 }
 
 // caller returns the node that made the call whose context ctx is. A call

@@ -22,7 +22,8 @@ import (
 type folderChecker struct {
 	checked []string // node:path
 	err     error
-	during  func() // run during each check, when set
+	during  func()   // run during each check, when set
+	listing []string // the folders a listing names: media, when nil
 }
 
 func (fc *folderChecker) check(_ context.Context, node uuid.UUID, path string) error {
@@ -41,7 +42,82 @@ func sharesFixture(t *testing.T) (*fakeNode, sharesService, *folderChecker, uuid
 	hub := uuid.New()
 	n.addNode(t, hub, "hub1", pb.NodeState_NODE_STATE_APPROVED)
 	checker := &folderChecker{}
-	return n, sharesService{node: n, checkFolder: checker.check}, checker, hub
+	return n, sharesService{node: n, checkFolder: checker.check, browseFolder: checker.browse}, checker, hub
+}
+
+// browse stands in for a node's listing of a folder: it records each
+// folder listed, as check does, and answers with listing, or err.
+func (fc *folderChecker) browse(_ context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+	fc.checked = append(fc.checked, node.String()+":"+path)
+	if fc.err != nil {
+		return nil, fc.err
+	}
+	listing := fc.listing
+	if listing == nil {
+		listing = []string{"media"}
+	}
+	resp := &pb.SharesServiceBrowseResponse{}
+	for _, name := range listing {
+		resp.Folders = append(resp.Folders, &pb.BrowsedFolder{Name: name, CanOpen: true})
+	}
+	return resp, nil
+}
+
+// Of the folders a node lists, Browse leaves out each whose path Save's
+// rule refuses: one that ends in a space, or has a control character in
+// it.
+func TestBrowseLeavesOutAFolderSaveRefuses(t *testing.T) {
+	_, s, checker, hub := sharesFixture(t)
+	checker.listing = []string{"films", "films ", "a\tb", "notes\u00a0"}
+	resp, err := s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range resp.GetFolders() {
+		names = append(names, f.GetName())
+	}
+	if !slices.Equal(names, []string{"films"}) {
+		t.Errorf("Browse lists %q, want only films", names)
+	}
+}
+
+// Browse has the node list the folder; it refuses a path that breaks
+// Save's rule as InvalidArgument, and a node that isn't an approved member
+// as FailedPrecondition, naming it but never by ID, without asking one; and
+// a node that doesn't answer is FailedPrecondition, in its words.
+func TestBrowseAsksTheNode(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	resp, err := s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if err != nil || len(resp.GetFolders()) != 1 || resp.GetFolders()[0].GetName() != "media" {
+		t.Fatalf("Browse = %v, %v; want the node's listing", resp, err)
+	}
+	pending, gone := uuid.New(), uuid.New()
+	n.addNode(t, pending, "nuc-office", pb.NodeState_NODE_STATE_PENDING)
+	n.removeNode(t, gone)
+	for what, req := range map[string]*pb.SharesServiceBrowseRequest{
+		"a relative path":        {NodeId: hub.String(), Path: "srv"},
+		"a path not clean":       {NodeId: hub.String(), Path: "/srv/../etc"},
+		"a node that is no UUID": {NodeId: "hub1", Path: "/srv"},
+	} {
+		if _, err := s.Browse(t.Context(), req); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("Browse of %s = %v, want InvalidArgument", what, err)
+		}
+	}
+	for id, want := range map[uuid.UUID]string{pending: "nuc-office isn't approved", gone: "that node left", uuid.New(): "no such node"} {
+		_, err := s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: id.String(), Path: "/srv"})
+		if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeFailedPrecondition || e.Message() != want {
+			t.Errorf("Browse on a node that isn't a member = %v, want FailedPrecondition: %s", err, want)
+		}
+	}
+	if want := []string{hub.String() + ":/srv"}; !slices.Equal(checker.checked, want) {
+		t.Errorf("the nodes were asked of %v, want only %v", checker.checked, want)
+	}
+	checker.err = errors.New("hub1 is offline")
+	_, err = s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeFailedPrecondition || e.Message() != "hub1 is offline" {
+		t.Errorf("Browse with the node offline = %v, want FailedPrecondition: hub1 is offline", err)
+	}
 }
 
 // media is share Media, the folder /srv/media on node.
@@ -97,25 +173,29 @@ func TestSaveAddsAShareOnceItsFolderIsChecked(t *testing.T) {
 }
 
 func TestSaveRefusesABadShareWithoutCheckingIt(t *testing.T) {
-	gone := uuid.New()
+	pending, gone := uuid.New(), uuid.New()
+	invalid, refused := connect.CodeInvalidArgument, connect.CodeFailedPrecondition
 	for name, c := range map[string]struct {
 		change func(*pb.SharesServiceSaveRequest)
+		code   connect.Code
 		want   string
 	}{
-		"no name":                   {func(r *pb.SharesServiceSaveRequest) { r.Name = "" }, "the name is empty"},
-		"a relative folder":         {func(r *pb.SharesServiceSaveRequest) { r.Path = "srv/media" }, "the folder doesn't start with /"},
-		"a folder that isn't clean": {func(r *pb.SharesServiceSaveRequest) { r.Path = "/srv/media/" }, "write the folder as /srv/media"},
-		"a node that is no UUID":    {func(r *pb.SharesServiceSaveRequest) { r.NodeId = "hub1" }, "no node has the ID"},
-		"a node that isn't one":     {func(r *pb.SharesServiceSaveRequest) { r.NodeId = uuid.NewString() }, "isn't a member"},
-		"a node removed":            {func(r *pb.SharesServiceSaveRequest) { r.NodeId = gone.String() }, "isn't a member"},
+		"no name":                   {func(r *pb.SharesServiceSaveRequest) { r.Name = "" }, invalid, "the name is empty"},
+		"a relative folder":         {func(r *pb.SharesServiceSaveRequest) { r.Path = "srv/media" }, invalid, "the folder doesn't start with /"},
+		"a folder that isn't clean": {func(r *pb.SharesServiceSaveRequest) { r.Path = "/srv/media/" }, invalid, "write the folder as /srv/media"},
+		"a node that is no UUID":    {func(r *pb.SharesServiceSaveRequest) { r.NodeId = "hub1" }, invalid, "no node has the ID"},
+		"a node that isn't one":     {func(r *pb.SharesServiceSaveRequest) { r.NodeId = uuid.NewString() }, refused, "no such node"},
+		"a node not yet approved":   {func(r *pb.SharesServiceSaveRequest) { r.NodeId = pending.String() }, refused, "attic isn't approved"},
+		"a node removed":            {func(r *pb.SharesServiceSaveRequest) { r.NodeId = gone.String() }, refused, "that node left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n, s, checker, hub := sharesFixture(t)
-			n.addNode(t, gone, "attic", pb.NodeState_NODE_STATE_REMOVED)
+			n.addNode(t, pending, "attic", pb.NodeState_NODE_STATE_PENDING)
+			n.removeNode(t, gone)
 			req := media(hub)
 			c.change(req)
 			_, err := s.Save(t.Context(), req)
-			wantCode(t, "Save", err, connect.CodeInvalidArgument, c.want)
+			wantCode(t, "Save", err, c.code, c.want)
 			if len(checker.checked) != 0 {
 				t.Errorf("checked %v, want no check", checker.checked)
 			}
@@ -203,7 +283,7 @@ func TestSaveOfAShareWhoseNodeIsRemovedDuringItsCheck(t *testing.T) {
 	n, s, checker, hub := sharesFixture(t)
 	checker.during = func() { n.removeNode(t, hub) }
 	_, err := s.Save(t.Context(), media(hub))
-	wantCode(t, "Save", err, connect.CodeInvalidArgument, "isn't a member")
+	wantCode(t, "Save", err, connect.CodeFailedPrecondition, "that node left")
 	if got, err := records.Shares(n.st); err != nil || len(got) != 0 {
 		t.Errorf("shares = %v, %v; want none", got, err)
 	}

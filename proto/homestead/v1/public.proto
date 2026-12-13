@@ -708,16 +708,50 @@ service SharesService {
   // its folder: it is a folder, not one where Homestead keeps its own files
   // nor /dev, and the homestead account can list it, and make and remove a
   // file in it. An edit that keeps the node and the folder isn't checked
-  // again. Access: write. InvalidArgument for a field that
-  // breaks its rule, or a node that isn't an approved member; AlreadyExists
-  // for a name another share has, in any case; NotFound for an ID no share
-  // has; FailedPrecondition, with the reason in a few words, when the check
-  // fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
-  // can't write there".
+  // again. Access: write. InvalidArgument for a field that breaks its
+  // rule; AlreadyExists for a name another share has, in any case; NotFound
+  // for an ID no share has; FailedPrecondition, with the reason in a few
+  // words, for a node that isn't an approved member, as "no such node",
+  // "hub1 isn't approved" or "that node left", or when the check fails, as
+  // "hub1 is offline", "no such folder on hub1" or "Homestead can't write
+  // there".
   rpc Save(SharesServiceSaveRequest) returns (SharesServiceSaveResponse);
   // Remove removes a share. Access: write. NotFound for an ID no share has;
   // FailedPrecondition, naming them, while containers use it.
   rpc Remove(SharesServiceRemoveRequest) returns (SharesServiceRemoveResponse);
+  // Browse lists the folders in a folder on a node, for the folder picker
+  // of a share, each with why it can't be a share's folder, by Save's
+  // check, if it can't, and whether the picker may go into it. The node
+  // reads the names in the folder, never what is in a file; a folder whose
+  // path breaks Save's rule is left out. A folder the node can't list is an
+  // answer, saying why, as "no such folder on hub1".
+  // Access: write. InvalidArgument for a path that breaks Save's rule for
+  // one; FailedPrecondition, with the reason in a few words, for a node that
+  // isn't an approved member, as Save says it, or when the node doesn't
+  // answer, as "hub1 is offline".
+  rpc Browse(SharesServiceBrowseRequest) returns (SharesServiceBrowseResponse);
+}
+
+message SharesServiceBrowseRequest {
+  string node_id = 1; // the node the folder is on, an approved member
+  string path = 2; // the folder on that node, as SharesServiceSaveRequest.path
+}
+
+message SharesServiceBrowseResponse {
+  // Why the node can't list the folder, in a few words, as "no such folder
+  // on hub1"; empty when it lists it. A folder it can't list has no other
+  // field set.
+  string unlisted = 1;
+  string problem = 2; // why the folder can't be a share's, in a few words; empty if it can
+  repeated BrowsedFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
+  bool more = 4; // it holds more folders than those listed
+}
+
+// BrowsedFolder is a folder in a folder that SharesService.Browse lists.
+message BrowsedFolder {
+  string name = 1;
+  string problem = 2; // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
+  bool can_open = 3; // the picker may go into it: the node can list it
 }
 
 message SharesServiceSaveRequest {

@@ -75,6 +75,107 @@ func TestOpenDirRefusesTheDataDirectoryByAnyPath(t *testing.T) {
 	}
 }
 
+// Open opens a folder OpenDir refuses, and says why it would: whether the
+// folder only holds the data directory, as a folder picker may go into it,
+// or is it, or lies inside it.
+func TestOpenSaysWhetherAFolderOnlyHoldsIt(t *testing.T) {
+	parent, dir := dataDir(t)
+	for path, want := range map[string]*OwnFolderError{
+		parent:                     {Dir: dir, Holds: true},
+		"/":                        {Dir: dir, Holds: true},
+		dir:                        {Dir: dir},
+		filepath.Join(dir, "keys"): {Dir: dir},
+		t.TempDir():                nil,
+	} {
+		f, err := Open(path, []string{dir})
+		if err != nil {
+			t.Fatalf("Open(%s) = %v", path, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		wantRefusal(t, "Open("+path+")", f.Refusal, want)
+	}
+}
+
+// wantRefusal fails the test unless refusal is want, an own folder's, or
+// nil if want is.
+func wantRefusal(t *testing.T, what string, refusal error, want *OwnFolderError) {
+	t.Helper()
+	own, _ := errors.AsType[*OwnFolderError](refusal)
+	if (own == nil) != (want == nil) || own != nil && *own != *want || own == nil && refusal != nil {
+		t.Errorf("%s refusal = %v, want %+v", what, refusal, want)
+	}
+}
+
+// A folder open for a picker checks each name in it as Check checks its
+// path: a folder by what it is, a link by what it leads to, and a file by
+// the folder.
+func TestFolderChecksTheNamesInIt(t *testing.T) {
+	parent, dir := dataDir(t)
+	if err := errors.Join(
+		os.Mkdir(filepath.Join(parent, "films"), 0o755),
+		os.Symlink(dir, filepath.Join(parent, "toData")),
+		os.WriteFile(filepath.Join(parent, "notes"), nil, 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	own := []string{dir}
+	f := open(t, parent, own)
+	for name, want := range map[string]*OwnFolderError{
+		"homestead": {Dir: dir},
+		"toData":    {Dir: dir},
+		"films":     nil,
+		"notes":     nil,
+	} {
+		wantRefusal(t, "CheckName("+name+")", f.CheckName(name), want)
+	}
+	if err := f.CheckName("gone"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("CheckName of nothing = %v, want fs.ErrNotExist", err)
+	}
+	above := open(t, filepath.Dir(parent), own)
+	wantRefusal(t, "CheckName of the folder that holds the data directory", above.CheckName(filepath.Base(parent)), &OwnFolderError{Dir: dir, Holds: true})
+	if err := open(t, "/", own).CheckName("dev"); !errors.Is(err, ErrDevices) {
+		t.Errorf("CheckName(dev) in / = %v, want ErrDevices", err)
+	}
+}
+
+// A name is looked up in the folder opened, not by the folder's path: a
+// folder put at that path since leaves the answers as they were.
+func TestFolderChecksTheFolderOpened(t *testing.T) {
+	parent, dir := dataDir(t)
+	folder := filepath.Join(parent, "media")
+	if err := os.MkdirAll(filepath.Join(folder, "films"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, folder, []string{dir})
+	if err := errors.Join(
+		os.Rename(folder, filepath.Join(parent, "moved")),
+		os.Mkdir(folder, 0o755),
+		os.Symlink(dir, filepath.Join(folder, "films")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CheckName("films"); err != nil {
+		t.Errorf("CheckName(films) after the folder moved = %v, want the folder opened's films, which is no own folder", err)
+	}
+}
+
+// open opens the folder at path for a picker until the test ends.
+func open(t *testing.T, path string, own []string) *Folder {
+	t.Helper()
+	f, err := Open(path, own)
+	if err != nil {
+		t.Fatalf("Open(%s) = %v", path, err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f
+}
+
 // On a file system that ignores case, the data directory in another case is
 // the data directory.
 func TestOpenDirRefusesTheDataDirectoryInAnotherCase(t *testing.T) {
@@ -133,7 +234,7 @@ func TestOpenDirRefusesDev(t *testing.T) {
 // folder 0700 for an account of its own. The folder here shuts out its
 // owner, as one of another account's shuts out the homestead account. A
 // share needs to read its folder, so OpenDir can't open it.
-func TestCheckSourceOfAFolderThatCantBeSearched(t *testing.T) {
+func TestCheckOfAFolderThatCantBeSearched(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root searches any folder: the test needs an account the folder shuts out")
 	}
@@ -143,8 +244,8 @@ func TestCheckSourceOfAFolderThatCantBeSearched(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o700) })
-	if err := CheckSource(locked, []string{dir}); err != nil {
-		t.Errorf("CheckSource of a folder the account can't search = %v, want nil", err)
+	if err := Check(locked, []string{dir}); err != nil {
+		t.Errorf("Check of a folder the account can't search = %v, want nil", err)
 	}
 	if err := checkDir(t, locked, []string{dir}); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("OpenDir of a folder the account can't read = %v, want %v", err, fs.ErrPermission)
@@ -163,8 +264,8 @@ func TestOpenDirLeavesAFolderHoldingALinkToIt(t *testing.T) {
 	if err := checkDir(t, folder, []string{dir}); err != nil {
 		t.Errorf("OpenDir of a folder holding a link to the data directory = %v, want nil", err)
 	}
-	if err := CheckSource(folder, []string{dir}); err != nil {
-		t.Errorf("CheckSource of a folder holding a link to the data directory = %v, want nil", err)
+	if err := Check(folder, []string{dir}); err != nil {
+		t.Errorf("Check of a folder holding a link to the data directory = %v, want nil", err)
 	}
 }
 
@@ -207,7 +308,7 @@ func TestOpenDirLeavesADataDirectoryThatIsntThere(t *testing.T) {
 
 // A bind source is checked through its symbolic links: a folder as OpenDir
 // checks it, and a file by the folder it is in.
-func TestCheckSource(t *testing.T) {
+func TestCheck(t *testing.T) {
 	parent, dir := dataDir(t)
 	links := t.TempDir()
 	for link, target := range map[string]string{"dir": dir, "key": filepath.Join(dir, "node.key"), "parent": parent} {
@@ -221,19 +322,19 @@ func TestCheckSource(t *testing.T) {
 	}
 	own := []string{dir}
 	for _, name := range []string{"dir", "key", "parent"} {
-		wantOwn(t, "a link to "+name, CheckSource(filepath.Join(links, name), own), dir)
+		wantOwn(t, "a link to "+name, Check(filepath.Join(links, name), own), dir)
 	}
 	for _, path := range []string{links, elsewhere} {
-		if err := CheckSource(path, own); err != nil {
-			t.Errorf("CheckSource(%s) = %v, want nil", path, err)
+		if err := Check(path, own); err != nil {
+			t.Errorf("Check(%s) = %v, want nil", path, err)
 		}
 	}
-	if err := CheckSource(filepath.Join(links, "missing"), own); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("CheckSource of nothing = %v, want %v", err, os.ErrNotExist)
+	if err := Check(filepath.Join(links, "missing"), own); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Check of nothing = %v, want %v", err, os.ErrNotExist)
 	}
 	if _, err := os.Stat("/dev/null"); err == nil {
-		if err := CheckSource("/dev/null", own); !errors.Is(err, ErrDevices) {
-			t.Errorf("CheckSource(/dev/null) = %v, want %v", err, ErrDevices)
+		if err := Check("/dev/null", own); !errors.Is(err, ErrDevices) {
+			t.Errorf("Check(/dev/null) = %v, want %v", err, ErrDevices)
 		}
 	}
 }
