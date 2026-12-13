@@ -426,7 +426,7 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 		if wait != "" {
 			return nil, wait
 		}
-		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: share, Subfolder: r.Sub})
+		m.Remote = append(m.Remote, &pb.StorageRemote{Path: r.Path, Share: share})
 	}
 	return m, ""
 }

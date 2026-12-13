@@ -247,7 +247,7 @@ func MountPoint(dir, container, path string) string {
 func SharesDir(dir string) string { return filepath.Join(dir, sharesDir) }
 
 // ShareMountPoint is where the storage-client, in dir, mounts the share whose
-// ID is id, once for every container that uses it: each binds its subfolder.
+// ID is id, once for every container that uses it: each binds it.
 func ShareMountPoint(dir, id string) string { return filepath.Join(SharesDir(dir), id) }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.

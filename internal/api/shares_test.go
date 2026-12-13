@@ -392,7 +392,7 @@ func TestRemoveRemovesAShare(t *testing.T) {
 
 // remoteFile is a container with a Remote folder of the share id at /media.
 func remoteFile(id string) string {
-	return "[Homestead]\nRemote=" + id + "/Movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
+	return "[Homestead]\nRemote=" + id + ":/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
 }
 
 // A container names a share that exists, which the view says it uses; a
@@ -454,14 +454,14 @@ func TestFieldsCarryRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := resp.GetFields().GetRemote()
-	if len(got) != 1 || got[0].GetShareId() != id || got[0].GetSubfolder() != "Movies" || got[0].GetPath() != "/media" {
-		t.Fatalf("FieldsFromFile's Remote folders = %v, want Movies at /media", got)
+	if len(got) != 1 || got[0].GetShareId() != id || got[0].GetPath() != "/media" {
+		t.Fatalf("FieldsFromFile's Remote folders = %v, want the share at /media", got)
 	}
 	made, err := w.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: resp.GetFields()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(made.GetFile(), "Remote="+id+"/Movies:/media\n") {
+	if !strings.Contains(made.GetFile(), "Remote="+id+":/media\n") {
 		t.Errorf("FileFromFields = %q, want the Remote line", made.GetFile())
 	}
 }

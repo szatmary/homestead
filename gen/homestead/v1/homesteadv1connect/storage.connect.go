@@ -448,8 +448,8 @@ type StorageClientServiceClient interface {
 	// other nodes of its list at the mirrors' latest addresses.
 	//
 	//   Refusal                                                Code
-	//   a container name, path, share, subfolder or mirror     InvalidArgument
-	//     isn't valid, a mount names no path or one twice, a
+	//   a container name, path, share or mirror isn't         InvalidArgument
+	//     valid, a mount names no path or one twice, a
 	//     container has two mounts, or a share is given two
 	//     ways
 	//   the client is stopping                                 Unavailable
@@ -525,8 +525,8 @@ type StorageClientServiceHandler interface {
 	// other nodes of its list at the mirrors' latest addresses.
 	//
 	//   Refusal                                                Code
-	//   a container name, path, share, subfolder or mirror     InvalidArgument
-	//     isn't valid, a mount names no path or one twice, a
+	//   a container name, path, share or mirror isn't         InvalidArgument
+	//     valid, a mount names no path or one twice, a
 	//     container has two mounts, or a share is given two
 	//     ways
 	//   the client is stopping                                 Unavailable

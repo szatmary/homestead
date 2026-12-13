@@ -648,14 +648,14 @@ func TestFieldsDevicesRoundTrip(t *testing.T) {
 // line each, and written into a new file.
 func TestFieldsRemoteRoundTrip(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
-	const file = "[Homestead]\nCopies=1\nRemote=" + share + "/Movies:/movies\n# keep\n\n[Container]\nImage=r.io/x\n"
+	const file = "[Homestead]\nCopies=1\nRemote=" + share + ":/movies\n# keep\n\n[Container]\nImage=r.io/x\n"
 	f, _, err := FieldsFromFile([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	movies := Remote{Share: share, Sub: "Movies", Path: "/movies"}
+	movies := Remote{Share: share, Path: "/movies"}
 	if !reflect.DeepEqual(f.Remote, []Remote{movies}) {
-		t.Fatalf("fields = %+v; want the Remote folder of Movies", f)
+		t.Fatalf("fields = %+v; want the share's Remote folder at /movies", f)
 	}
 	edit := func(remote ...Remote) string {
 		g := f
@@ -670,7 +670,7 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 		t.Errorf("no change: got %q", got)
 	}
 	whole := Remote{Share: share, Path: "/media"}
-	want := "[Homestead]\nCopies=1\nRemote=" + share + "/Movies:/movies\nRemote=" + share + ":/media\n# keep\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\nCopies=1\nRemote=" + share + ":/movies\nRemote=" + share + ":/media\n# keep\n\n[Container]\nImage=r.io/x\n"
 	if got := edit(movies, whole); got != want {
 		t.Errorf("a folder added: got %q; want %q", got, want)
 	}
@@ -687,9 +687,8 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 	}
 	for name, bad := range map[string][]Remote{
 		"no share ID":       {{Share: "media", Path: "/media"}},
-		"a path twice":      {whole, {Share: share, Sub: "Movies", Path: "/media"}},
+		"a path twice":      {whole, {Share: share, Path: "/media"}},
 		"the path of Local": {{Share: share, Path: "/config"}},
-		"a bad folder":      {{Share: share, Sub: "a/../b", Path: "/media"}},
 		"a relative path":   {{Share: share, Path: "media"}},
 	} {
 		g.Remote = bad

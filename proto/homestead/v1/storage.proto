@@ -352,8 +352,8 @@ service StorageClientService {
   // other nodes of its list at the mirrors' latest addresses.
   //
   //   Refusal                                                Code
-  //   a container name, path, share, subfolder or mirror     InvalidArgument
-  //     isn't valid, a mount names no path or one twice, a
+  //   a container name, path, share or mirror isn't         InvalidArgument
+  //     valid, a mount names no path or one twice, a
   //     container has two mounts, or a share is given two
   //     ways
   //   the client is stopping                                 Unavailable
@@ -485,13 +485,13 @@ message StorageSyncedPosition {
   uint64 log_number = 5; // of the log: 1 for the owner's first of the generation, and one more for each it begins after
 }
 
-// StorageRemote is a Remote folder: a share's folder at a path in the
+// StorageRemote is a Remote folder: a whole share at a path in the
 // container.
 message StorageRemote {
-  reserved 2;
+  reserved 2, 3;
+  reserved "subfolder";
   string path = 1; // in the container
   StorageShare share = 4;
-  string subfolder = 3; // in the share; empty for the whole share
 }
 
 // StorageShareProblem is why a mount can't use a share now.

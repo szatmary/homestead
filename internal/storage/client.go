@@ -37,8 +37,8 @@ import (
 // tells it, with Sync on its socket, each container's folders. The client
 // mounts each Local folder with FUSE at its mount point (mount.go), and each
 // share the containers use once, at the share's mount point (sharemount.go):
-// a container's file binds the mount point of each Local folder, and the
-// subfolder of each share it uses. Every file operation passes through the
+// a container's file binds the mount point of each Local folder, and of
+// each share it uses. Every file operation passes through the
 // FUSE layer (fuse.go) to a backend, its fileServer: for a Local folder, a
 // folder in the data directory (folder); for a Synced folder, this node's
 // copy, whose changing calls are logged and streamed to the other nodes of
@@ -415,8 +415,8 @@ func sameFolder(a, b wantedFolder) bool {
 }
 
 // sameMount reports whether what is mounted for a serves b too: the same
-// Local folder, the same share's same subfolder, or the same Synced folder
-// of the same generation, whose mirrors the mount takes as they change
+// Local folder, the same share, or the same Synced folder of the same
+// generation, whose mirrors the mount takes as they change
 // (mirroredFolder.setMirrors). Whether the share's mount serves it is the
 // share's to say (shareMount.want).
 func sameMount(a, b wantedFolder) bool {
@@ -425,7 +425,7 @@ func sameMount(a, b wantedFolder) bool {
 	}
 	switch {
 	case a.remote != nil:
-		return a.remote.GetShare().GetId() == b.remote.GetShare().GetId() && a.remote.GetSubfolder() == b.remote.GetSubfolder()
+		return a.remote.GetShare().GetId() == b.remote.GetShare().GetId()
 	case a.synced != nil:
 		return a.synced.GetGeneration() == b.synced.GetGeneration()
 	}
@@ -433,9 +433,8 @@ func sameMount(a, b wantedFolder) bool {
 }
 
 // checkMount returns m, checked: a container name, and its folders' paths in
-// the container, each once, each Remote folder's share and subfolder by
-// the rules of shares and quadlet, and its Synced folders' generation and
-// mirrors (checkSynced).
+// the container, each once, each Remote folder's share by the rules of
+// shares, and its Synced folders' generation and mirrors (checkSynced).
 func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	invalid := func(format string, args ...any) (wantedMount, error) {
 		return wantedMount{}, connect.Errorf(connect.CodeInvalidArgument, "storage: "+format, args...)
@@ -479,8 +478,7 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 // checkRemote returns why r is no Remote folder, or nil: its share needs a
 // canonical ID, a name by the rules of shares, a node's canonical ID and
 // name, and either its folder, by the rules of shares, or its node's
-// address (transport.ParseNodeAddr); its subfolder, if any, follows
-// quadlet.CheckSubfolder.
+// address (transport.ParseNodeAddr).
 func checkRemote(r *pb.StorageRemote) error {
 	sh := r.GetShare()
 	if err := checkCanonical("the share's ID", sh.GetId()); err != nil {
@@ -506,9 +504,6 @@ func checkRemote(r *pb.StorageRemote) error {
 		}
 	default:
 		return errors.New("the share has neither a folder nor an address")
-	}
-	if sub := r.GetSubfolder(); sub != "" {
-		return quadlet.CheckSubfolder(sub)
 	}
 	return nil
 }

@@ -86,10 +86,10 @@ const hubID = "3e5f8a2c-9d14-4b6e-8f07-1a2b3c4d5e6f"
 // that make no node of it.
 const miniID = "8c1d4e7f-2a5b-4c9d-a0e3-6f2b8d1c5a49"
 
-// remoteFolder is a Remote folder at path in the container: the subfolder
-// sub of share Media, on node hub1, at hub1.local:7443.
-func remoteFolder(path, sub string) *pb.StorageRemote {
-	return &pb.StorageRemote{Path: path, Subfolder: sub, Share: &pb.StorageShare{
+// remoteFolder is a Remote folder at path in the container: share Media,
+// on node hub1, at hub1.local:7443.
+func remoteFolder(path string) *pb.StorageRemote {
+	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
 		Id: mediaID, Name: "Media", NodeId: hubID, NodeName: "hub1", At: &pb.StorageShare_Address{Address: "hub1.local:7443"},
 	}}
 }

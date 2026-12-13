@@ -822,7 +822,7 @@ describe("WorkloadEditor", () => {
       expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
     });
 
-    it("keeps a folder on a share's subfolder, which the next file carries", async () => {
+    it("keeps a folder on a share, which the next file carries", async () => {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       const view = viewOf();
       view.shares = [MEDIA];
@@ -830,16 +830,13 @@ describe("WorkloadEditor", () => {
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
       expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
-      expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
       await fireEvent.input(folderBox(1), { target: { value: "/media" } });
       await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: MEDIA_ID } });
-      expect(screen.getByLabelText("Folder 1 in the share").getAttribute("placeholder")).toBe("Subfolder (optional)");
-      await fireEvent.input(screen.getByLabelText("Folder 1 in the share"), { target: { value: "movies" } });
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
         local: [],
-        remote: [{ shareId: MEDIA_ID, subfolder: "movies", path: "/media" }],
+        remote: [{ shareId: MEDIA_ID, path: "/media" }],
       });
     });
 

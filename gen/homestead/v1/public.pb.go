@@ -4101,7 +4101,7 @@ type WorkloadFields struct {
 	Failover      Failover        `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"`
 	Devices       []string        `protobuf:"bytes,12,rep,name=devices,proto3" json:"devices,omitempty"` // the shared devices it uses, by name, as its Device= lines give them
 	Local         []string        `protobuf:"bytes,13,rep,name=local,proto3" json:"local,omitempty"`     // the paths in the container of its Local folders: a folder on the node each copy runs on
-	Remote        []*RemoteFolder `protobuf:"bytes,14,rep,name=remote,proto3" json:"remote,omitempty"`   // its Remote folders: a share's folder, in the order of its Remote= lines
+	Remote        []*RemoteFolder `protobuf:"bytes,14,rep,name=remote,proto3" json:"remote,omitempty"`   // its Remote folders: a whole share each, in the order of its Remote= lines
 	Synced        []string        `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`   // the paths in the container of its Synced folders: each kept the same on every node of its list
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4221,12 +4221,11 @@ func (x *WorkloadFields) GetSynced() []string {
 	return nil
 }
 
-// RemoteFolder is a folder of a share at a path in a container, as a
-// Remote= line gives it.
+// RemoteFolder is a whole share at a path in a container, as a Remote= line
+// gives it.
 type RemoteFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // the share's ID
-	Subfolder     string                 `protobuf:"bytes,2,opt,name=subfolder,proto3" json:"subfolder,omitempty"`            // the folder in the share, with "/" between its names; empty for the whole share
 	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                      // the path in the container
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4265,13 +4264,6 @@ func (*RemoteFolder) Descriptor() ([]byte, []int) {
 func (x *RemoteFolder) GetShareId() string {
 	if x != nil {
 		return x.ShareId
-	}
-	return ""
-}
-
-func (x *RemoteFolder) GetSubfolder() string {
-	if x != nil {
-		return x.Subfolder
 	}
 	return ""
 }
@@ -6447,11 +6439,10 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05local\x18\r \x03(\tR\x05local\x122\n" +
 	"\x06remote\x18\x0e \x03(\v2\x1a.homestead.v1.RemoteFolderR\x06remote\x12\x16\n" +
 	"\x06synced\x18\x0f \x03(\tR\x06syncedJ\x04\b\x05\x10\x06J\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\tplacementR\fpaired_pathsR\vpaired_node\"[\n" +
+	"\x10\vJ\x04\b\v\x10\fR\tplacementR\fpaired_pathsR\vpaired_node\"N\n" +
 	"\fRemoteFolder\x12\x19\n" +
-	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x1c\n" +
-	"\tsubfolder\x18\x02 \x01(\tR\tsubfolder\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"g\n" +
+	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04pathJ\x04\b\x02\x10\x03R\tsubfolder\"g\n" +
 	"\x0fWorkloadSetting\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\rR\x04line\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x10\n" +

@@ -1,11 +1,9 @@
 package quadlet
 
 import (
-	"errors"
 	"fmt"
 	"path"
 	"strings"
-	"unicode"
 
 	"github.com/coreos/go-systemd/v22/unit"
 	"github.com/google/uuid"
@@ -15,7 +13,7 @@ import (
 const maxNameBytes = 255
 
 // folderLine is one Local=, Remote= or Synced= line: the path in the
-// container it gives a folder, and for Remote=, the share's folder.
+// container it gives a folder, and for Remote=, the share.
 type folderLine struct {
 	path   string
 	line   int
@@ -23,66 +21,29 @@ type folderLine struct {
 	synced bool    // a Synced= line
 }
 
-// Remote is a Remote folder: the folder Sub of the share whose ID is Share,
-// the whole share when Sub is "", at Path in the container. Its line is
-// Remote=<share ID>[/<Sub>]:<Path>.
+// Remote is a Remote folder: the whole share whose ID is Share, at Path in
+// the container. Its line is Remote=<share ID>:<Path>.
 type Remote struct {
-	Share, Sub, Path string
+	Share, Path string
 }
 
 // String is the value of the folder's Remote= line.
-func (r Remote) String() string {
-	source := r.Share
-	if r.Sub != "" {
-		source += "/" + r.Sub
-	}
-	return source + ":" + r.Path
-}
+func (r Remote) String() string { return r.Share + ":" + r.Path }
 
 // parseRemote returns the folder a Remote= line's value gives, or why it
 // gives none.
 func parseRemote(value string) (Remote, string) {
-	source, p, ok := strings.Cut(value, ":")
+	share, p, ok := strings.Cut(value, ":")
 	if !ok {
-		return Remote{}, fmt.Sprintf("Remote=%s: write <share ID>[/<folder>]:<path>", value)
+		return Remote{}, fmt.Sprintf("Remote=%s: write <share ID>:<path>", value)
 	}
-	share, sub, _ := strings.Cut(source, "/")
 	if id, err := uuid.Parse(share); err != nil || id.String() != share {
 		return Remote{}, fmt.Sprintf("Remote=%s: %q is not a share ID", value, share)
-	}
-	if source != share {
-		if err := CheckSubfolder(sub); err != nil {
-			return Remote{}, fmt.Sprintf("Remote=%s: %v", value, err)
-		}
 	}
 	if message := checkFolderPath("Remote="+value, p); message != "" {
 		return Remote{}, message
 	}
-	return Remote{Share: share, Sub: sub, Path: p}, ""
-}
-
-// CheckSubfolder returns an error unless sub names a folder in a share:
-// names joined by "/", none empty, "." or "..", each of at most 255 bytes,
-// with no control character and no colon, which would end the folder in its
-// Remote= line, and in the Volume= line that binds it from the share's
-// mount point. Nor does it hold % or $, which systemd expands in that
-// Volume= line's value.
-func CheckSubfolder(sub string) error {
-	for name := range strings.SplitSeq(sub, "/") {
-		switch {
-		case name == "" || name == "." || name == "..":
-			return fmt.Errorf("the folder %q has an empty, . or .. name", sub)
-		case len(name) > maxNameBytes:
-			return fmt.Errorf("the folder %q has a name over %d bytes", sub, maxNameBytes)
-		case strings.ContainsFunc(name, unicode.IsControl):
-			return errors.New("the folder has a control character")
-		case strings.Contains(name, ":"):
-			return fmt.Errorf("the folder %q has a colon", sub)
-		case strings.ContainsAny(name, "%$"):
-			return fmt.Errorf("the folder %q has a %% or $, which systemd would expand", sub)
-		}
-	}
-	return nil
+	return Remote{Share: share, Path: p}, ""
 }
 
 // mount is a place a [Container] line mounts something in the container.

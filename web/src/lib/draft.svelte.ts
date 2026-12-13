@@ -45,12 +45,10 @@ export const LOCAL = "local";
 export const SYNCED = "synced";
 
 // A folder: its path in the container, and where it is kept: LOCAL, SYNCED,
-// or the ID of the share whose subfolder keeps it (a Remote folder).
+// or the ID of the whole share that keeps it (a Remote folder).
 export interface FormFolder {
   path: string;
   keptOn: string;
-  // For a Remote folder, the folder in the share; empty for the whole share.
-  subfolder: string;
 }
 
 // Whether the folder is kept on a share.
@@ -114,9 +112,9 @@ export function formOf(fields: WorkloadFields): FormFields {
     nodes: [...fields.nodes],
     failover: fields.failover,
     folders: [
-      ...fields.local.map((path) => ({ path, keptOn: LOCAL, subfolder: "" })),
-      ...fields.remote.map((r) => ({ path: r.path, keptOn: r.shareId, subfolder: r.subfolder })),
-      ...fields.synced.map((path) => ({ path, keptOn: SYNCED, subfolder: "" })),
+      ...fields.local.map((path) => ({ path, keptOn: LOCAL })),
+      ...fields.remote.map((r) => ({ path: r.path, keptOn: r.shareId })),
+      ...fields.synced.map((path) => ({ path, keptOn: SYNCED })),
     ],
     devices: [...fields.devices],
   };
@@ -167,7 +165,7 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
     local: form.folders.filter((f) => f.keptOn === LOCAL).map((f) => f.path),
-    remote: form.folders.filter(isRemote).map((f) => ({ shareId: f.keptOn, subfolder: f.subfolder, path: f.path })),
+    remote: form.folders.filter(isRemote).map((f) => ({ shareId: f.keptOn, path: f.path })),
     synced: form.folders.filter((f) => f.keptOn === SYNCED).map((f) => f.path),
     devices: [...form.devices],
   });
@@ -298,7 +296,7 @@ export class WorkloadDraft {
     const added = paths.filter((path) => !kept.some((f) => f.path === path));
     this.#offered = added;
     if (kept.length === this.form.folders.length && added.length === 0) return;
-    this.form.folders = [...kept, ...added.map((path) => ({ path, keptOn: LOCAL, subfolder: "" }))];
+    this.form.folders = [...kept, ...added.map((path) => ({ path, keptOn: LOCAL }))];
     this.formEdited();
   }
 

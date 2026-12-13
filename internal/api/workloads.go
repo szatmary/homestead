@@ -663,7 +663,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Synced:   f.GetSynced(),
 	}
 	for _, r := range f.GetRemote() {
-		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Sub: r.GetSubfolder(), Path: r.GetPath()})
+		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Path: r.GetPath()})
 	}
 	if !f.GetAllNodes() {
 		switch f.GetFailover() {
@@ -707,7 +707,7 @@ func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}
 	for _, r := range f.Remote {
-		out.Remote = append(out.Remote, &pb.RemoteFolder{ShareId: r.Share, Subfolder: r.Sub, Path: r.Path})
+		out.Remote = append(out.Remote, &pb.RemoteFolder{ShareId: r.Share, Path: r.Path})
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})

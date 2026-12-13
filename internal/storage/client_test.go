@@ -138,7 +138,7 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		"no path":        func(m *pb.StorageMount) { m.Local = nil },
 		"a path twice":   func(m *pb.StorageMount) { m.Local = []string{"/data", "/data"} },
 		"a path Local and Remote": func(m *pb.StorageMount) {
-			m.Remote = []*pb.StorageRemote{remoteFolder("/data", "")}
+			m.Remote = []*pb.StorageRemote{remoteFolder("/data")}
 		},
 		"a path Local and Synced": func(m *pb.StorageMount) {
 			m.Synced = &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}
@@ -182,38 +182,35 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, PreviousGone: true}
 		},
 		"a Remote path media/": func(m *pb.StorageMount) {
-			m.Remote = []*pb.StorageRemote{remoteFolder("/media/", "")}
-		},
-		"a Remote subfolder ..": func(m *pb.StorageMount) {
-			m.Remote = []*pb.StorageRemote{remoteFolder("/media", "movies/..")}
+			m.Remote = []*pb.StorageRemote{remoteFolder("/media/")}
 		},
 		"a share with no ID": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.Id = ""
 			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a share with no node": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.NodeId = ""
 			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a share whose node has no name": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.NodeName = ""
 			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a share nowhere": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.At = nil
 			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a share at hub1": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.At = &pb.StorageShare_Address{Address: "hub1"}
 			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a share in folder srv/media": func(m *pb.StorageMount) {
-			r := remoteFolder("/media", "")
+			r := remoteFolder("/media")
 			r.Share.At = &pb.StorageShare_Folder{Folder: "srv/media"}
 			m.Remote = []*pb.StorageRemote{r}
 		},
@@ -225,10 +222,10 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 	}
 	_, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{localMount("/data"), localMount("/logs")}})
 	wantCode(t, "Sync of a container twice", err, connect.CodeInvalidArgument)
-	renamed := remoteFolder("/media", "")
+	renamed := remoteFolder("/media")
 	renamed.Share.Name = "Films"
 	_, err = client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{
-		{Container: "web", Remote: []*pb.StorageRemote{remoteFolder("/media", "")}},
+		{Container: "web", Remote: []*pb.StorageRemote{remoteFolder("/media")}},
 		{Container: "tv", Remote: []*pb.StorageRemote{renamed}},
 	}})
 	wantCode(t, "Sync of a share given two ways", err, connect.CodeInvalidArgument)
@@ -266,7 +263,7 @@ func TestReadyKeepsReadySinceUnlessMountedAnew(t *testing.T) {
 // saying so, with the share's problem.
 func TestRemoteFolderWaitsForItsShare(t *testing.T) {
 	client := runClient(t, shortDir(t), failingDialer{})
-	m := &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{remoteFolder("/media", "movies")}}
+	m := &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{remoteFolder("/media")}}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, m)
 	if got.GetDetail() != "hub1 is offline" {
 		t.Errorf("detail %q, want \"hub1 is offline\"", got.GetDetail())
@@ -286,7 +283,7 @@ func TestShareOnThisNodeNeverReachesItsOwnFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := runClient(t, dir, failingDialer{})
-	r := remoteFolder("/media", "movies")
+	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
 	if got.GetDetail() != "Homestead's own folder" {
@@ -303,7 +300,7 @@ func TestStatusAnswersWithoutASync(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := runClient(t, dir, failingDialer{})
-	r := remoteFolder("/media", "movies")
+	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
 	syncMounts(t, client, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
 	var got *pb.StorageMountStatus
@@ -325,9 +322,9 @@ func TestStatusAnswersWithoutASync(t *testing.T) {
 // that asks for it never answers READY before it is mounted; a share's new
 // address, used as it is next mounted, doesn't.
 func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
-	media := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	media := wantedFolder{path: "/media", remote: remoteFolder("/media")}
 	m := &mount{wake: make(chan struct{}, 1), folders: []wantedFolder{media}, st: &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY}}
-	moved := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	moved := wantedFolder{path: "/media", remote: remoteFolder("/media")}
 	moved.remote.Share.At = &pb.StorageShare_Address{Address: "hub1.local:7444"}
 	m.want(wantedMount{folders: []wantedFolder{moved}})
 	if got := m.status().GetState(); got != pb.StorageMountState_STORAGE_MOUNT_STATE_READY {
@@ -345,27 +342,27 @@ func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
 func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	local := func(folder string) *pb.StorageShare {
-		sh := remoteFolder("/media", "").GetShare()
+		sh := remoteFolder("/media").GetShare()
 		sh.At = &pb.StorageShare_Folder{Folder: folder}
 		return sh
 	}
-	renamed := remoteFolder("/media", "").GetShare()
+	renamed := remoteFolder("/media").GetShare()
 	renamed.Name, renamed.NodeName, renamed.At = "Films", "hub2", &pb.StorageShare_Address{Address: "hub1.local:7444"}
-	moved := remoteFolder("/media", "").GetShare()
+	moved := remoteFolder("/media").GetShare()
 	moved.NodeId = uuid.NewString()
-	readOnly := remoteFolder("/media", "").GetShare()
+	readOnly := remoteFolder("/media").GetShare()
 	readOnly.ReadOnly = true
 	for _, tc := range []struct {
 		what     string
 		from, to *pb.StorageShare
 		want     bool
 	}{
-		{"a new name and address", remoteFolder("/media", "").GetShare(), renamed, true},
-		{"another node", remoteFolder("/media", "").GetShare(), moved, false},
+		{"a new name and address", remoteFolder("/media").GetShare(), renamed, true},
+		{"another node", remoteFolder("/media").GetShare(), moved, false},
 		{"another folder on this node", local("/srv/media"), local("/srv/films"), false},
-		{"the share come to this node", remoteFolder("/media", "").GetShare(), local("/srv/media"), false},
-		{"the share turned read only", remoteFolder("/media", "").GetShare(), readOnly, false},
-		{"the share turned writable", readOnly, remoteFolder("/media", "").GetShare(), false},
+		{"the share come to this node", remoteFolder("/media").GetShare(), local("/srv/media"), false},
+		{"the share turned read only", remoteFolder("/media").GetShare(), readOnly, false},
+		{"the share turned writable", readOnly, remoteFolder("/media").GetShare(), false},
 	} {
 		if got := c.newShareMount(tc.from).want(tc.to); got != tc.want {
 			t.Errorf("want of %s = %v, want %v", tc.what, got, tc.want)
@@ -377,7 +374,7 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 // them since, or the mount of their share has been released: its new folder
 // isn't mounted yet, or its share's mount is going.
 func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
-	media := wantedFolder{path: "/media", remote: remoteFolder("/media", "movies")}
+	media := wantedFolder{path: "/media", remote: remoteFolder("/media")}
 	for change, do := range map[string]func(m *mount){
 		"a folder is wanted":    func(m *mount) { m.want(wantedMount{folders: []wantedFolder{media, {path: "/logs"}}}) },
 		"its share is released": func(m *mount) { m.sharesLeft([]string{media.remote.GetShare().GetId()}) },
@@ -398,7 +395,7 @@ func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
 // a session opened meanwhile isn't given to the containers.
 func TestShareLeftKeepsNoSessionOpenedBefore(t *testing.T) {
 	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
-	s := c.newShareMount(remoteFolder("/media", "movies").GetShare())
+	s := c.newShareMount(remoteFolder("/media").GetShare())
 	gen := s.status().gen
 	s.leave()
 	s.set(gen, shareState{files: &remoteShare{}, gen: gen + 1})
