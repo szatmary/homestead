@@ -37,6 +37,7 @@ type Fields struct {
 	Devices  []string // the shares it names in Device=, in order
 	Local    []string // the paths of its Local folders, in order
 	Remote   []Remote // its Remote folders, in order
+	Synced   []string // the paths of its Synced folders, in order
 }
 
 // Setting is one line only in the file.
@@ -74,6 +75,7 @@ type homesteadLines struct {
 	devices  []int // every Device= line
 	local    []int // every Local= line
 	remote   []int // every Remote= line
+	synced   []int // every Synced= line
 }
 
 type modelPort struct {
@@ -97,7 +99,7 @@ func readModel(file []byte) (*model, error) {
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
-	m.fields.Local, m.fields.Remote = def.Local, def.Remote
+	m.fields.Local, m.fields.Remote, m.fields.Synced = def.Local, def.Remote, def.Synced
 	for i, l := range lines {
 		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
 			m.homestead.header = i
@@ -110,8 +112,7 @@ func readModel(file []byte) (*model, error) {
 		}
 		switch {
 		case l.section == homesteadSection:
-			// Its keys are modelled, but Synced=, which the form doesn't
-			// show, and so keeps as it is; checkFile refuses any other.
+			// Its keys are modelled; checkFile refuses any other.
 			m.homestead.last = i
 			switch l.key {
 			case "Copies":
@@ -126,6 +127,8 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.local = append(m.homestead.local, i)
 			case "Remote":
 				m.homestead.remote = append(m.homestead.remote, i)
+			case "Synced":
+				m.homestead.synced = append(m.homestead.synced, i)
 			}
 		case l.section != containerSection:
 			setting()
@@ -279,6 +282,9 @@ func checkFields(f Fields) error {
 	for _, r := range f.Remote {
 		oneLine("a Remote folder", r.String())
 	}
+	for _, p := range f.Synced {
+		oneLine("a Synced path", p)
+	}
 	checkDeviceFields(f, add)
 	checkFolderFields(f, add)
 	for _, p := range f.Ports {
@@ -313,8 +319,9 @@ func checkDeviceFields(f Fields, add func(format string, args ...any)) {
 	}
 }
 
-// checkFolderFields reports what is wrong with f's Local and Remote
-// folders, as Check finds it in their lines.
+// checkFolderFields reports what is wrong with f's Local, Remote and Synced
+// folders, as Check finds it in their lines, and with its placement for a
+// Synced folder (syncedProblems).
 func checkFolderFields(f Fields, add func(format string, args ...any)) {
 	var p placementReader
 	for _, path := range f.Local {
@@ -326,6 +333,20 @@ func checkFolderFields(f Fields, add func(format string, args ...any)) {
 		if problem, bad := p.readRemote(line{value: r.String()}); bad {
 			add("%s", problem.Message)
 		}
+	}
+	for _, path := range f.Synced {
+		if problem, bad := p.readSynced(line{value: path}); bad {
+			add("%s", problem.Message)
+		}
+	}
+	if len(f.Synced) == 0 {
+		return
+	}
+	if f.AllNodes || f.Copies != 1 {
+		add("%s", syncedOneCopy)
+	}
+	if len(withoutDuplicates(f.Nodes)) < 2 {
+		add("%s", syncedTwoNodes)
 	}
 }
 
@@ -376,6 +397,9 @@ func newFile(f Fields) []byte {
 	for _, r := range f.Remote {
 		b.WriteString(remoteLine(r.String()) + "\n")
 	}
+	for _, p := range f.Synced {
+		b.WriteString(syncedLine(p) + "\n")
+	}
 	b.WriteString("\n[Container]\nImage=" + f.Image + "\n")
 	if f.Command != "" {
 		b.WriteString("Exec=" + f.Command + "\n")
@@ -403,6 +427,8 @@ func deviceLine(name string) string { return "Device=" + name }
 func localLine(p string) string { return "Local=" + p }
 
 func remoteLine(value string) string { return "Remote=" + value }
+
+func syncedLine(p string) string { return "Synced=" + p }
 
 func nodesLine(f Fields) string { return "Nodes=" + strings.Join(f.Nodes, " ") }
 
@@ -537,6 +563,7 @@ func (m *model) editHomestead(e *editor, f Fields) {
 		remotes[i] = r.String()
 	}
 	added = append(added, m.editLines(e, h.remote, remotes, remoteLine)...)
+	added = append(added, m.editLines(e, h.synced, f.Synced, syncedLine)...)
 	e.addToHomestead(h.header, h.last, added)
 }
 

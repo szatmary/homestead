@@ -4,6 +4,7 @@
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
+  SyncedState,
   TokenScope,
   type DiskMeasurement,
   type GpuUsage,
@@ -156,6 +157,24 @@ export function workloadStateName(state: WorkloadState): string {
       return "offline";
     case WorkloadState.UNSPECIFIED:
       throw new Error("workloadStateName: UNSPECIFIED; the API always sets a state");
+  }
+}
+
+// How a node's copy of a Synced folder stands, in plain words.
+export function syncedStateName(state: SyncedState): string {
+  switch (state) {
+    case SyncedState.IN_SYNC:
+      return "in sync";
+    case SyncedState.BEHIND:
+      return "behind";
+    case SyncedState.CATCHING_UP:
+      return "catching up";
+    case SyncedState.DOWN:
+      return "down";
+    case SyncedState.NOT_SYNCED:
+      return "not synced";
+    case SyncedState.UNSPECIFIED:
+      throw new Error("syncedStateName: UNSPECIFIED; the API always sets a state");
   }
 }
 

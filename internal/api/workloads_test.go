@@ -1263,6 +1263,7 @@ func TestFieldsRoundTrip(t *testing.T) {
 		"two copies, staying": {Image: "r.io/x", Copies: 2, Failover: pb.Failover_FAILOVER_STAY},
 		"all nodes":           {Image: "r.io/x", AllNodes: true, Failover: pb.Failover_FAILOVER_MOVE},
 		"pinned":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE},
+		"synced":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE, Local: []string{"/cache"}, Synced: []string{"/config"}},
 	} {
 		made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
 		if err != nil || len(made.GetProblems()) != 0 {

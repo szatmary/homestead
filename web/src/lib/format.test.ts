@@ -8,6 +8,7 @@ import {
   NodeDiskUsageSchema,
   NodeFactsSchema,
   NodeSchema,
+  SyncedState,
   TokenScope,
   WorkloadPlatformSchema,
   WorkloadProblemSchema,
@@ -39,6 +40,7 @@ import {
   role,
   scopeName,
   secondsUntil,
+  syncedStateName,
   unknownNode,
   upFor,
   version,
@@ -337,6 +339,23 @@ describe("workloadStateName", () => {
 
   it("refuses UNSPECIFIED, which the API never sends", () => {
     expect(() => workloadStateName(WorkloadState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+  });
+});
+
+describe("syncedStateName", () => {
+  it("names each state of a copy in a few words", () => {
+    const states = [
+      SyncedState.IN_SYNC,
+      SyncedState.BEHIND,
+      SyncedState.CATCHING_UP,
+      SyncedState.DOWN,
+      SyncedState.NOT_SYNCED,
+    ];
+    expect(states.map(syncedStateName)).toEqual(["in sync", "behind", "catching up", "down", "not synced"]);
+  });
+
+  it("refuses UNSPECIFIED, which the API never sends", () => {
+    expect(() => syncedStateName(SyncedState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
   });
 });
 

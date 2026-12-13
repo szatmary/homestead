@@ -699,6 +699,79 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 	}
 }
 
+// Synced= lines are a field, as Local= lines are: read in order, edited a
+// line each, and written into a new file, after the Remote= lines.
+func TestFieldsSyncedRoundTrip(t *testing.T) {
+	const file = "[Homestead]\nCopies=1\n" + twoNodes + "Synced=/config\n# keep\n\n[Container]\nImage=r.io/x\n"
+	f, _, err := FieldsFromFile([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.Synced, []string{"/config"}) || f.Local != nil {
+		t.Fatalf("fields = %+v; want the Synced path /config, and no Local one", f)
+	}
+	edit := func(paths ...string) string {
+		g := f
+		g.Synced = paths
+		got, err := FileFromFields(g, []byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if got := edit("/config"); got != file {
+		t.Errorf("no change: got %q", got)
+	}
+	want := "[Homestead]\nCopies=1\n" + twoNodes + "Synced=/config\nSynced=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
+	if got := edit("/config", "/data"); got != want {
+		t.Errorf("a path added: got %q; want %q", got, want)
+	}
+	g := f
+	g.Synced, g.Local = nil, []string{"/config"}
+	got, err := FileFromFields(g, []byte(file))
+	if want := "[Homestead]\nCopies=1\n" + twoNodes + "Local=/config\n# keep\n\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
+		t.Errorf("Synced made Local: got %q, %v; want %q", got, err, want)
+	}
+
+	share := Remote{Share: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70", Path: "/media"}
+	g = Fields{Image: "r.io/x", Copies: 1, Nodes: f.Nodes, Local: []string{"/cache"}, Remote: []Remote{share}, Synced: []string{"/config"}}
+	fresh, err := FileFromFields(g, nil)
+	if want := "[Homestead]\nCopies=1\n" + twoNodes + "Local=/cache\nRemote=" + share.String() + "\nSynced=/config\n\n[Container]\nImage=r.io/x\n"; err != nil || string(fresh) != want {
+		t.Fatalf("new file: got %q, %v; want %q", fresh, err, want)
+	}
+	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Synced, []string{"/config"}) {
+		t.Errorf("new file %q: Check = %+v, %v", fresh, def, err)
+	}
+}
+
+// Fields with a Synced folder are refused as a file with its line is: a
+// path that is no folder's, or one another folder has, and a placement that
+// keeps no copy on two or more nodes, or runs more than one copy.
+func TestCheckFieldsSynced(t *testing.T) {
+	f, _, err := FieldsFromFile([]byte("[Homestead]\n" + twoNodes + "[Container]\nImage=r.io/x\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		edit       func(g *Fields)
+	}{
+		{"a relative path", "Synced=data is not an absolute path", func(g *Fields) { g.Synced = []string{"data"} }},
+		{"a Local folder's path", "/data is a folder twice", func(g *Fields) { g.Local, g.Synced = []string{"/data"}, []string{"/data"} }},
+		{"white space", "a Synced path has white space", func(g *Fields) { g.Synced = []string{"/data "} }},
+		{"two copies", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies = []string{"/data"}, 2 }},
+		{"every node", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies, g.AllNodes = []string{"/data"}, 0, true }},
+		{"one node", "Synced needs two or more nodes", func(g *Fields) { g.Synced, g.Nodes = []string{"/data"}, g.Nodes[:1] }},
+		{"one node twice", "Synced needs two or more nodes", func(g *Fields) { g.Synced, g.Nodes = []string{"/data"}, []string{g.Nodes[0], g.Nodes[0]} }},
+	} {
+		g := f
+		tc.edit(&g)
+		if _, err := FileFromFields(g, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: FileFromFields(%+v) = %v; want a problem saying %q", tc.name, g, err, tc.want)
+		}
+	}
+}
+
 func TestCheckFieldsLocal(t *testing.T) {
 	base := Fields{Image: "r.io/x", Copies: 1}
 	for name, f := range map[string]Fields{

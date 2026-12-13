@@ -366,7 +366,8 @@ var workloadWakes = map[store.Kind]bool{
 // view returns every container, as this node sees them now: the definitions
 // and the leader's assignments from its store, and the state of each copy on
 // its assigned nodes from this node's own report and the latest heartbeats of
-// the others; and every share, with the problems the same reports give.
+// the others, and of each node's copy of its Synced folders (copiesOf); and
+// every share, with the problems the same reports give.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	st, table := s.node.Store(), s.node.Table()
 	nodeList, err := records.Nodes(st)
@@ -394,6 +395,10 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	if err != nil {
 		return nil, err
 	}
+	copies, err := s.newCopySight(nodeList)
+	if err != nil {
+		return nil, err
+	}
 	view := &pb.WorkloadsView{}
 	for _, w := range ws {
 		out, err := workloadOf(w)
@@ -406,6 +411,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 				return nil, err
 			}
 		}
+		out.Synced = copies.copiesOf(w.Name, out.GetFields(), nodes)
 		view.Workloads = append(view.Workloads, out)
 	}
 	if view.Shares, err = sharesView(st, ws, nodes, problems); err != nil {
@@ -653,6 +659,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Nodes:    f.GetNodes(),
 		Devices:  f.GetDevices(),
 		Local:    f.GetLocal(),
+		Synced:   f.GetSynced(),
 	}
 	for _, r := range f.GetRemote() {
 		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Sub: r.GetSubfolder(), Path: r.GetPath()})
@@ -694,7 +701,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

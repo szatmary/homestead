@@ -38,13 +38,24 @@ export interface FormVariable {
   value: string;
 }
 
-// A folder: its path in the container, and where it is kept: on the node it
-// runs on (a Local folder, share empty), or in the subfolder of the share
-// whose ID share is (a Remote folder).
+// Where a folder is kept, besides a share's ID: on the node each copy runs
+// on (a Local folder), or the same on every node of the container's list (a
+// Synced folder). A share's ID is a UUID, which neither is.
+export const LOCAL = "local";
+export const SYNCED = "synced";
+
+// A folder: its path in the container, and where it is kept: LOCAL, SYNCED,
+// or the ID of the share whose subfolder keeps it (a Remote folder).
 export interface FormFolder {
   path: string;
-  share: string;
+  keptOn: string;
+  // For a Remote folder, the folder in the share; empty for the whole share.
   subfolder: string;
+}
+
+// Whether the folder is kept on a share.
+export function isRemote(folder: FormFolder): boolean {
+  return folder.keptOn !== LOCAL && folder.keptOn !== SYNCED;
 }
 
 // The form's fields, as its inputs hold them. A container runs on every
@@ -53,7 +64,7 @@ export interface FormFolder {
 // node is chosen, for when the user chooses a number again, and sends
 // neither. A container read on every node holds the failover the server
 // gives it, MOVE where its file has no Failover=. Its folders are kept on
-// the node each copy runs on, or on a share.
+// the node each copy runs on, on every node of its list, or on a share.
 export interface FormFields {
   image: string;
   command: string;
@@ -65,8 +76,8 @@ export interface FormFields {
   // The IDs of the nodes it may run on; none for any node.
   nodes: string[];
   failover: Failover;
-  // Its folders: the Local ones, then the Remote ones, as the server gives
-  // them; then those the user adds.
+  // Its folders: the Local ones, the Remote ones, then the Synced ones, as
+  // the server gives them; then those the user adds.
   folders: FormFolder[];
   // The names of the shared devices it uses.
   devices: string[];
@@ -103,8 +114,9 @@ export function formOf(fields: WorkloadFields): FormFields {
     nodes: [...fields.nodes],
     failover: fields.failover,
     folders: [
-      ...fields.local.map((path) => ({ path, share: "", subfolder: "" })),
-      ...fields.remote.map((r) => ({ path: r.path, share: r.shareId, subfolder: r.subfolder })),
+      ...fields.local.map((path) => ({ path, keptOn: LOCAL, subfolder: "" })),
+      ...fields.remote.map((r) => ({ path: r.path, keptOn: r.shareId, subfolder: r.subfolder })),
+      ...fields.synced.map((path) => ({ path, keptOn: SYNCED, subfolder: "" })),
     ],
     devices: [...fields.devices],
   };
@@ -154,10 +166,9 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
     // server does not use one; a number of copies sends the form's, STAY or
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
-    local: form.folders.filter((f) => f.share === "").map((f) => f.path),
-    remote: form.folders
-      .filter((f) => f.share !== "")
-      .map((f) => ({ shareId: f.share, subfolder: f.subfolder, path: f.path })),
+    local: form.folders.filter((f) => f.keptOn === LOCAL).map((f) => f.path),
+    remote: form.folders.filter(isRemote).map((f) => ({ shareId: f.keptOn, subfolder: f.subfolder, path: f.path })),
+    synced: form.folders.filter((f) => f.keptOn === SYNCED).map((f) => f.path),
     devices: [...form.devices],
   });
 }
@@ -283,11 +294,11 @@ export class WorkloadDraft {
       return;
     }
     if (this.#closed || this.form.image !== image || this.edited === "file") return;
-    const kept = this.form.folders.filter((f) => f.share !== "" || !this.#offered.includes(f.path));
+    const kept = this.form.folders.filter((f) => f.keptOn !== LOCAL || !this.#offered.includes(f.path));
     const added = paths.filter((path) => !kept.some((f) => f.path === path));
     this.#offered = added;
     if (kept.length === this.form.folders.length && added.length === 0) return;
-    this.form.folders = [...kept, ...added.map((path) => ({ path, share: "", subfolder: "" }))];
+    this.form.folders = [...kept, ...added.map((path) => ({ path, keptOn: LOCAL, subfolder: "" }))];
     this.formEdited();
   }
 

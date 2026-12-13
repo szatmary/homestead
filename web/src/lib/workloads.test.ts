@@ -3,6 +3,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ShareSchema,
+  SyncedState,
   WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -178,6 +179,23 @@ describe("the contract", () => {
       "two rows for one node",
       [hello({ nodes: [onNode(1, WorkloadState.RUNNING), onNode(1, WorkloadState.FAILED)] })],
       "hello has two rows for node id-1",
+    ],
+    [
+      "an UNSPECIFIED state of a copy of a Synced folder",
+      [hello({ synced: [{ nodeId: "id-1", nodeName: "node-1", folder: "/data" }] })],
+      "the state of hello's copy of /data on node id-1 is UNSPECIFIED",
+    ],
+    [
+      "two copies of one Synced folder on one node",
+      [
+        hello({
+          synced: [
+            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: SyncedState.IN_SYNC },
+            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: SyncedState.BEHIND },
+          ],
+        }),
+      ],
+      "hello has two copies of /data on node id-1",
     ],
     [
       "rows before its image's platforms are read",

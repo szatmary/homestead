@@ -4,13 +4,14 @@
 // contract, so the screens can rely on what it holds.
 
 import type { Client } from "@connectrpc/connect";
-import type {
-  Share,
-  Workload,
-  WorkloadFields,
-  WorkloadsService,
-  WorkloadsServiceWatchResponse,
-  WorkloadsView,
+import {
+  SyncedState,
+  type Share,
+  type Workload,
+  type WorkloadFields,
+  type WorkloadsService,
+  type WorkloadsServiceWatchResponse,
+  type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { contractError, required } from "./api";
@@ -109,6 +110,15 @@ function checkedWorkload(w: Workload): HeldWorkload {
     nodes.add(on.nodeId);
     if (on.state === WorkloadState.UNSPECIFIED) {
       throw contractError(`the state of ${w.name} on node ${on.nodeId} is UNSPECIFIED`);
+    }
+  }
+  const copies = new Set<string>();
+  for (const c of w.synced) {
+    const key = `${c.folder} ${c.nodeId}`;
+    if (copies.has(key)) throw contractError(`${w.name} has two copies of ${c.folder} on node ${c.nodeId}`);
+    copies.add(key);
+    if (c.state === SyncedState.UNSPECIFIED) {
+      throw contractError(`the state of ${w.name}'s copy of ${c.folder} on node ${c.nodeId} is UNSPECIFIED`);
     }
   }
   return { ...w, fields };

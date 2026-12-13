@@ -4,8 +4,9 @@
      row for each node it is assigned, with its state, how long it has been
      up, its restarts, links to open it, and Move for a copy that waits for
      its node; below the rows, that the image's platforms are being read, or
-     why they could not be, if so; and the editor of its definition, which
-     the rest of the page keeps updating around. -->
+     why they could not be, if so; each Synced folder, with how each node's
+     copy of it stands; and the editor of its definition, which the rest of
+     the page keeps updating around. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { flushSync, onMount } from "svelte";
@@ -13,11 +14,11 @@
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import WorkloadEditor from "../components/WorkloadEditor.svelte";
-  import type { WorkloadOnNode, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import { SyncedState, type WorkloadOnNode, type WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
-  import { dateTime, platformText, secondsUntil, upFor, workloadStateName } from "../lib/format";
+  import { dateTime, platformText, secondsUntil, syncedStateName, upFor, workloadStateName } from "../lib/format";
   import type { ClusterStore } from "../lib/state.svelte";
-  import { ifNodeGoesDown, runningWords, waitsForItsNode, whyShort } from "../lib/workload";
+  import { ifNodeGoesDown, runningWords, syncedFolders, waitsForItsNode, whyShort } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives. store names the nodes of
@@ -38,6 +39,7 @@
   // Where a copy goes if its node goes down; empty when the page says nothing
   // of it.
   const goesDown = $derived(workload === undefined ? "" : ifNodeGoesDown(workload));
+  const synced = $derived(workload === undefined ? [] : syncedFolders(workload));
 
   // The clock that "Up for" and "trying again" count against.
   let now = $state.raw(new Date());
@@ -134,6 +136,22 @@
     </p>
   {:else if workload.platformsRead === undefined}
     <p class="hint">reading the image's platforms</p>
+  {/if}
+
+  {#if synced.length > 0}
+    <section class="synced" aria-labelledby="synced-title">
+      <h2 id="synced-title">Synced</h2>
+      <div class="folders">
+        {#each synced as s (s.folder)}
+          <code><bdi>{s.folder}</bdi></code>
+          <ul aria-label="{s.folder} on each node">
+            {#each s.copies as c (c.nodeId)}
+              <li class:warn={c.state !== SyncedState.IN_SYNC}><bdi>{c.nodeName}</bdi> {syncedStateName(c.state)}</li>
+            {/each}
+          </ul>
+        {/each}
+      </div>
+    </section>
   {/if}
 
   {#if !removed}<WorkloadEditor {workloads} approved={store.approved} shares={view.shares} {workload} />{/if}
@@ -245,5 +263,38 @@
 
   .node {
     white-space: nowrap;
+  }
+
+  .synced {
+    margin-top: 1rem;
+  }
+
+  .synced h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+
+  .folders {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    align-items: baseline;
+    gap: 0.5rem 1rem;
+  }
+
+  .folders code {
+    font-family: var(--mono);
+  }
+
+  .folders ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .warn {
+    color: var(--warn-text);
   }
 </style>

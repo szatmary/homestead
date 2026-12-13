@@ -1,10 +1,11 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   NodesServiceWatchResponseSchema,
+  SyncedState,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -13,6 +14,8 @@ import {
   type WorkloadsServiceMoveRequest,
   type WorkloadsServiceUpdateRequest,
   type WorkloadsServiceWatchResponse,
+  type Workload,
+  type WorkloadSchema,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
@@ -230,6 +233,75 @@ describe("Workload", () => {
     expect(screen.queryByText(/Not running on/)).toBeNull();
     expect(screen.queryByText(/was removed/)).toBeNull();
     expect(screen.getByText(/^running /).textContent).toBe("running 1 of 2 copies");
+  });
+
+  describe("its Synced folders", () => {
+    const { IN_SYNC, BEHIND, CATCHING_UP, DOWN, NOT_SYNCED } = SyncedState;
+    const HUB1 = "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const HUB2 = "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+
+    // The database db, running on hub1, with its Synced folders' copies on
+    // hub1 and hub2 in the states given, folder by folder.
+    function db(states: Record<string, [SyncedState, SyncedState]>, more: MessageInitShape<typeof WorkloadSchema> = {}): Workload {
+      return container("db", IMAGE, [], {
+        fields: create(WorkloadFieldsSchema, {
+          image: IMAGE,
+          copies: 1,
+          failover: Failover.MOVE,
+          nodes: [HUB1, HUB2],
+          synced: Object.keys(states),
+        }),
+        nodes: [onNode(1, RUNNING, { nodeId: HUB1, nodeName: "hub1" })],
+        synced: Object.entries(states).flatMap(([folder, [hub1, hub2]]) => [
+          { nodeId: HUB1, nodeName: "hub1", folder, state: hub1 },
+          { nodeId: HUB2, nodeName: "hub2", folder, state: hub2 },
+        ]),
+        ...more,
+      });
+    }
+
+    // The words under a folder, one item for each node.
+    function copies(folder: string): string[] {
+      const list = screen.getByRole("list", { name: `${folder} on each node` });
+      return within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent ?? "");
+    }
+
+    it("lists each node's copy under each folder, in a few words", async () => {
+      renderPage(viewOf(db({ "/config": [IN_SYNC, BEHIND], "/data": [IN_SYNC, CATCHING_UP] })), "#/workloads/db");
+      await screen.findByRole("table");
+      expect(copies("/config")).toEqual(["hub1 in sync", "hub2 behind"]);
+      expect(copies("/data")).toEqual(["hub1 in sync", "hub2 catching up"]);
+    });
+
+    it("says the running node's copy is not synced while the other node is down", async () => {
+      renderPage(viewOf(db({ "/config": [NOT_SYNCED, DOWN] })), "#/workloads/db");
+      await screen.findByRole("table");
+      expect(copies("/config")).toEqual(["hub1 not synced", "hub2 down"]);
+    });
+
+    it("says nothing of copies for a container without Synced folders", async () => {
+      renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
+      await screen.findByRole("table");
+      expect(screen.queryByRole("list", { name: /on each node$/ })).toBeNull();
+    });
+
+    it("says why a container that waits for a copy runs nowhere", async () => {
+      const waiting = db(
+        { "/config": [DOWN, CATCHING_UP] },
+        {
+          nodes: [],
+          unplaced: [
+            { nodeId: HUB1, nodeName: "hub1", reason: "offline" },
+            { nodeId: HUB2, nodeName: "hub2", reason: "copy incomplete" },
+          ],
+        },
+      );
+      renderPage(viewOf(waiting), "#/workloads/db");
+      await screen.findByRole("table");
+      expect(screen.getByText(/^running /).textContent).toBe("running 0 of 1 copy · offline (hub1); copy incomplete (hub2)");
+    });
   });
 
   it("shows the image's platforms under the image", async () => {

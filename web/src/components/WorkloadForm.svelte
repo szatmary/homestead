@@ -4,17 +4,18 @@
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
-     node it runs on, or in a share's subfolder; and, read-only, the settings
-     only in its file. It edits fields in place, and calls onedit after every
-     change, and onimage, if given, once an image is entered. -->
+     node it runs on, the same on every node of its list, or in a share's
+     subfolder; and, read-only, the settings only in its file. It edits
+     fields in place, and calls onedit after every change, and onimage, if
+     given, once an image is entered. -->
 <script lang="ts">
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
-  import type { FormFields } from "../lib/draft.svelte";
+  import { isRemote, LOCAL, SYNCED, type FormFields } from "../lib/draft.svelte";
   import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { hasDevice, listedUnnamed, unnamedNode, whyCannotRun } from "../lib/workload";
+  import { hasDevice, listedUnnamed, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
 
   let {
     fields = $bindable(),
@@ -95,11 +96,16 @@
   // The IDs of the shares the folders name that no share has, as a pasted
   // file may: the user can only choose another.
   const unknownShares = $derived(
-    [...new Set(fields.folders.map((f) => f.share))].filter((id) => id !== "" && !shares.some((s) => s.id === id)),
+    [...new Set(fields.folders.filter(isRemote).map((f) => f.keptOn))].filter((id) => !shares.some((s) => s.id === id)),
   );
 
+  // Why no folder can be Synced as the form stands, in a few words; empty
+  // when one can. A folder Synced already stays so until changed.
+  const notSynced = $derived(whyNotSynced(fields));
+  const anySynced = $derived(fields.folders.some((f) => f.keptOn === SYNCED));
+
   function addFolder(): void {
-    fields.folders.push({ path: "", share: "", subfolder: "" });
+    fields.folders.push({ path: "", keptOn: LOCAL, subfolder: "" });
     onedit();
   }
 
@@ -320,13 +326,14 @@
           spellcheck="false"
           bind:value={folder.path}
         />
-        <select aria-label="Folder {i + 1} kept on" bind:value={folder.share} onchange={onedit}>
-          <option value="">Local</option>
+        <select aria-label="Folder {i + 1} kept on" bind:value={folder.keptOn} onchange={onedit}>
+          <option value={LOCAL}>Local</option>
+          <option value={SYNCED} disabled={notSynced !== "" && folder.keptOn !== SYNCED}>Synced</option>
           {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
           {#if shares.length === 0}<option value="remote" disabled>Remote</option>{/if}
           {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
-        {#if folder.share !== ""}
+        {#if isRemote(folder)}
           <input
             aria-label="Folder {i + 1} in the share"
             placeholder="Whole share"
@@ -340,6 +347,13 @@
     {/each}
     <button type="button" onclick={addFolder}>Add a folder</button>
     <p class="hint">Local: on this node only</p>
+    {#if notSynced === ""}
+      <p class="hint">Synced: a copy on every node listed</p>
+    {:else if anySynced}
+      <p class="cannot">{notSynced}</p>
+    {:else if fields.folders.length > 0}
+      <p class="hint">{notSynced}</p>
+    {/if}
     {#if shares.length > 0}
       <p class="hint">Remote: not for databases</p>
     {:else if fields.folders.length > 0}

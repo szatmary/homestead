@@ -174,6 +174,13 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   anyone who can save a share the names of the folders, and links to
   folders, in any folder the `homestead` account can read on that machine,
   and whether it can read and write each; it reads no file.
+- **The sizes of a Synced folder's changes show through the encryption.**
+  The changes a container makes in a Synced folder go to the other
+  machines compressed, inside the cluster's TLS, and compression makes
+  their sizes depend on what they hold. Someone who can both write chosen
+  data into that folder and watch the network could learn some of the
+  folder's other content from the sizes. Homestead accepts this for a home
+  cluster.
 - **A `Volume=` source can change after its check.** Each machine checks
   the sources of `Volume=` and `Mount=` by the same rule on each pass,
   every 10 seconds, but Podman binds the source by its path later. A

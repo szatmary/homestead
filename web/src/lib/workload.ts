@@ -2,8 +2,9 @@
 // Workloads list, a container's page and its editor (spec §5.10), and which
 // nodes can run it.
 
-import type { Node, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
+import type { Node, SyncedCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import type { FormFields } from "./draft.svelte";
 import { removedNode, unknownNode } from "./format";
 import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
@@ -83,6 +84,33 @@ export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices:
   if (node.facts.os !== "linux") return NEEDS_LINUX;
   const missing = devices.filter((share) => !hasDevice(node, share));
   return missing.length === 0 ? "" : lacking(missing);
+}
+
+// Why a container can't keep a folder Synced as its fields stand, in the
+// page's few words, as Check words it; empty when it can: it runs one copy,
+// and its list names two nodes or more, each of which keeps a copy.
+export function whyNotSynced(fields: Pick<FormFields, "allNodes" | "copies" | "nodes">): string {
+  if (fields.allNodes || fields.copies !== 1) return "Synced needs one copy";
+  if (new Set(fields.nodes).size < 2) return "Synced needs two or more nodes";
+  return "";
+}
+
+// One Synced folder of a container, and each node's copy of it.
+interface SyncedFolder {
+  folder: string;
+  copies: SyncedCopy[];
+}
+
+// A container's Synced folders, each with its copies, in the order the view
+// gives them: folder by folder, and for each, node by node.
+export function syncedFolders(w: Workload): SyncedFolder[] {
+  const groups = new Map<string, SyncedCopy[]>();
+  for (const c of w.synced) {
+    const copies = groups.get(c.folder);
+    if (copies === undefined) groups.set(c.folder, [c]);
+    else copies.push(c);
+  }
+  return [...groups].map(([folder, copies]) => ({ folder, copies }));
 }
 
 // One reason no more of a container's copies are placed, and the names of

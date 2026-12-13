@@ -226,13 +226,20 @@ func (p *placementReader) syncedProblems() Problems {
 	}
 	var problems Problems
 	if p.manyCopies() {
-		problems = append(problems, Problem{p.copies, "Synced needs one copy"})
+		problems = append(problems, Problem{p.copies, syncedOneCopy})
 	}
 	if len(p.placement.Nodes) < 2 {
-		problems = append(problems, Problem{p.synced, "Synced needs two or more nodes"})
+		problems = append(problems, Problem{p.synced, syncedTwoNodes})
 	}
 	return problems
 }
+
+// The problems of a placement that can't keep a Synced folder, in a file
+// (syncedProblems) and in the form's fields (checkFolderFields).
+const (
+	syncedOneCopy  = "Synced needs one copy"
+	syncedTwoNodes = "Synced needs two or more nodes"
+)
 
 // remotes returns the file's Remote folders, in file order.
 func (p *placementReader) remotes() []Remote {

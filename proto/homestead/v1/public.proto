@@ -887,6 +887,7 @@ message WorkloadFields {
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
   repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
   repeated RemoteFolder remote = 14; // its Remote folders: a share's folder, in the order of its Remote= lines
+  repeated string synced = 15; // the paths in the container of its Synced folders: each kept the same on every node of its list
 }
 
 // RemoteFolder is a folder of a share at a path in a container, as a
@@ -984,6 +985,32 @@ message Workload {
   // for a container on every node, while the image's platforms have not
   // been read, and while the assignment predates the list.
   WorkloadSpares spares = 14;
+  // Each node's copy of each Synced folder: folder by folder, in the order
+  // of the Synced= lines, and for each, the APPROVED nodes of its list, with
+  // the node it runs on if that is not listed, ordered as nodes is. None
+  // for a container without Synced folders.
+  repeated SyncedCopy synced = 15;
+}
+
+// SyncedCopy is one node's copy of one of a container's Synced folders.
+message SyncedCopy {
+  string node_id = 1; // the node's UUID, canonical text
+  string node_name = 2;
+  string folder = 3; // the folder's path in the container
+  SyncedState state = 4; // never UNSPECIFIED
+}
+
+// SyncedState is how a node's copy of a Synced folder stands against the
+// copy of the node the container runs on, the owner, as the owner last
+// reported it, or, with no report of the owner's, against the furthest copy
+// reported.
+enum SyncedState {
+  SYNCED_STATE_UNSPECIFIED = 0;
+  SYNCED_STATE_IN_SYNC = 1; // the copy holds every call the owner's holds; the owner's own copy is in sync unless NOT_SYNCED
+  SYNCED_STATE_BEHIND = 2; // the node is connected, and its copy holds fewer calls
+  SYNCED_STATE_CATCHING_UP = 3; // the copy differs, or is partly copied: it catches up by comparison, or waits to
+  SYNCED_STATE_DOWN = 4; // the node is not connected
+  SYNCED_STATE_NOT_SYNCED = 5; // the owner's own copy, while no other node of the list is connected: a sync returns once that copy alone is synced
 }
 
 // WorkloadSpares is the APPROVED nodes a container's copy could move to.

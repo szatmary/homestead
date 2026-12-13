@@ -13,7 +13,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
 import { held, type Held } from "../testing/dialog";
 import { fixtureTransport } from "../testing/fixtures";
 import { createClients } from "./api";
-import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, WorkloadDraft } from "./draft.svelte";
+import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, LOCAL, SYNCED, WorkloadDraft } from "./draft.svelte";
 
 type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
 type FileAnswer = MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>;
@@ -308,7 +308,7 @@ describe("WorkloadDraft", () => {
       await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
       nth(h.fileCalls, 0).answer.resolve(answer);
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.draft.form.folders).toEqual([{ path: "/data", share: "", subfolder: "" }]);
+      expect(h.draft.form.folders).toEqual([{ path: "/data", keptOn: LOCAL, subfolder: "" }]);
       expect(h.draft.file).toBe(RAW);
       // The text holds the lines, so saving it would be refused; the ignored
       // lines are the file left's, which the File tab does not hold yet.
@@ -525,19 +525,21 @@ describe("the form's fields", () => {
     expect(fieldsOf(form)).toEqual(fields);
   });
 
-  it("round-trip its Local and Remote folders", () => {
+  it("round-trip its Local, Remote and Synced folders", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
       copies: 1,
       failover: Failover.MOVE,
       local: ["/data", "/data/db"],
       remote: [{ shareId: SHARE_ID, subfolder: "movies", path: "/media" }],
+      synced: ["/config"],
     });
     const form = formOf(fields);
     expect(form.folders).toEqual([
-      { path: "/data", share: "", subfolder: "" },
-      { path: "/data/db", share: "", subfolder: "" },
-      { path: "/media", share: SHARE_ID, subfolder: "movies" },
+      { path: "/data", keptOn: LOCAL, subfolder: "" },
+      { path: "/data/db", keptOn: LOCAL, subfolder: "" },
+      { path: "/media", keptOn: SHARE_ID, subfolder: "movies" },
+      { path: "/config", keptOn: SYNCED, subfolder: "" },
     ]);
     expect(fieldsOf(form)).toEqual(fields);
   });

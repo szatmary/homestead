@@ -807,7 +807,7 @@ describe("WorkloadEditor", () => {
       feed.push(watchMessage(view));
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
-      expect([...where.options].map((o) => o.text)).toEqual(["Local", "Media"]);
+      expect([...where.options].map((o) => o.text)).toEqual(["Local", "Synced", "Media"]);
     });
 
     it("offers Remote greyed, with a way to add a share, while there is none", async () => {
@@ -816,6 +816,7 @@ describe("WorkloadEditor", () => {
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
         ["Local", false],
+        ["Synced", true],
         ["Remote", true],
       ]);
       expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
@@ -840,6 +841,94 @@ describe("WorkloadEditor", () => {
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
         local: [],
         remote: [{ shareId: MEDIA_ID, subfolder: "movies", path: "/media" }],
+      });
+    });
+
+    describe("Synced", () => {
+      const TWO_NODES = "Synced needs two or more nodes";
+
+      function where(n: number): HTMLSelectElement {
+        return screen.getByLabelText(`Folder ${n} kept on`) as HTMLSelectElement;
+      }
+
+      function nodeBox(name: string): HTMLInputElement {
+        const list = screen.getByRole("group", { name: "Only on these nodes" });
+        return within(list).getByRole("checkbox", { name }) as HTMLInputElement;
+      }
+
+      // The editor of whoami, one copy on the nodes listed, with fields'
+      // folders, whose FileFromFields the returned mock answers. pi-garage
+      // is a Mac.
+      async function editing(listed: string[], folders: MessageInitShape<typeof WorkloadFieldsSchema> = {}) {
+        const snapshot = fixtureSnapshot();
+        for (const node of snapshot.nodes) {
+          if (node.id === ELIGIBLE_ID && node.facts) node.facts.os = "darwin";
+        }
+        const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+        const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: listed, ...folders });
+        renderEditor(
+          "#/workloads/whoami",
+          viewOf(container("whoami", IMAGE, [RUNNING], { fields })),
+          { fileFromFields },
+          { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
+        );
+        await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+        return fileFromFields;
+      }
+
+      it("is a third choice beside Local and Remote, which the next file carries", async () => {
+        const fileFromFields = await editing([LEADER_ID, WORKER_ID]);
+        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        expect([...where(1).options].map((o) => [o.text, o.disabled])).toEqual([
+          ["Local", false],
+          ["Synced", false],
+          ["Remote", true],
+        ]);
+        expect(screen.getByText("Synced: a copy on every node listed")).toBeTruthy();
+        await fireEvent.input(folderBox(1), { target: { value: "/config" } });
+        await fireEvent.change(where(1), { target: { value: "synced" } });
+        expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
+        await fireEvent.click(tab("File"));
+        await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+        expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: [], remote: [], synced: ["/config"] });
+      });
+
+      it("is greyed, saying why, while fewer than two nodes are checked", async () => {
+        await editing([LEADER_ID]);
+        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        expect([...where(1).options].map((o) => [o.text, o.disabled])).toEqual([
+          ["Local", false],
+          ["Synced", true],
+          ["Remote", true],
+        ]);
+        expect(screen.getByText(TWO_NODES)).toBeTruthy();
+        await fireEvent.click(nodeBox("pi-attic"));
+        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(screen.queryByText(TWO_NODES)).toBeNull();
+      });
+
+      it("is greyed, saying why, for more than one copy", async () => {
+        await editing([LEADER_ID, WORKER_ID], { copies: 2 });
+        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        expect(where(1).options[1]?.disabled).toBe(true);
+        expect(screen.getByText("Synced needs one copy")).toBeTruthy();
+      });
+
+      it("chosen with fewer than two nodes checked, says Synced needs two or more nodes", async () => {
+        await editing([LEADER_ID, WORKER_ID], { synced: ["/config"] });
+        expect(where(1).value).toBe("synced");
+        expect(screen.queryByText(TWO_NODES)).toBeNull();
+        await fireEvent.click(nodeBox("pi-attic"));
+        expect(where(1).value).toBe("synced");
+        expect(screen.getByText(TWO_NODES)).toBeTruthy();
+      });
+
+      it("leaves a non-Linux node greyed, saying it needs Linux", async () => {
+        await editing([LEADER_ID, WORKER_ID], { synced: ["/config"] });
+        expect(nodeBox("pi-garage").disabled).toBe(true);
+        expect(nodeBox("pi-garage").labels?.[0]?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+          "pi-garage darwin/arm64 needs Linux",
+        );
       });
     });
 
