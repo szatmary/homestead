@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	}
 	writeShare(t, core, mediaID, "Media", core.ID(), locked)
 	putShare(t, core, filmsID, &pb.ShareRecord{Name: "Films", NodeId: core.ID().String(), Path: locked, ReadOnly: true})
-	core.shareFolders.check()
+	checkFolders(t, core)
 
 	report := core.SelfReport()
 	if want := []membership.ShareProblem{{Share: mediaID, Problem: "needs sudo homestead fix on first"}}; !slices.Equal(report.Shares, want) {
@@ -66,7 +67,7 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	if err := os.Chmod(locked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	core.shareFolders.check()
+	checkFolders(t, core)
 	report = core.SelfReport()
 	if len(report.Shares) != 0 {
 		t.Errorf("the report's shares once Homestead can write there = %+v, want none", report.Shares)
@@ -122,6 +123,24 @@ func TestShareFoldersListsWritableSharesHere(t *testing.T) {
 	}
 }
 
+// checkFolders has core check the folder of each share on it, as a
+// heartbeat does, and waits for the verdicts.
+func checkFolders(t *testing.T, core *Core) {
+	t.Helper()
+	s := core.shareFolders
+	s.checkAll()
+	settles(t, "the folders' checks end", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, f := range s.folders {
+			if f.running {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // settles fails the test unless cond holds within a few seconds of real
 // time, as goroutines that a fake clock woke catch up.
 func settles(t *testing.T, what string, cond func() bool) {
@@ -133,45 +152,91 @@ func settles(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// A share's folder that hangs, as on a network filesystem, holds up the
-// fix's call folderCheckLimit at most: it fails, saying so. The page's
-// view of the node never waits on it, and the check is taken in once it
-// ends.
-func TestShareFoldersWaitForAHungFolderAWhileOnly(t *testing.T) {
+// A share's folder that hangs, as on a network filesystem whose server is
+// away, holds up only its own checks. The other share's folder is still
+// checked once a heartbeat; the hung folder's share shows that it doesn't
+// answer once its check runs over folderCheckLimit; and the fix's call
+// fails after folderCheckLimit, naming it. However many heartbeats and
+// calls ask, one check of it runs at most, and once it answers, its
+// verdict is taken in.
+func TestAHungFolderHoldsUpOnlyItself(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := folderCore(t, fake)
 	writeShare(t, core, mediaID, "Media", core.ID(), "/srv/media")
-	entered, hung := make(chan struct{}, 1), make(chan struct{})
-	core.shareFolders.access = func(string, string, []string, bool) error {
-		entered <- struct{}{}
+	writeShare(t, core, filmsID, "Films", core.ID(), "/srv/films")
+	const cantRead = "Homestead can't read there"
+	var (
+		mu            sync.Mutex
+		films         = errors.New(cantRead)
+		hanging, most int // checks of /srv/media running, and the most at once
+	)
+	hung := make(chan struct{})
+	answer := sync.OnceFunc(func() { close(hung) })
+	core.shareFolders.access = func(_, dir string, _ []string, _ bool) error {
+		mu.Lock()
+		if dir == "/srv/films" {
+			defer mu.Unlock()
+			return films
+		}
+		hanging++
+		most = max(most, hanging)
+		mu.Unlock()
 		<-hung
+		mu.Lock()
+		hanging--
+		mu.Unlock()
 		return nil
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := core.shareFolders.writable()
-		done <- err
-	}()
-	<-entered
-	core.SelfReport()
-	var err error
-	settles(t, "the fix's call returns", func() bool {
-		fake.Advance(folderCheckLimit)
-		select {
-		case err = <-done:
-			return true
-		default:
-			return false
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { core.shareFolders.run(ctx) })
+	t.Cleanup(func() { answer(); cancel(); running.Wait() })
+	problem := func(share string) string {
+		for _, p := range core.SelfReport().Shares {
+			if p.Share == share {
+				return p.Problem
+			}
 		}
-	})
-	if !errors.Is(err, errFoldersSlow) {
-		t.Errorf("writable() with a folder that hangs = %v, want %v", err, errFoldersSlow)
+		return ""
 	}
-	close(hung)
-	settles(t, "the check is taken in once it ends", func() bool {
-		check, ok := shareFoldersOf(core.SelfReport().Checks)
-		return ok && check.OK
-	})
+
+	settles(t, "the films share's problem shows", func() bool { return problem(filmsID) == cantRead })
+	mu.Lock()
+	films = nil
+	mu.Unlock()
+	fake.Advance(membership.Interval)
+	settles(t, "the films share's problem clears a heartbeat later", func() bool { return problem(filmsID) == "" })
+	fake.Advance(folderCheckLimit)
+	settles(t, "the media share shows its folder doesn't answer", func() bool { return problem(mediaID) == errHangs.Error() })
+
+	for range 2 {
+		done := make(chan error, 1)
+		go func() {
+			_, err := core.shareFolders.writable()
+			done <- err
+		}()
+		var err error
+		settles(t, "the fix's call returns", func() bool {
+			fake.Advance(folderCheckLimit)
+			select {
+			case err = <-done:
+				return true
+			default:
+				return false
+			}
+		})
+		if !errors.Is(err, errHangs) || !strings.Contains(err.Error(), "/srv/media") {
+			t.Errorf("writable() with a folder that hangs = %v, want %v, naming it", err, errHangs)
+		}
+	}
+
+	answer()
+	settles(t, "the media folder's verdict is taken in once it answers", func() bool { return problem(mediaID) == "" })
+	mu.Lock()
+	defer mu.Unlock()
+	if most != 1 {
+		t.Errorf("checks of the hung folder at once = %d, want 1", most)
+	}
 }
 
 // statusClient is a storage-client whose Status answers with mounts.

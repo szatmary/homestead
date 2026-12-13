@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -103,18 +102,11 @@ func mounted(t *testing.T, point string, args ...string) {
 // files there already too; a file it makes stays the folder owner's to
 // change, and one the owner makes with umask 022 is the account's to
 // change too. What a link in the folder leads to, a file a hard link names
-// outside it, and a tmpfs mounted in it get nothing; a dangling link
-// stops nothing.
+// outside it, a tmpfs mounted in it, and a file outside it bound onto one
+// in it get nothing; a dangling link stops nothing.
 func TestGrantGivesWriteAccess(t *testing.T) {
 	needRoot(t)
-	me, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	uid, err := strconv.ParseUint(me.Uid, 10, 32)
-	if err != nil {
-		t.Fatal(err)
-	}
+	account := testAccount(t)
 	base, err := os.MkdirTemp("", "share-folder-")
 	if err != nil {
 		t.Fatal(err)
@@ -123,17 +115,19 @@ func TestGrantGivesWriteAccess(t *testing.T) {
 	if err := os.Chmod(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	folder, outside := filepath.Join(base, "media"), filepath.Join(base, "outside")
+	folder, outside, bound := filepath.Join(base, "media"), filepath.Join(base, "outside"), filepath.Join(base, "bound")
 	asRoot(t, "", "install", "-d", "-o", "nobody", "-g", "nogroup", "-m", "0755", folder, filepath.Join(folder, "films"), filepath.Join(folder, "tmp"))
 	asRoot(t, "", "install", "-o", "nobody", "-g", "nogroup", "-m", "0644", "/dev/null", outside)
-	asRoot(t, "nobody", "sh", "-c", `cd "$1" && umask 022 && echo old > films/old && ln -s ../outside toOutside && ln -s /nowhere dangling && ln ../outside hard && echo z > z-last`, "sh", folder)
+	asRoot(t, "", "install", "-o", "nobody", "-g", "nogroup", "-m", "0644", "/dev/null", bound)
+	asRoot(t, "nobody", "sh", "-c", `cd "$1" && umask 022 && echo old > films/old && ln -s ../outside toOutside && ln -s /nowhere dangling && ln ../outside hard && : > films/bound && echo z > z-last`, "sh", folder)
 	mounted(t, filepath.Join(folder, "tmp"), "-t", "tmpfs", "-o", "size=1m,mode=0755", "tmpfs")
+	mounted(t, filepath.Join(folder, "films", "bound"), "--bind", bound)
 
 	if err := storage.FolderAccess("hub1", folder, nil, false); err == nil {
 		t.Fatal("FolderAccess before the grant = nil; want the share waiting for the fix")
 	}
-	left := grantAsRoot(t, folder, uint32(uid))
-	if want := (Left{Links: 2, Linked: 1, Filesystems: 1}); left != want {
+	left := grantAsRoot(t, folder, account.UID)
+	if want := (Left{Links: 2, Linked: 1, Filesystems: 2}); left != want {
 		t.Errorf("the grant left %+v, want %+v", left, want)
 	}
 	if err := storage.FolderAccess("hub1", folder, nil, false); err != nil {
@@ -144,13 +138,15 @@ func TestGrantGivesWriteAccess(t *testing.T) {
 			t.Errorf("the account writing %s, there before the grant: %v", path, err)
 		}
 	}
-	for _, path := range []string{outside, filepath.Join(folder, "tmp")} {
+	for _, path := range []string{outside, bound, filepath.Join(folder, "tmp")} {
 		if acl := aclAt(t, path, accessACL); acl != nil {
 			t.Errorf("the ACL of %s = %v, want none: the grant never reaches it", path, acl)
 		}
 	}
-	if err := appendTo(outside, "the account's\n"); err == nil {
-		t.Error("the account wrote the file outside the folder, through a link")
+	for _, path := range []string{outside, bound} {
+		if err := appendTo(path, "the account's\n"); err == nil {
+			t.Errorf("the account wrote %s, outside the folder", path)
+		}
 	}
 
 	mine := filepath.Join(folder, "films", "mine")

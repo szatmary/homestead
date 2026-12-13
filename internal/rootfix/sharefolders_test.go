@@ -3,9 +3,11 @@ package rootfix
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -185,6 +187,92 @@ func TestWalkGoesOnPastFailures(t *testing.T) {
 	if w.left.Failed != 5 || !errors.Is(w.left.Failure, unix.EPERM) || !strings.Contains(w.left.Failure.Error(), `"`+folder) {
 		t.Errorf("left %+v, want 5 failures, the first EPERM at a quoted path", w.left)
 	}
+}
+
+// What changed between the walk's look at a name and its opening is left
+// as it is, and counted: a file swapped for a link, which it never
+// follows, and a file swapped for another, by its inode.
+func TestWalkLeavesWhatChanged(t *testing.T) {
+	folder, outside := treeOf(t)
+	f := openTree(t, folder)
+	parent := int(f.dir.Fd())
+	notes, aMKV, films := filepath.Join(folder, "notes"), filepath.Join(folder, "films", "a.mkv"), filepath.Join(folder, "films")
+	look := func(dir int, name string) entry {
+		t.Helper()
+		e, err := entryAt(dir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	w := &walker{top: f.top, files: true}
+
+	was := look(parent, "notes")
+	if err := errors.Join(os.Remove(notes), os.Symlink(outside, notes)); err != nil {
+		t.Fatal(err)
+	}
+	if fd, _, ok := w.open(parent, "notes", notes, was, 0); ok {
+		unix.Close(fd)
+		t.Error("opened a file swapped for a link")
+	}
+
+	dir, err := unix.Open(films, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dir)
+	was = look(dir, "a.mkv")
+	other := filepath.Join(films, "b.mkv")
+	if err := errors.Join(os.WriteFile(other, nil, 0o644), os.Rename(other, aMKV)); err != nil {
+		t.Fatal(err)
+	}
+	if fd, _, ok := w.open(dir, "a.mkv", aMKV, was, 0); ok {
+		unix.Close(fd)
+		t.Error("opened a file swapped for another")
+	}
+	if want := (Left{Changed: 2}); w.left != want {
+		t.Errorf("left %+v, want %+v", w.left, want)
+	}
+}
+
+// A share's folder swapped for a link to another folder while the fix asks
+// changes nothing: the grant goes to the folder the fix opened, wherever
+// it is now, and the link's target gets nothing. The account is the
+// test's own, on its own folders.
+func TestGrantGoesToTheFolderHeld(t *testing.T) {
+	account := testAccount(t)
+	folder, _ := treeOf(t)
+	f := openTree(t, folder)
+	moved, other := folder+"-moved", filepath.Join(filepath.Dir(folder), "other")
+	if err := errors.Join(os.Rename(folder, moved), os.Mkdir(other, 0o755), os.Symlink(other, folder)); err != nil {
+		t.Fatal(err)
+	}
+	if keeps, err := f.KeepsACLs(); err != nil || !keeps {
+		t.Skipf("the test's filesystem keeps no ACLs: %v, %v", keeps, err)
+	}
+	if left := f.Grant(account); left.Failed != 0 {
+		t.Errorf("Grant failed: %+v", left)
+	}
+	if !granted(t, moved, account) {
+		t.Error("the folder held, moved, has no entry for the account")
+	}
+	if granted(t, other, account) {
+		t.Error("the folder a link at the held folder's path leads to has the account's entry")
+	}
+}
+
+// testAccount is the account the test runs as.
+func testAccount(t *testing.T) Account {
+	t.Helper()
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := strconv.ParseUint(me.Uid, 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Account{UID: uint32(uid), Name: me.Username}
 }
 
 // The mount that holds a share's folder is found by its ID, as statx gives
