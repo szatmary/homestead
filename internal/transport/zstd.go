@@ -15,9 +15,11 @@ import (
 // ZstdName is the connect compression name of Zstd's compressor.
 const ZstdName = "zstd"
 
-// zstdMaxWindow bounds the window a zstd stream may ask its reader for: a
-// message is compressed on its own, and none is near this size.
-const zstdMaxWindow = 8 << 20
+// zstdWindow is the window of Zstd's frames, and the most its reader takes:
+// a message is compressed on its own, and a window past about 1 MiB, the
+// size of the messages a Synced folder's streams send, gains nothing, while
+// it costs memory on both ends.
+const zstdWindow = 1 << 20
 
 var errZstdClosed = errors.New("transport: zstd use after Close")
 
@@ -28,8 +30,9 @@ func NodeCompression() connecthttp.Option {
 	return connecthttp.WithCompressors(Zstd(), connectgzip.New())
 }
 
-// Zstd returns a connect compressor of zstd at its fastest level, one
-// goroutine to each stream, its encoders and decoders pooled.
+// Zstd returns a connect compressor of zstd at its fastest level, with a
+// window of 1 MiB (zstdWindow), one goroutine to each stream, its encoders
+// and decoders pooled.
 func Zstd() connect.Compressor { return &zstdCompressor{} }
 
 type zstdCompressor struct {
@@ -45,7 +48,7 @@ func (c *zstdCompressor) Compress(dst io.Writer) (io.WriteCloser, error) {
 		w.closed = false
 		return w, nil
 	}
-	enc, err := zstd.NewWriter(dst, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	enc, err := zstd.NewWriter(dst, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(zstdWindow))
 	if err != nil {
 		return nil, fmt.Errorf("transport: make a zstd encoder: %w", err)
 	}
@@ -60,7 +63,7 @@ func (c *zstdCompressor) Decompress(src io.Reader) (io.ReadCloser, error) {
 		r.closed = false
 		return r, nil
 	}
-	dec, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(zstdMaxWindow))
+	dec, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(zstdWindow))
 	if err != nil {
 		return nil, fmt.Errorf("transport: open a zstd stream: %w", err)
 	}
