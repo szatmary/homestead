@@ -375,7 +375,8 @@ func (s *mirrorSender) run(ctx context.Context) {
 
 // stream opens a stream to the node, sends it the calls its copy lacks, and
 // then each as it is logged, until the stream fails, which it returns.
-// connected is called once the node's copy took the stream.
+// connected is called once the node's copy took the stream, and the log
+// keeps every call it lacks.
 func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 	s.f.state.Lock()
 	addr := s.address
@@ -405,6 +406,9 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 	applied := resp.GetApplied()
 	if last := s.f.log.last(); applied > last {
 		return fmt.Errorf("storage: node %s's copy has applied call %d, past the log's last, %d: it waits for a catch-up", s.node, applied, last)
+	}
+	if first := s.f.log.first(); applied+1 < first {
+		return fmt.Errorf("storage: node %s's copy lacks calls from %d on, which the log no longer keeps: it waits for a catch-up", s.node, applied+1)
 	}
 	s.f.acked(s, applied, true)
 	connected()

@@ -301,3 +301,37 @@ func TestOwnerOpensAfterAPowerCutDuringATrim(t *testing.T) {
 		t.Fatalf("after a clean close whose log was torn, the log is %s up to %d, want a new ID, no call", f.log.id, f.log.last())
 	}
 }
+
+// TestMirrorPastTheCapStaysDown has a mirror whose copy lacks calls the log
+// no longer keeps: its sender never connects, so the folder stays not
+// synced, and says so once, not at each retry.
+func TestMirrorPastTheCapStaysDown(t *testing.T) {
+	c := newTestCluster(t)
+	owner, mirror := c.node(t), c.node(t)
+	lines := &logtest.Lines{}
+	f, _ := ownedFolder(t, owner, t.TempDir(), slog.New(lines))
+	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	data := make([]byte, maxRead)
+	for i := range mirrorSegmentBytes/maxRead + 1 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	}
+	if err := f.log.trim(f.log.last()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.from(1); !errors.Is(err, errTrimmed) {
+		t.Fatalf("from(1) after the trim = %v, want errTrimmed", err)
+	}
+	// A mirror whose copy has applied nothing.
+	behind := &slowMirror{}
+	port := c.serveServices(t, "127.0.0.1:0", mirror, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, behind) }, behind.recordEncoding)
+	f.setMirrors([]*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}})
+	for until := time.Now().Add(retryPause*2 + retryPause/2); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+		if got := f.position(); !got.GetNotSynced() {
+			t.Fatalf("the position is %v, want it not synced throughout", got)
+		}
+	}
+	got := lines.Take()
+	if len(got) != 1 || !strings.Contains(got[0], "isn't connected") || !strings.Contains(got[0], "no longer keeps") {
+		t.Fatalf("logged %q, want one line that the mirror isn't connected, as the log no longer keeps its calls", got)
+	}
+}

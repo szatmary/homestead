@@ -268,6 +268,14 @@ func (l *mirrorLog) removeFirst() error {
 	return nil
 }
 
+// first returns the sequence of the first call the log keeps, or of the
+// next call if it keeps none.
+func (l *mirrorLog) first() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.segments[0].first
+}
+
 // last returns the sequence of the last call logged: 0 for none ever.
 func (l *mirrorLog) last() uint64 { return l.lastSeq.Load() }
 
