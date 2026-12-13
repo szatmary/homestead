@@ -546,7 +546,7 @@ const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 // core's own node.
 func writeShare(t *testing.T, core *daemon.Core, id string) {
 	t.Helper()
-	value, err := records.ShareValue(records.Share{ID: id, Node: core.ID(), ShareRecord: &pb.ShareRecord{Name: "Media", NodeId: core.ID().String(), Path: "/srv/media"}})
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "Media", NodeId: core.ID().String(), Path: "/srv/media"}})
 	if err != nil {
 		t.Fatal(err)
 	}

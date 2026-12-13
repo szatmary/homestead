@@ -83,7 +83,7 @@ func TestSaveAddsAShareOnceItsFolderIsChecked(t *testing.T) {
 	if want := []string{hub.String() + ":/srv/media"}; !slices.Equal(checker.checked, want) {
 		t.Fatalf("checked %v, want %v", checker.checked, want)
 	}
-	if stored := n.storedShare(t, id); stored.Node != hub || stored.GetName() != "Media" || stored.GetPath() != "/srv/media" {
+	if stored := n.storedShare(t, id); stored.Node() != hub || stored.GetName() != "Media" || stored.GetPath() != "/srv/media" {
 		t.Errorf("stored %v, want Media, /srv/media on hub1", stored)
 	}
 	view, err := n.service(t).view()
@@ -167,7 +167,7 @@ func TestSaveEditsAShare(t *testing.T) {
 	if got, want := checker.checked[1], n.id.String()+":/srv/films"; got != want {
 		t.Errorf("checked %s, want %s", got, want)
 	}
-	if stored := n.storedShare(t, id); stored.Node != n.id || stored.GetName() != "Films" || stored.GetPath() != "/srv/films" {
+	if stored := n.storedShare(t, id); stored.Node() != n.id || stored.GetName() != "Films" || stored.GetPath() != "/srv/films" {
 		t.Errorf("stored %v, want Films, /srv/films on this node", stored)
 	}
 }

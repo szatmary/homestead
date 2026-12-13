@@ -30,7 +30,7 @@ const shareCheckTimeout = 10 * time.Second
 func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment, shares []records.Share) storage.ShareView {
 	view := storage.ShareView{}
 	for _, sh := range shares {
-		if sh.Node != self {
+		if sh.Node() != self {
 			continue
 		}
 		var callers []uuid.UUID

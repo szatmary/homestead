@@ -18,7 +18,7 @@ const (
 
 // testShare returns a share that passes Check.
 func testShare() Share {
-	return Share{ID: shareID, Node: uuid.MustParse(shareNodeID), ShareRecord: &pb.ShareRecord{Name: "Media", NodeId: shareNodeID, Path: "/srv/media"}}
+	return Share{ID: shareID, ShareRecord: &pb.ShareRecord{Name: "Media", NodeId: shareNodeID, Path: "/srv/media"}}
 }
 
 // A share record passes Check only under a canonical UUID, with a name and
@@ -54,7 +54,7 @@ func TestCheckedShare(t *testing.T) {
 		"a value too long":          {r: store.Record{Key: key, Value: bytes.Repeat([]byte{0}, maxShareRecordBytes+1)}, wantErr: "more than the 2048"},
 	})
 	got, err := CheckedShare(store.Record{Key: key, Value: value})
-	if err != nil || got.ID != shareID || got.Node != uuid.MustParse(shareNodeID) || got.GetName() != "Media" || got.GetPath() != "/srv/media" {
+	if err != nil || got.ID != shareID || got.Node() != uuid.MustParse(shareNodeID) || got.GetName() != "Media" || got.GetPath() != "/srv/media" {
 		t.Errorf("CheckedShare of ShareValue = %v, %v; want the share", got, err)
 	}
 	s := testShare()

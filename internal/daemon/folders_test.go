@@ -623,7 +623,7 @@ func TestContainerMadeAgainTakesKeptFolders(t *testing.T) {
 // path on node.
 func writeShare(t *testing.T, core *Core, id, name string, node uuid.UUID, path string) {
 	t.Helper()
-	value, err := records.ShareValue(records.Share{ID: id, Node: node, ShareRecord: &pb.ShareRecord{Name: name, NodeId: node.String(), Path: path}})
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: name, NodeId: node.String(), Path: path}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func TestWorkerTakesItsListsShares(t *testing.T) {
 func TestServedShares(t *testing.T) {
 	self, a, b := uuid.New(), uuid.New(), uuid.New()
 	share := func(id string, node uuid.UUID, path string) records.Share {
-		return records.Share{ID: id, Node: node, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path}}
+		return records.Share{ID: id, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path}}
 	}
 	uses := func(name, share string) records.Workload {
 		return records.Workload{Name: name, Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}

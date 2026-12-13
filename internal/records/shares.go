@@ -15,13 +15,15 @@ import (
 // room for its longest fields.
 const maxShareRecordBytes = 2 << 10
 
-// Share is a live share record: its ID, the node its folder is on, and its
-// fields.
+// Share is a live share record: its ID, and its fields.
 type Share struct {
-	ID   string
-	Node uuid.UUID // node_id, parsed
+	ID string
 	*pb.ShareRecord
 }
+
+// Node returns the node the share's folder is on: its node_id, which Check
+// takes only as a canonical UUID.
+func (s Share) Node() uuid.UUID { return uuid.MustParse(s.GetNodeId()) }
 
 // Shares returns every live share, sorted by ID (the store lists a kind in
 // key order). A record that Check refuses is an error naming it.
@@ -41,28 +43,26 @@ func CheckedShare(r store.Record) (Share, error) {
 	if err := proto.Unmarshal(r.Value, rec); err != nil {
 		return Share{}, fmt.Errorf("decode share record %q: %w", r.Key.ID, err)
 	}
-	node, err := checkShare(r.Key.ID, rec)
-	if err != nil {
+	if err := checkShare(r.Key.ID, rec); err != nil {
 		return Share{}, fmt.Errorf("records: share record %q: %w", r.Key.ID, err)
 	}
-	return Share{ID: r.Key.ID, Node: node, ShareRecord: rec}, nil
+	return Share{ID: r.Key.ID, ShareRecord: rec}, nil
 }
 
-// checkShare applies Check's rules of shares to rec, stored under id, and
-// returns the node its folder is on.
-func checkShare(id string, rec *pb.ShareRecord) (uuid.UUID, error) {
+// checkShare applies Check's rules of shares to rec, stored under id.
+func checkShare(id string, rec *pb.ShareRecord) error {
 	if err := checkShareUUID("its ID", id); err != nil {
-		return uuid.Nil, err
+		return err
 	}
 	if err := checkShareUUID("node_id", rec.GetNodeId()); err != nil {
-		return uuid.Nil, err
+		return err
 	}
 	for _, err := range []error{shares.CheckName(rec.GetName()), shares.CheckPath(rec.GetPath())} {
 		if err != nil {
-			return uuid.Nil, err
+			return err
 		}
 	}
-	return uuid.MustParse(rec.GetNodeId()), nil
+	return nil
 }
 
 // checkShareUUID returns an error naming what unless s is a canonical UUID

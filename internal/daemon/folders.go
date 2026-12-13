@@ -298,13 +298,14 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 // this node, or else the address of its node, which serves it; or, if no
 // address of that node is known, why the containers that use it wait.
 func (f *folderStorage) storageShare(sh records.Share) (*pb.StorageShare, string) {
-	node := f.c.nodeLabel(sh.Node)
+	id := sh.Node()
+	node := f.c.nodeLabel(id)
 	out := &pb.StorageShare{Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: node}
-	if sh.Node == f.c.id.ID {
+	if id == f.c.id.ID {
 		out.At = &pb.StorageShare_Folder{Folder: sh.GetPath()}
 		return out, ""
 	}
-	addr, ok := f.c.addressOf(sh.Node)
+	addr, ok := f.c.addressOf(id)
 	if !ok {
 		return nil, node + " is offline"
 	}

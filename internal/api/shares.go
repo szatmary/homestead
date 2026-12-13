@@ -57,7 +57,7 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	if err := s.checkFolder(ctx, node, rec.Path); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	}
-	value, err := records.ShareValue(records.Share{ID: id, Node: node, ShareRecord: rec})
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
 	if err != nil {
 		return nil, err
 	}
