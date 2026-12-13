@@ -131,7 +131,7 @@ func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner
 // the test ends, unless close closed it first.
 func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (f *mirroredFolder, close func() error, err error) {
 	t.Helper()
-	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous)); err != nil {
+	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous), clock.Real()); err != nil {
 		return nil, nil, err
 	}
 	mountSynced(n.client, f)

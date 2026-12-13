@@ -83,7 +83,7 @@ func mirroredTest(t *testing.T, owner *testNode, mirrors ...*pb.StorageMirror) *
 // to log. It is closed as the test ends, unless close closed it first.
 func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mirrors ...*pb.StorageMirror) (f *mirroredFolder, close func() error) {
 	t.Helper()
-	f, err := openOwned(owner, dir, log, &pb.StorageSynced{Generation: 1, Mirrors: mirrors})
+	f, err := openOwned(owner, dir, log, &pb.StorageSynced{Generation: 1, Mirrors: mirrors}, clock.Real())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +98,9 @@ func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mi
 
 // openOwned opens node owner's copy of the Synced folder at mirroredPath of
 // mirroredContainer, in its data directory dir, as its mount does with
-// synced, which names neither owner nor path: owner owns it.
-func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.StorageSynced) (*mirroredFolder, error) {
+// synced, which names neither owner nor path: owner owns it. It keeps time
+// by clk.
+func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.StorageSynced, clk clock.Clock) (*mirroredFolder, error) {
 	at := nodefiles.SyncedFolder(dir, mirroredContainer, mirroredPath)
 	if err := os.MkdirAll(at, 0o700); err != nil {
 		return nil, err
@@ -111,7 +112,7 @@ func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.Storage
 	synced = proto.CloneOf(synced)
 	synced.Paths, synced.OwnerId = []string{mirroredPath}, owner.id.String()
 	f, err := openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
-		owner.h3Client(), context.Background(), clock.Real(), log, func() {})
+		owner.h3Client(), context.Background(), clk, log, func() {})
 	if err != nil {
 		return nil, errors.Join(err, files.close())
 	}
@@ -424,6 +425,109 @@ func TestSyncDoesntWaitForAMirrorThatReplays(t *testing.T) {
 
 	close(gated.open)
 	eventually(t, "the mirror counts for syncs once it replayed", func() bool { return !f.position().GetNotSynced() })
+}
+
+// hungMirror is a mirror's MirrorService that takes each of the owner's
+// streams, as one whose copy has applied nothing, and acknowledges each
+// request's last call while it isn't hung: once hang is closed, until unhang
+// is, it acknowledges nothing, as a node whose disk hangs, its connection
+// alive. It records the last call it was sent, and the last it
+// acknowledged.
+type hungMirror struct {
+	pbconnect.UnimplementedMirrorServiceHandler
+	hang, unhang chan struct{}
+	hellos       atomic.Int32 // the streams it has taken
+	sent, acked  atomic.Uint64
+}
+
+func (h *hungMirror) Apply(ctx context.Context, stream pbconnect.MirrorServiceApplyServerStream) error {
+	if _, err := stream.Receive(); err != nil {
+		return err
+	}
+	h.hellos.Add(1)
+	if err := stream.Send(&pb.MirrorServiceApplyResponse{}); err != nil {
+		return err
+	}
+	for {
+		req, err := stream.Receive()
+		if err != nil {
+			return nil
+		}
+		ops := req.GetOps()
+		if len(ops) == 0 {
+			continue
+		}
+		h.sent.Store(ops[len(ops)-1].GetSeq())
+		select {
+		case <-h.hang:
+			select {
+			case <-h.unhang:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		default:
+		}
+		if err := stream.Send(&pb.MirrorServiceApplyResponse{Applied: ops[len(ops)-1].GetSeq()}); err != nil {
+			return err
+		}
+		h.acked.Store(ops[len(ops)-1].GetSeq())
+	}
+}
+
+// TestHungMirrorStopsHoldingSyncs has a mirror stop acknowledging calls,
+// its stream connected: a sync waits for it as for any slow mirror, until
+// the oldest call it hasn't acknowledged has waited maxAckWait. It then
+// counts as down: the sync returns, the folder reads not synced, and its
+// sender connects again after retryPause, as after any drop.
+func TestHungMirrorStopsHoldingSyncs(t *testing.T) {
+	c := newTestCluster(t)
+	owner, mirror := c.node(t), c.node(t)
+	hung := &hungMirror{hang: make(chan struct{}), unhang: make(chan struct{})}
+	port := c.serveServices(t, "127.0.0.1:0", mirror, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, hung) }, identityWrap)
+	fake := clock.NewFake(time.Now())
+	f, err := openOwned(owner, t.TempDir(), slog.New(slog.DiscardHandler), &pb.StorageSynced{Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}}}, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(hung.unhang)
+		if err := f.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	eventually(t, "the mirror is live", func() bool { return !f.position().GetNotSynced() })
+	fh := syncedFile(t, f)
+	eventually(t, "the mirror acknowledged the calls", func() bool { return hung.acked.Load() == f.log.last() })
+
+	close(hung.hang)
+	before := f.log.last()
+	synced := make(chan struct{})
+	go func() {
+		defer close(synced)
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	}()
+	eventually(t, "the mirror was sent the sync", func() bool { return hung.sent.Load() > before })
+	fake.Advance(maxAckWait - time.Second)
+	select {
+	case <-synced:
+		t.Fatalf("a sync returned before the mirror had left it unacknowledged for %v", maxAckWait)
+	case <-time.After(100 * time.Millisecond):
+	}
+	fake.Advance(time.Second)
+	select {
+	case <-synced:
+	case <-time.After(patience):
+		t.Fatalf("a sync still waits for a mirror that acknowledged nothing for %v", maxAckWait)
+	}
+	if got := f.position(); !got.GetNotSynced() {
+		t.Errorf("with its one mirror hung, the position is %v, want it not synced", got)
+	}
+	for began := time.Now(); hung.hellos.Load() < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > patience {
+			t.Fatal("the hung mirror's sender didn't connect again")
+		}
+		fake.Advance(retryPause)
+	}
 }
 
 // breakLog makes the log in logDir unable to start a segment: its folder

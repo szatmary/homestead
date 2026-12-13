@@ -34,7 +34,9 @@ import (
 // its stream is connected, once it has applied the log's last call as of
 // its stream's start (mirrorSender.live): a node that returns with calls to
 // replay, as after a reboot, holds no sync meanwhile. A node that dies is
-// no longer connected once QUIC hears nothing of it for its idle timeout.
+// no longer connected once QUIC hears nothing of it for its idle timeout;
+// one whose disk hangs, its connection alive, once it has acknowledged
+// nothing for maxAckWait.
 //
 // The copy's position (copyPosition) is dirty while the folder is open, and
 // clean once a clean close has synced the log and the copy: the next open
@@ -51,6 +53,7 @@ type mirroredFolder struct {
 	owner      uuid.UUID
 	generation uint64
 	h3         *http.Client // the storage-client's client of other nodes
+	clock      clock.Clock  // of the senders' waits
 	logger     *slog.Logger
 
 	calls       context.Context // ends every sender's stream
@@ -90,8 +93,8 @@ var _ fileServer = (*mirroredFolder)(nil)
 // generation, and 1 if not; which is logged unless the copy held no log's
 // calls before.
 // broke is called once a call can't be logged, which breaks the folder
-// (problem). A takeover keeps time by clk. files is closed with the folder,
-// but not on an error.
+// (problem). A takeover and the senders keep time by clk. files is closed
+// with the folder, but not on an error.
 func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, clk clock.Clock, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
 	logger = logger.With("container", container, "folder", path)
 	owner, generation := uuid.MustParse(synced.GetOwnerId()), synced.GetGeneration()
@@ -130,7 +133,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	ctx, cancel := context.WithCancel(calls)
 	f := &mirroredFolder{
 		folder: files, place: place, log: l, container: container, path: path, owner: owner, generation: generation, h3: h,
-		logger: logger, calls: ctx, stopSenders: cancel, broke: broke,
+		clock: clk, logger: logger, calls: ctx, stopSenders: cancel, broke: broke,
 		logged: map[uint64]bool{}, senders: map[uuid.UUID]*mirrorSender{}, changed: make(chan struct{}),
 	}
 	f.unheld = sync.NewCond(&f.mu)
@@ -357,23 +360,48 @@ func (f *mirroredFolder) waitApplied(seq uint64) {
 // replayTo: the node is live once it has applied that.
 func (f *mirroredFolder) connect(s *mirrorSender, applied, replayTo uint64) {
 	f.state.Lock()
-	s.replayTo = replayTo
+	s.replayTo, s.sent, s.stalled = replayTo, applied, false
 	f.state.Unlock()
 	f.acked(s, applied, true)
 }
 
+// sending records that sender s sends its node the calls up to seq: the
+// oldest it hasn't acknowledged waits from now, if all it was sent before
+// were.
+func (f *mirroredFolder) sending(s *mirrorSender, seq uint64) {
+	f.state.Lock()
+	defer f.state.Unlock()
+	if s.sent <= s.acked {
+		s.waitingSince = f.clock.Now()
+		f.notify()
+	}
+	s.sent = seq
+}
+
+// stall records that the node of sender s acknowledged nothing for
+// maxAckWait: it is no longer connected, whatever its stream, which drops,
+// says after.
+func (f *mirroredFolder) stall(s *mirrorSender) {
+	f.state.Lock()
+	defer f.state.Unlock()
+	s.connected, s.stalled = false, true
+	f.notify()
+}
+
 // acked records that the node of sender s has applied the calls up to
-// applied, and whether its stream is connected, and trims the log to the
-// lowest call every listed node has applied. A sender stopped records
-// nothing.
+// applied, and whether its stream is connected, unless it stalled, and
+// trims the log to the lowest call every listed node has applied. A sender
+// stopped records nothing.
 func (f *mirroredFolder) acked(s *mirrorSender, applied uint64, connected bool) {
 	f.state.Lock()
 	if f.senders[s.node] != s {
 		f.state.Unlock()
 		return
 	}
-	s.connected = connected
-	s.acked = max(s.acked, applied)
+	s.connected = connected && !s.stalled
+	if applied > s.acked {
+		s.acked, s.waitingSince = applied, f.clock.Now()
+	}
 	low := s.acked
 	for _, other := range f.senders {
 		low = min(low, other.acked)
@@ -468,6 +496,18 @@ func (f *mirroredFolder) saveClean() error {
 	return f.place.save(ownPosition(f.owner, f.generation, f.log, copyClean))
 }
 
+// maxAckWait is how long a node may leave the oldest call it was sent
+// unacknowledged, since it was sent or since the node's last
+// acknowledgement, whichever is later: past it, the node counts as down,
+// as one disconnected does, and its stream drops (watch). A slow node that
+// goes on acknowledging is waited for; one whose disk hangs, its connection
+// alive, doesn't hold the owner's syncs for ever.
+const maxAckWait = 30 * time.Second
+
+// errNoAck is why a stream drops whose node acknowledged nothing for
+// maxAckWait.
+var errNoAck = fmt.Errorf("storage: the node acknowledged no call for %v: it counts as down", maxAckWait)
+
 // mirrorSender streams a Synced folder's log to one other node of the
 // container's list, from the call after the last its copy applied, and
 // again after retryPause whenever the stream ends.
@@ -482,6 +522,12 @@ type mirrorSender struct {
 	connected bool   // its stream is open, and its copy took it
 	acked     uint64 // the last call its copy applied, as it answered: 0 until it does
 	replayTo  uint64 // the log's last call as its stream began
+	sent      uint64 // the last call its stream sent
+	// waitingSince is since when the oldest call sent that the node hasn't
+	// acknowledged has waited: since it was sent, or since the node's last
+	// acknowledgement, whichever is later.
+	waitingSince time.Time
+	stalled      bool // the node acknowledged nothing for maxAckWait: its stream drops
 }
 
 // live reports whether the node counts for a sync: its stream is connected,
@@ -511,24 +557,30 @@ func (s *mirrorSender) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryPause):
+		case <-s.f.clock.After(retryPause):
 		}
 	}
 }
 
 // stream opens a stream to the node, sends it the calls its copy lacks, and
-// then each as it is logged, until the stream fails, which it returns.
-// connected is called once the node's copy took the stream, and the log
-// keeps every call it lacks.
-func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
+// then each as it is logged, until the stream fails, which it returns, or
+// the node acknowledges nothing for maxAckWait (watch), which drops it with
+// errNoAck. connected is called once the node's copy took the stream, and
+// the log keeps every call it lacks.
+func (s *mirrorSender) stream(ctx context.Context, connected func()) (err error) {
 	s.f.state.Lock()
 	addr := s.address
 	s.f.state.Unlock()
 	if addr == "" {
 		return fmt.Errorf("storage: no address is known for node %s", s.node)
 	}
-	ctx, cancel := context.WithCancel(transport.WithPeer(ctx, s.node))
-	defer cancel()
+	ctx, drop := context.WithCancelCause(transport.WithPeer(ctx, s.node))
+	defer func() {
+		if cause := context.Cause(ctx); errors.Is(cause, errNoAck) {
+			err = cause
+		}
+		drop(nil)
+	}()
 	st, err := newMirrorClient(s.f.h3, "https://"+addr).Apply(ctx)
 	if err != nil {
 		return err
@@ -569,9 +621,15 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 			s.f.acked(s, resp.GetApplied(), true)
 		}
 	}()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		s.watch(ctx, drop)
+	}()
 	defer func() {
-		cancel()
+		drop(nil)
 		<-done
+		<-watched
 	}()
 	for next := applied + 1; ; {
 		ops, err := s.f.log.from(next)
@@ -588,10 +646,39 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 			}
 			continue
 		}
+		s.f.sending(s, ops[len(ops)-1].GetSeq())
 		if err := st.Send(&pb.MirrorServiceApplyRequest{Container: s.f.container, Folder: s.f.path, Ops: ops}); err != nil {
 			<-done
 			return errors.Join(err, recvErr)
 		}
 		next = ops[len(ops)-1].GetSeq() + 1
+	}
+}
+
+// watch drops the stream, by drop, with errNoAck, once the oldest call it
+// sent that the node hasn't acknowledged has waited maxAckWait, and has the
+// node count as down from then (stall). It returns as ctx, the stream's,
+// ends.
+func (s *mirrorSender) watch(ctx context.Context, drop context.CancelCauseFunc) {
+	for {
+		s.f.state.Lock()
+		changed, waiting, since := s.f.changed, s.sent > s.acked, s.waitingSince
+		s.f.state.Unlock()
+		var timeout <-chan time.Time
+		if waiting {
+			left := maxAckWait - s.f.clock.Now().Sub(since)
+			if left <= 0 {
+				s.f.stall(s)
+				drop(errNoAck)
+				return
+			}
+			timeout = s.f.clock.After(left)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		case <-timeout:
+		}
 	}
 }
