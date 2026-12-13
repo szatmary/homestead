@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -353,6 +354,76 @@ func TestMirrorPastTheCapStaysDown(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "isn't connected") || !strings.Contains(got[0], "no longer keeps") {
 		t.Fatalf("logged %q, want one line that the mirror isn't connected, as the log no longer keeps its calls", got)
 	}
+}
+
+// gatedMirror is a mirror's MirrorService whose copy has applied nothing, as
+// one returning after a while away: it takes the owner's calls, and
+// acknowledges each request's last only once open is closed.
+type gatedMirror struct {
+	pbconnect.UnimplementedMirrorServiceHandler
+	open   chan struct{}
+	hellos atomic.Int32 // the streams it has taken
+}
+
+func (g *gatedMirror) Apply(_ context.Context, stream pbconnect.MirrorServiceApplyServerStream) error {
+	if _, err := stream.Receive(); err != nil {
+		return err
+	}
+	g.hellos.Add(1)
+	if err := stream.Send(&pb.MirrorServiceApplyResponse{}); err != nil {
+		return err
+	}
+	for {
+		req, err := stream.Receive()
+		if err != nil {
+			return nil
+		}
+		<-g.open
+		if ops := req.GetOps(); len(ops) > 0 {
+			if err := stream.Send(&pb.MirrorServiceApplyResponse{Applied: ops[len(ops)-1].GetSeq()}); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// TestSyncDoesntWaitForAMirrorThatReplays has a mirror return to a log that
+// holds calls its copy lacks: until it has applied the log's last call as of
+// its return, it counts for no sync, so a sync returns once the owner's copy
+// is synced, and the folder reads not synced. Once it has, a sync waits for
+// it again.
+func TestSyncDoesntWaitForAMirrorThatReplays(t *testing.T) {
+	c := newTestCluster(t)
+	owner, mirror := c.node(t), c.node(t)
+	f, _ := ownedFolder(t, owner, t.TempDir(), slog.New(slog.DiscardHandler))
+	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	data := make([]byte, maxRead)
+	for i := range mirrorSegmentBytes/maxRead + 1 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	}
+	gated := &gatedMirror{open: make(chan struct{})}
+	port := c.serveServices(t, "127.0.0.1:0", mirror, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, gated) }, identityWrap)
+	f.setMirrors([]*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}})
+	eventually(t, "the mirror took the stream", func() bool { return gated.hellos.Load() == 1 })
+
+	synced := make(chan struct{})
+	go func() {
+		defer close(synced)
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	}()
+	select {
+	case <-synced:
+	case <-time.After(patience):
+		close(gated.open)
+		t.Fatal("a sync waits for a mirror that replays the log")
+	}
+	if got := f.position(); !got.GetNotSynced() {
+		t.Errorf("as the mirror replays, the position is %v, want it not synced", got)
+	}
+
+	close(gated.open)
+	eventually(t, "the mirror counts for syncs once it replayed", func() bool { return !f.position().GetNotSynced() })
 }
 
 // breakLog makes the log in logDir unable to start a segment: its folder

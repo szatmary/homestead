@@ -30,8 +30,11 @@ import (
 // the copy, and the log, before write(2) returns. A sync is where the
 // container asks for more: a FSYNC or FSYNCDIR returns once the copy is
 // synced, and one other node has applied every call up to it, synced, or,
-// while none is connected, once the copy alone is synced. A node that dies
-// is no longer connected once QUIC hears nothing of it for its idle timeout.
+// while none is live, once the copy alone is synced. A node is live while
+// its stream is connected, once it has applied the log's last call as of
+// its stream's start (mirrorSender.live): a node that returns with calls to
+// replay, as after a reboot, holds no sync meanwhile. A node that dies is
+// no longer connected once QUIC hears nothing of it for its idle timeout.
 //
 // The copy's position (copyPosition) is dirty while the folder is open, and
 // clean once a clean close has synced the log and the copy: the next open
@@ -332,21 +335,31 @@ func (f *mirroredFolder) failLocked(err error) {
 }
 
 // waitApplied returns once a sender's node has applied the call at seq, or
-// while no sender is connected.
+// while no sender is live.
 func (f *mirroredFolder) waitApplied(seq uint64) {
 	for {
 		f.state.Lock()
-		changed, connected, applied := f.changed, false, false
+		changed, live, applied := f.changed, false, false
 		for _, s := range f.senders {
-			connected = connected || s.connected
+			live = live || s.live()
 			applied = applied || s.acked >= seq
 		}
 		f.state.Unlock()
-		if applied || !connected {
+		if applied || !live {
 			return
 		}
 		<-changed
 	}
+}
+
+// connect records that the node of sender s took its stream, its copy
+// having applied the calls up to applied, as the log's last call was
+// replayTo: the node is live once it has applied that.
+func (f *mirroredFolder) connect(s *mirrorSender, applied, replayTo uint64) {
+	f.state.Lock()
+	s.replayTo = replayTo
+	f.state.Unlock()
+	f.acked(s, applied, true)
 }
 
 // acked records that the node of sender s has applied the calls up to
@@ -375,16 +388,16 @@ func (f *mirroredFolder) acked(s *mirrorSender, applied uint64, connected bool) 
 }
 
 // position is how far the folder's log has come, and whether a sync waits
-// for another node: not while none is connected, nor once the folder broke,
+// for another node: not while none is live, nor once the folder broke,
 // when a sync fails.
 func (f *mirroredFolder) position() *pb.StorageSyncedPosition {
 	f.state.Lock()
-	connected := false
+	live := false
 	for _, s := range f.senders {
-		connected = connected || s.connected
+		live = live || s.live()
 	}
 	f.state.Unlock()
-	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, LogNumber: f.log.number, Last: f.log.last(), NotSynced: !connected || f.problem() != nil}
+	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, LogNumber: f.log.number, Last: f.log.last(), NotSynced: !live || f.problem() != nil}
 }
 
 // problem is why calls can't be logged, or nil while they can.
@@ -468,7 +481,13 @@ type mirrorSender struct {
 	address   string // where the node is; empty while unknown
 	connected bool   // its stream is open, and its copy took it
 	acked     uint64 // the last call its copy applied, as it answered: 0 until it does
+	replayTo  uint64 // the log's last call as its stream began
 }
+
+// live reports whether the node counts for a sync: its stream is connected,
+// and it has applied the calls it lacked as the stream began. f.state is
+// held.
+func (s *mirrorSender) live() bool { return s.connected && s.acked >= s.replayTo }
 
 // run streams until ctx ends. Each stream that ends is logged once its
 // error changes, and its reconnection once it connects again.
@@ -515,6 +534,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+	replayTo := s.f.log.last()
 	hello := &pb.MirrorServiceApplyRequest{
 		Container: s.f.container, Folder: s.f.path,
 		Generation: s.f.generation, LogId: s.f.log.id[:], LogNumber: s.f.log.number, FromEmpty: s.f.log.fromEmpty, First: s.f.log.first(),
@@ -534,7 +554,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 	if first := s.f.log.first(); applied+1 < first {
 		return fmt.Errorf("storage: node %s's copy lacks calls from %d on, which the log no longer keeps: it waits for a catch-up", s.node, applied+1)
 	}
-	s.f.acked(s, applied, true)
+	s.f.connect(s, applied, replayTo)
 	connected()
 	done := make(chan struct{})
 	var recvErr error
