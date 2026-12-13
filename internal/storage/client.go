@@ -500,8 +500,10 @@ func checkRemote(r *pb.StorageRemote) error {
 // checkSynced returns why s is no container's Synced folders, or nil: it
 // needs a path, a generation, from 1, its owner's canonical ID, and mirrors
 // each named by another node's canonical ID, once, with an address, if any,
-// that transport.ParseNodeAddr reads; its previous owner, if any, is one of
-// the mirrors, with a name, and one counted gone is named.
+// that transport.ParseNodeAddr reads; its previous owner, if any, is another
+// node, by its canonical ID, with a name, and an address as a mirror's, a
+// mirror or not, as once the list no longer names it; and one counted gone
+// is named.
 func checkSynced(s *pb.StorageSynced) error {
 	if len(s.GetPaths()) == 0 {
 		return errors.New("they name no path")
@@ -534,8 +536,11 @@ func checkSynced(s *pb.StorageSynced) error {
 		return errors.New("their previous owner is gone, and none is named")
 	}
 	if p := s.GetPrevious(); p != nil {
-		if !seen[p.GetNodeId()] {
-			return fmt.Errorf("their previous owner %q is no mirror", p.GetNodeId())
+		if err := checkCanonical("their previous owner", p.GetNodeId()); err != nil {
+			return err
+		}
+		if p.GetNodeId() == s.GetOwnerId() {
+			return fmt.Errorf("node %s owns them, and owned them before", p.GetNodeId())
 		}
 		if p.GetNodeName() == "" {
 			return fmt.Errorf("their previous owner %s has no name", p.GetNodeId())

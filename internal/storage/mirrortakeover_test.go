@@ -93,10 +93,20 @@ func (m *moveTest) other(n *moveNode) *moveNode {
 	return m.a
 }
 
-// view sets n's view of the folder: owner owns it at generation. It
-// returns once a copy the view no longer lists is closed.
+// view sets n's view of the folder: owner owns it at generation, and the
+// list names both nodes. It returns once a copy the view no longer lists
+// is closed.
 func (m *moveTest) view(n, owner *moveNode, generation uint64) {
-	n.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: generation, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.a.id, m.b.id}}})
+	m.viewListing(n, owner, generation, m.a, m.b)
+}
+
+// viewListing is view, with the list naming listed.
+func (m *moveTest) viewListing(n, owner *moveNode, generation uint64, listed ...*moveNode) {
+	var nodes []uuid.UUID
+	for _, l := range listed {
+		nodes = append(nodes, l.id)
+	}
+	n.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: generation, Folders: []string{mirroredPath}, Nodes: nodes}})
 	n.server.closing.Wait()
 }
 
@@ -108,11 +118,12 @@ const (
 	noPrevious    previousOwner = iota // none
 	otherPrevious                      // the other node of the list
 	otherGone                          // the other node, which the cluster counts gone
+	otherUnlisted                      // the other node, which the list no longer names: no mirror
 )
 
 // synced is the Synced folder as n's mount has it once n owns it at
-// generation: with the other node as its mirror, and its previous owner as
-// previous says.
+// generation: with the other node as its mirror, unless the list no longer
+// names it, and its previous owner as previous says.
 func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner) *pb.StorageSynced {
 	o := m.other(n)
 	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.addr, NodeName: o.name}
@@ -122,16 +133,23 @@ func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner
 		s.Previous = mirror
 	case otherGone:
 		s.Previous, s.PreviousGone = mirror, true
+	case otherUnlisted:
+		s.Mirrors, s.Previous = nil, mirror
 	}
 	return s
 }
 
 // open opens n's copy, as its mount does once n owns the folder at
-// generation (synced). n's storage-client holds the folder, which closes as
-// the test ends, unless close closed it first.
+// generation (synced), which passes the mount's check. n's storage-client
+// holds the folder, which closes as the test ends, unless close closed it
+// first.
 func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (f *mirroredFolder, close func() error, err error) {
 	t.Helper()
-	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous), clock.Real()); err != nil {
+	synced := m.synced(n, generation, previous)
+	if err := checkSynced(synced); err != nil {
+		t.Fatalf("the mount's check refuses %v: %v", synced, err)
+	}
+	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), synced, clock.Real()); err != nil {
 		return nil, nil, err
 	}
 	mountSynced(n.client, f)
@@ -240,6 +258,36 @@ func TestNewOwnerTakesThePreviousOwnersLog(t *testing.T) {
 	}
 	if fb.log.number != 1 || fb.log.last() != 0 {
 		t.Errorf("b's log is number %d, up to call %d; want a new log, 1, with no call", fb.log.number, fb.log.last())
+	}
+}
+
+// A list edit that drops the owner, its node connected, moves the folder
+// as any planned move does. The old owner is no mirror of the new owner's,
+// but keeps its copy, which its view still lists, for the new owner to take
+// the calls its copy lacks from that node's log: those logged after the new
+// owner's copy refused its stream, a sync's too, which returned with no
+// other copy live.
+func TestNewOwnerTakesTheLogOfAnOwnerTheListDropped(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.viewListing(m.b, m.b, 2, m.b)
+	late := mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "late", Flags: writable, Mode: 0o640}).GetHandle()
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: late, Data: []byte("synced as the list dropped a")})
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: late})
+	if !fa.position().GetNotSynced() {
+		t.Fatal("a's sync returned with b's copy live")
+	}
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: late})
+	m.viewListing(m.a, m.b, 2, m.b)
+	if err := closeA(); err != nil {
+		t.Fatal(err)
+	}
+
+	m.mustOpen(t, m.b, 2, otherUnlisted)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
+		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once alone", logs, listings)
 	}
 }
 

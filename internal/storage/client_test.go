@@ -164,8 +164,11 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		"a mirror at hub1": func(m *pb.StorageMount) {
 			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID, Address: "hub1"}}}
 		},
-		"a previous owner that is no mirror": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Previous: &pb.StorageMirror{NodeId: hubID}}
+		"a previous owner that owns them": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Previous: &pb.StorageMirror{NodeId: miniID, NodeName: "mini"}}
+		},
+		"a previous owner with no node": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Previous: &pb.StorageMirror{NodeName: "hub1"}}
 		},
 		"a previous owner at hub1": func(m *pb.StorageMount) {
 			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID,

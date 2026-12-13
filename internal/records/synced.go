@@ -69,6 +69,9 @@ func checkSynced(name string, rec *pb.SyncedRecord) (Synced, error) {
 		if s.Previous, err = uuid.Parse(p); err != nil {
 			return Synced{}, fmt.Errorf("its previous owner %q is not a node ID: %w", p, err)
 		}
+		if s.Previous == owner {
+			return Synced{}, fmt.Errorf("its previous owner %s is its owner", p)
+		}
 	}
 	return s, nil
 }

@@ -12,8 +12,8 @@ import (
 )
 
 // A synced record passes Check only under a container's name, with a node ID
-// for its owner, a generation from 1, and a node ID or nothing for the owner
-// before.
+// for its owner, a generation from 1, and another node's ID or nothing for
+// the owner before.
 func TestCheckedSynced(t *testing.T) {
 	owner, previous := uuid.New(), uuid.New()
 	value := func(rec *pb.SyncedRecord) []byte {
@@ -31,6 +31,7 @@ func TestCheckedSynced(t *testing.T) {
 		"no owner":                 {r: store.Record{Key: SyncedKey("db"), Value: value(&pb.SyncedRecord{Generation: 1})}, wantErr: "is not a node ID"},
 		"generation 0":             {r: store.Record{Key: SyncedKey("db"), Value: value(&pb.SyncedRecord{Owner: owner.String()})}, wantErr: "generations count from 1"},
 		"a previous of no node":    {r: store.Record{Key: SyncedKey("db"), Value: value(&pb.SyncedRecord{Owner: owner.String(), Generation: 2, Previous: "hub1"})}, wantErr: "previous owner"},
+		"the owner as previous":    {r: store.Record{Key: SyncedKey("db"), Value: value(&pb.SyncedRecord{Owner: owner.String(), Generation: 2, Previous: owner.String()})}, wantErr: "is its owner"},
 		"a value that won't parse": {r: store.Record{Key: SyncedKey("db"), Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode synced record"},
 		"a value too long":         {r: store.Record{Key: SyncedKey("db"), Value: bytes.Repeat([]byte{0}, maxSyncedRecordBytes+1)}, wantErr: "more than the 1024"},
 	})

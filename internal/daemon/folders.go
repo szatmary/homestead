@@ -380,24 +380,29 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 
 // storageSynced returns the Synced folders at paths of sc, a container this
 // node owns them of, as this node mounts them: each other node of its list
-// is a mirror, by its name, at its address, or none while none is known;
-// the previous owner its synced record names, if another node of the list,
-// is the one this node's copy takes the calls it lacks from, unless the
-// cluster counts it gone (gone).
+// is a mirror (storageNode); the previous owner its synced record names,
+// listed or not, as after a list edit that dropped it, is the node this
+// node's copy takes the calls it lacks from, unless the cluster counts it
+// gone (gone). It keeps its copy for that meanwhile (copiesOn).
 func (f *folderStorage) storageSynced(paths []string, sc syncedContainer) *pb.StorageSynced {
 	out := &pb.StorageSynced{Paths: paths, Generation: sc.record.Generation, OwnerId: sc.record.Owner.String()}
 	for _, id := range sc.nodes {
-		if id == f.c.id.ID {
-			continue
-		}
-		addr, _ := f.c.addressOf(id)
-		mirror := &pb.StorageMirror{NodeId: id.String(), Address: addr, NodeName: f.c.nodeLabel(id)}
-		out.Mirrors = append(out.Mirrors, mirror)
-		if id == sc.record.Previous {
-			out.Previous, out.PreviousGone = mirror, f.c.gone(id)
+		if id != f.c.id.ID {
+			out.Mirrors = append(out.Mirrors, f.storageNode(id))
 		}
 	}
+	if p := sc.record.Previous; p != uuid.Nil {
+		out.Previous, out.PreviousGone = f.storageNode(p), f.c.gone(p)
+	}
 	return out
+}
+
+// storageNode is node id as the storage-client is told of another node that
+// keeps a copy of Synced folders: by its name, at its address, or none
+// while none is known.
+func (f *folderStorage) storageNode(id uuid.UUID) *pb.StorageMirror {
+	addr, _ := f.c.addressOf(id)
+	return &pb.StorageMirror{NodeId: id.String(), Address: addr, NodeName: f.c.nodeLabel(id)}
 }
 
 // storageShare returns sh as this node mounts it: its folder, if sh is on

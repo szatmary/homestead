@@ -101,7 +101,9 @@ func TestClaimSynced(t *testing.T) {
 }
 
 // A node keeps copies of a container's Synced folders when its list names
-// the node: for the owner its synced record names, which may be the node.
+// the node, or its synced record names the node as owner or previous owner,
+// as once the list dropped the node that ran it: for the owner the record
+// names, which may be the node.
 func TestCopiesOn(t *testing.T) {
 	self, owner, other := uuid.New(), uuid.New(), uuid.New()
 	workload := func(name string, synced []string, nodes ...uuid.UUID) records.Workload {
@@ -115,16 +117,24 @@ func TestCopiesOn(t *testing.T) {
 		workload("elsewhere", []string{"/data"}, owner, other),
 		workload("unowned", []string{"/data"}, owner, self),
 		workload("local", nil, owner, self),
+		workload("unticked", []string{"/data"}, owner, other),
+		workload("handed", []string{"/data"}, owner, other),
+		workload("before", []string{"/data"}, owner),
 	}
 	synced := []records.Synced{
 		{Name: "db", Owner: owner, Generation: 3},
 		{Name: "mine", Owner: self, Generation: 1},
 		{Name: "elsewhere", Owner: owner, Generation: 1},
 		{Name: "local", Owner: owner, Generation: 1},
+		{Name: "unticked", Owner: self, Generation: 2},
+		{Name: "handed", Owner: owner, Generation: 3, Previous: self},
+		{Name: "before", Owner: owner, Generation: 4, Previous: other},
 	}
 	want := storage.MirrorView{
-		"db":   {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data", "/config"}, Nodes: []uuid.UUID{owner, self}},
-		"mine": {Owner: self, Generation: 1, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{owner, self}},
+		"db":       {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data", "/config"}, Nodes: []uuid.UUID{owner, self}},
+		"mine":     {Owner: self, Generation: 1, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{owner, self}},
+		"unticked": {Owner: self, Generation: 2, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{owner, other}},
+		"handed":   {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{owner, other}},
 	}
 	if got := copiesOn(self, syncedContainers(ws, synced)); !reflect.DeepEqual(got, want) {
 		t.Errorf("copiesOn = %v, want %v", got, want)
@@ -406,8 +416,8 @@ func TestPlacerMovesASyncedContainerToItsFurthestCopy(t *testing.T) {
 
 // A container's Synced folders are mounted on their owner, from its copies,
 // claimed for its creation, with the other nodes of its list as mirrors, at
-// their addresses, and the one that owned them before, if one of them, as
-// the previous owner; on any other node, the container waits. The logs'
+// their addresses, and the one that owned them before as the previous
+// owner; on any other node, the container waits. The logs'
 // positions, as the storage-client gives them, go into the node's
 // heartbeats.
 func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
@@ -444,16 +454,39 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], want) {
 		t.Errorf("synced %v, want %v alone", synced, want)
 	}
-	gone := core.folders.storageSynced([]string{"/data"}, syncedContainer{record: records.Synced{Name: "db", Owner: core.ID(), Generation: 3, Previous: uuid.New()}, nodes: nodes})
-	if gone.GetPrevious() != nil {
-		t.Errorf("a previous owner off the list is %v, want none", gone.GetPrevious())
-	}
 	if got := creationIn(t, nodefiles.SyncedDir(dir, "db")); !got.Equal(start) {
 		t.Errorf("db's copies are marked with %v, want %v", got, start)
 	}
 	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, LogNumber: 4, Applied: 7, NotSynced: true}}
 	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMirrors) {
 		t.Errorf("the report's mirrors %+v, want %+v", got, wantMirrors)
+	}
+}
+
+// A list edit that drops the node a container runs on moves it as any
+// planned move does: the new owner's mount names the old owner, which is no
+// longer a mirror, as the previous owner, not gone, to take the calls its
+// copy lacks from; and the old owner keeps its copy, for the new owner,
+// which its mirror server serves it.
+func TestListThatDropsTheOwnerKeepsItsCopyForTheNewOwner(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := folderCore(t, fake)
+	worker, _ := newWorker(t, core, fake)
+	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
+		t.Fatal(err)
+	}
+	w := records.Workload{Name: "db", Synced: []string{"/data"}, Created: start}
+	w.Placement.Nodes = []uuid.UUID{core.ID()}
+	containers := syncedContainers([]records.Workload{w}, []records.Synced{{Name: "db", Owner: core.ID(), Generation: 2, Previous: worker.ID()}})
+
+	want := &pb.StorageSynced{Paths: []string{"/data"}, Generation: 2, OwnerId: core.ID().String(),
+		Previous: &pb.StorageMirror{NodeId: worker.ID().String(), Address: "worker.local:7443", NodeName: "worker"}}
+	if got := core.folders.storageSynced([]string{"/data"}, containers["db"]); !proto.Equal(got, want) {
+		t.Errorf("the new owner mounts %v, want %v", got, want)
+	}
+	wantView := storage.MirrorView{"db": {Owner: core.ID(), Generation: 2, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{core.ID()}}}
+	if got := copiesOn(worker.ID(), containers); !reflect.DeepEqual(got, wantView) {
+		t.Errorf("the old owner keeps %v, want %v", got, wantView)
 	}
 }
 

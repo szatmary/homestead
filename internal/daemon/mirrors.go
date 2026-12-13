@@ -48,12 +48,16 @@ func syncedContainers(ws []records.Workload, synced []records.Synced) map[string
 }
 
 // copiesOn returns the copies node self keeps: of each of containers whose
-// list names self, for the node its synced record names as owner, which
-// may be self.
+// list names self, or whose synced record names self as owner or previous
+// owner, for the node the record names as owner, which may be self. A list
+// edit that drops the node a container runs on moves it, and the node keeps
+// its copy meanwhile, as the previous owner, whose log the new owner takes
+// the calls its copy lacks from (storageSynced), until the next move names
+// another.
 func copiesOn(self uuid.UUID, containers map[string]syncedContainer) storage.MirrorView {
 	view := storage.MirrorView{}
 	for name, sc := range containers {
-		if slices.Contains(sc.nodes, self) {
+		if slices.Contains(sc.nodes, self) || sc.record.Owner == self || sc.record.Previous == self {
 			view[name] = storage.MirroredContainer{
 				Owner: sc.record.Owner, Generation: sc.record.Generation, Created: sc.created, Folders: sc.folders, Nodes: sc.nodes,
 			}
