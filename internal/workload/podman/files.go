@@ -333,7 +333,8 @@ func parsePodmanVersion(out string) (major, minor, patch int, err error) {
 }
 
 // podmanCheck is the Doctor's Podman check, from the output and the error of
-// running `podman --version` and the content of /etc/os-release.
+// running `podman --version` and the content of /etc/os-release. A run that
+// outlived its limit, a *limitError, says so, with the limit.
 func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 	c := doctor.Check{Name: "Podman"}
 	if runErr != nil {
@@ -346,6 +347,9 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 			return c
 		}
 		c.Found = "podman --version failed: " + runErr.Error()
+		if _, slow := errors.AsType[*limitError](runErr); slow {
+			c.Found = "podman --version " + runErr.Error()
+		}
 		c.Fix = "run podman --version on this node to see why it fails"
 		return c
 	}

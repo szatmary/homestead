@@ -89,6 +89,10 @@ type engine struct {
 	run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// lookPath finds a command on the path, as exec.LookPath.
 	lookPath func(file string) (string, error)
+	// versionLimit and namespacesLimit bound the commands of the Podman and
+	// User namespaces checks: versionTimeout and namespacesTimeout, but in
+	// tests.
+	versionLimit, namespacesLimit time.Duration
 }
 
 // New returns the engine for this OS: Podman with systemd, in the manager of
@@ -133,7 +137,9 @@ func newEngine(dataDir string) *engine {
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
-		lookPath: exec.LookPath,
+		lookPath:        exec.LookPath,
+		versionLimit:    versionTimeout,
+		namespacesLimit: namespacesTimeout,
 	}
 }
 
@@ -160,9 +166,10 @@ func (e *engine) Checks(ctx context.Context) []doctor.Check {
 }
 
 func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
-	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	ctx, cancel := withLimit(ctx, e.versionLimit)
 	defer cancel()
 	out, runErr := exec.CommandContext(ctx, e.podmanPath, "--version").Output()
+	runErr = endOf(ctx, runErr)
 	// A node without an os-release is "elsewhere", which gets the general
 	// fix; one whose os-release cannot be read says why.
 	osRelease, err := os.ReadFile(e.rootPath("/etc/os-release"))

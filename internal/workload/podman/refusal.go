@@ -39,7 +39,7 @@ var (
 // names, or takes longer than timeout, a whole number of seconds, which
 // kills it.
 func dryRun(ctx context.Context, path string, args []string, timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("took longer than %d seconds", timeout/time.Second))
+	ctx, cancel := withLimit(ctx, timeout)
 	defer cancel()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, path, args...)
