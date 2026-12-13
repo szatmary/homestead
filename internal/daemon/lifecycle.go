@@ -462,7 +462,8 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // still: it departs only once the leader answers that they moved, so it
 // follows the store, which moves them, until then, and serves its copies
 // to the new owners. One that doesn't move leaves the node a member, and
-// Leave returns an error that wraps a *join.NotMovedError. With force, the
+// Leave returns an error that wraps a *join.NotMovedError; any other
+// failure of that ask says its own cause (movesOffError). With force, the
 // node doesn't wait for them.
 //
 // If no leader answers, Leave returns an error that satisfies errors.Is(err,
@@ -513,11 +514,8 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 		}
 	} else {
 		if !force && !c.removalWritten() {
-			switch err := join.MoveSyncedOff(ctx, c.leaderFirst(), c.peerClient); {
-			case errors.Is(err, join.ErrNotMoved):
-				return false, err
-			case err != nil && !errors.Is(err, transport.ErrRemoved):
-				return false, fmt.Errorf("%w: no leader answered to move this node's Synced containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
+			if err := join.MoveSyncedOff(ctx, c.leaderFirst(), c.peerClient); err != nil && !errors.Is(err, transport.ErrRemoved) {
+				return false, movesOffError(ctx, err)
 			}
 		}
 		c.depart()
@@ -539,6 +537,26 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	c.cfg.Log.Warn("this node left its cluster with no member confirming that the cluster records it as REMOVED: remove it on the web page, where it shows as offline until then", "id", c.id.ID, "err", err)
 	c.leave(fmt.Errorf("%w: it was forced out, with no member confirming its removal", errLeft))
 	return true, nil
+}
+
+// movesOffError is the error of a leave whose ask for its Synced
+// containers' moves (join.MoveSyncedOff) failed with err, other than as
+// the node is removed, by its own cause; the node is still a member. The
+// leader's refusal as they didn't move (join.NotMovedError) is as it is;
+// a leave that ended first, as when its caller went away, is its context's
+// error; the leader's refusal of another kind (join.RefusedError) keeps
+// its code; and otherwise no leader answered (ErrNoLeaderAnswered).
+func movesOffError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, join.ErrNotMoved):
+		return err
+	case ctx.Err() != nil:
+		return fmt.Errorf("daemon: leave cancelled, so this node is still a member: %w", err)
+	}
+	if refused, ok := errors.AsType[*join.RefusedError](err); ok {
+		return fmt.Errorf("daemon: leave: this node is still a member: %w", refused)
+	}
+	return fmt.Errorf("%w: no leader answered to move this node's Synced containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 }
 
 // removalWritten reports whether the store this node holds records the

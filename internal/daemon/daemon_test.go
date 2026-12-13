@@ -1181,3 +1181,35 @@ func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
 		t.Errorf("the refusal = %v, want a NotMoved detail", err)
 	}
 }
+
+// A leave whose ask for its Synced containers' moves fails says why, by
+// its own cause, as the local API answers it: the leader's refusal as not
+// moved; the leave cancelled; the leader's refusal of another kind, with
+// its code; and only otherwise no leader answering.
+func TestLeaveSaysWhyItsMovesFailed(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	refusal := &join.RefusedError{Err: connect.NewError(connect.CodeInternal, "join: MoveSyncedOff: the store can't be read")}
+	for _, tc := range []struct {
+		name     string
+		ctx      context.Context
+		err      error
+		code     connect.Code
+		noLeader bool // the error satisfies errors.Is(err, ErrNoLeaderAnswered)
+	}{
+		{"not moved", t.Context(), fmt.Errorf("join: move the Synced containers off this node: at node hub1: %w", &join.NotMovedError{Words: "db didn't move"}), connect.CodeAborted, false},
+		{"cancelled", cancelled, fmt.Errorf("join: move the Synced containers off this node: at node hub1: %w", connect.NewError(connect.CodeCanceled, context.Canceled.Error()).WithCause(context.Canceled)), connect.CodeCanceled, false},
+		{"refused", t.Context(), fmt.Errorf("join: move the Synced containers off this node: %w", errors.Join(fmt.Errorf("node hub1: %w", refusal), errors.New("node nuc-office: unavailable"))), connect.CodeInternal, false},
+		{"no leader", t.Context(), fmt.Errorf("join: move the Synced containers off this node: %w", errors.New("node hub1: unavailable")), connect.CodeUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := movesOffError(tc.ctx, tc.err)
+			if got := connect.CodeOf(localError(err)); got != tc.code {
+				t.Errorf("the local API answers %v with %v, want %v", err, got, tc.code)
+			}
+			if got := errors.Is(err, ErrNoLeaderAnswered); got != tc.noLeader {
+				t.Errorf("errors.Is(%v, ErrNoLeaderAnswered) = %v, want %v", err, got, tc.noLeader)
+			}
+		})
+	}
+}

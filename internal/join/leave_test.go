@@ -129,6 +129,40 @@ func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
 	}
 }
 
+// failingLeader is a leader whose every MoveSyncedOff fails, as on a store
+// it can't read.
+type failingLeader struct {
+	pbconnect.UnimplementedPeerServiceHandler
+}
+
+func (failingLeader) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+	return nil, connect.NewError(connect.CodeInternal, "join: MoveSyncedOff: the store can't be read")
+}
+
+// The leader's refusal of a MoveSyncedOff of another kind is no failure
+// to reach a leader: the error carries it as a RefusedError, with its own
+// code and words. A member that doesn't lead, and knows of no leader,
+// refuses as no leader would.
+func TestMoveSyncedOffCarriesTheLeadersRefusal(t *testing.T) {
+	rpc := connect.NewServer()
+	pbconnect.RegisterPeerServiceHandler(rpc, failingLeader{})
+	client := func(string) pbconnect.PeerServiceClient {
+		return pbconnect.NewPeerServiceClient(connect.NewClient(connectinprocess.New(rpc)))
+	}
+	err := join.MoveSyncedOff(t.Context(), []membership.PeerAddr{{ID: uuid.New(), Addr: "hub1.local:7443"}}, client)
+	if r, ok := errors.AsType[*join.RefusedError](err); !ok || r.Err.Code() != connect.CodeInternal || r.Err.Message() != "join: MoveSyncedOff: the store can't be read" {
+		t.Fatalf("MoveSyncedOff = %v, want a join.RefusedError carrying the leader's Internal answer", err)
+	}
+
+	r := newRenewing(t)
+	follower := r.follower(t, uuid.Nil, "", false)
+	var called calls
+	err = join.MoveSyncedOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker))
+	if _, ok := errors.AsType[*join.RefusedError](err); err == nil || ok {
+		t.Fatalf("MoveSyncedOff with no leader known = %v, want an error that is no join.RefusedError", err)
+	}
+}
+
 // A member that does not lead refuses MoveSyncedOff, naming the leader,
 // and MoveSyncedOff asks the leader next, which moves what the calling node
 // owns, here nothing, and answers.

@@ -1354,6 +1354,29 @@ func TestWorkerStaysWhenItsRemovalIsRefusedAfterItsMoves(t *testing.T) {
 	})
 }
 
+// A worker's leave that ends as its Synced containers move off it, as when
+// its caller goes away, says so: no leader failed to answer. The worker
+// stays a member.
+func TestWorkerLeaveCancelledAsItsContainersMove(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, leader, owner, other := syncedOwner(t)
+		other.storage.keepPending("db")
+		ctx, cancel := context.WithCancel(t.Context())
+		left := startLeave(ctx, owner)
+		c.Eventually(assignedAlone(t, leader, "db", other), "db does not move off the worker that leaves")
+		cancel()
+		o := c.awaitLeave(t, owner, left)
+		if !errors.Is(o.err, context.Canceled) || errors.Is(o.err, daemon.ErrNoLeaderAnswered) {
+			t.Fatalf("a leave cancelled as its containers moved = %v, want context.Canceled, and not daemon.ErrNoLeaderAnswered", o.err)
+		}
+		c.Advance(oneRound)
+		stillRunning(t, owner)
+		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+			t.Fatalf("the leader records the node whose leave was cancelled as %v, want APPROVED", s)
+		}
+	})
+}
+
 // The last leader-eligible node leaves only with destroyCluster, which
 // deletes the cluster with it, asking no one; destroyCluster on any other
 // node is an error.

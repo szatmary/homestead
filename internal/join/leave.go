@@ -150,12 +150,19 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 // returns nil once each has started on its new node. A container that
 // doesn't move ends the asking: the error then wraps a *NotMovedError. A
 // peer refusing this node as removed ends it too: the error then satisfies
-// errors.Is(err, transport.ErrRemoved).
+// errors.Is(err, transport.ErrRemoved). The leader's refusal of another
+// kind doesn't end it, as a peer may name a newer leader; if none answers,
+// the error then wraps a *RefusedError, the refusal.
 func MoveSyncedOff(ctx context.Context, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
 	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
 		_, err := client(p.Addr).MoveSyncedOff(ctx, &pb.MoveSyncedOffRequest{})
 		if nm, ok := AsNotMoved(err); ok {
 			return nm
+		}
+		if ce, ok := errors.AsType[*connect.Error](err); ok && ce.IsRemote() {
+			if _, notLeader := AsNotLeader(err); !notLeader {
+				return &RefusedError{Err: ce}
+			}
 		}
 		return err
 	})
@@ -164,6 +171,19 @@ func MoveSyncedOff(ctx context.Context, peers []membership.PeerAddr, client func
 	}
 	return nil
 }
+
+// RefusedError is the leader's refusal of MoveSyncedOff, other than as its
+// moves didn't complete (NotMovedError): Err, its answer, as one that
+// failed to move them, or stopped leading. Only the leader answers past its
+// refusal as not leading (NotLeaderError); RequireNode's refusals of the
+// calling node fail before any answer.
+type RefusedError struct {
+	Err *connect.Error
+}
+
+func (e *RefusedError) Error() string { return "the leader refused: " + e.Err.Error() }
+
+func (e *RefusedError) Unwrap() error { return e.Err }
 
 // askLeader makes call, a call that only the leader answers, at peers in
 // turn, and at the leader any of them names in its refusal (AsNotLeader),
