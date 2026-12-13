@@ -247,10 +247,11 @@ func (w *walker) enter(fd int, e entry, path string) {
 	}
 }
 
-// child visits name, in the folder open as parent, at path, if it is of
-// the share's filesystem and mount, as the look at it shows, which goes
-// into a mount at name: a folder, and what is in it; a file with one link,
-// if files is set. Something gone since it was listed is passed over.
+// child visits name, in the folder open as parent, at path, unless the
+// look at it, which goes into a mount at name, shows it is of another
+// filesystem or mount (elsewhere): a folder, and what is in it; a file
+// with one link, if files is set. Something gone since it was listed is
+// passed over.
 func (w *walker) child(parent int, name, path string) {
 	e, err := entryAt(parent, name)
 	switch {
@@ -260,7 +261,7 @@ func (w *walker) child(parent int, name, path string) {
 		w.fail(path, err)
 		return
 	}
-	if e.dev != w.top.dev || e.mnt != w.top.mnt {
+	if w.elsewhere(e) {
 		w.left.Filesystems++
 		return
 	}
@@ -293,6 +294,19 @@ func (w *walker) child(parent int, name, path string) {
 	default:
 		w.left.Others++
 	}
+}
+
+// elsewhere reports whether e, in the share's folder, is of another
+// filesystem or mount than the folder: a folder by its device and mount;
+// anything else by its mount alone, as on overlayfs whose layers are other
+// filesystems a file reports its layer's device, but one bound onto a file
+// in the folder has a mount of its own. A Mac, which gives no mount ID,
+// mounts nothing onto a file.
+func (w *walker) elsewhere(e entry) bool {
+	if e.typ() == unix.S_IFDIR {
+		return e.dev != w.top.dev || e.mnt != w.top.mnt
+	}
+	return e.mnt != w.top.mnt
 }
 
 // open opens name, in the folder open as parent, at path, which was want,

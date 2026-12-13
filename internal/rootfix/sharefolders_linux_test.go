@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/storage"
 )
@@ -158,6 +160,52 @@ func TestGrantGivesWriteAccess(t *testing.T) {
 	asRoot(t, "nobody", "sh", "-c", `umask 022 && echo "the owner's" > "$1"`, "sh", theirs)
 	if err := appendTo(theirs, "the account's\n"); err != nil {
 		t.Errorf("the account writing a file the owner made with umask 022: %v", err)
+	}
+}
+
+// On overlayfs whose layers are other filesystems, as a Pi's overlay root,
+// ext4 below and tmpfs above, a file reports its layer's device, not the
+// overlay's, but its mount is the overlay's: the fix's grant on a share's
+// folder there reaches each file in it, and the account can write them.
+func TestGrantReachesFilesOnAnOverlay(t *testing.T) {
+	needRoot(t)
+	account := testAccount(t)
+	base, err := os.MkdirTemp("", "share-folder-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { asRoot(t, "", "rm", "-rf", "--one-file-system", base) })
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lower, upper, folder := filepath.Join(base, "lower"), filepath.Join(base, "upper"), filepath.Join(base, "media")
+	asRoot(t, "", "install", "-d", "-o", "nobody", "-g", "nogroup", "-m", "0755", lower, filepath.Join(lower, "films"))
+	asRoot(t, "nobody", "sh", "-c", `cd "$1" && umask 022 && echo old > films/old && echo notes > notes`, "sh", lower)
+	if err := errors.Join(os.Mkdir(upper, 0o755), os.Mkdir(folder, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	mounted(t, upper, "-t", "tmpfs", "-o", "size=1m,mode=0755", "tmpfs")
+	asRoot(t, "", "mkdir", filepath.Join(upper, "data"), filepath.Join(upper, "work"))
+	mounted(t, folder, "-t", "overlay", "-o", "lowerdir="+lower+",upperdir="+upper+"/data,workdir="+upper+"/work", "overlay")
+	files := []string{filepath.Join(folder, "notes"), filepath.Join(folder, "films", "old")}
+	var dir, file unix.Stat_t
+	if err := errors.Join(unix.Stat(folder, &dir), unix.Stat(files[0], &file)); err != nil {
+		t.Fatal(err)
+	}
+	if file.Dev == dir.Dev {
+		t.Skip("this kernel's overlay gives its files its own device: nothing to show")
+	}
+
+	if left := grantAsRoot(t, folder, account.UID); left != (Left{}) {
+		t.Errorf("the grant left %+v, want nothing", left)
+	}
+	for _, path := range files {
+		if acl := aclAt(t, path, accessACL); !hasEntry(acl, userEntry(account.UID, 6)) {
+			t.Errorf("the ACL of %s = %v, want the account's entry", path, acl)
+		}
+		if err := appendTo(path, "the account's\n"); err != nil {
+			t.Errorf("the account writing %s: %v", path, err)
+		}
 	}
 }
 
