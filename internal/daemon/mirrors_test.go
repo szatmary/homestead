@@ -266,9 +266,10 @@ func TestSyncedContainerLeavesACopyNothingCanComplete(t *testing.T) {
 	}
 }
 
-// An owner started as owner once each Synced folder's copy on it holds its
-// own log of its generation, by its latest heartbeat: not a log of its own
-// of an older generation, nor another node's, nor for some folders alone.
+// An owner started as owner once any node's copy holds its own log of its
+// generation, by the latest heartbeats: its own copy, or a mirror's; not a
+// log of an older generation, nor another node's, nor one not yet begun,
+// nor another container's.
 func TestStartedAsOwner(t *testing.T) {
 	hub, nuc := uuid.MustParse(hubNodeID), uuid.New()
 	r := records.Synced{Name: "db", Owner: hub, Generation: 3, Previous: nuc}
@@ -277,17 +278,18 @@ func TestStartedAsOwner(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		what      string
-		positions []membership.MirrorPosition
+		positions map[uuid.UUID][]membership.MirrorPosition
 		want      bool
 	}{
-		{"its own logs of its generation", []membership.MirrorPosition{at("/config", hub, 3, 1), at("/data", hub, 3, 2)}, true},
+		{"its own log of its generation", map[uuid.UUID][]membership.MirrorPosition{hub: {at("/data", hub, 3, 2)}}, true},
+		{"a mirror's copy of its log", map[uuid.UUID][]membership.MirrorPosition{nuc: {at("/config", hub, 3, 1)}}, true},
 		{"no copies reported", nil, false},
-		{"one folder's alone", []membership.MirrorPosition{at("/data", hub, 3, 1)}, false},
-		{"the previous owner's log", []membership.MirrorPosition{at("/config", nuc, 2, 1), at("/data", nuc, 2, 1)}, false},
-		{"its own logs of an older generation", []membership.MirrorPosition{at("/config", hub, 1, 1), at("/data", hub, 1, 1)}, false},
-		{"another container's", []membership.MirrorPosition{{Container: "web", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1}, at("/data", hub, 3, 1)}, false},
+		{"the previous owner's log", map[uuid.UUID][]membership.MirrorPosition{hub: {at("/data", nuc, 2, 1)}, nuc: {at("/data", nuc, 2, 1)}}, false},
+		{"its own log of an older generation", map[uuid.UUID][]membership.MirrorPosition{hub: {at("/data", hub, 1, 1)}}, false},
+		{"no log begun", map[uuid.UUID][]membership.MirrorPosition{hub: {at("/data", hub, 3, 0)}}, false},
+		{"another container's", map[uuid.UUID][]membership.MirrorPosition{nuc: {{Container: "web", Folder: "/data", Owner: hub, Generation: 3, LogNumber: 1}}}, false},
 	} {
-		if got := startedAsOwner(r, []string{"/config", "/data"}, map[uuid.UUID][]membership.MirrorPosition{hub: tc.positions}); got != tc.want {
+		if got := startedAsOwner(r, tc.positions); got != tc.want {
 			t.Errorf("%s: started %v, want %v", tc.what, got, tc.want)
 		}
 	}
@@ -313,6 +315,63 @@ func TestMoveWhileATakeoverWaitsKeepsThePreviousOwner(t *testing.T) {
 	}
 	if got := m.mounted(r); got.GetPrevious().GetNodeId() != m.previous.String() || got.GetPreviousGone() {
 		t.Errorf("db's new owner mounts it as %v, want it to take %s's calls", got, m.previous)
+	}
+}
+
+// copyOfOwner is a copy of /data that holds owner's log of generation 2,
+// the one it started as owner, up to applied.
+func (m *syncedMove) copyOfOwner(applied uint64) membership.MirrorPosition {
+	return membership.MirrorPosition{Container: "db", Folder: "/data", Owner: m.owner, Generation: 2, LogNumber: 1, Applied: applied}
+}
+
+// An owner that started, removed while disconnected, is the previous owner
+// of the next: a mirror's copy reports its log, though its own reports are
+// gone with it. The next owner then starts on its own copy, which holds
+// that log, and never rolls back to the older previous owner's copy.
+func TestRemovedOwnerThatStartedIsThePreviousOwner(t *testing.T) {
+	m := newSyncedMove(t)
+	hearCopies(m.core, m.fake, m.owner, m.copyOfOwner(6))
+	m.fake.Advance(membership.DownAfter + time.Second)
+	hearCopies(m.core, m.fake, m.whole, m.copyOfOwner(6))
+	hearCopies(m.core, m.fake, m.previous, m.copyOfPrevious(3))
+	if err := m.core.RemoveNode(m.owner, false); err != nil {
+		t.Fatal(err)
+	}
+	placeNow(t, m.core)
+	r := syncedOf(t, m.core, "db")
+	if want := (records.Synced{Name: "db", Owner: m.whole, Generation: 3, Previous: m.owner}); r != want {
+		t.Fatalf("after the removal of an owner that started, the synced record is %+v, want %+v", r, want)
+	}
+	if got := m.mounted(r); got.GetPrevious().GetNodeId() != m.owner.String() || !got.GetPreviousGone() {
+		t.Errorf("db's new owner mounts it as %v, want its previous owner the removed one, gone", got)
+	}
+}
+
+// An owner none of whose own reports this leader holds, as when it was
+// last heard before the leader started, started all the same when a
+// mirror's copy holds its log: a move from it names it the previous owner.
+// When no node's copy holds its log, the previous owner stays.
+func TestOwnerStartedByAMirrorsReport(t *testing.T) {
+	for _, tc := range []struct {
+		what     string
+		mirror   func(m *syncedMove) membership.MirrorPosition
+		previous func(m *syncedMove) uuid.UUID
+	}{
+		{"a mirror holds its log", func(m *syncedMove) membership.MirrorPosition { return m.copyOfOwner(6) }, func(m *syncedMove) uuid.UUID { return m.owner }},
+		{"no copy holds its log", func(m *syncedMove) membership.MirrorPosition { return m.copyOfPrevious(6) }, func(m *syncedMove) uuid.UUID { return m.previous }},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			m := newSyncedMove(t)
+			m.fake.Advance(membership.DownAfter + time.Second)
+			hearCopies(m.core, m.fake, m.whole, tc.mirror(m))
+			hearCopies(m.core, m.fake, m.previous, m.copyOfPrevious(3))
+			if err := m.core.MoveCopy(t.Context(), "db", m.owner); err != nil {
+				t.Fatal(err)
+			}
+			if want := (records.Synced{Name: "db", Owner: m.whole, Generation: 3, Previous: tc.previous(m)}); syncedOf(t, m.core, "db") != want {
+				t.Errorf("the synced record is %+v, want %+v", syncedOf(t, m.core, "db"), want)
+			}
+		})
 	}
 }
 

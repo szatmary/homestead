@@ -501,7 +501,7 @@ func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[s
 	if ok && current.Owner == d.Nodes[0] {
 		return nil
 	}
-	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0], ok && startedAsOwner(current, w.Synced, positions))
+	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0], ok && startedAsOwner(current, positions))
 	if err != nil {
 		return err
 	}
@@ -513,18 +513,21 @@ func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[s
 
 // startedAsOwner reports whether the owner r names started its container
 // as the owner of its Synced folders, at r's generation, by positions, the
-// latest each node reported, connected or not: its copy of each folder
-// holds its own log of that generation. One whose takeover waits, or was
-// cut off, holds none: its container never ran there as r's.
-func startedAsOwner(r records.Synced, folders []string, positions map[uuid.UUID][]membership.MirrorPosition) bool {
-	for _, folder := range folders {
-		if !slices.ContainsFunc(positions[r.Owner], func(p membership.MirrorPosition) bool {
-			return p.Container == r.Name && p.Folder == folder && p.Owner == r.Owner && p.Generation == r.Generation && p.LogNumber != 0
+// latest each node reported, connected or not: some node's copy holds the
+// owner's own log of that generation, its own or a mirror's, which takes
+// that log only once the owner starts. A removed owner's reports are gone,
+// as are those of one unheard since this node began leading, but its
+// mirrors' still say. One whose takeover waits, or was cut off, has no log
+// of its own: its container never ran there as r's.
+func startedAsOwner(r records.Synced, positions map[uuid.UUID][]membership.MirrorPosition) bool {
+	for _, ps := range positions {
+		if slices.ContainsFunc(ps, func(p membership.MirrorPosition) bool {
+			return p.Container == r.Name && p.Owner == r.Owner && p.Generation == r.Generation && p.LogNumber != 0
 		}) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // sortedIDs returns the node IDs that m is keyed by, in node-ID order.
