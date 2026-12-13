@@ -230,6 +230,10 @@ message MirrorServiceListingRequest {
 
 message MirrorServiceListingResponse {
   repeated MirrorEntry entries = 1; // the next entries
+  // The responder's clock, in nanoseconds since 1970, as it began to read
+  // these entries: a file whose time is a second or more before it had
+  // settled by then, as a write since moves it on.
+  int64 listed_unix_nano = 2;
 }
 
 message MirrorServiceBlocksRequest {

@@ -565,6 +565,49 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 	wantSameTree(t, m.ownerDir(), nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath))
 }
 
+// A file the owner wrote within a second of its listing keeps the copy's
+// own time outside a hold, so the final pass compares it: a write the owner
+// made after the copy read it, stamped with the same time, as a coarse
+// clock stamps writes within one tick, is caught there. A file whose time
+// had settled takes the owner's.
+func TestCatchUpTakesOnlyASettledTimeOutsideAHold(t *testing.T) {
+	m := newCatchUpTest(t)
+	data := make([]byte, 2*catchUpBlockBytes)
+	_, _ = rand.NewChaCha8([32]byte{6}).Read(data)
+	fresh, settled := filepath.Join(m.ownerDir(), "fresh"), filepath.Join(m.ownerDir(), "settled")
+	writeFile(t, fresh, data, 0o600)
+	writeFile(t, settled, data, 0o600)
+	long := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(settled, time.Time{}, long); err != nil {
+		t.Fatal(err)
+	}
+	from, ctx := m.from(t)
+	c := m.comparison(ctx, from)
+	if _, _, err := c.round(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(m.copyDir, "settled")); err != nil || !info.ModTime().Equal(long) {
+		t.Fatalf("the copy of a file whose time had settled has the time %v (%v), want the owner's, %v", info.ModTime(), err, long)
+	}
+
+	info, err := os.Stat(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0]++
+	writeFile(t, fresh, data, 0o600)
+	if err := os.Chtimes(fresh, time.Time{}, info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	held, _, err := c.finalPass()
+	if err != nil || held == nil {
+		t.Fatalf("the final pass = %v, %v; want it to hold the owner's copy", held, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(m.copyDir, "fresh")); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("after the final pass, the copy of the file written again in one tick is stale (%v)", err)
+	}
+}
+
 // stuckReads is a transport whose Reads of a MirrorService wait until
 // release is closed, whatever their context does: a catch-up blocked in
 // one can't end before then. stuck is closed as the first comes.

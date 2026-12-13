@@ -39,7 +39,11 @@ import (
 // of its blocks of 1 MiB. It copies the blocks that differ, removes what the
 // owner's copy no longer has, and gives each file it took the owner's mode
 // and time, so that the next comparison passes over the files that haven't
-// changed since. Rounds repeat until fewer than fewDifferences differ, or
+// changed since. Outside a hold, a file takes the owner's time only once
+// that time had settled as the owner listed it (settledAfter): a write the
+// owner makes after the copy read the file then moves the time on, however
+// coarse the clock that stamps it, so the next round compares the file
+// again. Rounds repeat until fewer than fewDifferences differ, or
 // catchUpRounds have run, as the owner's container goes on changing its
 // copy. Then the final pass holds the owner's changing calls (Hold), takes
 // a last round, and holds them again, to find that the owner's position
@@ -68,20 +72,32 @@ const (
 	// hashes, each response of a Listing or Blocks stream holds at most.
 	listingBatch = 1024
 	blocksBatch  = 1024
+	// settledAfter is how long before the owner listed a file its time
+	// must be for a catch-up to take that time outside a hold: a file
+	// system stamps writes with a clock of coarse ticks, of several
+	// milliseconds, so a write within one tick of the listing may leave
+	// the file's time as it was.
+	settledAfter = time.Second
 )
 
 // listCopy sends every entry of the copy in root to send, in batches of
-// listingBatch: the folder itself first, then each folder before what it
-// holds. An entry that goes as it is read is passed over: the copy is read
-// as its owner's container changes it.
-func listCopy(root *os.Root, send func([]*pb.MirrorEntry) error) error {
+// listingBatch, with the time as the batch's first entry was about to be
+// read: the folder itself first, then each folder before what it holds. An
+// entry that goes as it is read is passed over: the copy is read as its
+// owner's container changes it. The time is the system's, by which the file
+// system stamps the files' times, whatever clock the caller keeps.
+func listCopy(root *os.Root, send func(entries []*pb.MirrorEntry, began time.Time) error) error {
 	var batch []*pb.MirrorEntry
+	var began time.Time
 	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if len(batch) == 0 {
+			began = time.Now()
 		}
 		info, err := root.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -103,12 +119,12 @@ func listCopy(root *os.Root, send func([]*pb.MirrorEntry) error) error {
 			}
 		}
 		if batch = append(batch, e); len(batch) == listingBatch {
-			err, batch = send(batch), nil
+			err, batch = send(batch, began), nil
 		}
 		return err
 	})
 	if err == nil && len(batch) > 0 {
-		err = send(batch)
+		err = send(batch, began)
 	}
 	return err
 }
@@ -329,7 +345,7 @@ func (e copyEntry) kind() uint32 { return e.mode & syscall.S_IFMT }
 // copied, and mode, size or time set. It returns too the path, in the copy,
 // of each file of the owner's by its inode number on the owner's disk.
 func (c *comparison) round() (differences int, names map[uint64]string, err error) {
-	theirs, err := c.listing()
+	theirs, settled, err := c.listing()
 	if err != nil {
 		return 0, nil, err
 	}
@@ -376,7 +392,7 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 	}
 	differences += removed
 	for _, e := range theirs {
-		n, err := c.make(e, ours, names)
+		n, err := c.make(e, ours, names, c.held || settled[e.GetPath()])
 		if err != nil {
 			return 0, nil, fmt.Errorf("storage: catch up %s: %w", e.GetPath(), err)
 		}
@@ -409,47 +425,51 @@ func (c *comparison) writable(p string, mode uint32) error {
 }
 
 // listing returns the owner's listing, checked: every path is clean, once,
-// after its folder, and every entry a folder, file or symbolic link.
-func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
+// after its folder, and every entry a folder, file or symbolic link. It
+// returns too, by path, whether the time of each file had settled as the
+// owner listed it (settledAfter).
+func (c *comparison) listing() (out []*pb.MirrorEntry, settled map[string]bool, err error) {
 	stream, err := c.from.Listing(c.ctx, &pb.MirrorServiceListingRequest{Container: c.key.container, Folder: c.key.folder, Generation: c.generation})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = stream.Close() }()
-	var out []*pb.MirrorEntry
 	seen, folders := map[string]bool{}, map[string]bool{}
+	settled = map[string]bool{}
 	for {
 		resp, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, e := range resp.GetEntries() {
 			p := e.GetPath()
 			switch kind := e.GetMode() & syscall.S_IFMT; {
 			case !fs.ValidPath(p) || (len(out) == 0) != (p == "."):
-				return nil, fmt.Errorf("storage: the owner's listing names %q where %s goes", p, map[bool]string{true: "the folder", false: "an entry in it"}[len(out) == 0])
+				return nil, nil, fmt.Errorf("storage: the owner's listing names %q where %s goes", p, map[bool]string{true: "the folder", false: "an entry in it"}[len(out) == 0])
 			case seen[p]:
-				return nil, fmt.Errorf("storage: the owner's listing names %s twice", p)
+				return nil, nil, fmt.Errorf("storage: the owner's listing names %s twice", p)
 			case p != "." && !folders[path.Dir(p)]:
-				return nil, fmt.Errorf("storage: the owner's listing names %s before its folder", p)
+				return nil, nil, fmt.Errorf("storage: the owner's listing names %s before its folder", p)
 			case kind == syscall.S_IFDIR:
 				folders[p] = true
 			case kind != syscall.S_IFREG && kind != syscall.S_IFLNK:
-				return nil, fmt.Errorf("storage: the owner's copy holds %s, of mode %#o, which is no file, folder or symbolic link", p, e.GetMode())
+				return nil, nil, fmt.Errorf("storage: the owner's copy holds %s, of mode %#o, which is no file, folder or symbolic link", p, e.GetMode())
 			case p == ".":
-				return nil, errors.New("storage: the owner's folder is no folder")
+				return nil, nil, errors.New("storage: the owner's folder is no folder")
+			case kind == syscall.S_IFREG:
+				settled[p] = resp.GetListedUnixNano()-e.GetMtimeUnixNano() >= int64(settledAfter)
 			}
 			seen[p] = true
 			out = append(out, e)
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("storage: the owner's listing is empty")
+		return nil, nil, errors.New("storage: the owner's listing is empty")
 	}
-	return out, nil
+	return out, settled, nil
 }
 
 // walk returns every entry of the copy, by path, but the folder itself.
@@ -548,11 +568,11 @@ func sameNames(names []string, ino uint64, theirs map[string]*pb.MirrorEntry) bo
 // make makes e, an entry of the owner's, in the copy, as ours, the copy's
 // entries by path, has it or not, and returns how many differences it
 // found. A file of the owner's under several names is linked under each
-// but the first, names[e.ino]. A file that changed meanwhile counts as a
-// difference, and keeps its own mode and time: the next round compares it
-// again. It is in the copy all the same (file), so its other names link to
-// it.
-func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names map[uint64]string) (int, error) {
+// but the first, names[e.ino]. A file takes e's time only if adopt says
+// so; one that changed meanwhile counts as a difference, and keeps its own
+// mode and time. Either way, the next round compares it again. It is in the
+// copy all the same (file), so its other names link to it.
+func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names map[uint64]string, adopt bool) (int, error) {
 	p := e.GetPath()
 	o, ok := ours[p]
 	switch e.GetMode() & syscall.S_IFMT {
@@ -594,7 +614,7 @@ func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names ma
 			return 0, err
 		}
 	}
-	if attrOf(info).GetMtimeUnixNano() != e.GetMtimeUnixNano() {
+	if adopt && attrOf(info).GetMtimeUnixNano() != e.GetMtimeUnixNano() {
 		if err := c.root.Chtimes(p, time.Time{}, time.Unix(0, e.GetMtimeUnixNano())); err != nil {
 			return 0, err
 		}
@@ -794,8 +814,8 @@ func (s *MirrorServer) Listing(ctx context.Context, req *pb.MirrorServiceListing
 		return err
 	}
 	defer root.Close()
-	return listCopy(root, func(entries []*pb.MirrorEntry) error {
-		return stream.Send(&pb.MirrorServiceListingResponse{Entries: entries})
+	return listCopy(root, func(entries []*pb.MirrorEntry, began time.Time) error {
+		return stream.Send(&pb.MirrorServiceListingResponse{Entries: entries, ListedUnixNano: began.UnixNano()})
 	})
 }
 

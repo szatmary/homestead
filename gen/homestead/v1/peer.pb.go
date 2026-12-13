@@ -184,10 +184,14 @@ func (x *MirrorServiceListingRequest) GetGeneration() uint64 {
 }
 
 type MirrorServiceListingResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Entries       []*MirrorEntry         `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"` // the next entries
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Entries []*MirrorEntry         `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"` // the next entries
+	// The responder's clock, in nanoseconds since 1970, as it began to read
+	// these entries: a file whose time is a second or more before it had
+	// settled by then, as a write since moves it on.
+	ListedUnixNano int64 `protobuf:"varint,2,opt,name=listed_unix_nano,json=listedUnixNano,proto3" json:"listed_unix_nano,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MirrorServiceListingResponse) Reset() {
@@ -225,6 +229,13 @@ func (x *MirrorServiceListingResponse) GetEntries() []*MirrorEntry {
 		return x.Entries
 	}
 	return nil
+}
+
+func (x *MirrorServiceListingResponse) GetListedUnixNano() int64 {
+	if x != nil {
+		return x.ListedUnixNano
+	}
+	return 0
 }
 
 type MirrorServiceBlocksRequest struct {
@@ -2587,9 +2598,10 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x03 \x01(\x04R\n" +
-	"generation\"S\n" +
+	"generation\"}\n" +
 	"\x1cMirrorServiceListingResponse\x123\n" +
-	"\aentries\x18\x01 \x03(\v2\x19.homestead.v1.MirrorEntryR\aentries\"f\n" +
+	"\aentries\x18\x01 \x03(\v2\x19.homestead.v1.MirrorEntryR\aentries\x12(\n" +
+	"\x10listed_unix_nano\x18\x02 \x01(\x03R\x0elistedUnixNano\"f\n" +
 	"\x1aMirrorServiceBlocksRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x12\n" +
