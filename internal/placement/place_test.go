@@ -621,3 +621,78 @@ func TestSyncedFoldersOrderCopiesByPath(t *testing.T) {
 	}, 3)
 	wantNodes(t, Place(nodes, cs)["db"], 3)
 }
+
+// incomplete is copyOf's copy, as a comparison that stopped midway left it
+// partly copied.
+func incomplete(path string, owner byte, generation, applied uint64) membership.MirrorPosition {
+	p := copyOf(path, owner, generation, applied)
+	p.Differs, p.CatchingUp = true, true
+	return p
+}
+
+// A Synced container never moves to a copy left partly copied, however far
+// along its position, nor to one that holds no call while another holds
+// some: it moves to a copy that is whole, behind as it may be.
+func TestSyncedPassesOverIncompleteAndEmptyCopies(t *testing.T) {
+	nodes, cs := syncedOn([]string{"/data"}, map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {incomplete("/data", 1, 3, 99)},
+		id(3): {copyOf("/data", 1, 3, 10)},
+		id(4): {{Container: "db", Folder: "/data"}},
+	}, 3)
+	d := Place(nodes, cs)["db"]
+	wantNodes(t, d, 3)
+	wantReason(t, d, 2, "copy incomplete")
+	wantReason(t, d, 4, "copy empty")
+}
+
+// With only copies partly copied, and copies that hold no call, a Synced
+// container starts nowhere new, and says why: it stays on its node, or, with
+// none, runs nowhere.
+func TestSyncedWaitsWithOnlyIncompleteAndEmptyCopies(t *testing.T) {
+	positions := map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {incomplete("/data", 1, 3, 99)},
+		id(3): {{Container: "db", Folder: "/data"}},
+	}
+	nodes, cs := syncedOn([]string{"/data"}, positions)
+	d := Place(nodes, cs)["db"]
+	wantNodes(t, d, 1)
+	wantReason(t, d, 2, "copy incomplete")
+	wantReason(t, d, 3, "copy empty")
+	wantReason(t, d, 4, "copy empty")
+
+	cs[0].Assigned = nil
+	d = Place(nodes, cs)["db"]
+	wantNodes(t, d)
+	wantReason(t, d, 2, "copy incomplete")
+	wantReason(t, d, 3, "copy empty")
+}
+
+// A new Synced container, whose copies all hold no call, starts on any node,
+// by load, as a container with no Synced folder does.
+func TestNewSyncedContainerStartsOnAnyCopy(t *testing.T) {
+	c := ctr("db", 0, 1)
+	c.Placement.Nodes = ids(1, 2, 3)
+	c.Synced = []string{"/data"}
+	c.Positions = map[uuid.UUID][]membership.MirrorPosition{
+		id(1): {{Container: "db", Folder: "/data"}},
+		id(2): {{Container: "db", Folder: "/data"}},
+	}
+	busy := ctr("busy", -1, 1)
+	busy.Placement.Nodes, busy.Assigned = ids(1), ids(1)
+	wantNodes(t, Place([]Node{node(1), node(2), node(3)}, []Container{c, busy})["db"], 2)
+}
+
+// The node that runs a Synced container keeps it while its own copy is
+// partly copied, as while its takeover from the previous owner completes
+// it: placement doesn't move the copy away from that.
+func TestSyncedCopyStaysThroughItsTakeover(t *testing.T) {
+	c := ctr("db", 0, 1)
+	c.Placement.Nodes = ids(1, 2)
+	c.Assigned = ids(1)
+	c.Synced = []string{"/data"}
+	c.Positions = map[uuid.UUID][]membership.MirrorPosition{
+		id(1): {incomplete("/data", 2, 3, 10)},
+		id(2): {copyOf("/data", 2, 3, 12)},
+	}
+	wantNodes(t, Place([]Node{node(1), node(2)}, []Container{c})["db"], 1)
+}

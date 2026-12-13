@@ -46,7 +46,9 @@ type Container struct {
 	// Positions are how far each node's copies of its Synced folders have
 	// come, by node, as the nodes report them: a node with no position of
 	// a folder holds no copy of it. A copy that moves goes to the node
-	// whose copies are furthest along (copyOrder).
+	// whose copies are furthest along (copyOrder), and never to one whose
+	// copy is incomplete, or holds no call while another holds some
+	// (copyProblem).
 	Positions map[uuid.UUID][]membership.MirrorPosition
 }
 

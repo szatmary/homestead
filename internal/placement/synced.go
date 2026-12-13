@@ -8,6 +8,46 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
+// copyProblem says why node id, which c doesn't run on, can't take c's
+// copy, by its copies of c's Synced folders, or "" when it can: one is
+// incomplete, as a catch-up or a takeover that stopped midway left it
+// partly copied, or holds no call while another node's copy of that folder
+// holds some. Nothing then starts on mixed data, or on none, while real
+// data is elsewhere. A new container's copies all hold no call: any node
+// can take it. A node c runs on keeps it: its copy is partial only while
+// its own takeover completes it.
+func copyProblem(id uuid.UUID, c Container) string {
+	if slices.Contains(c.Assigned, id) {
+		return ""
+	}
+	own := map[string]membership.MirrorPosition{}
+	for _, p := range c.Positions[id] {
+		own[p.Folder] = p
+	}
+	for _, folder := range c.Synced {
+		if own[folder].CatchingUp {
+			return "copy incomplete"
+		}
+	}
+	for _, folder := range c.Synced {
+		if own[folder].LogNumber == 0 && anyCopyHolds(c, folder) {
+			return "copy empty"
+		}
+	}
+	return ""
+}
+
+// anyCopyHolds reports whether any node's copy of c's Synced folder holds a
+// call.
+func anyCopyHolds(c Container, folder string) bool {
+	for _, ps := range c.Positions {
+		if slices.ContainsFunc(ps, func(p membership.MirrorPosition) bool { return p.Folder == folder && p.LogNumber != 0 }) {
+			return true
+		}
+	}
+	return false
+}
+
 // copyOrder orders the nodes of a container with Synced folders by how far
 // their copies of the folders have come: a copy that moves goes to the node
 // whose copies are furthest along (the spec's "Synced: mirror mode",

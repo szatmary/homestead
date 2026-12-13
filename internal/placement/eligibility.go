@@ -13,8 +13,9 @@ import (
 // when it can. When several reasons apply the first of these wins, so the
 // page shows one reason per node: not in the node list, not Linux, no
 // matching platform, a device not here, port clash, a device another
-// container uses (spec §5.2, §5.3). used holds each device of one use that
-// an earlier container holds, by share.
+// container uses (spec §5.2, §5.3), its copies of the container's Synced
+// folders (copyProblem). used holds each device of one use that an earlier
+// container holds, by share.
 func whyNotEligible(n Node, c Container, claims portClaims, used map[string]string) string {
 	if why := whyCannotRun(n, c); why != "" {
 		return why
@@ -27,7 +28,7 @@ func whyNotEligible(n Node, c Container, claims portClaims, used map[string]stri
 			return fmt.Sprintf("%s is used by %s", d.Share, owner)
 		}
 	}
-	return ""
+	return copyProblem(n.ID, c)
 }
 
 // whyCannotRun is the part of whyNotEligible that does not depend on where
