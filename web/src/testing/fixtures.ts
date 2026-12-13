@@ -183,12 +183,12 @@ const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof SharesSer
   "/srv": {
     folders: [
       { name: "media", canOpen: true },
-      { name: "music", readOnly: true, canOpen: true },
+      { name: "music", cantWrite: true, canOpen: true },
       { name: "photos", canOpen: true },
     ],
   },
   "/srv/media": {},
-  "/srv/music": { readOnly: true },
+  "/srv/music": { writeProblem: "needs `sudo homestead fix` on pi-garage" },
   "/srv/photos": {},
   "/var": { problem: OWN_FOLDER, folders: [{ name: "lib", problem: OWN_FOLDER, canOpen: true }] },
   "/var/lib": { problem: OWN_FOLDER, folders: [{ name: "homestead", problem: OWN_FOLDER }] },

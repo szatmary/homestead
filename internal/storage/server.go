@@ -225,7 +225,7 @@ func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckReques
 	if err := s.mayAsk(ctx, req.GetPath()); err != nil {
 		return nil, err
 	}
-	if err := checkFolder(req.GetPath(), s.ownDirs, req.GetReadOnly()); err != nil {
+	if err := checkFolder(req.GetPath(), s.ownDirs); err != nil {
 		return nil, folderRefusal(err)
 	}
 	return &pb.ShareServiceCheckResponse{}, nil

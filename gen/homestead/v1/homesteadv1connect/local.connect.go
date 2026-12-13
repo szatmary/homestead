@@ -38,6 +38,8 @@ const (
 	LocalServicePortsProcedure = "/homestead.v1.LocalService/Ports"
 	// LocalServiceDevicesProcedure is the procedure name of the LocalService's Devices RPC.
 	LocalServiceDevicesProcedure = "/homestead.v1.LocalService/Devices"
+	// LocalServiceShareFoldersProcedure is the procedure name of the LocalService's ShareFolders RPC.
+	LocalServiceShareFoldersProcedure = "/homestead.v1.LocalService/ShareFolders"
 )
 
 var (
@@ -88,6 +90,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("Devices"),
 			Procedure:  LocalServiceDevicesProcedure,
+		}
+	})
+	localServiceShareFoldersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("ShareFolders"),
+			Procedure:  LocalServiceShareFoldersProcedure,
 		}
 	})
 )
@@ -177,6 +186,15 @@ type LocalServiceClient interface {
 	// member that has no list of its containers yet, as just after the daemon
 	// starts: an empty list then would have the fix take back every device.
 	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
+	// ShareFolders lists the folders of the writable shares that the
+	// cluster's records keep on this node, each checked as the share needs it
+	// at the call, for `homestead fix` to give the homestead account write
+	// access to. The fix checks every folder itself before it changes one.
+	// Each check is taken in as this node's latest, which its heartbeats
+	// carry. It answers in every state: a node that is not a member keeps no
+	// share, and lists none. Unavailable on a member that has no list of its
+	// shares yet, as just after the daemon starts.
+	ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error)
 }
 
 // NewLocalServiceClient constructs a client for the homestead.v1.LocalService service. Multiple
@@ -290,6 +308,15 @@ type LocalServiceHandler interface {
 	// member that has no list of its containers yet, as just after the daemon
 	// starts: an empty list then would have the fix take back every device.
 	Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error)
+	// ShareFolders lists the folders of the writable shares that the
+	// cluster's records keep on this node, each checked as the share needs it
+	// at the call, for `homestead fix` to give the homestead account write
+	// access to. The fix checks every folder itself before it changes one.
+	// Each check is taken in as this node's latest, which its heartbeats
+	// carry. It answers in every state: a node that is not a member keeps no
+	// share, and lists none. Unavailable on a member that has no list of its
+	// shares yet, as just after the daemon starts.
+	ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error)
 }
 
 // RegisterLocalServiceHandler registers svc as the homestead.v1.LocalService implementation on
@@ -304,6 +331,7 @@ func RegisterLocalServiceHandler(server *connect.Server, svc LocalServiceHandler
 		connect.Method{Spec: localServiceResetPasswordSpec(), Handler: adapter.resetPassword},
 		connect.Method{Spec: localServicePortsSpec(), Handler: adapter.ports},
 		connect.Method{Spec: localServiceDevicesSpec(), Handler: adapter.devices},
+		connect.Method{Spec: localServiceShareFoldersSpec(), Handler: adapter.shareFolders},
 	)
 }
 
@@ -351,6 +379,10 @@ func (UnimplementedLocalServiceHandler) Ports(context.Context, *v1.LocalServiceP
 
 func (UnimplementedLocalServiceHandler) Devices(context.Context, *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.Devices is not implemented")
+}
+
+func (UnimplementedLocalServiceHandler) ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.ShareFolders is not implemented")
 }
 
 type localServiceClient struct {
@@ -408,6 +440,14 @@ func (c *localServiceClient) Ports(ctx context.Context, req *v1.LocalServicePort
 func (c *localServiceClient) Devices(ctx context.Context, req *v1.LocalServiceDevicesRequest) (*v1.LocalServiceDevicesResponse, error) {
 	var res v1.LocalServiceDevicesResponse
 	if err := c.client.CallUnary(ctx, localServiceDevicesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *localServiceClient) ShareFolders(ctx context.Context, req *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error) {
+	var res v1.LocalServiceShareFoldersResponse
+	if err := c.client.CallUnary(ctx, localServiceShareFoldersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -489,6 +529,18 @@ func (h localServiceHandler) devices(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Devices(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h localServiceHandler) shareFolders(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LocalServiceShareFoldersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ShareFolders(ctx, &req)
 	if err != nil {
 		return err
 	}

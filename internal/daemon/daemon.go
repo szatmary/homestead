@@ -394,6 +394,20 @@ func (d *Daemon) shares() ([]devices.Share, bool) {
 	return nil, true
 }
 
+// shareFolders is LocalService.ShareFolders: the folders of a member's
+// writable shares, checked at once, and whether the member has its list of
+// shares yet (shareFolders.writable); a node that is not a member keeps
+// none.
+func (d *Daemon) shareFolders() ([]*pb.LocalShareFolder, bool) {
+	d.mu.Lock()
+	member, core := d.state == Member, d.core
+	d.mu.Unlock()
+	if !member {
+		return nil, true
+	}
+	return core.shareFolders.writable()
+}
+
 // resetPassword is LocalService.ResetPassword: a member's new setup code
 // (Core.ResetPassword).
 func (d *Daemon) resetPassword(ctx context.Context) (string, error) {

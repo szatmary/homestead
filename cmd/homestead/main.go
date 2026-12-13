@@ -33,10 +33,12 @@ import (
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/discovery"
+	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
@@ -76,16 +78,20 @@ func run(args []string) int {
 // machine.
 func toolEnv() cli.Env {
 	return cli.Env{
-		DataDir:    nodefiles.DefaultDir(),
-		Dialer:     discovery.NewDialer(),
-		IsTerminal: term.IsTerminal(int(os.Stdin.Fd())),
-		Linux:      runtime.GOOS == "linux",
-		Root:       os.Geteuid() == 0,
-		Run:        runCommand,
-		FS:         os.DirFS("/"),
-		ACL:        devices.ReadACL,
-		LookPath:   exec.LookPath,
-		WriteFile:  writeFile,
+		DataDir:     nodefiles.DefaultDir(),
+		Dialer:      discovery.NewDialer(),
+		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())),
+		Linux:       runtime.GOOS == "linux",
+		Root:        os.Geteuid() == 0,
+		Run:         runCommand,
+		FS:          os.DirFS("/"),
+		ACL:         devices.ReadACL,
+		LookPath:    exec.LookPath,
+		Resolve:     filepath.EvalSymlinks,
+		CheckFolder: hostfolder.Check,
+		Owner:       rootfix.Owner,
+		ACLs:        rootfix.KeepsACLs,
+		WriteFile:   writeFile,
 	}
 }
 

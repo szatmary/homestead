@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,12 +10,15 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
 	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/hostfolder"
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 const (
@@ -29,9 +33,21 @@ type machine struct {
 	acls     map[string][]byte  // the ACLs of device nodes, by path
 	shares   []*pb.DeviceRecord // what the daemon lists as the shares its containers use
 	programs []string           // the programs on the PATH
-	fsys     fstest.MapFS       // its root: files and links, as setUp makes it, and the files fix writes
-	ran      []string           // the files written, as "write PATH", and the commands run, as shown, in order
-	failing  string             // the command, as shown, that fails
+	// folders is what each of the daemon's ShareFolders calls lists, in
+	// turn; the folders are the share folders the fix looks at: where each
+	// leads, by path, when elsewhere, those the rule of a share's folder
+	// refuses, and how, those whose filesystem keeps no ACLs, and who owns
+	// each, by path, the account and group; account owns the daemon's
+	// socket: homestead, unless given.
+	folders [][]*pb.LocalShareFolder
+	account string
+	leadsTo map[string]string
+	refused map[string]error
+	noACLs  []string
+	owners  map[string][2]string
+	fsys    fstest.MapFS // its root: files and links, as setUp makes it, and the files fix writes
+	ran     []string     // the files written, as "write PATH", and the commands run, as shown, in order
+	failing string       // the command, as shown, that fails
 }
 
 func (m *machine) setUp(u *user, root, terminal bool) {
@@ -57,6 +73,29 @@ func (m *machine) setUp(u *user, root, terminal bool) {
 			}
 		}
 		return "", errors.New("not found")
+	}
+	u.env.Resolve = func(path string) (string, error) {
+		if to, ok := m.leadsTo[path]; ok {
+			return to, nil
+		}
+		return path, nil
+	}
+	u.env.CheckFolder = func(path string, ownDirs []string) error {
+		if !slices.Equal(ownDirs, nodefiles.OwnDirs(u.env.DataDir)) {
+			return fmt.Errorf("checked with the own directories %q", ownDirs)
+		}
+		return m.refused[path]
+	}
+	u.env.ACLs = func(path string) (bool, error) { return !slices.Contains(m.noACLs, path), nil }
+	u.env.Owner = func(path string) (string, string, error) {
+		if path == nodefiles.SocketPath(u.env.DataDir) {
+			return cmp.Or(m.account, "homestead"), "", nil
+		}
+		o, ok := m.owners[path]
+		if !ok {
+			return "", "", fmt.Errorf("no owner known of %s", path)
+		}
+		return o[0], o[1], nil
 	}
 	u.env.Run = func(_ context.Context, args []string, out io.Writer) error {
 		shown := strings.Join(args, " ")
@@ -84,7 +123,7 @@ var (
 )
 
 func fixUser(t *testing.T, m *machine, ports []uint32, root, terminal bool) *user {
-	u := userOn(t, stubDaemon(t, stubLocal{ports: ports, shares: m.shares}))
+	u := userOn(t, stubDaemon(t, stubLocal{ports: ports, shares: m.shares, folders: m.folders, foldersCalls: new(atomic.Int32)}))
 	m.setUp(u, root, terminal)
 	return u
 }
@@ -431,4 +470,163 @@ func TestFixRunsTheOthersWhenOneHasNoCommand(t *testing.T) {
 		t.Errorf("homestead fix = %v, ran %q; want the port fix run, and Podman's shown with no command", r, m.ran)
 	}
 	wantIn(t, "the output", r.stdout, "Podman: podman is not installed\n  no command for this system: install it yourself\n", "Run these? [y/N] ")
+}
+
+const (
+	cantWrite      = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE
+	fullDiskAccess = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS
+)
+
+// mountinfo is /proc/self/mountinfo of a machine with a disk at /, a ZFS
+// dataset with ACLs off at /tank/media, and a FAT disk at /mnt/card.
+const mountinfo = `22 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw
+31 22 0:41 / /tank/media rw,relatime shared:13 - zfs tank/media rw,xattr,noacl
+33 22 8:1 / /mnt/card rw,relatime shared:15 - vfat /dev/sda1 rw
+`
+
+// sharesHere is a Linux machine with all Homestead needs, whose daemon
+// lists the folders of its writable shares: films, which Homestead can
+// write in, and media, which it can't, both on the disk at /.
+func sharesHere() *machine {
+	m := everythingHere()
+	m.programs = append(m.programs, "setfacl")
+	m.files["/proc/self/mountinfo"] = mountinfo
+	m.owners = map[string][2]string{"/srv/media": {"media", "users"}}
+	m.folders = [][]*pb.LocalShareFolder{
+		{{Path: "/srv/films"}, {Path: "/srv/media", Problem: cantWrite}},
+		{{Path: "/srv/films"}, {Path: "/srv/media"}},
+	}
+	return m
+}
+
+var grantMedia = []string{
+	"setfacl -R -P -m u:homestead:rwX /srv/media",
+	"setfacl -R -P -d -m u:homestead:rwX,u:media:rwX,g:users:rwX /srv/media",
+}
+
+// The fix gives the homestead account write access to the share folder it
+// can't write in: it shows the folder and the commands, which give the
+// folder's owner and group the same on what is made there, asks, runs
+// them, and has the daemon check the folder again, which it says. The
+// folder Homestead can write in is left alone.
+func TestFixShareFolders(t *testing.T) {
+	m := sharesHere()
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	want := "Share folders: Homestead can't write /srv/media\n" +
+		"  setfacl -R -P -m u:homestead:rwX /srv/media\n" +
+		"  setfacl -R -P -d -m 'u:homestead:rwX,u:media:rwX,g:users:rwX' /srv/media\n" +
+		"Give Homestead write access to these? [y/N] " +
+		"output of setfacl\noutput of setfacl\n" +
+		"Share folders: /srv/media: Homestead can write there now\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("homestead fix = %v, want exit 0 printing %q", r, want)
+	}
+	if !slices.Equal(m.ran, grantMedia) {
+		t.Errorf("ran %q, want %q in order", m.ran, grantMedia)
+	}
+}
+
+// --yes gives the access without asking, with no terminal to ask on; the
+// other fixes run at once too. Without it, an answer that isn't yes runs
+// nothing.
+func TestFixShareFoldersYes(t *testing.T) {
+	m := sharesHere()
+	m.programs = []string{"newuidmap", "setfacl"}
+	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
+	if want := append(append([]string{}, installPodman...), grantMedia...); r.code != 0 || !slices.Equal(m.ran, want) {
+		t.Errorf("homestead fix --yes = %v, ran %q; want exit 0, %q run", r, m.ran, want)
+	}
+	if strings.Contains(r.stdout, "[y/N]") {
+		t.Errorf("homestead fix --yes asked: %q", r.stdout)
+	}
+
+	m = sharesHere()
+	r = fixUser(t, m, nil, true, true).run("n\n", "fix")
+	if r.code != 0 || len(m.ran) != 0 || !strings.HasSuffix(r.stdout, "Give Homestead write access to these? [y/N] Nothing was run.\n") {
+		t.Errorf("homestead fix answered no = %v, ran %q; want exit 0, nothing run", r, m.ran)
+	}
+}
+
+// The fix opens up only the folders it checks itself: one that is, or
+// leads to, a system folder, one the rule of a share's folder refuses, and
+// one on a filesystem with no ACLs are said, and left as they are; the
+// grant of one reached through a link is of the folder it leads to. A path
+// that breaks Save's rule is said by its error alone.
+func TestFixShareFoldersChecksEachFolder(t *testing.T) {
+	m := sharesHere()
+	m.leadsTo = map[string]string{"/srv/lib": "/var/lib/media", "/srv/photos": "/data/photos"}
+	m.refused = map[string]error{"/srv/state": &hostfolder.OwnFolderError{Dir: "/srv/state"}}
+	m.noACLs = []string{"/mnt/card"}
+	m.owners["/data/photos"] = [2]string{"photos", "photos"}
+	m.folders = [][]*pb.LocalShareFolder{
+		{
+			{Path: "/etc/media", Problem: cantWrite},
+			{Path: "/mnt/card", Problem: cantWrite},
+			{Path: "/srv/\x1b]0;owned\x07", Problem: cantWrite},
+			{Path: "/srv/lib", Problem: cantWrite},
+			{Path: "/srv/photos", Problem: cantWrite},
+			{Path: "/srv/state", Problem: cantWrite},
+		},
+		{{Path: "/srv/photos"}},
+	}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	wantIn(t, "the output", r.stdout,
+		"Share folders: a folder the daemon sent: the folder has a control character\n",
+		"Share folders: /etc/media: a system folder; left as it is\n",
+		"Share folders: /mnt/card: its filesystem has no ACLs; left as it is\n",
+		"Share folders: /srv/lib: a system folder; left as it is\n",
+		"Share folders: /srv/state: Homestead's own folder; left as it is\n",
+		"Share folders: Homestead can't write /srv/photos\n  setfacl -R -P -m u:homestead:rwX /data/photos\n",
+		"Share folders: /srv/photos: Homestead can write there now\n",
+	)
+	want := []string{
+		"setfacl -R -P -m u:homestead:rwX /data/photos",
+		"setfacl -R -P -d -m u:homestead:rwX,u:photos:rwX,g:photos:rwX /data/photos",
+	}
+	if r.code != 1 || !slices.Equal(m.ran, want) || strings.Contains(r.stdout, "owned") {
+		t.Errorf("homestead fix = %v, ran %q; want exit 1 for the folders left, %q run, the bad path not shown", r, m.ran, want)
+	}
+}
+
+// On a ZFS dataset with ACLs off, the fix turns them on first, and says it
+// did. A folder still not writable afterwards is said, and the fix fails.
+func TestFixShareFoldersOnZFS(t *testing.T) {
+	m := sharesHere()
+	m.owners["/tank/media/films"] = [2]string{"media", "media"}
+	m.folders = [][]*pb.LocalShareFolder{
+		{{Path: "/tank/media/films", Problem: cantWrite}},
+		{{Path: "/tank/media/films", Problem: cantWrite}},
+	}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	wantIn(t, "the output", r.stdout,
+		"Share folders: Homestead can't write /tank/media/films\n  zfs set acltype=posixacl tank/media\n  setfacl -R -P -m u:homestead:rwX /tank/media/films\n",
+		"Share folders: ACLs are on for tank/media now\n",
+		"Share folders: /tank/media/films: Homestead still can't write there\n",
+	)
+	if r.code != 1 || len(m.ran) != 3 || m.ran[0] != "zfs set acltype=posixacl tank/media" {
+		t.Errorf("homestead fix = %v, ran %q; want exit 1, ACLs turned on first", r, m.ran)
+	}
+}
+
+// On a Mac, the fix has only share folders to fix: it gives the account
+// the daemon runs as access through chmod, inherited by what is made
+// there. A folder that needs Full Disk Access is said, with where to give
+// it.
+func TestFixShareFoldersOnAMac(t *testing.T) {
+	m := &machine{account: "_homestead"}
+	m.folders = [][]*pb.LocalShareFolder{
+		{{Path: "/Users/media/Desktop/films", Problem: fullDiskAccess}, {Path: "/Volumes/Media", Problem: cantWrite}},
+		{{Path: "/Users/media/Desktop/films", Problem: fullDiskAccess}, {Path: "/Volumes/Media"}},
+	}
+	u := fixUser(t, m, []uint32{80}, true, true)
+	u.env.Linux = false
+	r := u.run("y\n", "fix")
+	want := "Share folders: /Users/media/Desktop/films: needs Full Disk Access: System Settings › Privacy & Security › Full Disk Access: add homestead\n" +
+		"Share folders: Homestead can't write /Volumes/Media\n" +
+		"  chmod -R +a '_homestead allow read,write,append,execute,delete,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit' /Volumes/Media\n" +
+		"Give Homestead write access to these? [y/N] output of chmod\n" +
+		"Share folders: /Volumes/Media: Homestead can write there now\n"
+	if r.code != 0 || r.stdout != want || len(m.ran) != 1 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0 printing %q", r, m.ran, want)
+	}
 }

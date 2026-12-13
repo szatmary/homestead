@@ -11,6 +11,7 @@
 //   - local.go: the local commands, which call this machine's daemon on its
 //     local socket: init, join, leave, status, reset-password, fix;
 //   - fix.go: homestead fix, which runs the commands that need root;
+//   - sharefix.go: its step for share folders;
 //   - status.go: how status shows the node;
 //   - login.go: homestead login, which trusts a cluster by its CA's
 //     fingerprint and saves a token for it;
@@ -67,9 +68,10 @@ Local commands call this machine's daemon, with sudo. Each takes
   homestead status                     print this node's state, role, leader and peers
   homestead reset-password             print a new setup code, which sets a new admin
                                        password at the web page's setup form
-  homestead fix                        show the commands this node needs root for
-                                       (packages, low ports, devices); run them once
-                                       you agree
+  homestead fix [--yes]                show the commands this node needs root for
+                                       (packages, low ports, devices, write access to
+                                       share folders); run them once you agree, or at
+                                       once with --yes
 
 Remote commands call the cluster's API with the token that login saves.
   homestead login URL [--ca-fingerprint FINGERPRINT]
@@ -117,8 +119,8 @@ type Env struct {
 	// IsTerminal says that standard input is a terminal: a password or a
 	// secret's value is then read from it with echo off.
 	IsTerminal bool
-	// Linux says that this machine runs Linux, the one system homestead fix
-	// has anything to fix on.
+	// Linux says that this machine runs Linux; otherwise it is a Mac, on
+	// which homestead fix fixes share folders alone.
 	Linux bool
 	// Root says that the tool runs as root, which homestead fix needs.
 	Root bool
@@ -133,6 +135,17 @@ type Env struct {
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
+	// Resolve resolves a path through its symbolic links
+	// (filepath.EvalSymlinks), CheckFolder checks a folder by the rule of a
+	// share's (hostfolder.Check), Owner names the account and group that
+	// own a file (rootfix.Owner), and ACLs says whether a folder's
+	// filesystem keeps ACLs (rootfix.KeepsACLs): homestead fix looks at a
+	// share's folder through them before it opens it up, and finds the
+	// account the daemon runs as by its socket's owner.
+	Resolve     func(path string) (string, error)
+	CheckFolder func(path string, ownDirs []string) error
+	Owner       func(path string) (account, group string, err error)
+	ACLs        func(path string) (bool, error)
 	// WriteFile writes a file whole, with exactly the mode it is given,
 	// which an earlier file's mode doesn't change: homestead fix writes the
 	// files its fixes hold by it.

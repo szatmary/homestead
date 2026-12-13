@@ -127,13 +127,14 @@ func (FileOp) EnumDescriptor() ([]byte, []int) {
 type ShareFolderProblem int32
 
 const (
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED  ShareFolderProblem = 0
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_MISSING      ShareFolderProblem = 1 // nothing is at the path
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_NOT_A_FOLDER ShareFolderProblem = 2 // something other than a folder is
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ    ShareFolderProblem = 3 // the homestead account can't open the folder
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE   ShareFolderProblem = 4 // the homestead account can't make and remove a file in it, as a share that isn't read only needs
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD    ShareFolderProblem = 5 // it is, holds, or lies inside a directory where Homestead keeps its own files
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES      ShareFolderProblem = 6 // it is /dev, or a folder inside it
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED      ShareFolderProblem = 0
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_MISSING          ShareFolderProblem = 1 // nothing is at the path
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_NOT_A_FOLDER     ShareFolderProblem = 2 // something other than a folder is
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ        ShareFolderProblem = 3 // the homestead account can't open the folder
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE       ShareFolderProblem = 4 // the homestead account can't write in it, as a share that isn't read only needs, until `sudo homestead fix` lets it
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD        ShareFolderProblem = 5 // it is, holds, or lies inside a directory where Homestead keeps its own files
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES          ShareFolderProblem = 6 // it is /dev, or a folder inside it
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS ShareFolderProblem = 7 // macOS keeps the homestead account from it, although its permissions allow it, until Homestead has Full Disk Access
 )
 
 // Enum value maps for ShareFolderProblem.
@@ -146,15 +147,17 @@ var (
 		4: "SHARE_FOLDER_PROBLEM_CANT_WRITE",
 		5: "SHARE_FOLDER_PROBLEM_HOMESTEAD",
 		6: "SHARE_FOLDER_PROBLEM_DEVICES",
+		7: "SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS",
 	}
 	ShareFolderProblem_value = map[string]int32{
-		"SHARE_FOLDER_PROBLEM_UNSPECIFIED":  0,
-		"SHARE_FOLDER_PROBLEM_MISSING":      1,
-		"SHARE_FOLDER_PROBLEM_NOT_A_FOLDER": 2,
-		"SHARE_FOLDER_PROBLEM_CANT_READ":    3,
-		"SHARE_FOLDER_PROBLEM_CANT_WRITE":   4,
-		"SHARE_FOLDER_PROBLEM_HOMESTEAD":    5,
-		"SHARE_FOLDER_PROBLEM_DEVICES":      6,
+		"SHARE_FOLDER_PROBLEM_UNSPECIFIED":      0,
+		"SHARE_FOLDER_PROBLEM_MISSING":          1,
+		"SHARE_FOLDER_PROBLEM_NOT_A_FOLDER":     2,
+		"SHARE_FOLDER_PROBLEM_CANT_READ":        3,
+		"SHARE_FOLDER_PROBLEM_CANT_WRITE":       4,
+		"SHARE_FOLDER_PROBLEM_HOMESTEAD":        5,
+		"SHARE_FOLDER_PROBLEM_DEVICES":          6,
+		"SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS": 7,
 	}
 )
 
@@ -1295,8 +1298,7 @@ func (*ShareServiceCloseResponse) Descriptor() ([]byte, []int) {
 
 type ShareServiceCheckRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`                          // the folder on this node
-	ReadOnly      bool                   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the share is read only: the folder needn't be written in
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // the folder on this node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1336,13 +1338,6 @@ func (x *ShareServiceCheckRequest) GetPath() string {
 		return x.Path
 	}
 	return ""
-}
-
-func (x *ShareServiceCheckRequest) GetReadOnly() bool {
-	if x != nil {
-		return x.ReadOnly
-	}
-	return false
 }
 
 type ShareServiceCheckResponse struct {
@@ -1432,7 +1427,7 @@ type ShareServiceBrowseResponse struct {
 	// can't be listed has no other field set.
 	Unlisted      ShareFolderProblem   `protobuf:"varint,1,opt,name=unlisted,proto3,enum=homestead.v1.ShareFolderProblem" json:"unlisted,omitempty"`
 	Problem       ShareFolderProblem   `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why the folder can't be a share's: HOMESTEAD; UNSPECIFIED if it can
-	ReadOnly      bool                 `protobuf:"varint,5,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`                    // the folder can be a read-only share's alone: the homestead account may list it, not write in it
+	CantWrite     bool                 `protobuf:"varint,5,opt,name=cant_write,json=cantWrite,proto3" json:"cant_write,omitempty"`                 // the homestead account may list the folder, not write in it: a writable share of it needs `sudo homestead fix`
 	Folders       []*ShareBrowseFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`                                       // its first folders, sorted by name, in any case: at most 1000
 	More          bool                 `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`                                            // it holds more folders than those listed
 	unknownFields protoimpl.UnknownFields
@@ -1483,9 +1478,9 @@ func (x *ShareServiceBrowseResponse) GetProblem() ShareFolderProblem {
 	return ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 }
 
-func (x *ShareServiceBrowseResponse) GetReadOnly() bool {
+func (x *ShareServiceBrowseResponse) GetCantWrite() bool {
 	if x != nil {
-		return x.ReadOnly
+		return x.CantWrite
 	}
 	return false
 }
@@ -1509,7 +1504,7 @@ type ShareBrowseFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Problem       ShareFolderProblem     `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why it can't be a share's: CANT_READ, HOMESTEAD or DEVICES; UNSPECIFIED if it can
-	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`                    // it can be a read-only share's alone, as read_only of ShareServiceBrowseResponse
+	CantWrite     bool                   `protobuf:"varint,4,opt,name=cant_write,json=cantWrite,proto3" json:"cant_write,omitempty"`                 // as cant_write of ShareServiceBrowseResponse
 	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`                       // Browse lists it: the homestead account can read it, and it is not, nor lies inside, /dev or a directory where Homestead keeps its own files
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1559,9 +1554,9 @@ func (x *ShareBrowseFolder) GetProblem() ShareFolderProblem {
 	return ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 }
 
-func (x *ShareBrowseFolder) GetReadOnly() bool {
+func (x *ShareBrowseFolder) GetCantWrite() bool {
 	if x != nil {
-		return x.ReadOnly
+		return x.CantWrite
 	}
 	return false
 }
@@ -2714,23 +2709,24 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x18ShareServiceCloseRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\"\x1b\n" +
-	"\x19ShareServiceCloseResponse\"K\n" +
+	"\x19ShareServiceCloseResponse\"?\n" +
 	"\x18ShareServiceCheckRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1b\n" +
-	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\x1b\n" +
+	"\x04path\x18\x01 \x01(\tR\x04pathJ\x04\b\x02\x10\x03R\tread_only\"\x1b\n" +
 	"\x19ShareServiceCheckResponse\"/\n" +
 	"\x19ShareServiceBrowseRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\x82\x02\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\x84\x02\n" +
 	"\x1aShareServiceBrowseResponse\x12<\n" +
 	"\bunlisted\x18\x01 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\bunlisted\x12:\n" +
-	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1b\n" +
-	"\tread_only\x18\x05 \x01(\bR\breadOnly\x129\n" +
+	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1d\n" +
+	"\n" +
+	"cant_write\x18\x05 \x01(\bR\tcantWrite\x129\n" +
 	"\afolders\x18\x03 \x03(\v2\x1f.homestead.v1.ShareBrowseFolderR\afolders\x12\x12\n" +
-	"\x04more\x18\x04 \x01(\bR\x04more\"\x9b\x01\n" +
+	"\x04more\x18\x04 \x01(\bR\x04more\"\x9d\x01\n" +
 	"\x11ShareBrowseFolder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12:\n" +
-	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1b\n" +
-	"\tread_only\x18\x04 \x01(\bR\breadOnly\x12\x19\n" +
+	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1d\n" +
+	"\n" +
+	"cant_write\x18\x04 \x01(\bR\tcantWrite\x12\x19\n" +
 	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xc1\x01\n" +
 	"\fStorageShare\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -2835,7 +2831,7 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\fFILE_OP_LINK\x10\x0f\x12\x13\n" +
 	"\x0fFILE_OP_SYMLINK\x10\x10\x12\x14\n" +
 	"\x10FILE_OP_READLINK\x10\x11\x12\x12\n" +
-	"\x0eFILE_OP_STATFS\x10\x12*\x92\x02\n" +
+	"\x0eFILE_OP_STATFS\x10\x12*\xbd\x02\n" +
 	"\x12ShareFolderProblem\x12$\n" +
 	" SHARE_FOLDER_PROBLEM_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cSHARE_FOLDER_PROBLEM_MISSING\x10\x01\x12%\n" +
@@ -2843,7 +2839,8 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x1eSHARE_FOLDER_PROBLEM_CANT_READ\x10\x03\x12#\n" +
 	"\x1fSHARE_FOLDER_PROBLEM_CANT_WRITE\x10\x04\x12\"\n" +
 	"\x1eSHARE_FOLDER_PROBLEM_HOMESTEAD\x10\x05\x12 \n" +
-	"\x1cSHARE_FOLDER_PROBLEM_DEVICES\x10\x06*\xbb\x01\n" +
+	"\x1cSHARE_FOLDER_PROBLEM_DEVICES\x10\x06\x12)\n" +
+	"%SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS\x10\a*\xbb\x01\n" +
 	"\x11StorageMountState\x12#\n" +
 	"\x1fSTORAGE_MOUNT_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19STORAGE_MOUNT_STATE_READY\x10\x01\x12\x1f\n" +

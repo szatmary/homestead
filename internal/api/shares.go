@@ -22,7 +22,7 @@ type sharesService struct {
 	node Node
 	// checkFolder has node check that path, a folder there, can be a
 	// share's, read only or not, and says why not in a few words.
-	checkFolder func(ctx context.Context, node uuid.UUID, path string, readOnly bool) error
+	checkFolder func(ctx context.Context, node uuid.UUID, path string) error
 	// browseFolder has node list the folders in path, a folder there, and
 	// says why it didn't in a few words.
 	browseFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
@@ -55,8 +55,8 @@ func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRe
 // the node is an approved member, are checked before the folder, so that
 // either is told at once, and again under the node's write lock, with the
 // write. An edit that keeps the share's node and folder doesn't check the
-// folder again, so a share is renamed while its node is offline, unless it
-// makes a read-only share writable: the folder was checked to be read alone.
+// folder again, so a share is renamed, or made writable or read only,
+// while its node is offline.
 func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveRequest) (*pb.SharesServiceSaveResponse, error) {
 	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath(), ReadOnly: req.GetReadOnly()}
 	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckPath(rec.Path)} {
@@ -69,7 +69,7 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		return nil, err
 	}
 	id, editing := req.GetId(), req.GetId() != ""
-	check := true // the share is new, its node or folder changes, or it turns writable
+	check := true // the share is new, or its node or folder changes
 	if editing {
 		r, ok, err := s.node.Store().Get(records.ShareKey(id))
 		if err != nil {
@@ -82,7 +82,7 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		if err != nil {
 			return nil, err
 		}
-		check = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path || before.GetReadOnly() && !rec.ReadOnly
+		check = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path
 	} else {
 		id = uuid.NewString()
 	}
@@ -90,7 +90,7 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		return nil, err
 	}
 	if check {
-		if err := s.checkFolder(ctx, node, rec.Path, rec.ReadOnly); err != nil {
+		if err := s.checkFolder(ctx, node, rec.Path); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 		}
 	}

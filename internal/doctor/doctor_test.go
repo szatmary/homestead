@@ -73,6 +73,22 @@ func TestBlockingSkipsAContainersCheck(t *testing.T) {
 	}
 }
 
+// A contained failure that names no containers blocks nothing: it holds
+// back no container, and the node runs the rest. It is a problem all the
+// same.
+func TestBlockingSkipsAContainedCheck(t *testing.T) {
+	folders := Check{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: FixCommand, Contained: true}
+	if got, ok := Blocking([]Check{podmanOK, folders}); ok {
+		t.Errorf("Blocking = %v, true, want none", got)
+	}
+	if n := Problems([]Check{folders}); n != 1 {
+		t.Errorf("Problems = %d, want 1: the check is a problem on the page", n)
+	}
+	if folders.Equal(Check{Name: folders.Name, Found: folders.Found, Fix: folders.Fix}) {
+		t.Error("a contained check equals one that isn't")
+	}
+}
+
 func TestCheckEqual(t *testing.T) {
 	for _, tc := range []struct {
 		name string

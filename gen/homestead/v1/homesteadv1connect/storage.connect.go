@@ -89,7 +89,10 @@ type ShareServiceClient interface {
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
 	//   this node keeps no share of that ID                    NotFound
 	//   the caller is assigned no container that names it      PermissionDenied
-	//   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+	//   the share's folder can't be a share's, or can't be     FailedPrecondition, with a ShareFolderRefusal
+	//     used as the share needs: the homestead account
+	//     can't list it, or, unless the share is read only,
+	//     write in it
 	//   the share's folder doesn't open for another reason     Internal
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
@@ -120,11 +123,14 @@ type ShareServiceClient interface {
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
-	// Check checks that a folder on this node can be a share's: it is a
-	// folder, with its symbolic links resolved, that reaches no directory
-	// where Homestead keeps its own files, nor /dev, which the homestead
-	// account can list, and, unless the share is read only, make and remove a
-	// file in.
+	// Check checks that a folder on this node can be a share's, read only or
+	// not: it is a folder, with its symbolic links resolved, that reaches no
+	// directory where Homestead keeps its own files, nor /dev, which the
+	// homestead account can list. Whether the account can write in it isn't
+	// checked: `sudo homestead fix` gives it that, and Open refuses a
+	// writable share's folder until then. Nor is a folder macOS keeps from
+	// the account although its permissions allow it, until Homestead has Full
+	// Disk Access: Open refuses it, as FULL_DISK_ACCESS.
 	//
 	// Only a node that may lead calls it, as a share is saved on the leader.
 	//
@@ -136,8 +142,8 @@ type ShareServiceClient interface {
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 	// Browse lists the folders in a folder on this node, for the folder
 	// picker of a share, each with whether it can be a share's folder, by
-	// Check's rule, read only alone, or not at all, and whether it can be
-	// listed in turn. It reads the names
+	// Check's rule, whether the homestead account can write in it, and
+	// whether it can be listed in turn. It reads the names
 	// in the folder, never what is in a file, and tells whether the homestead
 	// account may read and write each folder from its permissions, making
 	// nothing. A folder that can't be listed is an answer, not an error: it
@@ -174,7 +180,10 @@ type ShareServiceHandler interface {
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
 	//   this node keeps no share of that ID                    NotFound
 	//   the caller is assigned no container that names it      PermissionDenied
-	//   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+	//   the share's folder can't be a share's, or can't be     FailedPrecondition, with a ShareFolderRefusal
+	//     used as the share needs: the homestead account
+	//     can't list it, or, unless the share is read only,
+	//     write in it
 	//   the share's folder doesn't open for another reason     Internal
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
@@ -205,11 +214,14 @@ type ShareServiceHandler interface {
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
-	// Check checks that a folder on this node can be a share's: it is a
-	// folder, with its symbolic links resolved, that reaches no directory
-	// where Homestead keeps its own files, nor /dev, which the homestead
-	// account can list, and, unless the share is read only, make and remove a
-	// file in.
+	// Check checks that a folder on this node can be a share's, read only or
+	// not: it is a folder, with its symbolic links resolved, that reaches no
+	// directory where Homestead keeps its own files, nor /dev, which the
+	// homestead account can list. Whether the account can write in it isn't
+	// checked: `sudo homestead fix` gives it that, and Open refuses a
+	// writable share's folder until then. Nor is a folder macOS keeps from
+	// the account although its permissions allow it, until Homestead has Full
+	// Disk Access: Open refuses it, as FULL_DISK_ACCESS.
 	//
 	// Only a node that may lead calls it, as a share is saved on the leader.
 	//
@@ -221,8 +233,8 @@ type ShareServiceHandler interface {
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 	// Browse lists the folders in a folder on this node, for the folder
 	// picker of a share, each with whether it can be a share's folder, by
-	// Check's rule, read only alone, or not at all, and whether it can be
-	// listed in turn. It reads the names
+	// Check's rule, whether the homestead account can write in it, and
+	// whether it can be listed in turn. It reads the names
 	// in the folder, never what is in a file, and tells whether the homestead
 	// account may read and write each folder from its permissions, making
 	// nothing. A folder that can't be listed is an answer, not an error: it

@@ -152,7 +152,10 @@ service ShareService {
   //   a share ID that isn't a canonical UUID                 InvalidArgument
   //   this node keeps no share of that ID                    NotFound
   //   the caller is assigned no container that names it      PermissionDenied
-  //   the share's folder can't be a share's                  FailedPrecondition, with a ShareFolderRefusal
+  //   the share's folder can't be a share's, or can't be     FailedPrecondition, with a ShareFolderRefusal
+  //     used as the share needs: the homestead account
+  //     can't list it, or, unless the share is read only,
+  //     write in it
   //   the share's folder doesn't open for another reason     Internal
   rpc Open(ShareServiceOpenRequest) returns (ShareServiceOpenResponse);
   // Call runs one file operation in a share, in the caller's session. A
@@ -183,11 +186,14 @@ service ShareService {
   //   the session has ended, or the share isn't this node's  NotFound
   //   the call, sent again, ended before the first had run   Unavailable
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
-  // Check checks that a folder on this node can be a share's: it is a
-  // folder, with its symbolic links resolved, that reaches no directory
-  // where Homestead keeps its own files, nor /dev, which the homestead
-  // account can list, and, unless the share is read only, make and remove a
-  // file in.
+  // Check checks that a folder on this node can be a share's, read only or
+  // not: it is a folder, with its symbolic links resolved, that reaches no
+  // directory where Homestead keeps its own files, nor /dev, which the
+  // homestead account can list. Whether the account can write in it isn't
+  // checked: `sudo homestead fix` gives it that, and Open refuses a
+  // writable share's folder until then. Nor is a folder macOS keeps from
+  // the account although its permissions allow it, until Homestead has Full
+  // Disk Access: Open refuses it, as FULL_DISK_ACCESS.
   //
   // Only a node that may lead calls it, as a share is saved on the leader.
   //
@@ -199,8 +205,8 @@ service ShareService {
   rpc Check(ShareServiceCheckRequest) returns (ShareServiceCheckResponse);
   // Browse lists the folders in a folder on this node, for the folder
   // picker of a share, each with whether it can be a share's folder, by
-  // Check's rule, read only alone, or not at all, and whether it can be
-  // listed in turn. It reads the names
+  // Check's rule, whether the homestead account can write in it, and
+  // whether it can be listed in turn. It reads the names
   // in the folder, never what is in a file, and tells whether the homestead
   // account may read and write each folder from its permissions, making
   // nothing. A folder that can't be listed is an answer, not an error: it
@@ -228,9 +234,10 @@ enum ShareFolderProblem {
   SHARE_FOLDER_PROBLEM_MISSING = 1; // nothing is at the path
   SHARE_FOLDER_PROBLEM_NOT_A_FOLDER = 2; // something other than a folder is
   SHARE_FOLDER_PROBLEM_CANT_READ = 3; // the homestead account can't open the folder
-  SHARE_FOLDER_PROBLEM_CANT_WRITE = 4; // the homestead account can't make and remove a file in it, as a share that isn't read only needs
+  SHARE_FOLDER_PROBLEM_CANT_WRITE = 4; // the homestead account can't write in it, as a share that isn't read only needs, until `sudo homestead fix` lets it
   SHARE_FOLDER_PROBLEM_HOMESTEAD = 5; // it is, holds, or lies inside a directory where Homestead keeps its own files
   SHARE_FOLDER_PROBLEM_DEVICES = 6; // it is /dev, or a folder inside it
+  SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS = 7; // macOS keeps the homestead account from it, although its permissions allow it, until Homestead has Full Disk Access
 }
 
 // ShareFolderRefusal is the detail of ShareService's FailedPrecondition for a
@@ -269,8 +276,9 @@ message ShareServiceCloseRequest {
 message ShareServiceCloseResponse {}
 
 message ShareServiceCheckRequest {
+  reserved 2;
+  reserved "read_only";
   string path = 1; // the folder on this node
-  bool read_only = 2; // the share is read only: the folder needn't be written in
 }
 
 message ShareServiceCheckResponse {}
@@ -285,7 +293,7 @@ message ShareServiceBrowseResponse {
   // can't be listed has no other field set.
   ShareFolderProblem unlisted = 1;
   ShareFolderProblem problem = 2; // why the folder can't be a share's: HOMESTEAD; UNSPECIFIED if it can
-  bool read_only = 5; // the folder can be a read-only share's alone: the homestead account may list it, not write in it
+  bool cant_write = 5; // the homestead account may list the folder, not write in it: a writable share of it needs `sudo homestead fix`
   repeated ShareBrowseFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
   bool more = 4; // it holds more folders than those listed
 }
@@ -294,7 +302,7 @@ message ShareServiceBrowseResponse {
 message ShareBrowseFolder {
   string name = 1;
   ShareFolderProblem problem = 2; // why it can't be a share's: CANT_READ, HOMESTEAD or DEVICES; UNSPECIFIED if it can
-  bool read_only = 4; // it can be a read-only share's alone, as read_only of ShareServiceBrowseResponse
+  bool cant_write = 4; // as cant_write of ShareServiceBrowseResponse
   bool can_open = 3; // Browse lists it: the homestead account can read it, and it is not, nor lies inside, /dev or a directory where Homestead keeps its own files
 }
 
