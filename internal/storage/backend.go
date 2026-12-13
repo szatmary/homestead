@@ -140,11 +140,19 @@ type openFile struct {
 	append bool
 }
 
+// openFolder opens dir, a folder on this node, through its symbolic links,
+// to serve (newFolder).
 func openFolder(dir string, handles *handleSource) (*folder, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
+	return newFolder(root, handles)
+}
+
+// newFolder serves the directory of root, which it takes over: it closes
+// root if it fails.
+func newFolder(root *os.Root, handles *handleSource) (*folder, error) {
 	info, err := root.Stat(".")
 	if err != nil {
 		return nil, errors.Join(err, root.Close())

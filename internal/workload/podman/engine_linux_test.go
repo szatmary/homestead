@@ -766,31 +766,36 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	}
 }
 
-// A bind source whose symlinks lead into /dev is refused, as one written so
-// is: /proc/self/root/dev, or a link to /dev/null. One that leads elsewhere,
+// A bind source whose symlinks lead into /dev, or to the engine's data
+// directory, is refused, as one written so is: /proc/self/root/dev, a link
+// to /dev/null, or a link to the data directory. One that leads elsewhere,
 // or that isn't there, is written.
 func TestWriteResolvesBindSources(t *testing.T) {
+	const devices = "a source under /dev: use Device="
+	e := testEngine(t, t.TempDir(), &fakeSystemd{})
 	dir := t.TempDir()
-	null := filepath.Join(dir, "null")
-	if err := os.Symlink("/dev/null", null); err != nil {
-		t.Fatal(err)
+	null, data := filepath.Join(dir, "null"), filepath.Join(dir, "data")
+	for link, target := range map[string]string{null: "/dev/null", data: e.dataDir} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, tc := range []struct {
 		name, line string
-		refused    bool
+		refusal    string // the end of the refusal, or "" for none
 	}{
-		{"proc-root", "Volume=/proc/self/root/dev:/dev", true},
-		{"link-to-null", "Mount=type=bind,source=" + null + ",destination=/null", true},
-		{"data", "Volume=" + dir + ":/data", false},
-		{"missing", "Volume=" + filepath.Join(dir, "missing") + ":/data", false},
+		{"proc-root", "Volume=/proc/self/root/dev:/dev", devices},
+		{"link-to-null", "Mount=type=bind,source=" + null + ",destination=/null", devices},
+		{"link-to-data-directory", "Volume=" + data + ":/data", "Homestead keeps its own files in " + e.dataDir},
+		{"folder", "Volume=" + dir + ":/data", ""},
+		{"missing", "Volume=" + filepath.Join(dir, "missing") + ":/data", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := testEngine(t, t.TempDir(), &fakeSystemd{})
 			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n" + tc.line + "\n")})
 			switch {
-			case tc.refused && (err == nil || !strings.HasPrefix(err.Error(), "refused on this node: line 3: ") || !strings.HasSuffix(err.Error(), "a source under /dev: use Device=")):
-				t.Errorf("Write of %s = %v, want it refused: a source under /dev", tc.line, err)
-			case !tc.refused && err != nil:
+			case tc.refusal != "" && (err == nil || !strings.HasPrefix(err.Error(), "refused on this node: line 3: ") || !strings.HasSuffix(err.Error(), tc.refusal)):
+				t.Errorf("Write of %s = %v, want it refused: %s", tc.line, err, tc.refusal)
+			case tc.refusal == "" && err != nil:
 				t.Errorf("Write of %s = %v, want it written", tc.line, err)
 			}
 		})

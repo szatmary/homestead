@@ -2,32 +2,35 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"syscall"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
 // A share's folder is checked on its node as the share is saved
 // (checkFolder), and again whenever it is opened (openShareFolder): by the
 // ShareServer, for another node's session, and by the storage-client, for
-// the containers on the share's own node. Each time its symbolic links are
-// resolved first, as one may have changed since: the folder it leads to may
-// not reach a directory where Homestead keeps its own files, nor /dev
-// (quadlet.CheckHostFolder), which no container may be given.
+// the containers on the share's own node. Each time the folder is opened
+// once, through its symbolic links, and the directory opened is checked
+// (hostfolder.CheckDir): it may not be, hold, or lie inside a directory
+// where Homestead keeps its own files, nor be /dev or lie inside it, which
+// no container may be given. A session serves the very directory checked,
+// so no link swapped in meanwhile changes which folder it serves.
 
 // The ways a folder can't be a share's.
 var (
@@ -55,44 +58,63 @@ var folderProblems = []struct {
 	{errDevices, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES, func(string) string { return "a device folder" }},
 }
 
-// resolveShareFolder returns dir, a share's folder on this node, with its
-// symbolic links resolved, unless it can't be a share's: it isn't there, or
-// can't be reached, or it reaches one of ownDirs, the directories where
-// this node keeps its own files, or /dev.
-func resolveShareFolder(dir string, ownDirs []string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(dir)
+// openShareRoot opens dir, a share's folder on this node, through its
+// symbolic links, unless it can't be a share's: it isn't there, or isn't a
+// folder, or can't be opened, or the directory opened is one no container
+// may be given, by ownDirs, the directories where this node keeps its own
+// files (hostfolder.CheckDir). The root returned is the very directory
+// checked. Nothing but a folder is opened: a FIFO there would hold the open
+// up.
+func openShareRoot(dir string, ownDirs []string) (*os.Root, error) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return "", reachError(err)
+		return nil, openError(dir, &fs.PathError{Op: "open", Path: dir, Err: err})
 	}
-	own, err := resolveAll(ownDirs)
+	d := os.NewFile(uintptr(fd), dir)
+	root, err := rootOf(d, ownDirs)
+	if closeErr := d.Close(); closeErr != nil {
+		err = errors.Join(err, closeErr)
+		if root != nil {
+			err, root = errors.Join(err, root.Close()), nil
+		}
+	}
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("%w: %s", err, dir)
 	}
-	switch err := quadlet.CheckHostFolder(resolved, own); {
-	case errors.Is(err, quadlet.ErrDeviceFolder):
-		return "", fmt.Errorf("%w: %s leads to %s", errDevices, dir, resolved)
-	case err != nil:
-		return "", fmt.Errorf("%w: %s leads to %s: %w", errHomestead, dir, resolved, err)
-	}
-	return resolved, nil
+	return root, nil
 }
 
-// resolveAll returns dirs with their symbolic links resolved. A directory
-// that isn't there is kept as it is: no folder lies inside it, and none
-// holds it but those that hold its path.
-func resolveAll(dirs []string) ([]string, error) {
-	out := make([]string, len(dirs))
-	for i, dir := range dirs {
-		resolved, err := filepath.EvalSymlinks(dir)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			resolved = filepath.Clean(dir)
-		case err != nil:
-			return nil, fmt.Errorf("storage: resolve %s: %w", dir, err)
-		}
-		out[i] = resolved
+// rootOf returns a Root of d, an open directory, once it passes
+// hostfolder.CheckDir: of that very directory, not of the one its path
+// leads to now. Otherwise its error wraps the way d can't be a share's
+// folder, if it is one of them.
+func rootOf(d *os.File, ownDirs []string) (*os.Root, error) {
+	switch err := hostfolder.CheckDir(d, ownDirs); {
+	case errors.Is(err, hostfolder.ErrDevices):
+		return nil, fmt.Errorf("%w: %w", errDevices, err)
+	case errors.As(err, new(*hostfolder.OwnFolderError)):
+		return nil, fmt.Errorf("%w: %w", errHomestead, err)
+	case err != nil:
+		return nil, err
 	}
-	return out, nil
+	root, err := os.OpenRoot(openFilePath(d))
+	if err != nil {
+		return nil, fmt.Errorf("storage: open the folder checked: %w", err)
+	}
+	return root, nil
+}
+
+// openError is the way a folder can't be a share's that err, the error of
+// opening dir, gives, wrapping err; err itself if it gives none. A path
+// that leads to something other than a folder is not a folder; one that
+// passes through something other than a folder leads to none.
+func openError(dir string, err error) error {
+	if errors.Is(err, syscall.ENOTDIR) {
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return fmt.Errorf("%w: %s is a %v: %w", errNotAFolder, dir, info.Mode().Type(), err)
+		}
+	}
+	return reachError(err)
 }
 
 // reachError is the way a folder can't be a share's that err, an error of
@@ -108,23 +130,22 @@ func reachError(err error) error {
 }
 
 // checkFolder returns nil if dir, a path on this node, can be a share's
-// folder: it leads, through its symbolic links, to a folder that reaches
-// none of ownDirs, nor /dev (resolveShareFolder), which the homestead
-// account can list, and make and remove a file in. Otherwise its error
-// wraps the way the folder can't be a share's, if it is one of them.
+// folder: it opens, through its symbolic links, as a folder that no rule
+// refuses (openShareRoot), which the homestead account can list, and make
+// and remove a file in. Otherwise its error wraps the way the folder can't
+// be a share's, if it is one of them.
 func checkFolder(dir string, ownDirs []string) error {
-	resolved, err := resolveShareFolder(dir, ownDirs)
+	root, err := openShareRoot(dir, ownDirs)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return reachError(err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%w: %s is a %v", errNotAFolder, resolved, info.Mode().Type())
-	}
-	d, err := os.Open(resolved)
+	return errors.Join(checkUse(root), root.Close())
+}
+
+// checkUse returns nil if the homestead account can list the folder of
+// root, and make and remove a file in it.
+func checkUse(root *os.Root) error {
+	d, err := root.Open(".")
 	if err != nil {
 		return reachError(err)
 	}
@@ -132,11 +153,12 @@ func checkFolder(dir string, ownDirs []string) error {
 	if err := errors.Join(ignoreEOF(err), d.Close()); err != nil {
 		return reachError(err)
 	}
-	f, err := os.CreateTemp(resolved, ".homestead-check-")
+	name := ".homestead-check-" + rand.Text()
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errCantWrite, err)
 	}
-	if err := errors.Join(f.Close(), os.Remove(f.Name())); err != nil {
+	if err := errors.Join(f.Close(), root.Remove(name)); err != nil {
 		return fmt.Errorf("%w: %w", errCantWrite, err)
 	}
 	return nil
@@ -150,20 +172,13 @@ func ignoreEOF(err error) error {
 }
 
 // openShareFolder opens dir, a share's folder on this node, to serve, once
-// it passes resolveShareFolder: the folder opened is the one it resolved.
+// it passes openShareRoot: the folder served is the directory checked.
 func openShareFolder(dir string, ownDirs []string, handles *handleSource) (*folder, error) {
-	resolved, err := resolveShareFolder(dir, ownDirs)
+	root, err := openShareRoot(dir, ownDirs)
 	if err != nil {
 		return nil, err
 	}
-	f, err := openFolder(resolved, handles)
-	switch {
-	case errors.Is(err, syscall.ENOTDIR):
-		return nil, fmt.Errorf("%w: %s: %w", errNotAFolder, resolved, err)
-	case err != nil:
-		return nil, reachError(err)
-	}
-	return f, nil
+	return newFolder(root, handles)
 }
 
 // folderProblem is err, an error of a share's folder on node, by name, in a

@@ -165,9 +165,12 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   machine. Every container that uses it, on any machine, can read and
   write whatever the `homestead` account can reach in that folder, as that
   account. Homestead refuses a share's folder that is, holds, or lies
-  inside the folder where it keeps its own files, or /dev. It checks again,
-  through any symbolic links, each time the share is opened. It never makes
-  a file there setuid or setgid.
+  inside the folder where it keeps its own files, or /dev. It compares
+  folders by what they are on disk, so no other path to one gets round
+  this: a symbolic link, another case of the name, or a Mac's firmlink. It
+  checks again each time the share is opened, and serves the folder it
+  checked. Each machine checks the sources of `Volume=` and `Mount=` the
+  same way. It never makes a file in a share setuid or setgid.
 - **A kernel bug could lead to root.** A bug in the kernel's user
   namespaces would let a container reach root. Every rootless container
   system shares this risk.

@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/szatmary/homestead/examples"
+	"github.com/szatmary/homestead/internal/hostfolder"
 )
 
 const dataDir = "/var/lib/homestead"
@@ -131,19 +134,19 @@ func TestAllowRefusesDev(t *testing.T) {
 // why. Only the sources of binds are resolved.
 func TestAllowResolved(t *testing.T) {
 	var asked []string
-	resolve := func(p string) (string, error) {
+	check := func(p string) error {
 		asked = append(asked, p)
 		switch p {
-		case "/proc/self/root/dev":
-			return "/dev", nil
-		case "/srv/null":
-			return "/dev/null", nil
+		case "/proc/self/root/dev", "/srv/null":
+			return hostfolder.ErrDevices
+		case "/srv/k":
+			return &hostfolder.OwnFolderError{Dir: dataDir}
 		case "/srv/data":
-			return "/srv/data", nil
+			return nil
 		case "/locked/x":
-			return "", &fs.PathError{Op: "lstat", Path: "/locked", Err: syscall.EACCES}
+			return &fs.PathError{Op: "lstat", Path: "/locked", Err: syscall.EACCES}
 		}
-		return "", &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
+		return &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
 	}
 	file := containerWith(
 		"Volume=/proc/self/root/dev:/dev",
@@ -151,23 +154,43 @@ func TestAllowResolved(t *testing.T) {
 		"Volume=/srv/data:/data",
 		"Volume=/srv/missing:/m",
 		"Volume=/locked/x:/l",
+		"Volume=/srv/k:/k",
 		"Volume=/anonymous",
 		"Mount=type=tmpfs,destination=/t",
 	)
-	err := AllowResolved(file, resolve)
+	err := AllowResolved(file, check)
 	want := Problems{
 		{3, "Volume=/proc/self/root/dev:/dev is not allowed: a source under /dev: use Device="},
 		{4, "Mount=type=bind,source=/srv/null,destination=/x is not allowed: a source under /dev: use Device="},
 		{7, "Volume=/locked/x:/l is not allowed: lstat /locked: permission denied"},
+		{8, "Volume=/srv/k:/k is not allowed: Homestead keeps its own files in /var/lib/homestead"},
 	}
 	if got, ok := errors.AsType[Problems](err); !ok || fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("AllowResolved = %v, want %v", err, want)
 	}
-	if want := []string{"/proc/self/root/dev", "/srv/null", "/srv/data", "/srv/missing", "/locked/x"}; !slices.Equal(asked, want) {
-		t.Errorf("resolved %q, want %q", asked, want)
+	if want := []string{"/proc/self/root/dev", "/srv/null", "/srv/data", "/srv/missing", "/locked/x", "/srv/k"}; !slices.Equal(asked, want) {
+		t.Errorf("checked %q, want %q", asked, want)
 	}
-	if err := AllowResolved(containerWith("Volume=/srv/data:/data"), resolve); err != nil {
+	if err := AllowResolved(containerWith("Volume=/srv/data:/data"), check); err != nil {
 		t.Errorf("AllowResolved of a data path = %v, want nil", err)
+	}
+}
+
+// On the node, a source that one container made a symbolic link to the data
+// directory, in a folder it binds, can't be bound by another.
+func TestAllowResolvedRefusesALinkToTheDataDirectory(t *testing.T) {
+	dir, media := t.TempDir(), t.TempDir()
+	if err := os.Symlink(dir, filepath.Join(media, "k")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(p string) error { return hostfolder.CheckSource(p, []string{dir}) }
+	file := containerWith("Volume=" + media + "/k:/x")
+	if err := Allow(file, dir); err != nil {
+		t.Fatalf("Allow, which reads nothing, = %v, want nil", err)
+	}
+	want := Problems{{3, "Volume=" + media + "/k:/x is not allowed: Homestead keeps its own files in " + dir}}
+	if got, ok := errors.AsType[Problems](AllowResolved(file, check)); !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("AllowResolved = %v, want %v", got, want)
 	}
 }
 

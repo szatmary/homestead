@@ -20,6 +20,8 @@ import (
 	godbus "github.com/godbus/dbus/v5"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/hostfolder"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -202,17 +204,20 @@ func (e *engine) HasFolders(ctx context.Context, name string) (bool, error) {
 }
 
 // Write writes the container's file, with the engine's keys (render), once
-// the definition passes the allowlist, with its bind sources resolved on this
-// host (quadlet.AllowResolved), and its devices are here for it
-// (deviceLines). One that does not is refused: its unit stops and its
-// earlier file is removed, so that it does not go on running a definition the
-// node would now refuse, or with a device that isn't there. A definition
-// refused loses its logs too, as Remove does; one whose device isn't here
-// keeps them, which say what it did before the device went.
+// the definition passes the allowlist, with its bind sources checked on this
+// host (quadlet.AllowResolved, hostfolder.CheckSource) against the
+// directories where Homestead keeps its own files (nodefiles.OwnDirs), and
+// its devices are here for it (deviceLines). One that does not is refused:
+// its unit stops and its earlier file is removed, so that it does not go on
+// running a definition the node would now refuse, or with a device that
+// isn't there. A definition refused loses its logs too, as Remove does; one
+// whose device isn't here keeps them, which say what it did before the
+// device went.
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
-	err := quadlet.Allow(s.Quadlet, e.dataDir)
+	own := nodefiles.OwnDirs(e.dataDir)
+	err := quadlet.Allow(s.Quadlet, own...)
 	if err == nil {
-		err = quadlet.AllowResolved(s.Quadlet, filepath.EvalSymlinks)
+		err = quadlet.AllowResolved(s.Quadlet, func(path string) error { return hostfolder.CheckSource(path, own) })
 	}
 	if err != nil {
 		return false, refuse(fmt.Errorf("refused on this node: %w", err), e.Remove(ctx, s.Name))

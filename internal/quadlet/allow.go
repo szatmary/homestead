@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/szatmary/homestead/internal/hostfolder"
 )
 
 // containerKeys are the keys of [Container] that a definition may use: the
@@ -312,8 +314,8 @@ func refuseSource(src string, dataDirs []string) string {
 	case !strings.HasPrefix(src, "/"):
 		return "a source must be an absolute path"
 	}
-	switch err := CheckHostFolder(filepath.Clean(src), dataDirs); {
-	case errors.Is(err, ErrDeviceFolder):
+	switch err := hostfolder.CheckWritten(filepath.Clean(src), dataDirs); {
+	case errors.Is(err, hostfolder.ErrDevices):
 		return devSource
 	case err != nil:
 		return err.Error()
@@ -321,52 +323,14 @@ func refuseSource(src string, dataDirs []string) string {
 	return ""
 }
 
-// ErrDeviceFolder is CheckHostFolder's refusal of /dev, or a folder inside
-// it: a device node there is given through Device=.
-var ErrDeviceFolder = errors.New("quadlet: /dev, or a folder inside it")
-
-// OwnFolderError is CheckHostFolder's refusal of a folder that is Dir, a
-// directory where Homestead keeps its own files, holds it, or lies inside
-// it.
-type OwnFolderError struct{ Dir string }
-
-func (e *OwnFolderError) Error() string { return "Homestead keeps its own files in " + e.Dir }
-
-// CheckHostFolder returns nil unless path, a clean, absolute path on a node,
-// is a folder of the node that no container may be given, as the source of
-// a volume or a bind mount, or as a share's folder: /dev, or a folder inside
-// it (ErrDeviceFolder); or one of dataDirs, the directories where Homestead
-// keeps its own files, a folder that holds one, or one inside one
-// (*OwnFolderError). It reads nothing: a caller that can resolves path's
-// symbolic links first.
-func CheckHostFolder(path string, dataDirs []string) error {
-	if inDev(path) {
-		return ErrDeviceFolder
-	}
-	for _, dir := range dataDirs {
-		dir = filepath.Clean(dir)
-		if path == dir || isInside(dir, path) || isInside(path, dir) {
-			return &OwnFolderError{Dir: dir}
-		}
-	}
-	return nil
-}
-
-// inDev reports whether path, clean and absolute, is /dev or lies inside it.
-func inDev(path string) bool { return path == "/dev" || isInside(path, "/dev") }
-
-// isInside reports whether path lies inside dir, both clean and absolute.
-func isInside(path, dir string) bool {
-	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
-}
-
-// AllowResolved checks the bind sources of file, which Allow accepts, as
-// resolve finds them on this node, through their symlinks: one that resolves
-// to /dev, or under it, is refused, as Allow refuses one written so. A source
-// that resolve finds missing is left to Podman, which says so; any other
-// error of resolve refuses it. It returns Problems, one for each line it
-// refuses, or nil.
-func AllowResolved(file []byte, resolve func(path string) (string, error)) error {
+// AllowResolved checks the bind sources of file, which Allow accepts, with
+// check, which looks at each on this node, through its symbolic links
+// (hostfolder.CheckSource): one there that is /dev or a directory where
+// Homestead keeps its own files, lies inside one, or holds one, is refused,
+// as Allow refuses one written so. A source that check finds missing is left
+// to Podman, which says so; any other error of check refuses it. It returns
+// Problems, one for each line it refuses, or nil.
+func AllowResolved(file []byte, check func(path string) error) error {
 	lines, _ := parse(file)
 	var refused Problems
 	for _, l := range lines {
@@ -375,12 +339,12 @@ func AllowResolved(file []byte, resolve func(path string) (string, error)) error
 			continue
 		}
 		var reason string
-		switch path, err := resolve(src); {
+		switch err := check(src); {
 		case errors.Is(err, fs.ErrNotExist):
+		case errors.Is(err, hostfolder.ErrDevices):
+			reason = devSource
 		case err != nil:
 			reason = err.Error()
-		case inDev(path):
-			reason = devSource
 		}
 		if reason != "" {
 			refused = append(refused, Problem{l.number, notAllowed(l.key+"="+l.value, reason)})

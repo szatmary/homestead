@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -334,6 +335,18 @@ func TestCheck(t *testing.T) {
 		cases = append(cases,
 			checkCase{"a folder the account can't write", locked, errCantWrite},
 			checkCase{"a folder the account can't list", unlisted, errCantRead})
+	}
+	fifo := filepath.Join(s.folder, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases = append(cases, checkCase{"a FIFO, which isn't opened", fifo, errNotAFolder})
+	// On a file system that ignores case, the data directory in capitals is
+	// the data directory.
+	if upper := strings.ToUpper(s.hub.dir); upper != s.hub.dir {
+		if _, err := os.Stat(upper); err == nil {
+			cases = append(cases, checkCase{"the data directory in capitals", upper, errHomestead})
+		}
 	}
 	for _, tc := range cases {
 		if err := check(tc.path); !errors.Is(refusedFolder(err), tc.want) {
