@@ -200,6 +200,31 @@ func TestSyncFailsABrokenSyncedFolder(t *testing.T) {
 	}
 }
 
+// A Synced folder whose copy is still open elsewhere on this node, as the
+// daemon's MirrorServer keeps it until it lets go after this node became the
+// folder's owner, waits for it: the mount is PENDING, never FAILED, and
+// READY once the copy is let go.
+func TestSyncWaitsForASyncedCopyInUse(t *testing.T) {
+	needFUSE(t)
+	dir := shortDir(t)
+	held, _, err := openPositionFile(nodefiles.SyncedLog(dir, "db", "/data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := runClient(t, dir, failingDialer{})
+	synced := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}}
+	// Past the first try and the next.
+	for end := time.Now().Add(retryPause * 3 / 2); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if st := status(t, syncMounts(t, client, synced)); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
+			t.Fatalf("with the copy in use, the mount is %v, want it PENDING", st)
+		}
+	}
+	if err := held.close(); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced)
+}
+
 // A path whose mount ended, as one unmounted from outside, is mounted afresh,
 // READY since then: the files its container had open are gone.
 func TestSyncRemountsAMountThatEnded(t *testing.T) {
