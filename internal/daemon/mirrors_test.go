@@ -217,6 +217,25 @@ func TestHeartbeatCarriesEveryCopysPosition(t *testing.T) {
 	}
 }
 
+// The copies' positions reach the heartbeat whole: every field, the log
+// number too.
+func TestCopyPositionsCarryEveryField(t *testing.T) {
+	hub := uuid.MustParse(hubNodeID)
+	got := copyPositions([]storage.CopyPosition{
+		{Container: "db", Folder: "/data", Owner: hub, Generation: 3, LogNumber: 2, Applied: 42},
+		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true},
+		{Container: "web", Folder: "/media"},
+	})
+	want := []membership.MirrorPosition{
+		{Container: "db", Folder: "/data", Owner: hub, Generation: 3, LogNumber: 2, Applied: 42},
+		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true},
+		{Container: "web", Folder: "/media"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("copyPositions = %+v, want %+v", got, want)
+	}
+}
+
 // syncedOf returns the synced record of the container name in core's store,
 // which must hold one.
 func syncedOf(t *testing.T, core *Core, name string) records.Synced {

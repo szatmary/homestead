@@ -63,15 +63,22 @@ func mirroredBy(self uuid.UUID, containers map[string]syncedContainer) storage.M
 // logs of those it owns, by the storage-client's last answer, and each copy
 // it keeps for other nodes, open or not.
 func (c *Core) mirrorPositions() []membership.MirrorPosition {
-	out := c.folders.syncedPositions()
-	for _, p := range c.mirrors.Positions() {
+	out := append(c.folders.syncedPositions(), copyPositions(c.mirrors.Positions())...)
+	slices.SortFunc(out, func(a, b membership.MirrorPosition) int {
+		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
+	})
+	return out
+}
+
+// copyPositions returns the positions of copies, which this node keeps of
+// other nodes' Synced folders, as its heartbeats carry them.
+func copyPositions(copies []storage.CopyPosition) []membership.MirrorPosition {
+	out := make([]membership.MirrorPosition, 0, len(copies))
+	for _, p := range copies {
 		out = append(out, membership.MirrorPosition{
 			Container: p.Container, Folder: p.Folder, Owner: p.Owner, Generation: p.Generation, LogNumber: p.LogNumber, Applied: p.Applied,
 			Differs: p.Differs,
 		})
 	}
-	slices.SortFunc(out, func(a, b membership.MirrorPosition) int {
-		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
-	})
 	return out
 }
