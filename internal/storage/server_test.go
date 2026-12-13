@@ -194,6 +194,24 @@ func TestShareServerRefusesAFolderThatLeadsToItsOwnFiles(t *testing.T) {
 	}
 }
 
+// A share's folder holding a link to the node's data directory, by the
+// data directory's own name, as a container using it may make, is no
+// folder of Homestead's: it passes its check, and a session opens on it.
+func TestShareServerOpensAFolderHoldingALinkToItsOwnFiles(t *testing.T) {
+	s := newShareTest(t)
+	if err := os.Symlink(s.hub.dir, filepath.Join(s.folder, filepath.Base(s.hub.dir))); err != nil {
+		t.Fatal(err)
+	}
+	client, ctx := s.client(t, s.b)
+	if _, err := client.Check(ctx, &pb.ShareServiceCheckRequest{Path: s.folder}); err != nil {
+		t.Errorf("Check of a folder holding a link to the data directory = %v, want it passed", err)
+	}
+	session := s.open(t, s.a)
+	if _, err := s.call(t, s.a, session, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); err != nil {
+		t.Errorf("LSTAT in the session = %v", err)
+	}
+}
+
 // A call that changes the folder, sent again with its number, gets the
 // answer the first gave, and isn't run again; one that only reads runs
 // again. A copy of a call the node has the answer of, as a later call

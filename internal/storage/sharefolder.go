@@ -14,7 +14,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -26,11 +25,11 @@ import (
 // (checkFolder), and again whenever it is opened (openShareFolder): by the
 // ShareServer, for another node's session, and by the storage-client, for
 // the containers on the share's own node. Each time the folder is opened
-// once, through its symbolic links, and the directory opened is checked
-// (hostfolder.CheckDir): it may not be, hold, or lie inside a directory
-// where Homestead keeps its own files, nor be /dev or lie inside it, which
-// no container may be given. A session serves the very directory checked,
-// so no link swapped in meanwhile changes which folder it serves.
+// once, through its symbolic links, as it is checked (hostfolder.OpenDir):
+// it may not be, hold, or lie inside a directory where Homestead keeps its
+// own files, nor be /dev or lie inside it, which no container may be
+// given. A session serves the very directory checked, so no link swapped in
+// meanwhile changes which folder it serves.
 
 // The ways a folder can't be a share's.
 var (
@@ -60,48 +59,32 @@ var folderProblems = []struct {
 
 // openShareRoot opens dir, a share's folder on this node, through its
 // symbolic links, unless it can't be a share's: it isn't there, or isn't a
-// folder, or can't be opened, or the directory opened is one no container
-// may be given, by ownDirs, the directories where this node keeps its own
-// files (hostfolder.CheckDir). The root returned is the very directory
-// checked. Nothing but a folder is opened: a FIFO there would hold the open
-// up.
+// folder, or can't be opened, or it is one no container may be given, by
+// ownDirs, the directories where this node keeps its own files
+// (hostfolder.OpenDir). The root returned is of the very directory
+// checked, not of the one dir leads to now. Otherwise its error wraps the
+// way the folder can't be a share's, if it is one of them.
 func openShareRoot(dir string, ownDirs []string) (*os.Root, error) {
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, openError(dir, &fs.PathError{Op: "open", Path: dir, Err: err})
+	d, err := hostfolder.OpenDir(dir, ownDirs)
+	switch {
+	case errors.Is(err, hostfolder.ErrDevices):
+		return nil, fmt.Errorf("%w: %s: %w", errDevices, dir, err)
+	case errors.As(err, new(*hostfolder.OwnFolderError)):
+		return nil, fmt.Errorf("%w: %s: %w", errHomestead, dir, err)
+	case err != nil:
+		return nil, openError(dir, err)
 	}
-	d := os.NewFile(uintptr(fd), dir)
-	root, err := rootOf(d, ownDirs)
+	root, err := os.OpenRoot(openFilePath(d))
+	if err != nil {
+		err = fmt.Errorf("storage: open the folder checked, %s: %w", dir, err)
+	}
 	if closeErr := d.Close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 		if root != nil {
 			err, root = errors.Join(err, root.Close()), nil
 		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, dir)
-	}
-	return root, nil
-}
-
-// rootOf returns a Root of d, an open directory, once it passes
-// hostfolder.CheckDir: of that very directory, not of the one its path
-// leads to now. Otherwise its error wraps the way d can't be a share's
-// folder, if it is one of them.
-func rootOf(d *os.File, ownDirs []string) (*os.Root, error) {
-	switch err := hostfolder.CheckDir(d, ownDirs); {
-	case errors.Is(err, hostfolder.ErrDevices):
-		return nil, fmt.Errorf("%w: %w", errDevices, err)
-	case errors.As(err, new(*hostfolder.OwnFolderError)):
-		return nil, fmt.Errorf("%w: %w", errHomestead, err)
-	case err != nil:
-		return nil, err
-	}
-	root, err := os.OpenRoot(openFilePath(d))
-	if err != nil {
-		return nil, fmt.Errorf("storage: open the folder checked: %w", err)
-	}
-	return root, nil
+	return root, err
 }
 
 // openError is the way a folder can't be a share's that err, the error of

@@ -168,9 +168,15 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   inside the folder where it keeps its own files, or /dev. It compares
   folders by what they are on disk, so no other path to one gets round
   this: a symbolic link, another case of the name, or a Mac's firmlink. It
-  checks again each time the share is opened, and serves the folder it
-  checked. Each machine checks the sources of `Volume=` and `Mount=` the
-  same way. It never makes a file in a share setuid or setgid.
+  checks a share's folder when the share is saved and each time a session
+  opens, and the session serves the folder it checked. It never makes a
+  file in a share setuid or setgid.
+- **A `Volume=` source can change after its check.** Each machine checks
+  the sources of `Volume=` and `Mount=` by the same rule each time it
+  writes a container's file, but Podman binds the source by its path
+  later. A source changed into a link after the check is not caught, so
+  never give a container write access to the folder above another
+  container's `Volume=` source.
 - **A kernel bug could lead to root.** A bug in the kernel's user
   namespaces would let a container reach root. Every rootless container
   system shares this risk.

@@ -769,17 +769,23 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 // A bind source whose symlinks lead into /dev, or to the engine's data
 // directory, is refused, as one written so is: /proc/self/root/dev, a link
 // to /dev/null, or a link to the data directory. One that leads elsewhere,
-// or that isn't there, is written.
+// or that isn't there, is written, as is a folder this account can't
+// search, as a container's account makes its folder 0700: here one that
+// shuts out its owner, which tells nothing when the test runs as root.
 func TestWriteResolvesBindSources(t *testing.T) {
 	const devices = "a source under /dev: use Device="
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
 	dir := t.TempDir()
-	null, data := filepath.Join(dir, "null"), filepath.Join(dir, "data")
+	null, data, locked := filepath.Join(dir, "null"), filepath.Join(dir, "data"), filepath.Join(dir, "locked")
 	for link, target := range map[string]string{null: "/dev/null", data: e.dataDir} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
 	for _, tc := range []struct {
 		name, line string
 		refusal    string // the end of the refusal, or "" for none
@@ -789,6 +795,7 @@ func TestWriteResolvesBindSources(t *testing.T) {
 		{"link-to-data-directory", "Volume=" + data + ":/data", "Homestead keeps its own files in " + e.dataDir},
 		{"folder", "Volume=" + dir + ":/data", ""},
 		{"missing", "Volume=" + filepath.Join(dir, "missing") + ":/data", ""},
+		{"folder-not-searchable", "Volume=" + locked + ":/data", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := e.Write(t.Context(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n" + tc.line + "\n")})

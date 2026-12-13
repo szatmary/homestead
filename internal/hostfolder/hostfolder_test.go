@@ -2,6 +2,7 @@ package hostfolder
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,15 +25,18 @@ func dataDir(t *testing.T) (parent, dir string) {
 	return parent, dir
 }
 
-// checkDir opens path and checks it with CheckDir.
+// checkDir checks the folder at path with OpenDir, and closes what it
+// opens.
 func checkDir(t *testing.T, path string, own []string) error {
 	t.Helper()
-	f, err := os.Open(path)
+	f, err := OpenDir(path, own)
 	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	return CheckDir(f, own)
+	return nil
 }
 
 func wantOwn(t *testing.T, what string, err error, dir string) {
@@ -45,7 +49,7 @@ func wantOwn(t *testing.T, what string, err error, dir string) {
 // A directory is refused that is the data directory, lies inside it, or
 // holds it, by whatever path it is reached: a symbolic link, or a link to
 // a folder that holds it.
-func TestCheckDirRefusesTheDataDirectoryByAnyPath(t *testing.T) {
+func TestOpenDirRefusesTheDataDirectoryByAnyPath(t *testing.T) {
 	parent, dir := dataDir(t)
 	links := t.TempDir()
 	toDir, toParent := filepath.Join(links, "dir"), filepath.Join(links, "parent")
@@ -73,7 +77,7 @@ func TestCheckDirRefusesTheDataDirectoryByAnyPath(t *testing.T) {
 
 // On a file system that ignores case, the data directory in another case is
 // the data directory.
-func TestCheckDirRefusesTheDataDirectoryInAnotherCase(t *testing.T) {
+func TestOpenDirRefusesTheDataDirectoryInAnotherCase(t *testing.T) {
 	_, dir := dataDir(t)
 	other := filepath.Join(filepath.Dir(dir), strings.ToUpper(filepath.Base(dir)))
 	if _, err := os.Stat(other); errors.Is(err, os.ErrNotExist) {
@@ -84,8 +88,9 @@ func TestCheckDirRefusesTheDataDirectoryInAnotherCase(t *testing.T) {
 
 // On a Mac, /System/Volumes/Data holds every firmlinked folder, such as
 // /private, where the temporary folders are, though no folder there names
-// it as its parent: it is refused as holding a data directory there.
-func TestCheckDirRefusesAFolderThatHoldsItThroughAFirmlink(t *testing.T) {
+// it as its parent: it, and the folders above it, are refused as holding a
+// data directory there, as is the data directory by its path through it.
+func TestOpenDirRefusesAFolderThatHoldsItThroughAFirmlink(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("firmlinks are a Mac's")
 	}
@@ -97,30 +102,110 @@ func TestCheckDirRefusesAFolderThatHoldsItThroughAFirmlink(t *testing.T) {
 	if !strings.HasPrefix(resolved, "/private/") {
 		t.Skipf("the data directory is at %s, not under the firmlink /private", resolved)
 	}
-	wantOwn(t, "the data volume's root", checkDir(t, "/System/Volumes/Data", []string{dir}), dir)
-	wantOwn(t, "the data directory by the data volume's path", checkDir(t, "/System/Volumes/Data"+resolved, []string{dir}), dir)
+	for _, path := range []string{"/System/Volumes/Data", "/System/Volumes", "/System", "/System/Volumes/Data" + resolved, "/System/Volumes/Data" + filepath.Dir(resolved)} {
+		wantOwn(t, path, checkDir(t, path, []string{dir}), dir)
+	}
 }
 
-func TestCheckDirRefusesDev(t *testing.T) {
-	for _, path := range []string{"/dev", "/dev/fd"} {
-		if _, err := os.Stat(path); err != nil {
-			continue
+// /dev is refused, and so is a folder inside it: the first there that is
+// a folder, not a link to one, as /dev/fd is on Linux.
+func TestOpenDirRefusesDev(t *testing.T) {
+	entries, err := os.ReadDir("/dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/dev"}
+	for _, e := range entries {
+		if e.IsDir() {
+			paths = append(paths, filepath.Join("/dev", e.Name()))
+			break
 		}
+	}
+	for _, path := range paths {
 		if err := checkDir(t, path, nil); !errors.Is(err, ErrDevices) {
-			t.Errorf("CheckDir(%s) = %v, want %v", path, err, ErrDevices)
+			t.Errorf("OpenDir(%s) = %v, want %v", path, err, ErrDevices)
+		}
+	}
+}
+
+// A folder the homestead account can't search, under one it can, is no
+// folder of Homestead's: it may be a bind's source, as Postgres makes its
+// folder 0700 for an account of its own. The folder here shuts out its
+// owner, as one of another account's shuts out the homestead account. A
+// share needs to read its folder, so OpenDir can't open it.
+func TestCheckSourceOfAFolderThatCantBeSearched(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches any folder: the test needs an account the folder shuts out")
+	}
+	_, dir := dataDir(t)
+	locked := filepath.Join(t.TempDir(), "postgres")
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	if err := CheckSource(locked, []string{dir}); err != nil {
+		t.Errorf("CheckSource of a folder the account can't search = %v, want nil", err)
+	}
+	if err := checkDir(t, locked, []string{dir}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("OpenDir of a folder the account can't read = %v, want %v", err, fs.ErrPermission)
+	}
+}
+
+// A folder holding a link to the data directory, as a container may make
+// in a share, doesn't hold the data directory: nothing inside a folder is
+// looked up.
+func TestOpenDirLeavesAFolderHoldingALinkToIt(t *testing.T) {
+	_, dir := dataDir(t)
+	folder := t.TempDir()
+	if err := os.Symlink(dir, filepath.Join(folder, "homestead")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDir(t, folder, []string{dir}); err != nil {
+		t.Errorf("OpenDir of a folder holding a link to the data directory = %v, want nil", err)
+	}
+	if err := CheckSource(folder, []string{dir}); err != nil {
+		t.Errorf("CheckSource of a folder holding a link to the data directory = %v, want nil", err)
+	}
+}
+
+// A folder on the path that is a symbolic link as the path is walked, as
+// one swapped in after the path was resolved, is refused.
+func TestWalkRefusesALinkOnThePath(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(folder, "link")
+	if err := os.Symlink(filepath.Join(folder, "real"), link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(resolved, "link", "inside"), filepath.Join(resolved, "link")} {
+		w, err := walk(path)
+		if err == nil {
+			if w.name == "link" {
+				_, _, err = w.open(os.O_RDONLY)
+			}
+			w.close()
+		}
+		if !errors.Is(err, ErrChanged) {
+			t.Errorf("walking %s = %v, want %v", path, err, ErrChanged)
 		}
 	}
 }
 
 // A data directory that isn't there holds nothing to give.
-func TestCheckDirLeavesADataDirectoryThatIsntThere(t *testing.T) {
+func TestOpenDirLeavesADataDirectoryThatIsntThere(t *testing.T) {
 	folder := t.TempDir()
 	if err := checkDir(t, folder, []string{filepath.Join(folder, "homestead")}); err != nil {
-		t.Errorf("CheckDir of the folder a data directory not there would be in = %v, want nil", err)
+		t.Errorf("OpenDir of the folder a data directory not there would be in = %v, want nil", err)
 	}
 }
 
-// A bind source is checked through its symbolic links: a folder as CheckDir
+// A bind source is checked through its symbolic links: a folder as OpenDir
 // checks it, and a file by the folder it is in.
 func TestCheckSource(t *testing.T) {
 	parent, dir := dataDir(t)

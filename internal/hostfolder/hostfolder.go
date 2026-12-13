@@ -8,9 +8,17 @@
 // On the node, folders are compared by what they are on disk, their device
 // and inode, not by the text of their paths, so no other path to a
 // directory gets round the rule: one in another case, on a file system that
-// ignores case; a firmlink, on a Mac; a symbolic link; a bind mount
-// (CheckDir, CheckSource). Away from the node, as a definition is saved,
-// there is only the text to check (CheckWritten).
+// ignores case; a firmlink, on a Mac; a symbolic link; a bind mount. A path
+// is resolved once, through its symbolic links, and then walked from /, one
+// folder at a time, never following a link (walk): a folder that became a
+// link meanwhile is refused (ErrChanged). A folder lies inside one of
+// Homestead's if that directory is on the walk, the folder included, and
+// holds one if it is one of that directory's own folders above it, found
+// by that directory's own path. Nothing is looked up inside the folder
+// checked, and nothing but search permission is needed on the folders
+// above it, as for a bind; a share's folder is opened to read, which its
+// share needs all the same (OpenDir). Away from the node, as a definition
+// is saved, there is only the text to check (CheckWritten).
 package hostfolder
 
 import (
@@ -21,7 +29,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -29,6 +36,10 @@ import (
 // ErrDevices is the refusal of /dev, or a folder inside it: a device there
 // is given through Device=.
 var ErrDevices = errors.New("hostfolder: /dev, or a folder inside it")
+
+// ErrChanged is the refusal of a path a folder on which became a symbolic
+// link as the path was checked.
+var ErrChanged = errors.New("hostfolder: the path changed as it was checked")
 
 // OwnFolderError is the refusal of a folder that is Dir, a directory where
 // Homestead keeps its own files, holds it, or lies inside it.
@@ -57,135 +68,210 @@ func isInside(path, dir string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
 }
 
-// CheckDir returns nil unless dir, an open directory of this node, is /dev
-// or lies inside it (ErrDevices), or is one of ownDirs, lies inside one, or
-// holds one (*OwnFolderError). A directory of ownDirs that isn't there holds
-// nothing, and is left out.
-func CheckDir(dir *os.File, ownDirs []string) error {
-	conn, err := dir.SyscallConn()
+// OpenDir opens the folder at path, on this node, through its symbolic
+// links, to read, unless it is /dev or lies inside it (ErrDevices), or is
+// one of ownDirs, lies inside one, or holds one (*OwnFolderError): the
+// folder returned is the very one checked. A directory of ownDirs that
+// isn't there holds nothing, and is left out. Something other than a
+// folder at path is syscall.ENOTDIR.
+func OpenDir(path string, ownDirs []string) (*os.File, error) {
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return fmt.Errorf("hostfolder: %w", err)
+		return nil, err
 	}
-	var checked error
-	if err := conn.Control(func(fd uintptr) { checked = checkDirAt(int(fd), ".", ownDirs) }); err != nil {
-		return fmt.Errorf("hostfolder: %w", err)
+	w, err := walk(resolved)
+	if err != nil {
+		return nil, err
 	}
-	return checked
+	defer w.close()
+	fd, id, err := w.open(unix.O_RDONLY | unix.O_DIRECTORY)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), resolved)
+	if err := check(append(w.ids, id), true, ownDirs); err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
+	return dir, nil
 }
 
 // CheckSource checks path, the source of a volume or a bind mount on this
-// node, through its symbolic links: a folder as CheckDir checks it, and a
-// file by the folder it is in, which may not be /dev or one of ownDirs, nor
-// lie inside one. Nothing at path is fs.ErrNotExist.
+// node, through its symbolic links: a folder as OpenDir checks it, and
+// anything else by the folder it is in, which may not be /dev or one of
+// ownDirs, nor lie inside one. Nothing at path is fs.ErrNotExist.
 func CheckSource(path string, ownDirs []string) error {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(resolved)
+	w, err := walk(resolved)
 	if err != nil {
 		return err
 	}
-	if info.IsDir() {
-		return checkDirAt(unix.AT_FDCWD, resolved, ownDirs)
-	}
-	return checkInside(unix.AT_FDCWD, filepath.Dir(resolved), ownDirs)
-}
-
-// checkDirAt is CheckDir of the directory at base, relative to dirfd.
-func checkDirAt(dirfd int, base string, ownDirs []string) error {
-	chain, owns, err := chains(dirfd, base, ownDirs)
+	defer w.close()
+	id, isDir, err := w.stat()
 	if err != nil {
 		return err
 	}
-	for _, o := range owns {
-		if slices.Contains(chain, o.id) || slices.Contains(o.chain, chain[0]) {
-			return &OwnFolderError{Dir: o.path}
-		}
-		holds, err := holdsByName(dirfd, base, o)
-		if err != nil {
-			return err
-		}
-		if holds {
-			return &OwnFolderError{Dir: o.path}
-		}
+	if !isDir {
+		return check(w.ids, false, ownDirs)
 	}
-	return nil
+	return check(append(w.ids, id), true, ownDirs)
 }
 
-// checkInside returns nil unless the directory at base, relative to dirfd,
-// is /dev or one of ownDirs, or lies inside one: a file in it lies inside
-// one too.
-func checkInside(dirfd int, base string, ownDirs []string) error {
-	chain, owns, err := chains(dirfd, base, ownDirs)
+// check returns nil unless chain, what each folder on a path is, from /,
+// passes /dev (ErrDevices), or one of ownDirs (*OwnFolderError); or, if
+// holds, its last is a folder above one of ownDirs (*OwnFolderError).
+func check(chain []fileID, holds bool, ownDirs []string) error {
+	dev, err := statPath("/dev")
 	if err != nil {
 		return err
-	}
-	for _, o := range owns {
-		if slices.Contains(chain, o.id) {
-			return &OwnFolderError{Dir: o.path}
-		}
-	}
-	return nil
-}
-
-// chains returns the chain of the directory at base, relative to dirfd,
-// and what is known of each of ownDirs that is there; ErrDevices if the
-// chain passes /dev.
-func chains(dirfd int, base string, ownDirs []string) ([]fileID, []ownDir, error) {
-	chain, err := walkUp(dirfd, base)
-	if err != nil {
-		return nil, nil, err
-	}
-	dev, err := statAt(unix.AT_FDCWD, "/dev")
-	if err != nil {
-		return nil, nil, err
 	}
 	if slices.Contains(chain, dev) {
-		return nil, nil, ErrDevices
+		return ErrDevices
 	}
 	owns, err := ownDirsOf(ownDirs)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return chain, owns, nil
+	for _, o := range owns {
+		if slices.Contains(chain, o.id) || holds && slices.Contains(o.above, chain[len(chain)-1]) {
+			return &OwnFolderError{Dir: o.path}
+		}
+	}
+	return nil
 }
 
 // fileID is what a file is on disk: its device and inode.
 type fileID struct{ dev, ino uint64 }
 
-// statAt returns what the file at path, relative to dirfd, is, through its
-// symbolic links.
-func statAt(dirfd int, path string) (fileID, error) {
+func idOf(st *unix.Stat_t) fileID { return fileID{dev: uint64(st.Dev), ino: st.Ino} }
+
+// statPath returns what the file at path, through its symbolic links, is.
+func statPath(path string) (fileID, error) {
 	var st unix.Stat_t
-	if err := unix.Fstatat(dirfd, path, &st, 0); err != nil {
+	if err := unix.Stat(path, &st); err != nil {
 		return fileID{}, &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
-	return fileID{dev: uint64(st.Dev), ino: st.Ino}, nil
+	return idOf(&st), nil
 }
 
-// maxDepth is the most folders a chain walks up through: more is an error.
-const maxDepth = 256
+// walked is a path walked from / to the folder that holds its last name:
+// what each folder on the way is, and that folder, open to look up names in.
+type walked struct {
+	path   string   // the path, with no symbolic links on it
+	ids    []fileID // what each folder from / to parent is
+	parent int      // the folder that holds name: / itself, for /
+	name   string   // the path's last name: "" for /
+}
 
-// walkUp returns the chain of the directory at base, relative to dirfd:
-// what it is, then what each folder above it is, up to the root, walking up
-// through "..", as the kernel finds each folder's parent, whatever path
-// leads to it.
-func walkUp(dirfd int, base string) ([]fileID, error) {
-	var chain []fileID
-	path := base
-	for range maxDepth {
-		id, err := statAt(dirfd, path)
-		if err != nil {
-			return nil, fmt.Errorf("hostfolder: %w", err)
-		}
-		if len(chain) > 0 && id == chain[len(chain)-1] {
-			return chain, nil // the root is its own parent
-		}
-		chain = append(chain, id)
-		path += "/.."
+// walk walks resolved, an absolute path with no symbolic links on it, from
+// /, one folder at a time, never following a link: a folder on the way that
+// is a link now is ErrChanged. A folder is opened only to look up names in
+// it (searchOnly), which needs no more than search permission.
+func walk(resolved string) (*walked, error) {
+	if !filepath.IsAbs(resolved) {
+		return nil, fmt.Errorf("hostfolder: %s isn't absolute", resolved)
 	}
-	return nil, fmt.Errorf("hostfolder: %s is more than %d folders deep", base, maxDepth)
+	fd, err := unix.Open("/", searchOnly|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: "/", Err: err}
+	}
+	w := &walked{path: resolved, parent: fd}
+	id, err := fstat(fd, "/")
+	if err != nil {
+		w.close()
+		return nil, err
+	}
+	w.ids = append(w.ids, id)
+	if resolved == "/" {
+		return w, nil
+	}
+	names := strings.Split(strings.Trim(resolved, "/"), "/")
+	reached := ""
+	for _, name := range names[:len(names)-1] {
+		reached += "/" + name
+		fd, id, err := w.openAt(name, reached, searchOnly)
+		if err != nil {
+			w.close()
+			return nil, err
+		}
+		unix.Close(w.parent)
+		w.parent = fd
+		w.ids = append(w.ids, id)
+	}
+	w.name = names[len(names)-1]
+	return w, nil
+}
+
+func (w *walked) close() { unix.Close(w.parent) }
+
+// open opens the path's last folder, with flags, never following a link,
+// and returns it, and what it is. For /, it opens / afresh.
+func (w *walked) open(flags int) (int, fileID, error) {
+	if w.name == "" {
+		fd, err := unix.Open("/", flags|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return -1, fileID{}, &fs.PathError{Op: "open", Path: "/", Err: err}
+		}
+		id, err := fstat(fd, "/")
+		if err != nil {
+			unix.Close(fd)
+			return -1, fileID{}, err
+		}
+		return fd, id, nil
+	}
+	return w.openAt(w.name, w.path, flags)
+}
+
+// stat returns what the path's last name is, without following a link,
+// and whether it is a folder: a link there now is ErrChanged.
+func (w *walked) stat() (fileID, bool, error) {
+	if w.name == "" {
+		return w.ids[0], true, nil
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(w.parent, w.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fileID{}, false, &fs.PathError{Op: "stat", Path: w.path, Err: err}
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFLNK:
+		return fileID{}, false, fmt.Errorf("%w: %s is a symbolic link", ErrChanged, w.path)
+	case unix.S_IFDIR:
+		return idOf(&st), true, nil
+	}
+	return idOf(&st), false, nil
+}
+
+// openAt opens the folder name, in the walk's parent, at path, with flags,
+// never following a link, and returns it, and what it is: a link there now
+// is ErrChanged.
+func (w *walked) openAt(name, path string, flags int) (int, fileID, error) {
+	fd, err := unix.Openat(w.parent, name, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+		var st unix.Stat_t
+		if unix.Fstatat(w.parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return -1, fileID{}, fmt.Errorf("%w: %s is a symbolic link", ErrChanged, path)
+		}
+	}
+	if err != nil {
+		return -1, fileID{}, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	id, err := fstat(fd, path)
+	if err != nil {
+		unix.Close(fd)
+		return -1, fileID{}, err
+	}
+	return fd, id, nil
+}
+
+// fstat returns what fd, opened at path, is.
+func fstat(fd int, path string) (fileID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fileID{}, &fs.PathError{Op: "fstat", Path: path, Err: err}
+	}
+	return idOf(&st), nil
 }
 
 // ownDir is what is known of a directory where Homestead keeps its own
@@ -193,11 +279,13 @@ func walkUp(dirfd int, base string) ([]fileID, error) {
 type ownDir struct {
 	path  string   // as given
 	id    fileID   // what it is
-	chain []fileID // its chain (walkUp)
-	names []string // the names on its path, its symbolic links resolved
+	above []fileID // what each folder above it is, by its own path
 }
 
-// ownDirsOf returns what is known of each of dirs that is there.
+// ownDirsOf returns what is known of each of dirs that is there: what it
+// is, and what each folder above it is, found by its path, with its
+// symbolic links resolved, and by any other path to it there is
+// (otherPaths). Only search permission on the folders above it is needed.
 func ownDirsOf(dirs []string) ([]ownDir, error) {
 	var owns []ownDir
 	for _, dir := range dirs {
@@ -208,35 +296,26 @@ func ownDirsOf(dirs []string) ([]ownDir, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hostfolder: resolve %s: %w", dir, err)
 		}
-		chain, err := walkUp(unix.AT_FDCWD, resolved)
+		id, err := statPath(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("hostfolder: %w", err)
+		}
+		o := ownDir{path: dir, id: id}
+		paths, err := otherPaths(resolved, id)
 		if err != nil {
 			return nil, err
 		}
-		names := strings.Split(strings.Trim(resolved, "/"), "/")
-		owns = append(owns, ownDir{path: dir, id: chain[0], chain: chain, names: names})
+		for _, p := range append(paths, resolved) {
+			for p != "/" {
+				p = filepath.Dir(p)
+				above, err := statPath(p)
+				if err != nil {
+					return nil, fmt.Errorf("hostfolder: %w", err)
+				}
+				o.above = append(o.above, above)
+			}
+		}
+		owns = append(owns, o)
 	}
 	return owns, nil
-}
-
-// holdsByName reports whether the directory at base, relative to dirfd,
-// holds o by the names on o's path: whether the last names of the path lead
-// from it to o. On a Mac a firmlinked folder, such as /Library, has two
-// parents, / and the data volume's root, and ".." leads only to the first:
-// the data volume's root holds a data directory in /Library, which no
-// chain shows. A name that leads nowhere, or where the homestead account
-// can't search, is no way to o.
-func holdsByName(dirfd int, base string, o ownDir) (bool, error) {
-	for k := 1; k <= len(o.names); k++ {
-		id, err := statAt(dirfd, base+"/"+strings.Join(o.names[len(o.names)-k:], "/"))
-		switch {
-		case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EACCES):
-			continue
-		case err != nil:
-			return false, fmt.Errorf("hostfolder: %w", err)
-		}
-		if id == o.id {
-			return true, nil
-		}
-	}
-	return false, nil
 }
