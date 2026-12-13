@@ -30,9 +30,9 @@ import (
 // for, on a node that holds a store (reloadWorkloads), and on a worker, those
 // of the member list it follows (takeMembers): a container that is assigned
 // to no node runs nowhere. The erase records beside them say which removed
-// containers' Local folders the node deletes, and the share records where
-// the shares of their Remote folders are, and which shares the node serves,
-// to which nodes (setWorkloads). Stopping the daemon stops no container;
+// containers' folders the node deletes, and the share records where the
+// shares of their Remote folders are, and which shares the node serves, to
+// which nodes (setWorkloads). Stopping the daemon stops no container;
 // leaving the cluster removes them all, and has the storage-client let go
 // of their folders (removeWorkloads).
 
@@ -150,7 +150,7 @@ type listed struct {
 	synced      []records.Synced
 }
 
-// setWorkloads gives the folder storage the marks of the Local folders to
+// setWorkloads gives the folder storage the marks of the folders to
 // delete, the shares, the containers with Synced folders
 // (syncedContainers), and the copies of Synced folders this node keeps
 // (copiesOn), which the mirror server is given too; the share

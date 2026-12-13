@@ -56,8 +56,8 @@ const (
 	waitsOwner    = "waiting to own its Synced folders"
 )
 
-// creationMark is the file, in the folder of a container's Local folders,
-// that names the creation they are of, as a time in RFC 3339 form. No
+// creationMark is the file, in the folder of a container's Local folders or
+// of its copies of Synced folders, that names the creation they are of, as a time in RFC 3339 form. No
 // folder in it has the name: an escaped path never starts with a dot.
 const creationMark = ".created"
 
@@ -69,12 +69,12 @@ type folderStorage struct {
 	client pbconnect.StorageClientServiceClient
 	starts *failurelog.Log[struct{}] // of Mount's starts of the storage-client
 	erases *failurelog.Log[string]   // of the deletions of folders, by container
-	claims *failurelog.Log[string]   // of the making ready of Local folders, by container
+	claims *failurelog.Log[string]   // of the making ready of folders, by container
 
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
 	mu       sync.Mutex
-	erased   []records.Erase            // the marks of the Local folders to delete
+	erased   []records.Erase            // the marks of the folders to delete
 	shares   map[string]records.Share   // by ID
 	synced   map[string]syncedContainer // the containers with Synced folders, by name
 	copies   storage.MirrorView         // the copies of Synced folders this node keeps
@@ -96,7 +96,7 @@ func newFolderStorage(c *Core) *folderStorage {
 	}
 }
 
-// setErased sets the marks of the Local folders to delete, which the next
+// setErased sets the marks of the folders to delete, which the next
 // Mount deletes once it doesn't mount them.
 func (f *folderStorage) setErased(marks []records.Erase) {
 	f.mu.Lock()
@@ -145,8 +145,8 @@ func (f *folderStorage) shareProblems() []membership.ShareProblem {
 // each such container. A container whose Local folders, or copies of its
 // Synced ones, aren't ready to mount (claimFolders), or with a Remote folder
 // whose share can't be found, or Synced folders this node doesn't own
-// (mountOf), isn't mounted: it waits. It then deletes the Local folders marked for
-// deletion that the client doesn't mount (erase). A node with no folders and
+// (mountOf), isn't mounted: it waits. It then deletes the folders marked
+// for deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
 // it runs this program, which returns once the client that runs now answers,
 // never an old one whose mounts are going. A start that fails is logged, and
@@ -303,10 +303,10 @@ func creationOf(dir string) (created time.Time, ok bool, err error) {
 		}
 	}
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("daemon: read the creation of the Local folders in %s: %w", dir, err)
+		return time.Time{}, false, fmt.Errorf("daemon: read the creation of the container's folders in %s: %w", dir, err)
 	}
 	if created, err = time.Parse(time.RFC3339Nano, string(mark)); err != nil {
-		return time.Time{}, false, fmt.Errorf("daemon: the creation of the Local folders in %s: %w", dir, err)
+		return time.Time{}, false, fmt.Errorf("daemon: the creation of the container's folders in %s: %w", dir, err)
 	}
 	return created, true, nil
 }
@@ -336,8 +336,8 @@ func makeMarkedDir(dir string, created time.Time) error {
 	return nil
 }
 
-// markCreation marks the Local folders in dir with created, the creation of
-// the container they are of. The mark is written under another name, then
+// markCreation marks the folders in dir with created, the creation of the
+// container they are of. The mark is written under another name, then
 // renamed over the old one.
 func markCreation(dir string, created time.Time) error {
 	mark := filepath.Join(dir, creationMark)
@@ -535,11 +535,11 @@ func eraseCreation(e records.Erase, dir string, with ...string) (bool, error) {
 	return true, nil
 }
 
-// removeFolders removes dir, a container's Local folders, and all in it. A
-// folder its container made read-only would refuse the removal of what it
-// holds, so each folder is first given its owner's read, write and search
-// bits, as the walk comes to it: the files are the account's own, and no
-// container runs on them.
+// removeFolders removes dir, a container's Local folders or copies of
+// Synced folders, and all in it. A folder its container made read-only
+// would refuse the removal of what it holds, so each folder is first given
+// its owner's read, write and search bits, as the walk comes to it: the
+// files are the account's own, and no container runs on them.
 func removeFolders(dir string) error {
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {

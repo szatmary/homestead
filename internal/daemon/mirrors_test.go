@@ -100,6 +100,24 @@ func TestClaimSynced(t *testing.T) {
 	}
 }
 
+// A claim that can't read the creation of a container's copies says which
+// folder it couldn't, in words that fit copies of Synced folders as well as
+// Local folders.
+func TestClaimSyncedSaysWhichMarkItCantRead(t *testing.T) {
+	core, dir := folderCore(t, clock.NewFake(start))
+	copies := nodefiles.SyncedDir(dir, "db")
+	if err := os.MkdirAll(copies, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copies, creationMark), []byte("yesterday"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := core.folders.claimSynced("db", start)
+	if err == nil || !strings.Contains(err.Error(), copies) || strings.Contains(err.Error(), "Local") {
+		t.Errorf("a claim of copies with a mark that won't parse = %v, want an error naming %s, and no Local folders", err, copies)
+	}
+}
+
 // A node keeps copies of a container's Synced folders when its list names
 // the node, or its synced record names the node as owner or previous owner,
 // as once the list dropped the node that ran it: for the owner the record

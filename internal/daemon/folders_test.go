@@ -525,7 +525,7 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	wantFolders(t, false, old)
 }
 
-// creationIn returns the creation the Local folders in dir are marked with.
+// creationIn returns the creation the folders in dir are marked with.
 func creationIn(t *testing.T, dir string) time.Time {
 	t.Helper()
 	created, ok, err := creationOf(dir)

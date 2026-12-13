@@ -33,7 +33,8 @@ const (
 	// runs on, stored under its name and written only by the leader.
 	KindAssignment Kind = "assignment"
 	// KindErase is the kind of the mark that has a removed container's
-	// Local folders deleted, stored under the container's name.
+	// Local folders, and copies of its Synced folders, deleted, stored
+	// under the container's name.
 	KindErase Kind = "erase"
 	// KindDevice is the kind of a shared device, stored under the name
 	// containers give it in Device= and written only by the leader.
