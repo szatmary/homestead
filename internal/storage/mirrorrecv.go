@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -273,6 +274,10 @@ type mirrorCopy struct {
 	generation uint64
 	created    time.Time
 
+	// shown is pos as Positions reports it, set after each call: read
+	// without mu, which a call holds for as long as the disk takes.
+	shown atomic.Pointer[copyPosition]
+
 	mu      sync.Mutex
 	folder  *folder
 	place   *os.File // the copy's position (copyPositionFile)
@@ -297,17 +302,16 @@ func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSo
 	if err != nil {
 		return nil, errors.Join(err, f.close())
 	}
-	return &mirrorCopy{
+	c := &mirrorCopy{
 		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created,
 		folder: f, place: place, pos: pos, handles: map[uint64]uint64{},
-	}, nil
+	}
+	c.shown.Store(&pos)
+	return c, nil
 }
 
-func (c *mirrorCopy) position() copyPosition {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.pos
-}
+// position returns the copy's position, as of its last call.
+func (c *mirrorCopy) position() copyPosition { return *c.shown.Load() }
 
 // hello returns the sequence of the last call the copy applied of its
 // generation, or 0 for none. A copy that differs from the owner's, or holds
@@ -359,6 +363,8 @@ func (c *mirrorCopy) apply(op *pb.MirrorOp) (synced bool, err error) {
 	if synced {
 		c.pos.synced = c.pos.seq
 	}
+	shown := c.pos
+	c.shown.Store(&shown)
 	if err := savePosition(c.place, c.pos, synced); err != nil {
 		return false, c.markDiffers(err)
 	}

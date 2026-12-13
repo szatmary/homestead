@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -58,6 +59,10 @@ type mirrorLog struct {
 	// cut is how many bytes opening cut from the end of the file: what a
 	// crash tore of the calls appended after the last sync.
 	cut int64
+	// lastSeq is the sequence of the last call logged, which only an
+	// append changes: read without l.mu, which a sync or a compaction
+	// holds for as long as the disk takes.
+	lastSeq atomic.Uint64
 
 	mu      sync.Mutex
 	file    *os.File
@@ -119,6 +124,7 @@ func (l *mirrorLog) load() error {
 		at += n
 	}
 	l.end = at
+	l.lastSeq.Store(l.lastLocked())
 	if at < size {
 		l.cut = size - at
 		if err := l.file.Truncate(at); err != nil {
@@ -191,11 +197,7 @@ func syncDir(dir string) error {
 }
 
 // last returns the sequence of the last call logged: 0 for none ever.
-func (l *mirrorLog) last() uint64 {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.lastLocked()
-}
+func (l *mirrorLog) last() uint64 { return l.lastSeq.Load() }
 
 func (l *mirrorLog) lastLocked() uint64 { return l.base - 1 + uint64(len(l.offsets)) }
 
@@ -239,6 +241,7 @@ func (l *mirrorLog) append(op *pb.MirrorOp) error {
 	}
 	l.offsets = append(l.offsets, l.end)
 	l.end += int64(len(record))
+	l.lastSeq.Store(op.GetSeq())
 	return nil
 }
 
