@@ -242,7 +242,7 @@ func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckReques
 func caller(ctx context.Context) (uuid.UUID, error) {
 	id, ok := transport.NodeFromContext(ctx)
 	if !ok {
-		return uuid.Nil, connect.NewError(connect.CodeInternal, "storage: the call names no calling node: ShareService must be served behind transport.RequireNode")
+		return uuid.Nil, connect.NewError(connect.CodeInternal, "storage: the call names no calling node: its service must be served behind transport.RequireNode")
 	}
 	return id, nil
 }

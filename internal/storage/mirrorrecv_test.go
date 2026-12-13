@@ -1,0 +1,379 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// The Synced folder of the mirror tests: path /data of container app.
+const (
+	mirroredContainer = "app"
+	mirroredPath      = "/data"
+)
+
+// mirrorTest is a Synced folder whose owner, node owner, keeps its copy in
+// src, and logs each changing call it makes there, as the storage-client
+// does, to stream to node mirror, whose MirrorServer keeps the other copy.
+type mirrorTest struct {
+	cluster       *testCluster
+	owner, mirror *testNode
+	server        *MirrorServer
+	port          *testPort
+	gen           uint64
+
+	src    *folder
+	srcDir string
+	logged map[uint64]bool // the owner's handles whose OPEN or CREATE was logged
+	ops    []*pb.MirrorOp
+}
+
+func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
+	t.Helper()
+	c := newTestCluster(t)
+	m := &mirrorTest{cluster: c, owner: c.node(t), mirror: c.node(t), gen: gen, logged: map[uint64]bool{}}
+	m.src, m.srcDir = testFolder(t, 0x0a)
+	m.startServer(t)
+	return m
+}
+
+// startServer starts the mirror's MirrorServer, with a view that has the
+// owner own the folder at m.gen, and serves it.
+func (m *mirrorTest) startServer(t *testing.T) {
+	t.Helper()
+	m.server = NewMirrorServer(m.mirror.dir, func(string, time.Time) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(m.server.Close)
+	m.server.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: m.gen, Folders: []string{mirroredPath}}})
+	m.port = m.cluster.serveMirror(t, m.mirror, m.server)
+}
+
+// copyDir is the mirror's copy of the folder.
+func (m *mirrorTest) copyDir() string {
+	return nodefiles.SyncedFolder(m.mirror.dir, mirroredContainer, mirroredPath)
+}
+
+// do makes call in the owner's copy, and logs it, if it is logged, as the
+// next op. It returns the response.
+func (m *mirrorTest) do(t *testing.T, call *pb.FileCallRequest) *pb.FileCallResponse {
+	t.Helper()
+	resp := m.src.call(call)
+	if c := loggedCall(call, resp, func(fh uint64) bool { return m.logged[fh] }); c != nil {
+		switch c.GetOp() {
+		case pb.FileOp_FILE_OP_OPEN, pb.FileOp_FILE_OP_CREATE:
+			m.logged[c.GetHandle()] = true
+		case pb.FileOp_FILE_OP_RELEASE:
+			delete(m.logged, c.GetHandle())
+		}
+		m.ops = append(m.ops, &pb.MirrorOp{Generation: m.gen, Seq: uint64(len(m.ops)) + 1, Call: c})
+	}
+	return resp
+}
+
+// must makes call as do does, and fails the test unless it succeeds.
+func (m *mirrorTest) must(t *testing.T, call *pb.FileCallRequest) *pb.FileCallResponse {
+	t.Helper()
+	resp := m.do(t, call)
+	if resp.GetErrno() != 0 {
+		t.Fatalf("%v %s in the owner's copy: %v", call.GetOp(), call.GetPath(), syscall.Errno(resp.GetErrno()))
+	}
+	return resp
+}
+
+// mirrorStream is an Apply stream from a node to the mirror.
+type mirrorStream struct {
+	stream pbconnect.MirrorServiceApplyClientStream
+	cancel context.CancelFunc
+}
+
+// open opens an Apply stream from node from, and returns it, with the
+// copy's applied sequence, the first answer, or the stream's error.
+func (m *mirrorTest) open(t *testing.T, from *testNode, container, folder string) (*mirrorStream, uint64, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(transport.WithPeer(context.Background(), m.mirror.id))
+	t.Cleanup(cancel)
+	stream, err := newMirrorClient(from.h3Client(), "https://"+m.port.addr).Apply(ctx)
+	if err != nil {
+		cancel()
+		return nil, 0, err
+	}
+	s := &mirrorStream{stream: stream, cancel: cancel}
+	t.Cleanup(func() { _ = stream.Close() })
+	if err := stream.Send(&pb.MirrorServiceApplyRequest{Container: container, Folder: folder}); err != nil {
+		return nil, 0, s.err(err)
+	}
+	resp, err := stream.Receive()
+	if err != nil {
+		return nil, 0, err
+	}
+	return s, resp.GetApplied(), nil
+}
+
+// err is the stream's own error, once a send fails for it.
+func (s *mirrorStream) err(sendErr error) error {
+	if _, err := s.stream.Receive(); err != nil {
+		return err
+	}
+	return sendErr
+}
+
+// send sends ops, and returns the copy's applied sequence once it is last,
+// the sequence of the last of them, or the stream's error.
+func (s *mirrorStream) send(ops []*pb.MirrorOp) (uint64, error) {
+	if err := s.stream.Send(&pb.MirrorServiceApplyRequest{Container: mirroredContainer, Folder: mirroredPath, Ops: ops}); err != nil {
+		return 0, s.err(err)
+	}
+	last := ops[len(ops)-1].GetSeq()
+	for {
+		resp, err := s.stream.Receive()
+		if err != nil {
+			return 0, err
+		}
+		if resp.GetApplied() >= last {
+			return resp.GetApplied(), nil
+		}
+	}
+}
+
+// openOwner opens an Apply stream from the owner, and fails the test unless
+// the copy has applied want.
+func (m *mirrorTest) openOwner(t *testing.T, want uint64) *mirrorStream {
+	t.Helper()
+	s, applied, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != want {
+		t.Fatalf("the copy has applied %d, want %d", applied, want)
+	}
+	return s
+}
+
+// sendAll sends the ops logged from seq on, and fails the test unless the
+// copy applies them all.
+func (m *mirrorTest) sendAll(t *testing.T, s *mirrorStream, seq uint64) {
+	t.Helper()
+	applied, err := s.send(m.ops[seq-1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := uint64(len(m.ops)); applied != want {
+		t.Fatalf("the copy has applied %d, want %d", applied, want)
+	}
+}
+
+// fileState is what the mirror tests compare of a file: its type and mode,
+// what it holds or links to, and which other names it is linked under.
+type fileState struct {
+	mode    fs.FileMode
+	content string
+	links   uint64
+}
+
+// treeOf returns the state of each file under dir, by path.
+func treeOf(t *testing.T, dir string) map[string]fileState {
+	t.Helper()
+	tree := map[string]fileState{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		st := fileState{mode: info.Mode(), links: uint64(info.Sys().(*syscall.Stat_t).Nlink)}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			st.content, err = os.Readlink(p)
+		case info.Mode().IsRegular():
+			var b []byte
+			b, err = os.ReadFile(p)
+			st.content = string(b)
+		case info.IsDir():
+			st.links = 0 // a folder's count is the file system's own
+		}
+		tree[rel] = st
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func wantSameTree(t *testing.T, want, got string) {
+	t.Helper()
+	a, b := treeOf(t, want), treeOf(t, got)
+	for p, st := range a {
+		if b[p] != st {
+			t.Errorf("%s: the copy has %+v, want %+v", p, b[p], st)
+		}
+	}
+	for p := range b {
+		if _, ok := a[p]; !ok {
+			t.Errorf("%s: in the copy only", p)
+		}
+	}
+}
+
+func TestMirrorCopyMatchesAfterEveryChangingCall(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o750})
+	fh := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "dir/a", Flags: writable, Mode: 0o640}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 0, Data: []byte("hello, world")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 20, Data: []byte("past a hole")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Handle: fh, Setattr: &pb.FileSetattr{Size: proto.Uint64(25)}})
+	// A read is never logged.
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: fh, Size: 5})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.sendAll(t, s, 1)
+	wantSameTree(t, m.srcDir, m.copyDir())
+
+	next := uint64(len(m.ops)) + 1
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: "dir/a", Setattr: &pb.FileSetattr{Mode: proto.Uint32(0o604)}})
+	ro := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "dir/a", Flags: &pb.FileOpenFlags{}}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: ro})
+	tr := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "dir/a", Flags: &pb.FileOpenFlags{Write: true, Truncate: true}}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: tr, Data: []byte("new")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: tr})
+	ap := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "dir/a", Flags: &pb.FileOpenFlags{Write: true, Append: true}}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: ap, Data: []byte(" and more")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: ap})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LINK, Path: "dir/a", NewPath: "b"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SYMLINK, Target: "dir/a", Path: "c"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "gone", Mode: 0o700})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: "gone"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "dir", NewPath: "moved"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "moved"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: "b", Setattr: &pb.FileSetattr{Mode: proto.Uint32(0o600)}})
+	// A call that fails is never logged.
+	if resp := m.do(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "moved", Mode: 0o700}); resp.GetErrno() != uint32(syscall.EEXIST) {
+		t.Fatalf("MKDIR of a folder that is there: %v", syscall.Errno(resp.GetErrno()))
+	}
+	for _, op := range m.ops[next-1:] {
+		if op.GetCall().GetHandle() == ro {
+			t.Fatalf("a read-only open was logged: %v", op.GetCall())
+		}
+	}
+	m.sendAll(t, s, next)
+	wantSameTree(t, m.srcDir, m.copyDir())
+}
+
+func TestMirrorWritesAnUnlinkedOpenFile(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	fh := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "scratch", Flags: writable, Mode: 0o600}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: "scratch"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Data: []byte("unlinked, still open")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Handle: fh, Setattr: &pb.FileSetattr{Size: proto.Uint64(8)}})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	m.sendAll(t, s, 1)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.sendAll(t, s, uint64(len(m.ops)))
+	wantSameTree(t, m.srcDir, m.copyDir())
+}
+
+func TestReceiverResumesAfterItsAppliedSequence(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "one", Mode: 0o755})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "two", Mode: 0o755})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
+	m.sendAll(t, s, 1)
+	s.cancel()
+
+	// A second stream sends from before the copy's position: the calls it
+	// has are skipped, as a MKDIR applied twice would fail.
+	s = m.openOwner(t, 3)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "three", Mode: 0o755})
+	m.sendAll(t, s, 2)
+	wantSameTree(t, m.srcDir, m.copyDir())
+	s.cancel()
+
+	// So does a server started again, by the position it saved.
+	m.server.Close()
+	m.port.stop()
+	m.startServer(t)
+	s = m.openOwner(t, 4)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "four", Mode: 0o755})
+	m.sendAll(t, s, 1)
+	wantSameTree(t, m.srcDir, m.copyDir())
+
+	// A call past the next is refused.
+	gap := &pb.MirrorOp{Generation: 1, Seq: uint64(len(m.ops)) + 2, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "six", Mode: 0o755}}
+	_, err := s.send([]*pb.MirrorOp{gap})
+	wantCode(t, "a call past the next", err, connect.CodeFailedPrecondition)
+}
+
+func TestReceiverRefusesAnOldGeneration(t *testing.T) {
+	m := newMirrorTest(t, 2)
+	s := m.openOwner(t, 0)
+	old := &pb.MirrorOp{Generation: 1, Seq: 1, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "old", Mode: 0o755}}
+	_, err := s.send([]*pb.MirrorOp{old})
+	wantCode(t, "a call of generation 1 to a copy of generation 2", err, connect.CodeFailedPrecondition)
+	if _, err := os.Lstat(filepath.Join(m.copyDir(), "old")); !os.IsNotExist(err) {
+		t.Fatalf("the old generation's call was applied: %v", err)
+	}
+}
+
+// TestReceiverRefusesAnyoneButTheOwner refuses a stream from another node,
+// of a folder the copy doesn't keep, or that sends no changing call.
+func TestReceiverRefusesAnyoneButTheOwner(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	other := m.cluster.node(t)
+	_, _, err := m.open(t, other, mirroredContainer, mirroredPath)
+	wantCode(t, "a stream from a node that doesn't own the folder", err, connect.CodePermissionDenied)
+	_, _, err = m.open(t, m.owner, mirroredContainer, "/elsewhere")
+	wantCode(t, "a stream of a folder the node keeps no copy of", err, connect.CodeNotFound)
+	_, _, err = m.open(t, m.owner, "web", mirroredPath)
+	wantCode(t, "a stream of a container the node keeps no copy of", err, connect.CodeNotFound)
+
+	s := m.openOwner(t, 0)
+	read := &pb.MirrorOp{Generation: 1, Seq: 1, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: 1, Size: 4}}
+	_, err = s.send([]*pb.MirrorOp{read})
+	wantCode(t, "a stream that sends a READ", err, connect.CodeInvalidArgument)
+}
+
+// TestReceiverRefusesACopyThatDiffers marks the copy as differing once a
+// call fails on it, and refuses every stream after, until it is caught up.
+func TestReceiverRefusesACopyThatDiffers(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o755})
+	if err := os.MkdirAll(filepath.Join(m.copyDir(), "dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.send(m.ops)
+	wantCode(t, "a MKDIR of a folder the copy has already", err, connect.CodeFailedPrecondition)
+	_, _, err = m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantCode(t, "a stream to a copy that differs", err, connect.CodeFailedPrecondition)
+
+	m.server.Close()
+	m.port.stop()
+	m.startServer(t)
+	_, _, err = m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantCode(t, "a stream to a copy that differs, after a restart", err, connect.CodeFailedPrecondition)
+	if !bytes.Contains([]byte(err.Error()), []byte("differs")) {
+		t.Fatalf("the refusal %q doesn't say the copy differs", err)
+	}
+}

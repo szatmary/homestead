@@ -56,9 +56,9 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindSynced: true}
 
 // listChanged waits until stored announces a change to a node, workload,
-// assignment, erase, share or synced record, and takes every other change announced
-// by then: the next list covers them. It returns Unavailable if ctx ends
-// first, as when this node stops, or the store closes.
+// assignment, erase, share or synced record, and takes every other change
+// announced by then: the next list covers them. It returns Unavailable if
+// ctx ends first, as when this node stops, or the store closes.
 func listChanged(ctx context.Context, stored <-chan store.Record) error {
 	changed := false
 	for {

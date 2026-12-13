@@ -399,6 +399,9 @@ type Core struct {
 	// use them (ShareService), for the Core's life: the sessions open
 	// outlast a role change.
 	shares *storage.ShareServer
+	// mirrors keeps this node's copies of the Synced folders of containers
+	// that run on other nodes (MirrorService), until Run ends.
+	mirrors *storage.MirrorServer
 	// listMu serializes the reloads of the reconciler's list from the store
 	// (reloadWorkloads), so that the last is of the store's latest records.
 	listMu sync.Mutex
@@ -464,6 +467,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.folders = newFolderStorage(c)
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
+	c.mirrors = storage.NewMirrorServer(cfg.DataDir, c.folders.claimSynced, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

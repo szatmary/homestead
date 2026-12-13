@@ -202,6 +202,7 @@ type placementInput struct {
 	removed     map[uuid.UUID]bool            // the IDs of the REMOVED nodes
 	shares      map[string]devices.Share      // every share, by name
 	listings    []devices.Listing             // the devices of the nodes (deviceListings)
+	synced      map[string]records.Synced     // the synced record of each container that has one, by name
 }
 
 // readPlacementInput returns what a pass places from now, if this node leads,
@@ -244,9 +245,17 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 	for _, d := range ds {
 		shares[d.Name] = d
 	}
+	ss, err := records.SyncedAll(s)
+	if err != nil {
+		return placementInput{}, fmt.Errorf("daemon: load the synced records: %w", err)
+	}
+	synced := make(map[string]records.Synced, len(ss))
+	for _, r := range ss {
+		synced[r.Name] = r
+	}
 	return placementInput{
 		now: now, workloads: ws, assignments: assignments, nodes: nodes, removed: removed,
-		shares: shares, listings: c.deviceListings(nodes),
+		shares: shares, listings: c.deviceListings(nodes), synced: synced,
 	}, nil
 }
 
@@ -336,7 +345,10 @@ type moveOff struct {
 // each container's assignment record whose content changed, with the shares
 // its Device= lines name; deletes each assignment record whose container is
 // gone; and asks for the reads of image platforms that are due
-// (platformsDue), which it does not wait for. It returns the decisions, by
+// (platformsDue), which it does not wait for. A container with Synced
+// folders whose one copy goes to a node its synced record doesn't name as
+// owner has the record written first, naming it (records.NextSynced): the
+// node mounts the folders only as their owner. It returns the decisions, by
 // container name.
 //
 // A write that fails, as one does once this node no longer leads, ends the
@@ -411,6 +423,9 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 				rec.Devices = append(rec.Devices, devices.ShareToProto(s))
 			}
 		}
+		if err := c.writeOwner(w, d, in.synced); err != nil {
+			return nil, err
+		}
 		if current, ok := in.assignments[w.Name]; ok && proto.Equal(rec, current.Rec) {
 			continue
 		}
@@ -432,6 +447,27 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 	}
 	c.platformReads.written(reads)
 	return decisions, nil
+}
+
+// writeOwner writes the synced record of w, a container with Synced
+// folders, if d, its decision, places its one copy on a node the record of
+// it in synced doesn't name as owner, or if it has none.
+func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[string]records.Synced) error {
+	if len(w.Synced) == 0 || len(d.Nodes) != 1 {
+		return nil
+	}
+	current, ok := synced[w.Name]
+	if ok && current.Owner == d.Nodes[0] {
+		return nil
+	}
+	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0])
+	if err != nil {
+		return err
+	}
+	if err := c.Write(r.Key, r.Value); err != nil {
+		return fmt.Errorf("daemon: write the synced record of %s: %w", w.Name, err)
+	}
+	return nil
 }
 
 // sortedIDs returns the node IDs that m is keyed by, in node-ID order.

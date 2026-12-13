@@ -105,8 +105,8 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads takes in the workload, assignment, erase and share records
-// of the store this node holds (setWorkloads). It serializes the reloads
+// reloadWorkloads takes in the workload, assignment, erase, share and synced
+// records of the store this node holds (setWorkloads). It serializes the reloads
 // (listMu), so that the last taken in are the store's latest: each record
 // stored is taken in after it is (applied). A record the store holds that
 // records.Check refuses is an error.
@@ -131,33 +131,43 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the share records: %w", err)
 	}
-	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares})
+	synced, err := records.SyncedAll(s)
+	if err != nil {
+		return fmt.Errorf("daemon: load the synced records: %w", err)
+	}
+	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced})
 	return nil
 }
 
 // listed is what a node's list of containers is made from: the workload,
-// assignment, erase and share records, each checked, of its store, or of a
-// worker's member list.
+// assignment, erase, share and synced records, each checked, of its store,
+// or of a worker's member list.
 type listed struct {
 	workloads   []records.Workload
 	assignments []records.Assignment
 	erased      []records.Erase
 	shares      []records.Share
+	synced      []records.Synced
 }
 
 // setWorkloads gives the folder storage the marks of the Local folders to
-// delete and the shares, the share server the shares on this node and the
-// nodes that use each (servedShares), and the reconciler, as its list, the
-// containers that l assigns to this node (assignedTo).
+// delete, the shares, and the copies of Synced folders this node keeps for
+// other nodes (mirroredBy), which the mirror server is given too; the share
+// server the shares on this node and the nodes that use each
+// (servedShares); and the reconciler, as its list, the containers that l
+// assigns to this node (assignedTo).
 func (c *Core) setWorkloads(l listed) {
+	mirrored := mirroredBy(c.id.ID, l.workloads, l.synced)
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
+	c.folders.setMirrored(mirrored)
+	c.mirrors.SetView(mirrored)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
 }
 
-// listedWorkloads returns the workload, assignment, erase and share records
-// of the member list list, each checked. A record that records.Check
+// listedWorkloads returns the workload, assignment, erase, share and synced
+// records of the member list list, each checked. A record that records.Check
 // refuses is an error, which join's check of each list it receives rules
 // out.
 func listedWorkloads(list join.MemberList) (listed, error) {
@@ -177,7 +187,11 @@ func listedWorkloads(list join.MemberList) (listed, error) {
 	if err != nil {
 		return listed{}, fmt.Errorf("daemon: the member list's share records: %w", err)
 	}
-	return listed{workloads: ws, assignments: as, erased: erased, shares: shares}, nil
+	synced, err := checkedAll(list.Synced, records.CheckedSynced)
+	if err != nil {
+		return listed{}, fmt.Errorf("daemon: the member list's synced records: %w", err)
+	}
+	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced}, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.

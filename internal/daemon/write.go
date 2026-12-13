@@ -284,7 +284,7 @@ func (c *Core) applied(r store.Record) error {
 		return c.reloadMembers()
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
-	case store.KindWorkload, store.KindAssignment, store.KindErase, store.KindShare:
+	case store.KindWorkload, store.KindAssignment, store.KindErase, store.KindShare, store.KindSynced:
 		return c.reloadWorkloads()
 	case store.KindSetting:
 		switch r.Key.ID {

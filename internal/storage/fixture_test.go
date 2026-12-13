@@ -239,10 +239,25 @@ func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *Sh
 // before the ShareService's.
 func (c *testCluster) serveWith(t *testing.T, addr string, n *testNode, server *ShareServer, wrap func(http.Handler) http.Handler) *testPort {
 	t.Helper()
+	return c.serveServices(t, addr, n, func(rpc *connect.Server) { pbconnect.RegisterShareServiceHandler(rpc, server) }, wrap)
+}
+
+// serveMirror runs server as node n's MirrorService, as serve runs a
+// ShareService.
+func (c *testCluster) serveMirror(t *testing.T, n *testNode, server *MirrorServer) *testPort {
+	t.Helper()
+	return c.serveServices(t, "127.0.0.1:0", n, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, server) }, func(h http.Handler) http.Handler { return h })
+}
+
+// serveServices serves the services register registers as node n's, as a
+// daemon serves its node services, on addr, with each request passed
+// through wrap's handler first.
+func (c *testCluster) serveServices(t *testing.T, addr string, n *testNode, register func(*connect.Server), wrap func(http.Handler) http.Handler) *testPort {
+	t.Helper()
 	rpc := connect.NewServer()
-	pbconnect.RegisterShareServiceHandler(rpc, server)
+	register(rpc)
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpc)
+	connecthttp.Mount(mux, rpc, transport.NodeCompression())
 	config := transport.ServerTLS(n.source, func() (*tls.Certificate, error) {
 		return nil, errors.New("storage tests: no web certificate")
 	}, c.chain, slog.New(slog.DiscardHandler), clock.Real())

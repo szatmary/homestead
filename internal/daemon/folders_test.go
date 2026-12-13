@@ -420,7 +420,7 @@ func TestMountWithoutFoldersDoesNothing(t *testing.T) {
 // container's Local folders.
 func localData(t *testing.T, dir, name string, created time.Time) string {
 	t.Helper()
-	if err := makeLocalDir(nodefiles.LocalDir(dir, name), created); err != nil {
+	if err := makeMarkedDir(nodefiles.LocalDir(dir, name), created); err != nil {
 		t.Fatal(err)
 	}
 	folder := nodefiles.LocalFolder(dir, name, "/data")

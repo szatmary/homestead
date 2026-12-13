@@ -64,6 +64,9 @@ func (c *Core) Run(ctx context.Context) (err error) {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
 	defer func() {
+		// The copies' positions are saved synced, as the system may be
+		// shutting down.
+		c.mirrors.Close()
 		if closeErr := c.h3.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("daemon: close the QUIC client: %w", closeErr))
 		}
@@ -226,11 +229,13 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // handler is the handler of this node's port, which routes each request by
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
-//     checks (transport.RequireNode): PeerService, ShareService, which
-//     serves the shares on this node (c.shares), and then the public
-//     services, which a member reaches the leader's through, to
-//     relay a joining node's calls (join.Server), and to forward a public
-//     API call (api.Forwarder).
+//     checks (transport.RequireNode): PeerService; ShareService, which
+//     serves the shares on this node (c.shares); MirrorService, which keeps
+//     this node's copies of other nodes' Synced folders (c.mirrors), and
+//     whose streams are compressed with zstd (transport.NodeCompression);
+//     and then the public services, which a member reaches the leader's
+//     through, to relay a joining node's calls (join.Server), and to
+//     forward a public API call (api.Forwarder).
 //   - Any other goes to the public services alone: JoinService, the public
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
@@ -257,8 +262,9 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
 	pbconnect.RegisterShareServiceHandler(node, c.shares)
+	pbconnect.RegisterMirrorServiceHandler(node, c.mirrors)
 	services := http.NewServeMux()
-	connecthttp.Mount(services, node)
+	connecthttp.Mount(services, node, transport.NodeCompression())
 	services.Handle("/", publicMux)
 	nodeMux := http.NewServeMux()
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
@@ -490,7 +496,8 @@ func (c *Core) SelfReport() membership.Report {
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
 // Doctor's latest checks, the state of each of its containers
-// (workloads.go), and the shares they can't use (folders.go); its version;
+// (workloads.go), the shares they can't use (folders.go), and how far its
+// copies of Synced folders have come (mirrorPositions); its version;
 // and whether its store's clock is ahead (aheadOfWall): its peers then treat
 // the pair as skewed until it resyncs (resync.go); and the encryption of its
 // disk, as its facts say.
@@ -506,6 +513,7 @@ func (c *Core) selfStatus() membership.Status {
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	s.Devices = c.latestDevices()
 	s.Shares = c.folders.shareProblems()
+	s.Mirrors = c.mirrorPositions()
 	return s
 }
 

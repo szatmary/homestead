@@ -34,7 +34,9 @@ import (
 // with the creation of the container they are of (creationMark): a container
 // made again under a name is a creation of its own. It takes the folders an
 // earlier one kept, unless they are marked for deletion: then it waits for
-// them to go, and gets new ones.
+// them to go, and gets new ones. This node's copies of a container's Synced
+// folders are in a folder of their own (nodefiles.SyncedDir), marked the same
+// way, with their logs beside it (nodefiles.SyncedLogDir), which go with it.
 
 // storageClientTimeout bounds each call of the storage-client on its socket,
 // which answers at once, from memory (callClient): a hung client holds a
@@ -71,6 +73,7 @@ type folderStorage struct {
 	mu       sync.Mutex
 	erased   []records.Erase           // the marks of the Local folders to delete
 	shares   map[string]records.Share  // by ID
+	mirrored storage.MirrorView        // the copies of Synced folders this node keeps for other nodes
 	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
 }
 
@@ -92,6 +95,14 @@ func (f *folderStorage) setErased(marks []records.Erase) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.erased = marks
+}
+
+// setMirrored sets the copies of Synced folders this node keeps for other
+// nodes, which erase leaves.
+func (f *folderStorage) setMirrored(v storage.MirrorView) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mirrored = v
 }
 
 // setShares sets the shares, for the Remote folders the next Mount mounts.
@@ -116,7 +127,7 @@ func (f *folderStorage) shareProblems() []membership.ShareProblem {
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
 // each such container. A container whose Local folders aren't ready to mount
-// (claimLocal), or with a Remote folder whose share can't be found (mountOf),
+// (claim), or with a Remote folder whose share can't be found (mountOf),
 // isn't mounted: it waits. It then deletes the Local folders marked for
 // deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
@@ -137,7 +148,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 			continue
 		}
 		if len(s.Local) > 0 {
-			wait, err := f.claimLocal(s)
+			wait, err := f.claim(nodefiles.LocalDir(f.c.cfg.DataDir, s.Name), s.Name, s.Created)
 			if err != nil {
 				failing[s.Name], wait = err, waitsMounting
 			}
@@ -193,34 +204,66 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	return states, nil
 }
 
-// claimLocal makes the folder of the Local folders of s ready to mount, as
-// of its creation, and returns "" once it is, or why s waits. With no
+// claim makes dir, the folder of the Local folders, or of the copies of the
+// Synced folders, of container name, created then, ready to use, as of its
+// creation, and returns "" once it is, or why the container waits. With no
 // folder, it makes one, marked with the creation. Folders of an earlier
 // creation are taken, marked anew, unless an erase record marks them for
-// deletion: then s waits until erase has deleted them.
-func (f *folderStorage) claimLocal(s workload.Spec) (wait string, err error) {
-	dir := nodefiles.LocalDir(f.c.cfg.DataDir, s.Name)
-	created, ok, err := creationOf(dir)
+// deletion: then the container waits until erase has deleted them. f.mu is
+// held.
+func (f *folderStorage) claim(dir, name string, created time.Time) (wait string, err error) {
+	marked, ok, err := creationOf(dir)
 	switch {
 	case err != nil:
 		return "", err
 	case !ok:
-		return "", makeLocalDir(dir, s.Created)
-	case created.Equal(s.Created):
+		return "", makeMarkedDir(dir, created)
+	case marked.Equal(created):
 		return "", nil
-	case slices.ContainsFunc(f.erased, func(e records.Erase) bool { return e.Name == s.Name && e.Created.Equal(created) }):
+	case slices.ContainsFunc(f.erased, func(e records.Erase) bool { return e.Name == name && e.Created.Equal(marked) }):
 		return waitsErasing, nil
 	}
-	if err := markCreation(dir, s.Created); err != nil {
+	if err := markCreation(dir, created); err != nil {
 		return "", err
 	}
-	f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", s.Name)
+	f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", name)
 	return "", nil
 }
 
-// creationOf returns the creation of the container whose Local folders are
-// in dir, by its mark, with ok false if there is no dir. A dir with no mark
-// is an error: makeLocalDir never leaves one.
+// claimSynced is the mirror server's claim (storage.NewMirrorServer): it
+// makes the folder of this node's copies of the Synced folders of container,
+// created then, ready to keep (claimSyncedDir), and returns why it can't
+// be, or nil.
+func (f *folderStorage) claimSynced(container string, created time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	wait, err := f.claimSyncedDir(container, created)
+	if err != nil {
+		return err
+	}
+	if wait != "" {
+		return errors.New(wait)
+	}
+	return nil
+}
+
+// claimSyncedDir makes the folder of this node's copies of the Synced
+// folders of container name, created then, ready to use (claim). A folder
+// made anew first drops any log left beside it: its positions are of no
+// copy there. f.mu is held.
+func (f *folderStorage) claimSyncedDir(name string, created time.Time) (wait string, err error) {
+	dir := nodefiles.SyncedDir(f.c.cfg.DataDir, name)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.RemoveAll(nodefiles.SyncedLogDir(f.c.cfg.DataDir, name)); err != nil {
+			return "", fmt.Errorf("daemon: %w", err)
+		}
+	}
+	return f.claim(dir, name, created)
+}
+
+// creationOf returns the creation of the container whose folders are in
+// dir, by its mark, with ok false if there is no dir. A dir with no mark is
+// an error: makeMarkedDir never leaves one.
 func creationOf(dir string) (created time.Time, ok bool, err error) {
 	mark, err := os.ReadFile(filepath.Join(dir, creationMark))
 	if errors.Is(err, os.ErrNotExist) {
@@ -237,10 +280,11 @@ func creationOf(dir string) (created time.Time, ok bool, err error) {
 	return created, true, nil
 }
 
-// makeLocalDir makes dir, the folder of a container's Local folders, marked
-// with created, the container's creation. It is made and marked under
-// another name, then renamed: dir is never without its mark.
-func makeLocalDir(dir string, created time.Time) error {
+// makeMarkedDir makes dir, the folder of a container's Local folders or
+// Synced copies, marked with created, the container's creation. It is made
+// and marked under another name, then renamed: dir is never without its
+// mark.
+func makeMarkedDir(dir string, created time.Time) error {
 	made := dir + ".new" // no container's name holds a dot
 	// One a pass left, as it ended before its rename, holds no data.
 	if err := os.RemoveAll(made); err != nil {
@@ -353,12 +397,14 @@ func stateOf(st *pb.StorageMountStatus) (workload.StorageState, error) {
 	return workload.StorageState{}, fmt.Errorf("daemon: the storage-client gives the mount of %s the state %v", st.GetContainer(), st.GetState())
 }
 
-// erase deletes the Local folders of each creation marked for deletion,
-// unless list names that creation, or mounted, the storage-client's mounts,
-// has a mount of its name that isn't READY: one READY serves the folders
-// list wants of the name, of a creation of its own, and its container has
-// let go of the old ones. Folders of another creation of the name stay. A
-// deletion that fails is logged, and tried again by the next pass.
+// erase deletes the Local folders, and the copies of Synced folders with
+// their logs, of each creation marked for deletion, unless list names that
+// creation, or mounted, the storage-client's mounts, has a mount of its name
+// that isn't READY: one READY serves the folders list wants of the name, of
+// a creation of its own, and its container has let go of the old ones. The
+// copies the mirror server keeps of that creation stay too. Folders of
+// another creation of the name stay. A deletion that fails is logged, and
+// tried again by the next pass.
 func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountStatus) {
 	failing := map[string]error{}
 	for _, e := range f.erased {
@@ -368,21 +414,43 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 			}) {
 			continue
 		}
-		dir := nodefiles.LocalDir(f.c.cfg.DataDir, e.Name)
-		created, ok, err := creationOf(dir)
-		if err == nil && (!ok || !created.Equal(e.Created)) {
-			continue
-		}
-		if err == nil {
-			err = removeFolders(dir)
+		dd := f.c.cfg.DataDir
+		deleted, err := eraseCreation(e, nodefiles.LocalDir(dd, e.Name))
+		if mc, kept := f.mirrored[e.Name]; err == nil && !(kept && mc.Created.Equal(e.Created)) {
+			var copies bool
+			copies, err = eraseCreation(e, nodefiles.SyncedDir(dd, e.Name), nodefiles.SyncedLogDir(dd, e.Name))
+			deleted = deleted || copies
 		}
 		if err != nil {
 			failing[e.Name] = err
 			continue
 		}
-		f.c.cfg.Log.Info("deleted the folders of a removed container", "container", e.Name)
+		if deleted {
+			f.c.cfg.Log.Info("deleted the folders of a removed container", "container", e.Name)
+		}
 	}
 	f.erases.Settle(failing, "deleting the folders of a removed container failed", "deleting the folders of a removed container works again")
+}
+
+// eraseCreation deletes dir, and first each of with that is there, if dir
+// is marked with e's creation (creationMark), and reports whether it did.
+func eraseCreation(e records.Erase, dir string, with ...string) (bool, error) {
+	created, ok, err := creationOf(dir)
+	if err != nil || !ok || !created.Equal(e.Created) {
+		return false, err
+	}
+	for _, d := range with {
+		if _, err := os.Lstat(d); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := removeFolders(d); err != nil {
+			return false, err
+		}
+	}
+	if err := removeFolders(dir); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // removeFolders removes dir, a container's Local folders, and all in it. A

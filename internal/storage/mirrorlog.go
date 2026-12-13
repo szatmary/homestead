@@ -345,3 +345,45 @@ func (l *mirrorLog) close() error {
 	defer l.mu.Unlock()
 	return l.file.Close()
 }
+
+// loggedCall returns req as a Synced folder's log keeps it, once the
+// owner's copy answered resp, or nil if it keeps nothing of it: a read, a
+// call that failed, an OPEN that neither writes nor truncates, or a RELEASE
+// of a handle whose OPEN or CREATE wasn't logged (logged says whether it
+// was). An OPEN or CREATE carries the handle it answered; a WRITE, the part
+// of its data written, failed or not; a RELEASE is kept even if it failed,
+// as the handle is gone all the same.
+func loggedCall(req *pb.FileCallRequest, resp *pb.FileCallResponse, logged func(fh uint64) bool) *pb.FileCallRequest {
+	switch req.GetOp() {
+	case pb.FileOp_FILE_OP_WRITE:
+		if resp.GetWritten() == 0 {
+			return nil
+		}
+		c := proto.CloneOf(req)
+		c.Data = c.Data[:resp.GetWritten()]
+		return c
+	case pb.FileOp_FILE_OP_RELEASE:
+		if !logged(req.GetHandle()) {
+			return nil
+		}
+		return req
+	}
+	if resp.GetErrno() != 0 {
+		return nil
+	}
+	switch req.GetOp() {
+	case pb.FileOp_FILE_OP_OPEN:
+		if !req.GetFlags().GetWrite() && !req.GetFlags().GetTruncate() {
+			return nil
+		}
+		fallthrough
+	case pb.FileOp_FILE_OP_CREATE:
+		c := proto.CloneOf(req)
+		c.Handle = resp.GetHandle()
+		return c
+	case pb.FileOp_FILE_OP_SETATTR, pb.FileOp_FILE_OP_FSYNC, pb.FileOp_FILE_OP_FSYNCDIR, pb.FileOp_FILE_OP_MKDIR,
+		pb.FileOp_FILE_OP_REMOVE, pb.FileOp_FILE_OP_RENAME, pb.FileOp_FILE_OP_LINK, pb.FileOp_FILE_OP_SYMLINK:
+		return req
+	}
+	return nil
+}

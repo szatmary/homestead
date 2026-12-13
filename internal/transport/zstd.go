@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectgzip"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -18,6 +20,13 @@ const ZstdName = "zstd"
 const zstdMaxWindow = 8 << 20
 
 var errZstdClosed = errors.New("transport: zstd use after Close")
+
+// NodeCompression is the compression a node's own services take, as the
+// daemon serves them: zstd, which MirrorService's streams use, and gzip,
+// connect's default.
+func NodeCompression() connecthttp.Option {
+	return connecthttp.WithCompressors(Zstd(), connectgzip.New())
+}
 
 // Zstd returns a connect compressor of zstd at its fastest level, one
 // goroutine to each stream, its encoders and decoders pooled.
