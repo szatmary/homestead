@@ -259,8 +259,8 @@ type Core struct {
 	eligibility *membership.Eligibility
 	chain       transport.ChainVerifier
 	verify      transport.PeerVerifier
-	client      *http.Client // the node client, transport.NodeClient
-	h3          *http.Client // the node client over QUIC, transport.NodeH3Client
+	client      *http.Client        // the node client, transport.NodeClient
+	h3          *transport.H3Client // the node client over QUIC, closed as Run returns
 	sampler     *nodeinfo.Sampler
 	joins       *join.Server
 

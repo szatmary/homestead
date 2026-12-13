@@ -190,7 +190,7 @@ func (c *testCluster) node(t *testing.T) *testNode {
 // storage-client makes it, from its data directory.
 func (n *testNode) h3Client() *http.Client {
 	creds := &credentials{dir: n.dir}
-	return transport.NodeH3Client(&net.Dialer{}, creds.certificate, creds.verifier)
+	return transport.NodeH3Client(&net.Dialer{}, creds.certificate, creds.verifier).Client
 }
 
 // onCall returns a wrap for serveWith that hands each Call of op, once

@@ -78,5 +78,5 @@ func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) err
 	}
 	ctx, cancel := context.WithTimeout(ctx, shareCheckTimeout)
 	defer cancel()
-	return storage.CheckRemoteFolder(ctx, c.h3, node, name, addr, path)
+	return storage.CheckRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
 }

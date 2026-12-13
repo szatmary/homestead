@@ -68,22 +68,38 @@ func QUICServer(config *tls.Config, handler http.Handler) *http3.Server {
 // every connection, and every connection is TLS 1.3 with a hybrid ML-KEM key
 // exchange. It fails with the same errors.
 //
-// It sends from one UDP socket of its own, and finds the address of a host
-// name through d, as NodeClient dials through it: a discovery.Dialer
-// resolves a .local name by mDNS.
-func NodeH3Client(d Dialer, cert CertSource, verify PeerVerifier) *http.Client {
+// It sends from one UDP socket of its own, which it opens as it first dials,
+// and finds the address of a host name through d, as NodeClient dials
+// through it: a discovery.Dialer resolves a .local name by mDNS.
+func NodeH3Client(d Dialer, cert CertSource, verify PeerVerifier) *H3Client {
 	conns := &quicConnections{dialer: d}
-	return newClient(&nodeTransport{
-		base: &http3.Transport{
-			TLSClientConfig: postQuantum(nodeClientTLS(cert, verify)),
-			QUICConfig:      QUICConfig(),
-			Dial:            conns.dial,
-		},
+	base := &http3.Transport{
+		TLSClientConfig: postQuantum(nodeClientTLS(cert, verify)),
+		QUICConfig:      QUICConfig(),
+		Dial:            conns.dial,
+	}
+	return &H3Client{
+		Client: newClient(&nodeTransport{base: base, conns: conns, verify: verify, cert: cert}),
+		base:   base,
 		conns:  conns,
-		verify: verify,
-		cert:   cert,
-	})
+	}
 }
+
+// H3Client is a NodeH3Client: Client makes its calls until Close.
+type H3Client struct {
+	*http.Client
+	base  *http3.Transport
+	conns *quicConnections
+}
+
+// Close closes every connection the client has open, and its UDP socket. A
+// call after it fails; a second Close does nothing.
+func (c *H3Client) Close() error {
+	return errors.Join(c.base.Close(), c.conns.close())
+}
+
+// errH3ClientClosed is the error of a NodeH3Client's dial after Close.
+var errH3ClientClosed = errors.New("transport: the QUIC client is closed")
 
 // quicConnections dials the connections of a NodeH3Client's transport, and
 // records each, by the address dialled, until it closes, as connections does
@@ -93,7 +109,10 @@ type quicConnections struct {
 
 	socket sync.Once
 	udp    *quic.Transport
-	udpErr error
+	udpErr error // why the socket isn't there to dial from, once socket has run
+
+	closing sync.Once
+	closed  error // close's result
 
 	mu   sync.Mutex
 	open map[string]map[*quic.Conn]struct{} // by the address dialled
@@ -152,6 +171,23 @@ func (c *quicConnections) resolve(ctx context.Context, addr string) (netip.AddrP
 	}
 	at := to.AddrPort()
 	return netip.AddrPortFrom(at.Addr().Unmap(), at.Port()), nil
+}
+
+// close closes the client's UDP socket, if it opened one, and every
+// connection from it; a dial after it fails with errH3ClientClosed. The
+// socket is the client's own, so it closes it too: quic.Transport.Close
+// leaves a socket it was given open.
+func (c *quicConnections) close() error {
+	c.closing.Do(func() {
+		c.socket.Do(func() { c.udpErr = errH3ClientClosed })
+		if c.udp == nil {
+			return
+		}
+		if err := errors.Join(c.udp.Close(), c.udp.Conn.Close()); err != nil {
+			c.closed = fmt.Errorf("transport: close the QUIC client's UDP socket: %w", err)
+		}
+	})
+	return c.closed
 }
 
 // forgetWhenClosed stops recording conn once it has closed.

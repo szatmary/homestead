@@ -56,10 +56,18 @@ import (
 // errors.Is(err, ErrNodeRemoved) (removed). Anything else that stops on its
 // own is an error, and stops the rest: a store record the node cannot take
 // in, or the port failing.
-func (c *Core) Run(ctx context.Context) error {
+//
+// A Core runs once: as Run returns, it closes the node's QUIC client, and
+// its UDP socket.
+func (c *Core) Run(ctx context.Context) (err error) {
 	if c.id == nil {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
+	defer func() {
+		if closeErr := c.h3.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("daemon: close the QUIC client: %w", closeErr))
+		}
+	}()
 	if c.listensOnLoopback() {
 		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}

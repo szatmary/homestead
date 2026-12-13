@@ -181,12 +181,13 @@ var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
 // newClient returns the client of the node whose data directory is dir,
 // which calls the nodes of shares with the node certificate there, dialing
-// them with dial.
+// them with dial. Its QUIC client is never closed: the storage-client's
+// process ends as RunClient returns.
 func newClient(dir string, dial transport.Dialer, log *slog.Logger) *client {
 	creds := &credentials{dir: dir}
 	calls, endCalls := context.WithCancel(context.Background())
 	return &client{
-		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier), log: log, handles: newHandleSource(),
+		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, log: log, handles: newHandleSource(),
 		calls: calls, endCalls: endCalls,
 		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}

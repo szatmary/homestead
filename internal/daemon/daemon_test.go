@@ -23,6 +23,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"github.com/quic-go/quic-go/http3"
 	"go.etcd.io/bbolt"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -37,6 +38,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
@@ -763,6 +765,23 @@ func TestJoinThroughAMember(t *testing.T) {
 	known := joiner.member(t).Table().KnownAddrs()
 	if len(known) != 1 || known[0] != leaderAt {
 		t.Errorf("the joined node knows the addresses %v, want the leader's, %v", known, leaderAt)
+	}
+}
+
+// A member's QUIC client, and its UDP socket, close as its Run returns.
+func TestRunClosesTheQUICClient(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	r.initialized(t)
+	core := r.member(t)
+	if err := r.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(transport.WithPeer(t.Context(), uuid.New()), http.MethodGet, "https://"+r.cfg.ListenAddr+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.h3.Do(req); !errors.Is(err, http3.ErrTransportClosed) {
+		t.Errorf("a call through the QUIC client after Run = %v, want %v", err, http3.ErrTransportClosed)
 	}
 }
 
