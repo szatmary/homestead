@@ -38,6 +38,9 @@ const (
 	ShareServiceCloseProcedure = "/homestead.v1.ShareService/Close"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
+	// StorageClientServiceStatusProcedure is the procedure name of the StorageClientService's Status
+	// RPC.
+	StorageClientServiceStatusProcedure = "/homestead.v1.StorageClientService/Status"
 )
 
 var (
@@ -404,6 +407,13 @@ var (
 			Procedure:  StorageClientServiceSyncProcedure,
 		}
 	})
+	storageClientServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageClientService").Methods().ByName("Status"),
+			Procedure:  StorageClientServiceStatusProcedure,
+		}
+	})
 )
 
 // StorageClientServiceClient is a client for the homestead.v1.StorageClientService service.
@@ -432,6 +442,13 @@ type StorageClientServiceClient interface {
 	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
+	// Status answers at once with the status of every mount the client has,
+	// as Sync does, and changes nothing: the daemon asks it once a
+	// heartbeat, so that a share that can be used again shows so within one.
+	//
+	//   Refusal                                                Code
+	//   the client is stopping                                 Unavailable
+	Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error)
 }
 
 // NewStorageClientServiceClient constructs a client for the homestead.v1.StorageClientService
@@ -467,6 +484,13 @@ type StorageClientServiceHandler interface {
 	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
+	// Status answers at once with the status of every mount the client has,
+	// as Sync does, and changes nothing: the daemon asks it once a
+	// heartbeat, so that a share that can be used again shows so within one.
+	//
+	//   Refusal                                                Code
+	//   the client is stopping                                 Unavailable
+	Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error)
 }
 
 // RegisterStorageClientServiceHandler registers svc as the homestead.v1.StorageClientService
@@ -475,6 +499,7 @@ func RegisterStorageClientServiceHandler(server *connect.Server, svc StorageClie
 	adapter := storageClientServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: storageClientServiceSyncSpec(), Handler: adapter.sync},
+		connect.Method{Spec: storageClientServiceStatusSpec(), Handler: adapter.status},
 	)
 }
 
@@ -483,6 +508,10 @@ type UnimplementedStorageClientServiceHandler struct{}
 
 func (UnimplementedStorageClientServiceHandler) Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Sync is not implemented")
+}
+
+func (UnimplementedStorageClientServiceHandler) Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Status is not implemented")
 }
 
 type storageClientServiceClient struct {
@@ -497,6 +526,14 @@ func (c *storageClientServiceClient) Sync(ctx context.Context, req *v1.StorageCl
 	return &res, nil
 }
 
+func (c *storageClientServiceClient) Status(ctx context.Context, req *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error) {
+	var res v1.StorageClientServiceStatusResponse
+	if err := c.client.CallUnary(ctx, storageClientServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type storageClientServiceHandler struct{ svc StorageClientServiceHandler }
 
 func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -505,6 +542,18 @@ func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.Sync(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h storageClientServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StorageClientServiceStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
 	if err != nil {
 		return err
 	}

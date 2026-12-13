@@ -28,7 +28,10 @@ import (
 // own, mount the folders of this node's containers, Remote folders with
 // where their shares are, and deletes the Local folders of the containers
 // removed with their data (the erase records) that it no longer mounts. The
-// shares the client can't use, and why, go into this node's heartbeats.
+// shares the client can't use, and why, go into this node's heartbeats: the
+// client is asked how they stand once a heartbeat too (watchShares), so
+// that a share that can be used again shows so within one, not at the
+// next pass.
 //
 // A container's Local folders are in one folder (nodefiles.LocalDir), marked
 // with the creation of the container they are of (creationMark): a container
@@ -63,15 +66,18 @@ type folderStorage struct {
 	c      *Core
 	client pbconnect.StorageClientServiceClient
 	starts *failurelog.Log[struct{}] // of Mount's starts of the storage-client
+	asks   *failurelog.Log[struct{}] // of watchShares's calls of the storage-client
 	erases *failurelog.Log[string]   // of the deletions of folders, by container
 	claims *failurelog.Log[string]   // of the making ready of Local folders, by container
 
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
-	mu       sync.Mutex
-	erased   []records.Erase           // the marks of the Local folders to delete
-	shares   map[string]records.Share  // by ID
-	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
+	mu     sync.Mutex
+	erased []records.Erase          // the marks of the Local folders to delete
+	shares map[string]records.Share // by ID
+
+	problemsMu sync.Mutex
+	problems   []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
 }
 
 var _ workload.Storage = (*folderStorage)(nil)
@@ -81,6 +87,7 @@ func newFolderStorage(c *Core) *folderStorage {
 		c:      c,
 		client: storage.NewLocalClient(c.cfg.DataDir),
 		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		asks:   failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
 		erases: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
 		claims: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
 	}
@@ -108,9 +115,54 @@ func (f *folderStorage) setShares(shares []records.Share) {
 // shareProblems returns the shares the storage-client can't use, and why, by
 // its last answer, in order of ID.
 func (f *folderStorage) shareProblems() []membership.ShareProblem {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.problemsMu.Lock()
+	defer f.problemsMu.Unlock()
 	return slices.Clone(f.problems)
+}
+
+// setProblems keeps problems, the shares the storage-client can't use, by
+// its latest answer.
+func (f *folderStorage) setProblems(problems []membership.ShareProblem) {
+	f.problemsMu.Lock()
+	defer f.problemsMu.Unlock()
+	f.problems = problems
+}
+
+// watchShares asks the storage-client how the shares its containers use
+// stand, once a heartbeat, until ctx ends (askShares).
+func (f *folderStorage) watchShares(ctx context.Context) error {
+	tick := f.c.cfg.Clock.NewTicker(membership.Interval)
+	defer tick.Stop()
+	for {
+		f.askShares(ctx)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C():
+		}
+	}
+}
+
+// askShares asks the storage-client how the shares its containers use
+// stand, and keeps its answer: the client answers from memory, as it is
+// told how a share stands on its own, within a second. A node with no
+// client asks nothing. A client that fails to answer is logged, once until
+// it answers, and its last answer kept.
+func (f *folderStorage) askShares(ctx context.Context) {
+	running, err := f.clientRuns()
+	if err == nil && !running {
+		return
+	}
+	var resp *pb.StorageClientServiceStatusResponse
+	if err == nil {
+		resp, err = callClient(ctx, f.c, f.client.Status, &pb.StorageClientServiceStatusRequest{})
+	}
+	if err != nil {
+		f.asks.Failed(struct{}{}, "asking the storage-client how the shares stand failed: the page shows them as of its last answer", err)
+		return
+	}
+	f.asks.Recovered(struct{}{}, "asking the storage-client how the shares stand works again")
+	f.setProblems(problemsOf(resp.GetMounts()))
 }
 
 // Mount has the storage-client mount the folders of each container in list
@@ -160,7 +212,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 		if !running {
 			f.erase(list, nil)
-			f.problems = nil
+			f.setProblems(nil)
 			return states, nil
 		}
 	}
@@ -176,7 +228,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		f.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
 	f.erase(list, resp.GetMounts())
-	f.problems = problemsOf(resp.GetMounts())
+	f.setProblems(problemsOf(resp.GetMounts()))
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
 		statuses[st.GetContainer()] = st
@@ -431,7 +483,7 @@ func (f *folderStorage) release(ctx context.Context) error {
 	if _, err := callClient(ctx, f.c, f.client.Sync, &pb.StorageClientServiceSyncRequest{}); err != nil {
 		return fmt.Errorf("daemon: have the storage-client let go of every mount: %w", err)
 	}
-	f.problems = nil
+	f.setProblems(nil)
 	return nil
 }
 

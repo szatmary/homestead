@@ -252,6 +252,33 @@ func TestShareOnThisNodeNeverReachesItsOwnFiles(t *testing.T) {
 	}
 }
 
+// Status answers with how each mount stands now, as Sync would, with no
+// Sync since: a share found unusable after the last one shows so.
+func TestStatusAnswersWithoutASync(t *testing.T) {
+	dir := shortDir(t)
+	folder := filepath.Join(t.TempDir(), "media")
+	if err := os.Symlink(dir, folder); err != nil {
+		t.Fatal(err)
+	}
+	client := runClient(t, dir, failingDialer{})
+	r := remoteFolder("/media", "movies")
+	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
+	syncMounts(t, client, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
+	var got *pb.StorageMountStatus
+	eventually(t, "Status says the mount failed", func() bool {
+		resp, err := client.Status(t.Context(), &pb.StorageClientServiceStatusRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = status(t, resp.GetMounts())
+		return got.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED
+	})
+	want := []*pb.StorageShareProblem{{ShareId: mediaID, Problem: "Homestead's own folder"}}
+	if !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
+		t.Errorf("shares %v, want %v", got.GetShares(), want)
+	}
+}
+
 // A folder to mount anew makes a mount PENDING at once, so that the Sync
 // that asks for it never answers READY before it is mounted; a share's new
 // address, used as it is next mounted, doesn't.

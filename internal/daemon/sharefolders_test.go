@@ -1,14 +1,19 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
@@ -17,7 +22,7 @@ import (
 // shareFoldersOf returns the Share folders check among checks, and whether
 // there is one.
 func shareFoldersOf(checks []doctor.Check) (doctor.Check, bool) {
-	i := slices.IndexFunc(checks, func(c doctor.Check) bool { return c.Name == shareFoldersCheck })
+	i := slices.IndexFunc(checks, func(c doctor.Check) bool { return c.Name == doctor.ShareFoldersCheck })
 	if i < 0 {
 		return doctor.Check{}, false
 	}
@@ -25,7 +30,7 @@ func shareFoldersOf(checks []doctor.Check) (doctor.Check, bool) {
 }
 
 // A writable share is saved on a folder Homestead can only read. Its node
-// then reports the share's problem, "needs `sudo homestead fix` on" it,
+// then reports the share's problem, "needs sudo homestead fix on" it,
 // and the Doctor's Share folders check fails, with that command, holding
 // back no other container. Once Homestead can write there, the next check
 // clears both. A read-only share of the folder has no problem.
@@ -47,10 +52,10 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	core.shareFolders.check()
 
 	report := core.SelfReport()
-	if want := []membership.ShareProblem{{Share: mediaID, Problem: "needs `sudo homestead fix` on first"}}; !slices.Equal(report.Shares, want) {
+	if want := []membership.ShareProblem{{Share: mediaID, Problem: "needs sudo homestead fix on first"}}; !slices.Equal(report.Shares, want) {
 		t.Errorf("the report's shares = %+v, want %+v", report.Shares, want)
 	}
-	want := doctor.Check{Name: shareFoldersCheck, Found: "Homestead can't write " + locked, Fix: doctor.FixCommand, Contained: true}
+	want := doctor.Check{Name: doctor.ShareFoldersCheck, Found: "Homestead can't write " + locked, Fix: doctor.FixCommand, Contained: true}
 	if got, ok := shareFoldersOf(report.Checks); !ok || !got.Equal(want) {
 		t.Errorf("the Share folders check = %+v, %v; want %+v", got, ok, want)
 	}
@@ -66,7 +71,7 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	if len(report.Shares) != 0 {
 		t.Errorf("the report's shares once Homestead can write there = %+v, want none", report.Shares)
 	}
-	want = doctor.Check{Name: shareFoldersCheck, OK: true, Found: "1 folder", Contained: true}
+	want = doctor.Check{Name: doctor.ShareFoldersCheck, OK: true, Found: "1 folder", Contained: true}
 	if got, ok := shareFoldersOf(report.Checks); !ok || !got.Equal(want) {
 		t.Errorf("the Share folders check once Homestead can write there = %+v, %v; want %+v", got, ok, want)
 	}
@@ -104,15 +109,130 @@ func TestShareFoldersListsWritableSharesHere(t *testing.T) {
 	writeShare(t, core, filmsID, "Films", core.ID(), open)
 	putShare(t, core, musicID, &pb.ShareRecord{Name: "Music", NodeId: core.ID().String(), Path: idle, ReadOnly: true})
 	writeShare(t, core, awayID, "Away", worker.ID(), "/srv/away")
-	got, listed := core.shareFolders.writable()
+	got, err := core.shareFolders.writable()
 	want := []*pb.LocalShareFolder{
 		{Path: open},
 		{Path: locked, Problem: pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE},
 	}
-	if !listed || !slices.EqualFunc(got, want, func(a, b *pb.LocalShareFolder) bool { return proto.Equal(a, b) }) {
-		t.Errorf("writable() = %v, %v; want %v, true", got, listed, want)
+	if err != nil || !slices.EqualFunc(got, want, func(a, b *pb.LocalShareFolder) bool { return proto.Equal(a, b) }) {
+		t.Errorf("writable() = %v, %v; want %v", got, err, want)
 	}
 	if check, ok := shareFoldersOf(core.SelfReport().Checks); !ok || check.OK {
 		t.Errorf("the Share folders check after writable() = %+v, %v; want it failed, as the check found", check, ok)
 	}
+}
+
+// settles fails the test unless cond holds within a few seconds of real
+// time, as goroutines that a fake clock woke catch up.
+func settles(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within 5s", what)
+		}
+	}
+}
+
+// A share's folder that hangs, as on a network filesystem, holds up the
+// fix's call folderCheckLimit at most: it fails, saying so. The page's
+// view of the node never waits on it, and the check is taken in once it
+// ends.
+func TestShareFoldersWaitForAHungFolderAWhileOnly(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := folderCore(t, fake)
+	writeShare(t, core, mediaID, "Media", core.ID(), "/srv/media")
+	entered, hung := make(chan struct{}, 1), make(chan struct{})
+	core.shareFolders.access = func(string, string, []string, bool) error {
+		entered <- struct{}{}
+		<-hung
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := core.shareFolders.writable()
+		done <- err
+	}()
+	<-entered
+	core.SelfReport()
+	var err error
+	settles(t, "the fix's call returns", func() bool {
+		fake.Advance(folderCheckLimit)
+		select {
+		case err = <-done:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(err, errFoldersSlow) {
+		t.Errorf("writable() with a folder that hangs = %v, want %v", err, errFoldersSlow)
+	}
+	close(hung)
+	settles(t, "the check is taken in once it ends", func() bool {
+		check, ok := shareFoldersOf(core.SelfReport().Checks)
+		return ok && check.OK
+	})
+}
+
+// statusClient is a storage-client whose Status answers with mounts.
+type statusClient struct {
+	pbconnect.UnimplementedStorageClientServiceHandler
+
+	mu     sync.Mutex
+	mounts []*pb.StorageMountStatus
+}
+
+func (s *statusClient) Status(context.Context, *pb.StorageClientServiceStatusRequest) (*pb.StorageClientServiceStatusResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &pb.StorageClientServiceStatusResponse{Mounts: s.mounts}, nil
+}
+
+func (s *statusClient) set(mounts ...*pb.StorageMountStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mounts = mounts
+}
+
+// Once a share's folder on its own node can be written in, the share's
+// problem is gone from the node's report within one heartbeat: its folder
+// is checked, and the storage-client, whose containers wait on the share,
+// asked how it stands, once a heartbeat each, not at the next pass.
+func TestShareProblemClearsWithinAHeartbeat(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads and writes any folder: the test needs an account a folder shuts out")
+	}
+	fake := clock.NewFake(start)
+	core, dir := folderCore(t, fake)
+	locked := filepath.Join(t.TempDir(), "media")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	writeShare(t, core, mediaID, "Media", core.ID(), locked)
+	const needsFix = "needs sudo homestead fix on first"
+	client := &statusClient{}
+	client.set(&pb.StorageMountStatus{
+		Container: "web", State: pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, Detail: needsFix,
+		Shares: []*pb.StorageShareProblem{{ShareId: mediaID, Problem: needsFix}},
+	})
+	serveStorageClient(t, dir, client)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { core.shareFolders.run(ctx) })
+	running.Go(func() { core.folders.watchShares(ctx) })
+	t.Cleanup(func() { cancel(); running.Wait() })
+	want := []membership.ShareProblem{{Share: mediaID, Problem: needsFix}}
+	settles(t, "the share's problem shows", func() bool { return slices.Equal(core.SelfReport().Shares, want) })
+	if len(core.folders.shareProblems()) != 1 {
+		t.Fatalf("the storage-client's share problems = %v, want its answer's", core.folders.shareProblems())
+	}
+
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	client.set(&pb.StorageMountStatus{Container: "web", State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING})
+	fake.Advance(membership.Interval)
+	settles(t, "the share's problem is gone after one heartbeat", func() bool { return len(core.SelfReport().Shares) == 0 })
 }

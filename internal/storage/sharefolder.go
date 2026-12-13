@@ -66,7 +66,7 @@ var folderProblems = []struct {
 	{errNoFolder, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_MISSING, func(node string) string { return "no such folder on " + node }},
 	{errNotAFolder, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_NOT_A_FOLDER, func(string) string { return "not a folder" }},
 	{errCantRead, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ, func(string) string { return "Homestead can't read there" }},
-	{errCantWrite, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE, func(node string) string { return "needs `sudo homestead fix` on " + node }},
+	{errCantWrite, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE, func(node string) string { return "needs sudo homestead fix on " + node }},
 	{errFullDiskAccess, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_FULL_DISK_ACCESS, func(node string) string { return "needs Full Disk Access on " + node }},
 	{errHomestead, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD, func(string) string { return "Homestead's own folder" }},
 	{errDevices, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES, func(string) string { return "a device folder" }},
@@ -274,8 +274,8 @@ func CheckFolder(node, dir string, ownDirs []string) error {
 // FolderAccess checks that the homestead account can use dir, the folder
 // of a share on this node, read only or not, as the share is opened
 // (openCheckedDir), and returns why not in a few words for the page, which
-// may name node, this node, by name, wrapping the cause: as "needs `sudo
-// homestead fix` on hub1" for a writable share's folder the account can't
+// may name node, this node, by name, wrapping the cause: as "needs sudo
+// homestead fix on hub1" for a writable share's folder the account can't
 // write in. ProblemOf tells which way it is. nil if it can. ownDirs are the
 // directories where this node keeps its own files.
 func FolderAccess(node, dir string, ownDirs []string, readOnly bool) error {

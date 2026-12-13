@@ -3,10 +3,12 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
@@ -22,28 +24,41 @@ import (
 // run to wait for, so that a folder `sudo homestead fix` opened up shows so
 // within a heartbeat. A share whose folder Homestead can't use goes into
 // this node's heartbeats, among the shares it can't use, saying why, as
-// "needs `sudo homestead fix` on hub1"; and the Doctor's Share folders
+// "needs sudo homestead fix on hub1"; and the Doctor's Share folders
 // check, which the heartbeats carry beside the Doctor's own, fails while a
 // writable share's folder needs the fix, or a folder needs Full Disk Access
 // on a Mac (foldersCheck). The check is contained: the containers that use
 // such a share wait on it already, and the node runs the rest.
 // LocalService.ShareFolders checks the folders at once, for `homestead
-// fix`, and its check is taken in as the latest.
+// fix`, and its check is taken in as the latest. No lock is held while a
+// folder is checked, and the call waits for its check folderCheckLimit at
+// most: a folder on a network filesystem that hangs holds up only its own
+// checks.
 
-// shareFoldersCheck is the name of the Doctor's check of the folders of
-// the shares on this node.
-const shareFoldersCheck = "Share folders"
+// folderCheckLimit is how long LocalService.ShareFolders waits for its
+// check of the folders.
+const folderCheckLimit = 10 * time.Second
+
+// The ways LocalService.ShareFolders fails.
+var (
+	errNoShareList = errors.New("no list of shares yet")
+	errFoldersSlow = fmt.Errorf("the check of the share folders took over %v", folderCheckLimit)
+)
 
 // shareFolders is the latest check of the folders of the shares on this
 // node.
 type shareFolders struct {
 	c        *Core
 	failures *failurelog.Log[string] // of the folders that can't be used, by share ID
-	checking sync.Mutex              // serializes the checks: the last taken in is the latest
+	// access is how a share's folder is checked: storage.FolderAccess, but
+	// in tests.
+	access func(node, dir string, ownDirs []string, readOnly bool) error
 
 	mu      sync.Mutex
 	shares  []records.Share // on this node, in order of ID
 	listed  bool            // shares is set
+	started uint64          // counts the checks started
+	taken   uint64          // the count of the check taken in as the latest
 	checked []checkedFolder // the latest check of each share, in order of ID
 }
 
@@ -56,7 +71,7 @@ type checkedFolder struct {
 }
 
 func newShareFolders(c *Core) *shareFolders {
-	return &shareFolders{c: c, failures: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "share")}
+	return &shareFolders{c: c, failures: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "share"), access: storage.FolderAccess}
 }
 
 // set keeps the shares among shares that are on this node, which the next
@@ -89,36 +104,59 @@ func (s *shareFolders) run(ctx context.Context) error {
 }
 
 // check checks the folder of each share on this node, takes the check in as
-// the latest, and returns it, with whether this node has its list of shares
-// yet. A folder that can't be used is logged once, until it can.
+// the latest unless one started after it was taken in first, and returns
+// it, with whether this node has its list of shares yet. A folder that
+// can't be used is logged once, until it can.
 func (s *shareFolders) check() ([]checkedFolder, bool) {
-	s.checking.Lock()
-	defer s.checking.Unlock()
 	s.mu.Lock()
 	shares, listed := s.shares, s.listed
+	s.started++
+	n := s.started
 	s.mu.Unlock()
 	name, own := s.c.nodeLabel(s.c.id.ID), nodefiles.OwnDirs(s.c.cfg.DataDir)
 	checked := make([]checkedFolder, len(shares))
 	failing := map[string]error{}
 	for i, sh := range shares {
-		err := storage.FolderAccess(name, sh.GetPath(), own, sh.GetReadOnly())
+		err := s.access(name, sh.GetPath(), own, sh.GetReadOnly())
 		checked[i] = checkedFolder{share: sh, err: err}
 		if err != nil {
 			failing[sh.ID] = fmt.Errorf("%s: %w", sh.GetPath(), err)
 		}
 	}
-	s.failures.Settle(failing, "a share's folder can't be used as the share needs: its containers wait", "a share's folder can be used again")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.checked = checked
+	if n > s.taken {
+		s.checked, s.taken = checked, n
+		s.failures.Settle(failing, "a share's folder can't be used as the share needs: its containers wait", "a share's folder can be used again")
+	}
 	return checked, listed
 }
 
 // writable checks the folders at once (check), and returns those of the
-// writable shares, each once, in order of path, with whether this node has
-// its list of shares yet: LocalService.ShareFolders.
-func (s *shareFolders) writable() ([]*pb.LocalShareFolder, bool) {
-	checked, listed := s.check()
+// writable shares, each once, in order of path: LocalService.ShareFolders.
+// It fails if this node has no list of shares yet (errNoShareList), or the
+// check takes over folderCheckLimit (errFoldersSlow), which goes on and is
+// taken in once it ends.
+func (s *shareFolders) writable() ([]*pb.LocalShareFolder, error) {
+	type result struct {
+		checked []checkedFolder
+		listed  bool
+	}
+	done := make(chan result, 1)
+	go func() {
+		checked, listed := s.check()
+		done <- result{checked, listed}
+	}()
+	var r result
+	select {
+	case r = <-done:
+	case <-s.c.cfg.Clock.After(folderCheckLimit):
+		return nil, errFoldersSlow
+	}
+	if !r.listed {
+		return nil, errNoShareList
+	}
+	checked := r.checked
 	var out []*pb.LocalShareFolder
 	for _, f := range checked {
 		path := f.share.GetPath()
@@ -128,7 +166,7 @@ func (s *shareFolders) writable() ([]*pb.LocalShareFolder, bool) {
 		out = append(out, &pb.LocalShareFolder{Path: path, Problem: storage.ProblemOf(f.err)})
 	}
 	slices.SortFunc(out, func(a, b *pb.LocalShareFolder) int { return cmp.Compare(a.GetPath(), b.GetPath()) })
-	return out, listed
+	return out, nil
 }
 
 // problems returns the shares whose folders the latest check found can't
@@ -173,7 +211,7 @@ func foldersCheck(checked []checkedFolder) (doctor.Check, bool) {
 			kept = append(kept, f.share.GetPath())
 		}
 	}
-	check := doctor.Check{Name: shareFoldersCheck, OK: true, Found: folderCount(len(distinct(all))), Contained: true}
+	check := doctor.Check{Name: doctor.ShareFoldersCheck, OK: true, Found: folderCount(len(distinct(all))), Contained: true}
 	switch {
 	case len(cantWrite) > 0:
 		check.OK, check.Found, check.Fix = false, "Homestead can't write "+foldersNamed(cantWrite), doctor.FixCommand

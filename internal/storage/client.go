@@ -253,12 +253,28 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 			c.startMount(w)
 		}
 	}
+	return &pb.StorageClientServiceSyncResponse{Mounts: c.statuses()}, nil
+}
+
+// Status is StorageClientService.Status.
+func (c *client) Status(context.Context, *pb.StorageClientServiceStatusRequest) (*pb.StorageClientServiceStatusResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return nil, connect.NewError(connect.CodeUnavailable, "storage: the storage-client is stopping")
+	}
+	return &pb.StorageClientServiceStatusResponse{Mounts: c.statuses()}, nil
+}
+
+// statuses returns the status of each mount the client has, in order of
+// container. c.mu is held.
+func (c *client) statuses() []*pb.StorageMountStatus {
 	var out []*pb.StorageMountStatus
 	for _, m := range c.mounts {
 		out = append(out, m.status())
 	}
 	slices.SortFunc(out, func(a, b *pb.StorageMountStatus) int { return cmp.Compare(a.GetContainer(), b.GetContainer()) })
-	return &pb.StorageClientServiceSyncResponse{Mounts: out}, nil
+	return out
 }
 
 // startMount starts the mount w asks for. c.mu is held.

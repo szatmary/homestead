@@ -104,9 +104,9 @@ func (l localService) Devices(context.Context, *pb.LocalServiceDevicesRequest) (
 }
 
 func (l localService) ShareFolders(context.Context, *pb.LocalServiceShareFoldersRequest) (*pb.LocalServiceShareFoldersResponse, error) {
-	folders, listed := l.d.shareFolders()
-	if !listed {
-		return nil, connect.NewError(connect.CodeUnavailable, "no list of shares yet")
+	folders, err := l.d.shareFolders()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
 	}
 	return &pb.LocalServiceShareFoldersResponse{Folders: folders}, nil
 }

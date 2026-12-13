@@ -395,15 +395,14 @@ func (d *Daemon) shares() ([]devices.Share, bool) {
 }
 
 // shareFolders is LocalService.ShareFolders: the folders of a member's
-// writable shares, checked at once, and whether the member has its list of
-// shares yet (shareFolders.writable); a node that is not a member keeps
-// none.
-func (d *Daemon) shareFolders() ([]*pb.LocalShareFolder, bool) {
+// writable shares, checked at once (shareFolders.writable); a node that is
+// not a member keeps none.
+func (d *Daemon) shareFolders() ([]*pb.LocalShareFolder, error) {
 	d.mu.Lock()
 	member, core := d.state == Member, d.core
 	d.mu.Unlock()
 	if !member {
-		return nil, true
+		return nil, nil
 	}
 	return core.shareFolders.writable()
 }

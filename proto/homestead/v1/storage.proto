@@ -335,6 +335,20 @@ service StorageClientService {
   //     ways
   //   the client is stopping                                 Unavailable
   rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
+
+  // Status answers at once with the status of every mount the client has,
+  // as Sync does, and changes nothing: the daemon asks it once a
+  // heartbeat, so that a share that can be used again shows so within one.
+  //
+  //   Refusal                                                Code
+  //   the client is stopping                                 Unavailable
+  rpc Status(StorageClientServiceStatusRequest) returns (StorageClientServiceStatusResponse);
+}
+
+message StorageClientServiceStatusRequest {}
+
+message StorageClientServiceStatusResponse {
+  repeated StorageMountStatus mounts = 1;
 }
 
 message StorageClientServiceSyncRequest {

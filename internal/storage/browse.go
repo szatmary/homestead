@@ -27,12 +27,12 @@ import (
 // node (browseFolder), each with whether it can be a share's folder, by
 // the rule a share's folder is checked by (hostfolder), whether the
 // homestead account can write in it, and whether the picker may go into
-// it. The folder is opened once, and each name in it is
-// judged there, not by the folder's path again (hostfolder.Folder).
-// Whether the homestead account may read and write a folder is told by its
-// permissions (access), as it is when a share's folder is checked. A folder of millions of files is read a batch at a time, keeping
-// only the first folders by name, and the listing stops once its caller
-// gives up.
+// it. The folder is opened once, and each name in it is judged there, not
+// by the folder's path again (hostfolder.Folder). Whether the homestead
+// account may read and write a folder is told by its permissions (may), as
+// it is when a share's folder is checked. A folder of millions of files is
+// read a batch at a time, keeping only the first folders by name, and the
+// listing stops once its caller gives up.
 
 // maxBrowsed is the most folders a folder picker is shown of one folder.
 const maxBrowsed = 1000
