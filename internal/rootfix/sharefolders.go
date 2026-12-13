@@ -23,9 +23,10 @@ import (
 // the folder open while it asks, and grants through that descriptor alone
 // (ShareFolder.Grant), walking from it with each folder and file opened in
 // the one above it, never by path, never following a symbolic link, and
-// never into another filesystem or mount: a folder swapped for a link as
-// the fix asks or walks gets nothing. A file with more than one link is
-// left as it is too, as its other link may be outside the folder.
+// never into another filesystem or mount, nor to a file mounted from one:
+// a folder swapped for a link as the fix asks or walks gets nothing. A file
+// with more than one link is left as it is too, as its other link may be
+// outside the folder.
 //
 // On Linux, the grant is a POSIX ACL entry for the account, read and write,
 // on the folder and all in it, and default entries on each folder in it,
@@ -83,7 +84,8 @@ func AccountOf(path string) (Account, error) {
 }
 
 // userName and groupName return the name of an account and a group, by its
-// number, which is its name if it has none: setfacl and chmod take either.
+// number: the number, if it has none, which chmod +a and Describe's lines
+// take as well.
 func userName(uid uint32) (string, error) {
 	id := strconv.FormatUint(uint64(uid), 10)
 	switch u, err := user.LookupId(id); {
@@ -156,7 +158,7 @@ func (f *ShareFolder) Close() error { return f.dir.Close() }
 type Left struct {
 	Links       int   // symbolic links, never followed
 	Linked      int   // files with more than one link, one of which may be outside the folder
-	Filesystems int   // folders of another filesystem or mount
+	Filesystems int   // what is of another filesystem or mount: a folder mounted in the share's, or a file bound onto one in it
 	Others      int   // anything but folders, files and links: pipes, sockets, devices
 	Changed     int   // what changed between its look and its opening, as a folder swapped for a link
 	Failed      int   // what the grant failed on
@@ -245,10 +247,10 @@ func (w *walker) enter(fd int, e entry, path string) {
 	}
 }
 
-// child visits name, in the folder open as parent, at path: a folder of
-// the share's filesystem and mount, and what is in it; a file with one
-// link, if files is set. Something gone since it was listed is passed
-// over.
+// child visits name, in the folder open as parent, at path, if it is of
+// the share's filesystem and mount, as the look at it shows, which goes
+// into a mount at name: a folder, and what is in it; a file with one link,
+// if files is set. Something gone since it was listed is passed over.
 func (w *walker) child(parent int, name, path string) {
 	e, err := entryAt(parent, name)
 	switch {
@@ -258,14 +260,14 @@ func (w *walker) child(parent int, name, path string) {
 		w.fail(path, err)
 		return
 	}
+	if e.dev != w.top.dev || e.mnt != w.top.mnt {
+		w.left.Filesystems++
+		return
+	}
 	switch e.typ() {
 	case unix.S_IFLNK:
 		w.left.Links++
 	case unix.S_IFDIR:
-		if e.dev != w.top.dev || e.mnt != w.top.mnt {
-			w.left.Filesystems++
-			return
-		}
 		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)
 		if !ok {
 			return

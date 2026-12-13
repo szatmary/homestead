@@ -61,9 +61,9 @@ func (f *ShareFolder) KeepsACLs() (bool, error) {
 	}
 }
 
-// Describe is what Grant does for account, in lines, as setfacl would
-// write its entries: rwX is read and write, and search on a folder, or run
-// on a file one may run already.
+// Describe is what Grant does for account, in lines, each ACL entry in
+// its short form, tag:name:rights: rwX is read and write, and search on a
+// folder, or run on a file one may run already.
 func (f *ShareFolder) Describe(account Account) ([]string, error) {
 	owner, err := userName(f.top.uid)
 	if err != nil {

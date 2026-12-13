@@ -33,6 +33,13 @@ func aclAt(t *testing.T, path, name string) posixACL {
 // hasEntry reports whether acl has e.
 func hasEntry(acl posixACL, e aclEntry) bool { return slices.Contains(acl, e) }
 
+// granted reports whether the folder at path has a grant's entry for
+// account in its access ACL.
+func granted(t *testing.T, path string, account Account) bool {
+	t.Helper()
+	return hasEntry(aclAt(t, path, accessACL), userEntry(account.UID, 7))
+}
+
 // On Linux, a grant merges an entry for the account, read and write, into
 // the ACL of the folder and each folder and file in it, through
 // descriptors: run too on a file one may run, and search on a folder. Each
