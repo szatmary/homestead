@@ -33,7 +33,6 @@ import (
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/discovery"
-	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -78,21 +77,29 @@ func run(args []string) int {
 // machine.
 func toolEnv() cli.Env {
 	return cli.Env{
-		DataDir:     nodefiles.DefaultDir(),
-		Dialer:      discovery.NewDialer(),
-		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())),
-		Linux:       runtime.GOOS == "linux",
-		Root:        os.Geteuid() == 0,
-		Run:         runCommand,
-		FS:          os.DirFS("/"),
-		ACL:         devices.ReadACL,
-		LookPath:    exec.LookPath,
-		Resolve:     filepath.EvalSymlinks,
-		CheckFolder: hostfolder.Check,
-		Owner:       rootfix.Owner,
-		ACLs:        rootfix.KeepsACLs,
-		WriteFile:   writeFile,
+		DataDir:         nodefiles.DefaultDir(),
+		Dialer:          discovery.NewDialer(),
+		IsTerminal:      term.IsTerminal(int(os.Stdin.Fd())),
+		Linux:           runtime.GOOS == "linux",
+		Root:            os.Geteuid() == 0,
+		Run:             runCommand,
+		FS:              os.DirFS("/"),
+		ACL:             devices.ReadACL,
+		LookPath:        exec.LookPath,
+		OpenShareFolder: openShareFolder,
+		Account:         rootfix.AccountOf,
+		WriteFile:       writeFile,
 	}
+}
+
+// openShareFolder is rootfix.OpenShareFolder, as homestead fix opens a
+// share's folder.
+func openShareFolder(path string, ownDirs []string) (cli.ShareFolder, error) {
+	f, err := rootfix.OpenShareFolder(path, ownDirs)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // writeFile writes text to the file at path whole, with exactly mode, which

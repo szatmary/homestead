@@ -37,6 +37,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -128,22 +129,20 @@ type Env struct {
 	// FS is the machine's files, rooted at /, ACL reads a device node's
 	// access ACL (devices.ReadACL), and LookPath is exec.LookPath, by which
 	// homestead fix looks at the machine: it reads /etc/os-release, the
-	// lowest port a process without root may listen on, the devices and the
-	// rules file, and looks for Podman, newuidmap, setfacl and nvidia-ctk.
+	// lowest port a process without root may listen on, the devices, the
+	// rules file and the mounts, and looks for Podman, newuidmap, setfacl
+	// and nvidia-ctk.
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
-	// Resolve resolves a path through its symbolic links
-	// (filepath.EvalSymlinks), CheckFolder checks a folder by the rule of a
-	// share's (hostfolder.Check), Owner names the account and group that
-	// own a file (rootfix.Owner), and ACLs says whether a folder's
-	// filesystem keeps ACLs (rootfix.KeepsACLs): homestead fix looks at a
-	// share's folder through them before it opens it up, and finds the
-	// account the daemon runs as by its socket's owner.
-	Resolve     func(path string) (string, error)
-	CheckFolder func(path string, ownDirs []string) error
-	Owner       func(path string) (account, group string, err error)
-	ACLs        func(path string) (bool, error)
+	// OpenShareFolder opens a share's folder and checks it, refusing the
+	// system's own folders (rootfix.OpenShareFolder), and Account finds the
+	// account that owns a file (rootfix.AccountOf): homestead fix opens
+	// each share folder it gives write access to, and checks it, before it
+	// asks, and grants the account the daemon runs as, by its socket's
+	// owner, through the folder it opened.
+	OpenShareFolder func(path string, ownDirs []string) (ShareFolder, error)
+	Account         func(path string) (rootfix.Account, error)
 	// WriteFile writes a file whole, with exactly the mode it is given,
 	// which an earlier file's mode doesn't change: homestead fix writes the
 	// files its fixes hold by it.
@@ -179,6 +178,18 @@ func Exit(err error, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "homestead: %v\n", err)
 	return 1
+}
+
+// ShareFolder is a share's folder that homestead fix opened and checked,
+// held open until it has given the homestead account write access to it
+// (rootfix.ShareFolder).
+type ShareFolder interface {
+	Path() string    // with no symbolic links on it
+	MountID() uint64 // on Linux, its mount's ID, as /proc/self/mountinfo has it
+	KeepsACLs() (bool, error)
+	Describe(account rootfix.Account) ([]string, error) // the grant, in lines
+	Grant(account rootfix.Account) rootfix.Left
+	Close() error
 }
 
 // ErrReported marks the error of a command that has reported it already, as

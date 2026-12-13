@@ -16,6 +16,11 @@ const (
 	InstallCommand = "sudo homestead install"
 )
 
+// ShareFoldersCheck is the name of the check of the folders of the shares
+// on a node, whose fix is FixCommand: each node runs it itself, and homestead
+// fix's lines for it start with it.
+const ShareFoldersCheck = "Share folders"
+
 // FullDiskAccess is the fix of a share's folder that macOS keeps from
 // Homestead, which no command gives: a person grants it in the Mac's
 // settings.

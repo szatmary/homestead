@@ -1,45 +1,117 @@
 package rootfix
 
 import (
+	"errors"
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/storage"
 )
 
 // asRoot runs args through sudo -n, as root, or as account if it isn't
-// empty, and fails the test if it fails.
-func asRoot(t *testing.T, account string, args ...string) {
+// empty, and returns their output, failing the test if they fail.
+func asRoot(t *testing.T, account string, args ...string) string {
 	t.Helper()
 	prefix := []string{"-n"}
 	if account != "" {
 		prefix = append(prefix, "-u", account)
 	}
-	if out, err := exec.Command("sudo", append(prefix, args...)...).CombinedOutput(); err != nil {
+	out, err := exec.Command("sudo", append(prefix, args...)...).CombinedOutput()
+	if err != nil {
 		t.Fatalf("sudo %q: %v: %s", args, err, out)
 	}
+	return string(out)
 }
 
-// The fix's grant on a share's folder that another account owns, mode
-// 0755, as on a media folder an app's account writes: the share is saved
-// all the same, and waits for the fix; once the grant has run, as root,
-// the test's account, which stands for Homestead's, can write there, a
-// file it makes stays the folder owner's to change, and one the owner
-// makes with umask 022 is the account's to change too.
-func TestShareCommandsGiveWriteAccess(t *testing.T) {
+// needRoot skips the test unless it can run commands as root through sudo
+// without a password, and is not root itself: it needs an account a folder
+// shuts out.
+func needRoot(t *testing.T) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes in any folder: the test needs an account a folder shuts out")
 	}
 	if err := exec.Command("sudo", "-n", "true").Run(); err != nil {
-		t.Skip("the test needs sudo without a password, to make a folder another account owns:", err)
+		t.Skip("the test needs sudo without a password:", err)
 	}
-	if _, err := exec.LookPath("setfacl"); err != nil {
-		t.Skip("the test needs setfacl, from the acl package:", err)
+}
+
+// TestGrantHelper is grantAsRoot's grant, run as root in a process of its
+// own: it opens and checks the folder its first argument names, grants the
+// account whose number is its second, and prints what it left out. Run
+// any other way, it does nothing.
+func TestGrantHelper(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 2 || os.Geteuid() != 0 {
+		t.Skip("grantAsRoot runs it, as root")
 	}
+	uid, err := strconv.ParseUint(args[1], 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenShareFolder(args[0], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	l := f.Grant(Account{UID: uint32(uid), Name: args[1]})
+	fmt.Printf("left %d %d %d %d %d %d %v\n", l.Links, l.Linked, l.Filesystems, l.Others, l.Changed, l.Failed, l.Failure)
+}
+
+// grantAsRoot grants account write access to folder as homestead fix does,
+// as root, and returns what the grant left out.
+func grantAsRoot(t *testing.T, folder string, account uint32) Left {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := asRoot(t, "", exe, "-test.run=^TestGrantHelper$", "-test.v", "--", folder, strconv.FormatUint(uint64(account), 10))
+	for _, line := range strings.Split(out, "\n") {
+		var l Left
+		var failure string
+		if n, _ := fmt.Sscanf(line, "left %d %d %d %d %d %d %s", &l.Links, &l.Linked, &l.Filesystems, &l.Others, &l.Changed, &l.Failed, &failure); n == 7 {
+			if l.Failed > 0 {
+				t.Errorf("the grant failed: %s", line)
+			}
+			return l
+		}
+	}
+	t.Fatalf("the grant as root said nothing of what it left: %s", out)
+	return Left{}
+}
+
+// mounted mounts what args name at point, as root, until the end of the
+// test: tmpfs, or a bind.
+func mounted(t *testing.T, point string, args ...string) {
+	t.Helper()
+	asRoot(t, "", append(append([]string{"mount"}, args...), point)...)
+	t.Cleanup(func() { asRoot(t, "", "umount", point) })
+}
+
+// The fix's grant on a share's folder that another account owns, mode
+// 0755, as a media folder an app's account writes, as root: the test's
+// account, which stands for Homestead's, can then write there, in the
+// files there already too; a file it makes stays the folder owner's to
+// change, and one the owner makes with umask 022 is the account's to
+// change too. What a link in the folder leads to, a file a hard link names
+// outside it, and a tmpfs mounted in it get nothing; a dangling link
+// stops nothing.
+func TestGrantGivesWriteAccess(t *testing.T) {
+	needRoot(t)
 	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := strconv.ParseUint(me.Uid, 10, 32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,57 +119,77 @@ func TestShareCommandsGiveWriteAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { asRoot(t, "", "rm", "-rf", base) })
+	t.Cleanup(func() { asRoot(t, "", "rm", "-rf", "--one-file-system", base) })
 	if err := os.Chmod(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	folder := filepath.Join(base, "media")
-	asRoot(t, "", "install", "-d", "-o", "nobody", "-g", "nogroup", "-m", "0755", folder)
+	folder, outside := filepath.Join(base, "media"), filepath.Join(base, "outside")
+	asRoot(t, "", "install", "-d", "-o", "nobody", "-g", "nogroup", "-m", "0755", folder, filepath.Join(folder, "films"), filepath.Join(folder, "tmp"))
+	asRoot(t, "", "install", "-o", "nobody", "-g", "nogroup", "-m", "0644", "/dev/null", outside)
+	asRoot(t, "nobody", "sh", "-c", `cd "$1" && umask 022 && echo old > films/old && ln -s ../outside toOutside && ln -s /nowhere dangling && ln ../outside hard && echo z > z-last`, "sh", folder)
+	mounted(t, filepath.Join(folder, "tmp"), "-t", "tmpfs", "-o", "size=1m,mode=0755", "tmpfs")
 
-	if err := storage.CheckFolder("hub1", folder, nil); err != nil {
-		t.Fatalf("CheckFolder of a folder the account can only read = %v; want the share saved", err)
+	if err := storage.FolderAccess("hub1", folder, nil, false); err == nil {
+		t.Fatal("FolderAccess before the grant = nil; want the share waiting for the fix")
 	}
-	const needsFix = "needs `sudo homestead fix` on hub1"
-	if err := storage.FolderAccess("hub1", folder, nil, false); err == nil || err.Error() != needsFix {
-		t.Fatalf("FolderAccess before the grant = %v; want %q", err, needsFix)
-	}
-	if keeps, err := KeepsACLs(folder); err != nil || !keeps {
-		t.Fatalf("KeepsACLs = %v, %v; want the test's filesystem to keep ACLs", keeps, err)
-	}
-	mounts, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m, err := MountOf(mounts, folder); err != nil || m.ZFSWithoutACLs() {
-		t.Fatalf("MountOf the folder = %+v, %v", m, err)
-	}
-	owner, group, err := Owner(folder)
-	if err != nil || owner != "nobody" || group != "nogroup" {
-		t.Fatalf("Owner = %q, %q, %v; want nobody, nogroup", owner, group, err)
-	}
-
-	for _, command := range LinuxShareCommands(folder, me.Username, owner, group) {
-		asRoot(t, "", command...)
+	left := grantAsRoot(t, folder, uint32(uid))
+	if want := (Left{Links: 2, Linked: 1, Filesystems: 1}); left != want {
+		t.Errorf("the grant left %+v, want %+v", left, want)
 	}
 	if err := storage.FolderAccess("hub1", folder, nil, false); err != nil {
 		t.Errorf("FolderAccess after the grant = %v; want the share's folder usable", err)
 	}
-	mine := filepath.Join(folder, "mine")
+	for _, path := range []string{filepath.Join(folder, "films", "old"), filepath.Join(folder, "z-last")} {
+		if err := appendTo(path, "the account's\n"); err != nil {
+			t.Errorf("the account writing %s, there before the grant: %v", path, err)
+		}
+	}
+	for _, path := range []string{outside, filepath.Join(folder, "tmp")} {
+		if acl := aclAt(t, path, accessACL); acl != nil {
+			t.Errorf("the ACL of %s = %v, want none: the grant never reaches it", path, acl)
+		}
+	}
+	if err := appendTo(outside, "the account's\n"); err == nil {
+		t.Error("the account wrote the file outside the folder, through a link")
+	}
+
+	mine := filepath.Join(folder, "films", "mine")
 	if err := os.WriteFile(mine, []byte("the account's\n"), 0o666); err != nil {
 		t.Fatalf("the account writing in the folder: %v", err)
 	}
 	asRoot(t, "nobody", "sh", "-c", `echo "the owner's" >> "$1"`, "sh", mine)
-
-	theirs := filepath.Join(folder, "theirs")
+	theirs := filepath.Join(folder, "films", "theirs")
 	asRoot(t, "nobody", "sh", "-c", `umask 022 && echo "the owner's" > "$1"`, "sh", theirs)
-	f, err := os.OpenFile(theirs, os.O_WRONLY|os.O_APPEND, 0)
+	if err := appendTo(theirs, "the account's\n"); err != nil {
+		t.Errorf("the account writing a file the owner made with umask 022: %v", err)
+	}
+}
+
+// appendTo appends text to the file at path.
+func appendTo(path, text string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
-		t.Fatalf("the account opening the owner's file to write: %v", err)
+		return err
 	}
-	if _, err := f.WriteString("the account's\n"); err != nil {
-		t.Errorf("the account writing the owner's file: %v", err)
+	_, err = f.WriteString(text)
+	return errors.Join(err, f.Close())
+}
+
+// A share's folder that is a bind of /etc is /etc, by what it is on disk:
+// the fix refuses it.
+func TestOpenShareFolderRefusesABindOfEtc(t *testing.T) {
+	needRoot(t)
+	base := t.TempDir()
+	point := filepath.Join(base, "media")
+	if err := os.Mkdir(point, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
-		t.Error(err)
+	// Read only, and the folder removed by the test's own account: /etc is
+	// never at risk, even if the unmount fails.
+	asRoot(t, "", "mount", "--bind", "-o", "ro", "/etc", point)
+	t.Cleanup(func() { asRoot(t, "", "umount", point) })
+	f, err := OpenShareFolder(point, nil)
+	if refusal, ok := errors.AsType[*hostfolder.SystemFolderError](err); !ok || refusal.Dir != "/etc" {
+		t.Errorf("OpenShareFolder of a bind of /etc = %v, %v; want the refusal of /etc", f, err)
 	}
 }

@@ -197,13 +197,18 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   data it takes from the daemon is port numbers, which it uses only if
   each is a whole number from 1 to 1023, devices, and the folders of the
   machine's writable shares, which it gives the `homestead` account write
-  access to, with ACLs, once it has checked each itself: never a system
-  folder, such as /etc, /usr or /var, nor Homestead's own folder or /dev,
-  by the folder a link leads to. It lists the folders and asks first. So
-  anyone who can save a share can have any other folder on a machine
-  opened to the `homestead` account, once a person agrees there. Running
-  it after a daemon was taken over is the one way up to root that the
-  attacker doesn't have by themselves.
+  access to, with ACLs, once it has opened and checked each itself: never
+  one of the system's folders, such as /etc, /usr, /var or a Mac's
+  /private, one inside one or one that holds one, nor Homestead's own
+  folder or /dev, each told by what it is on disk, not by its path. It
+  lists the folders and asks first, holding each open meanwhile, and
+  grants through that open folder, never by path: each folder and file in
+  it is opened in the one above it, a symbolic link is never followed, a
+  file with more than one link is left alone, and another filesystem or
+  mount inside is never entered. So anyone who can save a share can have
+  any other folder on a machine opened to the `homestead` account, once a
+  person agrees there. Running it after a daemon was taken over is the one
+  way up to root that the attacker doesn't have by themselves.
 - **A container that asks for a port below the machine's limit waits.** It
   waits until a person runs `sudo homestead fix` at that machine, which
   lowers the limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The

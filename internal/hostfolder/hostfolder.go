@@ -22,7 +22,9 @@
 // share needs all the same (OpenDir). A folder picker opens a folder the
 // same way, and checks each name in it there, not by the folder's path
 // again (Folder.CheckName). Away from the node, as a definition is saved,
-// there is only the text to check (CheckWritten).
+// there is only the text to check (CheckWritten). A folder root opens up
+// to another account is checked against the system's own folders too, as
+// /etc, by the same rule (OpenOutside).
 package hostfolder
 
 import (
@@ -54,6 +56,15 @@ type OwnFolderError struct {
 
 func (e *OwnFolderError) Error() string { return "Homestead keeps its own files in " + e.Dir }
 
+// SystemFolderError is the refusal of a folder that is Dir, one of the
+// system's own folders, holds it, or lies inside it (OpenOutside).
+type SystemFolderError struct {
+	Dir   string
+	Holds bool // the folder holds Dir, and isn't it, nor lies inside it
+}
+
+func (e *SystemFolderError) Error() string { return "the system keeps its own files in " + e.Dir }
+
 // CheckWritten returns nil unless path, clean and absolute, names /dev or a
 // folder inside it (ErrDevices), or one of ownDirs, a folder inside one, or
 // one that holds one (*OwnFolderError), as written: it reads nothing.
@@ -82,7 +93,20 @@ func isInside(path, dir string) bool {
 // isn't there holds nothing, and is left out. Something other than a
 // folder at path is syscall.ENOTDIR.
 func OpenDir(path string, ownDirs []string) (*os.File, error) {
-	f, err := Open(path, ownDirs)
+	return OpenOutside(path, ownDirs, nil)
+}
+
+// OpenOutside opens the folder at path as OpenDir does, and refuses as well
+// one that is one of systemDirs, the system's own folders, lies inside one,
+// or holds one, as / does (*SystemFolderError), by what each is on disk: a
+// folder root opens up to another account. A directory of systemDirs that
+// isn't there is left out.
+func OpenOutside(path string, ownDirs, systemDirs []string) (*os.File, error) {
+	r, err := ruleOf(ownDirs, systemDirs)
+	if err != nil {
+		return nil, err
+	}
+	f, err := r.open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +132,16 @@ type Folder struct {
 // Open opens the folder at path as OpenDir does, with OpenDir's refusal of
 // it, if any, for a folder picker.
 func Open(path string, ownDirs []string) (*Folder, error) {
-	r, err := ruleOf(ownDirs)
+	r, err := ruleOf(ownDirs, nil)
 	if err != nil {
 		return nil, err
 	}
+	return r.open(path)
+}
+
+// open opens the folder at path, through its symbolic links, to read, with
+// r's refusal of it, if any.
+func (r *rule) open(path string) (*Folder, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, err
@@ -160,31 +190,38 @@ func (f *Folder) CheckName(name string) error {
 // else by the folder it is in, which may not be /dev or one of ownDirs,
 // nor lie inside one. Nothing at path is fs.ErrNotExist.
 func Check(path string, ownDirs []string) error {
-	r, err := ruleOf(ownDirs)
+	r, err := ruleOf(ownDirs, nil)
 	if err != nil {
 		return err
 	}
 	return r.checkPath(path)
 }
 
-// rule is what the rule needs to know on this node: what /dev is, and the
-// directories where Homestead keeps its own files.
+// rule is what the rule needs to know on this node: what /dev is, the
+// directories where Homestead keeps its own files, and the system's own
+// folders it guards too, if any.
 type rule struct {
-	dev  fileID
-	owns []ownDir
+	dev    fileID
+	owns   []guarded
+	system []guarded
 }
 
-// ruleOf finds out what the rule needs to know on this node, for ownDirs.
-func ruleOf(ownDirs []string) (*rule, error) {
+// ruleOf finds out what the rule needs to know on this node, for ownDirs
+// and systemDirs.
+func ruleOf(ownDirs, systemDirs []string) (*rule, error) {
 	dev, err := statPath("/dev")
 	if err != nil {
 		return nil, err
 	}
-	owns, err := ownDirsOf(ownDirs)
+	owns, err := guardedDirs(ownDirs)
 	if err != nil {
 		return nil, err
 	}
-	return &rule{dev: dev, owns: owns}, nil
+	system, err := guardedDirs(systemDirs)
+	if err != nil {
+		return nil, err
+	}
+	return &rule{dev: dev, owns: owns, system: system}, nil
 }
 
 // checkPath checks path as Check does.
@@ -210,9 +247,10 @@ func (r *rule) checkPath(path string) error {
 }
 
 // check returns the refusal of chain, what each folder on a path is, from
-// /, if it passes /dev (ErrDevices), or one of the own directories
-// (*OwnFolderError); or, if holds, its last is a folder above one of them
-// (*OwnFolderError, with Holds); nil otherwise.
+// /, if it passes /dev (ErrDevices), one of the own directories
+// (*OwnFolderError), or one of the system's (*SystemFolderError); or, if
+// holds, its last is a folder above one of them (with Holds); nil
+// otherwise.
 func (r *rule) check(chain []fileID, holds bool) error {
 	if slices.Contains(chain, r.dev) {
 		return ErrDevices
@@ -222,9 +260,23 @@ func (r *rule) check(chain []fileID, holds bool) error {
 			return &OwnFolderError{Dir: o.path}
 		}
 	}
+	for _, s := range r.system {
+		if slices.Contains(chain, s.id) {
+			return &SystemFolderError{Dir: s.path}
+		}
+	}
+	if !holds {
+		return nil
+	}
+	last := chain[len(chain)-1]
 	for _, o := range r.owns {
-		if holds && slices.Contains(o.above, chain[len(chain)-1]) {
+		if slices.Contains(o.above, last) {
 			return &OwnFolderError{Dir: o.path, Holds: true}
+		}
+	}
+	for _, s := range r.system {
+		if slices.Contains(s.above, last) {
+			return &SystemFolderError{Dir: s.path, Holds: true}
 		}
 	}
 	return nil
@@ -362,20 +414,20 @@ func fstat(fd int, path string) (fileID, error) {
 	return idOf(&st), nil
 }
 
-// ownDir is what is known of a directory where Homestead keeps its own
-// files.
-type ownDir struct {
+// guarded is what is known of a directory the rule guards: one where
+// Homestead keeps its own files, or one of the system's own.
+type guarded struct {
 	path  string   // as given
 	id    fileID   // what it is
 	above []fileID // what each folder above it is, by its own path
 }
 
-// ownDirsOf returns what is known of each of dirs that is there: what it
+// guardedDirs returns what is known of each of dirs that is there: what it
 // is, and what each folder above it is, found by its path, with its
 // symbolic links resolved, and by any other path to it there is
 // (otherPaths). Only search permission on the folders above it is needed.
-func ownDirsOf(dirs []string) ([]ownDir, error) {
-	var owns []ownDir
+func guardedDirs(dirs []string) ([]guarded, error) {
+	var owns []guarded
 	for _, dir := range dirs {
 		resolved, err := filepath.EvalSymlinks(dir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -388,7 +440,7 @@ func ownDirsOf(dirs []string) ([]ownDir, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hostfolder: %w", err)
 		}
-		o := ownDir{path: dir, id: id}
+		o := guarded{path: dir, id: id}
 		paths, err := otherPaths(resolved, id)
 		if err != nil {
 			return nil, err

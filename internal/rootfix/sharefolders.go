@@ -9,67 +9,341 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/szatmary/homestead/internal/hostfolder"
 )
 
 // The folders of a node's writable shares, which `homestead fix` gives the
-// homestead account write access to with ACLs: on Linux, a POSIX ACL entry
-// for the account, read and write, on the folder and all in it, and default
-// entries on each folder in it, so that what is made there gets the
-// account's entry too, and the folder's owner and group keep theirs to what
-// Homestead makes, whatever the umask of the apps that write there; on
-// ZFS, the dataset's ACLs turned on first; on a Mac, the same through chmod
-// +a, inherited by what is made there. A symbolic link in the folder is
-// never followed: the walk stays in the folder. The fix never opens up a
-// system folder (SystemFolder).
+// homestead account write access to with ACLs. The fix opens each folder
+// and checks it before it asks (OpenShareFolder): by the rule of a share's
+// folder, and never one of the system's own folders, one inside one, or
+// one that holds one (listSystemFolders), each by what it is on disk. It holds
+// the folder open while it asks, and grants through that descriptor alone
+// (ShareFolder.Grant), walking from it with each folder and file opened in
+// the one above it, never by path, never following a symbolic link, and
+// never into another filesystem or mount: a folder swapped for a link as
+// the fix asks or walks gets nothing. A file with more than one link is
+// left as it is too, as its other link may be outside the folder.
+//
+// On Linux, the grant is a POSIX ACL entry for the account, read and write,
+// on the folder and all in it, and default entries on each folder in it,
+// so that what is made there gets the account's entry too, and the
+// folder's owner and group keep theirs to what Homestead makes, whatever
+// the umask of the apps that write there; on ZFS, the dataset's ACLs are
+// turned on first. On a Mac, which has no call to set an ACL by descriptor
+// without cgo, it is an ACL entry inherited by what is made, added to each
+// folder by chmod, run in that folder: the files there now keep their
+// access.
 
-// systemFolders are the folders of the system, which the fix never opens
-// up, nor any folder in them: their own paths, and, on a Mac, the paths
-// /etc and /var lead to.
-var systemFolders = []string{"/bin", "/boot", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr", "/var", "/private/etc", "/private/var", "/System"}
-
-// SystemFolder reports whether path, absolute and clean, is a system folder,
-// lies inside one, or holds one, as / does: /etc, /usr, /bin, /sbin,
-// /lib*, /boot, /root, /var, /proc and the like.
-func SystemFolder(path string) bool {
-	if path == "/" {
-		return true
-	}
-	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	if strings.HasPrefix(first, "lib") {
-		return true
-	}
-	return slices.ContainsFunc(systemFolders, func(dir string) bool {
-		return path == dir || strings.HasPrefix(path, dir+"/")
-	})
+// systemFolders are the system's own folders, which the fix never opens up,
+// nor a folder in one or one that holds one, on Linux and on a Mac: those
+// that aren't there are left out. listSystemFolders adds /lib*.
+var systemFolders = []string{
+	"/bin", "/boot", "/etc", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var",
+	"/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/System", "/private",
 }
 
-// LinuxShareCommands returns the setfacl commands that give account read
-// and write on folder and all in it, and, by default entries on each folder
-// in it, on all made there later, with owner and group, the folder's, the
-// same on what is made: a file made in a folder with default entries
-// takes its permissions from them, not from the umask of what made it.
-// setfacl walks with -P: it follows no symbolic link, the folder's own
-// included, which the fix resolves first.
-func LinuxShareCommands(folder, account, owner, group string) [][]string {
-	entry := "u:" + account + ":rwX"
-	return [][]string{
-		{"setfacl", "-R", "-P", "-m", entry, folder},
-		{"setfacl", "-R", "-P", "-d", "-m", entry + ",u:" + owner + ":rwX,g:" + group + ":rwX", folder},
+// listSystemFolders returns the system's own folders, which the fix never
+// opens up: systemFolders, and each folder in / whose name starts with
+// lib.
+func listSystemFolders() ([]string, error) {
+	names, err := os.ReadDir("/")
+	if err != nil {
+		return nil, err
+	}
+	out := slices.Clone(systemFolders)
+	for _, n := range names {
+		if strings.HasPrefix(n.Name(), "lib") {
+			out = append(out, "/"+n.Name())
+		}
+	}
+	return out, nil
+}
+
+// Account is the account a grant is for: the one the daemon runs as.
+type Account struct {
+	UID  uint32
+	Name string // its name; its number if it has none
+}
+
+// AccountOf returns the account that owns the file at path: the daemon's,
+// by its socket.
+func AccountOf(path string) (Account, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return Account{}, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	name, err := userName(st.Uid)
+	if err != nil {
+		return Account{}, err
+	}
+	return Account{UID: st.Uid, Name: name}, nil
+}
+
+// userName and groupName return the name of an account and a group, by its
+// number, which is its name if it has none: setfacl and chmod take either.
+func userName(uid uint32) (string, error) {
+	id := strconv.FormatUint(uint64(uid), 10)
+	switch u, err := user.LookupId(id); {
+	case err == nil:
+		return u.Username, nil
+	case errors.As(err, new(user.UnknownUserIdError)):
+		return id, nil
+	default:
+		return "", err
 	}
 }
 
-// macRights are what MacShareCommands gives the account on a folder and all
-// in it: to read and write files, and list, search, and add to and delete
-// from folders, by the same bits; its attributes; and inherited by what is
-// made there.
-const macRights = "read,write,append,execute,delete,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit"
+func groupName(gid uint32) (string, error) {
+	id := strconv.FormatUint(uint64(gid), 10)
+	switch g, err := user.LookupGroupId(id); {
+	case err == nil:
+		return g.Name, nil
+	case errors.As(err, new(user.UnknownGroupIdError)):
+		return id, nil
+	default:
+		return "", err
+	}
+}
 
-// MacShareCommands returns the chmod command that gives account read and
-// write on folder and all in it, inherited by all made there later. chmod
-// -R follows no symbolic link it meets.
-func MacShareCommands(folder, account string) [][]string {
-	return [][]string{{"chmod", "-R", "+a", account + " allow " + macRights, folder}}
+// ShareFolder is a share's folder the fix opened and checked, held by its
+// descriptor from the check to the grant.
+type ShareFolder struct {
+	path string   // with no symbolic links on it
+	dir  *os.File // the folder, open since it was checked
+	top  entry    // what it was then: its filesystem and mount bound the grant
+}
+
+// OpenShareFolder opens the folder at path, through its symbolic links, and
+// checks it: by the rule of a share's folder, with ownDirs, the directories
+// where Homestead keeps its own files, and against the system's own folders
+// (hostfolder.OpenOutside, listSystemFolders).
+func OpenShareFolder(path string, ownDirs []string) (*ShareFolder, error) {
+	system, err := listSystemFolders()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := hostfolder.OpenOutside(path, ownDirs, system)
+	if err != nil {
+		return nil, err
+	}
+	return shareFolderOf(dir)
+}
+
+// shareFolderOf is the folder open as dir, a ShareFolder, which it closes
+// if it fails.
+func shareFolderOf(dir *os.File) (*ShareFolder, error) {
+	top, err := entryOf(int(dir.Fd()))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("%s: %w", dir.Name(), err), dir.Close())
+	}
+	return &ShareFolder{path: dir.Name(), dir: dir, top: top}, nil
+}
+
+// Path is the folder's path, with no symbolic links on it.
+func (f *ShareFolder) Path() string { return f.path }
+
+// MountID is the ID of the folder's mount, as /proc/self/mountinfo has it,
+// on Linux; 0 on a Mac.
+func (f *ShareFolder) MountID() uint64 { return f.top.mnt }
+
+// Close lets go of the folder.
+func (f *ShareFolder) Close() error { return f.dir.Close() }
+
+// Left is what a grant left as it was, by kind.
+type Left struct {
+	Links       int   // symbolic links, never followed
+	Linked      int   // files with more than one link, one of which may be outside the folder
+	Filesystems int   // folders of another filesystem or mount
+	Others      int   // anything but folders, files and links: pipes, sockets, devices
+	Changed     int   // what changed between its look and its opening, as a folder swapped for a link
+	Failed      int   // what the grant failed on
+	Failure     error // the first of those failures
+}
+
+// Words is what l left out, in a few words; empty if nothing.
+func (l Left) Words() string {
+	var parts []string
+	for _, c := range []struct {
+		n         int
+		one, many string
+	}{
+		{l.Links, "symbolic link", "symbolic links"},
+		{l.Linked, "file with other links", "files with other links"},
+		{l.Filesystems, "other filesystem", "other filesystems"},
+		{l.Others, "other file", "other files"},
+		{l.Changed, "changed as it was read", "changed as they were read"},
+	} {
+		switch {
+		case c.n == 1:
+			parts = append(parts, "1 "+c.one)
+		case c.n > 1:
+			parts = append(parts, strconv.Itoa(c.n)+" "+c.many)
+		}
+	}
+	words := ""
+	if len(parts) > 0 {
+		words = "left as they are: " + strings.Join(parts, ", ")
+	}
+	if l.Failed > 0 {
+		if words != "" {
+			words += "; "
+		}
+		words += fmt.Sprintf("%d failed, the first %v", l.Failed, l.Failure)
+	}
+	return words
+}
+
+// entry is what a file is, as the walk looks at it.
+type entry struct {
+	mode     uint32 // its type and permission bits
+	dev, ino uint64
+	nlink    uint64
+	mnt      uint64 // the ID of its mount, on Linux; 0 on a Mac, which has no bind mounts
+	uid, gid uint32
+}
+
+func (e entry) typ() uint32 { return e.mode & unix.S_IFMT }
+
+// walker walks a share's folder from its descriptor (run), and visits each
+// folder in it, and each file with one link if files is set, through a
+// descriptor of its own, opened in the folder above it. What it doesn't
+// visit, and what visit fails on, it counts in left.
+type walker struct {
+	top   entry
+	files bool
+	visit func(fd int, e entry) error
+	left  Left
+}
+
+// run walks the folder open as dir, at path.
+func (w *walker) run(dir *os.File, path string) {
+	fd := int(dir.Fd())
+	e, err := entryOf(fd)
+	if err != nil {
+		w.fail(path, err)
+		return
+	}
+	w.enter(fd, e, path)
+}
+
+// enter visits the folder open as fd, which is e, at path, and then what is
+// in it.
+func (w *walker) enter(fd int, e entry, path string) {
+	if err := w.visit(fd, e); err != nil {
+		w.fail(path, err)
+	}
+	names, err := readNames(fd, path)
+	if err != nil {
+		w.fail(path, err)
+		return
+	}
+	for _, name := range names {
+		w.child(fd, name, path+"/"+name)
+	}
+}
+
+// child visits name, in the folder open as parent, at path: a folder of
+// the share's filesystem and mount, and what is in it; a file with one
+// link, if files is set. Something gone since it was listed is passed
+// over.
+func (w *walker) child(parent int, name, path string) {
+	e, err := entryAt(parent, name)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return
+	case err != nil:
+		w.fail(path, err)
+		return
+	}
+	switch e.typ() {
+	case unix.S_IFLNK:
+		w.left.Links++
+	case unix.S_IFDIR:
+		if e.dev != w.top.dev || e.mnt != w.top.mnt {
+			w.left.Filesystems++
+			return
+		}
+		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)
+		if !ok {
+			return
+		}
+		w.enter(fd, e, path)
+		unix.Close(fd)
+	case unix.S_IFREG:
+		if !w.files {
+			return
+		}
+		if e.nlink != 1 {
+			w.left.Linked++
+			return
+		}
+		fd, e, ok := w.open(parent, name, path, e, 0)
+		if !ok {
+			return
+		}
+		if err := w.visit(fd, e); err != nil {
+			w.fail(path, err)
+		}
+		unix.Close(fd)
+	default:
+		w.left.Others++
+	}
+}
+
+// open opens name, in the folder open as parent, at path, which was want,
+// with flags: never following a link, never blocking on it, nor making it
+// the terminal. It returns the descriptor, and what it is now, which must
+// be what it was, a file still with one link: otherwise it changed, which
+// open counts. ok is false if open returns nothing.
+func (w *walker) open(parent int, name, path string, want entry, flags int) (fd int, got entry, ok bool) {
+	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC|flags, 0)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return -1, entry{}, false
+	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.ENXIO):
+		w.left.Changed++
+		return -1, entry{}, false
+	case err != nil:
+		w.fail(path, err)
+		return -1, entry{}, false
+	}
+	got, err = entryOf(fd)
+	if err != nil {
+		unix.Close(fd)
+		w.fail(path, err)
+		return -1, entry{}, false
+	}
+	if got.dev != want.dev || got.ino != want.ino || got.mnt != want.mnt || got.typ() != want.typ() || got.typ() == unix.S_IFREG && got.nlink != 1 {
+		unix.Close(fd)
+		w.left.Changed++
+		return -1, entry{}, false
+	}
+	return fd, got, true
+}
+
+// fail counts err, the failure at path, quoted, as a name in the folder
+// may hold anything.
+func (w *walker) fail(path string, err error) {
+	w.left.Failed++
+	if w.left.Failure == nil {
+		w.left.Failure = fmt.Errorf("%q: %w", path, err)
+	}
+}
+
+// readNames returns the names in the folder open as fd, at path, read
+// through a descriptor of its own, opened at ".", with its own place in
+// the folder.
+func readNames(fd int, path string) ([]string, error) {
+	own, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(own), path)
+	names, err := f.Readdirnames(-1)
+	return names, errors.Join(err, f.Close())
 }
 
 // ZFSACLCommand returns the command that turns on POSIX ACLs for dataset,
@@ -78,28 +352,37 @@ func ZFSACLCommand(dataset string) []string {
 	return []string{"zfs", "set", "acltype=posixacl", dataset}
 }
 
+// ZFSACLTypeCommand returns the command that prints the acltype of
+// dataset, a ZFS dataset: off, noacl, posix, posixacl or nfsv4.
+func ZFSACLTypeCommand(dataset string) []string {
+	return []string{"zfs", "get", "-H", "-o", "value", "acltype", dataset}
+}
+
+// ZFSACLState reports whether acltype, the value of a ZFS dataset's acltype,
+// says its ACLs are off, which ZFSACLCommand turns on, and whether it says
+// they are POSIX ACLs, which a grant sets. Neither is a type the fix
+// leaves alone, as nfsv4.
+func ZFSACLState(acltype string) (off, posix bool) {
+	switch acltype {
+	case "off", "noacl":
+		return true, false
+	case "posix", "posixacl":
+		return false, true
+	}
+	return false, false
+}
+
 // Mount is the mount of a filesystem, as /proc/self/mountinfo has it.
 type Mount struct {
-	Point   string   // where it is mounted
-	Type    string   // its filesystem's type, as zfs
-	Source  string   // what is mounted: a ZFS dataset's name, for ZFS
-	Options []string // its filesystem's own options
+	ID     uint64 // the mount's ID
+	Point  string // where it is mounted
+	Type   string // its filesystem's type, as zfs
+	Source string // what is mounted: a ZFS dataset's name, for ZFS
 }
 
-// ZFSWithoutACLs reports whether m is of a ZFS dataset whose acltype is
-// off: Linux's ZFS names posixacl among the options of a dataset whose ACLs
-// are on.
-func (m Mount) ZFSWithoutACLs() bool {
-	return m.Type == "zfs" && !slices.Contains(m.Options, "posixacl")
-}
-
-// MountOf returns the mount that holds path, absolute and clean, by
-// mountinfo, the text of /proc/self/mountinfo: the one at the longest mount
-// point that is path or lies above it, the last of those, which hides the
-// others. A line it can't read is an error.
-func MountOf(mountinfo []byte, path string) (Mount, error) {
-	var found Mount
-	ok := false
+// MountByID returns the mount whose ID is id, by mountinfo, the text of
+// /proc/self/mountinfo. A line it can't read is an error.
+func MountByID(mountinfo []byte, id uint64) (Mount, error) {
 	for i, line := range bytes.Split(mountinfo, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -108,19 +391,11 @@ func MountOf(mountinfo []byte, path string) (Mount, error) {
 		if err != nil {
 			return Mount{}, fmt.Errorf("line %d of the mounts: %w", i+1, err)
 		}
-		if holds(m.Point, path) && (!ok || len(m.Point) >= len(found.Point)) {
-			found, ok = m, true
+		if m.ID == id {
+			return m, nil
 		}
 	}
-	if !ok {
-		return Mount{}, fmt.Errorf("no mount holds %s", path)
-	}
-	return found, nil
-}
-
-// holds reports whether point, a mount point, is path or lies above it.
-func holds(point, path string) bool {
-	return point == "/" || path == point || strings.HasPrefix(path, point+"/")
+	return Mount{}, fmt.Errorf("no mount has the ID %d", id)
 }
 
 // mountLine reads line, one line of /proc/self/mountinfo: its ID, its
@@ -133,6 +408,10 @@ func mountLine(line string) (Mount, error) {
 	if sep < 6 || len(fields) < sep+4 {
 		return Mount{}, errors.New("not a mount")
 	}
+	id, err := strconv.ParseUint(fields[0], 10, 64)
+	if err != nil {
+		return Mount{}, fmt.Errorf("a mount ID %q", fields[0])
+	}
 	point, err := unescape(fields[4])
 	if err != nil {
 		return Mount{}, err
@@ -141,7 +420,7 @@ func mountLine(line string) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	return Mount{Point: point, Type: fields[sep+1], Source: source, Options: strings.Split(fields[sep+3], ",")}, nil
+	return Mount{ID: id, Point: point, Type: fields[sep+1], Source: source}, nil
 }
 
 // unescape reads s, a field of /proc/self/mountinfo, in which the kernel
@@ -164,33 +443,4 @@ func unescape(s string) (string, error) {
 		i += 3
 	}
 	return b.String(), nil
-}
-
-// Owner returns the names of the account and the group that own the file
-// at path, each its number if no name is known for it, as setfacl takes
-// either.
-func Owner(path string) (account, group string, err error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", "", err
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return "", "", fmt.Errorf("%s: no owner in what stat gave", path)
-	}
-	uid, gid := strconv.FormatUint(uint64(st.Uid), 10), strconv.FormatUint(uint64(st.Gid), 10)
-	account, group = uid, gid
-	switch u, err := user.LookupId(uid); {
-	case err == nil:
-		account = u.Username
-	case !errors.As(err, new(user.UnknownUserIdError)):
-		return "", "", err
-	}
-	switch g, err := user.LookupGroupId(gid); {
-	case err == nil:
-		group = g.Name
-	case !errors.As(err, new(user.UnknownGroupIdError)):
-		return "", "", err
-	}
-	return account, group, nil
 }

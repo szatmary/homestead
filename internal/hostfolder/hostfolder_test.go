@@ -361,3 +361,44 @@ func TestCheckWritten(t *testing.T) {
 		}
 	}
 }
+
+// OpenOutside refuses a folder that is one of the system's folders given,
+// lies inside one, or holds one, by what each is on disk: by a link, and,
+// on a file system that ignores case, in another case. A folder beside
+// them it opens, and still refuses the data directory.
+func TestOpenOutsideRefusesSystemFolders(t *testing.T) {
+	parent, dir := dataDir(t)
+	system := filepath.Join(parent, "etc")
+	media := filepath.Join(parent, "media")
+	link := filepath.Join(t.TempDir(), "conf")
+	if err := errors.Join(os.MkdirAll(filepath.Join(system, "ssl"), 0o755), os.Mkdir(media, 0o755), os.Symlink(system, link)); err != nil {
+		t.Fatal(err)
+	}
+	refusals := map[string]*SystemFolderError{
+		system:                       {Dir: system},
+		filepath.Join(system, "ssl"): {Dir: system},
+		link:                         {Dir: system},
+		filepath.Join(link, "ssl"):   {Dir: system},
+		parent:                       {Dir: system, Holds: true},
+		filepath.Dir(parent):         {Dir: system, Holds: true},
+		"/":                          {Dir: system, Holds: true},
+	}
+	if runtime.GOOS == "darwin" { // its volumes ignore case
+		refusals[strings.ToUpper(system)] = &SystemFolderError{Dir: system}
+	}
+	for path, want := range refusals {
+		f, err := OpenOutside(path, nil, []string{system})
+		if got, ok := errors.AsType[*SystemFolderError](err); !ok || *got != *want {
+			t.Errorf("OpenOutside(%s) = %v, %v; want the refusal %+v", path, f, err, want)
+		}
+	}
+	f, err := OpenOutside(media, []string{dir}, []string{system, filepath.Join(parent, "gone")})
+	if err != nil {
+		t.Fatalf("OpenOutside of a folder beside the system's = %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = OpenOutside(filepath.Join(dir, "keys"), []string{dir}, []string{system})
+	wantOwn(t, "OpenOutside inside the data directory", err, dir)
+}
