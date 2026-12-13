@@ -26,7 +26,7 @@
 <CallDialog bind:this={frame} {call} {onclose}>
   {#snippet title()}Remove <bdi>{share.name}</bdi>?{/snippet}
 
-  <p>The files on the share stay.</p>
+  <p>Files in the folder stay</p>
 
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>

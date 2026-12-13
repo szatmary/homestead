@@ -510,6 +510,17 @@ describe("Workload", () => {
     expect(link.getAttribute("href")).toBe("#/doctor");
   });
 
+  it("says a copy waits while the node of a share it uses is down", async () => {
+    const w = container("whoami", "traefik/whoami", [], {
+      nodes: [onNode(1, BLOCKED, { detail: "hub1 is offline" })],
+    });
+    renderPage(viewOf(w));
+    await screen.findByRole("table");
+    const row = rowOf("node-1");
+    expect(within(row).getByRole("link", { name: "blocked" })).toBeTruthy();
+    expect(within(row).getByText("hub1 is offline")).toBeTruthy();
+  });
+
   it("shows why a failed container failed and when it tries again", async () => {
     const w = container("whoami", "traefik/whoami", [], {
       nodes: [onNode(1, FAILED, { detail: "image not found", nextStart: secondsAhead(30) })],

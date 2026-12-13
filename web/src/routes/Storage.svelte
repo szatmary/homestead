@@ -1,17 +1,23 @@
-<!-- The Storage tab: the shares on other machines that containers' folders
-     use (public.proto, SharesService), which it adds, edits and removes, with
-     the containers that use each, and why a node can't, if so. A share in
-     use can't be removed: its Remove button is greyed, and described by the
-     containers that use it. -->
+<!-- The Storage tab: the shares that containers' folders use, each a folder
+     on a node (public.proto, SharesService), which it adds, edits and
+     removes, with the containers that use each, and why a node can't, if
+     so. A share in use can't be removed: its Remove button is greyed, and
+     described by the containers that use it. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
   import ShareDialog from "../components/ShareDialog.svelte";
   import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
+  import type { ClusterStore } from "../lib/state.svelte";
   import type { HeldView } from "../lib/workloads.svelte";
 
-  // view is undefined until the first view arrives.
-  let { view, shares }: { view: HeldView | undefined; shares: Client<typeof SharesService> } = $props();
+  // view is undefined until the first view arrives. store gives the nodes a
+  // share's folder may be on.
+  let {
+    view,
+    store,
+    shares,
+  }: { view: HeldView | undefined; store: ClusterStore; shares: Client<typeof SharesService> } = $props();
 
   const uid = $props.id();
 
@@ -24,7 +30,7 @@
   <h1>Storage</h1>
   <button type="button" class="primary" onclick={() => (editing = "new")}>Add a share</button>
 </div>
-<p class="hint">Shares on a NAS or Mac</p>
+<p class="hint">Folders on one node, for containers on any node</p>
 
 {#if view === undefined}
   <p class="hint">Loading…</p>
@@ -35,8 +41,8 @@
     <thead>
       <tr>
         <th scope="col">Name</th>
-        <th scope="col">Where</th>
-        <th scope="col">User</th>
+        <th scope="col">Node</th>
+        <th scope="col">Folder</th>
         <th scope="col" id="{uid}-used-by">Used by</th>
         <th scope="col"><span class="visually-hidden">Actions</span></th>
       </tr>
@@ -45,8 +51,8 @@
       {#each view.shares as s, i (s.id)}
         <tr>
           <td><bdi>{s.name}</bdi></td>
-          <td><bdi>{s.machine}/{s.share}</bdi></td>
-          <td><bdi>{s.user}</bdi></td>
+          <td>{#if s.nodeName}<bdi>{s.nodeName}</bdi>{:else}Unknown node{/if}</td>
+          <td><bdi>{s.path}</bdi></td>
           <td id="{uid}-users-{i}"><bdi>{s.usedBy.join(", ")}</bdi></td>
           <td class="actions">
             <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
@@ -73,7 +79,7 @@
 {/if}
 
 {#if editing !== null}
-  <ShareDialog share={editing === "new" ? null : editing} {shares} onclose={() => (editing = null)} />
+  <ShareDialog share={editing === "new" ? null : editing} approved={store.approved} {shares} onclose={() => (editing = null)} />
 {/if}
 {#if removing !== null}
   <RemoveShareDialog share={removing} {shares} onclose={() => (removing = null)} />

@@ -1,20 +1,28 @@
-<!-- Adds a share, or edits one (public.proto, SharesService.Save), which the
-     cluster tests before it saves it. The password is never shown: an edit
-     leaves it empty, which keeps the share's own, unless it changes the
-     computer or the user, which the cluster refuses without the password. -->
+<!-- Adds a share, or edits one (public.proto, SharesService.Save): a name,
+     a node, and a folder on that node, which the node checks before the
+     cluster saves the share. A new share starts on the first node. An edit
+     of a share whose node is no longer a member shows that node, greyed. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
   import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import { SHARE_SAVE } from "../lib/outcomes";
+  import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
 
   let {
     share,
+    approved,
     shares,
     onclose,
-  }: { share: Share | null; shares: Client<typeof SharesService>; onclose: () => void } = $props();
+  }: {
+    share: Share | null;
+    // The nodes a share's folder may be on, by name.
+    approved: readonly HeldNode[];
+    shares: Client<typeof SharesService>;
+    onclose: () => void;
+  } = $props();
 
   const uid = $props.id();
   const call = new Call(SHARE_SAVE);
@@ -23,15 +31,12 @@
   let fields = $state(
     untrack(() => ({
       name: share?.name ?? "",
-      machine: share?.machine ?? "",
-      share: share?.share ?? "",
-      user: share?.user ?? "",
-      password: "",
+      nodeId: share?.nodeId ?? approved[0]?.id ?? "",
+      path: share?.path ?? "",
     })),
   );
-
-  // An edit for another computer or user needs the password again.
-  const needsPassword = $derived(share !== null && (fields.machine !== share.machine || fields.user !== share.user));
+  // The share the dialog edits, if its node is not a member.
+  const gone = $derived(share !== null && !approved.some((n) => n.id === share.nodeId) ? share : null);
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -44,34 +49,32 @@
 
 <CallDialog bind:this={frame} {call} {onclose}>
   {#snippet title()}
-    {#if share}Edit <bdi>{share.name}</bdi>{:else}Add an SMB share{/if}
+    {#if share}Edit <bdi>{share.name}</bdi>{:else}Add a share{/if}
   {/snippet}
 
   <form id="{uid}-form" onsubmit={submit} novalidate>
     <label for="{uid}-name">Name</label>
     <input id="{uid}-name" bind:value={fields.name} placeholder="Media" disabled={call.running} />
-    <label for="{uid}-machine">Computer name or address</label>
-    <input id="{uid}-machine" bind:value={fields.machine} placeholder="nas.local" disabled={call.running} />
-    <label for="{uid}-share">Shared folder name</label>
-    <input id="{uid}-share" bind:value={fields.share} placeholder="media" disabled={call.running} />
-    <label for="{uid}-user">User</label>
-    <input id="{uid}-user" bind:value={fields.user} autocomplete="off" disabled={call.running} />
-    <label for="{uid}-password">Password</label>
+    <label for="{uid}-node">Node</label>
+    <select id="{uid}-node" bind:value={fields.nodeId} disabled={call.running}>
+      {#each approved as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
+      {#if gone}<option value={gone.nodeId} disabled>{gone.nodeName || "Unknown node"}</option>{/if}
+    </select>
+    <label for="{uid}-path">Folder on that node</label>
     <input
-      id="{uid}-password"
-      type="password"
-      bind:value={fields.password}
-      autocomplete="new-password"
-      aria-describedby={share ? `${uid}-password-hint` : undefined}
+      id="{uid}-path"
+      bind:value={fields.path}
+      placeholder="/srv/media"
+      autocomplete="off"
+      spellcheck="false"
       disabled={call.running}
     />
-    {#if share}<p class="hint" id="{uid}-password-hint">{needsPassword ? "Password needed" : "Empty keeps it"}</p>{/if}
   </form>
 
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
     <button type="submit" form="{uid}-form" class="primary" disabled={call.running}>
-      {call.running ? "Testing…" : "Save"}
+      {call.running ? "Checking…" : "Save"}
     </button>
   {/snippet}
 </CallDialog>

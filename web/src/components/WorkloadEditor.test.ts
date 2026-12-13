@@ -773,7 +773,7 @@ describe("WorkloadEditor", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
     const HINT = "Local: on this node only";
     const MEDIA_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
-    const MEDIA = create(ShareSchema, { id: MEDIA_ID, name: "Media", machine: "nas.example", share: "media", user: "alice" });
+    const MEDIA = create(ShareSchema, { id: MEDIA_ID, name: "Media", nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
 
     function folderBox(n: number): HTMLInputElement {
       return screen.getByLabelText(`Folder ${n} in the container`) as HTMLInputElement;

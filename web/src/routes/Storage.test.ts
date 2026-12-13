@@ -11,21 +11,28 @@ import {
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
-import { fixtureTransport, viewThenHold, type FixtureOverrides } from "../testing/fixtures";
+import {
+  ELIGIBLE_ID,
+  LEADER_ID,
+  REMOVED_ID,
+  fixtureTransport,
+  viewThenHold,
+  type FixtureOverrides,
+} from "../testing/fixtures";
 
 const MEDIA = create(ShareSchema, {
   id: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70",
   name: "Media",
-  machine: "nas.example",
-  share: "media",
-  user: "alice",
+  nodeId: LEADER_ID,
+  nodeName: "nuc-office",
+  path: "/srv/media",
 });
 const PHOTOS = create(ShareSchema, {
   id: "9e1c3a5b-7d2f-4b6e-a8c0-2d4f6a8b0c19",
   name: "Photos",
-  machine: "192.0.2.10",
-  share: "photos",
-  user: "bob",
+  nodeId: ELIGIBLE_ID,
+  nodeName: "pi-garage",
+  path: "/srv/photos",
 });
 
 function renderStorage(view: WorkloadsView, shares: FixtureOverrides["shares"] = {}) {
@@ -45,11 +52,12 @@ function box(label: string): HTMLInputElement {
   return within(dialog()).getByLabelText(label) as HTMLInputElement;
 }
 
-// passwordHint returns the text the password box is described by.
-function passwordHint(): string | null {
-  const id = box("Password").getAttribute("aria-describedby");
-  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+function nodeBox(): HTMLSelectElement {
+  return within(dialog()).getByLabelText("Node") as HTMLSelectElement;
 }
+
+// The words on the page, in lower case, that no word of Storage's may be.
+const NOT_SAID = ["smb", "mount", "volume", "machine", "password"];
 
 afterEach(() => {
   location.hash = "";
@@ -61,112 +69,142 @@ describe("Storage", () => {
     expect(await screen.findByText("No shares yet.")).toBeTruthy();
   });
 
-  it("says what shares are for, and names SMB only in the Add dialog's title", async () => {
+  it("says what shares are for, in its own words, on the tab and in its dialog", async () => {
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
-    expect(await screen.findByText("Shares on a NAS or Mac")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("SMB");
+    expect(await screen.findByText("Folders on one node, for containers on any node")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Add a share" }));
-    expect(within(dialog()).getByRole("heading", { name: "Add an SMB share" })).toBeTruthy();
+    expect(within(dialog()).getByRole("heading", { name: "Add a share" })).toBeTruthy();
+    const words = document.body.textContent?.toLowerCase() ?? "";
+    for (const word of NOT_SAID) expect(words).not.toContain(word);
   });
 
   it("gives the column of buttons a header, which only a screen reader reads", async () => {
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
     const headers = await screen.findAllByRole("columnheader");
-    expect(headers.map((h) => h.textContent)).toEqual(["Name", "Where", "User", "Used by", "Actions"]);
+    expect(headers.map((h) => h.textContent)).toEqual(["Name", "Node", "Folder", "Used by", "Actions"]);
     expect(headers[4]?.querySelector(".visually-hidden")?.textContent).toBe("Actions");
   });
 
-  it("lists each share with where it is and its user", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, PHOTOS] }));
+  it("lists each share with its node and folder", async () => {
+    const lost = create(ShareSchema, {
+      id: "4c6e8a0b-2d4f-4a6c-9e8b-0a2c4e6f8b1d",
+      name: "Scans",
+      nodeId: REMOVED_ID,
+      path: "/srv/scans",
+    });
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, PHOTOS, lost] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows.map((r) => [...r.querySelectorAll("td")].slice(0, 3).map((c) => c.textContent))).toEqual([
-      ["Media", "nas.example/media", "alice"],
-      ["Photos", "192.0.2.10/photos", "bob"],
+      ["Media", "nuc-office", "/srv/media"],
+      ["Photos", "pi-garage", "/srv/photos"],
+      ["Scans", "Unknown node", "/srv/scans"],
     ]);
   });
 
-  it("adds a share, which the cluster tests as it saves it", async () => {
+  it("adds a share on a member node, which the node checks as the cluster saves it", async () => {
     const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
-    expect(passwordHint()).toBeNull();
-    await fireEvent.input(box("Name"), { target: { value: "Media" } });
-    await fireEvent.input(box("Computer name or address"), { target: { value: "nas.example" } });
-    await fireEvent.input(box("Shared folder name"), { target: { value: "media" } });
-    await fireEvent.input(box("User"), { target: { value: "alice" } });
-    await fireEvent.input(box("Password"), { target: { value: "pw" } });
+    // The members, by name: not the pending node.
+    expect([...nodeBox().options].map((o) => o.text)).toEqual(["nuc-office", "pi-attic", "pi-garage"]);
+    expect(nodeBox().selectedOptions[0]?.text).toBe("nuc-office");
+    await fireEvent.input(box("Name"), { target: { value: "Photos" } });
+    await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
+    await fireEvent.input(box("Folder on that node"), {
+      target: { value: "/srv/photos" },
+    });
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(save.mock.calls[0]?.[0]).toMatchObject({
       id: "",
-      name: "Media",
-      machine: "nas.example",
-      share: "media",
-      user: "alice",
-      password: "pw",
+      name: "Photos",
+      nodeId: ELIGIBLE_ID,
+      path: "/srv/photos",
     });
   });
 
-  it("keeps the dialog open on a share that fails its test, saying why", async () => {
+  it("keeps the dialog open on a folder its node refuses, saying why", async () => {
     renderStorage(create(WorkloadsViewSchema, {}), {
       save: () => {
-        throw new ConnectError("wrong user or password", Code.FailedPrecondition);
+        throw new ConnectError("no such folder on nuc-office", Code.FailedPrecondition);
       },
     });
     await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
-    expect(await within(dialog()).findByText("wrong user or password")).toBeTruthy();
+    expect(await within(dialog()).findByText("no such folder on nuc-office")).toBeTruthy();
   });
 
-  it("edits a share, with its password left empty to keep it", async () => {
+  it("edits a share", async () => {
     const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
-    expect(box("Computer name or address").value).toBe("nas.example");
-    expect(box("Password").value).toBe("");
-    expect(passwordHint()).toBe("Empty keeps it");
-    await fireEvent.input(box("Shared folder name"), { target: { value: "films" } });
-    expect(passwordHint()).toBe("Empty keeps it");
+    expect(nodeBox().selectedOptions[0]?.text).toBe("nuc-office");
+    expect(box("Folder on that node").value).toBe("/srv/media");
+    await fireEvent.input(box("Folder on that node"), {
+      target: { value: "/srv/films" },
+    });
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", share: "films", password: "" });
+    expect(save.mock.calls[0]?.[0]).toMatchObject({
+      id: MEDIA.id,
+      name: "Media",
+      nodeId: LEADER_ID,
+      path: "/srv/films",
+    });
   });
 
-  it("asks for the password again for another computer or user", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
+  it("shows the node of a share it edits greyed, once the node is no longer a member", async () => {
+    const lost = create(ShareSchema, {
+      id: MEDIA.id,
+      name: "Media",
+      nodeId: REMOVED_ID,
+      path: "/srv/media",
+    });
+    renderStorage(create(WorkloadsViewSchema, { shares: [lost] }));
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
-    await fireEvent.input(box("Computer name or address"), { target: { value: "192.0.2.20" } });
-    expect(passwordHint()).toBe("Password needed");
-    await fireEvent.input(box("Computer name or address"), { target: { value: "nas.example" } });
-    await fireEvent.input(box("User"), { target: { value: "bob" } });
-    expect(passwordHint()).toBe("Password needed");
+    const chosen = nodeBox().selectedOptions[0];
+    expect(chosen?.text).toBe("Unknown node");
+    expect(chosen?.disabled).toBe(true);
   });
 
   it("shows the containers that use a share, which can't be removed then, and each node's problem", async () => {
     const used = create(ShareSchema, {
       id: MEDIA.id,
       name: "Media",
-      machine: "nas.example",
-      share: "media",
-      user: "alice",
+      nodeId: LEADER_ID,
+      nodeName: "nuc-office",
+      path: "/srv/media",
       usedBy: ["jellyfin", "sonarr"],
-      problems: [{ nodeId: "1", nodeName: "hub1", problem: "wrong user or password" }],
+      problems: [
+        {
+          nodeId: ELIGIBLE_ID,
+          nodeName: "pi-garage",
+          problem: "nuc-office is offline",
+        },
+      ],
     });
     renderStorage(create(WorkloadsViewSchema, { shares: [used] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("jellyfin, sonarr");
-    expect(rows[1]?.textContent).toBe("hub1: wrong user or password");
-    const remove = screen.getByRole("button", { name: "Remove Media" }) as HTMLButtonElement;
+    expect(rows[1]?.textContent).toBe("pi-garage: nuc-office is offline");
+    const remove = screen.getByRole("button", {
+      name: "Remove Media",
+    }) as HTMLButtonElement;
     expect(remove.disabled).toBe(true);
     // Why it can't be removed is on the page, and is the button's description.
-    expect(screen.getByRole("button", { name: "Remove Media", description: "Used by jellyfin, sonarr" })).toBe(remove);
+    expect(
+      screen.getByRole("button", {
+        name: "Remove Media",
+        description: "Used by jellyfin, sonarr",
+      }),
+    ).toBe(remove);
   });
 
   it("removes a share once asked", async () => {
     const remove = vi.fn((_req: SharesServiceRemoveRequest) => ({}));
     renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { remove });
     await fireEvent.click(await screen.findByRole("button", { name: "Remove Media" }));
-    expect(within(dialog()).getByText("The files on the share stay.")).toBeTruthy();
+    expect(within(dialog()).getByText("Files in the folder stay")).toBeTruthy();
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(remove.mock.calls[0]?.[0].id).toBe(MEDIA.id);

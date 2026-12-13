@@ -138,7 +138,7 @@
     {:else if route.page === "workload-new"}
       <NewWorkload view={workloads.view} workloads={clients.workloads} {store} />
     {:else if route.page === "storage"}
-      <Storage view={workloads.view} shares={clients.shares} />
+      <Storage view={workloads.view} {store} shares={clients.shares} />
     {:else if route.page === "doctor"}
       <Doctor {store} />
     {:else if route.page === "settings"}

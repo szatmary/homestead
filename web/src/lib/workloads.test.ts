@@ -13,7 +13,7 @@ import {
 } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
-import { fixtureTransport } from "../testing/fixtures";
+import { fixtureTransport, LEADER_ID } from "../testing/fixtures";
 import { container, NOT_READ, onNode } from "../testing/workloads";
 import { createClients } from "./api";
 import { RECONNECT_DELAY_MS } from "./watch";
@@ -220,7 +220,7 @@ describe("the contract", () => {
     });
   }
 
-  const share = (id: string, name: string) => create(ShareSchema, { id, name, machine: "nas.example", share: "media", user: "alice" });
+  const share = (id: string, name: string) => create(ShareSchema, { id, name, nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
   const shareBreaks: [string, Share[], string][] = [
     ["two shares of one ID", [share("s1", "Media"), share("s1", "Photos")], "Watch sent two shares with the ID s1"],
     ["two shares of one name, in any case", [share("s1", "Media"), share("s2", "MEDIA")], "Watch sent two shares called MEDIA"],
