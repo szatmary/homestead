@@ -190,11 +190,64 @@ func TestSaveOfAShareRemovedDuringItsCheck(t *testing.T) {
 		}
 	}
 	edit := media(hub)
-	edit.Id, edit.Name = id, "Films"
+	edit.Id, edit.Path = id, "/srv/films"
 	_, err := s.Save(t.Context(), edit)
 	wantCode(t, "Save", err, connect.CodeNotFound, "no share has the ID")
 	if _, ok, err := n.st.Get(records.ShareKey(id)); ok || err != nil {
 		t.Errorf("after the save, the share removed is there: %v, %v", ok, err)
+	}
+}
+
+// A share whose node is removed while its folder is checked is not saved.
+func TestSaveOfAShareWhoseNodeIsRemovedDuringItsCheck(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	checker.during = func() { n.removeNode(t, hub) }
+	_, err := s.Save(t.Context(), media(hub))
+	wantCode(t, "Save", err, connect.CodeInvalidArgument, "isn't a member")
+	if got, err := records.Shares(n.st); err != nil || len(got) != 0 {
+		t.Errorf("shares = %v, %v; want none", got, err)
+	}
+}
+
+// An edit that keeps a share's node and folder doesn't check the folder
+// again: a share is renamed while its node is offline.
+func TestSaveChecksTheFolderOnlyWhenItChanges(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	id := save(t, s, media(hub))
+	checker.err = errors.New("hub1 is offline")
+	renamed := media(hub)
+	renamed.Id, renamed.Name = id, "Films"
+	save(t, s, renamed)
+	if len(checker.checked) != 1 {
+		t.Errorf("checked %v, want the first save's check alone", checker.checked)
+	}
+	if stored := n.storedShare(t, id); stored.GetName() != "Films" {
+		t.Errorf("stored %v, want it renamed Films", stored)
+	}
+	for what, change := range map[string]func(*pb.SharesServiceSaveRequest){
+		"folder": func(r *pb.SharesServiceSaveRequest) { r.Path = "/srv/films" },
+		"node":   func(r *pb.SharesServiceSaveRequest) { r.NodeId = n.id.String() },
+	} {
+		moved := media(hub)
+		moved.Id, moved.Name = id, "Films"
+		change(moved)
+		_, err := s.Save(t.Context(), moved)
+		wantCode(t, "Save of another "+what, err, connect.CodeFailedPrecondition, "hub1 is offline")
+	}
+}
+
+// A share whose node was removed shows so in the view.
+func TestTheViewShowsAShareWhoseNodeWasRemoved(t *testing.T) {
+	n, s, _, hub := sharesFixture(t)
+	id := save(t, s, media(hub))
+	n.removeNode(t, hub)
+	view, err := n.service(t).view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*pb.Share{{Id: id, Name: "Media", NodeId: hub.String(), NodeRemoved: true, Path: "/srv/media"}}
+	if got := view.GetShares(); !slices.EqualFunc(got, want, func(a, b *pb.Share) bool { return proto.Equal(a, b) }) {
+		t.Errorf("the view's shares = %v, want %v", got, want)
 	}
 }
 

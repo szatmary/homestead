@@ -1398,8 +1398,10 @@ var (
 // SharesServiceClient is a client for the homestead.v1.SharesService service.
 type SharesServiceClient interface {
 	// Save adds a share, or changes one, once the share's node has checked
-	// its folder: it is a folder, and the homestead account can make and
-	// remove a file in it. Access: write. InvalidArgument for a field that
+	// its folder: it is a folder, not one where Homestead keeps its own files
+	// nor /dev, and the homestead account can list it, and make and remove a
+	// file in it. An edit that keeps the node and the folder isn't checked
+	// again. Access: write. InvalidArgument for a field that
 	// breaks its rule, or a node that isn't an approved member; AlreadyExists
 	// for a name another share has, in any case; NotFound for an ID no share
 	// has; FailedPrecondition, with the reason in a few words, when the check
@@ -1420,8 +1422,10 @@ func NewSharesServiceClient(client *connect.Client) SharesServiceClient {
 // SharesServiceHandler is an implementation of the homestead.v1.SharesService service.
 type SharesServiceHandler interface {
 	// Save adds a share, or changes one, once the share's node has checked
-	// its folder: it is a folder, and the homestead account can make and
-	// remove a file in it. Access: write. InvalidArgument for a field that
+	// its folder: it is a folder, not one where Homestead keeps its own files
+	// nor /dev, and the homestead account can list it, and make and remove a
+	// file in it. An edit that keeps the node and the folder isn't checked
+	// again. Access: write. InvalidArgument for a field that
 	// breaks its rule, or a node that isn't an approved member; AlreadyExists
 	// for a name another share has, in any case; NotFound for an ID no share
 	// has; FailedPrecondition, with the reason in a few words, when the check

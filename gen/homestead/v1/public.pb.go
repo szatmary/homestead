@@ -4716,10 +4716,11 @@ type Share struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // a canonical UUID
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	NodeId        string                 `protobuf:"bytes,8,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	NodeName      string                 `protobuf:"bytes,9,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"` // empty for a node the store holds no record of
-	Path          string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                        // the folder on that node
-	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`       // the containers whose Remote folders use it, sorted
-	Problems      []*ShareProblem        `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`                 // the connected nodes that use it and can't now, ordered by node name
+	NodeName      string                 `protobuf:"bytes,9,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`            // empty for a node removed, or one the store holds no record of
+	NodeRemoved   bool                   `protobuf:"varint,11,opt,name=node_removed,json=nodeRemoved,proto3" json:"node_removed,omitempty"` // the node was removed: its containers wait
+	Path          string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                                   // the folder on that node
+	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                  // the containers whose Remote folders use it, sorted
+	Problems      []*ShareProblem        `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`                            // the connected nodes that use it and can't now, ordered by node name
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4780,6 +4781,13 @@ func (x *Share) GetNodeName() string {
 		return x.NodeName
 	}
 	return ""
+}
+
+func (x *Share) GetNodeRemoved() bool {
+	if x != nil {
+		return x.NodeRemoved
+	}
+	return false
 }
 
 func (x *Share) GetPath() string {
@@ -6047,12 +6055,13 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"~\n" +
 	"\rWorkloadsView\x124\n" +
 	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\x12+\n" +
-	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\xe2\x01\n" +
+	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\x85\x02\n" +
 	"\x05Share\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\b \x01(\tR\x06nodeId\x12\x1b\n" +
-	"\tnode_name\x18\t \x01(\tR\bnodeName\x12\x12\n" +
+	"\tnode_name\x18\t \x01(\tR\bnodeName\x12!\n" +
+	"\fnode_removed\x18\v \x01(\bR\vnodeRemoved\x12\x12\n" +
 	"\x04path\x18\n" +
 	" \x01(\tR\x04path\x12\x17\n" +
 	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x126\n" +

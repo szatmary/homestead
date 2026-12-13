@@ -25,9 +25,11 @@ type sharesService struct {
 }
 
 // Save checks the share a request gives, has its node check its folder, and
-// stores it, as public.proto states. Whether the name is taken is checked
-// before the folder, so that a clash is told at once, and again under the
-// node's write lock, with the write.
+// stores it, as public.proto states. Whether the name is taken, and whether
+// the node is an approved member, are checked before the folder, so that
+// either is told at once, and again under the node's write lock, with the
+// write. An edit that keeps the share's node and folder doesn't check the
+// folder again, so a share is renamed while its node is offline.
 func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveRequest) (*pb.SharesServiceSaveResponse, error) {
 	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath()}
 	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckPath(rec.Path)} {
@@ -40,22 +42,30 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		return nil, err
 	}
 	id, editing := req.GetId(), req.GetId() != ""
+	moved := true // the share is new, or its node or folder changes
 	if editing {
-		_, ok, err := s.node.Store().Get(records.ShareKey(id))
+		r, ok, err := s.node.Store().Get(records.ShareKey(id))
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, noShare(id)
 		}
+		before, err := records.CheckedShare(r)
+		if err != nil {
+			return nil, err
+		}
+		moved = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path
 	} else {
 		id = uuid.NewString()
 	}
 	if err := s.nameFree(id, rec.Name); err != nil {
 		return nil, err
 	}
-	if err := s.checkFolder(ctx, node, rec.Path); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	if moved {
+		if err := s.checkFolder(ctx, node, rec.Path); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+		}
 	}
 	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
 	if err != nil {
@@ -64,6 +74,9 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	_, err = s.node.WriteIf(records.ShareKey(id), value, func(_ store.Record, ok bool) error {
 		if editing && !ok {
 			return noShare(id)
+		}
+		if _, err := s.approvedNode(rec.NodeId); err != nil {
+			return err
 		}
 		return s.nameFree(id, rec.Name)
 	})
@@ -158,9 +171,9 @@ func (sp shareProblems) add(nodes map[string]*pb.NodeRecord, id uuid.UUID, repor
 
 // sharesView returns every share in st as the page shows it, ordered by
 // name, in any case, with the name of its node, as nodes, which holds every
-// node record by ID, has it, the containers among ws, sorted by name, that
-// use it, and the problems of problems with it, ordered as the Nodes list
-// is.
+// node record by ID, has it, whether that node was removed, the containers
+// among ws, sorted by name, that use it, and the problems of problems with
+// it, ordered as the Nodes list is.
 func sharesView(st *store.Store, ws []records.Workload, nodes map[string]*pb.NodeRecord, problems shareProblems) ([]*pb.Share, error) {
 	all, err := records.Shares(st)
 	if err != nil {
@@ -174,7 +187,8 @@ func sharesView(st *store.Store, ws []records.Workload, nodes map[string]*pb.Nod
 			return nodeOrder(a.GetNodeName(), a.GetNodeId(), b.GetNodeName(), b.GetNodeId())
 		})
 		out[i] = &pb.Share{
-			Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: nodes[sh.GetNodeId()].GetName(), Path: sh.GetPath(),
+			Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: nodes[sh.GetNodeId()].GetName(),
+			NodeRemoved: nodes[sh.GetNodeId()].GetState() == pb.NodeState_NODE_STATE_REMOVED, Path: sh.GetPath(),
 			UsedBy: users[sh.ID], Problems: ps,
 		}
 	}

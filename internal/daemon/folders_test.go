@@ -27,6 +27,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -695,6 +696,18 @@ func TestMountGivesRemoteFoldersWhereTheirShareIs(t *testing.T) {
 	}
 	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: filmsID, Problem: "lost the connection to worker"}}) {
 		t.Errorf("the report's shares %+v, want Films' problem once", shares)
+	}
+}
+
+// A container whose share is on a node removed waits, saying so.
+func TestMountWaitsForAShareOnANodeRemoved(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := folderCore(t, fake)
+	removed := uuid.New()
+	putNode(t, core, recordstest.Node(t, removed, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	writeShare(t, core, filmsID, "Films", removed, "/srv/films")
+	if m, wait := core.folders.mountOf(remoteSpec("films", filmsID)); m != nil || wait != waitsRemoved {
+		t.Errorf("mountOf = %v, %q; want no mount, %q", m, wait, waitsRemoved)
 	}
 }
 

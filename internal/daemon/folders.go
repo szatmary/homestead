@@ -47,6 +47,7 @@ const (
 	waitsMounting = "waiting for its storage"
 	waitsClosing  = "waiting for its storage: still closing"
 	waitsShare    = "waiting for its share"
+	waitsRemoved  = "its share's node was removed"
 	waitsErasing  = "waiting for its old data to be deleted"
 )
 
@@ -277,7 +278,7 @@ func markCreation(dir string, created time.Time) error {
 
 // mountOf returns the mount of the folders of s, each Remote folder with
 // where its share is (storageShare), or why s waits: for a share this node
-// has no record of, or one whose node has no address known.
+// has no record of, or one whose node was removed or has no address known.
 func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	m := &pb.StorageMount{Container: s.Name, Local: s.Local}
 	for _, r := range s.Remote {
@@ -295,8 +296,9 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 }
 
 // storageShare returns sh as this node mounts it: its folder, if sh is on
-// this node, or else the address of its node, which serves it; or, if no
-// address of that node is known, why the containers that use it wait.
+// this node, or else the address of its node, which serves it; or, if that
+// node was removed, or no address of it is known, why the containers that
+// use it wait.
 func (f *folderStorage) storageShare(sh records.Share) (*pb.StorageShare, string) {
 	id := sh.Node()
 	node := f.c.nodeLabel(id)
@@ -304,6 +306,9 @@ func (f *folderStorage) storageShare(sh records.Share) (*pb.StorageShare, string
 	if id == f.c.id.ID {
 		out.At = &pb.StorageShare_Folder{Folder: sh.GetPath()}
 		return out, ""
+	}
+	if state, _ := f.c.view.state(id); state == pb.NodeState_NODE_STATE_REMOVED {
+		return nil, waitsRemoved
 	}
 	addr, ok := f.c.addressOf(id)
 	if !ok {
