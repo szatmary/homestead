@@ -439,7 +439,8 @@ message DoctorCheck {
   bool note = 5; // information the user cannot act on, such as a node that is not Linux; never a problem
   reserved 6;
   reserved "run";
-  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node
+  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node, unless contained
+  bool contained = 8; // a failure affects only the containers it names, none if it names none: the node runs the rest
 }
 
 // NodeFacts are a node's fixed facts, read when its daemon starts (spec
@@ -693,24 +694,26 @@ message SecretsServiceListNamesResponse {
 service SharesService {
   // Save adds a share, or changes one, once the share's node has checked
   // its folder: it is a folder, not one where Homestead keeps its own files
-  // nor /dev, and the homestead account can list it, and, unless the share
-  // is read only, make and remove a file in it. An edit that keeps the node
-  // and the folder isn't checked again, unless it makes a read-only share
-  // writable. Access: write. InvalidArgument for a field that breaks its
-  // rule; AlreadyExists for a name another share has, in any case; NotFound
-  // for an ID no share has; FailedPrecondition, with the reason in a few
-  // words, for a node that isn't an approved member, as "no such node",
-  // "hub1 isn't approved" or "that node left", or when the check fails, as
-  // "hub1 is offline", "no such folder on hub1" or "Homestead can't write
-  // there".
+  // nor /dev, and the homestead account can list it. A writable share of a
+  // folder the account can't write in is saved all the same: its node then
+  // reports the problem "needs `sudo homestead fix` on hub1" with it, and its
+  // containers wait, until the command has run there. A folder macOS keeps
+  // from the account is saved too, with "needs Full Disk Access on hub1". An
+  // edit that keeps the node and the folder isn't checked again. Access:
+  // write. InvalidArgument for a field that breaks its rule; AlreadyExists
+  // for a name another share has, in any case; NotFound for an ID no share
+  // has; FailedPrecondition, with the reason in a few words, for a node that
+  // isn't an approved member, as "no such node", "hub1 isn't approved" or
+  // "that node left", or when the check fails, as "hub1 is offline" or "no
+  // such folder on hub1".
   rpc Save(SharesServiceSaveRequest) returns (SharesServiceSaveResponse);
   // Remove removes a share. Access: write. NotFound for an ID no share has;
   // FailedPrecondition, naming them, while containers use it.
   rpc Remove(SharesServiceRemoveRequest) returns (SharesServiceRemoveResponse);
   // Browse lists the folders in a folder on a node, for the folder picker
   // of a share, each with why it can't be a share's folder, by Save's
-  // check, if it can't, or whether it can be a read-only share's alone, and
-  // whether the picker may go into it. The node
+  // check, if it can't, whether the node can write in it, and whether the
+  // picker may go into it. The node
   // reads the names in the folder, never what is in a file; a folder whose
   // path breaks Save's rule is left out. A folder the node can't list is an
   // answer, saying why, as "no such folder on hub1".
@@ -732,7 +735,10 @@ message SharesServiceBrowseResponse {
   // field set.
   string unlisted = 1;
   string problem = 2; // why the folder can't be a share's, in a few words; empty if it can
-  bool read_only = 5; // the folder can be a read-only share's alone: the node can list it, not write in it
+  // Why a writable share of the folder would wait, in a few words, as
+  // "needs `sudo homestead fix` on hub1": the node can list the folder, not
+  // write in it. Empty if it can write in it.
+  string write_problem = 5;
   repeated BrowsedFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
   bool more = 4; // it holds more folders than those listed
 }
@@ -741,7 +747,7 @@ message SharesServiceBrowseResponse {
 message BrowsedFolder {
   string name = 1;
   string problem = 2; // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
-  bool read_only = 4; // it can be a read-only share's alone, as read_only of SharesServiceBrowseResponse
+  bool cant_write = 4; // the node can list it, not write in it, as write_problem of SharesServiceBrowseResponse says
   bool can_open = 3; // the picker may go into it: the node can list it
 }
 
@@ -1023,7 +1029,10 @@ message Share {
   string path = 10; // the folder on that node
   bool read_only = 12; // containers only read the folder
   repeated string used_by = 6; // the containers whose Remote folders use it, sorted
-  repeated ShareProblem problems = 7; // the connected nodes that use it and can't now, ordered by node name
+  // The connected nodes that can't use it now, ordered by node name: those
+  // that use it, and its own node, when the folder can't be used as the
+  // share needs, as "needs `sudo homestead fix` on hub1".
+  repeated ShareProblem problems = 7;
 }
 
 // ShareProblem is why a node can't use a share now.

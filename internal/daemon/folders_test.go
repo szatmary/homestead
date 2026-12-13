@@ -776,21 +776,22 @@ func TestServedShares(t *testing.T) {
 
 // A share's folder on this node is checked here, and each failure is a few
 // words that name the node; a folder on a node with no address known can't
-// be checked, which says the node is offline.
+// be checked, which says the node is offline. A folder Homestead can only
+// read passes: a writable share of it waits for `sudo homestead fix`.
 func TestCheckShareFolder(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := folderCore(t, fake)
 	worker, _ := newWorker(t, core, fake)
 	folder := t.TempDir()
-	if err := core.checkShareFolder(t.Context(), core.ID(), folder, false); err != nil {
+	if err := core.checkShareFolder(t.Context(), core.ID(), folder); err != nil {
 		t.Errorf("checkShareFolder of a folder here = %v", err)
 	}
 	locked := filepath.Join(folder, "locked")
 	if err := os.Mkdir(locked, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.checkShareFolder(t.Context(), core.ID(), locked, true); err != nil {
-		t.Errorf("checkShareFolder of a folder here Homestead can only read, read only = %v", err)
+	if err := core.checkShareFolder(t.Context(), core.ID(), locked); err != nil {
+		t.Errorf("checkShareFolder of a folder here Homestead can only read = %v", err)
 	}
 	cases := map[string]struct {
 		node uuid.UUID
@@ -800,14 +801,8 @@ func TestCheckShareFolder(t *testing.T) {
 		"worker is offline":       {worker.ID(), folder},
 		"Homestead's own folder":  {core.ID(), core.cfg.DataDir},
 	}
-	if os.Geteuid() != 0 {
-		cases["Homestead can't write there"] = struct {
-			node uuid.UUID
-			path string
-		}{core.ID(), locked}
-	}
 	for want, tc := range cases {
-		if err := core.checkShareFolder(t.Context(), tc.node, tc.path, false); err == nil || err.Error() != want {
+		if err := core.checkShareFolder(t.Context(), tc.node, tc.path); err == nil || err.Error() != want {
 			t.Errorf("checkShareFolder(%s) = %v, want %q", tc.path, err, want)
 		}
 	}
@@ -825,7 +820,7 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	id := joiner.member(t).ID()
 	folder := t.TempDir()
 	leader.await(t, "the joiner checks a folder for the leader", func() bool {
-		return core.checkShareFolder(t.Context(), id, folder, false) == nil
+		return core.checkShareFolder(t.Context(), id, folder) == nil
 	})
 	file := filepath.Join(folder, "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
@@ -843,20 +838,19 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		cases[unreadable] = "Homestead can't read there"
-		cases[locked] = "Homestead can't write there"
-		if err := core.checkShareFolder(t.Context(), id, locked, true); err != nil {
-			t.Errorf("checkShareFolder on the joiner of a folder Homestead can only read, read only = %v", err)
+		if err := core.checkShareFolder(t.Context(), id, locked); err != nil {
+			t.Errorf("checkShareFolder on the joiner of a folder Homestead can only read = %v", err)
 		}
 	}
 	for path, want := range cases {
-		if err := core.checkShareFolder(t.Context(), id, path, false); err == nil || err.Error() != want {
+		if err := core.checkShareFolder(t.Context(), id, path); err == nil || err.Error() != want {
 			t.Errorf("checkShareFolder(%s) on the joiner = %v, want %q", path, err, want)
 		}
 	}
 	if err := joiner.shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.checkShareFolder(t.Context(), id, folder, false); err == nil || err.Error() != "joiner is offline" {
+	if err := core.checkShareFolder(t.Context(), id, folder); err == nil || err.Error() != "joiner is offline" {
 		t.Errorf("checkShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
 	}
 }
@@ -888,7 +882,7 @@ func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(home, "locked"), 0o500); err != nil {
 			t.Fatal(err)
 		}
-		want = append(want, "locked, read only")
+		want = append(want, "locked, can't write")
 	}
 	var got []string
 	leader.await(t, "the joiner lists a folder for the leader", func() bool {
@@ -916,7 +910,8 @@ func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 }
 
 // browsedRows is each folder resp lists: its name, why it can't be a
-// share's, if it can't, and whether it is closed to the picker.
+// share's, if it can't, whether Homestead can't write in it, and whether
+// it is closed to the picker.
 func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
 	var rows []string
 	for _, f := range resp.GetFolders() {
@@ -924,8 +919,8 @@ func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
 		if f.GetProblem() != "" {
 			row += ": " + f.GetProblem()
 		}
-		if f.GetReadOnly() {
-			row += ", read only"
+		if f.GetCantWrite() {
+			row += ", can't write"
 		}
 		if !f.GetCanOpen() {
 			row += ", closed"

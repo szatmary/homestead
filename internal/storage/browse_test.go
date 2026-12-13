@@ -59,16 +59,16 @@ func browse(t *testing.T, dir string, own ...string) *pb.ShareServiceBrowseRespo
 
 // row is a folder as Browse lists it.
 type row struct {
-	name     string
-	problem  pb.ShareFolderProblem
-	readOnly bool
-	canOpen  bool
+	name      string
+	problem   pb.ShareFolderProblem
+	cantWrite bool
+	canOpen   bool
 }
 
 func rows(resp *pb.ShareServiceBrowseResponse) []row {
 	out := make([]row, len(resp.GetFolders()))
 	for i, f := range resp.GetFolders() {
-		out[i] = row{f.GetName(), f.GetProblem(), f.GetReadOnly(), f.GetCanOpen()}
+		out[i] = row{f.GetName(), f.GetProblem(), f.GetCantWrite(), f.GetCanOpen()}
 	}
 	return out
 }
@@ -91,7 +91,8 @@ func TestBrowseListsFoldersOnly(t *testing.T) {
 }
 
 // A folder the homestead account can't write in can be gone into, and be a
-// read-only share's; one it can't read can't be either.
+// share's, which says what a writable share of it needs, in a few words
+// that name its node; one it can't read can't be either.
 func TestBrowseSaysWhatTheAccountCantDo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes any folder: the test needs an account a folder shuts out")
@@ -107,19 +108,20 @@ func TestBrowseSaysWhatTheAccountCantDo(t *testing.T) {
 	if got := rows(browse(t, folder)); !slices.Equal(got, want) {
 		t.Errorf("Browse = %v, want %v", got, want)
 	}
-	if got := browse(t, filepath.Join(folder, "locked")); got.GetProblem() != noProblem || !got.GetReadOnly() || got.GetUnlisted() != noProblem {
-		t.Errorf("Browse of the folder the account can't write in = %v, want it listed, read only", got)
+	if got := browse(t, filepath.Join(folder, "locked")); got.GetProblem() != noProblem || !got.GetCantWrite() || got.GetUnlisted() != noProblem {
+		t.Errorf("Browse of the folder the account can't write in = %v, want it listed, not writable", got)
 	}
-	if got := browse(t, folder); got.GetReadOnly() {
-		t.Errorf("Browse of a folder the account can write in = %v, want it not read only", got)
+	if got := browse(t, folder); got.GetCantWrite() {
+		t.Errorf("Browse of a folder the account can write in = %v, want it writable", got)
 	}
 	log := slog.New(slog.DiscardHandler)
 	page, err := BrowseFolder(t.Context(), "hub1", folder, nil, log)
-	if err != nil || len(page.GetFolders()) != 2 || !page.GetFolders()[0].GetReadOnly() || page.GetFolders()[0].GetProblem() != "" || page.GetFolders()[1].GetReadOnly() {
-		t.Errorf("BrowseFolder = %v, %v; want locked read only, with no problem, and unlisted not", page, err)
+	if err != nil || len(page.GetFolders()) != 2 || !page.GetFolders()[0].GetCantWrite() || page.GetFolders()[0].GetProblem() != "" || page.GetFolders()[1].GetCantWrite() || page.GetWriteProblem() != "" {
+		t.Errorf("BrowseFolder = %v, %v; want locked not writable, with no problem, and unlisted not", page, err)
 	}
-	if page, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "locked"), nil, log); err != nil || !page.GetReadOnly() || page.GetProblem() != "" {
-		t.Errorf("BrowseFolder of the folder the account can't write in = %v, %v; want it read only, with no problem", page, err)
+	const needsFix = "needs `sudo homestead fix` on hub1"
+	if page, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "locked"), nil, log); err != nil || page.GetWriteProblem() != needsFix || page.GetProblem() != "" {
+		t.Errorf("BrowseFolder of the folder the account can't write in = %v, %v; want %q, with no problem", page, err, needsFix)
 	}
 }
 

@@ -147,12 +147,14 @@ type listed struct {
 
 // setWorkloads gives the folder storage the marks of the Local folders to
 // delete and the shares, the share server the shares on this node and the
-// nodes that use each (servedShares), and the reconciler, as its list, the
-// containers that l assigns to this node (assignedTo).
+// nodes that use each (servedShares), the check of share folders the
+// shares, and the reconciler, as its list, the containers that l assigns
+// to this node (assignedTo).
 func (c *Core) setWorkloads(l listed) {
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
+	c.shareFolders.set(l.shares)
 	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
 }
 

@@ -6,6 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "homestead/v1/join.proto";
 import "homestead/v1/public.proto";
 import "homestead/v1/records.proto";
+import "homestead/v1/storage.proto";
 
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
 // calls that `homestead init`, `join`, `leave`, `status`, `reset-password`
@@ -95,6 +96,15 @@ service LocalService {
   // member that has no list of its containers yet, as just after the daemon
   // starts: an empty list then would have the fix take back every device.
   rpc Devices(LocalServiceDevicesRequest) returns (LocalServiceDevicesResponse);
+  // ShareFolders lists the folders of the writable shares that the
+  // cluster's records keep on this node, each checked as the share needs it
+  // at the call, for `homestead fix` to give the homestead account write
+  // access to. The fix checks every folder itself before it changes one.
+  // Each check is taken in as this node's latest, which its heartbeats
+  // carry. It answers in every state: a node that is not a member keeps no
+  // share, and lists none. Unavailable on a member that has no list of its
+  // shares yet, as just after the daemon starts.
+  rpc ShareFolders(LocalServiceShareFoldersRequest) returns (LocalServiceShareFoldersResponse);
 }
 
 // DaemonState is the daemon's state (spec §5, "Daemon states").
@@ -250,4 +260,16 @@ message LocalServiceDevicesRequest {}
 
 message LocalServiceDevicesResponse {
   repeated DeviceRecord shares = 1; // ordered by name, each once
+}
+
+message LocalServiceShareFoldersRequest {}
+
+message LocalServiceShareFoldersResponse {
+  repeated LocalShareFolder folders = 1; // ordered by path, each once
+}
+
+// LocalShareFolder is the folder of a writable share on this node.
+message LocalShareFolder {
+  string path = 1; // as the share's record has it
+  ShareFolderProblem problem = 2; // why the share can't use it now: CANT_WRITE for one the fix gives access to; UNSPECIFIED if it can
 }

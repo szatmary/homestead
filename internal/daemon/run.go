@@ -156,6 +156,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
+	tasks.start("share folders", func() error { return c.shareFolders.run(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
 	tasks.start("leaving", func() error {
 		select {
@@ -489,8 +490,10 @@ func (c *Core) SelfReport() membership.Report {
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, the state of each of its containers
-// (workloads.go), and the shares they can't use (folders.go); its version;
+// Doctor's latest checks, with the Share folders check, the state of each
+// of its containers (workloads.go), and the shares they can't use
+// (folders.go), or whose folders here can't be used (sharefolders.go); its
+// version;
 // and whether its store's clock is ahead (aheadOfWall): its peers then treat
 // the pair as skewed until it resyncs (resync.go); and the encryption of its
 // disk, as its facts say.
@@ -501,11 +504,14 @@ func (c *Core) selfStatus() membership.Status {
 	}
 	s.Resyncing = c.aheadOfWall()
 	s.Checks = c.latestChecks()
+	if check, shown := c.shareFolders.doctorCheck(); shown {
+		s.Checks = append(s.Checks, check)
+	}
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	s.Devices = c.latestDevices()
-	s.Shares = c.folders.shareProblems()
+	s.Shares = mergedShareProblems(c.shareFolders.problems(), c.folders.shareProblems())
 	return s
 }
 

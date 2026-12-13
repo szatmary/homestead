@@ -103,6 +103,14 @@ func (l localService) Devices(context.Context, *pb.LocalServiceDevicesRequest) (
 	return &pb.LocalServiceDevicesResponse{Shares: shares}, nil
 }
 
+func (l localService) ShareFolders(context.Context, *pb.LocalServiceShareFoldersRequest) (*pb.LocalServiceShareFoldersResponse, error) {
+	folders, listed := l.d.shareFolders()
+	if !listed {
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of shares yet")
+	}
+	return &pb.LocalServiceShareFoldersResponse{Folders: folders}, nil
+}
+
 // localError gives err its Connect code, as local.proto's tables say: the
 // error of a call the daemon's state does not allow, of each refusal of
 // Leave and ResetPassword, and of a Join that finds no cluster to join. Any

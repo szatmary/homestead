@@ -16,6 +16,11 @@ const (
 	InstallCommand = "sudo homestead install"
 )
 
+// FullDiskAccess is the fix of a share's folder that macOS keeps from
+// Homestead, which no command gives: a person grants it in the Mac's
+// settings.
+const FullDiskAccess = "System Settings › Privacy & Security › Full Disk Access: add homestead"
+
 // Check is the result of one of the Doctor's checks on a node.
 type Check struct {
 	Name  string // what was checked: "Podman", "systemd", "Linux"
@@ -26,12 +31,16 @@ type Check struct {
 	// Containers names the containers a failure affects, when it affects
 	// only those: the node runs the rest.
 	Containers []string
+	// Contained says a failure affects only the containers it names, even
+	// when it names none, as the Share folders check's, whose containers
+	// wait on their shares: the node runs the rest.
+	Contained bool
 }
 
 // Equal reports whether c and d are the same result.
 func (c Check) Equal(d Check) bool {
 	return c.Name == d.Name && c.OK == d.OK && c.Found == d.Found && c.Fix == d.Fix && c.Note == d.Note &&
-		slices.Equal(c.Containers, d.Containers)
+		slices.Equal(c.Containers, d.Containers) && c.Contained == d.Contained
 }
 
 // CommandLine returns args as one line a POSIX shell reads back as args:
@@ -72,12 +81,12 @@ func Problems(checks []Check) int {
 }
 
 // Blocking returns the first check that failed, notes included, and names no
-// containers: the reason the node cannot run containers (spec §6.4, step 2).
-// A failure that names containers holds those back alone. ok is false if no
-// check blocks.
+// containers, unless it is contained: the reason the node cannot run
+// containers (spec §6.4, step 2). A failure that names containers holds
+// those back alone. ok is false if no check blocks.
 func Blocking(checks []Check) (c Check, ok bool) {
 	for _, c := range checks {
-		if !c.OK && len(c.Containers) == 0 {
+		if !c.OK && len(c.Containers) == 0 && !c.Contained {
 			return c, true
 		}
 	}

@@ -62,6 +62,8 @@
 //     storage-client mounts, and the deletion of a removed container's;
 //   - shares.go: the shares this node serves, and the check of a share's
 //     folder as it is saved;
+//   - sharefolders.go: the check of the folders of the shares this node
+//     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport;
 //   - failurelog.go: the log of work retried again and again, which logs a
@@ -399,6 +401,9 @@ type Core struct {
 	// use them (ShareService), for the Core's life: the sessions open
 	// outlast a role change.
 	shares *storage.ShareServer
+	// shareFolders checks the folders of the shares on this node once a
+	// heartbeat, for its heartbeats and the Doctor.
+	shareFolders *shareFolders
 	// listMu serializes the reloads of the reconciler's list from the store
 	// (reloadWorkloads), so that the last is of the store's latest records.
 	listMu sync.Mutex
@@ -464,6 +469,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.folders = newFolderStorage(c)
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
+	c.shareFolders = newShareFolders(c)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

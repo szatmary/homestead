@@ -382,8 +382,8 @@ func TestShareServerGivesUpAnUnusedSession(t *testing.T) {
 	wantCode(t, "Call in the session given up", err, connect.CodeNotFound)
 }
 
-// Check finds a folder the homestead account can list, and make and remove
-// a file in, and leaves nothing there. It refuses any other, saying which
+// Check finds a folder the homestead account can list, and leaves nothing
+// there. It refuses any other, saying which
 // way it can't be a share's: one that leads, through its symbolic links, to
 // a directory where the node keeps its own files, or to /dev, among them.
 func TestCheck(t *testing.T) {
@@ -424,18 +424,6 @@ func TestCheck(t *testing.T) {
 		{"a link to a folder inside it", link, errHomestead},
 		{"/dev", "/dev", errDevices},
 	}
-	if os.Geteuid() != 0 {
-		locked := filepath.Join(s.folder, "locked")
-		unlisted := filepath.Join(s.folder, "unlisted")
-		for dir, mode := range map[string]os.FileMode{locked: 0o500, unlisted: 0o300} {
-			if err := os.Mkdir(dir, mode); err != nil {
-				t.Fatal(err)
-			}
-		}
-		cases = append(cases,
-			checkCase{"a folder the account can't write", locked, errCantWrite},
-			checkCase{"a folder the account can't list", unlisted, errCantRead})
-	}
 	fifo := filepath.Join(s.folder, "fifo")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
@@ -457,57 +445,75 @@ func TestCheck(t *testing.T) {
 	wantCode(t, "Check of a path that isn't clean", check(s.folder+"/"), connect.CodeInvalidArgument)
 }
 
-// A read-only share's folder needs the homestead account to list it, not
-// to write in it: Check finds a folder the account can't write in, and says
-// "Homestead can't write there" of it for a share that isn't read only. It
-// refuses any other folder as it does for any share.
-func TestCheckOfAReadOnlyShare(t *testing.T) {
+// A share's folder needs the homestead account to list it, as a share is
+// saved, not to write in it: Check, CheckFolder and CheckRemoteFolder take
+// a folder the account can only read, and refuse any other folder as for
+// any share. A writable share of it waits for `sudo homestead fix`:
+// FolderAccess says so, and Open refuses it, until the account can write
+// there. A read-only share of it opens.
+func TestCheckTakesAFolderTheAccountCantWriteIn(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes any folder: the test needs an account a folder shuts out")
 	}
 	s := newShareTest(t)
-	locked, unlisted := filepath.Join(s.folder, "locked"), filepath.Join(s.folder, "unlisted")
-	for dir, mode := range map[string]os.FileMode{locked: 0o500, unlisted: 0o300} {
+	locked, unlisted, unsearched := filepath.Join(s.folder, "locked"), filepath.Join(s.folder, "unlisted"), filepath.Join(s.folder, "unsearched")
+	for dir, mode := range map[string]os.FileMode{locked: 0o500, unlisted: 0o300, unsearched: 0o600} {
 		if err := os.Mkdir(dir, mode); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	}
 	client, ctx := s.client(t, s.b)
-	check := func(path string, readOnly bool) error {
-		_, err := client.Check(ctx, &pb.ShareServiceCheckRequest{Path: path, ReadOnly: readOnly})
+	check := func(path string) error {
+		_, err := client.Check(ctx, &pb.ShareServiceCheckRequest{Path: path})
 		return err
 	}
-	if err := check(locked, true); err != nil {
-		t.Errorf("Check of a folder the account can't write in, read only = %v; want it passed", err)
-	}
-	if err := check(locked, false); !errors.Is(refusedFolder(err), errCantWrite) {
-		t.Errorf("Check of a folder the account can't write in, writable = %v; want its refusal, %v", err, errCantWrite)
+	if err := check(locked); err != nil {
+		t.Errorf("Check of a folder the account can't write in = %v; want it passed", err)
 	}
 	for path, want := range map[string]error{
 		unlisted:                        errCantRead,
+		unsearched:                      errCantRead,
 		filepath.Join(s.folder, "gone"): errNoFolder,
 		s.hub.dir:                       errHomestead,
 		"/dev":                          errDevices,
 	} {
-		if err := check(path, true); !errors.Is(refusedFolder(err), want) {
-			t.Errorf("Check of %s, read only = %v; want its refusal, %v", path, err, want)
+		if err := check(path); !errors.Is(refusedFolder(err), want) {
+			t.Errorf("Check of %s = %v; want its refusal, %v", path, err, want)
 		}
 	}
-
 	own := nodefiles.OwnDirs(s.hub.dir)
-	if err := CheckFolder("hub1", locked, own, true); err != nil {
-		t.Errorf("CheckFolder of a folder the account can't write in, read only = %v", err)
+	if err := CheckFolder("hub1", locked, own); err != nil {
+		t.Errorf("CheckFolder of a folder the account can't write in = %v", err)
 	}
-	if err := CheckFolder("hub1", locked, own, false); err == nil || err.Error() != "Homestead can't write there" {
-		t.Errorf("CheckFolder of a folder the account can't write in, writable = %v; want \"Homestead can't write there\"", err)
+	if err := CheckRemoteFolder(t.Context(), s.b.h3Client(), s.hub.id, "hub1", s.port.addr, locked); err != nil {
+		t.Errorf("CheckRemoteFolder of a folder the account can't write in = %v", err)
 	}
-	h := s.b.h3Client()
-	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, locked, true); err != nil {
-		t.Errorf("CheckRemoteFolder of a folder the account can't write in, read only = %v", err)
+
+	const needsFix = "needs `sudo homestead fix` on hub1"
+	if err := FolderAccess("hub1", locked, own, false); err == nil || err.Error() != needsFix || ProblemOf(err) != pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE {
+		t.Errorf("FolderAccess of a writable share's folder the account can't write in = %v (%v); want %q, CANT_WRITE", err, ProblemOf(err), needsFix)
 	}
-	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, locked, false); err == nil || err.Error() != "Homestead can't write there" {
-		t.Errorf("CheckRemoteFolder of a folder the account can't write in, writable = %v; want \"Homestead can't write there\"", err)
+	if err := FolderAccess("hub1", locked, own, true); err != nil {
+		t.Errorf("FolderAccess of a read-only share's folder the account can read = %v", err)
+	}
+	if err := FolderAccess("hub1", unlisted, own, true); err == nil || err.Error() != "Homestead can't read there" {
+		t.Errorf("FolderAccess of a folder the account can't list = %v; want \"Homestead can't read there\"", err)
+	}
+	s.server.SetView(ShareView{mediaID: {Folder: locked, Callers: []uuid.UUID{s.a.id}}})
+	a, actx := s.client(t, s.a)
+	if _, err := a.Open(actx, &pb.ShareServiceOpenRequest{ShareId: mediaID}); !errors.Is(refusedFolder(err), errCantWrite) {
+		t.Errorf("Open of a writable share whose folder the account can't write in = %v; want its refusal, %v", err, errCantWrite)
+	}
+	s.server.SetView(ShareView{mediaID: {Folder: locked, ReadOnly: true, Callers: []uuid.UUID{s.a.id}}})
+	if _, err := a.Open(actx, &pb.ShareServiceOpenRequest{ShareId: mediaID}); err != nil {
+		t.Errorf("Open of a read-only share whose folder the account can read = %v", err)
+	}
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := FolderAccess("hub1", locked, own, false); err != nil {
+		t.Errorf("FolderAccess once the account can write in the folder = %v", err)
 	}
 }
 
@@ -521,29 +527,29 @@ func TestFolderCheckWords(t *testing.T) {
 		{s.hub.dir, "Homestead's own folder"},
 		{"/dev", "a device folder"},
 	} {
-		if err := CheckFolder("hub1", tc.path, nodefiles.OwnDirs(s.hub.dir), false); err == nil || err.Error() != tc.want {
+		if err := CheckFolder("hub1", tc.path, nodefiles.OwnDirs(s.hub.dir)); err == nil || err.Error() != tc.want {
 			t.Errorf("CheckFolder(%s) = %v, want %q", tc.path, err, tc.want)
 		}
-		if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, tc.path, false); err == nil || err.Error() != tc.want {
+		if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, tc.path); err == nil || err.Error() != tc.want {
 			t.Errorf("CheckRemoteFolder(%s) = %v, want %q", tc.path, err, tc.want)
 		}
 	}
-	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder, false); err != nil {
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err != nil {
 		t.Errorf("CheckRemoteFolder of a folder that can be a share's = %v", err)
 	}
-	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder, false); err == nil || err.Error() != "hub1 refused the check" {
+	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 refused the check" {
 		t.Errorf("CheckRemoteFolder by a node that may not lead = %v, want \"hub1 refused the check\"", err)
 	}
 	s.cluster.setMember(s.a.id, ca.NotMember())
-	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder, false); err == nil || err.Error() != "waiting for hub1" {
+	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "waiting for hub1" {
 		t.Errorf("CheckRemoteFolder by a node hub1 has no record of = %v, want \"waiting for hub1\"", err)
 	}
 	s.cluster.setMember(s.b.id, ca.Removed())
-	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder, false); err == nil || err.Error() != "hub1 refused this node" {
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 refused this node" {
 		t.Errorf("CheckRemoteFolder by a node removed = %v, want \"hub1 refused this node\"", err)
 	}
 	s.port.stop()
-	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder, false); err == nil || err.Error() != "hub1 is offline" {
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 is offline" {
 		t.Errorf("CheckRemoteFolder with the node away = %v, want \"hub1 is offline\"", err)
 	}
 }
@@ -563,7 +569,7 @@ func TestFolderCheckOfASlowNode(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	if err := CheckRemoteFolder(ctx, s.b.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder, false); err == nil || err.Error() != "hub1 didn't answer" {
+	if err := CheckRemoteFolder(ctx, s.b.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 didn't answer" {
 		t.Errorf("CheckRemoteFolder of a node that takes too long = %v, want \"hub1 didn't answer\"", err)
 	}
 }

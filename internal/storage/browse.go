@@ -25,14 +25,12 @@ import (
 
 // A share's folder picker lists the folders in a folder on the share's
 // node (browseFolder), each with whether it can be a share's folder, by
-// the rule a share's folder is checked by (hostfolder), read only alone if
-// the homestead account can't write in it, and whether the picker may go
-// into it. The folder is opened once, and each name in it is
+// the rule a share's folder is checked by (hostfolder), whether the
+// homestead account can write in it, and whether the picker may go into
+// it. The folder is opened once, and each name in it is
 // judged there, not by the folder's path again (hostfolder.Folder).
 // Whether the homestead account may read and write a folder is told by its
-// permissions (access), not by making a file, as the check as a share is
-// saved does: a picker lists a thousand folders, and leaves them as they
-// were. A folder of millions of files is read a batch at a time, keeping
+// permissions (access), as it is when a share's folder is checked. A folder of millions of files is read a batch at a time, keeping
 // only the first folders by name, and the listing stops once its caller
 // gives up.
 
@@ -50,7 +48,7 @@ func browseFolder(ctx context.Context, dir string, ownDirs []string, log *slog.L
 	f, err := hostfolder.Open(dir, ownDirs)
 	if err != nil {
 		err = openError(dir, err)
-		if p := problemOf(err); p != pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED {
+		if p := ProblemOf(err); p != pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED {
 			return &pb.ShareServiceBrowseResponse{Unlisted: p}, nil
 		}
 		return nil, err
@@ -72,7 +70,7 @@ func listFolders(ctx context.Context, f *hostfolder.Folder, dir string, log *slo
 	if err != nil {
 		return nil, err
 	}
-	resp := &pb.ShareServiceBrowseResponse{Problem: st.problem, ReadOnly: st.readOnly, More: len(names) > maxBrowsed}
+	resp := &pb.ShareServiceBrowseResponse{Problem: st.problem, CantWrite: st.cantWrite, More: len(names) > maxBrowsed}
 	for _, name := range names[:min(len(names), maxBrowsed)] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,7 +96,7 @@ func folderRow(f *hostfolder.Folder, dir, name string, refusal error, log *slog.
 		log.Warn("storage: a folder picker can't tell whether a folder can be a share's: it lists it as one Homestead can't read", "folder", filepath.Join(dir, name), "err", err)
 		st = folderStanding{problem: pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ}
 	}
-	return &pb.ShareBrowseFolder{Name: name, Problem: st.problem, ReadOnly: st.readOnly, CanOpen: st.canOpen}, true
+	return &pb.ShareBrowseFolder{Name: name, Problem: st.problem, CantWrite: st.cantWrite, CanOpen: st.canOpen}, true
 }
 
 // folderNames returns the first maxBrowsed+1 names, sorted by name, in any
@@ -191,9 +189,9 @@ func (h *firstNames) Pop() any {
 // folderStanding is whether a folder can be a share's, and whether a
 // picker may go into it.
 type folderStanding struct {
-	problem  pb.ShareFolderProblem // why it can't be a share's; UNSPECIFIED if it can
-	readOnly bool                  // it can be a read-only share's alone: the homestead account can't write in it
-	canOpen  bool
+	problem   pb.ShareFolderProblem // why it can't be a share's; UNSPECIFIED if it can
+	cantWrite bool                  // the homestead account can list it, not write in it
+	canOpen   bool
 }
 
 // standing returns the standing of the folder name, in f, ".", for f
@@ -202,7 +200,7 @@ type folderStanding struct {
 // to reach one beside that directory; one that is or lies inside one, or
 // /dev, may not.
 func standing(f *hostfolder.Folder, name string, refusal error) (folderStanding, error) {
-	readable, err := may(f, name, unix.R_OK|unix.X_OK)
+	readable, err := may(int(f.Fd()), f.Name(), name, unix.R_OK|unix.X_OK)
 	if err != nil {
 		return folderStanding{}, err
 	}
@@ -219,35 +217,24 @@ func standing(f *hostfolder.Folder, name string, refusal error) (folderStanding,
 	case !readable:
 		return folderStanding{problem: pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ}, nil
 	}
-	writable, err := may(f, name, unix.W_OK|unix.X_OK)
+	writable, err := may(int(f.Fd()), f.Name(), name, unix.W_OK|unix.X_OK)
 	if err != nil {
 		return folderStanding{}, err
 	}
-	return folderStanding{readOnly: !writable, canOpen: true}, nil
+	return folderStanding{cantWrite: !writable, canOpen: true}, nil
 }
 
-// may reports whether the homestead account may use name, in f, as mode
-// asks, by its permissions (faccessat).
-func may(f *hostfolder.Folder, name string, mode uint32) (bool, error) {
-	switch err := unix.Faccessat(int(f.Fd()), name, mode, 0); {
+// may reports whether the homestead account may use name, in the folder
+// open as fd, at dir, as mode asks, by its permissions (faccessat).
+func may(fd int, dir, name string, mode uint32) (bool, error) {
+	switch err := unix.Faccessat(fd, name, mode, 0); {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.EROFS):
 		return false, nil
 	default:
-		return false, &fs.PathError{Op: "access", Path: filepath.Join(f.Name(), name), Err: err}
+		return false, &fs.PathError{Op: "access", Path: filepath.Join(dir, name), Err: err}
 	}
-}
-
-// problemOf returns the problem on the wire of the way a folder can't be a
-// share's that err wraps; UNSPECIFIED if it wraps none.
-func problemOf(err error) pb.ShareFolderProblem {
-	for _, p := range folderProblems {
-		if errors.Is(err, p.err) {
-			return p.problem
-		}
-	}
-	return pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 }
 
 // BrowseFolder lists the folders in dir, a folder on this node, called
@@ -288,13 +275,18 @@ func browsed(node string, resp *pb.ShareServiceBrowseResponse) (*pb.SharesServic
 	if err != nil {
 		return nil, err
 	}
-	out := &pb.SharesServiceBrowseResponse{Unlisted: unlisted, Problem: problem, ReadOnly: resp.GetReadOnly(), More: resp.GetMore()}
+	out := &pb.SharesServiceBrowseResponse{Unlisted: unlisted, Problem: problem, More: resp.GetMore()}
+	if resp.GetCantWrite() {
+		if out.WriteProblem, err = problemWords(node, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range resp.GetFolders() {
 		problem, err := problemWords(node, f.GetProblem())
 		if err != nil {
 			return nil, err
 		}
-		out.Folders = append(out.Folders, &pb.BrowsedFolder{Name: f.GetName(), Problem: problem, ReadOnly: f.GetReadOnly(), CanOpen: f.GetCanOpen()})
+		out.Folders = append(out.Folders, &pb.BrowsedFolder{Name: f.GetName(), Problem: problem, CantWrite: f.GetCantWrite(), CanOpen: f.GetCanOpen()})
 	}
 	return out, nil
 }

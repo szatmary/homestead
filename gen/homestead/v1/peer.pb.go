@@ -1036,7 +1036,7 @@ type Heartbeat struct {
 	// Empty for a node that isn't Linux, and from a daemon built before this
 	// field.
 	Devices       []*Device         `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
-	Shares        []*HeartbeatShare `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"` // the shares the sender's containers use that it can't use now; empty from a daemon built before this field
+	Shares        []*HeartbeatShare `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"` // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1251,7 +1251,8 @@ type HeartbeatCheck struct {
 	Found         string                 `protobuf:"bytes,3,opt,name=found,proto3" json:"found,omitempty"`
 	Fix           string                 `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
 	Note          bool                   `protobuf:"varint,5,opt,name=note,proto3" json:"note,omitempty"`            // information the user cannot act on, never a problem
-	Containers    []string               `protobuf:"bytes,7,rep,name=containers,proto3" json:"containers,omitempty"` // the containers a failure affects alone; none if it affects the node
+	Containers    []string               `protobuf:"bytes,7,rep,name=containers,proto3" json:"containers,omitempty"` // the containers a failure affects alone; none if it affects the node, unless contained
+	Contained     bool                   `protobuf:"varint,8,opt,name=contained,proto3" json:"contained,omitempty"`  // a failure affects only the containers it names, none if it names none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1326,6 +1327,13 @@ func (x *HeartbeatCheck) GetContainers() []string {
 		return x.Containers
 	}
 	return nil
+}
+
+func (x *HeartbeatCheck) GetContained() bool {
+	if x != nil {
+		return x.Contained
+	}
+	return false
 }
 
 // HeartbeatWorkload is the sender's report of one of its containers.
@@ -1754,7 +1762,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x06shares\x18\x11 \x03(\v2\x1c.homestead.v1.HeartbeatShareR\x06shares\"E\n" +
 	"\x0eHeartbeatShare\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
-	"\aproblem\x18\x02 \x01(\tR\aproblem\"\x9b\x01\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\"\xb9\x01\n" +
 	"\x0eHeartbeatCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
@@ -1763,7 +1771,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x04note\x18\x05 \x01(\bR\x04note\x12\x1e\n" +
 	"\n" +
 	"containers\x18\a \x03(\tR\n" +
-	"containersJ\x04\b\x06\x10\aR\x03run\"\x8a\x02\n" +
+	"containers\x12\x1c\n" +
+	"\tcontained\x18\b \x01(\bR\tcontainedJ\x04\b\x06\x10\aR\x03run\"\x8a\x02\n" +
 	"\x11HeartbeatWorkload\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1b.homestead.v1.WorkloadStateR\x05state\x12\x16\n" +

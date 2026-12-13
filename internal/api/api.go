@@ -140,7 +140,7 @@ type Config struct {
 	// CheckShareFolder has node check that path, a folder there, can be a
 	// share's, read only or not, and says why not in a few words:
 	// SharesService.Save's check.
-	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string, readOnly bool) error
+	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string) error
 	// BrowseShareFolder has node list the folders in path, a folder there,
 	// for a share's folder picker, and says why it didn't in a few words:
 	// SharesService.Browse's answer.

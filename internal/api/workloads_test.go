@@ -984,6 +984,7 @@ func TestNodeChecks(t *testing.T) {
 		{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 		{Name: "Linux", OK: true, Found: "macOS", Note: true},
 		{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
+		{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 	}
 	n.setReport(membership.Report{Checks: own})
 	n.hear(heard, membership.Report{Checks: peers})
@@ -1003,6 +1004,7 @@ func TestNodeChecks(t *testing.T) {
 			{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 			{Name: "Linux", Ok: true, Found: "macOS", Note: true},
 			{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
+			{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 		},
 		"silent": nil,
 	}

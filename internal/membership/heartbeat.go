@@ -89,7 +89,8 @@ type Report struct {
 	// change: the placer reads them every membership.Interval.
 	Devices []devices.Device
 	// Shares are the shares the node's containers use that it can't use
-	// now, and why, in order of ID. Like Checks, they are no table change.
+	// now, and those on the node whose folders can't be used as the shares
+	// need, and why, in order of ID. Like Checks, they are no table change.
 	Shares []ShareProblem
 }
 
@@ -182,7 +183,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		m.SkewedPeers = append(m.SkewedPeers, id.String())
 	}
 	for _, c := range hb.Checks {
-		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note, Containers: c.Containers})
+		m.Checks = append(m.Checks, &pb.HeartbeatCheck{Name: c.Name, Ok: c.OK, Found: c.Found, Fix: c.Fix, Note: c.Note, Containers: c.Containers, Contained: c.Contained})
 	}
 	for i, w := range hb.Workloads {
 		wm, err := encodeWorkload(w)
@@ -378,7 +379,7 @@ func decodeCheck(m *pb.HeartbeatCheck, field string) (doctor.Check, error) {
 	if m.GetName() == "" {
 		return doctor.Check{}, fieldError(field+".name", errors.New("empty"))
 	}
-	return doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote(), Containers: m.GetContainers()}, nil
+	return doctor.Check{Name: m.GetName(), OK: m.GetOk(), Found: m.GetFound(), Fix: m.GetFix(), Note: m.GetNote(), Containers: m.GetContainers(), Contained: m.GetContained()}, nil
 }
 
 // decodeWorkload returns the status that m carries, which the heartbeat

@@ -217,7 +217,7 @@ message Heartbeat {
   // Empty for a node that isn't Linux, and from a daemon built before this
   // field.
   repeated Device devices = 16;
-  repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now; empty from a daemon built before this field
+  repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
 }
 
 // HeartbeatShare is why the sender can't use a share now.
@@ -235,7 +235,8 @@ message HeartbeatCheck {
   bool note = 5; // information the user cannot act on, never a problem
   reserved 6;
   reserved "run";
-  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node
+  repeated string containers = 7; // the containers a failure affects alone; none if it affects the node, unless contained
+  bool contained = 8; // a failure affects only the containers it names, none if it names none
 }
 
 // HeartbeatWorkload is the sender's report of one of its containers.
