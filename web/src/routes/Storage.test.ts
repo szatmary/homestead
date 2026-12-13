@@ -54,6 +54,16 @@ const SCANS = create(ShareSchema, {
   nodeRemoved: true,
   path: "/srv/scans",
 });
+// Films is a writable share on a folder Homestead can't write in yet, as
+// its node reports.
+const FILMS = create(ShareSchema, {
+  id: "8a0c2e4f-6b8d-4a0c-b2e4-f6a8c0e2b4d6",
+  name: "Films",
+  nodeId: ELIGIBLE_ID,
+  nodeName: "pi-garage",
+  path: "/srv/films",
+  problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "needs `sudo homestead fix` on pi-garage" }],
+});
 // Used is Media, used by two containers, one of whose nodes can't reach it.
 const USED = create(ShareSchema, {
   id: MEDIA.id,
@@ -114,7 +124,7 @@ function shownFolder(): string | null | undefined {
 }
 
 // The picker's rows: each one's name, why it can't be a share's folder or
-// that it can be one read only, and whether it can be gone into.
+// that Homestead can't write in it, and whether it can be gone into.
 function pickerRows(): [string, string, boolean][] {
   const buttons = within(picker()).getByRole("list", { name: "Folders" }).querySelectorAll("button");
   return [...buttons].map((b) => [
@@ -302,6 +312,13 @@ describe("Storage", () => {
     expect(screen.getByRole("button", { name: "Remove Media", description: "Used by jellyfin, sonarr" })).toBe(remove);
   });
 
+  it("shows the problem a share's own node reports in its own words, as one that needs the fix there", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [FILMS] }));
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(rows[1]?.textContent).toBe("needs `sudo homestead fix` on pi-garage");
+    saysNoneOf();
+  });
+
   it("greys Browse until a node is chosen, and while that node is offline, saying so", async () => {
     renderStorage(create(WorkloadsViewSchema, {}));
     await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
@@ -330,7 +347,7 @@ describe("Storage", () => {
     expect(pickerRows()).toEqual([
       ["Up", "", true],
       ["media", "", true],
-      ["music", "read only", true],
+      ["music", "Homestead can't write there", true],
       ["photos", "", true],
     ]);
     await fireEvent.click(pickerButton(/^media/));
@@ -346,46 +363,49 @@ describe("Storage", () => {
     expect(box("Folder on that node").value).toBe("/srv/photos");
   });
 
-  it("chooses a folder Homestead can only read, which ticks Read only and greys it, saying why", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MUSIC.id }));
+  it("chooses a folder Homestead can't write in, leaving Read only free, and says under the folder what the share needs", async () => {
+    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: FILMS.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
     await browseOnPiGarage("/srv/music");
     expect(shownFolder()).toBe("/srv/music");
-    expect(within(picker()).getByText("Read only")).toBeTruthy();
+    expect(within(picker()).getByText("Homestead can't write there")).toBeTruthy();
     expect(pickerButton("Choose").disabled).toBe(false);
     saysNoneOf();
     await fireEvent.click(pickerButton("Choose"));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
     expect(box("Folder on that node").value).toBe("/srv/music");
-    expect(box("Read only").checked).toBe(true);
-    expect(box("Read only").disabled).toBe(true);
-    expect(within(dialog()).getByRole("checkbox", { name: "Read only", description: "Homestead can't write there" })).toBe(
-      box("Read only"),
-    );
+    expect(box("Read only").checked).toBe(false);
+    expect(box("Read only").disabled).toBe(false);
+    const needs = "needs `sudo homestead fix` on pi-garage";
+    expect(within(dialog()).getByText(needs)).toBeTruthy();
     saysNoneOf();
+    await fireEvent.click(box("Read only"));
+    expect(dialog().textContent).not.toContain(needs);
+    await fireEvent.click(box("Read only"));
+    expect(dialog().textContent).toContain(needs);
     await fireEvent.input(box("Name"), { target: { value: "Music" } });
     await fireEvent.click(saveButton());
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0]?.[0]).toMatchObject({ nodeId: ELIGIBLE_ID, path: "/srv/music", readOnly: true });
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ nodeId: ELIGIBLE_ID, path: "/srv/music", readOnly: false });
   });
 
-  it("leaves Read only free once a folder Homestead can write is chosen, or the folder is changed by hand", async () => {
+  it("says nothing of the fix once a folder Homestead can write is chosen, or the folder is changed by hand", async () => {
+    const needs = "needs `sudo homestead fix` on pi-garage";
     renderStorage(create(WorkloadsViewSchema, {}));
     await browseOnPiGarage("/srv/music");
     await fireEvent.click(pickerButton("Choose"));
-    await vi.waitFor(() => expect(box("Read only").disabled).toBe(true));
+    await vi.waitFor(() => expect(dialog().textContent).toContain(needs));
     await fireEvent.click(browseButton());
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv/music"));
     await fireEvent.click(pickerButton("Up"));
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
     await fireEvent.click(pickerButton(/^photos/));
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
-    expect(within(picker()).queryByText("Read only")).toBeNull();
+    expect(within(picker()).queryByText("Homestead can't write there")).toBeNull();
     await fireEvent.click(pickerButton("Choose"));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
     expect(box("Folder on that node").value).toBe("/srv/photos");
-    expect(box("Read only").disabled).toBe(false);
-    expect(dialog().textContent).not.toContain("Homestead can't write there");
+    expect(dialog().textContent).not.toContain(needs);
 
     await fireEvent.click(browseButton());
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
@@ -394,9 +414,9 @@ describe("Storage", () => {
     await fireEvent.click(pickerButton(/^music/));
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv/music"));
     await fireEvent.click(pickerButton("Choose"));
-    await vi.waitFor(() => expect(box("Read only").disabled).toBe(true));
+    await vi.waitFor(() => expect(dialog().textContent).toContain(needs));
     await fireEvent.input(box("Folder on that node"), { target: { value: "/srv/films" } });
-    expect(box("Read only").disabled).toBe(false);
+    expect(dialog().textContent).not.toContain(needs);
   });
 
   it("greys a folder that can't be a share's, saying why, and Choose on one", async () => {

@@ -4,8 +4,9 @@
      starts with no node chosen, and an edit of a share whose node is no
      longer a member shows that node, greyed: either way Save waits for a
      member node. Browse picks the folder on the node chosen, once it is
-     online (FolderPicker). A folder picked that Homestead can only read
-     ticks Read only, greyed, while it is the folder. -->
+     online (FolderPicker). A folder picked that Homestead can't write in
+     says, under the folder, what a writable share of it needs, while it
+     is the folder and the share isn't read only. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
@@ -49,18 +50,22 @@
   // The node the folder picker is open for, which stays its node until it
   // closes.
   let browsing = $state<HeldNode | null>(null);
-  // The folder last picked, on its node, if Homestead can only read it.
-  let picked = $state<{ nodeId: string; path: string } | null>(null);
-  // Whether the folder is one picked that Homestead can only read: the
-  // share can only be read only.
-  const cantWrite = $derived(picked !== null && picked.nodeId === fields.nodeId && picked.path === fields.path);
+  // The folder last picked, on its node, if Homestead can't write in it,
+  // with what a writable share of it needs, in a few words.
+  let picked = $state<{ nodeId: string; path: string; needs: string } | null>(null);
+  // What the share needs, while it is writable, of a folder picked that
+  // Homestead can't write in, if it is the folder; "" otherwise.
+  const needs = $derived(
+    picked !== null && picked.nodeId === fields.nodeId && picked.path === fields.path && !fields.readOnly
+      ? picked.needs
+      : "",
+  );
 
-  // Takes path, the folder picked on node nodeId, which Homestead can only
-  // read if readOnly: the share is read only then.
-  function pick(nodeId: string, path: string, readOnly: boolean): void {
+  // Takes path, the folder picked on node nodeId, with writeProblem, what a
+  // writable share of it needs, empty if Homestead can write in it.
+  function pick(nodeId: string, path: string, writeProblem: string): void {
     fields.path = path;
-    picked = readOnly ? { nodeId, path } : null;
-    if (readOnly) fields.readOnly = true;
+    picked = writeProblem === "" ? null : { nodeId, path, needs: writeProblem };
   }
 
   function submit(event: SubmitEvent): void {
@@ -101,16 +106,11 @@
       </button>
     </div>
     {#if member && !member.connected}<p class="hint"><bdi>{member.name}</bdi> is offline</p>{/if}
+    {#if needs !== ""}<p class="hint"><bdi>{needs}</bdi></p>{/if}
     <label>
-      <input
-        type="checkbox"
-        bind:checked={fields.readOnly}
-        disabled={call.running || cantWrite}
-        aria-describedby={cantWrite ? `${uid}-cant-write` : undefined}
-      />
+      <input type="checkbox" bind:checked={fields.readOnly} disabled={call.running} />
       Read only
     </label>
-    {#if cantWrite}<p class="hint" id="{uid}-cant-write">Homestead can't write there</p>{/if}
   </form>
 
   {#snippet actions()}
@@ -128,7 +128,7 @@
     nodeName={node.name}
     start={fields.path}
     {shares}
-    onchoose={(path, readOnly) => pick(node.id, path, readOnly)}
+    onchoose={(path, writeProblem) => pick(node.id, path, writeProblem)}
     onclose={() => (browsing = null)}
   />
 {/if}

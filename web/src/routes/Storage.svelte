@@ -1,7 +1,8 @@
 <!-- The Storage tab: the shares that containers' folders use, each a folder
      on a node (public.proto, SharesService), which it adds, edits and
      removes, with whether each is read only, the containers that use it,
-     and why a node can't, if so. A share in use can't be removed: its
+     and why a node can't, if so: its own node, when the folder there can't
+     be used as the share needs. A share in use can't be removed: its
      Remove button is greyed, and described by the containers that use
      it. -->
 <script lang="ts">
@@ -72,7 +73,10 @@
         </tr>
         {#each s.problems as p (p.nodeId)}
           <tr>
-            <td colspan="5" class="error"><bdi>{p.nodeName}</bdi>: <bdi>{p.problem}</bdi></td>
+            <!-- The share's own node's problem is of its folder, which names the node. -->
+            <td colspan="5" class="error"
+              >{#if p.nodeId !== s.nodeId}<bdi>{p.nodeName}</bdi>{": "}{/if}<bdi>{p.problem}</bdi></td
+            >
           </tr>
         {/each}
       {/each}

@@ -1,10 +1,11 @@
 <!-- Picks a share's folder on a node (public.proto, SharesService.Browse):
      it lists the folders in one folder there, goes into one or up, and
-     Choose hands the folder it shows to onchoose, with whether Homestead
-     can only read it. It starts at start, the share's folder so far, if the
-     node lists it, and at / otherwise. A folder that can't be a share's is
-     greyed, saying why, and can still be gone into if the node lets it; one
-     Homestead can only read says so, and can be chosen. A listing changes
+     Choose hands the folder it shows to onchoose, with what a writable
+     share of it needs, if Homestead can't write in it. It starts at start,
+     the share's folder so far, if the node lists it, and at / otherwise. A
+     folder that can't be a share's is greyed, saying why, and can still be
+     gone into if the node lets it; one Homestead can't write in says so,
+     and can be chosen. A listing changes
      nothing, so the picker can be left while one runs: leaving ends it. -->
 <script lang="ts">
   import { Code, ConnectError, type Client } from "@connectrpc/connect";
@@ -26,8 +27,9 @@
     // The share's folder so far: empty, or a path the node may not list.
     start: string;
     shares: Client<typeof SharesService>;
-    // Takes the folder chosen, and whether Homestead can only read it.
-    onchoose: (path: string, readOnly: boolean) => void;
+    // Takes the folder chosen, and what a writable share of it needs, in a
+    // few words: empty if Homestead can write in it.
+    onchoose: (path: string, writeProblem: string) => void;
     onclose: () => void;
   } = $props();
 
@@ -91,7 +93,7 @@
   }
 
   function choose(): void {
-    if (shown) onchoose(shown.path, shown.answer.readOnly);
+    if (shown) onchoose(shown.path, shown.answer.writeProblem);
     frame.close();
   }
 
@@ -121,8 +123,8 @@
             <bdi>{f.name}</bdi>
             {#if f.problem !== ""}
               <span class="hint">{f.problem}</span>
-            {:else if f.readOnly}
-              <span class="hint">read only</span>
+            {:else if f.cantWrite}
+              <span class="hint">Homestead can't write there</span>
             {/if}
           </button>
         </li>
@@ -130,8 +132,8 @@
     </ul>
     {#if shown.answer.problem !== ""}
       <p class="hint">Can't choose: {shown.answer.problem}</p>
-    {:else if shown.answer.readOnly}
-      <p class="hint">Read only</p>
+    {:else if shown.answer.writeProblem !== ""}
+      <p class="hint">Homestead can't write there</p>
     {/if}
   {:else if call.running}
     <p class="hint">Loading…</p>
