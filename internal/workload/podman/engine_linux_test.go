@@ -663,6 +663,39 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	}
 }
 
+// A check whose command outlives the check's own time limit, as on a node
+// that swaps, says so, with the limit; it fails as it did. So does the User
+// namespaces check when the placeholder's commands outlive it.
+func TestChecksSayWhenTheirCommandOutlivesTheirLimit(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	e.podmanPath = filepath.Join(t.TempDir(), "podman")
+	if err := os.WriteFile(e.podmanPath, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.lookPath = func(string) (string, error) { return "/usr/bin/newuidmap", nil }
+	e.versionLimit, e.namespacesLimit = 2*time.Second, 2*time.Second
+	if c := e.podmanCheck(t.Context()); c.OK || c.Found != "podman --version took longer than 2 seconds" {
+		t.Errorf("the Podman check = %+v, want it failed, saying its command took too long", c)
+	}
+	if c := e.userNamespacesCheck(t.Context()); c.OK || c.Found != "took longer than 2 seconds" {
+		t.Errorf("the User namespaces check = %+v, want it failed, saying its command took too long", c)
+	}
+
+	e = accountEngine(t)
+	e.namespacesLimit = 2 * time.Second
+	writeRoot(t, e.root, "/etc/group", "root:x:0:\nhomestead-devices:x:990:\n")
+	e.run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "unshare" {
+			return []byte(gidMap), nil
+		}
+		<-ctx.Done()
+		return nil, errors.New("signal: killed")
+	}
+	if c := e.userNamespacesCheck(t.Context()); c.OK || c.Found != "can't keep homestead-devices-hold: took longer than 2 seconds" {
+		t.Errorf("the User namespaces check with a slow placeholder = %+v, want it failed, saying so", c)
+	}
+}
+
 func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"

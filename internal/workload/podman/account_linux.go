@@ -153,20 +153,24 @@ func (e *engine) startsAtBootCheck() doctor.Check {
 // userNamespacesCheck is the Doctor's check that Podman can make a user
 // namespace for a container, by making one for a command that prints its
 // group map. When it cannot, the fix is by the cause: no Podman and a process
-// of root's are other checks' failures, and are named so. From the map it
+// of root's are other checks' failures, and are named so. A command that
+// outlives the check's limit, namespacesLimit, says so, with the limit. From the map it
 // keeps h, the device group's ID in the account's namespace, and where the
 // namespace maps the group, it has the placeholder hold it (ensureHold): one
 // it can't have fails the check, which blocks the node, as any container
 // started could be given the ID and refused.
 func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	c := doctor.Check{Name: "User namespaces"}
-	ctx, cancel := context.WithTimeout(ctx, namespacesTimeout)
+	ctx, cancel := withLimit(ctx, e.namespacesLimit)
 	defer cancel()
 	out, err := e.run(ctx, e.podmanPath, "unshare", "cat", "/proc/self/gid_map")
-	if err != nil {
+	if err = endOf(ctx, err); err != nil {
+		_, slow := errors.AsType[*limitError](err)
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
 			c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
+		case slow:
+			c.Found, c.Fix = err.Error(), e.namespacesFix()
 		case e.euid == 0:
 			c.Found, c.Fix = "runs as root", doctor.InstallCommand
 		default:
@@ -181,7 +185,7 @@ func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	}
 	e.h.Store(h)
 	if h != 0 {
-		if err := e.ensureHold(ctx, h); err != nil {
+		if err := endOf(ctx, e.ensureHold(ctx, h)); err != nil {
 			c.Found, c.Fix = "can't keep "+devices.Hold+": "+err.Error(), "check the account's Podman"
 			return c
 		}
