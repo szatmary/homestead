@@ -265,6 +265,102 @@ func (f *recordedFiles) made(op pb.FileOp) bool {
 	return slices.Contains(f.ops, op)
 }
 
+// recorded returns the operations of the calls made so far.
+func (f *recordedFiles) recorded() []pb.FileOp {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ops)
+}
+
+// madeSince fails the test unless the calls made since the first before
+// were want, in order.
+func (f *recordedFiles) madeSince(t *testing.T, before int, want ...pb.FileOp) {
+	t.Helper()
+	if got := f.recorded()[before:]; !slices.Equal(got, want) {
+		t.Errorf("made %d calls, %v; want %v", len(got), compact(got), want)
+	}
+}
+
+// compact is ops, with each run of one operation as one, and its count.
+func compact(ops []pb.FileOp) []string {
+	var out []string
+	for i := 0; i < len(ops); {
+		j := i
+		for j < len(ops) && ops[j] == ops[i] {
+			j++
+		}
+		out = append(out, fmt.Sprintf("%v x%d", ops[i], j-i))
+		i = j
+	}
+	return out
+}
+
+// fillFolder makes n entries in dir, every other one a folder, and
+// returns their names.
+func fillFolder(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	names := make([]string, n)
+	for i := range n {
+		names[i] = fmt.Sprintf("episode %04d", i)
+		path := filepath.Join(dir, names[i])
+		var err error
+		if i%2 == 0 {
+			err = os.Mkdir(path, 0o755)
+		} else {
+			err = os.WriteFile(path, []byte(names[i]), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return names
+}
+
+// listAndStat lists dir, and lstats each entry listed, and fails the test
+// unless the entries are want, each with the inode number, type, mode and
+// size of the file of its name in folder.
+func listAndStat(t *testing.T, dir, folder string, want []string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+		got, err := os.Lstat(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Errorf("lstat %s = %v", e.Name(), err)
+			continue
+		}
+		real, err := os.Lstat(filepath.Join(folder, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inoOf(t, filepath.Join(dir, e.Name())) != real.Sys().(*syscall.Stat_t).Ino || got.Mode() != real.Mode() || got.Size() != real.Size() {
+			t.Errorf("%s through the mount is %v, %d bytes; want the folder's, %v, %d bytes, with its inode number", e.Name(), got.Mode(), got.Size(), real.Mode(), real.Size())
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Errorf("listed %d entries, %v; want %d", len(names), names, len(want))
+	}
+}
+
+// A listing makes one call, whatever its size: the kernel's lookup of each
+// entry as it reads them is answered from it, with the inode number and
+// attributes a lookup of the name gives, and so is a stat of each entry
+// afterwards.
+func TestListingMakesOneCall(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	files := &recordedFiles{folder: folder}
+	mnt := mountTest(t, files)
+	want := fillFolder(t, dir, 1000)
+	before := len(files.recorded())
+	listAndStat(t, mnt, dir, want)
+	files.madeSince(t, before, pb.FileOp_FILE_OP_READDIR)
+}
+
 // A file's fsync, and a folder's, reach the folder before they return, with
 // the data written before them.
 func TestFsyncReachesBackend(t *testing.T) {

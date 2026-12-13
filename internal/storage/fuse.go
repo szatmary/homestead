@@ -184,21 +184,21 @@ type fsNode struct {
 }
 
 var (
-	_ fs.NodeLookuper   = (*fsNode)(nil)
-	_ fs.NodeGetattrer  = (*fsNode)(nil)
-	_ fs.NodeSetattrer  = (*fsNode)(nil)
-	_ fs.NodeReaddirer  = (*fsNode)(nil)
-	_ fs.NodeOpener     = (*fsNode)(nil)
-	_ fs.NodeCreater    = (*fsNode)(nil)
-	_ fs.NodeMkdirer    = (*fsNode)(nil)
-	_ fs.NodeUnlinker   = (*fsNode)(nil)
-	_ fs.NodeRmdirer    = (*fsNode)(nil)
-	_ fs.NodeRenamer    = (*fsNode)(nil)
-	_ fs.NodeLinker     = (*fsNode)(nil)
-	_ fs.NodeSymlinker  = (*fsNode)(nil)
-	_ fs.NodeReadlinker = (*fsNode)(nil)
-	_ fs.NodeStatfser   = (*fsNode)(nil)
-	_ fs.NodeFsyncer    = (*fsNode)(nil)
+	_ fs.NodeLookuper       = (*fsNode)(nil)
+	_ fs.NodeGetattrer      = (*fsNode)(nil)
+	_ fs.NodeSetattrer      = (*fsNode)(nil)
+	_ fs.NodeOpendirHandler = (*fsNode)(nil)
+	_ fs.NodeOpener         = (*fsNode)(nil)
+	_ fs.NodeCreater        = (*fsNode)(nil)
+	_ fs.NodeMkdirer        = (*fsNode)(nil)
+	_ fs.NodeUnlinker       = (*fsNode)(nil)
+	_ fs.NodeRmdirer        = (*fsNode)(nil)
+	_ fs.NodeRenamer        = (*fsNode)(nil)
+	_ fs.NodeLinker         = (*fsNode)(nil)
+	_ fs.NodeSymlinker      = (*fsNode)(nil)
+	_ fs.NodeReadlinker     = (*fsNode)(nil)
+	_ fs.NodeStatfser       = (*fsNode)(nil)
+	_ fs.NodeFsyncer        = (*fsNode)(nil)
 )
 
 // remember keeps a, unless the folder is shared.
@@ -413,22 +413,6 @@ func (n *fsNode) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrI
 	return 0
 }
 
-func (n *fsNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
-	p, errno := n.path()
-	if errno != 0 {
-		return nil, errno
-	}
-	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: p})
-	if errno != 0 {
-		return nil, errno
-	}
-	entries := make([]fuse.DirEntry, len(resp.GetEntries()))
-	for i, e := range resp.GetEntries() {
-		entries[i] = fuse.DirEntry{Name: e.GetName(), Mode: e.GetAttr().GetMode()}
-	}
-	return fs.NewListDirStream(entries), 0
-}
-
 // Open opens n by its path: a file that has left the tree, as one unlinked
 // while open has, isn't opened again, as by /proc/self/fd: ENOENT.
 func (n *fsNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
@@ -583,7 +567,7 @@ func (n *fsNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
 }
 
 // Fsync returns once the file, or the folder, is on the disk.
-// A folder's fsync comes here too, with go-fuse's own handle for it.
+// A folder's fsync comes here too, with its fsDir.
 func (n *fsNode) Fsync(_ context.Context, f fs.FileHandle, _ uint32) syscall.Errno {
 	if h, ok := f.(*fsHandle); ok {
 		_, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: h.fh})
