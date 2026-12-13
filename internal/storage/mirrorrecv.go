@@ -47,10 +47,13 @@ import (
 type MirrorServer struct {
 	cfg     MirrorConfig
 	handles *handleSource
-	// catchUps is the context of every catch-up, which ends as Close is
-	// called.
-	catchUps    context.Context
-	endCatchUps context.CancelFunc
+	// copiesCtx is the context of every copy open, and of its catch-ups,
+	// which ends as Close is called.
+	copiesCtx context.Context
+	endCopies context.CancelFunc
+	// closing runs the closes of the copies SetView no longer lists, which
+	// Close waits for: SetView doesn't.
+	closing sync.WaitGroup
 
 	mu     sync.Mutex
 	view   MirrorView
@@ -102,7 +105,7 @@ type mirrorKey struct{ container, folder string }
 // keeps no copy until SetView.
 func NewMirrorServer(cfg MirrorConfig) *MirrorServer {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &MirrorServer{cfg: cfg, handles: newHandleSource(), catchUps: ctx, endCatchUps: cancel, copies: map[mirrorKey]*mirrorCopy{}}
+	return &MirrorServer{cfg: cfg, handles: newHandleSource(), copiesCtx: ctx, endCopies: cancel, copies: map[mirrorKey]*mirrorCopy{}}
 }
 
 // newMirrorClient is a client of the MirrorService at baseURL, through h,
@@ -115,19 +118,22 @@ func newMirrorClient(h *http.Client, baseURL string) pbconnect.MirrorServiceClie
 // SetView sets the copies this node keeps, which the server takes over: the
 // caller doesn't change it afterwards. It closes each copy open that the
 // view no longer lists as it was opened: of the same owner, generation and
-// creation.
+// creation. Such a copy takes no call from then on, and its catch-up, if
+// one runs, ends; the rest of its close, which waits for that catch-up to
+// return and syncs the copy, runs in the background (closing), as the
+// daemon sets the view as it applies its store's records: a copy reopened
+// meanwhile is still in use (errCopyInUse).
 func (s *MirrorServer) SetView(v MirrorView) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.view = v
-	var ended []*mirrorCopy
 	for key, c := range s.copies {
 		if !s.allows(key, c.owner, c.generation, c.created) {
-			ended = append(ended, c)
 			delete(s.copies, key)
+			c.end()
+			s.closing.Go(func() { s.closeCopies([]*mirrorCopy{c}) })
 		}
 	}
-	s.mu.Unlock()
-	s.closeCopies(ended)
 }
 
 // allows reports whether the view lists the copy key, of owner, generation
@@ -138,16 +144,17 @@ func (s *MirrorServer) allows(key mirrorKey, owner uuid.UUID, generation uint64,
 }
 
 // Close ends every catch-up, closes every copy, synced and saved clean
-// unless it differs, and refuses every call after. A second Close does
-// nothing.
+// unless it differs, waits for the closes SetView left running, and refuses
+// every call after. A second Close does nothing.
 func (s *MirrorServer) Close() {
-	s.endCatchUps()
+	s.endCopies()
 	s.mu.Lock()
 	s.closed = true
 	ended := slices.Collect(maps.Values(s.copies))
 	s.copies = map[mirrorKey]*mirrorCopy{}
 	s.mu.Unlock()
 	s.closeCopies(ended)
+	s.closing.Wait()
 }
 
 func (s *MirrorServer) closeCopies(copies []*mirrorCopy) {
@@ -319,7 +326,7 @@ func (s *MirrorServer) copyFor(node uuid.UUID, key mirrorKey) (*mirrorCopy, erro
 	if err := s.cfg.Claim(key.container, mc.Created); err != nil {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copies of %s can't be kept yet: %v", key.container, err)
 	}
-	opened, err := openCopy(s.cfg.Dir, key, mc, s.handles, s.cfg.Clock, s.cfg.Log)
+	opened, err := openCopy(s.copiesCtx, s.cfg.Dir, key, mc, s.handles, s.cfg.Clock, s.cfg.Log)
 	if errors.Is(err, errCopyInUse) {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
 	}
@@ -380,26 +387,30 @@ type mirrorCopy struct {
 	// catchingUp is catching, read without mu.
 	catchingUp atomic.Bool
 
+	// ctx ends as the copy does (end): it takes no call after, and its
+	// catch-up, whose context it is, ends.
+	ctx context.Context
+	end context.CancelFunc
+
 	mu sync.Mutex
 	copyApplier
 	place  *positionFile
 	pos    copyPosition
 	closed bool
-	// catching is whether a catch-up runs (runCatchUp), which stopCatchUp
-	// ends; caughtUp is closed as it ends. Streams are refused meanwhile.
-	catching    bool
-	stopCatchUp context.CancelFunc
-	caughtUp    chan struct{}
-	failed      string // why the last catch-up failed, as logged; empty once one works
+	// catching is whether a catch-up runs (runCatchUp); caughtUp is closed
+	// as it ends. Streams are refused meanwhile.
+	catching bool
+	caughtUp chan struct{}
+	failed   string // why the last catch-up failed, as logged; empty once one works
 }
 
 // openCopy opens the copy key of mc in the data directory dir, and its
 // position, held: the folder of the container's copies is claimed, and the
 // copy's own folder in it is made if it isn't there. A copy found dirty
 // differs: its node stopped before it was synced. One the storage-client
-// has open, as this node's owner's mount still does, is errCopyInUse. Its
-// catch-ups keep time by clk.
-func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, clk clock.Clock, log *slog.Logger) (*mirrorCopy, error) {
+// has open, as this node's owner's mount still does, is errCopyInUse. The
+// copy ends as ctx does, or as it is ended; its catch-ups keep time by clk.
+func openCopy(ctx context.Context, dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, clk clock.Clock, log *slog.Logger) (*mirrorCopy, error) {
 	logDir := nodefiles.SyncedLog(dir, key.container, key.folder)
 	place, pos, err := openPositionFile(logDir)
 	if err != nil {
@@ -418,9 +429,11 @@ func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSo
 		log:         log.With("container", key.container, "folder", key.folder),
 		copyApplier: newCopyApplier(f), place: place, pos: pos,
 	}
+	c.ctx, c.end = context.WithCancel(ctx)
 	c.shown.Store(&pos)
 	if pos.state == copyDirty {
 		if err := c.setDiffers(errors.New("its node stopped before it was synced")); err != nil {
+			c.end()
 			return nil, errors.Join(err, f.close(), place.close())
 		}
 	}
@@ -446,8 +459,8 @@ func (c *mirrorCopy) hello(h mirrorHello) (applied uint64, behind bool, err erro
 	defer c.mu.Unlock()
 	pos := c.pos
 	switch {
-	case c.closed:
-		return 0, false, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
+	case c.ctx.Err() != nil:
+		return 0, false, c.ended()
 	case h.generation != c.generation:
 		return 0, false, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
 	case c.catching:
@@ -488,6 +501,11 @@ func (c *mirrorCopy) lacks(seq uint64) error {
 	return connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s lacks calls from %d on, which the log no longer keeps: it catches up", c.key.folder, c.key.container, seq)
 }
 
+// ended is the refusal of a call once the copy ended.
+func (c *mirrorCopy) ended() error {
+	return connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
+}
+
 // busy is the refusal of a stream while the copy catches up.
 func (c *mirrorCopy) busy() error {
 	return connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s catches up from its owner", c.key.folder, c.key.container)
@@ -526,8 +544,8 @@ func (c *mirrorCopy) apply(h mirrorHello, op *pb.MirrorOp) (synced bool, err err
 	defer c.mu.Unlock()
 	pos := c.pos
 	switch {
-	case c.closed:
-		return false, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
+	case c.ctx.Err() != nil:
+		return false, c.ended()
 	case c.catching:
 		return false, c.busy()
 	case !changingCall(op.GetCall()):
@@ -644,9 +662,11 @@ func (c *copyApplier) releaseAll() error {
 	return errors.Join(errs...)
 }
 
-// close ends the copy's catch-up, if one runs, syncs the copy, if it is
-// dirty, and saves it clean, and closes it.
+// close ends the copy, and its catch-up, if one runs, and once that has
+// returned, syncs the copy, if it is dirty, and saves it clean, and closes
+// it.
 func (c *mirrorCopy) close() error {
+	c.end()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -654,7 +674,6 @@ func (c *mirrorCopy) close() error {
 	}
 	c.closed = true
 	if c.catching {
-		c.stopCatchUp()
 		caughtUp := c.caughtUp
 		c.mu.Unlock()
 		<-caughtUp

@@ -139,11 +139,14 @@ func openCopyFile(root *os.Root, p string) (*os.File, error) {
 }
 
 // hashBlocks sends the SHA-256 of each block of f, in order, to send, in
-// batches of blocksBatch.
-func hashBlocks(f *os.File, send func([][]byte) error) error {
+// batches of blocksBatch, until ctx ends.
+func hashBlocks(ctx context.Context, f *os.File, send func([][]byte) error) error {
 	buf := make([]byte, catchUpBlockBytes)
 	var batch [][]byte
 	for at := int64(0); ; at += catchUpBlockBytes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		n, err := f.ReadAt(buf, at)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
@@ -453,6 +456,9 @@ func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
 func (c *comparison) walk() (map[string]copyEntry, error) {
 	out := map[string]copyEntry{}
 	err := fs.WalkDir(c.root.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			err = c.ctx.Err()
+		}
 		if err != nil || p == "." {
 			return err
 		}
@@ -495,6 +501,9 @@ func (c *comparison) removeUnwanted(ours map[string]copyEntry, theirs map[string
 	}
 	removed := 0
 	for p := range ours {
+		if err := c.ctx.Err(); err != nil {
+			return 0, err
+		}
 		switch {
 		case underAny(p, gone):
 			delete(ours, p)
@@ -655,6 +664,9 @@ func (c *comparison) copyBlocks(f *os.File, e *pb.MirrorEntry, theirs [][]byte, 
 	copied := 0
 	buf := make([]byte, catchUpBlockBytes)
 	for block := uint64(0); block*catchUpBlockBytes < e.GetSize(); block++ {
+		if err := c.ctx.Err(); err != nil {
+			return 0, err
+		}
 		at := int64(block) * catchUpBlockBytes
 		if block < uint64(len(theirs)) && uint64(at) < size {
 			n, err := f.ReadAt(buf, at)
@@ -795,7 +807,7 @@ func (s *MirrorServer) Blocks(ctx context.Context, req *pb.MirrorServiceBlocksRe
 		return err
 	}
 	defer f.Close()
-	return hashBlocks(f, func(sums [][]byte) error {
+	return hashBlocks(ctx, f, func(sums [][]byte) error {
 		return stream.Send(&pb.MirrorServiceBlocksResponse{Sha256: sums})
 	})
 }
@@ -913,11 +925,11 @@ func positionOf(held *pb.MirrorHold) (copyPosition, error) {
 }
 
 // startCatchUp starts c's catch-up from its owner (runCatchUp), unless one
-// runs, or c is closed.
+// runs, or c ended. It ends as c does.
 func (s *MirrorServer) startCatchUp(c *mirrorCopy) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.catching {
+	if c.ctx.Err() != nil || c.catching {
 		return
 	}
 	addr, ok := s.cfg.AddressOf(c.owner)
@@ -926,13 +938,12 @@ func (s *MirrorServer) startCatchUp(c *mirrorCopy) {
 		return
 	}
 	from := newMirrorClient(s.cfg.H3, "https://"+addr)
-	ctx, cancel := context.WithCancel(transport.WithPeer(s.catchUps, c.owner))
+	ctx := transport.WithPeer(c.ctx, c.owner)
 	caughtUp := make(chan struct{})
-	c.catching, c.stopCatchUp, c.caughtUp = true, cancel, caughtUp
+	c.catching, c.caughtUp = true, caughtUp
 	c.catchingUp.Store(true)
 	go func() {
 		defer close(caughtUp)
-		defer cancel()
 		c.runCatchUp(ctx, from)
 	}()
 }
@@ -950,7 +961,7 @@ func (c *mirrorCopy) runCatchUp(ctx context.Context, from pbconnect.MirrorServic
 	case err == nil:
 		c.failed = ""
 		c.log.Info("storage: a Synced folder's copy caught up with its owner's", "seq", c.pos.seq)
-	case !c.closed:
+	case c.ctx.Err() == nil:
 		c.catchUpFailed(err)
 	}
 }
@@ -998,7 +1009,7 @@ func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceCl
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.ctx.Err() != nil {
 		return errors.New("storage: the copy closed as it caught up")
 	}
 	if err := c.place.save(pos); err != nil {

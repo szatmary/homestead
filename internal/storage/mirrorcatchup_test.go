@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -426,12 +427,18 @@ func (m *catchUpTest) keepCopy(t *testing.T) (*MirrorServer, string) {
 // runs it: after another, as after a restart. It keeps time by clk.
 func (m *catchUpTest) behindServer(t *testing.T, clk clock.Clock) *MirrorServer {
 	t.Helper()
+	return m.behindServerVia(t, clk, m.behind.h3Client())
+}
+
+// behindServerVia is behindServer, whose server calls the owner through h3.
+func (m *catchUpTest) behindServerVia(t *testing.T, clk clock.Clock, h3 *http.Client) *MirrorServer {
+	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.behind.dir, Self: m.behind.id,
 		Claim: func(container string, _ time.Time) error {
 			return os.MkdirAll(nodefiles.SyncedDir(m.behind.dir, container), 0o700)
 		},
-		H3:        m.behind.h3Client(),
+		H3:        h3,
 		AddressOf: func(id uuid.UUID) (string, bool) { return m.port.addr, id == m.owner.id },
 		Clock:     clk,
 		Log:       slog.New(slog.DiscardHandler),
@@ -556,6 +563,107 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 		return len(ps) == 1 && !ps[0].Differs && !ps[0].CatchingUp && ps[0].Applied == m.folder.log.last()
 	})
 	wantSameTree(t, m.ownerDir(), nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath))
+}
+
+// stuckReads is a transport whose Reads of a MirrorService wait until
+// release is closed, whatever their context does: a catch-up blocked in
+// one can't end before then. stuck is closed as the first comes.
+type stuckReads struct {
+	next           http.RoundTripper
+	stuck, release chan struct{}
+	once           *sync.Once
+}
+
+func (s stuckReads) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == pbconnect.MirrorServiceReadProcedure {
+		s.once.Do(func() { close(s.stuck) })
+		<-s.release
+	}
+	return s.next.RoundTrip(req)
+}
+
+// A view that no longer lists a copy whose catch-up can't end at once
+// returns without waiting for it: the daemon sets views as it applies its
+// store's records. The copy closes once its catch-up returns.
+func TestSetViewDoesntWaitForACatchUp(t *testing.T) {
+	m := newCatchUpTest(t)
+	data := make([]byte, 2*catchUpBlockBytes)
+	_, _ = rand.NewChaCha8([32]byte{4}).Read(data)
+	writeFile(t, filepath.Join(m.ownerDir(), "db"), data, 0o600)
+	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	h3 := m.behind.h3Client()
+	reads := stuckReads{next: h3.Transport, stuck: make(chan struct{}), release: make(chan struct{}), once: &sync.Once{}}
+	h3.Transport = reads
+	s := m.behindServerVia(t, clock.Real(), h3)
+	m.stream(t, s)
+	select {
+	case <-reads.stuck:
+	case <-time.After(patience):
+		t.Fatal("the catch-up never read a block")
+	}
+
+	set := make(chan struct{})
+	go func() {
+		defer close(set)
+		s.SetView(MirrorView{})
+	}()
+	select {
+	case <-set:
+	case <-time.After(time.Second):
+		t.Error("a view that drops a copy waits for its catch-up")
+	}
+	close(reads.release)
+	<-set
+	s.closing.Wait()
+	if _, err := readPosition(nodefiles.SyncedLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil {
+		t.Errorf("the copy's position once its catch-up returned: %v", err)
+	}
+}
+
+// A catch-up's loops that need no other node, and the hashing of a file a
+// copy that catches up asks for, end with their context: a copy closed
+// midway doesn't hash on to the end of a large file.
+func TestCatchUpLoopsEndWithTheirContext(t *testing.T) {
+	m := newCatchUpTest(t)
+	data := make([]byte, 3*catchUpBlockBytes)
+	_, _ = rand.NewChaCha8([32]byte{5}).Read(data)
+	writeFile(t, filepath.Join(m.copyDir, "db"), data, 0o600)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	from, _ := m.from(t)
+	c := m.comparison(ctx, from)
+
+	f, err := m.copy.Open("db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sent := 0
+	if err := hashBlocks(ctx, f, func(sums [][]byte) error { sent += len(sums); return nil }); !errors.Is(err, context.Canceled) || sent != 0 {
+		t.Errorf("hashing with its context ended = %v, %d blocks hashed; want context.Canceled, none", err, sent)
+	}
+	var theirs [][]byte
+	if err := hashBlocks(t.Context(), f, func(sums [][]byte) error { theirs = append(theirs, sums...); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rw, err := m.copy.OpenFile("db", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+	entry := &pb.MirrorEntry{Path: "db", Size: uint64(len(data))}
+	if _, err := c.copyBlocks(rw, entry, theirs, uint64(len(data))); !errors.Is(err, context.Canceled) {
+		t.Errorf("comparing blocks with the context ended = %v, want context.Canceled", err)
+	}
+	if _, err := c.walk(); !errors.Is(err, context.Canceled) {
+		t.Errorf("walking the copy with the context ended = %v, want context.Canceled", err)
+	}
+	if _, err := c.removeUnwanted(map[string]copyEntry{"db": {mode: syscall.S_IFREG | 0o600}}, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("removing what the owner lacks with the context ended = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.copyDir, "db")); err != nil {
+		t.Errorf("the removal went on with its context ended: %v", err)
+	}
 }
 
 // Final passes whose hold runs out three times in a row, as the owner's

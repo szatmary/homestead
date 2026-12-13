@@ -80,9 +80,11 @@ func (m *mirrorTest) startServer(t *testing.T) {
 	m.port = m.cluster.serveMirror(t, m.mirror, m.server)
 }
 
-// setOwner sets the mirror's view: owner owns the folder at m.gen.
+// setOwner sets the mirror's view: owner owns the folder at m.gen. It
+// returns once a copy the view no longer lists is closed.
 func (m *mirrorTest) setOwner(owner *testNode) {
 	m.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: m.gen, Folders: []string{mirroredPath}}})
+	m.server.closing.Wait()
 }
 
 // copyDir is the mirror's copy of the folder.

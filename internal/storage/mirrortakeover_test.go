@@ -93,9 +93,11 @@ func (m *moveTest) other(n *moveNode) *moveNode {
 	return m.a
 }
 
-// view sets n's view of the folder: owner owns it at generation.
+// view sets n's view of the folder: owner owns it at generation. It
+// returns once a copy the view no longer lists is closed.
 func (m *moveTest) view(n, owner *moveNode, generation uint64) {
 	n.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: generation, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.a.id, m.b.id}}})
+	n.server.closing.Wait()
 }
 
 // previousOwner is what a node's mount names as the folder's previous
