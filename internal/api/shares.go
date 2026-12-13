@@ -21,8 +21,8 @@ import (
 type sharesService struct {
 	node Node
 	// checkFolder has node check that path, a folder there, can be a
-	// share's, and says why not in a few words.
-	checkFolder func(ctx context.Context, node uuid.UUID, path string) error
+	// share's, read only or not, and says why not in a few words.
+	checkFolder func(ctx context.Context, node uuid.UUID, path string, readOnly bool) error
 	// browseFolder has node list the folders in path, a folder there, and
 	// says why it didn't in a few words.
 	browseFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
@@ -55,9 +55,10 @@ func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRe
 // the node is an approved member, are checked before the folder, so that
 // either is told at once, and again under the node's write lock, with the
 // write. An edit that keeps the share's node and folder doesn't check the
-// folder again, so a share is renamed while its node is offline.
+// folder again, so a share is renamed while its node is offline, unless it
+// makes a read-only share writable: the folder was checked to be read alone.
 func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveRequest) (*pb.SharesServiceSaveResponse, error) {
-	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath()}
+	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath(), ReadOnly: req.GetReadOnly()}
 	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckPath(rec.Path)} {
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
@@ -68,7 +69,7 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		return nil, err
 	}
 	id, editing := req.GetId(), req.GetId() != ""
-	moved := true // the share is new, or its node or folder changes
+	check := true // the share is new, its node or folder changes, or it turns writable
 	if editing {
 		r, ok, err := s.node.Store().Get(records.ShareKey(id))
 		if err != nil {
@@ -81,15 +82,15 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 		if err != nil {
 			return nil, err
 		}
-		moved = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path
+		check = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path || before.GetReadOnly() && !rec.ReadOnly
 	} else {
 		id = uuid.NewString()
 	}
 	if err := s.nameFree(id, rec.Name); err != nil {
 		return nil, err
 	}
-	if moved {
-		if err := s.checkFolder(ctx, node, rec.Path); err != nil {
+	if check {
+		if err := s.checkFolder(ctx, node, rec.Path, rec.ReadOnly); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 		}
 	}
@@ -222,7 +223,7 @@ func sharesView(st *store.Store, ws []records.Workload, nodes map[string]*pb.Nod
 		out[i] = &pb.Share{
 			Id: sh.ID, Name: sh.GetName(), NodeId: sh.GetNodeId(), NodeName: nodes[sh.GetNodeId()].GetName(),
 			NodeRemoved: nodes[sh.GetNodeId()].GetState() == pb.NodeState_NODE_STATE_REMOVED, Path: sh.GetPath(),
-			UsedBy: users[sh.ID], Problems: ps,
+			ReadOnly: sh.GetReadOnly(), UsedBy: users[sh.ID], Problems: ps,
 		}
 	}
 	slices.SortFunc(out, func(a, b *pb.Share) int {

@@ -20,14 +20,18 @@ import (
 // folderChecker stands in for the check of a share's folder on its node:
 // it records each folder it checks, and answers with err.
 type folderChecker struct {
-	checked []string // node:path
+	checked []string // node:path, and " read only" for a read-only share's
 	err     error
 	during  func()   // run during each check, when set
 	listing []string // the folders a listing names: media, when nil
 }
 
-func (fc *folderChecker) check(_ context.Context, node uuid.UUID, path string) error {
-	fc.checked = append(fc.checked, node.String()+":"+path)
+func (fc *folderChecker) check(_ context.Context, node uuid.UUID, path string, readOnly bool) error {
+	checked := node.String() + ":" + path
+	if readOnly {
+		checked += " read only"
+	}
+	fc.checked = append(fc.checked, checked)
 	if fc.during != nil {
 		fc.during()
 	}
@@ -313,6 +317,66 @@ func TestSaveChecksTheFolderOnlyWhenItChanges(t *testing.T) {
 		change(moved)
 		_, err := s.Save(t.Context(), moved)
 		wantCode(t, "Save of another "+what, err, connect.CodeFailedPrecondition, "hub1 is offline")
+	}
+}
+
+// A read-only share's folder is checked to be read alone; the share is
+// stored read only, and the view says so.
+func TestSaveChecksAReadOnlyShareToBeRead(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	req := media(hub)
+	req.ReadOnly = true
+	id := save(t, s, req)
+	if want := []string{hub.String() + ":/srv/media read only"}; !slices.Equal(checker.checked, want) {
+		t.Errorf("checked %v, want %v", checker.checked, want)
+	}
+	if stored := n.storedShare(t, id); !stored.GetReadOnly() {
+		t.Errorf("stored %v, want it read only", stored)
+	}
+	view, err := n.service(t).view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.GetShares(); len(got) != 1 || !got[0].GetReadOnly() {
+		t.Errorf("the view's shares = %v, want Media, read only", got)
+	}
+}
+
+// An edit that makes a read-only share writable checks its folder again,
+// to be written in, though its node and folder stay: one Homestead can't
+// write in stays read only. Making a share read only, or renaming a
+// read-only one, checks nothing.
+func TestSaveChecksAShareMadeWritable(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	req := media(hub)
+	req.ReadOnly = true
+	id := save(t, s, req)
+	checker.err = errors.New("Homestead can't write there")
+	renamed := media(hub)
+	renamed.Id, renamed.Name, renamed.ReadOnly = id, "Films", true
+	save(t, s, renamed)
+	writable := media(hub)
+	writable.Id = id
+	_, err := s.Save(t.Context(), writable)
+	wantCode(t, "Save of the share made writable", err, connect.CodeFailedPrecondition, "Homestead can't write there")
+	if want := []string{hub.String() + ":/srv/media read only", hub.String() + ":/srv/media"}; !slices.Equal(checker.checked, want) {
+		t.Errorf("checked %v, want %v", checker.checked, want)
+	}
+	if stored := n.storedShare(t, id); !stored.GetReadOnly() || stored.GetName() != "Films" {
+		t.Errorf("stored %v, want Films, still read only", stored)
+	}
+
+	checker.err = nil
+	save(t, s, writable)
+	if stored := n.storedShare(t, id); stored.GetReadOnly() {
+		t.Errorf("stored %v, want it writable once its folder passed", stored)
+	}
+	checker.err = errors.New("hub1 is offline")
+	readOnly := media(hub)
+	readOnly.Id, readOnly.ReadOnly = id, true
+	save(t, s, readOnly)
+	if len(checker.checked) != 3 {
+		t.Errorf("checked %v, want no check as the share turned read only", checker.checked)
 	}
 }
 

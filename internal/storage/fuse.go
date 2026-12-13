@@ -45,18 +45,31 @@ var errNotLinux = errors.New("storage: folders mount only on Linux")
 // seen within it.
 const sharedEntryTimeout = time.Second
 
-// mountFUSE mounts files at dir, an empty folder, nosuid and nodev, and
-// serves it until it is unmounted. A shared folder, which other nodes change
-// too, has its names kept only for sharedEntryTimeout. go-fuse's own
-// complaints go to log.
-func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
+// mountOptions are how a folder is mounted.
+type mountOptions struct {
+	shared   bool // other nodes change the folder too
+	readOnly bool // the kernel refuses every change
+}
+
+// mountFUSE mounts files at dir, an empty folder, nosuid and nodev, as opts
+// says, and serves it until it is unmounted. A shared folder, which other
+// nodes change too, has its names kept only for sharedEntryTimeout. A
+// read-only one is mounted ro, which a bind of a folder in it keeps.
+// go-fuse's own complaints go to log.
+func mountFUSE(dir string, files fileServer, opts mountOptions, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errNotLinux
 	}
 	logger := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	attrTimeout, entryTimeout := time.Duration(0), time.Hour
-	if shared {
+	if opts.shared {
 		entryTimeout = sharedEntryTimeout
+	}
+	// fusermount3 mounts nosuid and nodev for any account but root; asked
+	// for, a mount is so for root too.
+	mountFlags := []string{"nosuid", "nodev"}
+	if opts.readOnly {
+		mountFlags = append(mountFlags, "ro")
 	}
 	options := &fs.Options{
 		AttrTimeout:     &attrTimeout,
@@ -68,13 +81,11 @@ func mountFUSE(dir string, files fileServer, shared bool, log *slog.Logger) (*fu
 			DisableXAttrs: true,
 			FsName:        "homestead",
 			Name:          "homestead",
-			// fusermount3 mounts so for any account but root; asked for,
-			// a mount is so for root too.
-			Options: []string{"nosuid", "nodev"},
-			Logger:  logger,
+			Options:       mountFlags,
+			Logger:        logger,
 		},
 	}
-	server, err := fs.Mount(dir, &fsNode{files: files, shared: shared}, options)
+	server, err := fs.Mount(dir, &fsNode{files: files, shared: opts.shared}, options)
 	if err != nil {
 		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
 	}

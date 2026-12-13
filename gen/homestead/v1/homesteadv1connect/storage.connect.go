@@ -108,6 +108,10 @@ type ShareServiceClient interface {
 	// only those of the calls the caller awaits, and of those numbered after
 	// the latest it has heard of, however long one of them runs.
 	//
+	// In a read-only share, every call but those that only read, an OPEN
+	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
+	// refused, as EROFS, its errno, and changes nothing.
+	//
 	//   Refusal                                                Code
 	//   the call has no number, or awaits one not numbered     InvalidArgument
 	//     below it
@@ -118,8 +122,9 @@ type ShareServiceClient interface {
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory
-	// where Homestead keeps its own files, nor /dev, and the homestead account
-	// can make and remove a file in it.
+	// where Homestead keeps its own files, nor /dev, which the homestead
+	// account can list, and, unless the share is read only, make and remove a
+	// file in.
 	//
 	// Only a node that may lead calls it, as a share is saved on the leader.
 	//
@@ -131,7 +136,8 @@ type ShareServiceClient interface {
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 	// Browse lists the folders in a folder on this node, for the folder
 	// picker of a share, each with whether it can be a share's folder, by
-	// Check's rule, and whether it can be listed in turn. It reads the names
+	// Check's rule, read only alone, or not at all, and whether it can be
+	// listed in turn. It reads the names
 	// in the folder, never what is in a file, and tells whether the homestead
 	// account may read and write each folder from its permissions, making
 	// nothing. A folder that can't be listed is an answer, not an error: it
@@ -187,6 +193,10 @@ type ShareServiceHandler interface {
 	// only those of the calls the caller awaits, and of those numbered after
 	// the latest it has heard of, however long one of them runs.
 	//
+	// In a read-only share, every call but those that only read, an OPEN
+	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
+	// refused, as EROFS, its errno, and changes nothing.
+	//
 	//   Refusal                                                Code
 	//   the call has no number, or awaits one not numbered     InvalidArgument
 	//     below it
@@ -197,8 +207,9 @@ type ShareServiceHandler interface {
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory
-	// where Homestead keeps its own files, nor /dev, and the homestead account
-	// can make and remove a file in it.
+	// where Homestead keeps its own files, nor /dev, which the homestead
+	// account can list, and, unless the share is read only, make and remove a
+	// file in.
 	//
 	// Only a node that may lead calls it, as a share is saved on the leader.
 	//
@@ -210,7 +221,8 @@ type ShareServiceHandler interface {
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
 	// Browse lists the folders in a folder on this node, for the folder
 	// picker of a share, each with whether it can be a share's folder, by
-	// Check's rule, and whether it can be listed in turn. It reads the names
+	// Check's rule, read only alone, or not at all, and whether it can be
+	// listed in turn. It reads the names
 	// in the folder, never what is in a file, and tells whether the homestead
 	// account may read and write each folder from its permissions, making
 	// nothing. A folder that can't be listed is an answer, not an error: it

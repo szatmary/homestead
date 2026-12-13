@@ -313,7 +313,8 @@ func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
 }
 
 // A share's mount serves the share as it changes name or address, but not
-// once it is on another node, or in another folder on this one.
+// once it is on another node, or in another folder on this one, or turned
+// read only or writable.
 func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	local := func(folder string) *pb.StorageShare {
@@ -325,6 +326,8 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 	renamed.Name, renamed.NodeName, renamed.At = "Films", "hub2", &pb.StorageShare_Address{Address: "hub1.local:7444"}
 	moved := remoteFolder("/media", "").GetShare()
 	moved.NodeId = uuid.NewString()
+	readOnly := remoteFolder("/media", "").GetShare()
+	readOnly.ReadOnly = true
 	for _, tc := range []struct {
 		what     string
 		from, to *pb.StorageShare
@@ -334,6 +337,8 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 		{"another node", remoteFolder("/media", "").GetShare(), moved, false},
 		{"another folder on this node", local("/srv/media"), local("/srv/films"), false},
 		{"the share come to this node", remoteFolder("/media", "").GetShare(), local("/srv/media"), false},
+		{"the share turned read only", remoteFolder("/media", "").GetShare(), readOnly, false},
+		{"the share turned writable", readOnly, remoteFolder("/media", "").GetShare(), false},
 	} {
 		if got := c.newShareMount(tc.from).want(tc.to); got != tc.want {
 			t.Errorf("want of %s = %v, want %v", tc.what, got, tc.want)

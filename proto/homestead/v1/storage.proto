@@ -139,7 +139,11 @@ message FileStatfs {
 // changing its folder. So does a session's going unused, with no call
 // running, for longer than its node retries a call and waits between
 // keepalives, twice over: the node has given it up. A session's end closes
-// every file opened in it.
+// every file opened in it. A share turned read only, or writable, ends its
+// sessions too.
+//
+// A read-only share's folder is never changed: Call refuses every call that
+// would change it, whatever the caller asks (Call).
 service ShareService {
   // Open starts the caller's session of a share, and answers its ID. It
   // ends the caller's earlier session of the share, if any.
@@ -167,6 +171,10 @@ service ShareService {
   // only those of the calls the caller awaits, and of those numbered after
   // the latest it has heard of, however long one of them runs.
   //
+  // In a read-only share, every call but those that only read, an OPEN
+  // that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
+  // refused, as EROFS, its errno, and changes nothing.
+  //
   //   Refusal                                                Code
   //   the call has no number, or awaits one not numbered     InvalidArgument
   //     below it
@@ -177,8 +185,9 @@ service ShareService {
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
   // Check checks that a folder on this node can be a share's: it is a
   // folder, with its symbolic links resolved, that reaches no directory
-  // where Homestead keeps its own files, nor /dev, and the homestead account
-  // can make and remove a file in it.
+  // where Homestead keeps its own files, nor /dev, which the homestead
+  // account can list, and, unless the share is read only, make and remove a
+  // file in.
   //
   // Only a node that may lead calls it, as a share is saved on the leader.
   //
@@ -190,7 +199,8 @@ service ShareService {
   rpc Check(ShareServiceCheckRequest) returns (ShareServiceCheckResponse);
   // Browse lists the folders in a folder on this node, for the folder
   // picker of a share, each with whether it can be a share's folder, by
-  // Check's rule, and whether it can be listed in turn. It reads the names
+  // Check's rule, read only alone, or not at all, and whether it can be
+  // listed in turn. It reads the names
   // in the folder, never what is in a file, and tells whether the homestead
   // account may read and write each folder from its permissions, making
   // nothing. A folder that can't be listed is an answer, not an error: it
@@ -218,7 +228,7 @@ enum ShareFolderProblem {
   SHARE_FOLDER_PROBLEM_MISSING = 1; // nothing is at the path
   SHARE_FOLDER_PROBLEM_NOT_A_FOLDER = 2; // something other than a folder is
   SHARE_FOLDER_PROBLEM_CANT_READ = 3; // the homestead account can't open the folder
-  SHARE_FOLDER_PROBLEM_CANT_WRITE = 4; // the homestead account can't make and remove a file in it
+  SHARE_FOLDER_PROBLEM_CANT_WRITE = 4; // the homestead account can't make and remove a file in it, as a share that isn't read only needs
   SHARE_FOLDER_PROBLEM_HOMESTEAD = 5; // it is, holds, or lies inside a directory where Homestead keeps its own files
   SHARE_FOLDER_PROBLEM_DEVICES = 6; // it is /dev, or a folder inside it
 }
@@ -260,6 +270,7 @@ message ShareServiceCloseResponse {}
 
 message ShareServiceCheckRequest {
   string path = 1; // the folder on this node
+  bool read_only = 2; // the share is read only: the folder needn't be written in
 }
 
 message ShareServiceCheckResponse {}
@@ -273,7 +284,8 @@ message ShareServiceBrowseResponse {
   // HOMESTEAD or DEVICES; UNSPECIFIED when it is listed. A folder that
   // can't be listed has no other field set.
   ShareFolderProblem unlisted = 1;
-  ShareFolderProblem problem = 2; // why the folder can't be a share's; UNSPECIFIED if it can
+  ShareFolderProblem problem = 2; // why the folder can't be a share's: HOMESTEAD; UNSPECIFIED if it can
+  bool read_only = 5; // the folder can be a read-only share's alone: the homestead account may list it, not write in it
   repeated ShareBrowseFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
   bool more = 4; // it holds more folders than those listed
 }
@@ -281,7 +293,8 @@ message ShareServiceBrowseResponse {
 // ShareBrowseFolder is a folder in a folder that Browse lists.
 message ShareBrowseFolder {
   string name = 1;
-  ShareFolderProblem problem = 2; // why it can't be a share's: CANT_READ, CANT_WRITE, HOMESTEAD or DEVICES; UNSPECIFIED if it can
+  ShareFolderProblem problem = 2; // why it can't be a share's: CANT_READ, HOMESTEAD or DEVICES; UNSPECIFIED if it can
+  bool read_only = 4; // it can be a read-only share's alone, as read_only of ShareServiceBrowseResponse
   bool can_open = 3; // Browse lists it: the homestead account can read it, and it is not, nor lies inside, /dev or a directory where Homestead keeps its own files
 }
 
@@ -297,6 +310,7 @@ message StorageShare {
     string folder = 5; // the folder, on this node
     string address = 6; // the share's node's host:port
   }
+  bool read_only = 7; // mounted read only, and its node refuses every change
 }
 
 // StorageClientService is the storage-client's local socket, storage.sock in

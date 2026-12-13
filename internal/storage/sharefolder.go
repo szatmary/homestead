@@ -29,14 +29,16 @@ import (
 // it may not be, hold, or lie inside a directory where Homestead keeps its
 // own files, nor be /dev or lie inside it, which no container may be
 // given. A session serves the very directory checked, so no link swapped in
-// meanwhile changes which folder it serves.
+// meanwhile changes which folder it serves. A read-only share's folder is
+// opened read only (folder.readOnly), for a session and for the containers
+// on its own node alike: it refuses every change, whatever the caller asks.
 
 // The ways a folder can't be a share's.
 var (
 	errNoFolder   = errors.New("storage: nothing is at the folder's path")
 	errNotAFolder = errors.New("storage: the folder's path leads to no folder")
 	errCantRead   = errors.New("storage: the homestead account can't open the folder")
-	errCantWrite  = errors.New("storage: the homestead account can't make and remove a file in the folder")
+	errCantWrite  = errors.New("storage: the homestead account can't make and remove a file in the folder, as a share that isn't read only needs")
 	errHomestead  = errors.New("storage: the folder reaches a directory where Homestead keeps its own files")
 	errDevices    = errors.New("storage: the folder is /dev, or lies inside it")
 )
@@ -113,21 +115,26 @@ func reachError(err error) error {
 }
 
 // checkFolder returns nil if dir, a path on this node, can be a share's
-// folder: it opens, through its symbolic links, as a folder that no rule
-// refuses (openShareRoot), which the homestead account can list, and make
-// and remove a file in. Otherwise its error wraps the way the folder can't
-// be a share's, if it is one of them.
-func checkFolder(dir string, ownDirs []string) error {
+// folder, read only or not: it opens, through its symbolic links, as a
+// folder that no rule refuses (openShareRoot), which the homestead account
+// can list, and, unless the share is read only, make and remove a file in.
+// Otherwise its error wraps the way the folder can't be a share's, if it is
+// one of them.
+func checkFolder(dir string, ownDirs []string, readOnly bool) error {
 	root, err := openShareRoot(dir, ownDirs)
 	if err != nil {
 		return err
 	}
-	return errors.Join(checkUse(root), root.Close())
+	err = checkList(root)
+	if err == nil && !readOnly {
+		err = checkWrite(root)
+	}
+	return errors.Join(err, root.Close())
 }
 
-// checkUse returns nil if the homestead account can list the folder of
-// root, and make and remove a file in it.
-func checkUse(root *os.Root) error {
+// checkList returns nil if the homestead account can list the folder of
+// root.
+func checkList(root *os.Root) error {
 	d, err := root.Open(".")
 	if err != nil {
 		return reachError(err)
@@ -136,6 +143,12 @@ func checkUse(root *os.Root) error {
 	if err := errors.Join(ignoreEOF(err), d.Close()); err != nil {
 		return reachError(err)
 	}
+	return nil
+}
+
+// checkWrite returns nil if the homestead account can make and remove a
+// file in the folder of root.
+func checkWrite(root *os.Root) error {
 	name := ".homestead-check-" + rand.Text()
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -154,14 +167,15 @@ func ignoreEOF(err error) error {
 	return err
 }
 
-// openShareFolder opens dir, a share's folder on this node, to serve, once
-// it passes openShareRoot: the folder served is the directory checked.
-func openShareFolder(dir string, ownDirs []string, handles *handleSource) (*folder, error) {
+// openShareFolder opens dir, a share's folder on this node, to serve, read
+// only or not, once it passes openShareRoot: the folder served is the
+// directory checked.
+func openShareFolder(dir string, ownDirs []string, handles *handleSource, readOnly bool) (*folder, error) {
 	root, err := openShareRoot(dir, ownDirs)
 	if err != nil {
 		return nil, err
 	}
-	return newFolder(root, handles)
+	return newFolder(root, handles, readOnly)
 }
 
 // folderProblem is err, an error of a share's folder on node, by name, in a
@@ -223,25 +237,25 @@ func refusedFolder(err error) error {
 	return nil
 }
 
-// CheckFolder checks that dir, a folder on this node, can be a share's, and
-// returns why not in a few words for the page, which may name node, this
-// node, by name, wrapping the cause; nil if it can. ownDirs are the
-// directories where this node keeps its own files.
-func CheckFolder(node, dir string, ownDirs []string) error {
-	if err := checkFolder(dir, ownDirs); err != nil {
+// CheckFolder checks that dir, a folder on this node, can be a share's,
+// read only or not, and returns why not in a few words for the page, which
+// may name node, this node, by name, wrapping the cause; nil if it can.
+// ownDirs are the directories where this node keeps its own files.
+func CheckFolder(node, dir string, ownDirs []string, readOnly bool) error {
+	if err := checkFolder(dir, ownDirs, readOnly); err != nil {
 		return folderProblem(node, err, "can't check the folder")
 	}
 	return nil
 }
 
 // CheckRemoteFolder has node id, called node, at addr, host:port, check that
-// dir, a folder there, can be a share's, over h, a NodeH3Client, within
-// ctx, and returns why not in a few words for the page, wrapping the cause;
-// nil if it can. A node that doesn't answer before ctx's deadline, as one
-// whose disk spins up, didn't answer; one that is away fails its QUIC
-// handshake sooner, and is offline (unreached).
-func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, addr, dir string) error {
-	_, err := NewShareClient(h, "https://"+addr).Check(transport.WithPeer(ctx, id), &pb.ShareServiceCheckRequest{Path: dir})
+// dir, a folder there, can be a share's, read only or not, over h, a
+// NodeH3Client, within ctx, and returns why not in a few words for the
+// page, wrapping the cause; nil if it can. A node that doesn't answer
+// before ctx's deadline, as one whose disk spins up, didn't answer; one
+// that is away fails its QUIC handshake sooner, and is offline (unreached).
+func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, addr, dir string, readOnly bool) error {
+	_, err := NewShareClient(h, "https://"+addr).Check(transport.WithPeer(ctx, id), &pb.ShareServiceCheckRequest{Path: dir, ReadOnly: readOnly})
 	if err == nil {
 		return nil
 	}

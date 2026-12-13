@@ -3614,9 +3614,10 @@ type SharesServiceBrowseResponse struct {
 	// on hub1"; empty when it lists it. A folder it can't list has no other
 	// field set.
 	Unlisted      string           `protobuf:"bytes,1,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
-	Problem       string           `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"` // why the folder can't be a share's, in a few words; empty if it can
-	Folders       []*BrowsedFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"` // its first folders, sorted by name, in any case: at most 1000
-	More          bool             `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`      // it holds more folders than those listed
+	Problem       string           `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                    // why the folder can't be a share's, in a few words; empty if it can
+	ReadOnly      bool             `protobuf:"varint,5,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the folder can be a read-only share's alone: the node can list it, not write in it
+	Folders       []*BrowsedFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`                    // its first folders, sorted by name, in any case: at most 1000
+	More          bool             `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`                         // it holds more folders than those listed
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3665,6 +3666,13 @@ func (x *SharesServiceBrowseResponse) GetProblem() string {
 	return ""
 }
 
+func (x *SharesServiceBrowseResponse) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
 func (x *SharesServiceBrowseResponse) GetFolders() []*BrowsedFolder {
 	if x != nil {
 		return x.Folders
@@ -3683,8 +3691,9 @@ func (x *SharesServiceBrowseResponse) GetMore() bool {
 type BrowsedFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                 // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
-	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"` // the picker may go into it: the node can list it
+	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                    // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
+	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // it can be a read-only share's alone, as read_only of SharesServiceBrowseResponse
+	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`    // the picker may go into it: the node can list it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3733,6 +3742,13 @@ func (x *BrowsedFolder) GetProblem() string {
 	return ""
 }
 
+func (x *BrowsedFolder) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
 func (x *BrowsedFolder) GetCanOpen() bool {
 	if x != nil {
 		return x.CanOpen
@@ -3742,10 +3758,11 @@ func (x *BrowsedFolder) GetCanOpen() bool {
 
 type SharesServiceSaveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                       // the share to change; empty for a new one
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                   // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
-	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node the folder is on, an approved member
-	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                   // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                              // the share to change; empty for a new one
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                          // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
+	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`        // the node the folder is on, an approved member
+	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                          // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
+	ReadOnly      bool                   `protobuf:"varint,9,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // containers only read the folder: its node refuses every change
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3806,6 +3823,13 @@ func (x *SharesServiceSaveRequest) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *SharesServiceSaveRequest) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 type SharesServiceSaveResponse struct {
@@ -5103,6 +5127,7 @@ type Share struct {
 	NodeName      string                 `protobuf:"bytes,9,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`            // empty for a node removed, or one the store holds no record of
 	NodeRemoved   bool                   `protobuf:"varint,11,opt,name=node_removed,json=nodeRemoved,proto3" json:"node_removed,omitempty"` // the node was removed: its containers wait
 	Path          string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                                   // the folder on that node
+	ReadOnly      bool                   `protobuf:"varint,12,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`          // containers only read the folder
 	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                  // the containers whose Remote folders use it, sorted
 	Problems      []*ShareProblem        `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`                            // the connected nodes that use it and can't now, ordered by node name
 	unknownFields protoimpl.UnknownFields
@@ -5179,6 +5204,13 @@ func (x *Share) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *Share) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 func (x *Share) GetUsedBy() []string {
@@ -6356,21 +6388,24 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"I\n" +
 	"\x1aSharesServiceBrowseRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\x9e\x01\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xbb\x01\n" +
 	"\x1bSharesServiceBrowseResponse\x12\x1a\n" +
 	"\bunlisted\x18\x01 \x01(\tR\bunlisted\x12\x18\n" +
-	"\aproblem\x18\x02 \x01(\tR\aproblem\x125\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\x12\x1b\n" +
+	"\tread_only\x18\x05 \x01(\bR\breadOnly\x125\n" +
 	"\afolders\x18\x03 \x03(\v2\x1b.homestead.v1.BrowsedFolderR\afolders\x12\x12\n" +
-	"\x04more\x18\x04 \x01(\bR\x04more\"X\n" +
+	"\x04more\x18\x04 \x01(\bR\x04more\"u\n" +
 	"\rBrowsedFolder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aproblem\x18\x02 \x01(\tR\aproblem\x12\x19\n" +
-	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\x91\x01\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\x12\x1b\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\x12\x19\n" +
+	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xae\x01\n" +
 	"\x18SharesServiceSaveRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x03\x10\aR\amachineR\x05shareR\x04userR\bpassword\"+\n" +
+	"\x04path\x18\b \x01(\tR\x04path\x12\x1b\n" +
+	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x03\x10\aR\amachineR\x05shareR\x04userR\bpassword\"+\n" +
 	"\x19SharesServiceSaveResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\",\n" +
 	"\x1aSharesServiceRemoveRequest\x12\x0e\n" +
@@ -6462,7 +6497,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"~\n" +
 	"\rWorkloadsView\x124\n" +
 	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\x12+\n" +
-	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\x85\x02\n" +
+	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\xa2\x02\n" +
 	"\x05Share\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
@@ -6470,7 +6505,8 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\tnode_name\x18\t \x01(\tR\bnodeName\x12!\n" +
 	"\fnode_removed\x18\v \x01(\bR\vnodeRemoved\x12\x12\n" +
 	"\x04path\x18\n" +
-	" \x01(\tR\x04path\x12\x17\n" +
+	" \x01(\tR\x04path\x12\x1b\n" +
+	"\tread_only\x18\f \x01(\bR\breadOnly\x12\x17\n" +
 	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x126\n" +
 	"\bproblems\x18\a \x03(\v2\x1a.homestead.v1.ShareProblemR\bproblemsJ\x04\b\x03\x10\x06R\amachineR\x05shareR\x04user\"^\n" +
 	"\fShareProblem\x12\x17\n" +

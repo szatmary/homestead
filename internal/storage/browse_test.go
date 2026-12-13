@@ -23,7 +23,6 @@ const (
 	noProblem = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 	ownFolder = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD
 	cantRead  = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ
-	cantWrite = pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE
 )
 
 // browseTree makes a folder holding folders A, b and c, a file, a link to
@@ -60,15 +59,16 @@ func browse(t *testing.T, dir string, own ...string) *pb.ShareServiceBrowseRespo
 
 // row is a folder as Browse lists it.
 type row struct {
-	name    string
-	problem pb.ShareFolderProblem
-	canOpen bool
+	name     string
+	problem  pb.ShareFolderProblem
+	readOnly bool
+	canOpen  bool
 }
 
 func rows(resp *pb.ShareServiceBrowseResponse) []row {
 	out := make([]row, len(resp.GetFolders()))
 	for i, f := range resp.GetFolders() {
-		out[i] = row{f.GetName(), f.GetProblem(), f.GetCanOpen()}
+		out[i] = row{f.GetName(), f.GetProblem(), f.GetReadOnly(), f.GetCanOpen()}
 	}
 	return out
 }
@@ -80,18 +80,18 @@ func rows(resp *pb.ShareServiceBrowseResponse) []row {
 func TestBrowseListsFoldersOnly(t *testing.T) {
 	folder, dataDir := browseTree(t)
 	resp := browse(t, folder, dataDir)
-	want := []row{{"A", noProblem, true}, {"b", noProblem, true}, {"c", noProblem, true}, {"outer", ownFolder, true}, {"toB", noProblem, true}}
+	want := []row{{"A", noProblem, false, true}, {"b", noProblem, false, true}, {"c", noProblem, false, true}, {"outer", ownFolder, false, true}, {"toB", noProblem, false, true}}
 	if got := rows(resp); !slices.Equal(got, want) || resp.GetUnlisted() != noProblem || resp.GetProblem() != ownFolder || resp.GetMore() {
 		t.Errorf("Browse of the folder = %v, %v; want %v", got, resp, want)
 	}
 	inner := browse(t, filepath.Dir(dataDir), dataDir)
-	if got := rows(inner); !slices.Equal(got, []row{{"homestead", ownFolder, false}}) || inner.GetProblem() != ownFolder {
+	if got := rows(inner); !slices.Equal(got, []row{{"homestead", ownFolder, false, false}}) || inner.GetProblem() != ownFolder {
 		t.Errorf("Browse of the folder that holds the data directory = %v, %v; want it listed, and the data directory not to be gone into", got, inner)
 	}
 }
 
-// A folder the homestead account can't write in can be gone into, not a
-// share's; one it can't read can't be either.
+// A folder the homestead account can't write in can be gone into, and be a
+// read-only share's; one it can't read can't be either.
 func TestBrowseSaysWhatTheAccountCantDo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes any folder: the test needs an account a folder shuts out")
@@ -103,12 +103,23 @@ func TestBrowseSaysWhatTheAccountCantDo(t *testing.T) {
 		}
 		t.Cleanup(func() { os.Chmod(filepath.Join(folder, name), 0o700) })
 	}
-	want := []row{{"locked", cantWrite, true}, {"unlisted", cantRead, false}}
+	want := []row{{"locked", noProblem, true, true}, {"unlisted", cantRead, false, false}}
 	if got := rows(browse(t, folder)); !slices.Equal(got, want) {
 		t.Errorf("Browse = %v, want %v", got, want)
 	}
-	if got := browse(t, filepath.Join(folder, "locked")); got.GetProblem() != cantWrite || got.GetUnlisted() != noProblem {
-		t.Errorf("Browse of the folder the account can't write in = %v, want it listed, can't write", got)
+	if got := browse(t, filepath.Join(folder, "locked")); got.GetProblem() != noProblem || !got.GetReadOnly() || got.GetUnlisted() != noProblem {
+		t.Errorf("Browse of the folder the account can't write in = %v, want it listed, read only", got)
+	}
+	if got := browse(t, folder); got.GetReadOnly() {
+		t.Errorf("Browse of a folder the account can write in = %v, want it not read only", got)
+	}
+	log := slog.New(slog.DiscardHandler)
+	page, err := BrowseFolder(t.Context(), "hub1", folder, nil, log)
+	if err != nil || len(page.GetFolders()) != 2 || !page.GetFolders()[0].GetReadOnly() || page.GetFolders()[0].GetProblem() != "" || page.GetFolders()[1].GetReadOnly() {
+		t.Errorf("BrowseFolder = %v, %v; want locked read only, with no problem, and unlisted not", page, err)
+	}
+	if page, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "locked"), nil, log); err != nil || !page.GetReadOnly() || page.GetProblem() != "" {
+		t.Errorf("BrowseFolder of the folder the account can't write in = %v, %v; want it read only, with no problem", page, err)
 	}
 }
 
@@ -156,7 +167,7 @@ func TestBrowseListsTheFoldersAmongManyFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []row{{"Apple", noProblem, true}, {"mango", noProblem, true}, {"zebra", noProblem, true}}
+	want := []row{{"Apple", noProblem, false, true}, {"mango", noProblem, false, true}, {"zebra", noProblem, false, true}}
 	if resp := browse(t, folder); !slices.Equal(rows(resp), want) || resp.GetMore() {
 		t.Errorf("Browse of 3000 files and 3 folders = %v, more %v; want %v", rows(resp), resp.GetMore(), want)
 	}
@@ -223,7 +234,7 @@ func TestBrowseJudgesTheFolderOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, err := listFolders(t.Context(), f, folder, slog.New(slog.DiscardHandler))
-	if err != nil || !slices.Equal(rows(resp), []row{{"films", noProblem, true}}) {
+	if err != nil || !slices.Equal(rows(resp), []row{{"films", noProblem, false, true}}) {
 		t.Errorf("the listing of a folder moved as it was listed = %v, %v; want the folder opened's films, which can be a share's", resp, err)
 	}
 }
@@ -238,7 +249,7 @@ func TestBrowseLeavesOutANameThatIsntUTF8(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(folder, "films"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := rows(browse(t, folder)); !slices.Equal(got, []row{{"films", noProblem, true}}) {
+	if got := rows(browse(t, folder)); !slices.Equal(got, []row{{"films", noProblem, false, true}}) {
 		t.Errorf("Browse lists %v, want only films", got)
 	}
 }

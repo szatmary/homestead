@@ -1418,9 +1418,10 @@ var (
 type SharesServiceClient interface {
 	// Save adds a share, or changes one, once the share's node has checked
 	// its folder: it is a folder, not one where Homestead keeps its own files
-	// nor /dev, and the homestead account can list it, and make and remove a
-	// file in it. An edit that keeps the node and the folder isn't checked
-	// again. Access: write. InvalidArgument for a field that breaks its
+	// nor /dev, and the homestead account can list it, and, unless the share
+	// is read only, make and remove a file in it. An edit that keeps the node
+	// and the folder isn't checked again, unless it makes a read-only share
+	// writable. Access: write. InvalidArgument for a field that breaks its
 	// rule; AlreadyExists for a name another share has, in any case; NotFound
 	// for an ID no share has; FailedPrecondition, with the reason in a few
 	// words, for a node that isn't an approved member, as "no such node",
@@ -1433,7 +1434,8 @@ type SharesServiceClient interface {
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
 	// Browse lists the folders in a folder on a node, for the folder picker
 	// of a share, each with why it can't be a share's folder, by Save's
-	// check, if it can't, and whether the picker may go into it. The node
+	// check, if it can't, or whether it can be a read-only share's alone, and
+	// whether the picker may go into it. The node
 	// reads the names in the folder, never what is in a file; a folder whose
 	// path breaks Save's rule is left out. A folder the node can't list is an
 	// answer, saying why, as "no such folder on hub1".
@@ -1454,9 +1456,10 @@ func NewSharesServiceClient(client *connect.Client) SharesServiceClient {
 type SharesServiceHandler interface {
 	// Save adds a share, or changes one, once the share's node has checked
 	// its folder: it is a folder, not one where Homestead keeps its own files
-	// nor /dev, and the homestead account can list it, and make and remove a
-	// file in it. An edit that keeps the node and the folder isn't checked
-	// again. Access: write. InvalidArgument for a field that breaks its
+	// nor /dev, and the homestead account can list it, and, unless the share
+	// is read only, make and remove a file in it. An edit that keeps the node
+	// and the folder isn't checked again, unless it makes a read-only share
+	// writable. Access: write. InvalidArgument for a field that breaks its
 	// rule; AlreadyExists for a name another share has, in any case; NotFound
 	// for an ID no share has; FailedPrecondition, with the reason in a few
 	// words, for a node that isn't an approved member, as "no such node",
@@ -1469,7 +1472,8 @@ type SharesServiceHandler interface {
 	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
 	// Browse lists the folders in a folder on a node, for the folder picker
 	// of a share, each with why it can't be a share's folder, by Save's
-	// check, if it can't, and whether the picker may go into it. The node
+	// check, if it can't, or whether it can be a read-only share's alone, and
+	// whether the picker may go into it. The node
 	// reads the names in the folder, never what is in a file; a folder whose
 	// path breaks Save's rule is left out. A folder the node can't list is an
 	// answer, saying why, as "no such folder on hub1".

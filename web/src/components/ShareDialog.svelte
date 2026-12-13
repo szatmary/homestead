@@ -1,9 +1,11 @@
 <!-- Adds a share, or edits one (public.proto, SharesService.Save): a name,
-     a node, and a folder on that node, which the node checks before the
-     cluster saves the share. A new share starts with no node chosen, and an
-     edit of a share whose node is no longer a member shows that node,
-     greyed: either way Save waits for a member node. Browse picks the
-     folder on the node chosen, once it is online (FolderPicker). -->
+     a node, a folder on that node, which the node checks before the
+     cluster saves the share, and whether it is read only. A new share
+     starts with no node chosen, and an edit of a share whose node is no
+     longer a member shows that node, greyed: either way Save waits for a
+     member node. Browse picks the folder on the node chosen, once it is
+     online (FolderPicker). A folder picked that Homestead can only read
+     ticks Read only, greyed, while it is the folder. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
@@ -37,6 +39,7 @@
       name: share?.name ?? "",
       nodeId: share?.nodeId ?? "",
       path: share?.path ?? "",
+      readOnly: share?.readOnly ?? false,
     })),
   );
   // The share the dialog edits, if its node is not a member.
@@ -46,6 +49,19 @@
   // The node the folder picker is open for, which stays its node until it
   // closes.
   let browsing = $state<HeldNode | null>(null);
+  // The folder last picked, on its node, if Homestead can only read it.
+  let picked = $state<{ nodeId: string; path: string } | null>(null);
+  // Whether the folder is one picked that Homestead can only read: the
+  // share can only be read only.
+  const cantWrite = $derived(picked !== null && picked.nodeId === fields.nodeId && picked.path === fields.path);
+
+  // Takes path, the folder picked on node nodeId, which Homestead can only
+  // read if readOnly: the share is read only then.
+  function pick(nodeId: string, path: string, readOnly: boolean): void {
+    fields.path = path;
+    picked = readOnly ? { nodeId, path } : null;
+    if (readOnly) fields.readOnly = true;
+  }
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -85,6 +101,16 @@
       </button>
     </div>
     {#if member && !member.connected}<p class="hint"><bdi>{member.name}</bdi> is offline</p>{/if}
+    <label>
+      <input
+        type="checkbox"
+        bind:checked={fields.readOnly}
+        disabled={call.running || cantWrite}
+        aria-describedby={cantWrite ? `${uid}-cant-write` : undefined}
+      />
+      Read only
+    </label>
+    {#if cantWrite}<p class="hint" id="{uid}-cant-write">Homestead can't write there</p>{/if}
   </form>
 
   {#snippet actions()}
@@ -96,12 +122,13 @@
 </CallDialog>
 
 {#if browsing}
+  {@const node = browsing}
   <FolderPicker
-    nodeId={browsing.id}
-    nodeName={browsing.name}
+    nodeId={node.id}
+    nodeName={node.name}
     start={fields.path}
     {shares}
-    onchoose={(path) => (fields.path = path)}
+    onchoose={(path, readOnly) => pick(node.id, path, readOnly)}
     onclose={() => (browsing = null)}
   />
 {/if}

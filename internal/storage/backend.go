@@ -126,10 +126,12 @@ func (o *openFiles[F]) takeAll() map[uint64]F {
 
 // folder serves the file operations of one folder on this node, confined to
 // it by an os.Root: no path reaches outside it, by .. or by a symbolic link.
+// A read-only folder refuses every call that would change it (changes).
 type folder struct {
-	root  *os.Root
-	dev   uint64 // the device of the folder's own file system
-	files *openFiles[*openFile]
+	root     *os.Root
+	dev      uint64 // the device of the folder's own file system
+	readOnly bool
+	files    *openFiles[*openFile]
 }
 
 // openFile is a file open in a folder. One opened to append is written at
@@ -141,23 +143,23 @@ type openFile struct {
 }
 
 // openFolder opens dir, a folder on this node, through its symbolic links,
-// to serve (newFolder).
+// to serve, read and written (newFolder).
 func openFolder(dir string, handles *handleSource) (*folder, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	return newFolder(root, handles)
+	return newFolder(root, handles, false)
 }
 
-// newFolder serves the directory of root, which it takes over: it closes
-// root if it fails.
-func newFolder(root *os.Root, handles *handleSource) (*folder, error) {
+// newFolder serves the directory of root, which it takes over, read only or
+// not: it closes root if it fails.
+func newFolder(root *os.Root, handles *handleSource, readOnly bool) (*folder, error) {
 	info, err := root.Stat(".")
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
-	return &folder{root: root, dev: deviceOf(info), files: newOpenFiles[*openFile](handles)}, nil
+	return &folder{root: root, dev: deviceOf(info), readOnly: readOnly, files: newOpenFiles[*openFile](handles)}, nil
 }
 
 // attrOf is the attributes of info, a file in the folder. A file on a file
@@ -196,8 +198,33 @@ func errnoOf(err error) syscall.Errno {
 	return syscall.EIO
 }
 
-// call runs req's operation in f.
+// errnoResponse is the answer of a call that fails with errno.
+func errnoResponse(errno syscall.Errno) *pb.FileCallResponse {
+	return &pb.FileCallResponse{Errno: uint32(errno)}
+}
+
+// changes reports whether req would change the folder, which a read-only
+// one refuses: any call but those that only read (readsOnly), an OPEN that
+// neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR. A call not
+// known changes it.
+func changes(req *pb.FileCallRequest) bool {
+	switch op := req.GetOp(); {
+	case readsOnly(op):
+		return false
+	case op == pb.FileOp_FILE_OP_OPEN:
+		return req.GetFlags().GetWrite() || req.GetFlags().GetTruncate()
+	case op == pb.FileOp_FILE_OP_RELEASE, op == pb.FileOp_FILE_OP_FSYNC, op == pb.FileOp_FILE_OP_FSYNCDIR:
+		return false
+	}
+	return true
+}
+
+// call runs req's operation in f. A read-only folder refuses one that
+// would change it with EROFS.
 func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	if f.readOnly && changes(req) {
+		return errnoResponse(syscall.EROFS)
+	}
 	resp := &pb.FileCallResponse{}
 	var err error
 	switch req.GetOp() {

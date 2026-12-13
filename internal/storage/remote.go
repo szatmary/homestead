@@ -359,10 +359,6 @@ func (r *remoteShare) awaiting(number uint64) []uint64 {
 	return awaiting
 }
 
-func errnoResponse(errno syscall.Errno) *pb.FileCallResponse {
-	return &pb.FileCallResponse{Errno: uint32(errno)}
-}
-
 // breakWith breaks the session, as problem says, unless it is broken
 // already or the share closed: every call waiting ends at once.
 func (r *remoteShare) breakWith(problem error) {

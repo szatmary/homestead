@@ -131,7 +131,7 @@ const (
 	ShareFolderProblem_SHARE_FOLDER_PROBLEM_MISSING      ShareFolderProblem = 1 // nothing is at the path
 	ShareFolderProblem_SHARE_FOLDER_PROBLEM_NOT_A_FOLDER ShareFolderProblem = 2 // something other than a folder is
 	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ    ShareFolderProblem = 3 // the homestead account can't open the folder
-	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE   ShareFolderProblem = 4 // the homestead account can't make and remove a file in it
+	ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE   ShareFolderProblem = 4 // the homestead account can't make and remove a file in it, as a share that isn't read only needs
 	ShareFolderProblem_SHARE_FOLDER_PROBLEM_HOMESTEAD    ShareFolderProblem = 5 // it is, holds, or lies inside a directory where Homestead keeps its own files
 	ShareFolderProblem_SHARE_FOLDER_PROBLEM_DEVICES      ShareFolderProblem = 6 // it is /dev, or a folder inside it
 )
@@ -1295,7 +1295,8 @@ func (*ShareServiceCloseResponse) Descriptor() ([]byte, []int) {
 
 type ShareServiceCheckRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // the folder on this node
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`                          // the folder on this node
+	ReadOnly      bool                   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the share is read only: the folder needn't be written in
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1335,6 +1336,13 @@ func (x *ShareServiceCheckRequest) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *ShareServiceCheckRequest) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 type ShareServiceCheckResponse struct {
@@ -1423,7 +1431,8 @@ type ShareServiceBrowseResponse struct {
 	// HOMESTEAD or DEVICES; UNSPECIFIED when it is listed. A folder that
 	// can't be listed has no other field set.
 	Unlisted      ShareFolderProblem   `protobuf:"varint,1,opt,name=unlisted,proto3,enum=homestead.v1.ShareFolderProblem" json:"unlisted,omitempty"`
-	Problem       ShareFolderProblem   `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why the folder can't be a share's; UNSPECIFIED if it can
+	Problem       ShareFolderProblem   `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why the folder can't be a share's: HOMESTEAD; UNSPECIFIED if it can
+	ReadOnly      bool                 `protobuf:"varint,5,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`                    // the folder can be a read-only share's alone: the homestead account may list it, not write in it
 	Folders       []*ShareBrowseFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`                                       // its first folders, sorted by name, in any case: at most 1000
 	More          bool                 `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`                                            // it holds more folders than those listed
 	unknownFields protoimpl.UnknownFields
@@ -1474,6 +1483,13 @@ func (x *ShareServiceBrowseResponse) GetProblem() ShareFolderProblem {
 	return ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 }
 
+func (x *ShareServiceBrowseResponse) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
 func (x *ShareServiceBrowseResponse) GetFolders() []*ShareBrowseFolder {
 	if x != nil {
 		return x.Folders
@@ -1492,7 +1508,8 @@ func (x *ShareServiceBrowseResponse) GetMore() bool {
 type ShareBrowseFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Problem       ShareFolderProblem     `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why it can't be a share's: CANT_READ, CANT_WRITE, HOMESTEAD or DEVICES; UNSPECIFIED if it can
+	Problem       ShareFolderProblem     `protobuf:"varint,2,opt,name=problem,proto3,enum=homestead.v1.ShareFolderProblem" json:"problem,omitempty"` // why it can't be a share's: CANT_READ, HOMESTEAD or DEVICES; UNSPECIFIED if it can
+	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`                    // it can be a read-only share's alone, as read_only of ShareServiceBrowseResponse
 	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`                       // Browse lists it: the homestead account can read it, and it is not, nor lies inside, /dev or a directory where Homestead keeps its own files
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1542,6 +1559,13 @@ func (x *ShareBrowseFolder) GetProblem() ShareFolderProblem {
 	return ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED
 }
 
+func (x *ShareBrowseFolder) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
 func (x *ShareBrowseFolder) GetCanOpen() bool {
 	if x != nil {
 		return x.CanOpen
@@ -1564,6 +1588,7 @@ type StorageShare struct {
 	//	*StorageShare_Folder
 	//	*StorageShare_Address
 	At            isStorageShare_At `protobuf_oneof:"at"`
+	ReadOnly      bool              `protobuf:"varint,7,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // mounted read only, and its node refuses every change
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1649,6 +1674,13 @@ func (x *StorageShare) GetAddress() string {
 		}
 	}
 	return ""
+}
+
+func (x *StorageShare) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 type isStorageShare_At interface {
@@ -2682,28 +2714,32 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x18ShareServiceCloseRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\"\x1b\n" +
-	"\x19ShareServiceCloseResponse\".\n" +
+	"\x19ShareServiceCloseResponse\"K\n" +
 	"\x18ShareServiceCheckRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\x1b\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1b\n" +
+	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\x1b\n" +
 	"\x19ShareServiceCheckResponse\"/\n" +
 	"\x19ShareServiceBrowseRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\xe5\x01\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\x82\x02\n" +
 	"\x1aShareServiceBrowseResponse\x12<\n" +
 	"\bunlisted\x18\x01 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\bunlisted\x12:\n" +
-	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x129\n" +
+	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1b\n" +
+	"\tread_only\x18\x05 \x01(\bR\breadOnly\x129\n" +
 	"\afolders\x18\x03 \x03(\v2\x1f.homestead.v1.ShareBrowseFolderR\afolders\x12\x12\n" +
-	"\x04more\x18\x04 \x01(\bR\x04more\"~\n" +
+	"\x04more\x18\x04 \x01(\bR\x04more\"\x9b\x01\n" +
 	"\x11ShareBrowseFolder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12:\n" +
-	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x19\n" +
-	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xa4\x01\n" +
+	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\x12\x1b\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\x12\x19\n" +
+	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xc1\x01\n" +
 	"\fStorageShare\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x04 \x01(\tR\bnodeName\x12\x18\n" +
 	"\x06folder\x18\x05 \x01(\tH\x00R\x06folder\x12\x1a\n" +
-	"\aaddress\x18\x06 \x01(\tH\x00R\aaddressB\x04\n" +
+	"\aaddress\x18\x06 \x01(\tH\x00R\aaddress\x12\x1b\n" +
+	"\tread_only\x18\a \x01(\bR\breadOnlyB\x04\n" +
 	"\x02at\"S\n" +
 	"\x1fStorageClientServiceHoldRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x12\n" +

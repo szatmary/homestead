@@ -43,11 +43,13 @@ var _ pbconnect.ShareServiceHandler = (*ShareServer)(nil)
 // ShareView is the shares this node keeps, by ID.
 type ShareView map[string]ServedShare
 
-// ServedShare is a share this node keeps: its folder, and the nodes that
-// may call it, those assigned a container whose file names it.
+// ServedShare is a share this node keeps: its folder, whether it is read
+// only, and the nodes that may call it, those assigned a container whose
+// file names it.
 type ServedShare struct {
-	Folder  string // absolute, on this node
-	Callers []uuid.UUID
+	Folder   string // absolute, on this node
+	ReadOnly bool   // every call that would change the folder is refused
+	Callers  []uuid.UUID
 }
 
 // NewShareServer returns the ShareService of this node, whose own files are
@@ -63,14 +65,15 @@ func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *s
 // SetView sets the shares this node keeps, which the server takes over: the
 // caller doesn't change it afterwards. It ends each session the view no
 // longer allows: of a share this node no longer keeps, or whose folder
-// changed, or of a node no longer among its callers.
+// changed, or that turned read only or writable, or of a node no longer
+// among its callers.
 func (s *ShareServer) SetView(v ShareView) {
 	s.mu.Lock()
 	s.view = v
 	var ended []*session
 	for id, byNode := range s.sessions {
 		for node, sess := range byNode {
-			if !s.allows(id, node, sess.path) {
+			if !s.allows(id, node, sess) {
 				ended = append(ended, sess)
 				s.forget(id, node)
 			}
@@ -80,11 +83,11 @@ func (s *ShareServer) SetView(v ShareView) {
 	s.end(ended)
 }
 
-// allows reports whether the view lets node use share id with its folder at
-// path. s.mu is held.
-func (s *ShareServer) allows(id string, node uuid.UUID, path string) bool {
+// allows reports whether the view lets node use share id in sess, its
+// folder as it was opened. s.mu is held.
+func (s *ShareServer) allows(id string, node uuid.UUID, sess *session) bool {
 	sh, ok := s.view[id]
-	return ok && sh.Folder == path && slices.Contains(sh.Callers, node)
+	return ok && sh.Folder == sess.path && sh.ReadOnly == sess.folder.readOnly && slices.Contains(sh.Callers, node)
 }
 
 // end closes the folder of each of sessions, and every file open in it,
@@ -117,13 +120,13 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, err
 	}
-	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles)
+	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly)
 	if err != nil {
 		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
 	}
 	sess := newSession(f, sh.Folder, s.abandonedAfter, func(sess *session) { s.giveUp(id, node, sess) })
 	s.mu.Lock()
-	if !s.allows(id, node, sess.path) {
+	if !s.allows(id, node, sess) {
 		s.mu.Unlock()
 		s.end([]*session{sess})
 		return nil, connect.Errorf(connect.CodeNotFound, "storage: share %s changed as its session opened", id)
@@ -216,13 +219,13 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 	return &pb.ShareServiceCallResponse{Result: result}, nil
 }
 
-// Check checks a folder for a share, as storage.proto states
-// (checkFolder), for a node that may lead.
+// Check checks a folder for a share, read only or not, as storage.proto
+// states (checkFolder), for a node that may lead.
 func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
 	if err := s.mayAsk(ctx, req.GetPath()); err != nil {
 		return nil, err
 	}
-	if err := checkFolder(req.GetPath(), s.ownDirs); err != nil {
+	if err := checkFolder(req.GetPath(), s.ownDirs, req.GetReadOnly()); err != nil {
 		return nil, folderRefusal(err)
 	}
 	return &pb.ShareServiceCheckResponse{}, nil
