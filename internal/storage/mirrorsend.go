@@ -389,9 +389,18 @@ func (f *mirroredFolder) problem() error {
 	return nil
 }
 
-// close stops the senders, saves the copy's position clean, unless the
-// folder broke (saveClean), and closes the log, the copy and its position.
+// maxDrain is the longest a Synced folder's close waits for the nodes
+// connected to apply its log's last call (drain).
+const maxDrain = 30 * time.Second
+
+// close waits for the nodes connected to apply the log's last call, unless
+// the folder broke (drain), stops the senders, saves the copy's position
+// clean, unless the folder broke (saveClean), and closes the log, the copy
+// and its position.
 func (f *mirroredFolder) close() error {
+	if f.problem() == nil {
+		f.drain(maxDrain)
+	}
 	f.stopSenders()
 	f.running.Wait()
 	var err error
@@ -399,6 +408,33 @@ func (f *mirroredFolder) close() error {
 		err = f.saveClean()
 	}
 	return errors.Join(err, f.log.close(), f.folder.close(), f.place.close())
+}
+
+// drain returns once every node whose stream is connected has applied the
+// log's last call, or after limit: as the container stops before its copy
+// moves, the node it moves to then holds each of its calls. A node not
+// connected isn't waited for.
+func (f *mirroredFolder) drain(limit time.Duration) {
+	last := f.log.last()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	for {
+		f.state.Lock()
+		changed, waiting := f.changed, false
+		for _, s := range f.senders {
+			waiting = waiting || s.connected && s.acked < last
+		}
+		f.state.Unlock()
+		if !waiting {
+			return
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			f.logger.Warn("storage: a Synced folder closes before every node connected to it applied its last call", "last", last, "waited", limit)
+			return
+		}
+	}
 }
 
 // saveClean saves the copy's position clean, at the log's last call, once

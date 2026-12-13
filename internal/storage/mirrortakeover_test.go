@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -287,5 +288,35 @@ func TestReturningOwnerCatchesUpByComparison(t *testing.T) {
 	logDir := nodefiles.SyncedLog(m.a.dir, mirroredContainer, mirroredPath)
 	if _, err := os.Stat(filepath.Join(logDir, mirrorLogFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a's log as owner is still there: %v", err)
+	}
+}
+
+// A planned move loses nothing: as the owner's container stops, its close
+// waits for the node the copy moves to to apply each of its calls, and that
+// node then starts with nothing left to take.
+func TestPlannedMoveLosesNothing(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	data := make([]byte, maxRead)
+	r := rand.NewChaCha8([32]byte{2})
+	for i := range 16 {
+		_, _ = r.Read(data)
+		mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	}
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	last := fa.log.last()
+	if err := closeA(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.b.server.Positions(); len(got) != 1 || got[0].Applied != last {
+		t.Fatalf("as a's folder closed, b's copy is at %+v, want a's last call, %d", got, last)
+	}
+
+	m.view(m.a, m.b, 2)
+	m.view(m.b, m.b, 2)
+	m.mustOpen(t, m.b, 2, true)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
+		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once alone", logs, listings)
 	}
 }
