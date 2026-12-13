@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strings"
 
@@ -29,7 +30,8 @@ type sharesService struct {
 
 // Browse has a node list the folders in a folder there, for a share's
 // folder picker, as public.proto states: the path is held to Save's rule,
-// and the node must be an approved member.
+// and the node must be an approved member. A folder whose path the rule
+// refuses is left out: it could be neither gone into nor chosen.
 func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRequest) (*pb.SharesServiceBrowseResponse, error) {
 	if err := shares.CheckPath(req.GetPath()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
@@ -42,6 +44,9 @@ func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRe
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	}
+	resp.Folders = slices.DeleteFunc(resp.Folders, func(f *pb.BrowsedFolder) bool {
+		return shares.CheckPath(path.Join(req.GetPath(), f.GetName())) != nil
+	})
 	return resp, nil
 }
 

@@ -22,7 +22,8 @@ import (
 type folderChecker struct {
 	checked []string // node:path
 	err     error
-	during  func() // run during each check, when set
+	during  func()   // run during each check, when set
+	listing []string // the folders a listing names: media, when nil
 }
 
 func (fc *folderChecker) check(_ context.Context, node uuid.UUID, path string) error {
@@ -51,7 +52,34 @@ func (fc *folderChecker) browse(_ context.Context, node uuid.UUID, path string) 
 	if fc.err != nil {
 		return nil, fc.err
 	}
-	return &pb.SharesServiceBrowseResponse{Folders: []*pb.BrowsedFolder{{Name: "media", CanOpen: true}}}, nil
+	listing := fc.listing
+	if listing == nil {
+		listing = []string{"media"}
+	}
+	resp := &pb.SharesServiceBrowseResponse{}
+	for _, name := range listing {
+		resp.Folders = append(resp.Folders, &pb.BrowsedFolder{Name: name, CanOpen: true})
+	}
+	return resp, nil
+}
+
+// Of the folders a node lists, Browse leaves out each whose path Save's
+// rule refuses: one that ends in a space, or has a control character in
+// it.
+func TestBrowseLeavesOutAFolderSaveRefuses(t *testing.T) {
+	_, s, checker, hub := sharesFixture(t)
+	checker.listing = []string{"films", "films ", "a\tb", "notes\u00a0"}
+	resp, err := s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range resp.GetFolders() {
+		names = append(names, f.GetName())
+	}
+	if !slices.Equal(names, []string{"films"}) {
+		t.Errorf("Browse lists %q, want only films", names)
+	}
 }
 
 // Browse has the node list the folder; it refuses a path that breaks

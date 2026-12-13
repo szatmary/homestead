@@ -1423,8 +1423,9 @@ type SharesServiceClient interface {
 	// Browse lists the folders in a folder on a node, for the folder picker
 	// of a share, each with why it can't be a share's folder, by Save's
 	// check, if it can't, and whether the picker may go into it. The node
-	// reads the names in the folder, never what is in a file. A folder the
-	// node can't list is an answer, saying why, as "no such folder on hub1".
+	// reads the names in the folder, never what is in a file; a folder whose
+	// path breaks Save's rule is left out. A folder the node can't list is an
+	// answer, saying why, as "no such folder on hub1".
 	// Access: write. InvalidArgument for a path that breaks Save's rule for
 	// one, or a node that isn't an approved member; FailedPrecondition, with
 	// the reason in a few words, when the node doesn't answer, as "hub1 is
@@ -1457,8 +1458,9 @@ type SharesServiceHandler interface {
 	// Browse lists the folders in a folder on a node, for the folder picker
 	// of a share, each with why it can't be a share's folder, by Save's
 	// check, if it can't, and whether the picker may go into it. The node
-	// reads the names in the folder, never what is in a file. A folder the
-	// node can't list is an answer, saying why, as "no such folder on hub1".
+	// reads the names in the folder, never what is in a file; a folder whose
+	// path breaks Save's rule is left out. A folder the node can't list is an
+	// answer, saying why, as "no such folder on hub1".
 	// Access: write. InvalidArgument for a path that breaks Save's rule for
 	// one, or a node that isn't an approved member; FailedPrecondition, with
 	// the reason in a few words, when the node doesn't answer, as "hub1 is
