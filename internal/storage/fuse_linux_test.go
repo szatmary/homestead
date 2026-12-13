@@ -35,19 +35,19 @@ func needFUSE(t *testing.T) {
 // returns the directory.
 func mountTest(t *testing.T, files fileServer) string {
 	t.Helper()
-	return mountAs(t, files, false)
+	return mountAs(t, files, mountOptions{})
 }
 
-// mountAs mounts files at a new directory until the end of the test, shared
-// as a Remote folder is, or not, and returns the directory.
-func mountAs(t *testing.T, files fileServer, shared bool) string {
+// mountAs mounts files at a new directory until the end of the test, as
+// opts says, and returns the directory.
+func mountAs(t *testing.T, files fileServer, opts mountOptions) string {
 	t.Helper()
 	needFUSE(t)
 	dir := filepath.Join(t.TempDir(), "mnt")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(dir, files, mountOptions{shared: shared}, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(dir, files, opts, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestWritesReachTheFolderAtOnce(t *testing.T) {
 // inode number as the kernel looks its name up again.
 func TestUnnumberedFilesFollowTheirNames(t *testing.T) {
 	f, _ := testFolder(t, 1)
-	mnt := mountAs(t, unnumbered{f}, true)
+	mnt := mountAs(t, unnumbered{f}, mountOptions{shared: sharedEntryTimeout})
 	at := func(name string) string { return filepath.Join(mnt, name) }
 	for name, text := range map[string]string{"log": "newest", "log.1": "older"} {
 		if err := os.WriteFile(at(name), []byte(text), 0o600); err != nil {
@@ -396,5 +396,139 @@ func TestFsyncReachesBackend(t *testing.T) {
 	}
 	if !files.made(pb.FileOp_FILE_OP_FSYNCDIR) {
 		t.Errorf("fsync of a folder returned before an FSYNCDIR call")
+	}
+}
+
+// On a shared folder, a listing, and the attributes it gives each entry,
+// are kept as long as the names: a stat of each entry after a listing, and
+// a second listing within that time, make no call.
+func TestSharedFolderKeepsItsListing(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	files := &recordedFiles{folder: folder}
+	mnt := mountAs(t, files, mountOptions{shared: time.Minute})
+	want := fillFolder(t, dir, 1000)
+	before := len(files.recorded())
+	listAndStat(t, mnt, dir, want)
+	listAndStat(t, mnt, dir, want)
+	files.madeSince(t, before, pb.FileOp_FILE_OP_READDIR)
+}
+
+// On a shared folder, what another node changes shows once the listing
+// kept is older than sharedEntryTimeout: the listing read again gives each
+// entry its attributes, as the first did, with no call of its own.
+func TestSharedFolderShowsChangesAfterItsTime(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	files := &recordedFiles{folder: folder}
+	mnt := mountAs(t, files, mountOptions{shared: sharedEntryTimeout})
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if err := errors.Join(os.WriteFile(at("pilot.mkv"), []byte("old"), 0o644), os.Mkdir(at("season 1"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	listAndStat(t, mnt, dir, []string{"pilot.mkv", "season 1"})
+	if err := errors.Join(os.WriteFile(at("pilot.mkv"), []byte("recut"), 0o644), os.Remove(at("season 1")), os.Mkdir(at("season 2"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(sharedEntryTimeout + 100*time.Millisecond)
+	before := len(files.recorded())
+	listAndStat(t, mnt, dir, []string{"pilot.mkv", "season 2"})
+	files.madeSince(t, before, pb.FileOp_FILE_OP_READDIR)
+}
+
+// A listing kept keeps its names no longer than itself: one read again
+// from it, within sharedEntryTimeout, doesn't make another node's change
+// show later.
+func TestKeptListingKeepsItsNamesNoLonger(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	mnt := mountAs(t, folder, mountOptions{shared: sharedEntryTimeout})
+	if err := os.WriteFile(filepath.Join(dir, "extras"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	listAndStat(t, mnt, dir, []string{"extras"})
+	time.Sleep(sharedEntryTimeout / 2)
+	listAndStat(t, mnt, dir, []string{"extras"})
+	if err := errors.Join(os.Remove(filepath.Join(dir, "extras")), os.Mkdir(filepath.Join(dir, "extras"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(start.Add(sharedEntryTimeout + 100*time.Millisecond)))
+	if info, err := os.Lstat(filepath.Join(mnt, "extras")); err != nil || !info.IsDir() {
+		t.Errorf("once the first listing is older than %v, extras is %v, %v; want the folder made in its place", sharedEntryTimeout, info, err)
+	}
+}
+
+// An entry removed after a listing, as by another node, is ENOENT to an
+// open at once, and to a stat once its attributes' time is up. A stat
+// before then makes no call, and finds the entry as the listing did, as a
+// stat made before the removal would have.
+func TestEntryRemovedAfterAListing(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	files := &recordedFiles{folder: folder}
+	mnt := mountAs(t, files, mountOptions{shared: sharedEntryTimeout})
+	if err := os.WriteFile(filepath.Join(dir, "pilot.mkv"), []byte("episode"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listAndStat(t, mnt, dir, []string{"pilot.mkv"})
+	if err := os.Remove(filepath.Join(dir, "pilot.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	pilot := filepath.Join(mnt, "pilot.mkv")
+	before := len(files.recorded())
+	if info, err := os.Lstat(pilot); err != nil || info.Size() != int64(len("episode")) {
+		t.Errorf("lstat right after the listing = %v, %v; want the attributes the listing gave", info, err)
+	}
+	files.madeSince(t, before)
+	if f, err := os.Open(pilot); !errors.Is(err, syscall.ENOENT) {
+		if err == nil {
+			f.Close()
+		}
+		t.Errorf("opening the entry removed = %v, want ENOENT", err)
+	}
+	time.Sleep(sharedEntryTimeout + 100*time.Millisecond)
+	if _, err := os.Lstat(pilot); !errors.Is(err, syscall.ENOENT) {
+		t.Errorf("once its time is up, lstat of the entry removed = %v, want ENOENT", err)
+	}
+	listAndStat(t, mnt, dir, nil)
+}
+
+// duringReaddir is a folder that runs during once, the first time it has
+// answered a READDIR, before the answer goes back.
+type duringReaddir struct {
+	*folder
+	during func()
+	once   sync.Once
+}
+
+func (f *duringReaddir) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	resp := f.folder.call(req)
+	if req.GetOp() == pb.FileOp_FILE_OP_READDIR {
+		f.once.Do(f.during)
+	}
+	return resp
+}
+
+// A write through the mount that ends as a listing is read shows at once:
+// the attributes the listing read from before it aren't kept.
+func TestWriteDuringAListingShows(t *testing.T) {
+	folder, dir := testFolder(t, 1)
+	if err := os.WriteFile(filepath.Join(dir, "pilot.mkv"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := &duringReaddir{folder: folder}
+	mnt := mountAs(t, files, mountOptions{shared: time.Minute})
+	pilot := filepath.Join(mnt, "pilot.mkv")
+	files.during = func() {
+		f, err := os.OpenFile(pilot, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, err = f.WriteString(" and recut")
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Error(err)
+		}
+	}
+	listAndStat(t, mnt, dir, []string{"pilot.mkv"})
+	if info, err := os.Lstat(pilot); err != nil || info.Size() != int64(len("old and recut")) {
+		t.Errorf("after the write, lstat = %v, %v; want %d bytes", info, err, len("old and recut"))
 	}
 }
