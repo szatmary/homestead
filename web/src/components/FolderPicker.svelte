@@ -67,6 +67,15 @@
     shown = listing;
   }
 
+  // Says how many folders the list holds, which may be more than it shows
+  // at once: the list scrolls.
+  function counted(answer: SharesServiceBrowseResponse): string {
+    const n = answer.folders.length;
+    if (answer.more) return "First 1000 folders";
+    if (n === 0) return "No folders";
+    return n === 1 ? "1 folder" : `${n} folders`;
+  }
+
   function go(path: string): void {
     void call.run(async () => ({ path, answer: await browse(path) }), show);
   }
@@ -94,6 +103,7 @@
 
   {#if shown}
     <p class="path"><bdi>{shown.path}</bdi></p>
+    <p class="hint">{counted(shown.answer)}</p>
     <ul class="folders" aria-label="Folders">
       {#if shown.path !== "/"}
         <li><button type="button" disabled={call.running} onclick={up}>Up</button></li>
@@ -112,8 +122,6 @@
         </li>
       {/each}
     </ul>
-    {#if shown.answer.folders.length === 0}<p class="hint">No folders</p>{/if}
-    {#if shown.answer.more}<p class="hint">First 1000 folders</p>{/if}
     {#if shown.answer.problem !== ""}<p class="hint">Can't choose: {shown.answer.problem}</p>{/if}
   {:else if call.running}
     <p class="hint">Loading…</p>
@@ -139,12 +147,23 @@
   }
 
   .folders {
-    max-height: 50vh;
+    max-height: 60vh;
     overflow-y: auto;
     margin: 0;
     padding: 0;
     list-style: none;
     border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  /* A scrollbar that always shows, where the browser would hide it until a
+     scroll, as a Mac's does: a list longer than its box shows it scrolls. */
+  .folders::-webkit-scrollbar {
+    width: 0.6rem;
+  }
+
+  .folders::-webkit-scrollbar-thumb {
+    background: var(--muted);
     border-radius: var(--radius);
   }
 
